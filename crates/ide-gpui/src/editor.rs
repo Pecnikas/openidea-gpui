@@ -145,6 +145,8 @@ pub struct DocView {
     note: Option<&'static str>,
     /// A library class opened from a language server: its origin and what the banner offers.
     pub library: Option<Library>,
+    /// A Python manifest: what its requirements check found (`requirements.rs`).
+    pub requirements: Option<Entity<crate::requirements::Requirements>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     edits: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
@@ -253,7 +255,7 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Services { backend, intel, breakpoints, bookmarks, debugger, recovery } = services;
+        let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements } = services;
         let plain = info.too_large || info.large;
         let language = info.language.0.clone();
         let language_id = language.clone();
@@ -296,6 +298,15 @@ impl DocView {
                 Hints::install(provider, state);
             });
         }
+        let requirements = (provider.is_some() && crate::requirements::is_manifest(&info.path)).then_some(requirements);
+        if let Some(r) = &requirements {
+            let fixes = crate::requirements::Fixes {
+                requirements: r.clone(),
+                path: info.path.to_path_buf(),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+        }
         let hints = Hints::new();
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
@@ -317,7 +328,7 @@ impl DocView {
             )
         });
         let events = backend.events.clone();
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&debugger, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -344,6 +355,12 @@ impl DocView {
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.observe_global::<gpui_kit::component::Theme>(|this, cx| Self::fold_chip(&this.state, cx)),
         ];
+        if let Some(r) = &requirements {
+            subscriptions.push(
+                cx.subscribe(r, |this, _, _: &crate::requirements::RequirementsEvent, cx| this.check_requirements(cx)),
+            );
+            subscriptions.push(cx.observe(r, |_, _, cx| cx.notify()));
+        }
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
@@ -358,6 +375,7 @@ impl DocView {
             line_ending: info.line_ending.name().to_owned(),
             read_only: info.read_only || info.too_large,
             library: None,
+            requirements,
             edits: 0,
             pasted: None,
             hier: None,
@@ -441,6 +459,7 @@ impl DocView {
         };
         this.refresh_diags(cx);
         decor::open(&mut this, cx);
+        this.check_requirements(cx);
         this
     }
 
@@ -652,6 +671,28 @@ impl DocView {
 
     pub(crate) fn ask_prompt(&self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Checks a Python manifest's requirements against the project interpreter.
+    pub fn check_requirements(&mut self, cx: &mut Context<Self>) {
+        let (Some(r), Some(provider)) = (self.requirements.clone(), self.provider.clone()) else { return };
+        let text = self.state.read(cx).text().to_string();
+        let path = self.path.clone();
+        r.update(cx, |r, cx| r.check(path, &provider, text, cx));
+    }
+
+    /// Installs requirements of this manifest into `python`; failures end in one notification.
+    pub fn install_requirements(&mut self, python: PathBuf, wanted: Vec<String>, cx: &mut Context<Self>) {
+        let Some(r) = self.requirements.clone() else { return };
+        let task = r.update(cx, |r, cx| r.install(python, wanted, cx));
+        cx.spawn(async move |this, cx| {
+            let failures = task.await;
+            if !failures.is_empty() {
+                let text = format!("Cannot install package requirements:\n{}", failures.join("\n"));
+                this.update(cx, |this, cx| this.say(Level::Error, text, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn say(&self, level: Level, text: String, cx: &mut Context<Self>) {
@@ -2139,6 +2180,7 @@ impl DocView {
                     Ok(()) => {
                         self.conflict = None;
                         self.base = self.save_base.take().or(self.base);
+                        self.check_requirements(cx);
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
@@ -2515,6 +2557,7 @@ impl Render for DocView {
                 }
             }))
             .children(note)
+            .children(self.requirements.clone().and_then(|r| crate::requirements::banner(&r, &self.path, cx)))
             .children(bar)
             .children(find_bar)
             .map(|d| crate::actions::attach(d, cx))

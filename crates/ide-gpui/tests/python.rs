@@ -1172,3 +1172,156 @@ fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut T
         Some(root.join(".venv/bin/python"))
     );
 }
+
+/// Records the distribution `name` `version` in the site-packages of the venv at `dir`, as an installer leaves it.
+fn installed(dir: &Path, name: &str, version: &str) {
+    let lib = std::fs::read_dir(dir.join("lib")).unwrap().next().unwrap().unwrap().path();
+    let info = lib.join("site-packages").join(format!("{name}-{version}.dist-info"));
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("METADATA"), format!("Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"))
+        .unwrap();
+    std::fs::write(info.join("RECORD"), "").unwrap();
+}
+
+/// A wheel of `name` 1.0 in `dir`, and the venv at `venv` set to install offline from there (`pip.conf`).
+fn offline_wheel(dir: &Path, name: &str, venv: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    let script = r#"
+import sys, zipfile
+dir, name = sys.argv[1], sys.argv[2]
+info = f"{name}-1.0.dist-info"
+files = {
+    f"{name}/__init__.py": "VALUE = 1\n",
+    f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n",
+    f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+}
+record = "".join(f"{p},,\n" for p in files) + f"{info}/RECORD,,\n"
+with zipfile.ZipFile(f"{dir}/{name}-1.0-py3-none-any.whl", "w") as z:
+    for p, text in files.items():
+        z.writestr(p, text)
+    z.writestr(f"{info}/RECORD", record)
+"#;
+    let ok = Command::new("python3").arg("-c").arg(script).arg(dir).arg(name).status().unwrap().success();
+    assert!(ok, "the wheel of {name}");
+    let conf = format!("[global]\nno-index = true\nfind-links = {}\n", dir.display());
+    std::fs::write(venv.join("pip.conf"), conf).unwrap();
+}
+
+/// The requirement warnings of `file`, as `(line, message)`.
+fn requirement_warnings(
+    cx: &mut gpui_kit::VisualTestContext,
+    ws: &Entity<ide_gpui::workspace::Workspace>,
+    file: &Path,
+) -> Vec<(u32, String)> {
+    ws.read_with(cx, |w, cx| {
+        w.intel()
+            .read(cx)
+            .diagnostics_for(file)
+            .iter()
+            .filter(|d| d.source.as_deref() == Some("Python"))
+            .map(|d| (d.range.start.line, d.message.clone()))
+            .collect()
+    })
+}
+
+/// A project whose `.venv` has `present` 1.5 and `old` 1.0, can install `tinypkg` offline, and whose
+/// `requirements.txt` is open.
+fn requirements_project(cx: &mut TestAppContext) -> (Rig, PathBuf, Entity<ide_gpui::editor::DocView>) {
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"reqs\"\nversion = \"0\"\n"),
+        ("requirements.txt", b"# runtime\npresent>=1.0\ntinypkg==1.0\nold>=2\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let env = project.join(".venv");
+        venv_with(&env, None, true);
+        installed(&env, "present", "1.5");
+        installed(&env, "old", "1.0");
+        offline_wheel(&project.join("wheels"), "tinypkg", &env);
+    });
+    rig.trust();
+    let root = rig.project();
+    let python = interpreters(&rig);
+    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
+    settle(&mut rig, &python);
+    let file = root.join("requirements.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let (ws, want) = (rig.ws.clone(), file.clone());
+    rig.until("the manifest", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    (rig, file, view)
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with venv and pip"]
+fn unsatisfied_requirements_are_warned_on_their_lines_and_their_quick_fix_installs_them(cx: &mut TestAppContext) {
+    let (mut rig, file, view) = requirements_project(cx);
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    rig.until("the requirement warnings", move |cx| requirement_warnings(cx, &ws, &f).len() == 2);
+    let warnings = requirement_warnings(&mut rig.cx, &rig.ws, &file);
+    assert_eq!(
+        warnings,
+        vec![
+            (2, "Package tinypkg is not installed".to_owned()),
+            (3, "Requirement old>=2 is not satisfied: 1.0 is installed".to_owned()),
+        ],
+        "an installed requirement has none"
+    );
+    let r = view.read_with(&rig.cx, |v, _| v.requirements.clone()).expect("a manifest checks its requirements");
+    assert!(r.read_with(&rig.cx, |r, _| r.banner(&file).is_some()), "the banner offers the install");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("requirements-banner").is_some(), "the banner shows above the editor");
+
+    // The quick fix on the line of tinypkg installs that requirement only.
+    let fixes = ide_gpui::requirements::Fixes { requirements: r.clone(), path: file.clone(), view: view.downgrade() };
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = "# runtime\npresent>=1.0\ntiny".len();
+    let actions = rig.cx.update(|window, cx| {
+        use gpui_kit::component::input::CodeActionProvider as _;
+        fixes.code_actions(state.clone(), at..at, window, cx)
+    });
+    let actions = futures::executor::block_on(actions).unwrap();
+    let titles: Vec<&str> = actions.iter().map(|a| a.title.as_str()).collect();
+    assert_eq!(titles, ["Install requirement tinypkg==1.0", "Install all missing requirements"]);
+    let install = actions[0].clone();
+    rig.cx.update(|window, cx| {
+        use gpui_kit::component::input::CodeActionProvider as _;
+        fixes.perform_code_action(state.clone(), install, false, window, cx).detach();
+    });
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    rig.until("the warning of tinypkg goes", move |cx| {
+        requirement_warnings(cx, &ws, &f) == [(3, "Requirement old>=2 is not satisfied: 1.0 is installed".to_owned())]
+    });
+    let site = std::fs::read_dir(rig.project().join(".venv/lib")).unwrap().next().unwrap().unwrap().path();
+    assert!(site.join("site-packages/tinypkg/__init__.py").is_file(), "pip installed the wheel into .venv");
+    assert!(!r.read_with(&rig.cx, |r, _| r.installing()));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with venv and pip"]
+fn a_failed_install_is_reported_and_ignore_hides_the_banner(cx: &mut TestAppContext) {
+    let (mut rig, file, view) = requirements_project(cx);
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    rig.until("the requirement warnings", move |cx| requirement_warnings(cx, &ws, &f).len() == 2);
+    // `old>=2` has no wheel: Install all installs tinypkg and reports old.
+    let python = rig.project().join(".venv/bin/python");
+    let wanted = vec!["tinypkg==1.0".to_owned(), "old>=2".to_owned()];
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.install_requirements(python.clone(), wanted.clone(), cx)));
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    rig.until("the warning of old stays alone", move |cx| requirement_warnings(cx, &ws, &f).len() == 1);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    rig.until("the failure is reported", move |cx| {
+        o.read_with(cx, |o, _| o.log().iter().any(|n| n.text.starts_with("Cannot install package requirements:")))
+    });
+    let note = overlay.read_with(&rig.cx, |o, _| o.log().iter().map(|n| n.text.clone()).collect::<Vec<_>>());
+    assert!(note.iter().any(|n| n.contains("old>=2") && !n.contains("tinypkg")), "only old failed: {note:?}");
+    let r = view.read_with(&rig.cx, |v, _| v.requirements.clone()).unwrap();
+    assert!(r.read_with(&rig.cx, |r, _| r.banner(&file).is_some()));
+    rig.cx.update(|_, cx| r.update(cx, |r, cx| r.ignore(cx)));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("requirements-banner").is_none(), "Ignore hides the banner");
+    assert_eq!(requirement_warnings(&mut rig.cx, &rig.ws, &file).len(), 1, "the warning itself stays");
+}
+

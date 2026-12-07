@@ -72,6 +72,7 @@ pub struct Services {
     pub bookmarks: Entity<crate::bookmarks::Bookmarks>,
     pub debugger: Entity<Debugger>,
     pub recovery: Recovery,
+    pub requirements: Entity<crate::requirements::Requirements>,
 }
 
 type QuitHook = Rc<dyn Fn(&mut App)>;
@@ -314,6 +315,7 @@ impl Workspace {
             bookmarks: bookmarks.clone(),
             debugger: debugger.clone(),
             recovery: Recovery::new(backend.store.clone()),
+            requirements: cx.new(|cx| crate::requirements::Requirements::new(backend.clone(), intel.clone(), cx)),
         };
         let recovery = services.recovery.clone();
         let weak = cx.entity().downgrade();
