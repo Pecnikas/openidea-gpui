@@ -1,7 +1,9 @@
 //! Run targets of a file for the gutter play icons, found with line patterns as the web version does (`features/run/targets.ts`).
 
 use ide_run::RunConfig;
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -198,6 +200,13 @@ fn js_is_test_file(rel: &str) -> bool {
             && matches!(name.rsplit('.').next(), Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"))
     });
     stem || rel.starts_with("__tests__/") || rel.contains("/__tests__/")
+}
+
+/// A file in a `test/` or `spec/` folder: where `node --test` and Mocha (`test/`) and Jasmine (`spec/`) look for tests
+/// whatever a file's name. Files there without test calls have no targets.
+fn in_test_folder(rel: &str) -> bool {
+    let mut folders = rel.split('/').rev().skip(1);
+    folders.any(|f| matches!(f, "test" | "spec"))
 }
 
 /// `describe('name'`, `it.only("name"`, `test.each([..])('name'` and the rest of web's `JS_RE`: (suite?, name).
@@ -590,7 +599,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("rs") => rust(text, rel),
         Some("go") => go(text),
         Some("py") => python(text),
-        Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) => js(text),
+        Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) || in_test_folder(rel) => {
+            js(text)
+        }
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
         Some("rb")
             if rel.ends_with("_test.rb")
@@ -649,6 +660,129 @@ fn node_file_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig
         debug_adapter: Some("js-debug".into()),
         allow_parallel: false,
         extras: Default::default(),
+    })
+}
+
+/// The test runner of a JavaScript test file: its own `node:test` import, else its package's `test` script, test
+/// dependencies and config files (web `testConfigFor`, from the detected configurations).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsRunner {
+    NodeTest,
+    Mocha,
+    Jasmine,
+    Jest,
+    Vitest,
+}
+
+fn script_runner(script: &str) -> Option<JsRunner> {
+    let tokens: Vec<&str> = script.split(|c: char| c.is_whitespace() || matches!(c, '&' | '|' | ';')).collect();
+    for (i, t) in tokens.iter().enumerate() {
+        match t.rsplit('/').next().unwrap_or(t) {
+            "vitest" => return Some(JsRunner::Vitest),
+            "jest" => return Some(JsRunner::Jest),
+            "mocha" | "_mocha" => return Some(JsRunner::Mocha),
+            "jasmine" => return Some(JsRunner::Jasmine),
+            "node" | "tsx" if tokens[i + 1..].iter().take_while(|o| o.starts_with('-')).any(|o| *o == "--test") => {
+                return Some(JsRunner::NodeTest);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn js_runner(file: &Path) -> Option<JsRunner> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    if text.contains("'node:test'") || text.contains("\"node:test\"") {
+        return Some(JsRunner::NodeTest);
+    }
+    let dir = package_dir(file)?;
+    let json: serde_json::Value =
+        std::fs::read_to_string(dir.join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok())?;
+    if let Some(runner) = json["scripts"]["test"].as_str().and_then(script_runner) {
+        return Some(runner);
+    }
+    let runners =
+        [("vitest", JsRunner::Vitest), ("jest", JsRunner::Jest), ("mocha", JsRunner::Mocha), ("jasmine", JsRunner::Jasmine)];
+    let depends = |name: &str| ["dependencies", "devDependencies"].iter().any(|d| json[d].get(name).is_some());
+    if let Some((_, runner)) = runners.iter().find(|(name, _)| depends(name)) {
+        return Some(*runner);
+    }
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    let config = |prefix: &str| names.iter().any(|n| n.starts_with(prefix));
+    if config("vitest.config.") {
+        Some(JsRunner::Vitest)
+    } else if config("jest.config.") {
+        Some(JsRunner::Jest)
+    } else if config(".mocharc") {
+        Some(JsRunner::Mocha)
+    } else if dir.join("spec/support/jasmine.json").is_file() {
+        Some(JsRunner::Jasmine)
+    } else {
+        None
+    }
+}
+
+/// The name filter of a test or suite for the JS runners: its full name (describe chain and name, space separated)
+/// as a regular expression, `test.each` placeholders matching anything (web `jsNamePattern`).
+pub fn js_name_pattern(target: &Target) -> String {
+    static PLACEHOLDER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"%[sdifjo#p]|\\\$\\\{[^}]*\\\}|\\\$\w+").unwrap());
+    let pattern = crate::testtree::escape_regex(&target.path.join(" "));
+    let pattern = PLACEHOLDER.replace_all(&pattern, ".*");
+    if target.kind == Kind::Suite { format!("^{pattern}") } else { format!("^{pattern}$") }
+}
+
+/// The package's own binary of a tool (`node_modules/.bin`, also hoisted to a workspace's root), else `npx <tool>`.
+fn local_tool(dir: &Path, tool: &str) -> (String, Vec<String>) {
+    match dir.ancestors().map(|d| d.join("node_modules/.bin").join(tool)).find(|b| b.is_file()) {
+        Some(bin) => (bin.to_string_lossy().into_owned(), Vec::new()),
+        None => ("npx".into(), vec![tool.to_owned()]),
+    }
+}
+
+/// A test or suite of a node:test, Mocha or Jasmine package: that runner on the file from the package folder, with
+/// its own name filter; the IDE's reporter (`jsrecords`) puts the results in the tree.
+fn js_records_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    let runner = js_runner(file)?;
+    let dir = package_dir(file)?;
+    let script = file.strip_prefix(dir).ok()?.to_string_lossy().into_owned();
+    let pattern = js_name_pattern(target);
+    let mut env = BTreeMap::new();
+    let (command, args, name) = match runner {
+        JsRunner::NodeTest => {
+            crate::jsrecords::with_name_pattern(&mut env, &pattern);
+            ("node".to_owned(), vec!["--test".to_owned(), script], "node-test")
+        }
+        JsRunner::Mocha => {
+            let (command, mut args) = local_tool(dir, "mocha");
+            args.extend([script, "--grep".to_owned(), pattern]);
+            (command, args, "mocha")
+        }
+        JsRunner::Jasmine => {
+            let (command, mut args) = local_tool(dir, "jasmine");
+            args.extend([script, format!("--filter={pattern}")]);
+            (command, args, "jasmine")
+        }
+        JsRunner::Jest | JsRunner::Vitest => return None,
+    };
+    let mut extras = ide_run::RunExtras::default();
+    extras.test_runner = Some(name.to_owned());
+    Some(RunConfig {
+        id: format!("gutter:{rel}:{}", target.name),
+        name: format!("Test {}", target.name),
+        kind: "node".into(),
+        command,
+        args,
+        cwd: Some(dir.to_path_buf().into()),
+        env,
+        detected: false,
+        is_test: true,
+        debug_adapter: Some("js-debug".into()),
+        allow_parallel: false,
+        extras,
     })
 }
 
@@ -818,6 +952,9 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 ),
             },
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
+                if let Some(config) = js_records_config(target, file, rel) {
+                    return Some(config);
+                }
                 let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
                 let mut args = vec![if vitest { "vitest" } else { "jest" }.to_owned()];
                 args.extend(vitest.then(|| "run".to_owned()));
@@ -1139,5 +1276,59 @@ mod tests {
         let go = find("a_test.go", "package main\n\nfunc TestAdd(t *testing.T) {\n}\n");
         let go = config(&go[0], Path::new("/p/a_test.go"), "a_test.go").unwrap();
         assert_eq!(go.debug_adapter.as_deref(), Some("delve"));
+    }
+
+    #[test]
+    fn a_javascript_test_runs_with_its_packages_runner_and_name_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [
+            ("unit/package.json", r#"{"scripts": {"test": "node --test"}}"#),
+            ("unit/test/a.js", "describe('inventory', () => {\n  it('ships %s', () => {});\n});\n"),
+            ("specs/package.json", r#"{"devDependencies": {"mocha": "^10"}}"#),
+            ("specs/test/b.spec.js", "describe('pricing', () => {\n  it('adds (tax)', () => {});\n});\n"),
+            ("specs/node_modules/.bin/mocha", ""),
+            ("cart/package.json", r#"{"scripts": {"test": "jasmine"}}"#),
+            ("cart/spec/cartSpec.js", "describe('cart', () => {\n  it('totals', () => {});\n});\n"),
+            ("own/package.json", r#"{"devDependencies": {"jest": "^30"}}"#),
+            ("own/test/c.test.js", "import { test } from 'node:test';\ntest('alone', () => {});\n"),
+            ("web/package.json", r#"{"devDependencies": {"jest": "^30"}}"#),
+            ("web/test/helper.js", "export const x = 1;\n"),
+        ];
+        for (rel, text) in files {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let run = |rel: &str, row: usize| {
+            let text = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+            let found = find(rel, &text);
+            config(&found[row], &dir.path().join(rel), rel).unwrap()
+        };
+
+        let node = run("unit/test/a.js", 1);
+        assert_eq!((node.command.as_str(), node.args.clone()), ("node", vec!["--test".to_owned(), "test/a.js".into()]));
+        assert_eq!(node.cwd.as_ref().unwrap().0, dir.path().join("unit"));
+        assert_eq!(node.env["NODE_OPTIONS"], r#"--test-name-pattern="^inventory ships .*$""#);
+        assert_eq!(node.extras.test_runner.as_deref(), Some("node-test"));
+        let suite = run("unit/test/a.js", 0);
+        assert_eq!(suite.env["NODE_OPTIONS"], r#"--test-name-pattern="^inventory""#);
+
+        let mocha = run("specs/test/b.spec.js", 1);
+        assert_eq!(mocha.command, dir.path().join("specs/node_modules/.bin/mocha").to_string_lossy());
+        assert_eq!(mocha.args, ["test/b.spec.js", "--grep", r"^pricing adds \(tax\)$"]);
+        let jasmine = run("cart/spec/cartSpec.js", 1);
+        assert_eq!((jasmine.command.as_str(), jasmine.args.clone()), ("npx", vec!["jasmine".to_owned(), "spec/cartSpec.js".into(), "--filter=^cart totals$".into()]));
+        assert_eq!(run("own/test/c.test.js", 0).command, "node", "the file's own node:test import wins");
+        assert!(find("web/test/helper.js", "export const x = 1;\n").is_empty(), "no test calls, no icons");
+    }
+
+    #[test]
+    fn test_scripts_name_their_runner() {
+        assert_eq!(script_runner("node --test --test-concurrency=1"), Some(JsRunner::NodeTest));
+        assert_eq!(script_runner("node server.js --test"), None, "an argument of the program");
+        assert_eq!(script_runner("tsc && mocha 'test/**/*.js'"), Some(JsRunner::Mocha));
+        assert_eq!(script_runner("./node_modules/.bin/jasmine"), Some(JsRunner::Jasmine));
+        assert_eq!(script_runner("vitest run"), Some(JsRunner::Vitest));
+        assert_eq!(script_runner("cross-env CI=1 jest --ci"), Some(JsRunner::Jest));
     }
 }

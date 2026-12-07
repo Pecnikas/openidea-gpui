@@ -6756,6 +6756,7 @@ name = "ide-gpui"
 version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
+ "base64 0.22.1",
  "dirs 6.0.0",
  "futures",
  "gpui-kit",

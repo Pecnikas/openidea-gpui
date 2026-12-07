@@ -35,6 +35,7 @@ pub mod indent;
 pub mod javadebug;
 pub mod javadlg;
 pub mod javarun;
+pub mod jsrecords;
 pub mod jvmagent;
 pub mod keymap;
 pub mod lane;
