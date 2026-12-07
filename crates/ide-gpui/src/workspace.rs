@@ -118,11 +118,12 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Database,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -136,6 +137,7 @@ impl ToolId {
         ToolId::Todo,
         ToolId::Git,
         ToolId::Hierarchy,
+        ToolId::Database,
     ];
 
     pub fn label(self) -> &'static str {
@@ -153,6 +155,7 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Database => "Database",
         }
     }
 
@@ -166,7 +169,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        self == ToolId::Hierarchy
+        matches!(self, ToolId::Hierarchy | ToolId::Database)
     }
 
     /// The icon of the tool window's stripe button.
@@ -185,6 +188,7 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Database => "toolwindow-database",
         }
     }
 
@@ -210,7 +214,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Database => None,
         }
     }
 }
@@ -378,6 +382,7 @@ impl Workspace {
         let search_panel = cx.new(|cx| SearchPanel::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let find_popup = cx.new(|cx| FindPopup::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let chooser = cx.new(|cx| crate::chooser::Chooser::new(window, cx));
+        let database = cx.new(|cx| crate::db::DatabasePanel::new(backend.clone(), cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Project, tree.clone().into()),
             (ToolId::Structure, cx.new(|cx| crate::structure::StructurePanel::new(editors.clone(), window, cx)).into()),
@@ -400,6 +405,7 @@ impl Workspace {
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
+            (ToolId::Database, database.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
             (ToolId::Run, run.clone().into()),
@@ -409,6 +415,12 @@ impl Workspace {
             ),
         ];
         let subscriptions = vec![
+            cx.subscribe_in(&database, window, |this, _, event: &crate::db::DatabaseEvent, window, cx| match event {
+                crate::db::DatabaseEvent::OpenConsole(source) => this.open_db_console(source.clone(), window, cx),
+                crate::db::DatabaseEvent::OpenTable(source, schema, table) => {
+                    this.open_db_table(source.clone(), schema.clone(), table.clone(), window, cx)
+                }
+            }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 if let WindowBounds::Windowed(b) = window.window_bounds() {
                     let f = |p: Pixels| f32::from(p);
@@ -802,6 +814,56 @@ impl Workspace {
 
     pub fn log_panel(&self) -> Entity<LogPanel> {
         self.panel(ToolId::Git).downcast().expect("the log panel")
+    }
+
+
+    pub fn database_panel(&self) -> Entity<crate::db::DatabasePanel> {
+        self.panel(ToolId::Database).downcast().expect("the database panel")
+    }
+
+    /// Opens the query console of `source` in an editor tab (or brings its tab to the front).
+    pub fn open_db_console(&mut self, source: ide_db::DataSource, window: &mut Window, cx: &mut Context<Self>) {
+        let key = crate::db::console_key(&source.id);
+        let title = format!("{} [console]", source.name);
+        let backend = self.backend.clone();
+        let view = self.editors.update(cx, |area, cx| {
+            area.open_extra(
+                &key,
+                SharedString::from(title),
+                "db-console",
+                |cx| cx.new(|cx| crate::db::Console::new(backend, source, window, cx)).into(),
+                cx,
+            )
+        });
+        if let Ok(console) = view.downcast::<crate::db::Console>() {
+            let editor = console.read(cx).editor().clone();
+            editor.update(cx, |e, cx| e.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens the rows of `table` in an editor tab.
+    pub fn open_db_table(
+        &mut self,
+        source: ide_db::DataSource,
+        schema: String,
+        table: String,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::db::table_key(&source.id, &schema, &table);
+        let backend = self.backend.clone();
+        let title = table.clone();
+        self.editors.update(cx, |area, cx| {
+            area.open_extra(
+                &key,
+                SharedString::from(title),
+                "db-table",
+                |cx| cx.new(|cx| crate::db::TableView::new(backend, source, schema, table, cx)).into(),
+                cx,
+            )
+        });
+        cx.notify();
     }
 
     pub fn commit_panel(&self) -> Entity<CommitPanel> {

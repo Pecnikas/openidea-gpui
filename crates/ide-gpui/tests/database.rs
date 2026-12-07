@@ -1,0 +1,139 @@
+//! The Database tool window against a real SQLite file: connect, query, a SQL error, a cell edit, CSV export.
+
+mod common;
+
+use common::rig_with;
+use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use ide_gpui::db::{Console, DatabasePanel, TableView};
+use ide_gpui::workspace::ToolId;
+
+fn click(rig: &mut common::Rig, selector: &'static str, count: usize) {
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    for click_count in 1..=count {
+        rig.cx.simulate_event(MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        rig.cx.simulate_event(MouseUpEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+    }
+    rig.cx.run_until_parked();
+}
+
+fn on_screen(rig: &mut common::Rig, selector: &'static str) -> bool {
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    rig.cx.debug_bounds(selector).is_some()
+}
+
+fn run(rig: &mut common::Rig, console: &Entity<Console>, sql: &str) {
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.set_text(sql, window, cx)));
+    click(rig, "db-console-run", 1);
+    let c = console.clone();
+    rig.until("the statement", |cx| c.read_with(cx, |c, _| !c.running));
+}
+
+#[gpui_kit::test]
+fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_and_exports_csv(
+    cx: &mut TestAppContext,
+) {
+    let mut rig = rig_with(cx, &[("app.db", b"")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+
+    // Add › SQLite asks for the file, saves the data source and connects.
+    click(&mut rig, "db-add-sqlite", 1);
+    let file = rig.project().join("app.db");
+    let chosen = file.clone();
+    rig.cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    let p = panel.clone();
+    rig.until("the connection", |cx| p.read_with(cx, |p, _| !p.connected.is_empty()));
+    let source = panel.read_with(&rig.cx, |p, _| p.sources[0].clone());
+    assert_eq!(source.name, "app.db");
+
+    // The console runs statements against the file.
+    click(&mut rig, "db-console", 1);
+    let key = ide_gpui::db::console_key(&source.id);
+    let console: Entity<Console> = rig
+        .ws
+        .read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key))
+        .expect("the console tab")
+        .downcast()
+        .unwrap();
+    run(&mut rig, &console, "create table people(id integer primary key, name text)");
+    run(&mut rig, &console, "insert into people(name) values ('Ann'), ('Bob, Jr.')");
+    run(&mut rig, &console, "select id, name from people order by id");
+    let rows = console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows.clone()));
+    assert_eq!(
+        rows,
+        Some(vec![vec![Some("1".into()), Some("Ann".into())], vec![Some("2".into()), Some("Bob, Jr.".into())]])
+    );
+    assert!(on_screen(&mut rig, "db-cell-1-1"), "the results grid shows the rows");
+
+    // A SQL error stays in the console; the connection stays and the next query works.
+    run(&mut rig, &console, "select * from missing_table");
+    let error = console.read_with(&rig.cx, |c, _| c.outcomes.first().and_then(|o| o.error.clone()));
+    assert!(error.as_deref().is_some_and(|e| e.contains("missing_table")), "{error:?}");
+    assert!(panel.read_with(&rig.cx, |p, _| p.connected.contains(&source.id)));
+    run(&mut rig, &console, "select count(*) as n from people");
+    let n = console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows[0][0].clone()));
+    assert_eq!(n, Some(Some("2".into())));
+
+    // Export writes the result as CSV.
+    run(&mut rig, &console, "select id, name from people order by id");
+    click(&mut rig, "db-console-export", 1);
+    let csv = rig.dir.path().join("people.csv");
+    let target = csv.clone();
+    rig.cx.simulate_new_path_selection(move |_| Some(target));
+    rig.until("the export", |_| csv.exists());
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), "id,name\n1,Ann\n2,\"Bob, Jr.\"\n");
+
+    // Refresh shows the new table; a double-click opens it and a cell is edited in place.
+    click(&mut rig, "db-refresh", 1);
+    let p = panel.clone();
+    rig.until("the sources", |cx| p.read_with(cx, |p, _| !p.sources.is_empty()));
+    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::db::Node::Source(source.id.clone()), cx));
+    let (p, id) = (panel.clone(), source.id.clone());
+    rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| !t.is_empty())));
+    click(&mut rig, "db-node-app.db/main/people", 2);
+    let key = ide_gpui::db::table_key(&source.id, "main", "people");
+    let table: Entity<TableView> =
+        rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key)).expect("the table tab").downcast().unwrap();
+    let t = table.clone();
+    rig.until("the rows", |cx| t.read_with(cx, |t, _| t.page.is_some()));
+    click(&mut rig, "db-cell-0-1", 2);
+    assert!(on_screen(&mut rig, "db-cell-editor"));
+    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_input("Anna");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert!(table.read_with(&rig.cx, |t, _| t.error.is_none()));
+    let mut seen = None;
+    // The table tab is in front now, so the console runs its statement without its button.
+    for _ in 0..200 {
+        rig.cx.update(|window, cx| {
+            console.update(cx, |c, cx| {
+                c.set_text("select name from people where id = 1", window, cx);
+                c.execute(cx);
+            })
+        });
+        let c = console.clone();
+        rig.until("the statement", |cx| c.read_with(cx, |c, _| !c.running));
+        seen = console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows[0][0].clone()));
+        if seen == Some(Some("Anna".into())) {
+            break;
+        }
+    }
+    assert_eq!(seen, Some(Some("Anna".into())), "the edit reached the file");
+}

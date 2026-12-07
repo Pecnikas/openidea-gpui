@@ -50,6 +50,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-right", NavForward, ws),
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
+        KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine

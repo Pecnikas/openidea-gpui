@@ -107,6 +107,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewGit, |this, window, cx| this.open_tool(ToolId::Git, window, cx));
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
+    on!(true, crate::db::ViewDatabase, |this, window, cx| this.open_tool(ToolId::Database, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -217,6 +218,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Git", ViewGit),
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
+        MenuItem::action("Database", crate::db::ViewDatabase),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),

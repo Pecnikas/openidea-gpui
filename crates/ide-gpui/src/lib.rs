@@ -11,6 +11,7 @@ pub mod commands;
 pub mod ctxmenu;
 pub mod ctxpop;
 pub mod daemons;
+pub mod db;
 pub mod dbgdata;
 pub mod debug;
 pub mod deco_ui;
