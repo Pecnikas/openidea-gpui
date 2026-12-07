@@ -290,8 +290,10 @@ impl DocView {
         if info.read_only || info.too_large {
             state.update(cx, |state, cx| state.set_readonly(true, cx));
         }
-        let provider = (!plain)
-            .then(|| Provider::new(cx.weak_entity(), info.id, backend.clone(), intel.clone(), debugger.clone()));
+        let python = language == "python";
+        let provider = (!plain).then(|| {
+            Provider::new(cx.weak_entity(), info.id, python, backend.clone(), intel.clone(), debugger.clone())
+        });
         if let Some(provider) = &provider {
             state.update(cx, |state, _| {
                 provider.install(state);
@@ -713,8 +715,14 @@ impl DocView {
         let intel = self.intel.clone();
         let word = self.word(cx);
         let origin = (self.path.clone(), lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor()));
+        let python = self.language == "python";
         self.ask(
-            |host, w, id, doc, pos| async move { hints::references(&host, &w, id, doc, pos, false).await },
+            move |host, w, id, doc, pos| async move {
+                match python {
+                    true => crate::python::references(&host, &w, id, doc, pos, false).await,
+                    false => hints::references(&host, &w, id, doc, pos, false).await,
+                }
+            },
             move |this, found, _, cx| {
                 if found.locations.is_empty() {
                     return this.say(Level::Info, format!("No references to {word}"), cx);
@@ -951,9 +959,13 @@ impl DocView {
     fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
+        let python = self.language == "python";
         self.ask(
-            |host, w, id, doc, pos| async move {
-                let found = hints::references(&host, &w, id, doc, pos, true).await?;
+            move |host, w, id, doc, pos| async move {
+                let found = match python {
+                    true => crate::python::references(&host, &w, id, doc, pos, true).await?,
+                    false => hints::references(&host, &w, id, doc, pos, true).await?,
+                };
                 Ok(hints::usage_items(&found.locations))
             },
             move |this, items, _, cx| match items.len() {
@@ -1070,21 +1082,38 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let python = self.language == "python";
         self.ask_at(
             at,
             move |host, w, id, doc, pos| async move {
-                let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
-                let (files, incomplete) = (renamed.edit.files.len(), renamed.incomplete);
-                ide_host::ops::lsp::apply_workspace_edit(&host, &w, renamed.edit).await?;
-                Ok((files, incomplete))
+                use crate::python::FixtureRename;
+                let fixture = match python {
+                    true => crate::python::rename_fixture(&host, &w, id, doc, pos, name.clone()).await?,
+                    false => None,
+                };
+                let (edit, note) = match fixture {
+                    Some(FixtureRename::Refused(why)) => return Ok(Err(why)),
+                    Some(FixtureRename::Edit(edit, note)) => (edit, note.map(|n| format!("; {n}"))),
+                    None => {
+                        let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
+                        let note = renamed.incomplete.map(|_| "; some usages could not be checked (a language server was not ready or too many files), review the rest".to_owned());
+                        (renamed.edit, note)
+                    }
+                };
+                let files = edit.files.len();
+                ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
+                Ok(Ok((files, note)))
             },
-            |this, (files, incomplete), _, cx| {
-                let note = incomplete.map_or("", |_| "; some usages could not be checked (a language server was not ready or too many files), review the rest");
-                this.say(
-                    Level::Info,
-                    format!("Renamed in {files} file(s); open files without unsaved changes were saved{note}"),
-                    cx,
-                )
+            |this, done, _, cx| match done {
+                Ok((files, note)) => {
+                    let note = note.unwrap_or_default();
+                    this.say(
+                        Level::Info,
+                        format!("Renamed in {files} file(s); open files without unsaved changes were saved{note}"),
+                        cx,
+                    )
+                }
+                Err(why) => this.say(Level::Error, why, cx),
             },
             window,
             cx,

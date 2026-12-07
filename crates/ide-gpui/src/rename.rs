@@ -60,6 +60,8 @@ pub fn linked_spans(mut spans: Vec<Range<usize>>, primary: &Range<usize>, text: 
 enum Found {
     Dialog,
     Cannot,
+    /// A pytest fixture that is not renamed, and why.
+    Refused(String),
     Session(ide_core::Range, Vec<ide_core::Range>),
 }
 
@@ -74,12 +76,21 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
         return;
     }
     let rev = view.decor.rev;
+    let python = view.language == "python";
     view.ask(
         move |host, w, _, doc, pos| async move {
-            let range = match ide_host::ops::lsp::lsp_prepare_rename(&host, &w, doc, pos).await {
-                Ok(Some(range)) => range,
-                Ok(None) => return Ok(Found::Cannot),
-                Err(_) => return Ok(Found::Dialog),
+            let fixture = match python {
+                true => crate::python::fixture_rename_target(&host, &w, doc, pos).await,
+                false => None,
+            };
+            let range = match fixture {
+                Some(Ok(range)) => range,
+                Some(Err(why)) => return Ok(Found::Refused(why)),
+                None => match ide_host::ops::lsp::lsp_prepare_rename(&host, &w, doc, pos).await {
+                    Ok(Some(range)) => range,
+                    Ok(None) => return Ok(Found::Cannot),
+                    Err(_) => return Ok(Found::Dialog),
+                },
             };
             let found =
                 ide_host::ops::lsp::lsp_document_highlights(&host, &w, doc, range.start).await.unwrap_or_default();
@@ -91,6 +102,7 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
             }
             match found {
                 Found::Cannot => this.say(Level::Info, "This element can't be renamed".into(), cx),
+                Found::Refused(why) => this.say(Level::Info, why, cx),
                 Found::Dialog => {
                     let old = this.word(cx);
                     this.rename_dialog(old, window, cx)

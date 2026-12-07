@@ -1325,3 +1325,209 @@ fn a_failed_install_is_reported_and_ignore_hides_the_banner(cx: &mut TestAppCont
     assert_eq!(requirement_warnings(&mut rig.cx, &rig.ws, &file).len(), 1, "the warning itself stays");
 }
 
+/// `fixtures/python-app` with pytest in its `.venv` (linked from `python3`'s), trusted, with `rel` open and focused.
+fn fixtures_project(cx: &mut TestAppContext, rel: &str) -> (Rig, PathBuf, Entity<ide_gpui::editor::DocView>) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/python-app");
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        copy_dir(&fixture, project);
+        let env = project.join(".venv");
+        venv_with(&env, None, true);
+        let out = Command::new("python3")
+            .args(["-c", "import _pytest, os; print(os.path.dirname(os.path.dirname(_pytest.__file__)))"])
+            .output()
+            .unwrap();
+        let installed = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+        let lib = std::fs::read_dir(env.join("lib")).unwrap().next().unwrap().unwrap().path();
+        for package in ["_pytest", "pytest"] {
+            std::os::unix::fs::symlink(installed.join(package), lib.join("site-packages").join(package)).unwrap();
+        }
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let view = open_focused(&mut rig, &root.join(rel));
+    (rig, root, view)
+}
+
+fn open_focused(rig: &mut Rig, file: &Path) -> Entity<ide_gpui::editor::DocView> {
+    let f = file.to_path_buf();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(f.clone(), None, window, cx)));
+    let (ws, want) = (rig.ws.clone(), file.to_path_buf());
+    rig.until("the file", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    view
+}
+
+/// Puts the caret `into` bytes after the first `text` in `view`.
+fn caret_in(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, text: &str, into: usize) {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at =
+        state.read_with(&rig.cx, |s, _| s.text().to_string().find(text).unwrap_or_else(|| panic!("{text}")) + into);
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.dismiss_lsp_overlays(cx);
+        s.set_selected_range(at..at, cx);
+        s.focus(window, cx);
+    });
+}
+
+/// Go to Declaration from `view`, which must open `file` with the caret on the 1-based `line`.
+fn declaration(
+    rig: &mut Rig,
+    view: &Entity<ide_gpui::editor::DocView>,
+    text: &str,
+    into: usize,
+    file: &Path,
+    line: u32,
+) {
+    caret_in(rig, view, text, into);
+    let (ws, want) = (rig.ws.clone(), file.to_path_buf());
+    let from = view.read_with(&rig.cx, |v, _| v.path.clone());
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until("the declaration", move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(3) {
+            cx.dispatch_action(gpui_kit::component::input::GoToDefinition);
+            asked = std::time::Instant::now();
+        }
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| {
+                let v = v.read(cx);
+                let s = v.state.read(cx);
+                v.path == want && (want != from || ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1 == line)
+            })
+        })
+    });
+    assert_eq!(caret_line_in(rig, file), line, "{text}");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with pytest, and basedpyright-langserver"]
+fn go_to_declaration_on_a_fixture_opens_the_fixture_pytest_uses_and_completion_offers_them(cx: &mut TestAppContext) {
+    let (mut rig, root, view) = fixtures_project(cx, "tests/test_fixtures.py");
+    let (tests, conftest) = (root.join("tests/test_fixtures.py"), root.join("tests/conftest.py"));
+    // A parameter naming a fixture with `name=`: the string in conftest.py.
+    declaration(&mut rig, &view, "def test_sample_is_sorted(sample", 27, &conftest, 11);
+    let view = open_focused(&mut rig, &tests);
+    // A `getfixturevalue` string: the conftest.py fixture, as the test is outside the class.
+    declaration(&mut rig, &view, "getfixturevalue(\"tasks", 18, &conftest, 7);
+    let view = open_focused(&mut rig, &tests);
+    // In the class, the class's own fixture overrides the conftest.py one.
+    declaration(&mut rig, &view, "test_counts_the_extra_task(self, tasks", 35, &tests, 8);
+
+    // Completion in a new test's parameters lists the fixtures in scope, the project's first.
+    let view = open_focused(&mut rig, &tests);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let end = state.read_with(&rig.cx, |s, _| s.text().len());
+    let added = "\n\ndef test_more():\n    pass\n";
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(end..end, cx);
+        s.insert(added, window, cx);
+        let inside = end + added.find("()").unwrap() + 1;
+        s.set_selected_range(inside..inside, cx);
+    });
+    rig.cx.run_until_parked();
+    let s = state.clone();
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until("the fixtures in the completion", move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(3) {
+            s.update_in(cx, |s, window, cx| {
+                s.dismiss_lsp_overlays(cx);
+                s.show_completions(window, cx)
+            });
+            asked = std::time::Instant::now();
+        }
+        s.read_with(cx, |s, _| {
+            let items = &s.completion_menu_state().items;
+            items.iter().any(|i| i.label == "tmp_path") && items.iter().any(|i| i.label == "sample")
+        })
+    });
+    let labels: Vec<String> =
+        state.read_with(&rig.cx, |s, _| s.completion_menu_state().items.iter().map(|i| i.label.clone()).collect());
+    let at = |name: &str| labels.iter().position(|l| l == name).unwrap_or_else(|| panic!("{name} in {labels:?}"));
+    assert!(at("sample") < at("tmp_path") && at("tasks") < at("tmp_path"), "{labels:?}");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with pytest, and basedpyright-langserver"]
+fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mut TestAppContext) {
+    use ide_gpui::lsp::IntelEvent;
+    let (mut rig, root, view) = fixtures_project(cx, "tests/conftest.py");
+    let (tests, conftest) = (root.join("tests/test_fixtures.py"), root.join("tests/conftest.py"));
+    let found = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let sink = found.clone();
+    let _listen = rig.cx.update(|_, cx| {
+        cx.subscribe(&intel, move |_, e: &IntelEvent, _| {
+            if let IntelEvent::References(_, places, ..) = e {
+                *sink.borrow_mut() = Some(places.clone());
+            }
+        })
+    });
+    caret_in(&mut rig, &view, "def tasks", 5);
+    let f = found.clone();
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until("the usages", move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(3) {
+            cx.dispatch_action(ide_gpui::lsp::FindReferences);
+            asked = std::time::Instant::now();
+        }
+        f.borrow().is_some()
+    });
+    let mut places: Vec<(PathBuf, u32)> =
+        found.borrow().clone().unwrap().into_iter().map(|(p, r)| (p, r.start.line + 1)).collect();
+    places.sort();
+    // The class's `tasks` fixture asks for this one; its test gets the class's own.
+    assert_eq!(places, vec![(conftest.clone(), 12), (tests.clone(), 8), (tests.clone(), 20)]);
+
+    // Rename in place: every place that gets it and the reads of those parameters follow.
+    caret_in(&mut rig, &view, "def tasks", 5);
+    let v = view.clone();
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until("the rename session", move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(3) {
+            cx.dispatch_action(ide_gpui::lsp::RenameSymbol);
+            asked = std::time::Instant::now();
+        }
+        v.read_with(cx, |v, _| v.rename_active())
+    });
+    rig.cx.simulate_input("task_list");
+    // The completion list typing may open would take the Enter.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, _, cx| s.dismiss_lsp_overlays(cx));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(view.read_with(&rig.cx, |v, _| v.rename_active()), "typing keeps the session");
+    rig.cx.simulate_keystrokes("enter");
+    let (c, t) = (conftest.clone(), tests.clone());
+    rig.until("the renamed files", move |cx| {
+        // The rename waits on a timer for the host to have the restored text.
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        std::fs::read_to_string(&c).is_ok_and(|s| s.contains("def task_list():"))
+            && std::fs::read_to_string(&t).is_ok_and(|s| s.contains("getfixturevalue(\"task_list\")"))
+    });
+    let conf = std::fs::read_to_string(&conftest).unwrap();
+    assert!(conf.contains("def sample_tasks(task_list):\n    task_list.add(\"write docs\""), "{conf}");
+    assert!(conf.contains("    return task_list\n") && !conf.contains("tasks.add"), "{conf}");
+    let test = std::fs::read_to_string(&tests).unwrap();
+    // The class's fixture keeps its name, and so does what its test asks for.
+    assert!(test.contains("    def tasks(self, task_list):\n"), "{test}");
+    assert!(test.contains("        task_list.add(\"review\", Priority.NORMAL)\n        return task_list\n"), "{test}");
+    assert!(
+        test.contains("def test_counts_the_extra_task(self, tasks):\n        assert len(tasks.pending())"),
+        "{test}"
+    );
+
+    // A fixture of pytest itself is not renamed.
+    let view = open_focused(&mut rig, &tests);
+    caret_in(&mut rig, &view, "tmp_path):", 2);
+    rig.cx.dispatch_action(ide_gpui::lsp::RenameSymbol);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    rig.until("the refusal", move |cx| {
+        o.read_with(cx, |o, _| o.log().iter().any(|n| n.text == "The fixture is defined outside the project"))
+    });
+    assert!(!view.read_with(&rig.cx, |v, _| v.rename_active()));
+}
