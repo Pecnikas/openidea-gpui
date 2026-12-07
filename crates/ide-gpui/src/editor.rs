@@ -267,6 +267,9 @@ impl DocView {
                 .default_value(info.text.clone());
             if !plain {
                 state = state.language(language.clone());
+                if language == crate::helm::LANGUAGE {
+                    state.set_highlighter_factory(crate::helm::highlighter_factory(), cx);
+                }
             }
             state
         });
