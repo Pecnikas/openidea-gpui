@@ -1332,6 +1332,53 @@ impl Workspace {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Asks whether rust-analyzer's diagnostics come from `cargo check` or `cargo clippy`, with which extra
+    /// arguments, and whether the check runs on save.
+    pub fn choose_rust_linter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rust = ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust;
+        let clippy = rust.check_command == "clippy";
+        let set = |values: Vec<(&'static str, serde_json::Value)>, backend: Backend| {
+            move |args: Option<String>, _: &mut Window, cx: &mut App| {
+                let mut values = values;
+                if let Some(args) = args {
+                    values.push(("checkArgs", args.trim().into()));
+                }
+                backend
+                    .call(cx, move |host, w| async move {
+                        use ide_workspace::SettingsScope::Project;
+                        for (key, value) in values {
+                            let key = format!("languages.rust.{key}");
+                            ops::project::settings_set(&host, &w, Project, key, value.to_string())?;
+                        }
+                        Ok(())
+                    })
+                    .detach();
+            }
+        };
+        let command = |name: &'static str| vec![("checkCommand", serde_json::Value::from(name))];
+        let on_save = !rust.check_on_save;
+        let prompt = Prompt {
+            title: "Rust External Linter".into(),
+            body: format!(
+                "rust-analyzer shows the warnings of {} in this project{}, and their suggested fixes \
+                 under Show Context Actions. Extra arguments go after the command, for example -- -W clippy::pedantic.",
+                if clippy { "cargo clippy" } else { "cargo check" },
+                if rust.check_on_save { " each time a file is saved" } else { "; it does not run on save" },
+            ),
+            input: Some(rust.check_args.clone()),
+            choices: vec![
+                Choice::new("Cargo Check", set(command("check"), self.backend.clone())).primary_if(!clippy),
+                Choice::new("Clippy", set(command("clippy"), self.backend.clone())).primary_if(clippy),
+                Choice::new(
+                    if on_save { "Run on Save" } else { "Don't Run on Save" },
+                    set(vec![("checkOnSave", on_save.into())], self.backend.clone()),
+                ),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
     /// View › Compact Mode: flips `appearance.compactMode` in every window, stores it and refreshes the menu check mark.
     pub fn toggle_compact_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut setting = cx.global::<theme::Setting>().clone();

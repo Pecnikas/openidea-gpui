@@ -49,6 +49,7 @@ actions!(
         RecentChanges,
         ToggleCompactMode,
         RustTestRunner,
+        RustExternalLinter,
     ]
 );
 
@@ -156,6 +157,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
+    on!(project == Some(true), RustExternalLinter, |this, window, cx| this.choose_rust_linter(window, cx));
     on!(project == Some(true), NewConfiguration, |this, window, cx| {
         let bar = this.run_bar().clone();
         window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)))
@@ -359,6 +361,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Shrink Selection", ShrinkSelection),
                 MenuItem::action("Add Selection for Next Occurrence", AddNextOccurrence),
                 MenuItem::action("Select All Occurrences", SelectAllOccurrences),
+                MenuItem::separator(),
+                MenuItem::action("Rust External Linter\u{2026}", RustExternalLinter),
             ],
         ),
         menu("Run", run),

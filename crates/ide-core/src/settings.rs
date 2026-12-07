@@ -1967,6 +1967,8 @@ pub struct RustSettings {
     pub check_on_save: bool,
     /// `check` | `clippy` (rust-analyzer `check.command`).
     pub check_command: String,
+    /// Extra arguments for the external linter (rust-analyzer `check.extraArgs`), space-separated.
+    pub check_args: String,
     /// Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated.
     pub rustfmt_args: String,
     /// `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`).
@@ -1985,6 +1987,7 @@ impl Default for RustSettings {
             stdlib: String::new(),
             check_on_save: true,
             check_command: "check".into(),
+            check_args: String::new(),
             rustfmt_args: String::new(),
             test_runner: "cargo".into(),
             features: Vec::new(),

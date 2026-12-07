@@ -16069,6 +16069,8 @@ export type RustSettings = {
 	checkOnSave?: boolean,
 	/**  `check` | `clippy` (rust-analyzer `check.command`). */
 	checkCommand?: string,
+	/**  Extra arguments for the external linter (rust-analyzer `check.extraArgs`), space-separated. */
+	checkArgs?: string,
 	/**  Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated. */
 	rustfmtArgs?: string,
 	/**  `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`). */
