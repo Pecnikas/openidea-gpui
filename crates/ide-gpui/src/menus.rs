@@ -29,6 +29,8 @@ actions!(
         ViewRun,
         ViewDebug,
         RunSelected,
+        RunContext,
+        DebugContext,
         StopSelected,
         BuildProject,
         NewConfiguration,
@@ -264,6 +266,8 @@ pub fn menus() -> Vec<Menu> {
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_owned().into(), items, disabled: false };
     let mut run = vec![
         MenuItem::action("Run", RunSelected),
+        MenuItem::action("Run Context Configuration", RunContext),
+        MenuItem::action("Debug Context Configuration", DebugContext),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::separator(),

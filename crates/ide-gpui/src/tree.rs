@@ -1727,11 +1727,7 @@ impl Tree {
                 let big = std::fs::metadata(path).map_or(true, |m| m.len() as usize > crate::targets::MAX_SCAN);
                 let text = if big { String::new() } else { std::fs::read_to_string(path).unwrap_or_default() };
                 let found = crate::targets::find(&rel, &text);
-                let pick = found
-                    .iter()
-                    .find(|t| t.kind == crate::targets::Kind::Main)
-                    .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite));
-                pick.cloned()
+                crate::targets::context_target(&rel, &found)
             }
             _ => None,
         };

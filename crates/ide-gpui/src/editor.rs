@@ -1050,6 +1050,37 @@ impl DocView {
         );
     }
 
+    /// The path of the file inside the project, as the run targets want it.
+    fn run_rel(&self) -> String {
+        let rel = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
+        rel.to_string_lossy().into_owned()
+    }
+
+    /// What Run Context Configuration runs here (web `run.runContext`): the test or suite on the caret's line, else
+    /// the file's `main`, its first suite, or the file itself (a JavaScript program).
+    pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
+        if !crate::targets::has_language(&self.path) {
+            return None;
+        }
+        let rel = self.run_rel();
+        let state = self.state.read(cx);
+        let found = crate::targets::find(&rel, &state.text().to_string());
+        let row = state.cursor_position().line;
+        found
+            .iter()
+            .find(|t| t.row == row && t.kind != crate::targets::Kind::Main)
+            .cloned()
+            .or_else(|| crate::targets::context_target(&rel, &found))
+    }
+
+    fn run_context(&mut self, debug: bool, cx: &mut Context<Self>) {
+        let config = self.context_target(cx).and_then(|t| crate::targets::config(&t, &self.path, &self.run_rel()));
+        if let Some(config) = config {
+            let config = Box::new(config);
+            cx.emit(if debug { DocEvent::Debug(config) } else { DocEvent::Run(config) });
+        }
+    }
+
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let range = {
             let s = self.state.read(cx);
@@ -2395,6 +2426,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::RunContext, _, cx| this.run_context(false, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::DebugContext, _, cx| this.run_context(true, cx)))
             .on_action(
                 cx.listener(|this, _: &crate::templates::InsertLiveTemplate, w, cx| this.insert_live_template(w, cx)),
             )

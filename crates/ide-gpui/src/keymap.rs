@@ -212,6 +212,9 @@ pub fn bind(cx: &mut App) {
         // run.run, run.debug, run.stop; a terminal keeps ctrl-r and ctrl-d for the shell
         KeyBinding::new("ctrl-r", RunSelected, ws),
         KeyBinding::new("ctrl-d", StartDebug, ws),
+        // run.runContext / run.debugContext
+        KeyBinding::new("ctrl-shift-r", RunContext, ed),
+        KeyBinding::new("ctrl-shift-d", DebugContext, ed),
         KeyBinding::new("ctrl-r", NoAction, Some("Terminal")),
         KeyBinding::new("ctrl-d", NoAction, Some("Terminal")),
         KeyBinding::new("cmd-f", crate::term::Find, Some("Terminal")),
