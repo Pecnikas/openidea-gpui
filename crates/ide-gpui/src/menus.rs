@@ -263,6 +263,7 @@ pub fn debug_items() -> Vec<MenuItem> {
 pub fn menus() -> Vec<Menu> {
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_owned().into(), items, disabled: false };
     let mut run = vec![
+        MenuItem::action("Run Anything\u{2026}", crate::runany::RunAnything),
         MenuItem::action("Run", RunSelected),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),

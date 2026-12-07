@@ -1,0 +1,357 @@
+//! A pick list with a filter field at the top of the window (New Scratch File's languages, Run Anything,
+//! New from Template). Up, Down and Escape are the quick open's keys; Enter picks the selected row, or the typed
+//! text when the list allows free text and nothing matches.
+
+use crate::quick::{QuickClose, QuickDown, QuickUp};
+use crate::theme::{self, metrics};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::rc::Rc;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    pub label: String,
+    pub detail: String,
+    pub icon: Option<&'static str>,
+    /// A heading drawn above the item when it differs from the one before.
+    pub section: Option<String>,
+}
+
+impl Item {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self { label: label.into(), ..Self::default() }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn section(mut self, section: impl Into<String>) -> Self {
+        self.section = Some(section.into());
+        self
+    }
+}
+
+/// What was picked: an item by its index in the list given to [`Chooser::show`], or the typed text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Picked {
+    Item(usize),
+    Text(String),
+}
+
+type OnPick = Rc<dyn Fn(Picked, &mut Window, &mut App)>;
+
+/// The indices of `items` whose label (or detail) matches `query`: sections keep their order, the best match
+/// first within each; all of them in order for no query. `per_section` caps the rows of each section.
+pub fn filter(items: &[Item], query: &str, per_section: Option<usize>) -> Vec<usize> {
+    let query = query.trim();
+    let rank = |i: usize| items.iter().position(|x| x.section == items[i].section).unwrap_or(i);
+    let ordered: Vec<usize> = if query.is_empty() { (0..items.len()).collect() } else { scored(items, query, rank) };
+    let Some(cap) = per_section else { return ordered };
+    let mut count: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    ordered
+        .into_iter()
+        .filter(|i| {
+            let n = count.entry(rank(*i)).or_default();
+            *n += 1;
+            *n <= cap
+        })
+        .collect()
+}
+
+fn scored(items: &[Item], query: &str, rank: impl Fn(usize) -> usize) -> Vec<usize> {
+    let mut scored: Vec<(i32, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let label = crate::fuzzy::fuzzy(query, &item.label).map(|m| m.score);
+            let detail = crate::fuzzy::fuzzy(query, &item.detail).map(|m| m.score - 1000);
+            label.or(detail).map(|s| (s, i))
+        })
+        .collect();
+    scored.sort_by(|a, b| rank(a.1).cmp(&rank(b.1)).then(b.0.cmp(&a.0)).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, i)| i).collect()
+}
+
+pub struct Chooser {
+    input: Entity<InputState>,
+    title: SharedString,
+    items: Vec<Item>,
+    shown: Vec<usize>,
+    selected: usize,
+    free_text: bool,
+    per_section: Option<usize>,
+    open: bool,
+    on_pick: Option<OnPick>,
+    restore: Option<FocusHandle>,
+    _sub: Subscription,
+}
+
+impl Chooser {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => this.refilter(cx),
+            InputEvent::PressEnter { .. } => this.pick(window, cx),
+            _ => {}
+        });
+        Self {
+            input,
+            title: SharedString::default(),
+            items: Vec::new(),
+            shown: Vec::new(),
+            selected: 0,
+            free_text: false,
+            per_section: None,
+            open: false,
+            on_pick: None,
+            restore: None,
+            _sub: sub,
+        }
+    }
+
+    /// Opens the list. `free_text`: Enter with no matching row hands the typed text to `on_pick`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        title: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        items: Vec<Item>,
+        free_text: bool,
+        on_pick: impl Fn(Picked, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore = window.focused(cx);
+        self.title = title.into();
+        self.items = items;
+        self.free_text = free_text;
+        self.per_section = None;
+        self.on_pick = Some(Rc::new(on_pick));
+        self.open = true;
+        let placeholder = placeholder.into();
+        self.input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.set_placeholder(placeholder, window, cx);
+            s.focus(window, cx);
+        });
+        self.refilter(cx);
+    }
+
+    /// Caps the rows each section shows (Run Anything shows eight per group).
+    pub fn set_per_section(&mut self, cap: Option<usize>, cx: &mut Context<Self>) {
+        self.per_section = cap;
+        self.refilter(cx);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The labels of the rows on screen, in order.
+    pub fn labels(&self) -> Vec<String> {
+        self.shown.iter().map(|i| self.items[*i].label.clone()).collect()
+    }
+
+    pub fn selected_label(&self) -> Option<&str> {
+        self.shown.get(self.selected).map(|i| self.items[*i].label.as_str())
+    }
+
+    pub fn set_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+        self.refilter(cx);
+    }
+
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value().to_string();
+        self.shown = filter(&self.items, &query, self.per_section);
+        self.selected = 0;
+        cx.notify();
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.shown.is_empty() {
+            return;
+        }
+        let n = self.shown.len() as isize;
+        self.selected = (self.selected as isize + by).rem_euclid(n) as usize;
+        cx.notify();
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.on_pick = None;
+        if let Some(handle) = self.restore.take() {
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Picks the selected row (or the typed text); the list closes first.
+    pub fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().trim().to_string();
+        let picked = match self.shown.get(self.selected) {
+            Some(i) => Picked::Item(*i),
+            None if self.free_text && !text.is_empty() => Picked::Text(text),
+            None => return,
+        };
+        self.choose(picked, window, cx);
+    }
+
+    fn choose(&mut self, picked: Picked, window: &mut Window, cx: &mut Context<Self>) {
+        let run = self.on_pick.clone();
+        self.close(window, cx);
+        if let Some(run) = run {
+            window.defer(cx, move |window, cx| run(picked, window, cx));
+        }
+    }
+}
+
+impl Render for Chooser {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = *theme::palette(cx);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut section: Option<&str> = None;
+        for (row, &i) in self.shown.iter().enumerate().take(200) {
+            let item = &self.items[i];
+            if item.section.as_deref() != section {
+                section = item.section.as_deref();
+                if let Some(title) = section {
+                    rows.push(
+                        div()
+                            .px_2()
+                            .pt_1()
+                            .text_size(metrics::FS_SMALL)
+                            .text_color(p.fg_muted)
+                            .child(title.to_owned())
+                            .into_any_element(),
+                    );
+                }
+            }
+            rows.push(
+                div()
+                    .id(("chooser-row", row))
+                    .debug_selector(move || format!("chooser-row-{row}"))
+                    .h(px(26.))
+                    .px_2()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .flex_none()
+                    .rounded(metrics::control_radius())
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .when(row == self.selected, |d| d.bg(p.selected))
+                    .when(row != self.selected, |d| d.hover(|d| d.bg(p.hover)))
+                    .children(item.icon.map(|name| crate::icons::icon(name, metrics::ICON, cx)))
+                    .child(div().flex_none().child(item.label.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(metrics::FS_SMALL)
+                            .text_color(p.fg_secondary)
+                            .child(item.detail.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose(Picked::Item(i), window, cx)))
+                    .into_any_element(),
+            );
+        }
+        let empty = self.shown.is_empty().then(|| {
+            let text = if self.free_text { "Press Enter to run the typed text" } else { "Nothing found" };
+            div().px_2().py_1().text_color(p.fg_muted).child(text)
+        });
+        div()
+            .key_context("QuickOpen")
+            .on_action(cx.listener(|this, _: &QuickUp, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &QuickDown, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &QuickClose, window, cx| this.close(window, cx)))
+            .absolute()
+            .top(px(50.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("chooser")
+                    .debug_selector(|| "chooser".into())
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
+                    .w(px(520.))
+                    .p_2()
+                    .gap_1()
+                    .flex()
+                    .flex_col()
+                    .rounded(metrics::POPUP_RADIUS)
+                    .border_1()
+                    .border_color(p.border_popup)
+                    .bg(p.popup)
+                    .shadow_lg()
+                    .child(div().px_1().text_color(p.fg_secondary).child(self.title.clone()))
+                    .child(Input::new(&self.input))
+                    .child(
+                        div()
+                            .id("chooser-list")
+                            .max_h(px(360.))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .children(rows)
+                            .children(empty),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn an_empty_query_keeps_the_order_and_a_query_ranks_the_labels_first() {
+        let items = vec![
+            Item::new("Python").detail("py"),
+            Item::new("Rust").detail("rs"),
+            Item::new("Text").detail("python-like"),
+        ];
+        assert_eq!(filter(&items, "", None), [0, 1, 2]);
+        assert_eq!(filter(&items, "rus", None), [1]);
+        assert_eq!(filter(&items, "pyth", None), [0, 2], "a detail match comes after a label match");
+        assert!(filter(&items, "zzz", None).is_empty());
+    }
+
+    #[test]
+    fn sections_keep_their_order_and_their_cap() {
+        let items = vec![
+            Item::new("make b").section("Recent"),
+            Item::new("make").section("Configs"),
+            Item::new("make a").section("Recent"),
+            Item::new("make c").section("Recent"),
+        ];
+        assert_eq!(filter(&items, "make", None), [0, 2, 3, 1], "a better match never jumps over its section");
+        assert_eq!(filter(&items, "", Some(2)), [0, 1, 2]);
+    }
+}

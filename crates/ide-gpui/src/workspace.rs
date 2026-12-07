@@ -262,8 +262,11 @@ pub struct Workspace {
     quick: Entity<QuickOpen>,
     everywhere: Entity<crate::everywhere::Everywhere>,
     find_popup: Entity<FindPopup>,
+    /// The pick list of New Scratch File, Run Anything and New from Template.
+    chooser: Entity<crate::chooser::Chooser>,
     search_panel: Entity<SearchPanel>,
     double_shift: crate::everywhere::DoubleShift,
+    double_ctrl: crate::everywhere::DoubleShift,
     git_bar: Entity<GitBar>,
     sync_dialog: Entity<SyncDialog>,
     conflicts: Entity<ConflictsDialog>,
@@ -367,6 +370,7 @@ impl Workspace {
         });
         let search_panel = cx.new(|cx| SearchPanel::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let find_popup = cx.new(|cx| FindPopup::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
+        let chooser = cx.new(|cx| crate::chooser::Chooser::new(window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Project, tree.clone().into()),
             (ToolId::Structure, cx.new(|cx| crate::structure::StructurePanel::new(editors.clone(), window, cx)).into()),
@@ -500,7 +504,10 @@ impl Workspace {
                     this.save_session(cx);
                 }
             }),
-            cx.observe_keystrokes(|this, _, _, _| this.double_shift.key()),
+            cx.observe_keystrokes(|this, _, _, _| {
+                this.double_shift.key();
+                this.double_ctrl.key();
+            }),
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
@@ -622,8 +629,10 @@ impl Workspace {
             quick,
             everywhere,
             find_popup: find_popup.clone(),
+            chooser,
             search_panel: search_panel.clone(),
             double_shift: Default::default(),
+            double_ctrl: Default::default(),
             git_bar,
             sync_dialog,
             conflicts,
@@ -1974,6 +1983,54 @@ impl Workspace {
     pub fn whats_new_page(&self) -> Option<&Entity<crate::whatsnew::WhatsNewPage>> {
         self.whats_new.as_ref()
     }
+
+    /// Run Anything: recent command lines and the run configurations; a typed line runs through the shell.
+    pub fn run_anything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let file = crate::runany::history_file(&self.backend.dirs.data, &root);
+        let history = crate::runany::read_history(&file);
+        let run = self.run_bar.read(cx).run().clone();
+        let configs = run.read(cx).configs().to_vec();
+        let (items, targets) = crate::runany::rows(&history, &configs);
+        let me = cx.weak_entity();
+        self.chooser.update(cx, |c, cx| {
+            c.show(
+                "Run Anything",
+                "Command or run configuration",
+                items,
+                true,
+                move |picked, _, cx| {
+                    let target = match picked {
+                        crate::chooser::Picked::Item(i) => targets[i].clone(),
+                        crate::chooser::Picked::Text(line) => crate::runany::Target::Line(line),
+                    };
+                    me.update(cx, |this, cx| this.run_target(target, cx)).ok();
+                },
+                window,
+                cx,
+            );
+            c.set_per_section(Some(crate::runany::GROUP_LIMIT), cx);
+        });
+    }
+
+    pub fn run_target(&mut self, target: crate::runany::Target, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let run = self.run_bar.read(cx).run().clone();
+        let config = match target {
+            crate::runany::Target::Config(id) => run.read(cx).configs().iter().find(|c| c.id == id).cloned(),
+            crate::runany::Target::Line(line) => {
+                crate::runany::push_history(&crate::runany::history_file(&self.backend.dirs.data, &root), &line);
+                Some(crate::runany::shell_config(&line, &root))
+            }
+        };
+        let Some(config) = config else { return };
+        self.show_tool(ToolId::Run, cx);
+        cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+    }
+
+    pub fn chooser(&self) -> &Entity<crate::chooser::Chooser> {
+        &self.chooser
+    }
     pub fn stay_restricted(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.project.as_mut() {
             p.banner_dismissed = true;
@@ -2285,6 +2342,10 @@ impl Render for Workspace {
                 if this.double_shift.modifiers(m.shift, others, std::time::Instant::now()) {
                     this.search_everywhere(crate::everywhere::Tab::All, window, cx);
                 }
+                let not_ctrl = m.shift || m.alt || m.platform || m.function;
+                if this.double_ctrl.modifiers(m.control, not_ctrl, std::time::Instant::now()) {
+                    this.run_anything(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.quick_open(Mode::Files, window, cx)))
             .on_action(cx.listener(|this, _: &RecentFiles, window, cx| this.quick_open(Mode::Recent, window, cx)))
@@ -2309,6 +2370,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
             .on_action(cx.listener(|this, _: &crate::trust::ManageTrustedLocations, window, cx| {
                 this.manage_trusted_locations(window, cx)
             }));
@@ -2781,6 +2843,7 @@ impl Render for Workspace {
             .child(self.quick.clone())
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
+            .child(self.chooser.clone())
             .child(self.sync_dialog.clone())
             .child(self.conflicts.clone())
             .children(self.trust_dialog.clone())
