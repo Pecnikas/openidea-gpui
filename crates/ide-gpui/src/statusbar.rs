@@ -367,7 +367,7 @@ impl StatusBar {
     }
 
     /// The project settings file, where the interpreter is stored, until the Settings window has its page.
-    fn interpreter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn interpreter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.backend.host.clone();
         let file = host
             .project(&self.backend.window)
@@ -837,6 +837,13 @@ impl StatusBar {
                         cx.listener(|this, _, window, cx| {
                             this.close(cx);
                             this.interpreter_settings(window, cx);
+                        }),
+                    ))
+                    .child(row("python-packages".into(), "Manage Packages\u{2026}".into(), false, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.close(cx);
+                            let tool = crate::workspace::ToolId::PythonPackages;
+                            this.workspace.update(cx, |w, cx| w.open_tool(tool, window, cx)).ok();
                         }),
                     ))
                     .into_any_element()

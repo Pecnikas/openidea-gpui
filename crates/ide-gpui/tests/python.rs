@@ -1,7 +1,8 @@
 //! Python with the real tools: the project interpreter of the status bar against basedpyright, and
 //! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest,
 //! debug sessions through debugpy, the editor's code intelligence through basedpyright and Ruff, run
-//! configurations on the project interpreter, and new environments made with venv and uv.
+//! configurations on the project interpreter, new environments made with venv and uv, and the Python
+//! Packages tool window installing through pip and uv.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
@@ -1530,4 +1531,109 @@ fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mu
         o.read_with(cx, |o, _| o.log().iter().any(|n| n.text == "The fixture is defined outside the project"))
     });
     assert!(!view.read_with(&rig.cx, |v, _| v.rename_active()));
+}
+
+/// Opens Python Packages and waits for the list of `python`'s packages.
+fn packages_panel(rig: &mut Rig, python: &Path) -> Entity<ide_gpui::pypackages::PackagesPanel> {
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    rig.cx.update(|window, _| window.refresh());
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.python_packages());
+    let (p, want) = (panel.clone(), python.to_path_buf());
+    rig.until("the package list", move |cx| {
+        cx.update(|window, _| window.refresh());
+        p.read_with(cx, |p, _| p.python.as_deref() == Some(want.as_path()) && !p.loading() && p.packages.is_some())
+    });
+    panel
+}
+
+fn version_of(rig: &Rig, panel: &Entity<ide_gpui::pypackages::PackagesPanel>, name: &str) -> Option<String> {
+    panel.read_with(&rig.cx, |p, _| {
+        p.packages.as_ref().and_then(|list| list.iter().find(|q| q.name == name).map(|q| q.version.clone()))
+    })
+}
+
+/// Runs `op` on `requirement` in the panel and waits for the list after it.
+fn package_job(
+    rig: &mut Rig,
+    panel: &Entity<ide_gpui::pypackages::PackagesPanel>,
+    op: ide_gpui::pypackages::Op,
+    requirement: &str,
+) {
+    let requirement = requirement.to_owned();
+    panel.update_in(&mut rig.cx, |p, _, cx| p.run(op, requirement, false, cx));
+    assert!(panel.read_with(&rig.cx, |p, _| p.job.is_some()), "the job starts");
+    let p = panel.clone();
+    rig.until("the job and the list after it", move |cx| {
+        p.read_with(cx, |p, _| p.job.is_none() && !p.loading() && p.packages.is_some())
+    });
+    let error = panel.read_with(&rig.cx, |p, _| p.job_error.clone());
+    assert_eq!(error, None, "log: {:?}", panel.read_with(&rig.cx, |p, _| p.log.clone()));
+}
+
+fn imports(python: &Path, module: &str) -> bool {
+    let check =
+        Command::new(python).args(["-c", &format!("import {module}")]).stderr(std::process::Stdio::null()).status();
+    check.unwrap().success()
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with venv and pip"]
+fn python_packages_lists_installs_and_uninstalls_with_pip(cx: &mut TestAppContext) {
+    use ide_gpui::pypackages::{Op, Row};
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let env = project.join(".venv");
+        venv_with(&env, None, true);
+        offline_wheel(&project.join("wheels"), "tinypkg", &env);
+    });
+    rig.trust();
+    let python = rig.project().join(".venv/bin/python");
+    let panel = packages_panel(&mut rig, &python);
+
+    // pip comes with the interpreter: listed with the version `pip --version` gives.
+    let out = Command::new(&python).args(["-m", "pip", "--version"]).output().unwrap();
+    let pip = String::from_utf8(out.stdout).unwrap().split_whitespace().nth(1).unwrap().to_owned();
+    assert_eq!(version_of(&rig, &panel, "pip"), Some(pip));
+    assert_eq!(version_of(&rig, &panel, "tinypkg"), None);
+
+    package_job(&mut rig, &panel, Op::Install, "tinypkg");
+    assert_eq!(version_of(&rig, &panel, "tinypkg"), Some("1.0".into()));
+    assert!(imports(&python, "tinypkg"), "installed into the project's venv");
+    assert!(panel.read_with(&rig.cx, |p, _| !p.log.is_empty()), "pip's output is shown");
+
+    // Searching finds it among the installed packages.
+    let query = panel.read_with(&rig.cx, |p, _| p.query.clone());
+    query.update_in(&mut rig.cx, |s, window, cx| s.set_value("Tiny", window, cx));
+    let (installed, _) = panel.read_with(&rig.cx, |p, cx| p.rows(cx));
+    assert!(matches!(installed.as_slice(), [Row::Installed { name, .. }] if name == "tinypkg"), "{installed:?}");
+
+    package_job(&mut rig, &panel, Op::Uninstall, "tinypkg");
+    assert_eq!(version_of(&rig, &panel, "tinypkg"), None);
+    assert!(!imports(&python, "tinypkg"), "removed from the project's venv");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs uv and python3"]
+fn python_packages_installs_through_uv_into_an_environment_without_pip(cx: &mut TestAppContext) {
+    use ide_gpui::pypackages::Op;
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let ok = Command::new("uv").args(["venv", "--quiet"]).arg(project.join(".venv")).status().unwrap().success();
+        assert!(ok, "uv venv");
+        offline_wheel(&project.join("wheels"), "tinypkg", &project.join(".venv"));
+    });
+    rig.trust();
+    let root = rig.project();
+    let python = root.join(".venv/bin/python");
+    assert!(!imports(&python, "pip"), "uv makes environments without pip");
+    let panel = packages_panel(&mut rig, &python);
+    assert_eq!(version_of(&rig, &panel, "tinypkg"), None);
+
+    let wheel = root.join("wheels/tinypkg-1.0-py3-none-any.whl");
+    package_job(&mut rig, &panel, Op::Install, &wheel.to_string_lossy());
+    assert_eq!(version_of(&rig, &panel, "tinypkg"), Some("1.0".into()));
+    assert!(imports(&python, "tinypkg"), "installed into the project's venv");
+
+    package_job(&mut rig, &panel, Op::Uninstall, "tinypkg");
+    assert_eq!(version_of(&rig, &panel, "tinypkg"), None);
 }

@@ -119,11 +119,12 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    PythonPackages,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -135,6 +136,7 @@ impl ToolId {
         ToolId::Debug,
         ToolId::Problems,
         ToolId::Todo,
+        ToolId::PythonPackages,
         ToolId::Git,
         ToolId::Hierarchy,
     ];
@@ -149,6 +151,7 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::PythonPackages => "Python Packages",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -181,6 +184,7 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::PythonPackages => "package",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -211,7 +215,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::PythonPackages => None,
         }
     }
 }
@@ -379,6 +383,14 @@ impl Workspace {
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::PythonPackages,
+                cx.new(|cx| {
+                    let (b, e, o) = (backend.clone(), editors.clone(), overlay.clone());
+                    crate::pypackages::PackagesPanel::new(b, e, o, weak.clone(), window, cx)
+                })
+                .into(),
+            ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -2039,6 +2051,10 @@ impl Workspace {
 
     pub fn todo(&self) -> Entity<crate::todo::TodoPanel> {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
+    }
+
+    pub fn python_packages(&self) -> Entity<crate::pypackages::PackagesPanel> {
+        self.panel(ToolId::PythonPackages).downcast().expect("the Python packages panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {

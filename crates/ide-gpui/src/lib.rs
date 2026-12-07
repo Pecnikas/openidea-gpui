@@ -57,6 +57,7 @@ pub mod quick;
 pub mod quickdoc;
 pub mod recovery;
 pub mod rename;
+pub mod pypackages;
 pub mod requirements;
 pub mod run;
 pub mod runtypes;
