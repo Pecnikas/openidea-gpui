@@ -66,6 +66,7 @@ pub mod runtypes;
 pub mod scratch;
 pub mod search;
 pub mod serial;
+pub mod services;
 pub mod session;
 pub mod signals;
 pub mod snippet;

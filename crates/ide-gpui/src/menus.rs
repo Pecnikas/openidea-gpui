@@ -105,6 +105,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewFind, |this, window, cx| this.open_tool(ToolId::Search, window, cx));
     on!(true, ViewCommit, |this, window, cx| this.open_tool(ToolId::Commit, window, cx));
     on!(true, ViewGit, |this, window, cx| this.open_tool(ToolId::Git, window, cx));
+    on!(true, crate::services::ViewServices, |this, window, cx| this.open_tool(ToolId::Services, window, cx));
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
     on!(true, crate::db::ViewDatabase, |this, window, cx| this.open_tool(ToolId::Database, window, cx));
@@ -216,6 +217,7 @@ fn tools() -> Vec<MenuItem> {
     vec![
         MenuItem::action("Project", ViewProject),
         MenuItem::action("Git", ViewGit),
+        MenuItem::action("Services", crate::services::ViewServices),
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
         MenuItem::action("Database", crate::db::ViewDatabase),

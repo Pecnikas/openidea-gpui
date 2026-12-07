@@ -6763,6 +6763,7 @@ dependencies = [
  "ide-core",
  "ide-dap",
  "ide-db",
+ "ide-docker",
  "ide-github",
  "ide-gpui",
  "ide-host",

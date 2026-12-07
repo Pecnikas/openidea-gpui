@@ -119,11 +119,12 @@ pub enum ToolId {
     Hierarchy,
     Todo,
     Database,
+    Services,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 14] = [
+    pub const ALL: [ToolId; 15] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -135,6 +136,7 @@ impl ToolId {
         ToolId::Debug,
         ToolId::Problems,
         ToolId::Todo,
+        ToolId::Services,
         ToolId::Git,
         ToolId::Hierarchy,
         ToolId::Database,
@@ -156,6 +158,7 @@ impl ToolId {
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
             ToolId::Database => "Database",
+            ToolId::Services => "Services",
         }
     }
 
@@ -189,6 +192,7 @@ impl ToolId {
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
             ToolId::Database => "toolwindow-database",
+            ToolId::Services => "toolwindow-services",
         }
     }
 
@@ -211,6 +215,7 @@ impl ToolId {
             ToolId::Debug => Some("\u{2318}5"),
             ToolId::Problems => Some("\u{2318}6"),
             ToolId::Structure => Some("\u{2318}7"),
+            ToolId::Services => Some("\u{2318}8"),
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
@@ -406,6 +411,7 @@ impl Workspace {
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Database, database.clone().into()),
+            (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
             (ToolId::Run, run.clone().into()),
@@ -816,6 +822,10 @@ impl Workspace {
         self.panel(ToolId::Git).downcast().expect("the log panel")
     }
 
+
+    pub fn services_panel(&self) -> Entity<crate::services::ServicesPanel> {
+        self.panel(ToolId::Services).downcast().expect("the services panel")
+    }
 
     pub fn database_panel(&self) -> Entity<crate::db::DatabasePanel> {
         self.panel(ToolId::Database).downcast().expect("the database panel")

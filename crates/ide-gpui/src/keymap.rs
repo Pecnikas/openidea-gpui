@@ -210,6 +210,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-8", crate::bookmarks::GotoMnemonic8, ws),
         KeyBinding::new("ctrl-shift-9", crate::bookmarks::ToggleMnemonic9, ws),
         KeyBinding::new("ctrl-9", crate::bookmarks::GotoMnemonic9, ws),
+        KeyBinding::new("cmd-8", crate::services::ViewServices, ws),
         KeyBinding::new("cmd-9", ViewGit, ws),
         KeyBinding::new("alt-f12", ViewTerminal, ws),
         // run.run, run.debug, run.stop; a terminal keeps ctrl-r and ctrl-d for the shell
