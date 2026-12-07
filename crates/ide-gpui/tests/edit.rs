@@ -455,3 +455,62 @@ fn shift_pressed_twice_alone_opens_search_everywhere_on_the_all_tab(cx: &mut Tes
     assert!(everywhere.read_with(&rig.cx, |e, _| e.is_open()));
     assert_eq!(everywhere.read_with(&rig.cx, |e, _| e.tab()), ide_gpui::everywhere::Tab::All);
 }
+
+#[gpui_kit::test]
+fn double_alt_then_down_adds_a_caret_below(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let mut rig = rig_with(cx, &files(&[("a.rs", "abcd\nabcd\nabcd\n")]));
+    open(&mut rig, "a.rs");
+    select(&mut rig, 1..1);
+    let alt = Modifiers { alt: true, ..Default::default() };
+    rig.cx.simulate_modifiers_change(alt);
+    rig.cx.simulate_modifiers_change(Modifiers::none());
+    rig.cx.simulate_modifiers_change(alt);
+    press(&mut rig, "alt-down");
+    rig.cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(carets(&rig).len(), 2);
+    assert!(carets(&rig).contains(&(6..6)));
+}
+
+#[gpui_kit::test]
+fn cmd_shift_8_turns_column_mode_on_and_off(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &files(&[("a.rs", "ab\ncd\n")]));
+    open(&mut rig, "a.rs");
+    let column = |rig: &Rig| view(rig).read_with(&rig.cx, |v, cx| v.state.read(cx).is_column_mode());
+    assert!(!column(&rig));
+    press(&mut rig, "cmd-shift-8");
+    assert!(column(&rig));
+    press(&mut rig, "cmd-shift-8");
+    assert!(!column(&rig));
+}
+
+#[gpui_kit::test]
+fn alt_drag_selects_the_same_columns_on_every_row(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point};
+    let mut rig = rig_with(cx, &files(&[("a.rs", "abcdefghijkl\nabcdefghijkl\nabcdefghijkl\n")]));
+    open(&mut rig, "a.rs");
+    select(&mut rig, 0..0);
+    rig.cx.run_until_parked();
+    let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+    // From the middle of row 0's third character to the middle of row 2's seventh.
+    let (a, b) = state.read_with(&rig.cx, |s, _| (s.range_to_bounds(&(2..3)), s.range_to_bounds(&(32..33))));
+    let (from, to) = (a.expect("laid out").center(), b.expect("laid out").center());
+    let alt = Modifiers { alt: true, ..Default::default() };
+    rig.cx.simulate_mouse_down(from, MouseButton::Left, alt);
+    for step in 1..=4 {
+        let f = step as f32 / 4.;
+        let at = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        rig.cx.simulate_mouse_move(at, MouseButton::Left, alt);
+    }
+    rig.cx.simulate_mouse_up(to, MouseButton::Left, alt);
+    rig.cx.run_until_parked();
+    let mut list = carets(&rig);
+    list.sort_by_key(|r| r.start);
+    assert_eq!(list.len(), 3, "{list:?}");
+    let width = list[0].len();
+    assert!(width > 0, "{list:?}");
+    for (row, range) in list.iter().enumerate() {
+        assert_eq!(range.len(), width, "{list:?}");
+        assert_eq!(range.start - row * 13, list[0].start, "{list:?}");
+    }
+}
