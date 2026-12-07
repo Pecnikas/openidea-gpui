@@ -108,7 +108,6 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Not notarized, ad-hoc signed.
 - The six manual-only rows and two partial rows listed under Status.
 - Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
-- A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
 - Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.

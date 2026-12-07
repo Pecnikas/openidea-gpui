@@ -61,6 +61,8 @@ pub enum DocEvent {
     Debug(Box<ide_run::RunConfig>),
     Saved,
     SaveFailed(String),
+    /// The text was written to this other file (Save As of a recovered file that no longer exists): open it there.
+    SavedAs(PathBuf),
     Refactoring {
         id: u32,
         redo: bool,
@@ -153,6 +155,8 @@ pub struct DocView {
     pub iface: Option<crate::javadlg::InterfaceCard>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
+    /// Recovered unsaved text of a file that no longer exists on disk.
+    pub gone: bool,
     sync: DocSync,
     pub(crate) provider: Option<Rc<Provider>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -377,6 +381,7 @@ impl DocView {
                 None
             },
             conflict: None,
+            gone: false,
             sync: DocSync::new(&info.text, info.version),
             provider,
             snippet: None,
@@ -1337,6 +1342,41 @@ impl DocView {
         self.pump(cx);
     }
 
+    /// Asks for a file and writes the text there; the tab then moves to that file.
+    pub fn save_as(&mut self, cx: &mut Context<Self>) {
+        let dir = self.path.ancestors().skip(1).find(|d| d.is_dir()).map(Path::to_path_buf);
+        let dir = dir.or_else(|| self.root.clone()).unwrap_or_else(std::env::temp_dir);
+        let asked = cx.prompt_for_new_path(&dir, Some(&self.name()));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = asked.await else { return };
+            this.update(cx, |this, cx| this.write_as(path, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Writes the text, with this document's encoding, to `path`.
+    pub fn write_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let (text, encoding, bom) = (self.text(cx), self.encoding.clone(), self.has_bom);
+        let task = cx.background_spawn({
+            let path = path.clone();
+            async move {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(ide_core::IdeError::from)?;
+                }
+                ide_vfs::save_text(&path, &text, &encoding, bom)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |_, cx| match result {
+                Ok(_) => cx.emit(DocEvent::SavedAs(path)),
+                Err(e) => cx.emit(DocEvent::SaveFailed(format!("{}: {}", path.display(), e.message))),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn recovery_touch(&mut self, cx: &mut Context<Self>) {
         if self.owner.is_some() {
             return;
@@ -1402,7 +1442,9 @@ impl DocView {
         if self.read_only || current == text {
             return self.recovery.delete(&self.path);
         }
-        if !self.backend_dirty && base.is_some_and(|b| b != recovery::hash(&current)) {
+        if !self.path.exists() {
+            (self.gone, self.conflict) = (true, Some(true));
+        } else if !self.backend_dirty && base.is_some_and(|b| b != recovery::hash(&current)) {
             self.conflict = Some(false);
         }
         self.base = base;
@@ -2137,7 +2179,7 @@ impl DocView {
                 self.saving = false;
                 match result {
                     Ok(()) => {
-                        self.conflict = None;
+                        (self.conflict, self.gone) = (None, false);
                         self.base = self.save_base.take().or(self.base);
                         cx.emit(DocEvent::Saved);
                     }
@@ -2263,7 +2305,34 @@ impl Render for DocView {
             self.decor.run_menu = None;
         }
         let theme = cx.theme();
-        let bar = self.conflict.map(|deleted| {
+        let gone = self.gone.then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .bg(theme.warning.opacity(0.2))
+                .debug_selector(|| "recovered-gone".to_owned())
+                .child(div().flex_1().min_w_0().truncate().child(format!(
+                    "{} no longer exists on disk. This is its unsaved text, recovered.",
+                    self.path.display()
+                )))
+                .child(
+                    Button::new("gone-save")
+                        .small()
+                        .label("Save")
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                )
+                .child(
+                    Button::new("gone-save-as")
+                        .small()
+                        .label("Save As\u{2026}")
+                        .on_click(cx.listener(|this, _, _, cx| this.save_as(cx))),
+                )
+        });
+        let bar = self.conflict.filter(|_| !self.gone).map(|deleted| {
             let text = if deleted { "This file was deleted on disk." } else { "This file changed on disk." };
             div()
                 .flex()
@@ -2515,6 +2584,7 @@ impl Render for DocView {
                 }
             }))
             .children(note)
+            .children(gone)
             .children(bar)
             .children(find_bar)
             .map(|d| crate::actions::attach(d, cx))
@@ -2607,7 +2677,8 @@ mod format_tests {
 }
 
 enum DocOp {
-    Open(PathBuf, futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>),
+    /// The path, and whether it is a recovered file that no longer exists.
+    Open(PathBuf, bool, futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>),
     Close(DocId),
 }
 
@@ -2790,9 +2861,17 @@ impl EditorArea {
             overlay,
             docs: Serial::new(services.backend.clone(), cx, |host, w, op| async move {
                 match op {
-                    DocOp::Open(path, reply) => {
+                    DocOp::Open(path, missing, reply) => {
                         let uri = path.to_string_lossy().into_owned();
-                        let opened = if ide_core::is_virtual_uri(&uri) {
+                        let opened = if missing {
+                            match host.project(&w) {
+                                Ok(project) => host
+                                    .blocking(move || project.documents.open_missing(&path))
+                                    .await
+                                    .map(|info| (info, false, Library::default())),
+                                Err(e) => Err(e),
+                            }
+                        } else if ide_core::is_virtual_uri(&uri) {
                             // The host caches the contents, so the second look costs nothing.
                             let document = ops::lsp::lsp_virtual_document(&host, &w, uri.clone()).await;
                             match document {
@@ -3392,7 +3471,8 @@ impl EditorArea {
             return self.changed(cx);
         }
         let (reply, answer) = futures::channel::oneshot::channel();
-        self.docs.push(DocOp::Open(path.clone(), reply));
+        let missing = self.recovered.contains_key(&path) && !path.exists();
+        self.docs.push(DocOp::Open(path.clone(), missing, reply));
         cx.spawn_in(window, async move |this, cx| {
             let opened = answer.await.unwrap_or_else(|_| Err(ide_core::IdeError::cancelled()));
             match opened {
@@ -3531,6 +3611,10 @@ impl EditorArea {
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
+            DocEvent::SavedAs(path) => {
+                self.remove(view, window, cx);
+                self.open(path.clone(), None, window, cx);
+            }
             DocEvent::OpenSources { from, to, at } => {
                 self.open(to.clone(), Some(*at), window, cx);
                 if self.tabs.iter().any(|t| t.read(cx).path == *to) {
