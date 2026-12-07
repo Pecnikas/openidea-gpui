@@ -8,6 +8,8 @@ pub enum Kind {
     Main,
     Test,
     Suite,
+    /// The whole file is the program (`node main.js`); not drawn in the gutter.
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -540,11 +542,58 @@ pub fn label(t: &Target) -> String {
     if t.kind == Kind::Main { "main".into() } else { t.name.clone() }
 }
 
+/// The file itself as a program, for files run whole (JavaScript: `node <file>`), when it is not a test file.
+pub fn file_target(rel: &str) -> Option<Target> {
+    let ext = Path::new(rel).extension()?.to_str()?;
+    if !matches!(ext, "js" | "mjs" | "cjs") || js_is_test_file(rel) {
+        return None;
+    }
+    let name = Path::new(rel).file_name()?.to_string_lossy().into_owned();
+    Some(Target { row: 0, kind: Kind::File, name, path: Vec::new() })
+}
+
+/// What Run Context Configuration runs in a file: its `main`, else its first suite, else the file itself.
+pub fn context_target(rel: &str, found: &[Target]) -> Option<Target> {
+    found
+        .iter()
+        .find(|t| t.kind == Kind::Main)
+        .or_else(|| found.iter().find(|t| t.kind == Kind::Suite))
+        .cloned()
+        .or_else(|| file_target(rel))
+}
+
+/// `node <file>` from its package folder, debugged with js-debug (web `jsRuntime` in `producers.ts`).
+fn node_file_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    file_target(rel)?;
+    let cwd = package_dir(file)?;
+    let script = file.strip_prefix(cwd).ok()?.to_string_lossy().into_owned();
+    Some(RunConfig {
+        id: format!("node:{rel}"),
+        name: target.name.clone(),
+        kind: "node".into(),
+        command: "node".into(),
+        args: vec![script],
+        cwd: Some(cwd.to_path_buf().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: Some("js-debug".into()),
+        allow_parallel: false,
+        extras: Default::default(),
+    })
+}
+
+/// The folder a Node.js program runs from: the nearest one above it with a `package.json`, else its own.
+fn package_dir(file: &Path) -> Option<&Path> {
+    let dir = file.parent()?;
+    Some(dir.ancestors().find(|d| d.join("package.json").is_file()).unwrap_or(dir))
+}
+
 pub fn title(t: &Target) -> String {
     match t.kind {
         Kind::Main => "Run 'main'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test => format!("Run '{}'", t.name),
+        Kind::Test | Kind::File => format!("Run '{}'", t.name),
     }
 }
 
@@ -589,11 +638,15 @@ fn main_config(target: &Target, file: &Path, project: &Path, module_dir: &Path) 
 
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    if target.kind == Kind::File {
+        return node_file_config(target, file, rel);
+    }
     let dir = file.parent()?;
     let mut command_override = None::<String>;
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
         match Path::new(rel).extension().and_then(|e| e.to_str())? {
             "rs" => match target.kind {
+                Kind::File => return None,
                 Kind::Main => {
                     let mut args = vec!["run".to_owned()];
                     let stem = file.file_stem()?.to_string_lossy().into_owned();
@@ -816,6 +869,45 @@ mod tests {
         );
         let cs = find("A.cs", "namespace N;\nclass T {\n  [Fact]\n  public void Adds() {}\n}\n");
         assert_eq!(summary(&cs), [(3, Kind::Suite, "N.T".into()), (3, Kind::Test, "N.T::Adds".into())]);
+    }
+
+    #[test]
+    fn a_javascript_program_runs_with_node_from_its_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, text) in [
+            ("package.json", "{}"),
+            ("src/main.js", ""),
+            ("tools/package.json", "{}"),
+            ("tools/bin/gen.mjs", ""),
+            ("loose/a.cjs", ""),
+        ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let run = |rel: &str| {
+            let t = context_target(rel, &find(rel, "console.log(1)\n")).unwrap();
+            assert_eq!((t.kind, title(&t)), (Kind::File, format!("Run '{}'", rel.rsplit('/').next().unwrap())));
+            let c = config(&t, &root.join(rel), rel).unwrap();
+            let cwd = c.cwd.as_ref().unwrap().0.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            (c.kind, c.command, c.args, cwd, c.debug_adapter, c.is_test)
+        };
+        let node = |args: &str, cwd: &str| {
+            ("node".into(), "node".into(), vec![args.to_owned()], cwd.to_owned(), Some("js-debug".into()), false)
+        };
+        assert_eq!(run("src/main.js"), node("src/main.js", ""));
+        assert_eq!(run("tools/bin/gen.mjs"), node("bin/gen.mjs", "tools"));
+        // Without a package of its own the nearest one above it: the project's.
+        assert_eq!(run("loose/a.cjs"), node("loose/a.cjs", ""));
+
+        // A test file runs its tests, a TypeScript or JSX file is not run as a program.
+        let test = "describe('a', () => {});\n";
+        assert_eq!(context_target("src/a.test.js", &find("src/a.test.js", test)).unwrap().kind, Kind::Suite);
+        assert!(context_target("src/a.ts", &find("src/a.ts", "")).is_none());
+        assert!(context_target("src/A.jsx", &find("src/A.jsx", "")).is_none());
+        // Other languages keep their own `main`.
+        let rs = find("src/main.rs", "fn main() {}\n");
+        assert_eq!(context_target("src/main.rs", &rs).unwrap().kind, Kind::Main);
     }
 
     #[test]

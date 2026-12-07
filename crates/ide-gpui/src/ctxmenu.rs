@@ -10,35 +10,39 @@ use crate::lsp::{
     RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp, RefactorPushDown,
     RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
 };
-use crate::menus::{GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow};
+use crate::menus::{
+    DebugContext, GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow, RunContext,
+};
 use crate::search::FindInFiles;
 use crate::workspace::SplitRight;
 use gpui_kit::component::input::{Copy, Cut, GoToDefinition, Paste, Position, ToggleCodeActions};
 use gpui_kit::*;
 
 pub enum Entry {
-    Item(&'static str, Box<dyn Action>, bool),
+    Item(SharedString, Box<dyn Action>, bool),
     Sub(&'static str, Vec<Entry>),
     Sep,
 }
 
 impl Entry {
-    pub fn label(&self) -> Option<&'static str> {
+    pub fn label(&self) -> Option<&str> {
         match self {
-            Entry::Item(label, ..) | Entry::Sub(label, _) => Some(label),
+            Entry::Item(label, ..) => Some(label.as_ref()),
+            Entry::Sub(label, _) => Some(label),
             Entry::Sep => None,
         }
     }
 }
 
-pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
-    let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
+/// `run`: the name of what Run Context Configuration runs here (`main.js`), when there is something.
+pub fn entries(selection: bool, read_only: bool, run: Option<&str>) -> Vec<Entry> {
+    let item = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
     let mut v = vec![item("Show Context Actions", Box::new(ToggleCodeActions)), Entry::Sep];
     if selection {
-        v.push(Entry::Item("Cut", Box::new(Cut), read_only));
+        v.push(Entry::Item("Cut".into(), Box::new(Cut), read_only));
         v.push(item("Copy", Box::new(Copy)));
     }
-    v.push(Entry::Item("Paste", Box::new(Paste), read_only));
+    v.push(Entry::Item("Paste".into(), Box::new(Paste), read_only));
     v.push(item("Column Selection Mode", Box::new(ToggleColumnMode)));
     v.push(Entry::Sep);
     if selection {
@@ -60,8 +64,8 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
         vec![item("Expand All", Box::new(UnfoldAll)), item("Collapse All", Box::new(FoldAll))],
     ));
     v.push(Entry::Sep);
-    v.push(Entry::Item("Rename\u{2026}", Box::new(RenameSymbol), read_only));
-    let edit = |label, action: Box<dyn Action>| Entry::Item(label, action, read_only);
+    v.push(Entry::Item("Rename\u{2026}".into(), Box::new(RenameSymbol), read_only));
+    let edit = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, read_only);
     v.push(Entry::Sub(
         "Refactor",
         vec![
@@ -83,6 +87,11 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
     ));
     v.push(edit("Generate\u{2026}", Box::new(GenerateCode)));
     v.push(Entry::Sep);
+    if let Some(name) = run {
+        v.push(Entry::Item(format!("Run '{name}'").into(), Box::new(RunContext), false));
+        v.push(Entry::Item(format!("Debug '{name}'").into(), Box::new(DebugContext), false));
+        v.push(Entry::Sep);
+    }
     v.push(item("Split Right", Box::new(SplitRight)));
     v.push(Entry::Sub(
         "Local History",
@@ -196,7 +205,8 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
         Menu::Text(at) => {
             let selection = !view.state.read(cx).selected_range().is_empty();
             let focus = view.state.read(cx).focus_handle(cx);
-            (at, rows(entries(selection, view.read_only), window, &focus, &mut actions), "editor-menu")
+            let run = view.context_target(cx).map(|t| crate::targets::label(&t));
+            (at, rows(entries(selection, view.read_only, run.as_deref()), window, &focus, &mut actions), "editor-menu")
         }
         Menu::Imports(at) => {
             let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();
