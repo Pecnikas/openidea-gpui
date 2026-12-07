@@ -151,6 +151,10 @@ pub struct DocView {
     edits_at_save: u64,
     /// A `go.mod` was edited and saved since the last `go mod tidy`: its banner offers to run it.
     pub tidy_due: bool,
+    /// The actions on save still to run before the file is written; `None` when no save is under way.
+    save_steps: Option<Vec<SaveStep>>,
+    /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
+    step_at: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
     pub hier: Option<crate::pullup::Dialog>,
     pub sig: Option<crate::javadlg::SignatureCard>,
@@ -365,6 +369,8 @@ impl DocView {
             edits: 0,
             edits_at_save: 0,
             tidy_due: false,
+            save_steps: None,
+            step_at: 0,
             pasted: None,
             hier: None,
             sig: None,
@@ -2165,6 +2171,27 @@ impl DocView {
                     }
                 }
             }
+            BackendEvent::SaveEdits { doc, result } if *doc == self.doc && self.owner.is_none() => {
+                self.saving = false;
+                // A failed action (no language server) or text typed meanwhile leaves the file as it is.
+                if let Ok(edits) = result
+                    && !edits.is_empty()
+                    && self.edits == self.step_at
+                {
+                    let edits = edits.clone();
+                    let before = self.edits;
+                    let changed = self.state.update(cx, |state, cx| {
+                        let old = state.text().to_string();
+                        apply_text_edits(state, &edits, window, cx);
+                        old != state.text().to_string()
+                    });
+                    // The next step waits for `on_edits`, which sends this text to the host first.
+                    if changed && self.edits == before {
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
             BackendEvent::Reloaded { doc, result } if *doc == self.doc && self.owner.is_none() => match result {
                 Ok(()) => self.base = Some(recovery::hash(&self.text(cx))),
                 Err(e) => cx.emit(DocEvent::SaveFailed(e.message.clone())),
@@ -2263,6 +2290,28 @@ impl DocView {
                 BackendEvent::Reloaded { doc, result }
             });
         } else if self.save_wanted {
+            // Tools › Actions on Save: Optimize Imports, then Reformat Code, each on the text the last one left.
+            let (host, window) = (&self.backend.host, &self.backend.window);
+            let steps = self.save_steps.get_or_insert_with(|| {
+                let settings = ide_host::ops::project::settings_get(host, window);
+                let wanted = [
+                    (SaveStep::OptimizeImports, settings.actions_on_save.optimize_imports),
+                    (SaveStep::Reformat, settings.editor.format_on_save),
+                ];
+                wanted.into_iter().filter(|(_, on)| *on && !self.read_only).map(|(step, _)| step).collect()
+            });
+            if !steps.is_empty() {
+                let step = steps.remove(0);
+                self.saving = true;
+                self.step_at = self.edits;
+                let format = self.format_indent;
+                self.backend.call_ordered(move |host, w| async move {
+                    let result = save_step(&host, &w, doc, step, format).await;
+                    BackendEvent::SaveEdits { doc, result }
+                });
+                return;
+            }
+            self.save_steps = None;
             self.save_wanted = false;
             self.saving = true;
             self.save_base = Some(recovery::hash(&self.text(cx)));
@@ -2609,6 +2658,84 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
         shift += inserted - (e.range.end.line as i64 - e.range.start.line as i64);
     }
     touched.len()
+}
+
+/// An action on save (Tools › Actions on Save; Reformat Code on save is `editor.formatOnSave`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveStep {
+    OptimizeImports,
+    Reformat,
+}
+
+/// The edits `step` makes to `doc` as the host has it.
+async fn save_step(
+    host: &ide_host::Host,
+    window: &str,
+    doc: DocId,
+    step: SaveStep,
+    format: crate::indent::Indent,
+) -> ide_core::IdeResult<Vec<ide_core::TextEdit>> {
+    match step {
+        SaveStep::OptimizeImports => {
+            let path = ops::doc::doc_snapshot(host, window, doc).await?.path;
+            let at = Pos::new(0, 0);
+            let kinds = vec!["source.organizeImports".to_owned()];
+            let found =
+                ide_host::ops::lsp::lsp_code_actions(host, window, doc, ide_core::Range { start: at, end: at }, kinds)
+                    .await?;
+            let edit = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit);
+            Ok(edit
+                .into_iter()
+                .flat_map(|e| e.files)
+                .filter_map(|f| match f {
+                    FileEdit::Edit { path: p, edits, .. } if p == path => Some(edits),
+                    _ => None,
+                })
+                .flatten()
+                .collect())
+        }
+        SaveStep::Reformat => {
+            let options = ide_lsp::types::FormatOptions {
+                tab_size: format.tab_size as u32,
+                insert_spaces: format.insert_spaces,
+                on_save: true,
+                tool: None,
+            };
+            ide_host::ops::lsp::lsp_format(host, window, doc, None, options).await
+        }
+    }
+}
+
+/// `edits` (UTF-16 positions in the current text) as one undo step; the carets keep their place in the text.
+fn apply_text_edits(
+    state: &mut EditorState,
+    edits: &[ide_core::TextEdit],
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
+    let mut ranges: Vec<(std::ops::Range<usize>, String)> = edits
+        .iter()
+        .map(|e| {
+            (lsp::offset_of(state.text(), e.range.start)..lsp::offset_of(state.text(), e.range.end), e.new_text.clone())
+        })
+        .collect();
+    ranges.sort_by_key(|(r, _)| r.start);
+    let shift = |at: usize| -> usize {
+        let mut out = at as isize;
+        for (r, text) in &ranges {
+            if r.end <= at {
+                out += text.len() as isize - r.len() as isize;
+            } else if r.start < at {
+                out = r.start as isize + text.len() as isize;
+            }
+        }
+        out.max(0) as usize
+    };
+    let sels: Vec<crate::actions::Sel> = crate::actions::selections(state)
+        .into_iter()
+        .map(|s| crate::actions::Sel { anchor: shift(s.anchor), head: shift(s.head) })
+        .collect();
+    crate::actions::apply(state, crate::actions::Out { edits: ranges, sels }, window, cx);
 }
 
 /// Applies formatter edits computed for document `version`; refused when the text moved on since.
