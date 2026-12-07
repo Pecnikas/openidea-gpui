@@ -3,12 +3,19 @@
 //! acts on.
 
 mod appearance;
+mod build;
 mod code_style;
 mod editor;
 mod files;
 
-use super::Registry;
+use super::{Draft, Registry};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_sdk::{Sdk, SdkKind};
+use serde_json::Value as Json;
 
 #[derive(Default)]
 struct Loaded;
@@ -29,6 +36,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(editor::pages(cx));
     builtins.extend(code_style::pages());
     builtins.extend(files::pages());
+    builtins.extend(build::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
         if !registry.pages.iter().any(|p| p.id == page.id) {
@@ -44,4 +52,93 @@ pub(crate) fn font_families(cx: &App, current: &[&str]) -> Vec<(gpui_kit::Shared
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
     names.into_iter().filter(|n| !n.starts_with('.')).map(|n| (n.clone().into(), n.into())).collect()
+}
+
+/// The SDKs found on this machine, by kind; detection runs once, off the UI thread.
+#[derive(Default)]
+struct Detected(Vec<(SdkKind, Option<Vec<Sdk>>)>);
+
+impl Global for Detected {}
+
+/// The detected SDKs of `kind`: `None` while the first detection runs (and starts it).
+fn detected(kind: SdkKind, root: Option<std::path::PathBuf>, cx: &mut App) -> Option<Vec<Sdk>> {
+    let cache = cx.default_global::<Detected>();
+    if let Some((_, list)) = cache.0.iter().find(|(k, _)| *k == kind) {
+        return list.clone();
+    }
+    cache.0.push((kind, None));
+    cx.spawn(async move |cx| {
+        let sdks = cx.background_executor().spawn(async move { ide_sdk::detect(kind, root.as_deref()) }).await;
+        cx.update(|cx| {
+            if let Some(entry) = cx.default_global::<Detected>().0.iter_mut().find(|(k, _)| *k == kind) {
+                entry.1 = Some(sdks);
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
+
+/// A picker of the detected SDKs of `kind` for the path setting `key` (its first entry, empty,
+/// is `default`). The path can be typed in a text option of the same key as well.
+pub(super) fn sdk_picker(
+    label: &'static str,
+    kind: SdkKind,
+    key: &'static str,
+    default: &'static str,
+) -> crate::settings::Opt {
+    crate::settings::Opt::custom(label, &["sdk", "toolchain", "detected"], move |draft, scope, _, cx| {
+        let backend = draft.read(cx).backend().clone();
+        let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
+        let sdks = detected(kind, root, cx);
+        let current = draft.read(cx).get(key, scope);
+        let current = current.as_str().unwrap_or_default().to_owned();
+        let shown = if current.is_empty() {
+            default.to_owned()
+        } else {
+            sdks.iter().flatten().find(|s| s.path.to_string_lossy() == current).map_or(current.clone(), sdk_label)
+        };
+        let muted = cx.theme().muted_foreground;
+        let draft = draft.clone();
+        let menu = move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+            let mut choices = vec![(default.to_owned(), String::new())];
+            choices.extend(sdks.iter().flatten().map(|s| (sdk_label(s), s.path.to_string_lossy().into_owned())));
+            for (label, path) in choices {
+                let draft = draft.clone();
+                let checked = path == current;
+                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                    draft.update(cx, |d: &mut Draft, cx| d.set(key, Json::String(path.clone()), scope, cx));
+                }));
+            }
+            menu
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new(SharedString::from(format!("sdk-{key}")))
+                    .label(shown)
+                    .small()
+                    .outline()
+                    .dropdown_caret(true)
+                    .dropdown_menu(menu),
+            )
+            .when(sdks_pending(kind, cx), |row| row.child(div().text_color(muted).child("Detecting…")))
+            .into_any_element()
+    })
+}
+
+fn sdks_pending(kind: SdkKind, cx: &App) -> bool {
+    cx.try_global::<Detected>().is_some_and(|d| d.0.iter().any(|(k, list)| *k == kind && list.is_none()))
+}
+
+fn sdk_label(sdk: &Sdk) -> String {
+    let version = sdk.version.as_deref().filter(|v| !sdk.name.contains(*v));
+    let name = match version {
+        Some(v) => format!("{} {v}", sdk.name),
+        None => sdk.name.clone(),
+    };
+    format!("{name} — {}", sdk.path.to_string_lossy())
 }
