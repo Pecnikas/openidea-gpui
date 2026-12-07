@@ -51,6 +51,7 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Kotlin + Gradle](https://github.com/Pecnikas/openidea-gpui/milestone/1) | [#121](https://github.com/Pecnikas/openidea-gpui/issues/121) | run/test/debug depth, Gradle tool window, coverage, refactoring dialogs, Kotest |
 | [Rust + Cargo](https://github.com/Pecnikas/openidea-gpui/milestone/2) | [#122](https://github.com/Pecnikas/openidea-gpui/issues/122) | Cargo tool window and run form, nextest, coverage, profiling, debugger views |
 | [Go](https://github.com/Pecnikas/openidea-gpui/milestone/3) | [#123](https://github.com/Pecnikas/openidea-gpui/issues/123) | go.mod/go.work actions, run fields, goroutines, coverage, pprof |
+| [Python](https://github.com/Pecnikas/openidea-gpui/milestone/10) | [#169](https://github.com/Pecnikas/openidea-gpui/issues/169) | interpreters and venvs, pytest/unittest trees, debugpy, packages, Python Console |
 | [Git + GitHub](https://github.com/Pecnikas/openidea-gpui/milestone/4) | [#124](https://github.com/Pecnikas/openidea-gpui/issues/124) | pull requests, clone/share, worktrees, rebase plan, patches, submodules, image and directory diff |
 | [GitLab](https://github.com/Pecnikas/openidea-gpui/milestone/5) | [#125](https://github.com/Pecnikas/openidea-gpui/issues/125) | gitlab.com and self-hosted, merge requests, pipelines and job logs |
 | [Settings](https://github.com/Pecnikas/openidea-gpui/milestone/6) | [#126](https://github.com/Pecnikas/openidea-gpui/issues/126) | the Settings window and its pages |
@@ -58,7 +59,7 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | Vim mode, themes, presentation modes |
 | [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
 
-I only plan language work for Kotlin, Rust and Go. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+I only plan language work for Kotlin, Rust, Go and Python. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
 ## Install
 
