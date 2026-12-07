@@ -5,7 +5,7 @@
 //! only from an explicit call and never force.
 
 mod branchmenu;
-mod checks;
+pub(crate) mod checks;
 mod commit;
 mod graph;
 mod history;

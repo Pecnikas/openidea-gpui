@@ -7,6 +7,8 @@ FAKE_GH_STATE names the file:
   repos:    {login: [rest repo, ...]}       `user/repos` of each account
   orgs:     {login: ["org", ...]}
   root:     folder where created repositories become bare git repositories
+  actions:  {"runs": [rest run], "jobs": {run id: [rest job]}, "logs": {job id: text}}
+            for `repos/<full>/actions/...`; a re-run puts the run (or the job's run) back in the queue
   calls:    every call is appended here (argv and the account it ran as)
 The account is the one whose token (`tok-<login>`) is in GH_TOKEN, else the active one.
 """
@@ -22,8 +24,11 @@ def load():
 
 
 def save(state):
-    with open(os.environ["FAKE_GH_STATE"], "w") as f:
+    # Atomic: the test reads the file while calls of the IDE may write it.
+    path = os.environ["FAKE_GH_STATE"]
+    with open(f"{path}.{os.getpid()}", "w") as f:
         json.dump(state, f)
+    os.replace(f"{path}.{os.getpid()}", path)
 
 
 def fail(message, code=1):
@@ -121,6 +126,8 @@ def main():
         save(state)
         print(json.dumps({"full_name": full, "description": fields.get("description"), "private": bool(fields.get("private")),
                           "clone_url": bare, "ssh_url": bare, "html_url": f"https://github.com/{full}"}))
+    elif endpoint.startswith("repos/") and "/actions/" in endpoint:
+        actions(state, me, endpoint, method)
     elif endpoint.startswith("repos/"):
         full = endpoint[len("repos/"):]
         if full not in state.get("access", {}).get(me, []):
@@ -128,6 +135,48 @@ def main():
         print(jq({"full_name": full, "permissions": {"push": True}}, expr))
     else:
         fail(f"fake gh: unsupported endpoint {endpoint}")
+
+
+def actions(state, me, endpoint, method):
+    path, _, query = endpoint.partition("?")
+    params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+    parts = path.split("/")
+    full, rest = "/".join(parts[1:3]), parts[4:]
+    if full not in state.get("access", {}).get(me, []):
+        fail("gh: Not Found (HTTP 404)")
+    data = state.setdefault("actions", {})
+    runs = data.setdefault("runs", [])
+    jobs = data.setdefault("jobs", {})
+    if method == "GET" and rest == ["runs"]:
+        from urllib.parse import unquote
+        branch = unquote(params["branch"]) if "branch" in params else None
+        shown = [r for r in runs if branch is None or r.get("head_branch") == branch]
+        print(json.dumps({"total_count": len(shown), "workflow_runs": shown}))
+    elif method == "GET" and len(rest) == 3 and rest[0] == "runs" and rest[2] == "jobs":
+        print(json.dumps({"total_count": len(jobs.get(rest[1], [])), "jobs": jobs.get(rest[1], [])}))
+    elif method == "GET" and len(rest) == 3 and rest[0] == "jobs" and rest[2] == "logs":
+        log = data.get("logs", {}).get(rest[1])
+        if log is None:
+            fail("gh: Not Found (HTTP 404)")
+        sys.stdout.write(log)
+    elif method == "POST" and rest[-1] in ("rerun", "rerun-failed-jobs"):
+        if rest[0] == "jobs":
+            run_id = next(r for r, js in jobs.items() if any(str(j["id"]) == rest[1] for j in js))
+        else:
+            run_id = rest[1]
+        for run in runs:
+            if str(run["id"]) == run_id:
+                run["status"], run["conclusion"] = "queued", None
+                run["run_attempt"] = run.get("run_attempt", 1) + 1
+        for job in jobs.get(run_id, []):
+            if rest[0] != "jobs" or str(job["id"]) == rest[1]:
+                if rest[-1] == "rerun" or job.get("conclusion") != "success":
+                    job["status"], job["conclusion"], job["completed_at"] = "queued", None, None
+        data.setdefault("reruns", []).append("/".join(rest))
+        save(state)
+        print("")
+    else:
+        fail(f"fake gh: unsupported actions endpoint {endpoint}")
 
 
 main()

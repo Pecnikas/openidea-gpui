@@ -36,7 +36,9 @@ impl FakeGh {
     pub fn edit(&self, f: impl FnOnce(&mut serde_json::Value)) {
         let mut state = self.read();
         f(&mut state);
-        std::fs::write(&self.state, state.to_string()).unwrap();
+        let next = self.state.with_extension("next");
+        std::fs::write(&next, state.to_string()).unwrap();
+        std::fs::rename(next, &self.state).unwrap();
     }
 
     /// The accounts the calls ran as, for calls whose arguments contain `needle`.

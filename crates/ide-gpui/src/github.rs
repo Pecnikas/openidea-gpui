@@ -2,6 +2,8 @@
 //! the `gh` keyring accounts with their status against the project's repository and the account the project uses
 //! (`vcs.github.account`), which the pull requests and the commit checks then run as.
 
+pub mod actions;
+
 use crate::backend::Backend;
 use crate::forge::{Account, AccountStatus, Forge};
 use crate::theme::{self, metrics};

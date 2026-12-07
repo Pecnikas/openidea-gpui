@@ -119,11 +119,12 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Actions,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -137,6 +138,7 @@ impl ToolId {
         ToolId::Todo,
         ToolId::Git,
         ToolId::Hierarchy,
+        ToolId::Actions,
     ];
 
     pub fn label(self) -> &'static str {
@@ -149,6 +151,7 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::Actions => "GitHub Actions",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -181,6 +184,7 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::Actions => "github",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -211,7 +215,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Actions => None,
         }
     }
 }
@@ -378,6 +382,10 @@ impl Workspace {
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::Actions,
+                cx.new(|cx| crate::github::actions::ActionsPanel::new(git.clone(), backend.clone(), cx)).into(),
+            ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -1323,6 +1331,7 @@ impl Workspace {
         let focus = match tool {
             ToolId::Project => self.tree.read(cx).focus_handle(cx),
             ToolId::Commit => self.commit_panel().read(cx).focus_handle(cx),
+            ToolId::Actions => self.actions().read(cx).focus_handle(cx),
             ToolId::Terminal => match self.term.read(cx).active_view() {
                 Some(view) => view.read(cx).focus_handle(cx),
                 None => self.focus.clone(),
@@ -2072,6 +2081,10 @@ impl Workspace {
 
     pub fn todo(&self) -> Entity<crate::todo::TodoPanel> {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
+    }
+
+    pub fn actions(&self) -> Entity<crate::github::actions::ActionsPanel> {
+        self.panel(ToolId::Actions).downcast().expect("the GitHub Actions panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {
