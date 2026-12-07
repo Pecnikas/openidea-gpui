@@ -205,6 +205,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
+    on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
+    on!(true, crate::rainbow::ToggleMethodSeparators, |this, window, cx| this.toggle_editor_look(2, window, cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
@@ -212,7 +215,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
 }
 
 fn tools() -> Vec<MenuItem> {
-    vec![
+    let mut items = vec![
         MenuItem::action("Project", ViewProject),
         MenuItem::action("Git", ViewGit),
         MenuItem::action("Problems", ViewProblems),
@@ -225,9 +228,17 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
+    ];
+    items.extend([
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
         MenuItem::action("Show Whitespaces", crate::viewopts::ToggleWhitespaces).checked(crate::viewopts::checks()[1]),
+        MenuItem::action("Rainbow Brackets", crate::rainbow::ToggleRainbowBrackets)
+            .checked(crate::rainbow::look().brackets),
+        MenuItem::action("Rainbow Indent Guides", crate::rainbow::ToggleRainbowIndentGuides)
+            .checked(crate::rainbow::look().guides),
+        MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
+            .checked(crate::rainbow::look().separators),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),
@@ -235,7 +246,8 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Zoom IDE In", crate::viewopts::ZoomIdeIn),
         MenuItem::action("Zoom IDE Out", crate::viewopts::ZoomIdeOut),
         MenuItem::action("Reset IDE Zoom", crate::viewopts::ZoomIdeReset),
-    ]
+    ]);
+    items
 }
 
 /// Items of the Debug menu; the debugger fills it.

@@ -54,6 +54,7 @@ pub mod prompt;
 pub mod pullup;
 pub mod quick;
 pub mod quickdoc;
+pub mod rainbow;
 pub mod recovery;
 pub mod rename;
 pub mod run;

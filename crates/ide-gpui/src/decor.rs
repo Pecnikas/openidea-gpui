@@ -144,6 +144,12 @@ pub struct Decor {
     occurrences: RangeDecorationCollection,
     brackets: RangeDecorationCollection,
     bold: TextDecorationCollection,
+    /// Rainbow bracket colours and method separators (`rainbow.rs`).
+    pub(crate) rainbow: TextDecorationCollection,
+    pub(crate) separators: RangeDecorationCollection,
+    pub(crate) rainbow_seen: Option<(u64, u32, u64, crate::rainbow::Look)>,
+    /// Counts the outlines received.
+    pub(crate) outline_rev: u64,
     seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
@@ -183,6 +189,10 @@ impl Decor {
             occurrences: state.create_range_decorations_collection(Vec::new(), cx),
             brackets: state.create_range_decorations_collection(Vec::new(), cx),
             bold: state.create_decorations_collection(Vec::new(), cx),
+            rainbow: state.create_decorations_collection(Vec::new(), cx),
+            separators: state.create_range_decorations_collection(Vec::new(), cx),
+            rainbow_seen: None,
+            outline_rev: 0,
             seen: None,
             marks: Rc::default(),
             outline: Outline::default(),
@@ -385,6 +395,7 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
         |v, items, cx| {
             let Some(items) = items else { return };
             v.decor.outline = Outline::new(&items);
+            v.decor.outline_rev += 1;
             let head = {
                 let text = v.state.read(cx).text();
                 text.slice(0..text.len().min(16_384)).to_string()

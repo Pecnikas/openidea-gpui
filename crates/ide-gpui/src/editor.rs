@@ -271,6 +271,7 @@ impl DocView {
             state
         });
         crate::viewopts::reapply(&state, &info.path, plain, &settings, window, cx);
+        crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
         let features = theme::code_features(settings.editor.ligatures);
         let known = crate::indent::convention(&backend.host, &language);
         let indent = crate::indent::effective(
@@ -1963,6 +1964,7 @@ impl DocView {
             let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
             self.features = theme::code_features(settings.editor.ligatures);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
+            crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
             cx.notify();
         }
         let ours = match event {
@@ -2368,6 +2370,7 @@ impl Render for DocView {
         }
         crate::rename::tick(self, window, cx);
         decor::tick(self, cx);
+        crate::rainbow::tick(self, cx);
         lens::tick(self, cx);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);
