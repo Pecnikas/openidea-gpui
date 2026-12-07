@@ -269,6 +269,25 @@ impl Run {
         &self.configs
     }
 
+    /// The configuration of the list that runs the same thing as `config` (a gutter or context run of a detected
+    /// `package.json` script), so its runs share the detected one's name, test settings and tab.
+    pub fn same_as_listed(&self, config: &RunConfig) -> Option<RunConfig> {
+        let cwd = |c: &RunConfig| c.cwd.as_ref().map(|d| d.0.clone()).unwrap_or_default();
+        self.configs
+            .iter()
+            .find(|c| c.kind == config.kind && c.args == config.args && cwd(c) == cwd(config) && c.id == config.id)
+            .cloned()
+    }
+
+    /// How the last run of configuration `id` ended: passed with exit code 0, else failed; `None` while it runs.
+    pub fn config_state(&self, id: &str) -> Option<testtree::Status> {
+        let tab = self.tabs.iter().filter(|t| t.config.id == id).max_by_key(|t| t.serial)?;
+        match tab.exit? {
+            Some(0) => Some(testtree::Status::Passed),
+            _ => Some(testtree::Status::Failed),
+        }
+    }
+
     pub fn message(&self) -> Option<&str> {
         self.message.as_deref()
     }
@@ -292,6 +311,11 @@ impl Run {
             }
         }
         state
+    }
+
+    /// The configuration that tab `tab` runs.
+    pub fn tab_config(&self, tab: usize) -> Option<&RunConfig> {
+        self.tabs.get(tab).map(|t| &t.config)
     }
 
     pub fn view(&self, tab: usize) -> Option<&Entity<TermView>> {

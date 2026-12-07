@@ -10,6 +10,8 @@ pub enum Kind {
     Suite,
     /// The whole file is the program (`node main.js`); not drawn in the gutter.
     File,
+    /// A `package.json` script, run with the package manager.
+    Script,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -487,35 +489,102 @@ fn csharp(text: &str) -> Vec<Target> {
     out
 }
 
+fn is_package_json(rel: &str) -> bool {
+    rel.rsplit(['/', '\\']).next() == Some("package.json")
+}
+
+/// The scripts of a `package.json`: (row of the key, script name), read from the text so the rows are the editor's.
+pub fn package_scripts(text: &str) -> Vec<(u32, String)> {
+    enum Open {
+        Object { key_next: bool, scripts: bool },
+        Array,
+    }
+    let mut out = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    let (mut row, mut key, mut scripts_next) = (0u32, None::<(u32, String)>, false);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => row += 1,
+            '"' => {
+                let (start, mut s) = (row, String::new());
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => s.extend(chars.next()),
+                        '"' => break,
+                        '\n' => row += 1,
+                        c => s.push(c),
+                    }
+                }
+                if let Some(Open::Object { key_next: true, .. }) = stack.last() {
+                    key = Some((start, s));
+                }
+            }
+            ':' => {
+                if let (Some((at, name)), Some(Open::Object { key_next, scripts })) = (key.take(), stack.last_mut()) {
+                    *key_next = false;
+                    if *scripts {
+                        out.push((at, name.clone()));
+                    }
+                    scripts_next = stack.len() == 1 && name == "scripts";
+                }
+            }
+            '{' => stack.push(Open::Object { key_next: true, scripts: std::mem::take(&mut scripts_next) }),
+            '[' => {
+                scripts_next = false;
+                stack.push(Open::Array);
+            }
+            '}' | ']' => {
+                stack.pop();
+            }
+            ',' => {
+                scripts_next = false;
+                if let Some(Open::Object { key_next, .. }) = stack.last_mut() {
+                    *key_next = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Whether run icons are looked for in files like `path`.
 pub fn has_language(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|e| e.to_str()),
-        Some(
-            "rs" | "go"
-                | "py"
-                | "js"
-                | "jsx"
-                | "ts"
-                | "tsx"
-                | "mjs"
-                | "cjs"
-                | "mts"
-                | "cts"
-                | "php"
-                | "rb"
-                | "java"
-                | "kt"
-                | "kts"
-                | "cs"
+    is_package_json(&path.to_string_lossy())
+        || matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some(
+                "rs" | "go"
+                    | "py"
+                    | "js"
+                    | "jsx"
+                    | "ts"
+                    | "tsx"
+                    | "mjs"
+                    | "cjs"
+                    | "mts"
+                    | "cts"
+                    | "php"
+                    | "rb"
+                    | "java"
+                    | "kt"
+                    | "kts"
+                    | "cs"
+            )
         )
-    )
 }
 
 /// The targets of `text`, a file at `rel` (relative to the project); empty for languages without any.
 pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if text.len() > MAX_SCAN {
         return Vec::new();
+    }
+    if is_package_json(rel) {
+        return package_scripts(text)
+            .into_iter()
+            .map(|(row, name)| Target { row, kind: Kind::Script, name: name.clone(), path: Vec::new() })
+            .collect();
     }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
@@ -583,6 +652,64 @@ fn node_file_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig
     })
 }
 
+/// A `package.json` script the way run detection names it (`ide-run` `push_scripts`): `npm:<script>` at the
+/// project root, `npm:<folder>:<script>` below it, `npm:<member>:<script>` in a workspace member, so a detected
+/// configuration and its gutter run are the same configuration. `rel` is the file's path inside the project.
+fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    let dir = file.parent()?;
+    let depth = Path::new(rel).components().count();
+    let root = if Path::new(rel).is_absolute() { dir } else { file.ancestors().nth(depth)? };
+    let folder = dir.strip_prefix(root).ok()?;
+    let pm = ide_core::project_roots::package_manager(dir);
+    let prefix = if folder.as_os_str().is_empty() {
+        None
+    } else {
+        let label = ide_core::ipc_path::to_ipc(folder);
+        // A workspace member is named after its package, prefixed by its workspace's folder below the root.
+        let workspace = dir
+            .ancestors()
+            .skip(1)
+            .take_while(|d| d.starts_with(root))
+            .find(|d| ide_core::project_roots::node_workspace_members(d).iter().any(|m| m == dir));
+        Some(match workspace {
+            Some(ws) => {
+                let name = std::fs::read(file)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                    .and_then(|v| v.get("name")?.as_str().map(str::to_owned))
+                    .unwrap_or(label);
+                match ws.strip_prefix(root).ok().filter(|w| !w.as_os_str().is_empty()) {
+                    Some(w) => format!("{}:{name}", ide_core::ipc_path::to_ipc(w)),
+                    None => name,
+                }
+            }
+            None => label,
+        })
+    };
+    let script = &target.name;
+    let (id, name) = match &prefix {
+        Some(p) => (format!("npm:{p}:{script}"), format!("{p}: {pm} run {script}")),
+        None => (format!("npm:{script}"), format!("{pm} run {script}")),
+    };
+    let cwd = (!folder.as_os_str().is_empty()).then(|| folder.to_path_buf());
+    let mut extras = ide_run::RunExtras::default();
+    extras.module = cwd.as_deref().map(ide_core::ipc_path::to_ipc);
+    Some(RunConfig {
+        id,
+        name,
+        kind: "npm".into(),
+        command: pm.into(),
+        args: vec!["run".into(), script.clone()],
+        cwd: cwd.map(Into::into),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: Some("js-debug".into()),
+        allow_parallel: false,
+        extras,
+    })
+}
+
 /// The folder a Node.js program runs from: the nearest one above it with a `package.json`, else its own.
 fn package_dir(file: &Path) -> Option<&Path> {
     let dir = file.parent()?;
@@ -593,7 +720,7 @@ pub fn title(t: &Target) -> String {
     match t.kind {
         Kind::Main => "Run 'main'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test | Kind::File => format!("Run '{}'", t.name),
+        Kind::Test | Kind::File | Kind::Script => format!("Run '{}'", t.name),
     }
 }
 
@@ -638,15 +765,17 @@ fn main_config(target: &Target, file: &Path, project: &Path, module_dir: &Path) 
 
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
-    if target.kind == Kind::File {
-        return node_file_config(target, file, rel);
+    match target.kind {
+        Kind::File => return node_file_config(target, file, rel),
+        Kind::Script => return script_config(target, file, rel),
+        _ => {}
     }
     let dir = file.parent()?;
     let mut command_override = None::<String>;
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
         match Path::new(rel).extension().and_then(|e| e.to_str())? {
             "rs" => match target.kind {
-                Kind::File => return None,
+                Kind::File | Kind::Script => return None,
                 Kind::Main => {
                     let mut args = vec!["run".to_owned()];
                     let stem = file.file_stem()?.to_string_lossy().into_owned();
@@ -908,6 +1037,55 @@ mod tests {
         // Other languages keep their own `main`.
         let rs = find("src/main.rs", "fn main() {}\n");
         assert_eq!(context_target("src/main.rs", &rs).unwrap().kind, Kind::Main);
+    }
+
+    #[test]
+    fn package_json_scripts_are_found_on_their_lines() {
+        let text = "{\n  \"name\": \"x\",\n  \"config\": { \"scripts\": { \"no\": 1 } },\n  \"scripts\": {\n    \"build\": \"tsc\",\n    \"te\\\"st\": \"jest --x \\\"{\\\"\",\n    \"start:dev\": \"node a.js\"\n  },\n  \"files\": [\"a\", {\"b\": 1}]\n}\n";
+        assert_eq!(
+            package_scripts(text),
+            [(4, "build".to_owned()), (5, "te\"st".to_owned()), (6, "start:dev".to_owned())]
+        );
+        let found = find("web/package.json", text);
+        assert_eq!(
+            found.iter().map(|t| (t.row, t.kind, title(t))).collect::<Vec<_>>()[0],
+            (4, Kind::Script, "Run 'build'".into())
+        );
+        assert!(has_language(Path::new("/p/web/package.json")));
+        assert!(package_scripts("{\"scripts\": 1, \"a\": {\"b\": 2}}").is_empty());
+    }
+
+    #[test]
+    fn a_script_runs_as_the_configuration_detection_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, text) in [
+            (
+                "package.json",
+                r#"{"name": "top", "scripts": {"build": "tsc", "test": "jest"}, "packageManager": "pnpm@9"}"#,
+            ),
+            ("pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n"),
+            ("packages/ui/package.json", r#"{"name": "@acme/ui", "scripts": {"dev": "vite"}}"#),
+            ("tools/gen/package.json", r#"{"scripts": {"gen": "node gen.js"}}"#),
+        ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let detected = ide_run::detect(root);
+        for (rel, script) in
+            [("package.json", "test"), ("packages/ui/package.json", "dev"), ("tools/gen/package.json", "gen")]
+        {
+            let text = std::fs::read_to_string(root.join(rel)).unwrap();
+            let target = find(rel, &text).into_iter().find(|t| t.name == script).unwrap();
+            let c = config(&target, &root.join(rel), rel).unwrap();
+            let listed = detected.iter().find(|d| d.id == c.id).unwrap_or_else(|| {
+                panic!("{} not among {:?}", c.id, detected.iter().map(|d| &d.id).collect::<Vec<_>>())
+            });
+            assert_eq!(
+                (&c.command, &c.args, &c.cwd, &c.name),
+                (&listed.command, &listed.args, &listed.cwd, &listed.name)
+            );
+        }
     }
 
     #[test]
