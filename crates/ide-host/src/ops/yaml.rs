@@ -1,12 +1,13 @@
 //! YAML from the syntax tree, for what yaml-language-server does not answer: anchors and
 //! aliases (its definition lands on the anchored value, not the name; it has no highlights
-//! or usages), the names of a dialect (GitHub Actions jobs and their `needs`) and its local
-//! file links (`uses: ./…`), and the key path at a position for Copy Reference.
+//! or usages), the names of a dialect (GitHub Actions and GitLab CI jobs, Docker Compose
+//! services, networks, volumes, configs and secrets) and its local file links (`uses: ./…`,
+//! `include: local`), and the key path at a position for Copy Reference.
 
 use super::blocking;
 use crate::Host;
 use ide_core::{DocId, IdeResult, Location, Pos, Range};
-use ide_language::{YamlAnchor, YamlDialect, YamlName, YamlNames};
+use ide_language::{YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames};
 use ide_lsp::types::{CompletionItem, CompletionKind, Highlight, HighlightKind, References};
 use std::path::{Path, PathBuf};
 
@@ -17,8 +18,8 @@ enum Found {
     Path(PathBuf),
 }
 
-/// The dialect of the YAML file at `path`, from its location.
-fn dialect(path: &Path) -> Option<YamlDialect> {
+/// The dialect of the YAML file at `path`, from its location; Compose also by its content.
+fn dialect(path: &Path, text: &str) -> Option<YamlDialect> {
     let path = path.to_string_lossy().replace('\\', "/");
     if !path.ends_with(".yml") && !path.ends_with(".yaml") {
         return None;
@@ -29,7 +30,11 @@ fn dialect(path: &Path) -> Option<YamlDialect> {
     }
     let gitlab =
         name.ends_with(".gitlab-ci.yml") || name.ends_with(".gitlab-ci.yaml") || name.starts_with(".gitlab-ci.");
-    (gitlab || dir.contains("/.gitlab/ci")).then_some(YamlDialect::GitlabCi)
+    if gitlab || dir.contains("/.gitlab/ci") {
+        return Some(YamlDialect::GitlabCi);
+    }
+    let compose = ide_lsp::is_named_compose_file(Path::new(&path)) || ide_lsp::is_compose_content(text);
+    compose.then_some(YamlDialect::Compose)
 }
 
 /// The keys whose values name jobs, for completion.
@@ -37,6 +42,7 @@ fn job_keys(dialect: YamlDialect) -> &'static [&'static str] {
     match dialect {
         YamlDialect::GithubWorkflow => &["needs"],
         YamlDialect::GitlabCi => &["extends", "needs", "dependencies"],
+        YamlDialect::Compose => &[],
     }
 }
 
@@ -58,6 +64,7 @@ fn resolve(dialect: YamlDialect, root: &Path, file: &Path, written: &str) -> Opt
             let repository = file.ancestors().skip(1).find(|d| d.join(".git").exists()).unwrap_or(root);
             Some(repository.join(written.trim_start_matches('/'))).filter(|t| t.is_file())
         }
+        YamlDialect::Compose => None,
     }
 }
 
@@ -69,7 +76,7 @@ async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(Pa
             return Ok(None);
         }
         let path = project.documents.identity(doc)?.0;
-        let dialect = dialect(&path);
+        let dialect = dialect(&path, &snap.text);
         let found = project
             .syntax
             .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| {
@@ -145,9 +152,13 @@ pub(crate) async fn completion(host: &Host, window: &str, doc: DocId, pos: Pos) 
     blocking(move || {
         let snap = project.documents.text_snapshot(doc)?;
         let path = project.documents.identity(doc)?.0;
-        let Some(dialect) = dialect(&path).filter(|_| !snap.large && snap.language.as_str() == "yaml") else {
+        let Some(dialect) = dialect(&path, &snap.text).filter(|_| !snap.large && snap.language.as_str() == "yaml")
+        else {
             return Ok(Vec::new());
         };
+        if dialect == YamlDialect::Compose {
+            return Ok(compose_completion(&syntax, &snap.language, &snap.text, pos));
+        }
         let Some((word, on_line, key)) = entry_word(&snap.text, pos, job_keys(dialect)) else { return Ok(Vec::new()) };
         let templates = dialect == YamlDialect::GithubWorkflow || matches!(key, "extends" | "!reference");
         // The line being typed (`needs: [build, `) can break the tree around it: index the
@@ -177,7 +188,7 @@ pub(crate) async fn completion(host: &Host, window: &str, doc: DocId, pos: Pos) 
             .enumerate()
             .filter(|(i, j)| Some(*i) != own && (templates || !j.name.starts_with('.')))
             .filter(|(_, j)| !listed(&j.name) && seen.insert(j.name.clone()))
-            .map(|(_, j)| job_item(&j.name, word.range))
+            .map(|(_, j)| name_item(&j.name, YamlNameKind::Job, word.range))
             .collect())
     })
     .await
@@ -232,11 +243,60 @@ fn entry_word<'k>(text: &str, pos: Pos, keys: &[&'k str]) -> Option<(YamlName, V
     None
 }
 
-fn job_item(id: &str, replace: Range) -> CompletionItem {
+/// Compose names where a service setting names them: a `depends_on`, `links`,
+/// `volumes_from`, `networks`, `volumes`, `configs` or `secrets` entry, `extends.service`
+/// and a `source:` of the last three. A service is not offered to itself.
+fn compose_completion(
+    syntax: &ide_language::Syntax,
+    language: &ide_core::LanguageId,
+    text: &str,
+    pos: Pos,
+) -> Vec<CompletionItem> {
+    let Some(line) = text.split('\n').nth(pos.line as usize) else { return Vec::new() };
+    let Some(at) = byte_of(line, pos.col) else { return Vec::new() };
+    let head = &line[..at];
+    let word = head.len() - head.trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')).len();
+    let start = Pos::new(pos.line, pos.col - utf16(&head[at - word..]));
+    // An empty entry gets a stand-in value, an unclosed `[` its bracket, so the tree has the entry.
+    let unclosed = head.matches('[').count() > head.matches(']').count() && !line[at..].contains(']');
+    let stand_in = format!("{}{}", if word == 0 { "x" } else { "" }, if unclosed { "]" } else { "" });
+    let offset = text.split('\n').take(pos.line as usize).map(|l| l.len() + 1).sum::<usize>() + at;
+    let text = format!("{}{stand_in}{}", &text[..offset], &text[offset..]);
+    let (steps, names) = syntax
+        .with_parsed(language, &text, &|| false, |t| (t.yaml_key_steps(start), t.yaml_names(YamlDialect::Compose)))
+        .unwrap_or_default();
+    let Some(steps) = steps else { return Vec::new() };
+    let keys: Vec<Option<&str>> = steps.iter().map(YamlKeyStep::key).collect();
+    let (service, kind) = match keys.as_slice() {
+        [Some("services"), Some(service), Some(setting), None] if *setting != "extends" => {
+            (*service, YamlNameKind::of_compose_setting(setting))
+        }
+        [Some("services"), Some(service), Some("extends"), Some("service")] => (*service, Some(YamlNameKind::Service)),
+        [
+            Some("services"),
+            Some(service),
+            Some(setting @ ("volumes" | "configs" | "secrets")),
+            None,
+            Some("source"),
+        ] => (*service, YamlNameKind::of_compose_setting(setting)),
+        _ => return Vec::new(),
+    };
+    let Some(kind) = kind else { return Vec::new() };
+    let mut seen = std::collections::HashSet::new();
+    names
+        .declarations
+        .iter()
+        .filter(|d| d.kind == kind && !(kind == YamlNameKind::Service && d.name == service))
+        .filter(|d| seen.insert(d.name.clone()))
+        .map(|d| name_item(&d.name, kind, Range::new(start, pos)))
+        .collect()
+}
+
+fn name_item(id: &str, kind: YamlNameKind, replace: Range) -> CompletionItem {
     CompletionItem {
         label: id.to_owned(),
         label_detail: None,
-        label_description: Some("job".into()),
+        label_description: Some(kind.label().into()),
         detail: None,
         kind: Some(CompletionKind::Reference),
         documentation: None,
@@ -289,22 +349,25 @@ pub fn key_path(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Op
 
 #[cfg(test)]
 mod tests {
-    use super::{dialect, entry_word};
+    use super::{compose_completion, dialect, entry_word};
     use ide_core::{Pos, Range};
     use ide_language::YamlDialect;
     use std::path::Path;
 
     #[test]
     fn workflows_by_their_folder() {
-        assert_eq!(dialect(Path::new("/r/.github/workflows/ci.yml")), Some(YamlDialect::GithubWorkflow));
-        assert_eq!(dialect(Path::new("/r/.github/workflows/ci.yaml")), Some(YamlDialect::GithubWorkflow));
-        assert_eq!(dialect(Path::new("/r/.github/actions/publish/action.yml")), None);
-        assert_eq!(dialect(Path::new("/r/.github/workflows/sub/ci.yml")), None);
-        assert_eq!(dialect(Path::new("/r/ci.yml")), None);
-        assert_eq!(dialect(Path::new("/r/.gitlab-ci.yml")), Some(YamlDialect::GitlabCi));
-        assert_eq!(dialect(Path::new("/r/deploy.gitlab-ci.yml")), Some(YamlDialect::GitlabCi));
-        assert_eq!(dialect(Path::new("/r/.gitlab/ci/lint.yml")), Some(YamlDialect::GitlabCi));
-        assert_eq!(dialect(Path::new("/r/.gitlab/issue_templates/bug.md")), None);
+        assert_eq!(dialect(Path::new("/r/.github/workflows/ci.yml"), ""), Some(YamlDialect::GithubWorkflow));
+        assert_eq!(dialect(Path::new("/r/.github/workflows/ci.yaml"), ""), Some(YamlDialect::GithubWorkflow));
+        assert_eq!(dialect(Path::new("/r/.github/actions/publish/action.yml"), ""), None);
+        assert_eq!(dialect(Path::new("/r/.github/workflows/sub/ci.yml"), ""), None);
+        assert_eq!(dialect(Path::new("/r/ci.yml"), ""), None);
+        assert_eq!(dialect(Path::new("/r/.gitlab-ci.yml"), ""), Some(YamlDialect::GitlabCi));
+        assert_eq!(dialect(Path::new("/r/deploy.gitlab-ci.yml"), ""), Some(YamlDialect::GitlabCi));
+        assert_eq!(dialect(Path::new("/r/.gitlab/ci/lint.yml"), ""), Some(YamlDialect::GitlabCi));
+        assert_eq!(dialect(Path::new("/r/.gitlab/issue_templates/bug.md"), ""), None);
+        assert_eq!(dialect(Path::new("/r/docker-compose.yml"), ""), Some(YamlDialect::Compose));
+        let stack = "services:\n  db:\n    image: postgres\n";
+        assert_eq!(dialect(Path::new("/r/stack.yml"), stack), Some(YamlDialect::Compose));
     }
 
     #[test]
@@ -332,5 +395,23 @@ mod tests {
         assert_eq!(key("  dependencies:\n    - bu", 1, 8), Some(("bu".into(), "dependencies")));
         assert_eq!(key("    - !reference [bu", 0, 20), Some(("bu".into(), "!reference")));
         assert_eq!(key("  needs:\n    - job: bu", 1, 13), None, "a `job:` entry is not a bare item");
+    }
+
+    #[test]
+    fn compose_names_where_a_setting_names_them() {
+        let syntax = ide_language::Syntax::new();
+        let yaml = ide_core::LanguageId::new("yaml");
+        let base = "services:\n  web:\n    image: x\n  db:\n    image: y\nnetworks:\n  front:\nvolumes:\n  data:\n";
+        let offered = |extra: &str, line: u32, col: u32| {
+            let text = base.replacen("    image: x\n", &format!("    image: x\n{extra}"), 1);
+            let items = compose_completion(&syntax, &yaml, &text, Pos::new(line, col));
+            items.into_iter().map(|i| i.label).collect::<Vec<_>>()
+        };
+        assert_eq!(offered("    depends_on:\n      - \n", 4, 8), ["db"], "not the service itself");
+        assert_eq!(offered("    depends_on:\n      - d\n", 4, 9), ["db"]);
+        assert_eq!(offered("    networks: [\n", 3, 15), ["front"]);
+        assert_eq!(offered("    volumes:\n      - source: \n", 4, 16), ["data"]);
+        assert_eq!(offered("    extends:\n      service: \n", 4, 15), ["db"]);
+        assert!(offered("    environment:\n      - \n", 4, 8).is_empty());
     }
 }

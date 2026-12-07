@@ -1,9 +1,11 @@
 //! Names a YAML dialect declares and refers to, from the syntax tree: GitHub Actions jobs
 //! and their `needs`; GitLab CI jobs and their `extends`, `needs`, `dependencies` and
-//! `!reference`s; and the local files a file points at (`uses: ./…`, `include: local`).
+//! `!reference`s; Docker Compose services, networks, volumes, configs and secrets and the
+//! service settings that name them; and the local files a file points at (`uses: ./…`,
+//! `include: local`).
 use super::ParsedTree;
 use super::lines::LineIndex;
-use ide_core::Range;
+use ide_core::{Pos, Range};
 use tree_sitter::Node;
 
 /// The YAML dialects whose names are indexed; the caller tells them apart by path and content.
@@ -13,7 +15,18 @@ pub enum YamlDialect {
     GithubWorkflow,
     /// `.gitlab-ci.yml` and the files it includes
     GitlabCi,
+    /// `compose.yaml`, `docker-compose.yml` and Compose content under other names
+    Compose,
 }
+
+/// Compose's top-level sections and the kind of name each declares.
+const COMPOSE_SECTIONS: [(&str, YamlNameKind); 5] = [
+    ("services", YamlNameKind::Service),
+    ("networks", YamlNameKind::Network),
+    ("volumes", YamlNameKind::Volume),
+    ("configs", YamlNameKind::Config),
+    ("secrets", YamlNameKind::Secret),
+];
 
 /// Top-level keys of a GitLab CI file that are not jobs.
 const GITLAB_KEYWORDS: [&str; 11] = [
@@ -34,6 +47,36 @@ const GITLAB_KEYWORDS: [&str; 11] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum YamlNameKind {
     Job,
+    Service,
+    Network,
+    Volume,
+    Config,
+    Secret,
+}
+
+impl YamlNameKind {
+    /// The Compose kind a service setting names (`depends_on` a service, `networks` a network).
+    pub fn of_compose_setting(setting: &str) -> Option<Self> {
+        Some(match setting {
+            "depends_on" | "links" | "volumes_from" | "extends" => Self::Service,
+            "networks" => Self::Network,
+            "volumes" => Self::Volume,
+            "configs" => Self::Config,
+            "secrets" => Self::Secret,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Job => "job",
+            Self::Service => "service",
+            Self::Network => "network",
+            Self::Volume => "volume",
+            Self::Config => "config",
+            Self::Secret => "secret",
+        }
+    }
 }
 
 /// One occurrence of a name: its value without quotes and the range of that value.
@@ -88,6 +131,7 @@ impl ParsedTree<'_> {
             match dialect {
                 YamlDialect::GithubWorkflow => index.workflow(top, &mut names),
                 YamlDialect::GitlabCi => index.gitlab(document, top, &mut names),
+                YamlDialect::Compose => index.compose(top, &mut names),
             }
         }
         names
@@ -182,6 +226,101 @@ impl<'a> Index<'a> {
     /// Each scalar of a value that is a scalar or a sequence of scalars.
     fn scalars(&self, value: Node<'_>) -> Vec<(String, Range)> {
         self.items(value).into_iter().filter_map(|n| self.scalar(n)).collect()
+    }
+
+    /// A reference to `kind` by the scalar `node`; with `split`, to the part before the
+    /// first `:` (`db:database` in `links`), and none when `skip` holds for that part.
+    fn named(&self, kind: YamlNameKind, node: Node<'_>, split: bool, names: &mut YamlNames) {
+        let Some((value, range)) = self.scalar(node) else { return };
+        let name = if split { value.split(':').next().unwrap_or_default() } else { &value };
+        if name.is_empty() {
+            return;
+        }
+        let end = Pos::new(range.start.line, range.start.col + name.encode_utf16().count() as u32);
+        names.references.push(YamlName {
+            kind,
+            name: name.to_owned(),
+            range: Range::new(range.start, end.min(range.end)),
+        });
+    }
+
+    fn compose(&self, top: Node<'_>, names: &mut YamlNames) {
+        for (section, kind) in COMPOSE_SECTIONS {
+            let Some(declared) = self.value_of(top, section).and_then(|v| self.mapping(v)) else { continue };
+            for (name, range, _) in self.pairs(declared) {
+                names.declarations.push(YamlName { kind, name, range });
+            }
+        }
+        let Some(services) = self.value_of(top, "services").and_then(|v| self.mapping(v)) else { return };
+        for (_, _, service) in self.pairs(services) {
+            let Some(service) = service.and_then(|s| self.mapping(s)) else { continue };
+            for (setting, _, value) in self.pairs(service) {
+                let Some(value) = value else { continue };
+                if setting == "network_mode" {
+                    if let Some((mode, range)) = self.scalar(value)
+                        && let Some(name) = mode.strip_prefix("service:")
+                    {
+                        let start = Pos::new(range.start.line, range.start.col + 8);
+                        let kind = YamlNameKind::Service;
+                        names.references.push(YamlName {
+                            kind,
+                            name: name.to_owned(),
+                            range: Range::new(start, range.end),
+                        });
+                    }
+                    continue;
+                }
+                let Some(kind) = YamlNameKind::of_compose_setting(&setting) else { continue };
+                if setting == "extends" {
+                    // `extends: {file: other.yml, service: x}` names a service of the other file.
+                    let local = self.mapping(value).filter(|m| self.value_of(*m, "file").is_none());
+                    if let Some(service) = local.and_then(|m| self.value_of(m, "service")) {
+                        self.named(kind, service, false, names);
+                    }
+                    continue;
+                }
+                // `depends_on: {db: {condition: …}}`, `networks: {front: {aliases: …}}`
+                if let Some(mapping) = self.mapping(value) {
+                    for (name, range, _) in self.pairs(mapping) {
+                        names.references.push(YamlName { kind, name, range });
+                    }
+                    continue;
+                }
+                for item in self.items(value) {
+                    match self.mapping(item) {
+                        // `- source: data` (a volume only when its type is one), `- source: token`
+                        Some(entry) => {
+                            let kind_matches = kind != YamlNameKind::Volume
+                                || self
+                                    .value_of(entry, "type")
+                                    .and_then(|t| self.scalar(t))
+                                    .is_none_or(|(t, _)| t == "volume");
+                            if let (true, Some(source)) = (kind_matches, self.value_of(entry, "source")) {
+                                self.named(kind, source, false, names);
+                            }
+                        }
+                        None => match setting.as_str() {
+                            // `- data:/var/lib/db` names a volume; a path (`./x:/y`, `/x:/y`) does not.
+                            "volumes" => {
+                                let named = self
+                                    .scalar(item)
+                                    .is_some_and(|(v, _)| v.contains(':') && !v.starts_with(['.', '/', '~', '$']));
+                                if named {
+                                    self.named(kind, item, true, names);
+                                }
+                            }
+                            "volumes_from" => {
+                                if self.scalar(item).is_some_and(|(v, _)| !v.starts_with("container:")) {
+                                    self.named(kind, item, true, names);
+                                }
+                            }
+                            "links" => self.named(kind, item, true, names),
+                            _ => self.named(kind, item, false, names),
+                        },
+                    }
+                }
+            }
+        }
     }
 
     fn job_reference(&self, node: Node<'_>, names: &mut YamlNames) {
@@ -368,5 +507,47 @@ mod tests {
         );
         let paths: Vec<_> = found.paths.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, ["/ci/lint.yml", "/ci/deploy.yml"]);
+    }
+
+    const COMPOSE: &str = "services:\n  web:\n    depends_on:\n      - db\n    links: [\"cache:redis\"]\n    networks: [front]\n    volumes:\n      - data:/srv\n      - ./src:/src\n      - type: volume\n        source: logs\n        target: /logs\n      - type: bind\n        source: ./tmp\n        target: /tmp\n    secrets: [token]\n    configs:\n      - source: nginx\n        target: /etc/nginx.conf\n  db:\n    extends:\n      service: base\n    networks:\n      back:\n        aliases: [database]\n    volumes_from: [\"web:ro\", \"container:x\"]\n    network_mode: \"service:web\"\n  other:\n    extends: {file: base.yml, service: web}\n    depends_on:\n      db: {condition: service_healthy}\nnetworks:\n  front:\n  back:\nvolumes:\n  data:\n  logs:\nsecrets:\n  token:\n    file: ./token\nconfigs:\n  nginx:\n    file: ./nginx.conf\n";
+
+    #[test]
+    fn compose_declarations_and_every_reference_form() {
+        use super::YamlNameKind as K;
+        let found = names(COMPOSE, YamlDialect::Compose);
+        let declared: Vec<_> = found.declarations.iter().map(|d| (d.kind, d.name.as_str())).collect();
+        assert_eq!(
+            declared,
+            [
+                (K::Service, "web"),
+                (K::Service, "db"),
+                (K::Service, "other"),
+                (K::Network, "front"),
+                (K::Network, "back"),
+                (K::Volume, "data"),
+                (K::Volume, "logs"),
+                (K::Config, "nginx"),
+                (K::Secret, "token"),
+            ]
+        );
+        let referenced: Vec<_> = found.references.iter().map(|d| (d.kind, d.name.as_str(), d.range)).collect();
+        assert_eq!(
+            referenced,
+            [
+                (K::Service, "db", r(3, 8, 10)),
+                (K::Service, "cache", r(4, 13, 18)),
+                (K::Network, "front", r(5, 15, 20)),
+                (K::Volume, "data", r(7, 8, 12)),
+                (K::Volume, "logs", r(10, 16, 20)),
+                (K::Secret, "token", r(15, 14, 19)),
+                (K::Config, "nginx", r(17, 16, 21)),
+                (K::Service, "base", r(21, 15, 19)),
+                (K::Network, "back", r(23, 6, 10)),
+                (K::Service, "web", r(25, 20, 23)),
+                (K::Service, "web", r(26, 27, 30)),
+                (K::Service, "db", r(30, 6, 8)),
+            ],
+            "paths, bind mounts, other files' services and `container:` are not names"
+        );
     }
 }

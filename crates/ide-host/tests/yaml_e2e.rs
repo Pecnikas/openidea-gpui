@@ -508,3 +508,34 @@ async fn gitlab_jobs_navigate_complete_and_link_includes() {
     let needs = y.completion(doc, Pos::new(lines + 2, 10)).await;
     assert!(needs.iter().any(|l| l == "test") && !needs.iter().any(|l| l == ".rust"), "{needs:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn compose_services_navigate_and_complete() {
+    let y = Yaml::start(&[(
+        "stack.yml",
+        "services:\n  app:\n    image: app\n    networks: [front]\nnetworks:\n  front:\n",
+    )])
+    .await;
+    const COMPOSE: &str = "docker-compose.yml";
+    let (_, text) = y.doc(COMPOSE).await;
+    let db = names(Yaml::line_of(&text, "  db:"), 2, 2);
+
+    let (doc, pos) = y.at(COMPOSE, "      - db", "db").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(COMPOSE.to_owned(), db)], "`depends_on` names the service");
+    let partial = ops::Channel::new(|_| {});
+    let usages = ops::lsp::lsp_references(&y.host, WINDOW, RequestId(8), doc, db.start, false, true, false, partial)
+        .await
+        .unwrap();
+    assert_eq!(usages.locations.iter().map(|l| l.range).collect::<Vec<_>>(), [names(pos.line, 8, 2)]);
+
+    // Compose content under another name, a network this time.
+    let (doc, pos) = y.at("stack.yml", "networks: [front]", "front").await;
+    assert_eq!(y.definition(doc, pos).await, vec![("stack.yml".to_owned(), names(5, 2, 5))]);
+
+    let (doc, text) = y.doc(COMPOSE).await;
+    y.append(doc, "  cache:\n    image: redis\n    depends_on:\n      - ").await;
+    let offered = y.completion(doc, Pos::new(text.lines().count() as u32 + 3, 8)).await;
+    assert!(offered.iter().any(|l| l == "web") && offered.iter().any(|l| l == "db"), "{offered:?}");
+    assert!(!offered.iter().any(|l| l == "cache"), "not the service itself: {offered:?}");
+}

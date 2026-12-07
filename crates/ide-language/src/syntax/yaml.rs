@@ -60,6 +60,27 @@ impl ParsedTree<'_> {
     /// holding `.`, `[`, `]`, `"` or a space. None outside any key or item, and under
     /// a complex (multi-line, flow or alias) key.
     pub fn yaml_key_path(&self, pos: Pos) -> Option<String> {
+        let mut path = String::new();
+        for step in self.yaml_key_steps(pos)? {
+            match step {
+                YamlKeyStep::Index(i) => path.push_str(&format!("[{i}]")),
+                YamlKeyStep::Key(key) if key.contains(['.', '[', ']', '"', ' ']) || key.is_empty() => {
+                    path.push_str(&format!("[{}]", serde_json::Value::String(key)))
+                }
+                YamlKeyStep::Key(key) => {
+                    if !path.is_empty() {
+                        path.push('.');
+                    }
+                    path.push_str(&key);
+                }
+            }
+        }
+        Some(path)
+    }
+
+    /// The keys and sequence indexes from the document's root down to `pos`; see
+    /// [`Self::yaml_key_path`].
+    pub fn yaml_key_steps(&self, pos: Pos) -> Option<Vec<YamlKeyStep>> {
         if self.grammar != "yaml" {
             return None;
         }
@@ -75,11 +96,11 @@ impl ParsedTree<'_> {
             match node.kind() {
                 "block_mapping_pair" | "flow_pair" => {
                     let key = node.child_by_field_name("key")?;
-                    steps.push(Step::Key(key_name(&self.text[key.byte_range()])?));
+                    steps.push(YamlKeyStep::Key(key_name(&self.text[key.byte_range()])?));
                 }
-                "block_sequence_item" => steps.push(Step::Index(item_index(node)?)),
+                "block_sequence_item" => steps.push(YamlKeyStep::Index(item_index(node)?)),
                 "flow_node" if parent.is_some_and(|p| p.kind() == "flow_sequence") => {
-                    steps.push(Step::Index(item_index(node)?))
+                    steps.push(YamlKeyStep::Index(item_index(node)?))
                 }
                 "document" => break,
                 _ => {}
@@ -89,22 +110,8 @@ impl ParsedTree<'_> {
         if steps.is_empty() {
             return None;
         }
-        let mut path = String::new();
-        for step in steps.into_iter().rev() {
-            match step {
-                Step::Index(i) => path.push_str(&format!("[{i}]")),
-                Step::Key(key) if key.contains(['.', '[', ']', '"', ' ']) || key.is_empty() => {
-                    path.push_str(&format!("[{}]", serde_json::Value::String(key)))
-                }
-                Step::Key(key) => {
-                    if !path.is_empty() {
-                        path.push('.');
-                    }
-                    path.push_str(&key);
-                }
-            }
-        }
-        Some(path)
+        steps.reverse();
+        Some(steps)
     }
 }
 
@@ -182,9 +189,20 @@ fn name_items(mut item: OutlineItem) -> OutlineItem {
     item
 }
 
-enum Step {
+/// One step of a key path: a mapping key, or the index of a sequence item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum YamlKeyStep {
     Key(String),
     Index(usize),
+}
+
+impl YamlKeyStep {
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::Key(key) => Some(key),
+            Self::Index(_) => None,
+        }
+    }
 }
 
 /// The position of a sequence item among its parent's items, comments skipped.
