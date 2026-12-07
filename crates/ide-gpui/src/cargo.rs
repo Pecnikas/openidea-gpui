@@ -1,6 +1,8 @@
 //! The Cargo tool window: the workspace's members with their targets and features (`cargo metadata`), the dev /
 //! release profile, and a cargo command line with history. Double-click (or Enter) on a target runs it; the features
 //! checked here and the profile go to rust-analyzer and to the IDE's own cargo runs (`targets::with_cargo_options`).
+//! Each member's Dependencies list its crates from `Cargo.lock`, transitive ones below them; double-click, Enter or
+//! Cmd+click opens a crate's source.
 
 use crate::backend::Backend;
 use crate::icons;
@@ -12,7 +14,9 @@ use gpui_kit::*;
 use ide_host::ops;
 use ide_run::RunConfig;
 use ide_sdk::cargo::{CargoPackage, CargoTarget, CargoWorkspace};
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// The id prefix of the configurations the window makes for targets.
 pub const TARGET_ID: &str = "cargo-window:";
@@ -21,6 +25,8 @@ const HISTORY: usize = 20;
 pub enum CargoEvent {
     Run(Box<RunConfig>),
     Debug(Box<RunConfig>),
+    /// A crate's source file to open.
+    Open(PathBuf),
 }
 
 impl EventEmitter<CargoEvent> for CargoPanel {}
@@ -39,6 +45,50 @@ enum Row {
     Target(usize, usize),
     Features(usize),
     Feature(usize, usize),
+    Dependencies(usize),
+    /// A package's crate: the index of its chain of `Cargo.lock` packages in `CargoPanel::chains`.
+    Dependency(usize, usize),
+}
+
+/// A package of `Cargo.lock` and the packages it depends on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Locked {
+    pub name: String,
+    pub version: String,
+    /// From a registry: its source sits in the cargo home.
+    pub registry: bool,
+    pub deps: Vec<usize>,
+}
+
+/// The packages of a `Cargo.lock` with their dependencies resolved to indices (`name` or `name version`).
+pub fn lock_graph(lock: &str) -> Vec<Locked> {
+    let Ok(lock) = lock.parse::<toml::Table>() else { return Vec::new() };
+    let Some(packages) = lock.get("package").and_then(toml::Value::as_array) else { return Vec::new() };
+    let field = |p: &toml::Value, key: &str| p.get(key).and_then(toml::Value::as_str).unwrap_or("").to_owned();
+    let index: Vec<(String, String)> = packages.iter().map(|p| (field(p, "name"), field(p, "version"))).collect();
+    packages
+        .iter()
+        .map(|p| {
+            let deps = p.get("dependencies").and_then(toml::Value::as_array).into_iter().flatten();
+            let deps = deps.filter_map(toml::Value::as_str).filter_map(|d| {
+                let mut parts = d.split(' ');
+                let (name, version) = (parts.next()?, parts.next());
+                index.iter().position(|(n, v)| n == name && version.is_none_or(|w| w == v))
+            });
+            Locked {
+                name: field(p, "name"),
+                version: field(p, "version"),
+                registry: field(p, "source").starts_with("registry+"),
+                deps: deps.collect(),
+            }
+        })
+        .collect()
+}
+
+/// The file a crate's source opens at: its `src/lib.rs`, else its manifest.
+pub fn crate_entry(dir: &Path) -> PathBuf {
+    let lib = dir.join("src/lib.rs");
+    if lib.is_file() { lib } else { dir.join("Cargo.toml") }
 }
 
 /// Targets by kind as RustRover lists them: library, binaries, examples, tests, benches, then build scripts.
@@ -129,6 +179,11 @@ pub struct CargoPanel {
     features: Vec<String>,
     profile: String,
     collapsed: HashSet<String>,
+    /// Dependencies groups and crates are folded until opened.
+    expanded: HashSet<String>,
+    lock: Vec<Locked>,
+    /// The `Cargo.lock` packages from a member to each listed crate, as `rows` last listed them.
+    chains: RefCell<Vec<Vec<usize>>>,
     selected: Option<Row>,
     command: Entity<InputState>,
     history: Vec<String>,
@@ -152,6 +207,9 @@ impl CargoPanel {
             features: Vec::new(),
             profile: "dev".into(),
             collapsed: HashSet::new(),
+            expanded: HashSet::new(),
+            lock: Vec::new(),
+            chains: RefCell::default(),
             selected: None,
             command,
             history: Vec::new(),
@@ -169,7 +227,16 @@ impl CargoPanel {
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await;
+            let lock = match &result {
+                Ok(w) => {
+                    let path = w.root.join("Cargo.lock");
+                    let read = cx.background_executor().spawn(async move { std::fs::read_to_string(path) });
+                    read.await.map(|text| lock_graph(&text)).unwrap_or_default()
+                }
+                Err(_) => Vec::new(),
+            };
             this.update(cx, |this, cx| {
+                this.lock = lock;
                 this.load = match result {
                     Ok(w) => Load::Loaded(w),
                     Err(e) => Load::Failed(e.message),
@@ -190,6 +257,8 @@ impl CargoPanel {
 
     fn rows(&self) -> Vec<Row> {
         let Some(w) = self.workspace() else { return Vec::new() };
+        // Listing the same tree again numbers its crates the same way, so a selected crate stays selected.
+        self.chains.borrow_mut().clear();
         let mut rows = Vec::new();
         for (pi, p) in w.packages.iter().enumerate() {
             rows.push(Row::Package(pi));
@@ -208,8 +277,80 @@ impl CargoPanel {
                     rows.extend((0..p.features.len()).map(|f| Row::Feature(pi, f)));
                 }
             }
+            if let Some(member) = self.locked_member(p).filter(|&m| !self.lock[m].deps.is_empty()) {
+                rows.push(Row::Dependencies(pi));
+                if self.expanded.contains(&format!("{}/dependencies", p.name)) {
+                    self.dependency_rows(pi, vec![member], &mut rows);
+                }
+            }
         }
         rows
+    }
+
+    fn locked_member(&self, p: &CargoPackage) -> Option<usize> {
+        self.lock.iter().position(|l| l.name == p.name && l.version == p.version && !l.registry)
+    }
+
+    fn dependency_rows(&self, pi: usize, chain: Vec<usize>, rows: &mut Vec<Row>) {
+        let Some(&last) = chain.last() else { return };
+        let mut deps = self.lock[last].deps.clone();
+        deps.sort_by(|a, b| {
+            (&self.lock[*a].name, &self.lock[*a].version).cmp(&(&self.lock[*b].name, &self.lock[*b].version))
+        });
+        for dep in deps {
+            let mut next = chain.clone();
+            next.push(dep);
+            let open = !chain.contains(&dep) && self.expanded.contains(&self.chain_key(pi, &next));
+            let slot = {
+                let mut chains = self.chains.borrow_mut();
+                chains.push(next.clone());
+                chains.len() - 1
+            };
+            rows.push(Row::Dependency(pi, slot));
+            if open {
+                self.dependency_rows(pi, next, rows);
+            }
+        }
+    }
+
+    fn chain(&self, slot: usize) -> Vec<usize> {
+        self.chains.borrow().get(slot).cloned().unwrap_or_default()
+    }
+
+    fn chain_key(&self, pi: usize, chain: &[usize]) -> String {
+        let names: Vec<String> =
+            chain[1..].iter().map(|&i| format!("{}@{}", self.lock[i].name, self.lock[i].version)).collect();
+        let package = self.workspace().map_or("", |w| w.packages[pi].name.as_str());
+        format!("{package}/dependencies/{}", names.join("/"))
+    }
+
+    /// Whether a group or crate shows what is below it; `None` for rows with nothing below.
+    fn is_open(&self, row: Row) -> Option<bool> {
+        let key = self.fold_key(row)?;
+        Some(match row {
+            Row::Dependencies(_) | Row::Dependency(..) => self.expanded.contains(&key),
+            _ => !self.collapsed.contains(&key),
+        })
+    }
+
+    /// The source of a crate of `Cargo.lock`: unpacked in the cargo home, or a member's folder.
+    fn source_of(&self, index: usize) -> Option<PathBuf> {
+        let locked = self.lock.get(index)?;
+        let dir = if locked.registry {
+            let home = crate::modules::Caches::from_env().cargo_home?;
+            let found = crate::modules::registry_sources(&home, &[(locked.name.clone(), locked.version.clone())]);
+            found.into_iter().next()?
+        } else {
+            let w = self.workspace()?;
+            w.packages.iter().find(|p| p.name == locked.name)?.manifest.parent()?.to_path_buf()
+        };
+        Some(crate_entry(&dir))
+    }
+
+    fn open_dependency(&mut self, slot: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self.chain(slot).last().and_then(|&i| self.source_of(i)) {
+            cx.emit(CargoEvent::Open(path));
+        }
     }
 
     fn fold_key(&self, row: Row) -> Option<String> {
@@ -218,6 +359,13 @@ impl CargoPanel {
             Row::Package(p) => Some(w.packages[p].name.clone()),
             Row::Targets(p) => Some(format!("{}/targets", w.packages[p].name)),
             Row::Features(p) => Some(format!("{}/features", w.packages[p].name)),
+            Row::Dependencies(p) => Some(format!("{}/dependencies", w.packages[p].name)),
+            Row::Dependency(p, slot) => {
+                let chain = self.chain(slot);
+                let last = *chain.last()?;
+                let leaf = self.lock[last].deps.is_empty() || chain[..chain.len() - 1].contains(&last);
+                (!leaf).then(|| self.chain_key(p, &chain))
+            }
             _ => None,
         }
     }
@@ -245,18 +393,20 @@ impl CargoPanel {
         match row {
             Row::Target(..) => self.run_selected(false, cx),
             Row::Feature(p, f) => self.toggle_feature(p, f, cx),
+            Row::Dependency(_, slot) => self.open_dependency(slot, cx),
             _ => self.fold(row, None, cx),
         }
     }
 
     fn fold(&mut self, row: Row, open: Option<bool>, cx: &mut Context<Self>) {
-        let Some(key) = self.fold_key(row) else { return };
-        let is_open = !self.collapsed.contains(&key);
-        if open.unwrap_or(!is_open) {
-            self.collapsed.remove(&key);
-        } else {
-            self.collapsed.insert(key);
-        }
+        let (Some(key), Some(is_open)) = (self.fold_key(row), self.is_open(row)) else { return };
+        let open = open.unwrap_or(!is_open);
+        match row {
+            Row::Dependencies(_) | Row::Dependency(..) if open => self.expanded.insert(key),
+            Row::Dependencies(_) | Row::Dependency(..) => self.expanded.remove(&key),
+            _ if open => self.collapsed.remove(&key),
+            _ => self.collapsed.insert(key),
+        };
         cx.notify();
     }
 
@@ -363,16 +513,17 @@ impl CargoPanel {
         let (depth, fold, icon, label, note): (usize, Option<bool>, Option<&str>, String, Option<String>) = match row {
             Row::Package(pi) => {
                 let pk = &w.packages[pi];
-                let open = !self.collapsed.contains(&pk.name);
-                (0, Some(open), Some("module"), pk.name.clone(), Some(pk.version.clone()))
+                (0, self.is_open(row), Some("module"), pk.name.clone(), Some(pk.version.clone()))
             }
-            Row::Targets(pi) => {
-                let open = !self.collapsed.contains(&format!("{}/targets", w.packages[pi].name));
-                (1, Some(open), Some("folder"), "Targets".into(), None)
-            }
-            Row::Features(pi) => {
-                let open = !self.collapsed.contains(&format!("{}/features", w.packages[pi].name));
-                (1, Some(open), Some("folder"), "Features".into(), None)
+            Row::Targets(_) => (1, self.is_open(row), Some("folder"), "Targets".into(), None),
+            Row::Features(_) => (1, self.is_open(row), Some("folder"), "Features".into(), None),
+            Row::Dependencies(_) => (1, self.is_open(row), Some("folder-library"), "Dependencies".into(), None),
+            Row::Dependency(_, slot) => {
+                let chain = self.chain(slot);
+                let locked = chain.last().and_then(|&i| self.lock.get(i));
+                let (name, version) =
+                    locked.map_or((String::new(), String::new()), |l| (l.name.clone(), l.version.clone()));
+                (chain.len(), self.is_open(row), Some("file-cargo"), name, Some(version))
             }
             Row::Target(pi, ti) => {
                 let t = &w.packages[pi].targets[ti];
@@ -401,6 +552,11 @@ impl CargoPanel {
                 format!("cargo-target-{}-{}-{}", w.packages[pi].name, t.kind, t.name)
             }
             Row::Feature(pi, _) => format!("cargo-feature-{}-{label}", w.packages[pi].name),
+            Row::Dependencies(pi) => format!("cargo-dependencies-{}", w.packages[pi].name),
+            Row::Dependency(pi, slot) => {
+                let names: Vec<String> = self.chain(slot)[1..].iter().map(|&i| self.lock[i].name.clone()).collect();
+                format!("cargo-dependency-{}-{}", w.packages[pi].name, names.join("-"))
+            }
         };
         div()
             .id(("cargo-row", i))
@@ -441,6 +597,8 @@ impl CargoPanel {
                     // The whole row is the checkbox's label.
                     Row::Feature(pi, fi) if e.click_count() == 1 => this.toggle_feature(pi, fi, cx),
                     Row::Feature(..) => {}
+                    // Cmd+click (Ctrl+click off macOS) opens a crate as in the editor.
+                    Row::Dependency(_, slot) if e.modifiers().secondary(cx) => this.open_dependency(slot, cx),
                     _ if e.click_count() >= 2 => this.activate(row, cx),
                     _ => {}
                 }

@@ -299,6 +299,9 @@ impl DocView {
             });
         }
         let hints = Hints::new();
+        if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
+            provider.cargo_manifest.set(!info.read_only);
+        }
         let manifest = (provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path)).then(|| {
             let (path, intel) = (info.path.to_path_buf(), intel.clone());
             cx.on_release(move |_, cx| crate::manifest::forget(path, &intel, cx)).detach();

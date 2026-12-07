@@ -48,3 +48,67 @@ fn the_window_lists_the_package_and_its_choices_reach_a_run(cx: &mut TestAppCont
     let text = run.read_with(&rig.cx, |r, cx| r.view(0).unwrap().read(cx).text());
     assert!(text.contains("--release --features app/loud -p app --bin app"), "{text}");
 }
+
+const LOCK: &str = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "serde",
+]
+
+[[package]]
+name = "anyhow"
+version = "1.0.98"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "serde"
+version = "1.0.229"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "serde_core"
+version = "1.0.229"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+
+#[gpui_kit::test]
+fn dependencies_list_the_lock_s_crates_and_open_their_source(cx: &mut TestAppContext) {
+    let home = ide_gpui::modules::Caches::from_env().cargo_home.unwrap();
+    let unpacked = ide_gpui::modules::registry_sources(&home, &[("serde_core".into(), "1.0.229".into())]);
+    if unpacked.is_empty() {
+        eprintln!("skipped: serde_core 1.0.229 is not unpacked in {}", home.display());
+        return;
+    }
+    let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN), ("Cargo.lock", LOCK.as_bytes())]);
+    rig.trust();
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Cargo, cx)));
+    rig.until("the dependencies", |cx| cx.debug_bounds("cargo-dependencies-app").is_some());
+    assert!(rig.cx.debug_bounds("cargo-dependency-app-serde").is_none(), "folded until opened");
+    let group = rig.cx.debug_bounds("cargo-dependencies-app").unwrap().center();
+    rig.cx.simulate_click(group, Modifiers::none());
+    rig.cx.simulate_keystrokes("right");
+    rig.until("the direct crates", |cx| cx.debug_bounds("cargo-dependency-app-serde").is_some());
+    assert!(rig.cx.debug_bounds("cargo-dependency-app-anyhow").is_some());
+    assert!(rig.cx.debug_bounds("cargo-dependency-app-serde-serde_core").is_none());
+    let serde = rig.cx.debug_bounds("cargo-dependency-app-serde").unwrap().center();
+    rig.cx.simulate_click(serde, Modifiers::none());
+    rig.cx.simulate_keystrokes("right");
+    rig.until("the transitive crate", |cx| cx.debug_bounds("cargo-dependency-app-serde-serde_core").is_some());
+
+    // Cmd+click (Ctrl+click here) on a crate opens its source from the cargo home.
+    let core = rig.cx.debug_bounds("cargo-dependency-app-serde-serde_core").unwrap().center();
+    let secondary = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+    rig.cx.simulate_click(core, secondary);
+    let ws = rig.ws.clone();
+    let opened = |cx: &mut gpui_kit::VisualTestContext| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).map(|v| v.read(cx).path.clone()))
+    };
+    rig.until("serde_core's source", |cx| opened(cx).is_some_and(|p| p.ends_with("serde_core-1.0.229/src/lib.rs")));
+}

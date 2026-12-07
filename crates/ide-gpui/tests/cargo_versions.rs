@@ -118,3 +118,70 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
         })
         .collect()
 }
+
+fn open_at(rig: &mut common::Rig, at: Position) -> Entity<gpui_kit::component::input::EditorState> {
+    let view = open(rig);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(at, window, cx);
+    });
+    state
+}
+
+fn listed(state: &Entity<gpui_kit::component::input::EditorState>, cx: &mut VisualTestContext) -> Vec<String> {
+    settle(cx);
+    state.read_with(cx, |s, _| s.completion_menu_state().items.iter().map(|i| i.label.clone()).collect())
+}
+
+#[gpui_kit::test]
+fn typing_a_crate_name_offers_it_from_crates_io_with_its_latest_version(cx: &mut TestAppContext) {
+    let manifest = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\n";
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/lib.rs", b"")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let state = open_at(&mut rig, Position::new(6, 0));
+    rig.cx.simulate_keystrokes("s e r d");
+    let s = state.clone();
+    rig.until("serde in the list", move |cx| listed(&s, cx).first().is_some_and(|l| l == "serde"));
+    rig.cx.simulate_keystrokes("enter");
+    let s = state.clone();
+    rig.until("the inserted line", move |cx| s.read_with(cx, |s, _| s.text().to_string().contains("\nserde = \"1.")));
+    let text = state.read_with(&rig.cx, |s, _| s.text().to_string());
+    let line = text.lines().find(|l| l.starts_with("serde = ")).unwrap().to_owned();
+    assert!(line.ends_with('"') && !line.contains("serd ") && line.len() > "serde = \"1.0.0\"".len() - 1, "{line}");
+
+    // Inside the version, the versions of serde, newest first.
+    let row = text.lines().position(|l| l.starts_with("serde = ")).unwrap() as u32;
+    state.update_in(&mut rig.cx, |s, window, cx| s.set_cursor_position(Position::new(row, 9), window, cx));
+    rig.cx.simulate_keystrokes("1");
+    let s = state.clone();
+    rig.until("the versions", move |cx| listed(&s, cx).first().is_some_and(|l| l.starts_with("1.")));
+    let versions = listed(&state, &mut rig.cx);
+    assert!(versions[0].starts_with("1.0.") && versions.contains(&"1.0.0".to_owned()), "{versions:?}");
+}
+
+#[gpui_kit::test]
+fn a_features_list_offers_the_features_of_its_crate(cx: &mut TestAppContext) {
+    let manifest = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
+serde = { version = \"1.0\", features = [\"\"] }\n";
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/lib.rs", b"")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let at = "serde = { version = \"1.0\", features = [\"".len() as u32;
+    let state = open_at(&mut rig, Position::new(6, at));
+    rig.cx.simulate_keystrokes("d");
+    let s = state.clone();
+    rig.until("the features", move |cx| listed(&s, cx).contains(&"derive".to_owned()));
+    let features = listed(&state, &mut rig.cx);
+    assert!(features.contains(&"std".to_owned()) && !features.contains(&"default".to_owned()), "{features:?}");
+    let derive = features.iter().position(|f| f == "derive").unwrap();
+    for _ in 0..derive {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let s = state.clone();
+    rig.until("the feature", move |cx| {
+        s.read_with(cx, |s, _| s.text().to_string().contains("features = [\"derive\"]"))
+    });
+}

@@ -207,6 +207,37 @@ fn outdated(found: Vec<ide_workspace::dependencies::DependencyVersions>) -> Vec<
         .collect()
 }
 
+/// Completion items of a `Cargo.toml` as the editor lists them, in the host's order.
+pub fn completion_list(found: ide_workspace::dependencies::CargoCompletion) -> ide_lsp::types::CompletionList {
+    let items = found
+        .items
+        .into_iter()
+        .enumerate()
+        .map(|(n, item)| ide_lsp::types::CompletionItem {
+            label: item.label.clone(),
+            label_detail: None,
+            label_description: item.detail.clone(),
+            detail: item.detail,
+            kind: Some(ide_lsp::types::CompletionKind::Value),
+            documentation: None,
+            sort_text: Some(format!("{n:04}")),
+            filter_text: Some(item.label),
+            preselect: false,
+            deprecated: false,
+            insert_text: item.insert,
+            is_snippet: false,
+            replace_range: Some(found.range),
+            replace_range_tab: Some(found.range),
+            additional_edits: Vec::new(),
+            commit_characters: Vec::new(),
+            command: None,
+            data: None,
+            server: ide_core::ServerId(0),
+        })
+        .collect();
+    ide_lsp::types::CompletionList { is_incomplete: true, items }
+}
+
 /// Takes the file's problems away once its last tab is gone.
 pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
     intel.update(cx, |i, cx| i.set_diagnostics(path, PRODUCER, Vec::new(), cx));

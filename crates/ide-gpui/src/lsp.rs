@@ -276,6 +276,8 @@ pub struct Provider {
     pub only: Cell<Option<crate::hints::Only>>,
     /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
     pub outdated: RefCell<crate::manifest::Checked>,
+    /// The document is a `Cargo.toml`: completion asks crates.io first.
+    pub cargo_manifest: Cell<bool>,
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -374,6 +376,7 @@ impl Provider {
             templates_only: Cell::new(false),
             only: Cell::new(None),
             outdated: RefCell::default(),
+            cargo_manifest: Cell::new(false),
         })
     }
 
@@ -808,9 +811,17 @@ impl CompletionProvider for Provider {
             .and_then(|t| t.chars().last().map(String::from))
             .filter(|t| !t.chars().all(|c| c.is_alphanumeric() || c == '_'));
         let only_templates = self.templates_only.get();
+        let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
-                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await
+                // A Cargo.toml completes crate names, versions and features from crates.io, in the host's order.
+                let cargo = ide_host::ops::dependencies::cargo_completion;
+                if let Some(offset) = manifest
+                    && let Ok(Some(found)) = cargo(&host, &w, doc, offset, id).await
+                {
+                    return Ok((crate::manifest::completion_list(found), true));
+                }
+                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await.map(|list| (list, false))
             })
         });
         let parens = self.parens();
@@ -822,8 +833,10 @@ impl CompletionProvider for Provider {
         cx.spawn(async move |cx| {
             let asked = match ask {
                 Some(task) => task.await,
-                None => Ok(ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }),
+                None => Ok((ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }, false)),
             };
+            let own_order = asked.as_ref().is_ok_and(|(_, own)| *own);
+            let asked = asked.map(|(list, _)| list);
             let rows = template_rows(&view, &config, &text, offset, only_templates, cx);
             let mut list = match asked {
                 Ok(list) => list,
@@ -835,7 +848,8 @@ impl CompletionProvider for Provider {
             list.items
                 .retain(|i| i.kind != Some(ide_lsp::types::CompletionKind::Snippet) || !own.contains(i.label.as_str()));
             without_duplicates(&mut list.items);
-            let typed = text.slice(word_start(&text, offset)..offset).to_string();
+            let typed =
+                if own_order { String::new() } else { text.slice(word_start(&text, offset)..offset).to_string() };
             let mut all: Vec<(i32, String, CompletionItem)> =
                 std::mem::take(&mut list.items).into_iter().map(|i| (0, typed.clone(), i)).collect();
             all.extend(rows.iter().map(|r| (r.boost, r.typed.clone(), template_item(r, &text, offset))));

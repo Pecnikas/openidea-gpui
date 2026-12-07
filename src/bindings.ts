@@ -402,6 +402,12 @@ export const commands = {
 	 */
 	cancelTask: (id: TaskId) => __TAURI_INVOKE<boolean>("cancel_task", { id }),
 	/**
+	 *  Completion in a `Cargo.toml` at the UTF-16 `offset`: crate names from crates.io at the start of a line of a
+	 *  dependency table, versions in a requirement, and the crate's features in `features = [...]`. `None` elsewhere,
+	 *  and when only the configured registries may be used.
+	 */
+	cargoCompletion: (doc: DocId, offset: number, request: RequestId) => typedError<CargoCompletion | null, IdeError>(__TAURI_INVOKE("cargo_completion", { doc, offset, request })),
+	/**
 	 *  The Cargo tool window: the workspace's packages, their targets and features (`cargo metadata
 	 *  --no-deps --offline`, which resolves nothing and runs no build script); cargo's message when it fails.
 	 */
@@ -6150,6 +6156,19 @@ export type CaretMoved = {
 	col: number,
 	/**  The caret came to rest at this position; plugins may load what a hover needs. */
 	settled?: boolean,
+};
+
+/**  Completion items of a `Cargo.toml`: crate names, versions or features, each replacing `range`. */
+export type CargoCompletion = {
+	range: Range,
+	items: CargoCompletionItem[],
+};
+
+export type CargoCompletionItem = {
+	label: string,
+	/**  The text that replaces the range: a crate name item adds `= "<latest>"`. */
+	insert: string,
+	detail: string | null,
 };
 
 export type CargoFeature = {

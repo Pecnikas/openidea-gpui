@@ -472,6 +472,10 @@ impl Workspace {
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
+                crate::cargo::CargoEvent::Open(path) => {
+                    let path = path.clone();
+                    this.intel.update(cx, |i, cx| i.open(path, None, cx));
+                }
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
