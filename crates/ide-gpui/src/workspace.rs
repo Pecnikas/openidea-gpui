@@ -292,6 +292,12 @@ pub struct Workspace {
     session_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
+    pub(crate) view_mode: crate::modes::Mode,
+    pub(crate) presentation_zoom: Option<i32>,
+    pub(crate) assistant_on: bool,
+    pub(crate) assistant_seconds: u32,
+    pub(crate) presented: Option<(crate::modes::Presented, Task<()>)>,
+    pub(crate) presented_count: u64,
 }
 
 impl Workspace {
@@ -583,6 +589,7 @@ impl Workspace {
                 this.focus.focus(window, cx);
             }),
         ];
+        let assistant = Backend::appearance(cx).map(|a| a.presentation_assistant).unwrap_or_default();
         let mut this = Self {
             focus: cx.focus_handle(),
             backend,
@@ -639,7 +646,19 @@ impl Workspace {
             session_task: None,
             _subscriptions: subscriptions,
             gfx: crate::gfx::Quiet::default(),
+            view_mode: crate::modes::Mode::Normal,
+            presentation_zoom: None,
+            assistant_on: assistant.enabled,
+            assistant_seconds: assistant.duration_seconds,
+            presented: None,
+            presented_count: 0,
         };
+        crate::modes::set_assistant(assistant.enabled);
+        this._subscriptions.push(cx.observe_keystrokes(|this, event, _, cx| {
+            let Some(action) = event.action.as_ref() else { return };
+            let keystroke = crate::ctxmenu::keystroke_label(&event.keystroke);
+            this.present(action.as_ref(), Some(keystroke), cx);
+        }));
         window.focus(&this.focus, cx);
         let weak = cx.entity().downgrade();
         window
@@ -2609,6 +2628,43 @@ impl Render for Workspace {
                 cx.notify();
             }
         }
+        if self.view_mode.hides_chrome() {
+            // The layout state is left alone, so leaving the mode brings back what it hid.
+            let columns = ide_host::ops::project::settings_get_global(&self.backend.host)
+                .editor
+                .appearance
+                .distraction_free_width;
+            let column = crate::modes::column_width(columns);
+            return root
+                .child(crate::titlebar::bar(window, name.as_deref(), cx))
+                .child(
+                    div()
+                        .debug_selector(|| "distraction-free".into())
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_row()
+                        .justify_center()
+                        .pb(metrics::island_gap())
+                        .child(
+                            div()
+                                .debug_selector(|| "distraction-free-column".into())
+                                .h_full()
+                                .w(column)
+                                .max_w_full()
+                                .overflow_hidden()
+                                .rounded(metrics::island_radius())
+                                .bg(p.island)
+                                .child(self.editors.clone()),
+                        ),
+                )
+                .children(crate::look::background(cx.global::<theme::Setting>()))
+                .child(self.quick.clone())
+                .child(self.everywhere.clone())
+                .child(self.find_popup.clone())
+                .children(self.assistant_popup(cx))
+                .child(self.overlay.clone());
+        }
         root.child(title)
             .children(banner)
             .child(
@@ -2660,6 +2716,7 @@ impl Render for Workspace {
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
             .child(self.conflicts.clone())
+            .children(self.assistant_popup(cx))
             .child(self.overlay.clone())
     }
 }

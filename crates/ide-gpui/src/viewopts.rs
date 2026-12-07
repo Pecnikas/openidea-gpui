@@ -64,6 +64,15 @@ pub fn code_size() -> Pixels {
     (metrics::FS_CODE + px(ZOOM.get() as f32)).round()
 }
 
+/// The editor zoom in points over the default size; UI thread only.
+pub fn editor_zoom() -> i32 {
+    ZOOM.get()
+}
+
+pub fn set_editor_zoom(zoom: i32) {
+    ZOOM.set(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
+}
+
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
     px((f32::from(metrics::LH_CODE) * f32::from(code_size()) / f32::from(metrics::FS_CODE)).round())

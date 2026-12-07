@@ -45,6 +45,7 @@ pub mod look;
 pub mod lsp;
 pub mod memory;
 pub mod menus;
+pub mod modes;
 pub mod modules;
 pub mod nav;
 pub mod newfile;

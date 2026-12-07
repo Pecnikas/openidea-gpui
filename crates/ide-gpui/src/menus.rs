@@ -205,6 +205,16 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(true, crate::modes::ToggleDistractionFreeMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::DistractionFree, window, cx)
+    });
+    on!(true, crate::modes::TogglePresentationMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Presentation, window, cx)
+    });
+    on!(true, crate::modes::ToggleZenMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Zen, window, cx)
+    });
+    on!(true, crate::modes::TogglePresentationAssistant, |this, _, cx| this.toggle_presentation_assistant(cx));
     on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
     on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
     on!(true, crate::rainbow::ToggleMethodSeparators, |this, window, cx| this.toggle_editor_look(2, window, cx));
@@ -229,6 +239,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
     ];
+    items.extend(crate::modes::menu_items());
     items.extend([
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
