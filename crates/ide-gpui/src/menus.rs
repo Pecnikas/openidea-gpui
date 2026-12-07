@@ -45,6 +45,7 @@ actions!(
         GitCommitAndPush,
         GitBranches,
         GitManageRemotes,
+        GitHubAccounts,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
@@ -175,6 +176,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         let git = this.git(cx);
         window.defer(cx, move |window, cx| {
             crate::git::open_remotes(git, window, cx);
+        });
+    });
+    on!(true, GitHubAccounts, |this, window, cx| {
+        let backend = this.backend().clone();
+        window.defer(cx, move |window, cx| {
+            crate::github::open_accounts(backend, window, cx);
         });
     });
     on!(project.is_some() && !in_repo, GitInit, |this, _, cx| this.git(cx).update(cx, |g, cx| g.init_repository(cx)));
@@ -384,6 +391,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Refresh", GitRefresh),
                 MenuItem::separator(),
                 MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
+                MenuItem::action("GitHub Accounts\u{2026}", GitHubAccounts),
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),
