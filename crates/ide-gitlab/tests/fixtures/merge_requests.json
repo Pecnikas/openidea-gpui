@@ -1,0 +1,207 @@
+[
+ {
+  "id": 583371013,
+  "iid": 8138,
+  "project_id": 250833,
+  "title": "go: Update gitlab.com/gitlab-org/fleeting/taskscaler/metrics/prometheus digest to 9038aee",
+  "description": "This MR contains the following updates:\n\n| Package | Type | Update | Change |\n|---|---|---|---|\n| [gitlab.com/gitlab-org/fleeting/taskscaler/metrics/prometheus](https://gitlab.com/gitlab-org/fleeting/taskscaler) | require | digest | `1f87885` → `9038aee` |\n\n---\n\n> ⚠️ **Warning**\n> \n> Some dependencies could not be looked up. Check the [Dependency Dashboard](#37837) for more information.\n\nMR create",
+  "state": "opened",
+  "created_at": "2026-12-07T19:10:25.886Z",
+  "updated_at": "2026-12-07T19:11:01.667Z",
+  "target_branch": "main",
+  "source_branch": "renovate/gitlab.com-gitlab-org-fleeting-taskscaler-metrics-prometheus-digest",
+  "author": {
+   "id": 1002,
+   "username": "user2",
+   "name": "User 2",
+   "state": "active",
+   "locked": false,
+   "avatar_url": "https://gitlab.example/uploads/avatar/2.png",
+   "web_url": "https://gitlab.com/user2"
+  },
+  "assignees": [
+   {
+    "id": 1002,
+    "username": "user2",
+    "name": "User 2",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/2.png",
+    "web_url": "https://gitlab.com/user2"
+   }
+  ],
+  "reviewers": [
+   {
+    "id": 1003,
+    "username": "user3",
+    "name": "User 3",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/3.png",
+    "web_url": "https://gitlab.com/user3"
+   },
+   {
+    "id": 1004,
+    "username": "user4",
+    "name": "User 4",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/4.png",
+    "web_url": "https://gitlab.com/user4"
+   }
+  ],
+  "labels": [
+   "automation:bot-authored",
+   "maintenance::dependency",
+   "type::maintenance"
+  ],
+  "draft": false,
+  "work_in_progress": false,
+  "merge_status": "can_be_merged",
+  "detailed_merge_status": "not_approved",
+  "sha": "565e7f87bfe3be1edfe5d9a5545fe546732bc759",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/8138",
+  "user_notes_count": 1,
+  "source_project_id": 59372335,
+  "target_project_id": 250833,
+  "references": {
+   "short": "!8138",
+   "relative": "!8138",
+   "full": "gitlab-org/gitlab-runner!8138"
+  },
+  "has_conflicts": false,
+  "merge_when_pipeline_succeeds": false
+ },
+ {
+  "id": 583370871,
+  "iid": 8137,
+  "project_id": 250833,
+  "title": "go: Update gitlab.com/gitlab-org/fleeting/taskscaler digest to 9038aee",
+  "description": "This MR contains the following updates:\n\n| Package | Type | Update | Change |\n|---|---|---|---|\n| [gitlab.com/gitlab-org/fleeting/taskscaler](https://gitlab.com/gitlab-org/fleeting/taskscaler) | require | digest | `8781f3c` → `9038aee` |\n\n---\n\n> ⚠️ **Warning**\n> \n> Some dependencies could not be looked up. Check the [Dependency Dashboard](#37837) for more information.\n\nMR created with the help of ",
+  "state": "opened",
+  "created_at": "2026-12-07T19:10:12.189Z",
+  "updated_at": "2026-12-07T19:11:03.360Z",
+  "target_branch": "main",
+  "source_branch": "renovate/gitlab.com-gitlab-org-fleeting-taskscaler-digest",
+  "author": {
+   "id": 1002,
+   "username": "user2",
+   "name": "User 2",
+   "state": "active",
+   "locked": false,
+   "avatar_url": "https://gitlab.example/uploads/avatar/2.png",
+   "web_url": "https://gitlab.com/user2"
+  },
+  "assignees": [
+   {
+    "id": 1002,
+    "username": "user2",
+    "name": "User 2",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/2.png",
+    "web_url": "https://gitlab.com/user2"
+   }
+  ],
+  "reviewers": [
+   {
+    "id": 1003,
+    "username": "user3",
+    "name": "User 3",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/3.png",
+    "web_url": "https://gitlab.com/user3"
+   },
+   {
+    "id": 1004,
+    "username": "user4",
+    "name": "User 4",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/4.png",
+    "web_url": "https://gitlab.com/user4"
+   }
+  ],
+  "labels": [
+   "automation:bot-authored",
+   "maintenance::dependency",
+   "type::maintenance"
+  ],
+  "draft": false,
+  "work_in_progress": false,
+  "merge_status": "can_be_merged",
+  "detailed_merge_status": "not_approved",
+  "sha": "86eba95a1674f8f20d8d0ce8daa64fddd5505a20",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/8137",
+  "user_notes_count": 1,
+  "source_project_id": 59372335,
+  "target_project_id": 250833,
+  "references": {
+   "short": "!8137",
+   "relative": "!8137",
+   "full": "gitlab-org/gitlab-runner!8137"
+  },
+  "has_conflicts": false,
+  "merge_when_pipeline_succeeds": false
+ },
+ {
+  "id": 583240169,
+  "iid": 8136,
+  "project_id": 250833,
+  "title": "Avoid long rate-limit sleeps and redundant updates for canceled jobs",
+  "description": "## What does this MR do?\n\n1. In `network/trace.go`, returns a sentinel `errTraceAborted` from `ensureAllTraceSent` when `PatchTrace` returns `common.PatchAbort` or `common.PatchNotFound`. In `finalUpdate`, if the job is already canceled (`c.failureReason == common.JobCanceled`) and `ensureAllTraceSent` returns `errTraceAborted`, `finalUpdate` returns `nil` immediately instead of sending a redundan",
+  "state": "opened",
+  "created_at": "2026-12-07T15:59:25.567Z",
+  "updated_at": "2026-12-07T16:04:21.508Z",
+  "target_branch": "main",
+  "source_branch": "fix/issue-40231-canceled-job-final-update",
+  "author": {
+   "id": 1001,
+   "username": "user1",
+   "name": "User 1",
+   "state": "active",
+   "locked": false,
+   "avatar_url": "https://gitlab.example/uploads/avatar/1.png",
+   "web_url": "https://gitlab.com/user1"
+  },
+  "assignees": [
+   {
+    "id": 1001,
+    "username": "user1",
+    "name": "User 1",
+    "state": "active",
+    "locked": false,
+    "avatar_url": "https://gitlab.example/uploads/avatar/1.png",
+    "web_url": "https://gitlab.com/user1"
+   }
+  ],
+  "reviewers": [],
+  "labels": [
+   "Category:Runner Core",
+   "Community contribution",
+   "group::runner core",
+   "linked-issue",
+   "primitives::runner functions runtime",
+   "section::primitives",
+   "type::bug",
+   "workflow::in dev"
+  ],
+  "draft": false,
+  "work_in_progress": false,
+  "merge_status": "can_be_merged",
+  "detailed_merge_status": "not_approved",
+  "sha": "a3956cf466caf0a5e076de2d166e1bd4925951c1",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/8136",
+  "user_notes_count": 2,
+  "source_project_id": 89900414,
+  "target_project_id": 250833,
+  "references": {
+   "short": "!8136",
+   "relative": "!8136",
+   "full": "gitlab-org/gitlab-runner!8136"
+  },
+  "has_conflicts": false,
+  "merge_when_pipeline_succeeds": false
+ }
+]

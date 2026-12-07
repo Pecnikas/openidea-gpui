@@ -1,0 +1,465 @@
+//! GitLab accounts of this machine (`gitlab-accounts.json` in the data directory: servers, user
+//! names, the default account, the account each project uses) and their tokens, kept in the OS
+//! credential store (an owner-only file without one), never in a project's files.
+//!
+//! A project uses the account it was given, else one whose server serves one of its remotes
+//! (`origin` first, the default account first): a self-hosted origin picks the account of that
+//! server without any setting. A project with no matching account simply has no GitLab features.
+
+use crate::Host;
+use crate::agent_secrets::{AgentSecrets, Kept};
+use ide_core::{CancellationToken, IdeError, IdeResult};
+use ide_gitlab::{Account, AccountList, AuthMethod, Client, Connection, Credential, GitLabRemote, User};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    #[serde(flatten)]
+    list: AccountList,
+    /// Project root → account id chosen for it.
+    #[serde(default)]
+    projects: BTreeMap<String, String>,
+}
+
+pub struct GitLab {
+    file: PathBuf,
+    tokens: AgentSecrets,
+    lock: Mutex<()>,
+    /// One OAuth refresh at a time: GitLab revokes a refresh token once it is used.
+    refreshing: tokio::sync::Mutex<()>,
+}
+
+/// A project's GitLab side: the account and the project path on its server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectLink {
+    pub account: Account,
+    /// `group/sub/project` on the account's server.
+    pub project: String,
+    pub remote: GitLabRemote,
+    /// The repository root the remote belongs to.
+    pub root: PathBuf,
+}
+
+impl ProjectLink {
+    pub fn web_url(&self) -> String {
+        ide_gitlab::project_web_url(&self.account.server, &self.project)
+    }
+}
+
+fn credential_key(id: &str) -> String {
+    format!("gitlab/{id}")
+}
+
+impl GitLab {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            file: data_dir.join("gitlab-accounts.json"),
+            tokens: AgentSecrets::named(data_dir, "gitlab-tokens"),
+            lock: Mutex::new(()),
+            refreshing: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    fn read(&self) -> Stored {
+        match std::fs::read(&self.file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                tracing::warn!("GitLab accounts: {}: {e}", self.file.display());
+                Stored::default()
+            }),
+            Err(_) => Stored::default(),
+        }
+    }
+
+    fn edit<T>(&self, f: impl FnOnce(&mut Stored) -> T) -> IdeResult<T> {
+        let _g = self.lock.lock();
+        let mut stored = self.read();
+        let out = f(&mut stored);
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| IdeError::internal(e.to_string()))?;
+        ide_vfs::write_atomic_private(&self.file, &bytes)?;
+        Ok(out)
+    }
+
+    pub fn accounts(&self) -> AccountList {
+        self.read().list
+    }
+
+    pub fn account(&self, id: &str) -> Option<Account> {
+        self.read().list.get(id).cloned()
+    }
+
+    pub fn credential(&self, id: &str) -> Option<Credential> {
+        serde_json::from_str(&self.tokens.get(&credential_key(id))?).ok()
+    }
+
+    fn store_credential(&self, id: &str, credential: &Credential) -> IdeResult<Kept> {
+        let json = serde_json::to_string(credential).map_err(|e| IdeError::internal(e.to_string()))?;
+        self.tokens.set(&credential_key(id), &json)
+    }
+
+    /// Where tokens went when the credential store refused them.
+    pub fn local_token_file(&self) -> &Path {
+        self.tokens.local_file()
+    }
+
+    /// Saves `account` with `credential`: an account of the same user on the same server is
+    /// replaced (keeping its id, default status and project choices). The first account
+    /// becomes the default.
+    pub fn save(&self, mut account: Account, credential: &Credential) -> IdeResult<(Account, Kept)> {
+        let existing = self.read().list.accounts.into_iter().find(|a| {
+            a.server.eq_ignore_ascii_case(&account.server) && a.username.eq_ignore_ascii_case(&account.username)
+        });
+        if let Some(old) = existing {
+            account.id = old.id;
+        }
+        let kept = self.store_credential(&account.id, credential)?;
+        let saved = account.clone();
+        self.edit(|s| {
+            match s.list.accounts.iter_mut().find(|a| a.id == account.id) {
+                Some(slot) => *slot = account,
+                None => s.list.accounts.push(account),
+            }
+            if s.list.default_account.as_ref().is_none_or(|d| s.list.get(d).is_none()) {
+                s.list.default_account = s.list.accounts.first().map(|a| a.id.clone());
+            }
+        })?;
+        Ok((saved, kept))
+    }
+
+    pub fn remove(&self, id: &str) -> IdeResult<()> {
+        self.tokens.delete(&credential_key(id));
+        self.edit(|s| {
+            s.list.accounts.retain(|a| a.id != id);
+            if s.list.default_account.as_deref() == Some(id) {
+                s.list.default_account = s.list.accounts.first().map(|a| a.id.clone());
+            }
+            s.projects.retain(|_, a| a != id);
+        })
+    }
+
+    pub fn set_default(&self, id: &str) -> IdeResult<()> {
+        self.edit(|s| {
+            if s.list.get(id).is_some() {
+                s.list.default_account = Some(id.to_owned());
+            }
+        })
+    }
+
+    fn project_key(root: &Path) -> String {
+        root.canonicalize().unwrap_or_else(|_| root.to_path_buf()).to_string_lossy().into_owned()
+    }
+
+    /// The account chosen for the project at `root`; none: automatic.
+    pub fn project_account(&self, root: &Path) -> Option<String> {
+        self.read().projects.get(&Self::project_key(root)).cloned()
+    }
+
+    pub fn set_project_account(&self, root: &Path, id: Option<&str>) -> IdeResult<()> {
+        let key = Self::project_key(root);
+        self.edit(|s| match id {
+            Some(id) => {
+                s.projects.insert(key, id.to_owned());
+            }
+            None => {
+                s.projects.remove(&key);
+            }
+        })
+    }
+
+    /// A client for `account`, refreshing an expiring OAuth token first.
+    pub async fn client(&self, account: &Account) -> IdeResult<Client> {
+        let mut credential = self.credential(&account.id).ok_or_else(|| {
+            IdeError::new(
+                ide_core::error::ErrorKind::PermissionDenied,
+                format!("No token is saved for {}; sign in again", account.label()),
+            )
+        })?;
+        if credential.needs_refresh(ide_gitlab::oauth::now()) {
+            let _one = self.refreshing.lock().await;
+            // Another caller may have refreshed it while this one waited.
+            credential = self.credential(&account.id).unwrap_or(credential);
+            if credential.needs_refresh(ide_gitlab::oauth::now())
+                && let (Credential::OAuth { refresh_token: Some(refresh), .. }, Some(app)) =
+                    (&credential, account.oauth_app_id.as_deref())
+            {
+                credential = ide_gitlab::oauth::refresh(&account.server, account.insecure, app, refresh).await?;
+                self.store_credential(&account.id, &credential)?;
+            }
+        }
+        Client::new(&Connection {
+            server: account.server.clone(),
+            insecure: account.insecure,
+            credential: Some(credential),
+        })
+    }
+
+    /// Reads who the credential belongs to and its scopes: the account to save.
+    async fn identify(
+        server: &str,
+        insecure: bool,
+        auth: AuthMethod,
+        credential: &Credential,
+        oauth_app_id: Option<String>,
+    ) -> IdeResult<Account> {
+        let client =
+            Client::new(&Connection { server: server.to_owned(), insecure, credential: Some(credential.clone()) })?;
+        let user: User = client.current_user().await?;
+        let scopes = client.token_scopes().await.unwrap_or_default();
+        Ok(Account {
+            id: uuid::Uuid::new_v4().to_string(),
+            server: server.to_owned(),
+            username: user.username,
+            name: user.name,
+            avatar_url: user.avatar_url,
+            auth,
+            scopes,
+            insecure,
+            oauth_app_id,
+        })
+    }
+
+    /// Checks `token` against `server` and saves the account.
+    pub async fn add_token(&self, server: &str, token: &str, insecure: bool) -> IdeResult<(Account, Kept)> {
+        let server = ide_gitlab::normalize_server(server)?;
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(IdeError::invalid("enter a personal access token"));
+        }
+        let credential = Credential::Token { token: token.to_owned() };
+        let account = Self::identify(&server, insecure, AuthMethod::Token, &credential, None).await?;
+        if !account.scopes.is_empty() && !account.scopes.iter().any(|s| s == "api") {
+            return Err(IdeError::invalid(format!(
+                "The token has the scopes {}; merge requests and pipelines need the api scope",
+                account.scopes.join(", ")
+            )));
+        }
+        self.save(account, &credential)
+    }
+
+    /// Signs in through the browser: `open` is given the authorization URL to show; waits for
+    /// GitLab's redirect to the loopback address, exchanges the code and saves the account.
+    pub async fn login_oauth(
+        &self,
+        server: &str,
+        app_id: &str,
+        insecure: bool,
+        open: impl FnOnce(&str),
+        cancel: &CancellationToken,
+    ) -> IdeResult<(Account, Kept)> {
+        let server = ide_gitlab::normalize_server(server)?;
+        let app_id = app_id.trim();
+        if app_id.is_empty() {
+            return Err(IdeError::invalid(
+                "enter the application ID of an OAuth application on the server (Admin › Applications or User Settings › Applications)",
+            ));
+        }
+        let loopback = ide_gitlab::oauth::Loopback::bind(ide_gitlab::oauth::REDIRECT_PORT).await?;
+        let redirect = ide_gitlab::oauth::redirect_uri(loopback.port());
+        let pkce = ide_gitlab::oauth::pkce();
+        open(&ide_gitlab::oauth::authorize_url(&server, app_id, &redirect, &pkce));
+        let wait = loopback.code(&pkce.state, cancel);
+        let code = tokio::time::timeout(std::time::Duration::from_secs(600), wait)
+            .await
+            .map_err(|_| IdeError::new(ide_core::error::ErrorKind::TimedOut, "the browser sign-in took too long"))??;
+        let credential =
+            ide_gitlab::oauth::exchange(&server, insecure, app_id, &code, &pkce.verifier, &redirect).await?;
+        let account =
+            Self::identify(&server, insecure, AuthMethod::OAuth, &credential, Some(app_id.to_owned())).await?;
+        self.save(account, &credential)
+    }
+
+    /// The user the saved token of `id` belongs to now (the settings page's check).
+    pub async fn verify(&self, id: &str) -> IdeResult<User> {
+        let account = self.account(id).ok_or_else(|| IdeError::not_found("no such GitLab account"))?;
+        self.client(&account).await?.current_user().await
+    }
+
+    /// Environment for a git command that talks to `account`'s server over HTTPS: an
+    /// `Authorization` header scoped to that server, passed in the environment so the token is
+    /// neither on a command line nor in a repository's config.
+    pub fn git_env(&self, account: &Account) -> Vec<(String, String)> {
+        use base64::Engine as _;
+        let secret = match self.credential(&account.id) {
+            Some(Credential::Token { token }) => token,
+            Some(Credential::OAuth { access_token, .. }) => access_token,
+            None => return Vec::new(),
+        };
+        let basic = base64::engine::general_purpose::STANDARD.encode(format!("oauth2:{secret}"));
+        let mut env = vec![
+            ("GIT_CONFIG_COUNT".to_owned(), "1".to_owned()),
+            ("GIT_CONFIG_KEY_0".to_owned(), format!("http.{}/.extraHeader", account.server.trim_end_matches('/'))),
+            ("GIT_CONFIG_VALUE_0".to_owned(), format!("Authorization: Basic {basic}")),
+        ];
+        if account.insecure {
+            env[0].1 = "2".to_owned();
+            env.push((
+                "GIT_CONFIG_KEY_1".to_owned(),
+                format!("http.{}/.sslVerify", account.server.trim_end_matches('/')),
+            ));
+            env.push(("GIT_CONFIG_VALUE_1".to_owned(), "false".to_owned()));
+        }
+        env
+    }
+}
+
+/// The GitLab project of the window's primary repository, if an account serves one of its remotes.
+pub async fn project_link(host: &Host, window: &str) -> IdeResult<Option<ProjectLink>> {
+    let project = host.project(window)?;
+    let root = project.repos().primary().map(|r| r.root().to_path_buf());
+    let Some(root) = root else { return Ok(None) };
+    let remotes = crate::ops::vcs::vcs_remotes(host, window, Some(root.clone())).await.unwrap_or_default();
+    Ok(link_for(&host.gitlab, &project.root, &root, &remotes))
+}
+
+pub(crate) fn link_for(
+    gitlab: &GitLab,
+    project_root: &Path,
+    repo_root: &Path,
+    remotes: &[ide_vcs::Remote],
+) -> Option<ProjectLink> {
+    let pairs: Vec<(String, String)> =
+        remotes.iter().map(|r| (r.name.clone(), r.resolved_url.clone().unwrap_or_else(|| r.url.clone()))).collect();
+    let list = gitlab.accounts();
+    let chosen = gitlab.project_account(project_root);
+    let (account, remote) = ide_gitlab::pick_account(&list, &pairs, chosen.as_deref())?;
+    Some(ProjectLink { account: account.clone(), project: remote.path.clone(), remote, root: repo_root.to_path_buf() })
+}
+
+/// Runs `f` with a client for the window's GitLab project; an error when there is none.
+pub async fn with_project<T, Fut>(host: &Host, window: &str, f: impl FnOnce(Client, ProjectLink) -> Fut) -> IdeResult<T>
+where
+    Fut: Future<Output = IdeResult<T>>,
+{
+    let link = project_link(host, window).await?.ok_or_else(|| {
+        IdeError::unavailable("No GitLab account serves this project's remotes; add one in Git › GitLab › Accounts…")
+    })?;
+    let client = host.gitlab.client(&link.account).await?;
+    f(client, link).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_gitlab::mock::MockServer;
+    use ide_ssh::secrets::testing::use_memory_store;
+
+    fn remote(name: &str, url: &str) -> ide_vcs::Remote {
+        ide_vcs::Remote { name: name.into(), url: url.into(), resolved_url: None }
+    }
+
+    #[tokio::test]
+    async fn a_token_account_is_checked_saved_and_picked_for_its_server() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let gl = GitLab::new(dir.path());
+        let s = MockServer::with_fixtures().await;
+        let (account, _) = gl.add_token(&s.url, " glpat-1 ", false).await.unwrap();
+        assert_eq!((account.username.as_str(), account.scopes.len()), ("user1", 2));
+        assert_eq!(gl.accounts().default_account.as_deref(), Some(account.id.as_str()));
+        assert_eq!(gl.credential(&account.id), Some(Credential::Token { token: "glpat-1".into() }));
+        assert!(!std::fs::read_to_string(dir.path().join("gitlab-accounts.json")).unwrap().contains("glpat"));
+
+        // The same user again replaces the account instead of adding one.
+        let (again, _) = gl.add_token(&s.url, "glpat-2", false).await.unwrap();
+        assert_eq!(again.id, account.id);
+        assert_eq!(gl.accounts().accounts.len(), 1);
+        assert_eq!(gl.verify(&account.id).await.unwrap().username, "user1");
+
+        let host_port = s.url.trim_start_matches("http://");
+        let remotes = [remote("origin", &format!("http://{host_port}/team/app.git"))];
+        let link = link_for(&gl, dir.path(), dir.path(), &remotes).unwrap();
+        assert_eq!((link.account.id.as_str(), link.project.as_str()), (account.id.as_str(), "team/app"));
+        assert!(link_for(&gl, dir.path(), dir.path(), &[remote("origin", "git@github.com:a/b.git")]).is_none());
+
+        gl.remove(&account.id).unwrap();
+        assert!(gl.accounts().accounts.is_empty() && gl.credential(&account.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_invalid_token_or_one_without_api_scope_is_refused() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let gl = GitLab::new(dir.path());
+        let s = MockServer::start().await;
+        s.on("GET", "/api/v4/user", 401, r#"{"message":"401 Unauthorized"}"#);
+        let err = gl.add_token(&s.url, "bad", false).await.unwrap_err();
+        assert!(err.message.contains("401"), "{}", err.message);
+        s.on("GET", "/api/v4/user", 200, ide_gitlab::mock::fixture::USER);
+        s.on("GET", "/api/v4/personal_access_tokens/self", 200, r#"{"scopes":["read_user"]}"#);
+        let err = gl.add_token(&s.url, "narrow", false).await.unwrap_err();
+        assert!(err.message.contains("api scope"), "{}", err.message);
+        assert!(gl.accounts().accounts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_project_choice_overrides_and_expired_oauth_tokens_refresh() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let gl = GitLab::new(dir.path());
+        let s = MockServer::with_fixtures().await;
+        s.on(
+            "POST",
+            "/oauth/token",
+            200,
+            r#"{"access_token":"new","refresh_token":"r2","expires_in":7200,"created_at":4000000000}"#,
+        );
+        let account = |id: &str, user: &str| Account {
+            id: id.into(),
+            server: s.url.clone(),
+            username: user.into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::OAuth,
+            scopes: vec![],
+            insecure: false,
+            oauth_app_id: Some("app".into()),
+        };
+        let expired =
+            Credential::OAuth { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(10) };
+        gl.save(account("a", "alice"), &expired).unwrap();
+        gl.save(account("b", "bob"), &Credential::Token { token: "t".into() }).unwrap();
+        let remotes = [remote("origin", &format!("{}/team/app.git", s.url))];
+        assert_eq!(link_for(&gl, dir.path(), dir.path(), &remotes).unwrap().account.id, "a");
+        gl.set_project_account(dir.path(), Some("b")).unwrap();
+        assert_eq!(link_for(&gl, dir.path(), dir.path(), &remotes).unwrap().account.id, "b");
+        gl.set_project_account(dir.path(), None).unwrap();
+
+        gl.client(&gl.account("a").unwrap()).await.unwrap().current_user().await.unwrap();
+        assert_eq!(s.requests_to("GET", "/api/v4/user").last().unwrap().header("authorization"), Some("Bearer new"));
+        assert!(matches!(gl.credential("a"), Some(Credential::OAuth { access_token, .. }) if access_token == "new"));
+        assert!(s.requests_to("POST", "/oauth/token")[0].body.contains("refresh_token=r1"));
+    }
+
+    #[test]
+    fn git_gets_a_header_scoped_to_the_server() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let gl = GitLab::new(dir.path());
+        let mut a = Account {
+            id: "x".into(),
+            server: "https://gl.example/gitlab".into(),
+            username: "u".into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::Token,
+            scopes: vec![],
+            insecure: true,
+            oauth_app_id: None,
+        };
+        assert!(gl.git_env(&a).is_empty());
+        gl.save(a.clone(), &Credential::Token { token: "tok".into() }).unwrap();
+        let env: BTreeMap<String, String> = gl.git_env(&a).into_iter().collect();
+        assert_eq!(env["GIT_CONFIG_COUNT"], "2");
+        assert_eq!(env["GIT_CONFIG_KEY_0"], "http.https://gl.example/gitlab/.extraHeader");
+        assert_eq!(env["GIT_CONFIG_VALUE_0"], "Authorization: Basic b2F1dGgyOnRvaw==");
+        assert_eq!(env["GIT_CONFIG_KEY_1"], "http.https://gl.example/gitlab/.sslVerify");
+        a.insecure = false;
+        assert_eq!(gl.git_env(&a).len(), 3);
+    }
+}

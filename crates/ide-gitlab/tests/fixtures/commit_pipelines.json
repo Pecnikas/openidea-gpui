@@ -1,0 +1,165 @@
+{
+ "data": {
+  "project": {
+   "c0": {
+    "nodes": [
+     {
+      "status": "FAILED",
+      "path": "/gitlab-org/gitlab-runner/-/pipelines/3163635291",
+      "stages": {
+       "nodes": [
+        {
+         "name": "build",
+         "status": "success"
+        },
+        {
+         "name": "application-security-testing",
+         "status": "success"
+        },
+        {
+         "name": "qa",
+         "status": "success"
+        },
+        {
+         "name": "test",
+         "status": "failed"
+        },
+        {
+         "name": "coverage",
+         "status": "success"
+        },
+        {
+         "name": "package",
+         "status": "success"
+        },
+        {
+         "name": "release",
+         "status": "success"
+        },
+        {
+         "name": "test kubernetes integration",
+         "status": "success"
+        },
+        {
+         "name": "postrelease",
+         "status": "success"
+        },
+        {
+         "name": "rebase",
+         "status": "skipped"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "c1": {
+    "nodes": [
+     {
+      "status": "RUNNING",
+      "path": "/gitlab-org/gitlab-runner/-/pipelines/3165575414",
+      "stages": {
+       "nodes": [
+        {
+         "name": "build",
+         "status": "success"
+        },
+        {
+         "name": "application-security-testing",
+         "status": "success"
+        },
+        {
+         "name": "qa",
+         "status": "success"
+        },
+        {
+         "name": "test",
+         "status": "success"
+        },
+        {
+         "name": "coverage",
+         "status": "success"
+        },
+        {
+         "name": "package",
+         "status": "success"
+        },
+        {
+         "name": "release",
+         "status": "running"
+        },
+        {
+         "name": "test kubernetes integration",
+         "status": "success"
+        },
+        {
+         "name": "postrelease",
+         "status": "running"
+        },
+        {
+         "name": "rebase",
+         "status": "created"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "c2": {
+    "nodes": [
+     {
+      "status": "SUCCESS",
+      "path": "/gitlab-org/gitlab-runner/-/pipelines/3165201105",
+      "stages": {
+       "nodes": [
+        {
+         "name": "build",
+         "status": "success"
+        },
+        {
+         "name": "application-security-testing",
+         "status": "success"
+        },
+        {
+         "name": "qa",
+         "status": "success"
+        },
+        {
+         "name": "test",
+         "status": "success"
+        },
+        {
+         "name": "coverage",
+         "status": "success"
+        },
+        {
+         "name": "package",
+         "status": "success"
+        },
+        {
+         "name": "release",
+         "status": "success"
+        },
+        {
+         "name": "test kubernetes integration",
+         "status": "success"
+        },
+        {
+         "name": "postrelease",
+         "status": "success"
+        },
+        {
+         "name": "rebase",
+         "status": "success"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "c3": {
+    "nodes": []
+   }
+  }
+ }
+}

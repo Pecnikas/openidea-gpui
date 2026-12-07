@@ -207,6 +207,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
+    on!(true, crate::gitlab::ShowAccounts, |this, window, cx| {
+        this.gitlab_accounts().update(cx, |d, cx| d.open(window, cx))
+    });
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
     crate::debug::attach(root, ws, cx)
 }
@@ -377,6 +380,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Refresh", GitRefresh),
                 MenuItem::separator(),
                 MenuItem::action("Initialize Repository", GitInit),
+                MenuItem::separator(),
+                MenuItem::submenu(crate::gitlab::menu()),
             ],
         ),
     ]

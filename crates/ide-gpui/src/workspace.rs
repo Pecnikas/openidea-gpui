@@ -263,6 +263,8 @@ pub struct Workspace {
     double_shift: crate::everywhere::DoubleShift,
     git_bar: Entity<GitBar>,
     sync_dialog: Entity<SyncDialog>,
+    gitlab: Entity<crate::gitlab::GitLab>,
+    gitlab_accounts: Entity<crate::gitlab::accounts::AccountsDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -339,6 +341,9 @@ impl Workspace {
         let git = cx.new(|cx| Git::new(weak.clone(), backend.clone(), cx));
         let sync_dialog = cx.new(|cx| SyncDialog::new(git.clone(), window, cx));
         let conflicts = cx.new(|cx| ConflictsDialog::new(git.clone(), cx));
+        let gitlab = cx.new(|cx| crate::gitlab::GitLab::new(backend.clone(), cx));
+        let gitlab_accounts =
+            cx.new(|cx| crate::gitlab::accounts::AccountsDialog::new(gitlab.clone(), overlay.clone(), window, cx));
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
@@ -614,6 +619,8 @@ impl Workspace {
             double_shift: Default::default(),
             git_bar,
             sync_dialog,
+            gitlab,
+            gitlab_accounts,
             conflicts,
             project_widget,
             status_bar,
@@ -757,6 +764,14 @@ impl Workspace {
 
     pub fn sync_dialog(&self) -> &Entity<SyncDialog> {
         &self.sync_dialog
+    }
+
+    pub fn gitlab(&self) -> &Entity<crate::gitlab::GitLab> {
+        &self.gitlab
+    }
+
+    pub fn gitlab_accounts(&self) -> &Entity<crate::gitlab::accounts::AccountsDialog> {
+        &self.gitlab_accounts
     }
 
     pub fn log_panel(&self) -> Entity<LogPanel> {
@@ -2610,6 +2625,7 @@ impl Render for Workspace {
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
+            .child(self.gitlab_accounts.clone())
             .child(self.conflicts.clone())
             .child(self.overlay.clone())
     }
