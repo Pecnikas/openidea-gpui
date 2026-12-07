@@ -416,3 +416,43 @@ async fn structure_has_a_node_per_document_and_names_sequence_items() {
         .await;
     assert_eq!(steps.unwrap(), ["0", "Build"], "the unnamed checkout step keeps its index");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to SchemaStore"]
+async fn workflow_jobs_navigate_complete_and_link_local_actions() {
+    let y = Yaml::start(&[]).await;
+    const CI: &str = ".github/workflows/ci.yml";
+    let (_, text) = y.doc(CI).await;
+    let build = names(Yaml::line_of(&text, "  build:"), 2, 5);
+
+    let (doc, pos) = y.at(CI, "needs: [build, test]", "build").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(CI.to_owned(), build)], "`needs` names the job");
+
+    let partial = ops::Channel::new(|_| {});
+    let usages = ops::lsp::lsp_references(&y.host, WINDOW, RequestId(6), doc, build.start, false, true, false, partial)
+        .await
+        .unwrap();
+    let lines: Vec<u32> = usages.locations.iter().map(|l| l.range.start.line).collect();
+    assert_eq!(lines, [Yaml::line_of(&text, "needs: build"), pos.line], "Find Usages of the job lists its `needs`");
+
+    let (doc, pos) = y.at(CI, "uses: ./.github/actions/publish", "./").await;
+    let found = y.definition(doc, Pos::new(pos.line, pos.col + 4)).await;
+    assert_eq!(found, vec![(".github/actions/publish/action.yml".to_owned(), Range::default())]);
+
+    // A new job's `needs: [` offers the other jobs.
+    let (doc, text) = y.doc(CI).await;
+    let version = ops::doc::doc_snapshot(&y.host, WINDOW, doc).await.unwrap().version;
+    let at = utf16_len(&text);
+    let insert = "  lint:\n    runs-on: ubuntu-latest\n    needs: [build, ";
+    let change = ide_core::TextChange { from: at, to: at, insert: insert.into() };
+    ops::doc::doc_edit(&y.host, WINDOW, doc, version, ide_core::ChangeSet { changes: vec![change] }).await.unwrap();
+    let end = Pos::new(text.lines().count() as u32 + 2, 19);
+    let labels = y
+        .retry("needs completion", || async {
+            let labels = y.completion(doc, end).await;
+            if labels.iter().any(|l| l == "test") { Ok(labels) } else { Err(labels) }
+        })
+        .await;
+    assert!(labels.iter().any(|l| l == "release"), "{labels:?}");
+    assert!(!labels.iter().any(|l| l == "build" || l == "lint"), "listed and own jobs are left out: {labels:?}");
+}

@@ -1,30 +1,68 @@
-//! YAML from the syntax tree: Go to Definition from `*alias` to its `&anchor`,
-//! highlights and usages of an anchor binding, which yaml-language-server does not
-//! answer (its definition lands on the anchored value, not the name); and the key
-//! path at a position for Copy Reference.
+//! YAML from the syntax tree, for what yaml-language-server does not answer: anchors and
+//! aliases (its definition lands on the anchored value, not the name; it has no highlights
+//! or usages), the names of a dialect (GitHub Actions jobs and their `needs`) and its local
+//! file links (`uses: ./…`), and the key path at a position for Copy Reference.
 
 use super::blocking;
 use crate::Host;
-use ide_core::{DocId, IdeResult, Location, Pos};
-use ide_language::YamlAnchor;
-use ide_lsp::types::{Highlight, HighlightKind, References};
-use std::path::PathBuf;
+use ide_core::{DocId, IdeResult, Location, Pos, Range};
+use ide_language::{YamlAnchor, YamlDialect, YamlName, YamlNames};
+use ide_lsp::types::{CompletionItem, CompletionKind, Highlight, HighlightKind, References};
+use std::path::{Path, PathBuf};
 
-/// The anchor binding under `pos` when `doc` is a YAML document.
-async fn anchor_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(PathBuf, YamlAnchor)> {
+/// What the syntax tree knows at a position of a YAML document.
+enum Found {
+    Anchor(YamlAnchor),
+    Name(YamlNames, YamlName),
+    Path(PathBuf),
+}
+
+/// The dialect of the YAML file at `path`, from its location.
+fn dialect(path: &Path) -> Option<YamlDialect> {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let workflow = path.rsplit_once('/').is_some_and(|(dir, _)| dir.ends_with("/.github/workflows"));
+    (workflow && (path.ends_with(".yml") || path.ends_with(".yaml"))).then_some(YamlDialect::GithubWorkflow)
+}
+
+/// The file a local path of `dialect` names, as its runner resolves it: GitHub Actions from
+/// the repository root (the folder holding `.github`), a folder by its `action.yml`.
+fn resolve(dialect: YamlDialect, file: &Path, written: &str) -> Option<PathBuf> {
+    match dialect {
+        YamlDialect::GithubWorkflow => {
+            let root = file.parent()?.parent()?.parent()?;
+            let target = root.join(written.trim_start_matches("./"));
+            if target.is_file() {
+                return Some(target);
+            }
+            ["action.yml", "action.yaml"].into_iter().map(|f| target.join(f)).find(|f| f.is_file())
+        }
+    }
+}
+
+async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(PathBuf, Found)> {
     let project = host.project(window).ok()?;
     blocking(move || {
         let snap = project.documents.text_snapshot(doc)?;
         if snap.large || snap.language.as_str() != "yaml" {
             return Ok(None);
         }
-        let anchor = project
+        let path = project.documents.identity(doc)?.0;
+        let dialect = dialect(&path);
+        let found = project
             .syntax
-            .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| t.yaml_anchor_at(pos))
+            .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| {
+                if let Some(anchor) = t.yaml_anchor_at(pos) {
+                    return Some(Found::Anchor(anchor));
+                }
+                let names = t.yaml_names(dialect?);
+                if let Some(name) = names.at(pos).cloned() {
+                    return Some(Found::Name(names, name));
+                }
+                resolve(dialect?, &path, names.path_at(pos)?).map(Found::Path)
+            })
             .ok()
             .flatten();
-        let Some(anchor) = anchor else { return Ok(None) };
-        Ok(Some((project.documents.identity(doc)?.0, anchor)))
+        Ok(found.map(|found| (path, found)))
     })
     .await
     .ok()
@@ -32,15 +70,27 @@ async fn anchor_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(P
 }
 
 pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Location>> {
-    let (path, anchor) = anchor_at(host, window, doc, pos).await?;
-    Some(vec![Location::file(path, anchor.definition)])
+    let (path, found) = found_at(host, window, doc, pos).await?;
+    Some(match found {
+        Found::Anchor(anchor) => vec![Location::file(path, anchor.definition)],
+        Found::Name(names, name) => {
+            names.declarations_of(&name).map(|d| Location::file(path.clone(), d.range)).collect()
+        }
+        Found::Path(target) => vec![Location::file(target, Range::default())],
+    })
 }
 
 pub(crate) async fn highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Highlight>> {
-    let (_, anchor) = anchor_at(host, window, doc, pos).await?;
-    let definition = Highlight { range: anchor.definition, kind: HighlightKind::Write };
-    let aliases = anchor.aliases.iter().map(|&range| Highlight { range, kind: HighlightKind::Read });
-    Some(std::iter::once(definition).chain(aliases).collect())
+    let (definitions, uses) = match found_at(host, window, doc, pos).await?.1 {
+        Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
+        Found::Name(names, name) => (
+            names.declarations_of(&name).map(|d| d.range).collect(),
+            names.references_of(&name).map(|r| r.range).collect(),
+        ),
+        Found::Path(_) => return None,
+    };
+    let written = definitions.into_iter().map(|range| Highlight { range, kind: HighlightKind::Write });
+    Some(written.chain(uses.into_iter().map(|range| Highlight { range, kind: HighlightKind::Read })).collect())
 }
 
 pub(crate) async fn references(
@@ -50,9 +100,145 @@ pub(crate) async fn references(
     pos: Pos,
     include_declaration: bool,
 ) -> Option<References> {
-    let (path, anchor) = anchor_at(host, window, doc, pos).await?;
-    let ranges = anchor.ranges().skip(usize::from(!include_declaration));
-    Some(References { locations: ranges.map(|r| Location::file(path.clone(), r)).collect(), ..Default::default() })
+    let (path, found) = found_at(host, window, doc, pos).await?;
+    let (definitions, uses): (Vec<Range>, Vec<Range>) = match found {
+        Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
+        Found::Name(names, name) => (
+            names.declarations_of(&name).map(|d| d.range).collect(),
+            names.references_of(&name).map(|r| r.range).collect(),
+        ),
+        Found::Path(_) => return None,
+    };
+    let definitions = definitions.into_iter().filter(|_| include_declaration);
+    let locations = definitions.chain(uses).map(|r| Location::file(path.clone(), r)).collect();
+    Some(References { locations, ..Default::default() })
+}
+
+/// Job ids for a `needs` value at `pos` in a workflow: the jobs other than the one holding
+/// `pos` and the ones its `needs` already lists.
+pub(crate) async fn completion(host: &Host, window: &str, doc: DocId, pos: Pos) -> Vec<CompletionItem> {
+    let Ok(project) = host.project(window) else { return Vec::new() };
+    let syntax = host.syntax();
+    blocking(move || {
+        let snap = project.documents.text_snapshot(doc)?;
+        let path = project.documents.identity(doc)?.0;
+        if snap.large || snap.language.as_str() != "yaml" || dialect(&path) != Some(YamlDialect::GithubWorkflow) {
+            return Ok(Vec::new());
+        }
+        let Some((word, on_line)) = needs_word(&snap.text, pos) else { return Ok(Vec::new()) };
+        // The line being typed (`needs: [build, `) can break the tree around it: index the
+        // jobs without it, and take the entries already on it from its text.
+        let without: String = snap
+            .text
+            .split('\n')
+            .enumerate()
+            .map(|(n, l)| if n == pos.line as usize { "" } else { l })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let names = syntax
+            .with_parsed(&snap.language, &without, &|| false, |t| t.yaml_names(YamlDialect::GithubWorkflow))
+            .unwrap_or_default();
+        let jobs = &names.declarations;
+        let own = jobs.iter().rposition(|j| j.range.start.line <= pos.line);
+        let (from, to) = match own {
+            Some(i) => (jobs[i].range.start, jobs.get(i + 1).map_or(Pos::new(u32::MAX, 0), |j| j.range.start)),
+            None => (Pos::default(), Pos::default()),
+        };
+        let listed = |id: &str| {
+            on_line.iter().any(|l| l == id)
+                || names.references.iter().any(|r| r.name == id && r.range.start >= from && r.range.start < to)
+        };
+        let mut seen = std::collections::HashSet::new();
+        Ok(jobs
+            .iter()
+            .enumerate()
+            .filter(|(i, j)| Some(*i) != own && !listed(&j.name) && seen.insert(j.name.clone()))
+            .map(|(_, j)| job_item(&j.name, word.range))
+            .collect())
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The word being typed at `pos` when it is a `needs` entry: after `needs:`, inside
+/// `needs: [a, `, or on a `- ` item of a block list under `needs:`. Its range ends at `pos`;
+/// with it, the entries before it on its line.
+fn needs_word(text: &str, pos: Pos) -> Option<(YamlName, Vec<String>)> {
+    let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    let line = *lines.get(pos.line as usize)?;
+    let at = byte_of(line, pos.col)?;
+    let head = &line[..at];
+    let word = head.len() - head.trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')).len();
+    let before = &head[..at - word];
+    let range = Range::new(Pos::new(pos.line, pos.col - utf16(&head[at - word..])), pos);
+    let name = YamlName { kind: ide_language::YamlNameKind::Job, name: head[at - word..].to_owned(), range };
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let trimmed = before.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("needs:") {
+        let rest = rest.trim_start();
+        if rest.is_empty() {
+            return Some((name, Vec::new()));
+        }
+        let entries = rest.strip_prefix('[')?.trim_end();
+        if !entries.is_empty() && !entries.ends_with(',') {
+            return None;
+        }
+        let entries = entries.split(',').map(|e| e.trim().trim_matches(['"', '\'']).to_owned());
+        return Some((name, entries.filter(|e| !e.is_empty()).collect()));
+    }
+    if trimmed.trim_end() != "-" {
+        return None;
+    }
+    // Up past the list's other items, blank lines and comments to the key that holds it.
+    let item = indent(line);
+    for above in lines[..pos.line as usize].iter().rev() {
+        let content = above.trim_start();
+        if content.is_empty() || content.starts_with('#') || (content.starts_with('-') && indent(above) == item) {
+            continue;
+        }
+        return (indent(above) <= item && content.trim_end() == "needs:").then_some((name, Vec::new()));
+    }
+    None
+}
+
+fn job_item(id: &str, replace: Range) -> CompletionItem {
+    CompletionItem {
+        label: id.to_owned(),
+        label_detail: None,
+        label_description: Some("job".into()),
+        detail: None,
+        kind: Some(CompletionKind::Reference),
+        documentation: None,
+        sort_text: None,
+        filter_text: None,
+        preselect: false,
+        deprecated: false,
+        insert_text: id.to_owned(),
+        is_snippet: false,
+        replace_range: Some(replace),
+        replace_range_tab: None,
+        additional_edits: Vec::new(),
+        commit_characters: Vec::new(),
+        command: None,
+        data: None,
+        server: super::lsp::PLUGIN_SERVER,
+    }
+}
+
+fn utf16(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+/// UTF-16 column → byte offset within one line.
+fn byte_of(line: &str, col: u32) -> Option<usize> {
+    let mut units = 0;
+    for (byte, c) in line.char_indices() {
+        if units == col {
+            return Some(byte);
+        }
+        units += c.len_utf16() as u32;
+    }
+    (units == col).then_some(line.len())
 }
 
 /// The key path at `pos` in YAML document `doc` (`jobs.build.steps[0].uses`); none in
@@ -68,4 +254,39 @@ pub fn key_path(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Op
         .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| t.yaml_key_path(pos))
         .ok()
         .flatten())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dialect, needs_word};
+    use ide_core::{Pos, Range};
+    use ide_language::YamlDialect;
+    use std::path::Path;
+
+    #[test]
+    fn workflows_by_their_folder() {
+        assert_eq!(dialect(Path::new("/r/.github/workflows/ci.yml")), Some(YamlDialect::GithubWorkflow));
+        assert_eq!(dialect(Path::new("/r/.github/workflows/ci.yaml")), Some(YamlDialect::GithubWorkflow));
+        assert_eq!(dialect(Path::new("/r/.github/actions/publish/action.yml")), None);
+        assert_eq!(dialect(Path::new("/r/.github/workflows/sub/ci.yml")), None);
+        assert_eq!(dialect(Path::new("/r/ci.yml")), None);
+    }
+
+    #[test]
+    fn needs_entries_where_a_job_id_goes() {
+        let word =
+            |text: &str, line: u32, col: u32| needs_word(text, Pos::new(line, col)).map(|(w, _)| (w.name, w.range));
+        let r = |line, from, to| Range::new(Pos::new(line, from), Pos::new(line, to));
+        assert_eq!(word("    needs: bu", 0, 13), Some(("bu".into(), r(0, 11, 13))));
+        assert_eq!(word("    needs: ", 0, 11), Some((String::new(), r(0, 11, 11))));
+        assert_eq!(word("    needs: [build, te", 0, 21), Some(("te".into(), r(0, 19, 21))));
+        assert_eq!(word("    needs: [", 0, 12), Some((String::new(), r(0, 12, 12))));
+        let block = "    needs:\n      - build\n      # next\n      - t";
+        assert_eq!(word(block, 3, 9), Some(("t".into(), r(3, 8, 9))));
+        assert_eq!(word("    runs-on: ub", 0, 15), None);
+        assert_eq!(word("    steps:\n      - u", 1, 9), None);
+        assert_eq!(word("    needs: build x", 0, 18), None);
+        let listed = needs_word("    needs: [build, 'test', ", Pos::new(0, 27)).unwrap().1;
+        assert_eq!(listed, ["build", "test"]);
+    }
 }

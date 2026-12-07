@@ -106,6 +106,15 @@ pub async fn lsp_completion(
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
     let result = lsp.completion(target, pos, trigger.clone(), cancel).await;
     host.end_request(request);
+    // A workflow's `needs` lists job ids, which the schema cannot know.
+    let jobs = super::yaml::completion(host, window, doc, pos).await;
+    let result = if jobs.is_empty() {
+        result
+    } else {
+        let mut list = result.unwrap_or(CompletionList { is_incomplete: false, items: Vec::new() });
+        list.items.extend(jobs);
+        Ok(list)
+    };
     // Plugin providers (`[[contributes.providers]]`) add theirs.
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) else { return result };
     let answer = plugin_call(move || plugins.provide_completion_for_editor(&d, pos, trigger.as_deref(), None))
@@ -248,7 +257,7 @@ fn merge_language_highlights(
 
 /// Items from plugins (and the host's own Ruff Optimize Imports) carry no server: commands don't apply, and a code
 /// action is resolved by the plugin named in its `data` ([`PluginActionRef`]).
-const PLUGIN_SERVER: ServerId = ServerId(0);
+pub(super) const PLUGIN_SERVER: ServerId = ServerId(0);
 
 /// `data` of a plugin's code action whose edits it computes when picked.
 #[derive(serde::Serialize, serde::Deserialize)]

@@ -23,6 +23,7 @@ mod sfc;
 mod vue;
 mod web;
 mod yaml;
+mod yaml_names;
 
 use crate::{FoldRange, LanguageConfig, LanguageRegistry, ScriptRegion, SymbolTag};
 pub use bundler_aliases::bundler_aliases;
@@ -49,6 +50,7 @@ use tree_sitter::{Language, Parser, Tree};
 pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};
 pub use web::{CSS_CLASS, CSS_ID, CSS_VARIABLE, FileReference, WebReference, WebReferenceKind};
 pub use yaml::{YamlAnchor, shape_yaml_outline};
+pub use yaml_names::{YamlDialect, YamlName, YamlNameKind, YamlNames};
 
 /// Texts larger than this are not parsed (minified bundles, generated dumps).
 pub const MAX_PARSE_BYTES: usize = 16 * 1024 * 1024;
