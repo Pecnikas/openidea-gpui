@@ -210,6 +210,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::gitlab::ShowAccounts, |this, window, cx| {
         this.gitlab_accounts().update(cx, |d, cx| d.open(window, cx))
     });
+    on!(true, crate::gitlab::ShowMergeRequests, |this, window, cx| this.open_tool(ToolId::MergeRequests, window, cx));
     on!(true, crate::gitlab::CloneFromGitLab, |this, window, cx| this.show_gitlab_clone(window, cx));
     on!(project == Some(true), crate::gitlab::ShareOnGitLab, |this, window, cx| this.show_gitlab_share(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));

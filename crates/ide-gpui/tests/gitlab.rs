@@ -222,3 +222,58 @@ fn share_creates_the_project_in_the_chosen_group_and_pushes(cx: &mut gpui_kit::T
     let config = std::fs::read_to_string(rig.project().join(".git/config")).unwrap();
     assert!(config.contains("[remote \"origin\"]") && !config.contains("glpat-share"), "{config}");
 }
+
+/// A trusted project whose `origin` is the mock's recorded project, with an account for the mock.
+fn linked_rig(cx: &mut gpui_kit::TestAppContext, m: &Mock) -> Rig {
+    let url = format!("{}/{}.git", m.server.url, ide_gitlab::mock::FIXTURE_PROJECT);
+    let mut rig = common::rig_prepared(cx, &[("main.rs", b"fn main() {}\n")], false, |dir| {
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "first"]);
+        git(dir, &["remote", "add", "origin", &url]);
+    });
+    rig.trust();
+    let accounts = dialog(&rig);
+    add_token(&mut rig, &accounts, &m.server.url, "glpat-linked");
+    rig.cx.update(|_, cx| accounts.update(cx, |d, cx| d.close(cx)));
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    rig.until("the project link", |cx| gitlab.read_with(cx, |g, _| g.link.is_some()));
+    rig
+}
+
+#[gpui_kit::test]
+fn merge_requests_are_listed_filtered_and_shown_with_their_details(cx: &mut gpui_kit::TestAppContext) {
+    let m = mock(|_| {});
+    let mut rig = linked_rig(cx, &m);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::MergeRequests, window, cx))
+    });
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
+    rig.until("the list", |cx| panel.read_with(cx, |p, _| !p.is_loading() && p.merge_requests().len() == 3));
+    assert!(panel.read_with(&rig.cx, |p, _| p.error().is_none()));
+
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.author_input().clone().update(cx, |i, cx| i.set_value("user1", window, cx));
+            p.label_input().clone().update(cx, |i, cx| i.set_value("bug, ui", window, cx));
+            p.reload(cx);
+        })
+    });
+    let prefix = format!("/api/v4/projects/{}/merge_requests?", ide_gitlab::mock::FIXTURE_PROJECT_ID);
+    rig.until("the filtered list", |_| {
+        m.server.requests_to("GET", &prefix).iter().any(|r| r.target.contains("author_username=user1"))
+    });
+    let filtered = m.server.requests_to("GET", &prefix).last().unwrap().target.clone();
+    assert!(filtered.contains("labels=bug%2Cui") || filtered.contains("labels=bug,ui"), "{filtered}");
+    assert!(filtered.contains("state=opened"), "{filtered}");
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(ide_gitlab::mock::FIXTURE_MR, cx)));
+    rig.until("the details", |cx| panel.read_with(cx, |p, _| p.details().is_some_and(|d| !d.commits.is_empty())));
+    panel.read_with(&rig.cx, |p, _| {
+        let d = p.details().unwrap();
+        assert_eq!(d.mr.iid, ide_gitlab::mock::FIXTURE_MR);
+        assert!(!d.files.is_empty() && d.approvals.is_some());
+        assert!(d.mr.head_pipeline.is_some());
+    });
+}

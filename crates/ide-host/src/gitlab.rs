@@ -40,6 +40,8 @@ pub struct ProjectLink {
     /// `group/sub/project` on the account's server.
     pub project: String,
     pub remote: GitLabRemote,
+    /// The name of that remote in the repository (`origin`).
+    pub remote_name: String,
     /// The repository root the remote belongs to.
     pub root: PathBuf,
 }
@@ -328,7 +330,19 @@ pub(crate) fn link_for(
     let list = gitlab.accounts();
     let chosen = gitlab.project_account(project_root);
     let (account, remote) = ide_gitlab::pick_account(&list, &pairs, chosen.as_deref())?;
-    Some(ProjectLink { account: account.clone(), project: remote.path.clone(), remote, root: repo_root.to_path_buf() })
+    let remote_name = pairs
+        .iter()
+        .find(|(_, url)| {
+            ide_gitlab::parse_remote(url).and_then(|r| r.relative_to(&account.server)).as_ref() == Some(&remote)
+        })
+        .map_or_else(|| "origin".to_owned(), |(name, _)| name.clone());
+    Some(ProjectLink {
+        account: account.clone(),
+        project: remote.path.clone(),
+        remote,
+        remote_name,
+        root: repo_root.to_path_buf(),
+    })
 }
 
 /// Runs `f` with a client for the window's GitLab project; an error when there is none.
@@ -450,6 +464,54 @@ pub async fn share(
     })
     .await?;
     Ok(created)
+}
+
+/// Merge requests › Checkout: fetches the merge request's head with the account's token and
+/// returns the remote-tracking branch to check out. A branch of this project is fetched under its
+/// own name (`origin/feature`, which then tracks it); one from a fork under
+/// `<remote>/merge-requests/<iid>`.
+pub async fn fetch_merge_request(
+    host: &Host,
+    window: &str,
+    iid: u64,
+    source_branch: &str,
+    from_fork: bool,
+    cancel: CancellationToken,
+) -> IdeResult<String> {
+    let link = project_link(host, window)
+        .await?
+        .ok_or_else(|| IdeError::unavailable("No GitLab account serves this project's remotes"))?;
+    host.gitlab.client(&link.account).await?;
+    let env = host.gitlab.git_env(&link.account);
+    let repo =
+        host.project(window)?.repos().all().iter().find(|r| r.root() == link.root).cloned().ok_or_else(|| {
+            IdeError::not_found(format!("{} is no longer a repository of the project", link.root.display()))
+        })?;
+    let (refspec, tracking) = merge_request_refspec(&link.remote_name, iid, source_branch, from_fork)?;
+    let remote = link.remote_name;
+    crate::ops::blocking(move || repo.fetch_refspecs_with_env(&remote, &[refspec], &env, &cancel, &|_| {})).await?;
+    Ok(tracking)
+}
+
+/// What fetches a merge request's head from `remote`, and the remote-tracking branch it lands in.
+fn merge_request_refspec(remote: &str, iid: u64, source_branch: &str, from_fork: bool) -> IdeResult<(String, String)> {
+    if from_fork {
+        return Ok((
+            format!("+refs/merge-requests/{iid}/head:refs/remotes/{remote}/merge-requests/{iid}"),
+            format!("{remote}/merge-requests/{iid}"),
+        ));
+    }
+    let bad = source_branch.is_empty()
+        || source_branch.starts_with(['-', '/'])
+        || source_branch.contains(|c: char| c.is_whitespace() || matches!(c, ':' | '^' | '~' | '?' | '*' | '[' | '\\'))
+        || source_branch.contains("..");
+    if bad {
+        return Err(IdeError::invalid(format!("{source_branch} is not a branch name git accepts")));
+    }
+    Ok((
+        format!("+refs/heads/{source_branch}:refs/remotes/{remote}/{source_branch}"),
+        format!("{remote}/{source_branch}"),
+    ))
 }
 
 #[cfg(test)]
@@ -694,5 +756,91 @@ mod tests {
         let err = share(&host, "main", request("app", "gitlab"), CancellationToken::new(), |_| {}).await.unwrap_err();
         assert!(err.message.contains("has already been taken"), "{}", err.message);
         assert!(!git(&project, &["remote"]).contains("gitlab"));
+    }
+
+    #[test]
+    fn the_link_names_the_remote_that_serves_the_project() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let gl = GitLab::new(dir.path());
+        let account = Account {
+            id: "a".into(),
+            server: "https://gitlab.example".into(),
+            username: "u".into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::Token,
+            scopes: vec![],
+            insecure: false,
+            oauth_app_id: None,
+        };
+        gl.save(account, &Credential::Token { token: "t".into() }).unwrap();
+        let remotes =
+            [remote("origin", "git@github.com:me/app.git"), remote("upstream", "https://gitlab.example/team/app.git")];
+        let link = link_for(&gl, dir.path(), dir.path(), &remotes).unwrap();
+        assert_eq!((link.project.as_str(), link.remote_name.as_str()), ("team/app", "upstream"));
+    }
+
+    #[test]
+    fn merge_request_refspecs() {
+        assert_eq!(
+            merge_request_refspec("origin", 4, "feature/x", false).unwrap(),
+            ("+refs/heads/feature/x:refs/remotes/origin/feature/x".into(), "origin/feature/x".into())
+        );
+        assert_eq!(
+            merge_request_refspec("up", 4, "main", true).unwrap(),
+            ("+refs/merge-requests/4/head:refs/remotes/up/merge-requests/4".into(), "up/merge-requests/4".into())
+        );
+        for bad in ["", "-x", "a:b", "a..b", "a b"] {
+            assert!(merge_request_refspec("origin", 1, bad, false).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_merge_request_head_is_fetched_into_a_remote_tracking_branch() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let host = Host::new(crate::HostConfig::for_test(&base));
+        let git = |cwd: &Path, args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let origin = base.join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        std::fs::write(origin.join("a.txt"), "a\n").unwrap();
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-qm", "first"]);
+        git(&origin, &["checkout", "-qb", "feature"]);
+        std::fs::write(origin.join("a.txt"), "b\n").unwrap();
+        git(&origin, &["commit", "-qam", "feature"]);
+        let feature = git(&origin, &["rev-parse", "HEAD"]);
+        git(&origin, &["update-ref", "refs/merge-requests/4/head", &feature]);
+        let project = base.join("app");
+        std::fs::create_dir_all(&project).unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["remote", "add", "upstream", &format!("file://{}", origin.display())]);
+        host.trust.inherit(&project).unwrap();
+        host.open_project("main", &project).unwrap();
+        let repo = host.project("main").unwrap().repos().primary().cloned().unwrap();
+
+        for (from_fork, want) in [(false, "upstream/feature"), (true, "upstream/merge-requests/4")] {
+            let (refspec, tracking) = merge_request_refspec("upstream", 4, "feature", from_fork).unwrap();
+            let r = repo.clone();
+            crate::ops::blocking(move || {
+                r.fetch_refspecs_with_env("upstream", &[refspec], &[], &CancellationToken::new(), &|_| {})
+            })
+            .await
+            .unwrap();
+            assert_eq!(tracking, want);
+            assert_eq!(git(&project, &["rev-parse", &tracking]), feature);
+        }
     }
 }

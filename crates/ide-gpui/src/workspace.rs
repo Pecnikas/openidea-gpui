@@ -118,11 +118,12 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    MergeRequests,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -135,6 +136,7 @@ impl ToolId {
         ToolId::Problems,
         ToolId::Todo,
         ToolId::Git,
+        ToolId::MergeRequests,
         ToolId::Hierarchy,
     ];
 
@@ -148,6 +150,7 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::MergeRequests => "Merge Requests",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -180,6 +183,7 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::MergeRequests => "branch",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -210,7 +214,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::MergeRequests => None,
         }
     }
 }
@@ -386,6 +390,10 @@ impl Workspace {
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::MergeRequests,
+                cx.new(|cx| crate::gitlab::mr::MrPanel::new(gitlab.clone(), git.clone(), window, cx)).into(),
+            ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -804,6 +812,10 @@ impl Workspace {
             .or_else(|| self.backend.host.home_dir())
             .unwrap_or_default();
         self.gitlab_clone.update(cx, |d, cx| d.open(parent, window, cx));
+    }
+
+    pub fn merge_requests(&self) -> Entity<crate::gitlab::mr::MrPanel> {
+        self.panel(ToolId::MergeRequests).downcast().expect("the merge requests panel")
     }
 
     pub fn gitlab_share(&self) -> &Entity<crate::gitlab::share::ShareDialog> {
