@@ -276,6 +276,7 @@ pub struct Workspace {
     gitlab_clone: Entity<crate::gitlab::clone::CloneDialog>,
     gitlab_share: Entity<crate::gitlab::share::ShareDialog>,
     gitlab_create_mr: Entity<crate::gitlab::create_mr::CreateMrDialog>,
+    gitlab_snippet: Entity<crate::gitlab::snippet::SnippetDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -362,6 +363,8 @@ impl Workspace {
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
         let gitlab_create_mr =
             cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
+        let gitlab_snippet =
+            cx.new(|cx| crate::gitlab::snippet::SnippetDialog::new(gitlab.clone(), overlay.clone(), window, cx));
         for bar in [&git_bar, &status_branch] {
             let badge = cx.new(|cx| crate::gitlab::commit_status::PipelineBadge::new(gitlab.clone(), git.clone(), cx));
             bar.update(cx, |b, cx| b.set_badge(badge.into(), cx));
@@ -704,6 +707,7 @@ impl Workspace {
             gitlab_clone: gitlab_clone.clone(),
             gitlab_share,
             gitlab_create_mr,
+            gitlab_snippet,
             conflicts,
             project_widget,
             status_bar,
@@ -898,6 +902,26 @@ impl Workspace {
     pub fn show_create_merge_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
         self.gitlab_create_mr.update(cx, |d, cx| d.open(branch, window, cx));
+    }
+
+    pub fn gitlab_snippet(&self) -> &Entity<crate::gitlab::snippet::SnippetDialog> {
+        &self.gitlab_snippet
+    }
+
+    /// Git › GitLab › Create Snippet…: the active editor's selection (whole lines), or its whole file.
+    pub fn show_gitlab_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else {
+            self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Open a file to make a snippet of it", cx));
+            return;
+        };
+        let (name, text, selected) = {
+            let view = view.read(cx);
+            let state = view.state.read(cx);
+            let name = view.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (name, state.text().to_string(), state.selected_range())
+        };
+        let source = crate::gitlab::snippet::Source::new(name, &text, selected);
+        self.gitlab_snippet.update(cx, |d, cx| d.open(source, window, cx));
     }
 
     /// After a push of a branch with no open merge request (and not the default branch), offers one.
@@ -2804,6 +2828,7 @@ impl Render for Workspace {
             .child(self.gitlab_clone.clone())
             .child(self.gitlab_share.clone())
             .child(self.gitlab_create_mr.clone())
+            .child(self.gitlab_snippet.clone())
             .child(self.conflicts.clone())
             .child(self.overlay.clone())
     }

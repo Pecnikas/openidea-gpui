@@ -625,3 +625,52 @@ fn references_in_messages_link_to_gitlab_and_show_their_title_on_hover(cx: &mut 
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("gitlab-ref-tooltip").is_some(), "the title shows on hover");
 }
+
+#[gpui_kit::test]
+fn a_snippet_is_made_of_the_selected_lines_and_its_url_is_copied(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::FIXTURE_PROJECT_ID;
+    let snippets = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}/snippets");
+    let url = "https://gitlab.example.com/gitlab-org/gitlab-runner/-/snippets/5";
+    let m = mock(|s| {
+        s.on("POST", &snippets, 201, &format!(r#"{{"id":5,"title":"setup","web_url":"{url}"}}"#));
+    });
+    let mut rig = linked_rig(cx, &m);
+    let path = rig.project().join("lib.rs");
+    std::fs::write(&path, "fn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    // From inside the first line to inside the second: both whole lines.
+    rig.cx.update(|_, cx| {
+        let state = view.read(cx).state.clone();
+        state.update(cx, |s, cx| s.set_selected_range(3..14, cx));
+    });
+
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.gitlab_snippet().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.show_gitlab_snippet(window, cx)));
+    dialog.read_with(&rig.cx, |d, cx| {
+        assert!(d.is_open());
+        let source = d.source().unwrap();
+        assert_eq!(source.content, "fn a() {}\nfn b() {}");
+        assert_eq!(source.lines, Some((1, 2)));
+        assert_eq!(d.title_input().read(cx).value().as_ref(), "lib.rs");
+    });
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.title_input().clone().update(cx, |i, cx| i.set_value("setup", window, cx));
+            d.set_visibility("internal", window, cx);
+            d.create(cx);
+        })
+    });
+    rig.until("the dialog closed", |cx| dialog.read_with(cx, |d, _| !d.is_open()));
+    let sent = m.server.requests_to("POST", &snippets)[0].json();
+    assert_eq!(sent["title"], "setup");
+    assert_eq!(sent["visibility"], "internal");
+    assert_eq!(sent["files"][0]["file_path"], "lib.rs");
+    assert_eq!(sent["files"][0]["content"], "fn a() {}\nfn b() {}");
+    let copied = rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some(url));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    assert!(overlay.read_with(&rig.cx, |o, _| o.notice().is_some_and(|(_, t)| t.contains(url))));
+}

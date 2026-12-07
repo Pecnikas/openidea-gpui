@@ -217,6 +217,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(true, crate::gitlab::CloneFromGitLab, |this, window, cx| this.show_gitlab_clone(window, cx));
     on!(project == Some(true), crate::gitlab::ShareOnGitLab, |this, window, cx| this.show_gitlab_share(window, cx));
+    on!(project == Some(true), crate::gitlab::CreateSnippet, |this, window, cx| this.show_gitlab_snippet(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
     crate::debug::attach(root, ws, cx)
 }

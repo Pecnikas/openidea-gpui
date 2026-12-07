@@ -12,6 +12,7 @@ pub mod pipelines;
 pub mod references;
 pub mod review;
 pub mod share;
+pub mod snippet;
 
 use crate::backend::Backend;
 use crate::theme::Palette;
@@ -21,7 +22,10 @@ use ide_gitlab::{Account, AccountList, Client};
 use ide_host::gitlab::ProjectLink;
 use std::future::Future;
 
-actions!(gitlab, [ShowAccounts, CloneFromGitLab, ShareOnGitLab, ShowMergeRequests, CreateMergeRequest, ShowPipelines]);
+actions!(
+    gitlab,
+    [ShowAccounts, CloneFromGitLab, ShareOnGitLab, ShowMergeRequests, CreateMergeRequest, ShowPipelines, CreateSnippet]
+);
 
 /// Git › GitLab.
 pub fn menu() -> Menu {
@@ -30,6 +34,7 @@ pub fn menu() -> Menu {
         items: vec![
             MenuItem::action("Clone\u{2026}", CloneFromGitLab),
             MenuItem::action("Share Project on GitLab\u{2026}", ShareOnGitLab),
+            MenuItem::action("Create Snippet\u{2026}", CreateSnippet),
             MenuItem::separator(),
             MenuItem::action("Merge Requests", ShowMergeRequests),
             MenuItem::action("Create Merge Request\u{2026}", CreateMergeRequest),
