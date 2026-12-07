@@ -197,6 +197,15 @@ impl Yaml {
         }
     }
 
+    /// Types `insert` at the end of `doc`.
+    async fn append(&self, doc: DocId, insert: &str) {
+        let snap = ops::doc::doc_snapshot(&self.host, WINDOW, doc).await.unwrap();
+        let at = utf16_len(&snap.text);
+        let change = ide_core::TextChange { from: at, to: at, insert: insert.into() };
+        let changes = ide_core::ChangeSet { changes: vec![change] };
+        ops::doc::doc_edit(&self.host, WINDOW, doc, snap.version, changes).await.unwrap();
+    }
+
     async fn outline(&self, file: &str) -> Result<Vec<ide_core::OutlineItem>, String> {
         let (doc, _) = self.doc(file).await;
         ops::doc::doc_outline(&self.host, WINDOW, doc).await.map_err(|e| format!("{e:?}"))
@@ -455,4 +464,47 @@ async fn workflow_jobs_navigate_complete_and_link_local_actions() {
         .await;
     assert!(labels.iter().any(|l| l == "release"), "{labels:?}");
     assert!(!labels.iter().any(|l| l == "build" || l == "lint"), "listed and own jobs are left out: {labels:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn gitlab_jobs_navigate_complete_and_link_includes() {
+    let y = Yaml::start(&[
+        ("ci/main.gitlab-ci.yml", "include:\n  - local: /ci/lint.yml\n  - remote: https://example.com/x.yml\n"),
+        ("ci/lint.yml", "lint:\n  script: [cargo clippy]\n"),
+    ])
+    .await;
+    const CI: &str = ".gitlab-ci.yml";
+    let (_, text) = y.doc(CI).await;
+    let rust = names(Yaml::line_of(&text, ".rust:"), 0, 5);
+    let build = names(Yaml::line_of(&text, "build:"), 0, 5);
+
+    let (doc, pos) = y.at(CI, "extends: .rust", ".rust").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(CI.to_owned(), rust)], "`extends` names the hidden job");
+    let (doc, pos) = y.at(CI, "!reference [build, script]", "build").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(CI.to_owned(), build)], "`!reference` names its job");
+    let (doc, pos) = y.at(CI, "needs: [build]", "build").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(CI.to_owned(), build)]);
+
+    let partial = ops::Channel::new(|_| {});
+    let usages = ops::lsp::lsp_references(&y.host, WINDOW, RequestId(7), doc, build.start, false, true, false, partial)
+        .await
+        .unwrap();
+    let lines: Vec<u32> = usages.locations.iter().map(|l| l.range.start.line).collect();
+    assert_eq!(lines, [Yaml::line_of(&text, "needs: [build]"), Yaml::line_of(&text, "!reference")]);
+
+    let (doc, pos) = y.at("ci/main.gitlab-ci.yml", "local: /ci/lint.yml", "lint").await;
+    assert_eq!(y.definition(doc, pos).await, vec![("ci/lint.yml".to_owned(), Range::default())]);
+    let (doc, pos) = y.at("ci/main.gitlab-ci.yml", "remote:", "example").await;
+    assert!(y.definition(doc, pos).await.iter().all(|(path, _)| !path.ends_with("x.yml")));
+
+    // `extends:` offers the hidden job too; `needs:` only real jobs.
+    let (doc, text) = y.doc(CI).await;
+    let lines = text.lines().count() as u32;
+    y.append(doc, "lint:\n  extends: ").await;
+    let extends = y.completion(doc, Pos::new(lines + 1, 11)).await;
+    assert!(extends.iter().any(|l| l == ".rust") && extends.iter().any(|l| l == "build"), "{extends:?}");
+    y.append(doc, "\n  needs: [").await;
+    let needs = y.completion(doc, Pos::new(lines + 2, 10)).await;
+    assert!(needs.iter().any(|l| l == "test") && !needs.iter().any(|l| l == ".rust"), "{needs:?}");
 }

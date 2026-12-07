@@ -106,7 +106,7 @@ pub async fn lsp_completion(
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
     let result = lsp.completion(target, pos, trigger.clone(), cancel).await;
     host.end_request(request);
-    // A workflow's `needs` lists job ids, which the schema cannot know.
+    // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
     let jobs = super::yaml::completion(host, window, doc, pos).await;
     let result = if jobs.is_empty() {
         result

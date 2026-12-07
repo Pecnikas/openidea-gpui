@@ -1,5 +1,6 @@
 //! Names a YAML dialect declares and refers to, from the syntax tree: GitHub Actions jobs
-//! and their `needs`, and the local files a workflow points at (`uses: ./…`).
+//! and their `needs`; GitLab CI jobs and their `extends`, `needs`, `dependencies` and
+//! `!reference`s; and the local files a file points at (`uses: ./…`, `include: local`).
 use super::ParsedTree;
 use super::lines::LineIndex;
 use ide_core::Range;
@@ -10,7 +11,24 @@ use tree_sitter::Node;
 pub enum YamlDialect {
     /// `.github/workflows/*.yml`
     GithubWorkflow,
+    /// `.gitlab-ci.yml` and the files it includes
+    GitlabCi,
 }
+
+/// Top-level keys of a GitLab CI file that are not jobs.
+const GITLAB_KEYWORDS: [&str; 11] = [
+    "after_script",
+    "before_script",
+    "cache",
+    "default",
+    "image",
+    "include",
+    "services",
+    "spec",
+    "stages",
+    "variables",
+    "workflow",
+];
 
 /// What a name names; a reference resolves to the declarations of its kind only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +87,7 @@ impl ParsedTree<'_> {
             let Some(top) = index.document_mapping(document) else { continue };
             match dialect {
                 YamlDialect::GithubWorkflow => index.workflow(top, &mut names),
+                YamlDialect::GitlabCi => index.gitlab(document, top, &mut names),
             }
         }
         names
@@ -165,6 +184,93 @@ impl<'a> Index<'a> {
         self.items(value).into_iter().filter_map(|n| self.scalar(n)).collect()
     }
 
+    fn job_reference(&self, node: Node<'_>, names: &mut YamlNames) {
+        if let Some((name, range)) = self.scalar(node) {
+            names.references.push(YamlName { kind: YamlNameKind::Job, name, range });
+        }
+    }
+
+    fn gitlab(&self, document: Node<'_>, top: Node<'_>, names: &mut YamlNames) {
+        for (key, range, value) in self.pairs(top) {
+            if key == "include" {
+                if let Some(value) = value {
+                    self.gitlab_includes(value, names);
+                }
+                continue;
+            }
+            if GITLAB_KEYWORDS.contains(&key.as_str()) {
+                continue;
+            }
+            names.declarations.push(YamlName { kind: YamlNameKind::Job, name: key, range });
+            let Some(job) = value.and_then(|j| self.mapping(j)) else { continue };
+            for (key, _, value) in self.pairs(job) {
+                let Some(value) = value else { continue };
+                match key.as_str() {
+                    "extends" | "dependencies" => {
+                        self.items(value).into_iter().for_each(|item| self.job_reference(item, names))
+                    }
+                    "needs" => {
+                        for item in self.items(value) {
+                            match self.mapping(item) {
+                                // `- job: build`; one from another project or pipeline is not ours.
+                                Some(entry) => {
+                                    let foreign =
+                                        ["project", "pipeline"].iter().any(|k| self.value_of(entry, k).is_some());
+                                    if let (false, Some(job)) = (foreign, self.value_of(entry, "job")) {
+                                        self.job_reference(job, names);
+                                    }
+                                }
+                                None => self.job_reference(item, names),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.gitlab_tags(document, names);
+    }
+
+    /// `!reference [job, key, …]` anywhere in `document` refers to `job`.
+    fn gitlab_tags(&self, document: Node<'_>, names: &mut YamlNames) {
+        let mut cursor = document.walk();
+        'walk: loop {
+            let node = cursor.node();
+            if node.kind() == "tag"
+                && &self.text[node.byte_range()] == "!reference"
+                && let Some(tagged) = node.parent()
+                && let Some(job) = self.items(tagged).into_iter().next().filter(|first| *first != tagged)
+            {
+                self.job_reference(job, names);
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            loop {
+                if cursor.goto_next_sibling() {
+                    continue 'walk;
+                }
+                if !cursor.goto_parent() || cursor.node() == document {
+                    break 'walk;
+                }
+            }
+        }
+    }
+
+    /// `include: path`, `include: [paths]`, `- local: path`; remote, project and template
+    /// includes and globs are left out.
+    fn gitlab_includes(&self, value: Node<'_>, names: &mut YamlNames) {
+        for item in self.items(value) {
+            let local = match self.mapping(item) {
+                Some(entry) => self.value_of(entry, "local").and_then(|l| self.scalar(l)),
+                None => self.scalar(item).filter(|(p, _)| !p.contains("://")),
+            };
+            if let Some((path, range)) = local.filter(|(p, _)| !p.contains('*')) {
+                names.paths.push((path, range));
+            }
+        }
+    }
+
     fn workflow(&self, top: Node<'_>, names: &mut YamlNames) {
         let Some(jobs) = self.value_of(top, "jobs").and_then(|v| self.mapping(v)) else { return };
         for (id, range, job) in self.pairs(jobs) {
@@ -238,5 +344,29 @@ mod tests {
         );
         assert_eq!(found.path_at(Pos::new(5, 20)), Some("./.github/actions/publish"));
         assert_eq!(found.path_at(Pos::new(6, 20)), None);
+    }
+
+    const GITLAB: &str = "include:\n  - local: /ci/lint.yml\n  - remote: https://x/y.yml\n  - '/ci/*.yml'\n  - /ci/deploy.yml\nstages: [build]\n.rust:\n  image: rust\nbuild:\n  extends: .rust\n  script:\n    - cargo build\ntest:\n  extends: [.rust]\n  needs:\n    - build\n    - job: lint\n    - project: other/repo\n      job: build\n  dependencies: [build]\n  script:\n    - !reference [build, script]\n";
+
+    #[test]
+    fn gitlab_jobs_and_every_reference_form() {
+        let found = names(GITLAB, YamlDialect::GitlabCi);
+        let declared: Vec<_> = found.declarations.iter().map(|d| (d.name.as_str(), d.range.start.line)).collect();
+        assert_eq!(declared, [(".rust", 6), ("build", 8), ("test", 12)], "keywords are not jobs");
+        let referenced: Vec<_> = found.references.iter().map(|d| (d.name.as_str(), d.range)).collect();
+        assert_eq!(
+            referenced,
+            [
+                (".rust", r(9, 11, 16)),
+                (".rust", r(13, 12, 17)),
+                ("build", r(15, 6, 11)),
+                ("lint", r(16, 11, 15)),
+                ("build", r(19, 17, 22)),
+                ("build", r(21, 18, 23)),
+            ],
+            "a job from another project is not ours"
+        );
+        let paths: Vec<_> = found.paths.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["/ci/lint.yml", "/ci/deploy.yml"]);
     }
 }
