@@ -61,6 +61,7 @@ pub mod rename;
 pub mod run;
 pub mod runany;
 pub mod runtypes;
+pub mod scratch;
 pub mod search;
 pub mod serial;
 pub mod session;

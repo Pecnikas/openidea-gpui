@@ -48,6 +48,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-]", NavForward, ws),
         KeyBinding::new("cmd-alt-left", NavBack, ws),
         KeyBinding::new("cmd-alt-right", NavForward, ws),
+        // scratch.new
+        KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine

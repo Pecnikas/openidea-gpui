@@ -2031,6 +2031,66 @@ impl Workspace {
     pub fn chooser(&self) -> &Entity<crate::chooser::Chooser> {
         &self.chooser
     }
+
+    /// File › New Scratch File: the language first, then `scratch[_n].<ext>` under Scratches and Consoles.
+    pub fn new_scratch_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.backend.host.clone();
+        let langs = crate::scratch::languages(&host.languages.all());
+        let items = langs
+            .iter()
+            .map(|l| {
+                crate::chooser::Item::new(l.name.clone())
+                    .detail(format!(".{}", l.ext))
+                    .icon(crate::icons::file_icon_name(&format!("x.{}", l.ext)))
+            })
+            .collect();
+        let me = cx.weak_entity();
+        self.chooser.update(cx, |c, cx| {
+            c.show(
+                "New Scratch File",
+                "Language",
+                items,
+                false,
+                move |picked, window, cx| {
+                    if let crate::chooser::Picked::Item(i) = picked {
+                        let lang = langs[i].clone();
+                        me.update(cx, |this, cx| this.create_scratch(lang, window, cx)).ok();
+                    }
+                },
+                window,
+                cx,
+            )
+        });
+    }
+
+    pub fn create_scratch(&mut self, lang: crate::scratch::Language, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.backend.call(cx, move |host, _| async move {
+            let dir = ops::fs::fs_scratches_dir(&host)?.into_path_buf();
+            tokio::task::spawn_blocking(move || crate::scratch::create(&dir, &lang))
+                .await
+                .map_err(|e| ide_core::IdeError::internal(e.to_string()))?
+                .map_err(ide_core::IdeError::from)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok((path, caret)) => {
+                    // The file watch covers the project only: tell the project view.
+                    this.backend.emit(IdeEvent::FsChanged {
+                        created: vec![path.clone().into()],
+                        modified: Vec::new(),
+                        removed: Vec::new(),
+                        ignore_rules: Vec::new(),
+                    });
+                    this.open_file(path, caret, window, cx);
+                }
+                Err(e) => this.notify(Level::Error, format!("Cannot create scratch file: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn stay_restricted(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.project.as_mut() {
             p.banner_dismissed = true;
@@ -2371,6 +2431,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
             .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::scratch::NewScratchFile, window, cx| this.new_scratch_file(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &crate::trust::ManageTrustedLocations, window, cx| {
                 this.manage_trusted_locations(window, cx)
             }));

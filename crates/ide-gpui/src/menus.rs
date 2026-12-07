@@ -283,6 +283,7 @@ pub fn menus() -> Vec<Menu> {
             "File",
             vec![
                 MenuItem::action("New Window", NewWindow),
+                MenuItem::action("New Scratch File\u{2026}", crate::scratch::NewScratchFile),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
                 MenuItem::separator(),
