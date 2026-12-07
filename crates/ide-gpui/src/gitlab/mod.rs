@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod clone;
+pub mod commit_status;
 pub mod create_mr;
 pub mod mr;
 pub mod mr_actions;

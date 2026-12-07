@@ -461,3 +461,58 @@ fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(c
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
     rig.until("the new one shown", |cx| panel.read_with(cx, |p, _| p.details().is_some()));
 }
+
+fn show_log(rig: &mut Rig) -> Entity<ide_gpui::git::LogPanel> {
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Git, window, cx)));
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    rig.until("the log", |cx| git.read_with(cx, |g, _| !g.log.is_empty()));
+    rig.ws.read_with(&rig.cx, |w, _| w.log_panel())
+}
+
+#[gpui_kit::test]
+fn the_log_shows_each_commits_pipeline_and_the_branch_widget_the_branchs(cx: &mut gpui_kit::TestAppContext) {
+    let m = mock(|_| {});
+    let mut rig = linked_rig(cx, &m);
+    let log = show_log(&mut rig);
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    let head = git.read_with(&rig.cx, |g, _| g.log[0].id.clone());
+    assert!(log.read_with(&rig.cx, |l, _| l.shows_pipelines()));
+    assert!(rig.cx.debug_bounds("git-col-pipelines").is_some(), "the column header");
+    rig.until("the commit's pipeline", |cx| log.read_with(cx, |l, _| l.commit_pipeline(&head).is_some()));
+    log.read_with(&rig.cx, |l, _| {
+        let pl = l.commit_pipeline(&head).unwrap();
+        assert_eq!(pl.status, "failed");
+        assert!(pl.stages.iter().any(|(stage, state)| stage == "test" && state == "failed"));
+        assert!(pl.web_url.starts_with(&m.server.url) && pl.web_url.ends_with("/pipelines/3163635291"));
+    });
+    let asked = m.server.requests_to("POST", "/api/graphql");
+    assert_eq!(asked.len(), 1, "one batch for the rows on screen");
+    assert!(asked[0].body.contains(&head));
+
+    let prefix = format!("/api/v4/projects/{}/pipelines?", ide_gitlab::mock::FIXTURE_PROJECT_ID);
+    rig.until("the branch pipeline", |_| {
+        m.server.requests_to("GET", &prefix).iter().any(|r| r.target.contains("ref=main"))
+    });
+    rig.until("the badge", |cx| cx.debug_bounds("gitlab-branch-pipeline-running").is_some());
+}
+
+#[gpui_kit::test]
+fn a_remote_without_an_account_shows_no_pipeline_column_and_asks_nothing(cx: &mut gpui_kit::TestAppContext) {
+    let m = mock(|_| {});
+    let url = format!("{}/{}.git", m.server.url, ide_gitlab::mock::FIXTURE_PROJECT);
+    let mut rig = common::rig_prepared(cx, &[("main.rs", b"fn main() {}\n")], false, |dir| {
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "first"]);
+        git(dir, &["remote", "add", "origin", &url]);
+    });
+    rig.trust();
+    let log = show_log(&mut rig);
+    rig.cx.run_until_parked();
+    assert!(!log.read_with(&rig.cx, |l, _| l.shows_pipelines()));
+    assert!(m.server.requests_to("POST", "/api/graphql").is_empty());
+    assert!(m.server.requests_to("GET", "/api/v4/projects/").is_empty());
+    assert!(rig.cx.debug_bounds("git-resize-pipelines").is_none());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    assert!(overlay.read_with(&rig.cx, |o, _| o.notice().is_none_or(|(l, _)| *l != ide_gpui::prompt::Level::Error)));
+}

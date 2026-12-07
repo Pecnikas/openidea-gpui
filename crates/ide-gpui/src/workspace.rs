@@ -359,6 +359,8 @@ impl Workspace {
         let gitlab_create_mr =
             cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
         for bar in [&git_bar, &status_branch] {
+            let badge = cx.new(|cx| crate::gitlab::commit_status::PipelineBadge::new(gitlab.clone(), git.clone(), cx));
+            bar.update(cx, |b, cx| b.set_badge(badge.into(), cx));
             let (linked, ws) = (gitlab.clone(), weak.clone());
             bar.update(cx, |b, _| {
                 b.add_action(crate::git::ExtraAction {
@@ -401,7 +403,15 @@ impl Workspace {
                 cx.new(|_| crate::hierarchy::HierarchyPanel::new(editors.clone(), backend.clone())).into(),
             ),
             (ToolId::Commit, cx.new(|cx| CommitPanel::new(git.clone(), weak.clone(), window, cx)).into()),
-            (ToolId::Git, cx.new(|cx| LogPanel::new(git.clone(), weak.clone(), window, cx)).into()),
+            (
+                ToolId::Git,
+                cx.new(|cx| {
+                    let mut log = LogPanel::new(git.clone(), weak.clone(), window, cx);
+                    log.set_gitlab(gitlab.clone(), cx);
+                    log
+                })
+                .into(),
+            ),
             (
                 ToolId::Problems,
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
