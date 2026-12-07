@@ -1,12 +1,15 @@
 //! The project's Python interpreter as the status bar shows it (`PythonStatus.tsx` of the web version):
 //! the effective interpreter, the detected ones to choose from, and the choice written to
 //! `languages.python.interpreter`. The host restarts the Python language servers on that change and
-//! applies the interpreter to runs and terminals.
+//! applies the interpreter to runs and terminals. Also the run targets of a Python file (its tests by
+//! pytest node id or unittest name, and the `__main__` guard) and the configurations that run them.
 
 use crate::backend::{Backend, BackendEvent};
+use crate::targets::{Kind, Target};
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_host::ops;
+use ide_run::RunConfig;
 use ide_sdk::{Sdk, SdkKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -370,10 +373,246 @@ async fn has_python_files(host: &ide_host::Host, window: &str, root: &Path) -> b
     false
 }
 
+// --- Run targets (`pythonTargets` of `features/run/targets.ts`) ---
+
+fn indent_of(line: &str) -> usize {
+    line.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
+fn ident(rest: &str) -> Option<&str> {
+    let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+struct Class {
+    indent: usize,
+    name: String,
+    test: bool,
+}
+
+/// A class header: its name and the text of its bases.
+fn class_header(t: &str) -> Option<(&str, &str)> {
+    let rest = t.strip_prefix("class")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let name = ident(rest)?;
+    let after = rest[name.len()..].trim_start();
+    let bases = after.strip_prefix('(').map_or("", |b| b.split(')').next().unwrap_or(b));
+    Some((name, bases))
+}
+
+fn is_main_guard(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("if") else { return false };
+    let rest: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
+    rest == "__name__=='__main__':" || rest == "__name__==\"__main__\":"
+}
+
+/// Tests (pytest's `test*` functions and `Test*` classes, unittest's `TestCase` subclasses) and the
+/// `__main__` guard. A test's path is its classes and its name; a class's its classes.
+pub fn targets(text: &str) -> Vec<Target> {
+    let mut out = Vec::new();
+    let mut classes: Vec<Class> = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let t = line.trim_start();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let row = row as u32;
+        let indent = indent_of(line);
+        while classes.last().is_some_and(|c| c.indent >= indent) {
+            classes.pop();
+        }
+        let inside_tests = classes.iter().all(|c| c.test);
+        if let Some((name, bases)) = class_header(t) {
+            // pytest collects `Test*` classes; unittest (and Django) any `TestCase` subclass.
+            let unittest = bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase"));
+            let test = (name.starts_with("Test") || unittest) && inside_tests;
+            classes.push(Class { indent, name: name.into(), test });
+            if test {
+                let path: Vec<String> = classes.iter().map(|c| c.name.clone()).collect();
+                out.push(Target { row, kind: Kind::Suite, name: name.into(), path });
+            }
+            continue;
+        }
+        let def = t.strip_prefix("async").filter(|r| r.starts_with(char::is_whitespace)).map_or(t, str::trim_start);
+        if let Some(name) =
+            def.strip_prefix("def").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim_start).and_then(ident)
+            && name.starts_with("test")
+            && inside_tests
+        {
+            let mut path: Vec<String> = classes.iter().map(|c| c.name.clone()).collect();
+            path.push(name.into());
+            out.push(Target { row, kind: Kind::Test, name: path.join("."), path });
+            continue;
+        }
+        if indent == 0 && is_main_guard(line) {
+            out.push(Target { row, kind: Kind::Main, name: "main".into(), path: Vec::new() });
+        }
+    }
+    out
+}
+
+/// Whether the target's innermost class is a `TestCase` subclass in `text`.
+fn in_unittest_class(text: &str, target: &Target) -> bool {
+    let classes =
+        if target.kind == Kind::Suite { &target.path[..] } else { &target.path[..target.path.len().saturating_sub(1)] };
+    let Some(last) = classes.last() else { return false };
+    let mut stack: Vec<Class> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = indent_of(line);
+        while stack.last().is_some_and(|c| c.indent >= indent) {
+            stack.pop();
+        }
+        if let Some((name, bases)) = class_header(t) {
+            let unittest = bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase"));
+            stack.push(Class { indent, name: name.into(), test: true });
+            if name == last && stack.iter().map(|c| c.name.as_str()).eq(classes.iter().map(String::as_str)) {
+                return unittest;
+            }
+        }
+    }
+    false
+}
+
+/// A module of unittest tests and not pytest's (`isUnittestModule` of the web version).
+fn is_unittest_module(text: &str) -> bool {
+    let imports = |module: &str| {
+        text.lines().any(|l| {
+            let t = l.trim_start();
+            [format!("import {module}"), format!("from {module}")].iter().any(|p| {
+                t.strip_prefix(p.as_str()).is_some_and(|r| r.is_empty() || r.starts_with([' ', '.', ',', '\t']))
+            })
+        })
+    };
+    imports("unittest") && !imports("pytest")
+}
+
+/// The project folder of `file` at `rel`, else the file's folder.
+fn project_of<'a>(file: &'a Path, rel: &str) -> Option<&'a Path> {
+    if Path::new(rel).is_absolute() {
+        return file.parent();
+    }
+    file.ancestors().nth(Path::new(rel).components().count())
+}
+
+/// The configuration that runs `target` of the Python file `file` (at `rel` in the project); `text`
+/// is the file's content. Tests run from the project folder (pytest's rootdir), on `python3`, which
+/// the host replaces with the project interpreter at launch (`run_apply_settings`).
+pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Option<RunConfig> {
+    let rel = rel.replace('\\', "/");
+    let test = target.kind != Kind::Main;
+    let (kind, args, cwd) = match target.kind {
+        Kind::Main => ("python", vec![file.to_string_lossy().into_owned()], file.parent()?),
+        _ if in_unittest_class(text, target) && is_unittest_module(text) => {
+            let module = rel.strip_suffix(".py")?.replace('/', ".");
+            let dotted = std::iter::once(module).chain(target.path.iter().cloned()).collect::<Vec<_>>().join(".");
+            ("unittest", vec!["-m".into(), "unittest".into(), dotted], project_of(file, &rel)?)
+        }
+        _ => {
+            let id = std::iter::once(rel.clone()).chain(target.path.iter().cloned()).collect::<Vec<_>>().join("::");
+            ("pytest", vec!["-m".into(), "pytest".into(), id], project_of(file, &rel)?)
+        }
+    };
+    let short = target.path.last().cloned().unwrap_or_else(|| target.name.clone());
+    Some(RunConfig {
+        id: format!("gutter:{rel}:{}", if test { target.path.join("::") } else { "main".into() }),
+        name: if test { short } else { file.file_name()?.to_string_lossy().into_owned() },
+        kind: kind.into(),
+        command: if cfg!(windows) { "python" } else { "python3" }.into(),
+        args,
+        cwd: Some(cwd.to_path_buf().into()),
+        env: Default::default(),
+        // Like the web version's implicit test runs: the host puts the project interpreter in.
+        detected: test,
+        is_test: test,
+        debug_adapter: Some("debugpy".into()),
+        allow_parallel: false,
+        extras: Default::default(),
+    })
+}
+
+/// `config` with the project interpreter in place of a bare `python3` (and a detected pytest's),
+/// as the host applies it to the configurations it lists; other kinds are returned as they are.
+pub async fn with_project_interpreter(
+    host: &std::sync::Arc<ide_host::Host>,
+    window: &str,
+    config: RunConfig,
+) -> RunConfig {
+    if !ide_run::is_python_kind(&config.kind) {
+        return config;
+    }
+    match ops::run::run_apply_settings(host, window, vec![config.clone()]).await {
+        Ok(mut applied) if applied.len() == 1 => applied.pop().unwrap_or(config),
+        _ => config,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {
+        t.iter().map(|t| (t.row, t.kind, t.path.join("::"))).collect()
+    }
+
+    #[test]
+    fn pytest_and_unittest_targets_carry_their_classes() {
+        let text = "import unittest\n\nclass TestCalc:\n    def test_add(self):\n        pass\n\n    class TestNested:\n        async def test_deep(self):\n            pass\n\n    def helper(self):\n        pass\n\ndef test_top():\n    pass\n\nclass Stock(unittest.TestCase):\n    def test_take(self):\n        pass\n\nclass Helper:\n    def test_not_collected(self):\n        pass\n\nif __name__ == '__main__':\n    unittest.main()\n";
+        assert_eq!(
+            summary(&targets(text)),
+            [
+                (2, Kind::Suite, "TestCalc".into()),
+                (3, Kind::Test, "TestCalc::test_add".into()),
+                (6, Kind::Suite, "TestCalc::TestNested".into()),
+                (7, Kind::Test, "TestCalc::TestNested::test_deep".into()),
+                (13, Kind::Test, "test_top".into()),
+                (16, Kind::Suite, "Stock".into()),
+                (17, Kind::Test, "Stock::test_take".into()),
+                (24, Kind::Main, "".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_test_runs_by_its_node_id_or_unittest_name_from_the_project() {
+        let pytest = "class TestX:\n    def test_add(self):\n        pass\n\ndef test_add():\n    pass\n";
+        let found = targets(pytest);
+        let file = Path::new("/p/tests/test_x.py");
+        let method = target_config(&found[1], file, "tests/test_x.py", pytest).unwrap();
+        assert_eq!((method.kind.as_str(), method.command.as_str()), ("pytest", "python3"));
+        assert_eq!(method.args, ["-m", "pytest", "tests/test_x.py::TestX::test_add"]);
+        assert_eq!(method.cwd.unwrap().0, Path::new("/p"));
+        assert_eq!(method.debug_adapter.as_deref(), Some("debugpy"));
+        assert!(method.is_test && method.detected);
+        let class = target_config(&found[0], file, "tests/test_x.py", pytest).unwrap();
+        assert_eq!(class.args[2], "tests/test_x.py::TestX");
+        let top = target_config(&found[2], file, "tests/test_x.py", pytest).unwrap();
+        assert_eq!(top.args[2], "tests/test_x.py::test_add");
+        assert_ne!(top.id, method.id);
+
+        let unittest =
+            "import unittest\n\nclass StockTest(unittest.TestCase):\n    def test_take(self):\n        pass\n";
+        let found = targets(unittest);
+        let c = target_config(&found[1], Path::new("/p/tests/test_stock.py"), "tests/test_stock.py", unittest).unwrap();
+        assert_eq!(c.kind, "unittest");
+        assert_eq!(c.args, ["-m", "unittest", "tests.test_stock.StockTest.test_take"]);
+        // A TestCase in a pytest module runs under pytest, which collects it too.
+        let mixed = format!("import pytest\n{unittest}");
+        let found = targets(&mixed);
+        assert_eq!(target_config(&found[1], Path::new("/p/t.py"), "t.py", &mixed).unwrap().kind, "pytest");
+
+        let main = targets("def main():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n");
+        let c = target_config(&main[0], Path::new("/p/src/app.py"), "src/app.py", "").unwrap();
+        assert_eq!((c.kind.as_str(), c.args[0].as_str(), c.is_test), ("python", "/p/src/app.py", false));
+        assert_eq!(c.cwd.unwrap().0, Path::new("/p/src"));
+    }
 
     fn sdk(path: &str, name: &str, source: &str) -> Sdk {
         Sdk {

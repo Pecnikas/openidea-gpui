@@ -779,6 +779,7 @@ impl Run {
                 }
                 output.send(render_chunk(chunk, pty))
             });
+            let config = crate::python::with_project_interpreter(&host, &w, config).await;
             ops::run::run_start(&host, &w, config, channel, None).await
         });
         cx.spawn(async move |this, cx| {

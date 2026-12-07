@@ -1416,7 +1416,7 @@ impl Debugger {
         let launched = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
-            let mut config = config;
+            let mut config = crate::python::with_project_interpreter(&host, &w, config).await;
             let env_files: Vec<PathBuf> =
                 config.extras.env_files.iter().filter(|f| !f.trim().is_empty()).map(|f| root.join(f)).collect();
             if !env_files.is_empty() {
