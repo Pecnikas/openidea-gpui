@@ -50,16 +50,21 @@ fn utf16_len(s: &str) -> u32 {
 impl Yaml {
     /// A copy of the fixture with `files` added, open in a fresh host.
     async fn start(files: &[(&str, &str)]) -> Self {
+        Self::start_in("yaml", files).await
+    }
+
+    /// [`Self::start`] with the project copy at `folder` in a fresh temporary folder.
+    async fn start_in(folder: &str, files: &[(&str, &str)]) -> Self {
         // yaml-language-server matches SchemaStore globs (`**/.github/workflows/*.yml`) without
         // dot segments, so the copy must not live under a `.tmpXYZ` folder.
         let tmp = tempfile::Builder::new().prefix("yaml-e2e-").tempdir().unwrap();
         let base = dunce::canonicalize(tmp.path()).unwrap();
-        let root = base.join("yaml");
-        let dotted = root
+        let root = base.join(folder);
+        let dotted = base
             .components()
             .filter_map(|c| c.as_os_str().to_str())
             .find(|c| c.starts_with('.') && *c != "." && *c != "..");
-        assert!(dotted.is_none(), "the project copy {} is under a dot-folder", root.display());
+        assert!(dotted.is_none(), "the temporary folder {} is under a dot-folder", base.display());
         copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/yaml"), &root);
         for (path, text) in files {
             let path = root.join(path);
@@ -670,4 +675,24 @@ async fn a_schema_chosen_for_a_file_replaces_the_one_it_has() {
     assert_eq!(chosen_schema(&y.host, WINDOW, &path), None);
     let settings = ops::project::settings_get(&y.host, WINDOW);
     assert!(settings.json_schemas.is_empty(), "{:?}", settings.json_schemas);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to SchemaStore"]
+async fn under_a_dot_folder_a_schema_is_chosen_in_the_status_bar() {
+    use ide_host::ops::yaml::{SchemaChoice, choose_schema, schemas};
+    let file = ".github/workflows/lint.yml";
+    let y = Yaml::start_in(".dotfiles/ci", &[(file, BROKEN_WORKFLOW)]).await;
+    // SchemaStore's `**/.github/workflows/*.yml` does not reach into `.dotfiles`.
+    y.no_diagnostic(file, "Incorrect type").await;
+    let (doc, _) = y.doc(file).await;
+    let found =
+        y.retry("schemas", || async { schemas(&y.host, WINDOW, doc, false).await.ok().flatten().ok_or(()) }).await;
+    assert!(found.is_empty(), "{found:?}");
+    let all = schemas(&y.host, WINDOW, doc, true).await.unwrap().unwrap();
+    let workflow = all.into_iter().find(|s| s.label() == "GitHub Workflow").expect("the catalog lists the schema");
+    let path = y.root.join(file);
+    choose_schema(&y.host, WINDOW, &path, SchemaChoice::Schema { name: workflow.label(), uri: workflow.uri }).unwrap();
+    let d = y.diagnostic(file, "Incorrect type").await;
+    assert_eq!(d.range.start.line, 5, "{d:?}");
 }
