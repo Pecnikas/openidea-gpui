@@ -197,6 +197,11 @@ impl Yaml {
         }
     }
 
+    async fn outline(&self, file: &str) -> Result<Vec<ide_core::OutlineItem>, String> {
+        let (doc, _) = self.doc(file).await;
+        ops::doc::doc_outline(&self.host, WINDOW, doc).await.map_err(|e| format!("{e:?}"))
+    }
+
     async fn definition(&self, doc: DocId, pos: Pos) -> Vec<(String, Range)> {
         ops::lsp::lsp_goto(&self.host, WINDOW, doc, pos, GotoKind::Definition)
             .await
@@ -374,4 +379,40 @@ async fn custom_tags_and_kubernetes_schema_by_content() {
         })
         .await;
     assert!(!shown.is_empty());
+}
+
+fn child<'a>(items: &'a [ide_core::OutlineItem], name: &str) -> Option<&'a ide_core::OutlineItem> {
+    items.iter().find(|i| i.name == name)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn structure_has_a_node_per_document_and_names_sequence_items() {
+    let y = Yaml::start(&[]).await;
+    let documents = y
+        .retry("documents", || async {
+            let items = y.outline("k8s/deployment.yaml").await?;
+            let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+            if names == ["Deployment web", "Service web"] { Ok(items) } else { Err(format!("{names:?}")) }
+        })
+        .await;
+    let replicas = child(&documents[0].children, "spec").and_then(|s| child(&s.children, "replicas"));
+    assert_eq!(replicas.and_then(|r| r.detail.as_deref()), Some("2"), "{documents:#?}");
+    assert_eq!(documents[1].range.start.line, 18, "the Service starts after `---`");
+
+    let steps = y
+        .retry("steps", || async {
+            let items = y.outline(".github/workflows/ci.yml").await?;
+            let steps = child(&items, "jobs")
+                .and_then(|j| child(&j.children, "build"))
+                .and_then(|b| child(&b.children, "steps"))
+                .map(|s| s.children.iter().map(|i| i.name.clone()).collect::<Vec<_>>());
+            if steps.as_ref().is_some_and(|s| s.iter().any(|n| n == "Build")) {
+                Ok(steps)
+            } else {
+                Err(format!("{steps:?}"))
+            }
+        })
+        .await;
+    assert_eq!(steps.unwrap(), ["0", "Build"], "the unnamed checkout step keeps its index");
 }

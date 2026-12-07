@@ -1,9 +1,10 @@
-//! YAML anchors (`&name`) and the aliases (`*name`) that refer to them, and the key
-//! path at a position. An alias refers to the closest anchor of that name before
-//! it in the same document; a later anchor of the same name starts a new binding.
+//! YAML anchors (`&name`) and the aliases (`*name`) that refer to them, the key path
+//! at a position, and the Structure view's document and sequence item nodes. An alias
+//! refers to the closest anchor of that name before it in the same document; a later
+//! anchor of the same name starts a new binding.
 use super::ParsedTree;
 use super::lines::{LineIndex, byte_at};
-use ide_core::{Pos, Range};
+use ide_core::{OutlineItem, Pos, Range, SymbolKind};
 use tree_sitter::Node;
 
 /// One anchor binding: the anchor's name and the aliases resolved to it. Ranges
@@ -107,6 +108,80 @@ impl ParsedTree<'_> {
     }
 }
 
+impl ParsedTree<'_> {
+    /// The range of each document of a YAML stream, in order (empty ones included).
+    pub fn yaml_documents(&self) -> Vec<Range> {
+        if self.grammar != "yaml" {
+            return Vec::new();
+        }
+        let lines = LineIndex::new(self.text);
+        let root = self.tree.root_node();
+        let mut cursor = root.walk();
+        root.named_children(&mut cursor)
+            .filter(|d| d.kind() == "document")
+            .map(|d| lines.range(d.start_byte(), d.end_byte()))
+            .collect()
+    }
+}
+
+/// The YAML Structure view from a server's (or the syntax tree's) symbols, which merge
+/// the documents of a stream and name sequence items by their index: with more than one
+/// document, the top-level symbols go under one node per document, named by a Kubernetes
+/// object's kind and name (`Deployment web`) or else `Document <n>`; a sequence item that
+/// is a mapping with a `name` (else `id`) scalar is named by its value.
+pub fn shape_yaml_outline(items: Vec<OutlineItem>, documents: &[Range]) -> Vec<OutlineItem> {
+    let mut items: Vec<OutlineItem> = items.into_iter().map(name_items).collect();
+    if documents.len() < 2 {
+        return items;
+    }
+    let mut out = Vec::new();
+    for (n, document) in documents.iter().enumerate() {
+        let last = n + 1 == documents.len();
+        let inside = |i: &OutlineItem| i.range.start >= document.start && (last || i.range.start < document.end);
+        let split = items.iter().position(|i| !inside(i)).unwrap_or(items.len());
+        let children: Vec<OutlineItem> = items.drain(..split).collect();
+        let (Some(first), Some(end)) = (children.first(), children.last().map(|c| c.range.end)) else { continue };
+        let name = kubernetes_name(&children).unwrap_or_else(|| format!("Document {}", n + 1));
+        out.push(OutlineItem {
+            name,
+            detail: None,
+            kind: SymbolKind::File,
+            range: Range::new(first.range.start, end),
+            selection_range: first.selection_range,
+            children,
+            visibility: None,
+            implements: None,
+            self_type: None,
+        });
+    }
+    // Symbols outside every document range stay at the top level.
+    out.extend(items);
+    out
+}
+
+fn scalar<'a>(items: &'a [OutlineItem], key: &str) -> Option<&'a str> {
+    let detail = items.iter().find(|i| i.name == key && i.children.is_empty())?.detail.as_deref()?;
+    (!detail.is_empty() && detail != "null").then_some(detail)
+}
+
+fn kubernetes_name(items: &[OutlineItem]) -> Option<String> {
+    let kind = scalar(items, "kind")?;
+    items.iter().find(|i| i.name == "apiVersion")?;
+    let name = items.iter().find(|i| i.name == "metadata").and_then(|m| scalar(&m.children, "name"));
+    Some(name.map_or_else(|| kind.to_owned(), |name| format!("{kind} {name}")))
+}
+
+fn name_items(mut item: OutlineItem) -> OutlineItem {
+    item.children = std::mem::take(&mut item.children).into_iter().map(name_items).collect();
+    if !item.name.is_empty() && item.name.bytes().all(|b| b.is_ascii_digit()) {
+        let named = scalar(&item.children, "name").or_else(|| scalar(&item.children, "id"));
+        if let Some(named) = named {
+            item.name = named.to_owned();
+        }
+    }
+    item
+}
+
 enum Step {
     Key(String),
     Index(usize),
@@ -188,7 +263,7 @@ fn bindings(document: Node<'_>, text: &str) -> (Vec<Binding>, Vec<(usize, usize)
 #[cfg(test)]
 mod tests {
     use crate::Syntax;
-    use ide_core::{LanguageId, Pos, Range};
+    use ide_core::{LanguageId, OutlineItem, Pos, Range, SymbolKind};
 
     fn anchor(text: &str, line: u32, col: u32) -> Option<super::YamlAnchor> {
         let syntax = Syntax::new();
@@ -278,6 +353,64 @@ mod tests {
         assert_eq!(key_path(text, 1, 3).as_deref(), Some("it's[\"a.b\"]"));
         assert_eq!(key_path(text, 2, 12).as_deref(), Some("it's.plain[0]"));
         assert_eq!(key_path("? [a, b]\n: 1\n", 1, 2), None, "a complex key has no path");
+    }
+
+    fn item(name: &str, detail: Option<&str>, lines: (u32, u32), children: Vec<OutlineItem>) -> OutlineItem {
+        let range = Range::new(Pos::new(lines.0, 0), Pos::new(lines.1, 0));
+        OutlineItem {
+            name: name.into(),
+            detail: detail.map(str::to_owned),
+            kind: if children.is_empty() { SymbolKind::Constant } else { SymbolKind::Module },
+            range,
+            selection_range: range,
+            children,
+            visibility: None,
+            implements: None,
+            self_type: None,
+        }
+    }
+
+    fn names(items: &[OutlineItem]) -> Vec<String> {
+        items.iter().map(|i| i.name.clone()).collect()
+    }
+
+    #[test]
+    fn documents_become_nodes_named_by_their_kubernetes_object() {
+        let text = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n---\nkind: Note\n---\nlist: [a]\n";
+        let syntax = Syntax::new();
+        let documents = syntax.with_parsed(&LanguageId::new("yaml"), text, &|| false, |t| t.yaml_documents()).unwrap();
+        assert_eq!(documents.len(), 3);
+        let items = vec![
+            item("apiVersion", Some("apps/v1"), (0, 0), vec![]),
+            item("kind", Some("Deployment"), (1, 1), vec![]),
+            item("metadata", None, (2, 4), vec![item("name", Some("web"), (3, 3), vec![])]),
+            item("kind", Some("Note"), (5, 5), vec![]),
+            item("list", None, (7, 7), vec![item("0", None, (7, 7), vec![])]),
+        ];
+        let shaped = super::shape_yaml_outline(items, &documents);
+        assert_eq!(names(&shaped), ["Deployment web", "Document 2", "Document 3"]);
+        assert_eq!(names(&shaped[0].children), ["apiVersion", "kind", "metadata"]);
+        assert_eq!(names(&shaped[1].children), ["kind"], "no apiVersion: not a Kubernetes object");
+        assert_eq!(shaped[2].range.start.line, 7);
+    }
+
+    #[test]
+    fn one_document_keeps_its_top_level_and_items_take_their_name() {
+        let step = |n: &str, children| item(n, None, (1, 2), children);
+        let items = vec![item(
+            "steps",
+            None,
+            (0, 3),
+            vec![
+                step("0", vec![item("uses", Some("actions/checkout@v4"), (1, 1), vec![])]),
+                step("1", vec![item("name", Some("Build"), (2, 2), vec![]), item("id", Some("b"), (2, 2), vec![])]),
+                step("2", vec![item("id", Some("lint"), (3, 3), vec![])]),
+                step("3", vec![item("name", Some("null"), (3, 3), vec![])]),
+            ],
+        )];
+        let shaped = super::shape_yaml_outline(items, &[Range::default()]);
+        assert_eq!(names(&shaped), ["steps"]);
+        assert_eq!(names(&shaped[0].children), ["0", "Build", "lint", "3"]);
     }
 
     #[test]

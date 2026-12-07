@@ -152,7 +152,7 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
             Err(e) => return lsp.ok_or(e),
         };
         let syntax = || project.syntax.outline(doc, &snap.language, snap.version, &snap.text);
-        Ok(match lsp {
+        let items = match lsp {
             // Server symbols carry no visibility, nor a kind for type aliases; borrow them from
             // the syntax tree.
             Some(mut items) => {
@@ -166,7 +166,16 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
             }
             None if snap.large && !matches!(snap.language.as_str(), "markdown" | "mdx") => Vec::new(),
             None => syntax(),
-        })
+        };
+        // YAML: a node per document of a stream, sequence items by their `name`.
+        if snap.language.as_str() == "yaml" && !snap.large {
+            let documents = project
+                .syntax
+                .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| t.yaml_documents())
+                .unwrap_or_default();
+            return Ok(ide_language::shape_yaml_outline(items, &documents));
+        }
+        Ok(items)
     })
     .await
 }
