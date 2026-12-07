@@ -315,6 +315,21 @@ fn python_configurations_run_on_the_interpreters_target() {
 }
 
 #[test]
+fn a_chosen_interpreter_is_saved_even_when_it_is_the_project_interpreter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let python = fake_venv(tmp.path(), ".venv").to_string_lossy().into_owned();
+    let s = Settings::default();
+    let mut listed = run("python", "python3", &["main.py"]);
+    listed.detected = false;
+    apply_to_run_configs(std::slice::from_mut(&mut listed), tmp.path(), &s);
+    assert_eq!(listed.command, python);
+    assert_eq!(without_derived(&listed, tmp.path(), &s).command, "python", "Project default stays derived");
+
+    listed.extras.params = [("interpreter".to_owned(), python.clone()), ("command".to_owned(), python.clone())].into();
+    assert_eq!(without_derived(&listed, tmp.path(), &s).command, python);
+}
+
+#[test]
 fn jdtls_vm_args() {
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();

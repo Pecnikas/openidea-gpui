@@ -2562,7 +2562,11 @@ pub fn without_derived_in(config: &RunConfig, root: &Path, fallback: Option<&Pat
         }
     }
     let path = Path::new(&config.command);
+    // The interpreter chosen in the Python form stays the configuration's own, also while it is
+    // the project interpreter: choosing another project interpreter later must not move it.
+    let chosen = config.extras.params.get("interpreter").is_some_and(|i| *i == config.command);
     if path.is_absolute()
+        && !chosen
         && let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned())
     {
         // Generated configurations name the bare program (`java`), also on Windows where the
