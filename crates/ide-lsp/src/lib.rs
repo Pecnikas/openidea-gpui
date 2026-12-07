@@ -1340,6 +1340,12 @@ impl LspManager {
         if server.name == "gopls" {
             params["capabilities"]["experimental"]["interactiveResolve"] = json!({ "inputTypes": ["string"] });
         }
+        if server.name == "rust-analyzer" {
+            // The commands of its lenses that the editor runs itself: without them it sends no Run, Debug or
+            // implementations lens.
+            let commands = ["rust-analyzer.runSingle", "rust-analyzer.debugSingle", "rust-analyzer.showReferences"];
+            params["capabilities"]["experimental"]["commands"] = json!({ "commands": commands });
+        }
         if server.name == "csharp-ls" {
             params["capabilities"]["experimental"]["csharp"]["metadataUris"] = json!(true);
         }

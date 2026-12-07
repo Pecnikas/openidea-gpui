@@ -209,6 +209,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(project.is_some(), crate::viewopts::ToggleCodeVision, |this, _, cx| this.toggle_code_vision(cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
@@ -232,6 +233,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
         MenuItem::action("Show Whitespaces", crate::viewopts::ToggleWhitespaces).checked(crate::viewopts::checks()[1]),
+        MenuItem::action("Code Vision", crate::viewopts::ToggleCodeVision).checked(crate::viewopts::checks()[3]),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),

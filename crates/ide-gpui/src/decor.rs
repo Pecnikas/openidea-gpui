@@ -301,6 +301,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
         }
         BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
             view.margin_column = crate::backend::Backend::hard_wrap_at(cx, &view.language);
+            crate::lens::reconfigured(view, cx);
             cx.notify();
         }
         _ => {}

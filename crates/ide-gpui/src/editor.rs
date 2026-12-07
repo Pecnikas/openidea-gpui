@@ -679,6 +679,12 @@ impl DocView {
         self.find_references(window, cx);
     }
 
+    /// Moves the caret to `at` and lists its implementations (a server's implementations lens).
+    pub(crate) fn show_implementations(&mut self, at: Pos, window: &mut Window, cx: &mut Context<Self>) {
+        self.goto(at, window, cx);
+        self.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx);
+    }
+
     fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
@@ -2354,7 +2360,7 @@ impl Render for DocView {
         }
         if self.state.read(cx).focus_handle(cx).contains_focused(window, cx) {
             let [wrap, whitespace] = crate::viewopts::shown(&self.state, cx);
-            crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline()], cx);
+            crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline(), self.lens.on], cx);
         }
         let signature = self.hints.signature_popup(self.state.read(cx), cx);
         let at = (self.state.read(cx).text().len(), self.state.read(cx).cursor());

@@ -1,4 +1,5 @@
-//! View options of the editors: soft wrap, whitespace, editor font size and the inline blame switch.
+//! View options of the editors: soft wrap, whitespace, editor font size, and the inline blame and code vision
+//! switches.
 
 use crate::theme::metrics;
 use crate::workspace::Workspace;
@@ -19,7 +20,8 @@ actions!(
         ZoomIdeReset,
         ToggleSoftWrap,
         ToggleWhitespaces,
-        ToggleInlineBlame
+        ToggleInlineBlame,
+        ToggleCodeVision
     ]
 );
 
@@ -28,7 +30,7 @@ const MAX_ZOOM: i32 = 36;
 
 thread_local! {
     static ZOOM: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
-    static CHECKS: std::cell::Cell<[bool; 3]> = const { std::cell::Cell::new([false; 3]) };
+    static CHECKS: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
 }
 
 /// Editors whose soft wrap / whitespace the user set from the View menu; settings no longer move them.
@@ -106,14 +108,15 @@ pub fn shown(state: &Entity<EditorState>, cx: &mut App) -> [bool; 2] {
     cx.default_global::<Touched>().shown.get(&state.entity_id()).copied().unwrap_or_default()
 }
 
-/// Keeps the View and Git menu check marks in step with the focused editor.
-pub fn sync_menu(checks: [bool; 3], cx: &mut App) {
+/// Keeps the View and Git menu check marks in step with the focused editor: soft wrap, whitespace, inline blame,
+/// code vision.
+pub fn sync_menu(checks: [bool; 4], cx: &mut App) {
     if CHECKS.replace(checks) != checks {
         cx.set_menus(crate::menus::menus());
     }
 }
 
-pub fn checks() -> [bool; 3] {
+pub fn checks() -> [bool; 4] {
     CHECKS.get()
 }
 
@@ -203,6 +206,19 @@ impl Workspace {
             state.update(cx, |s, cx| s.set_show_whitespaces(on, window, cx));
             cx.notify();
         }
+    }
+
+    /// View › Code Vision: flips `editor.inlay.codeVision` for every project; editors follow the settings event.
+    pub fn toggle_code_vision(&mut self, cx: &mut Context<Self>) {
+        let (host, window) = (&self.backend().host, &self.backend().window);
+        let on = !ide_host::ops::project::settings_get(host, window).editor.inlay.code_vision;
+        self.backend()
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Global;
+                ide_host::ops::project::settings_set(&host, &w, Global, "editor.inlay.codeVision".into(), on.to_string())
+                    .map(drop)
+            })
+            .detach();
     }
 
     /// Flips the effective `vcs.git.inlineBlame` in the layer that sets it (the project's, else the user's); editors follow the settings event.
