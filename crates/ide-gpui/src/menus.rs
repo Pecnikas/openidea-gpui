@@ -46,6 +46,7 @@ actions!(
         GitBranches,
         GitManageRemotes,
         GitHubAccounts,
+        GetFromVcs,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
@@ -178,6 +179,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             crate::git::open_remotes(git, window, cx);
         });
     });
+    on!(true, GetFromVcs, |this, window, cx| {
+        this.get_from_vcs(window, cx);
+    });
     on!(true, GitHubAccounts, |this, window, cx| {
         let backend = this.backend().clone();
         window.defer(cx, move |window, cx| {
@@ -298,6 +302,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
+                MenuItem::action("Get from Version Control\u{2026}", GetFromVcs),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),

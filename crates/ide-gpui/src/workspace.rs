@@ -25,6 +25,7 @@ use crate::theme::{self, metrics};
 use crate::tree::{FileCommand, Tree, TreeEvent};
 use crate::welcome::{Welcome, WelcomeEvent};
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -456,6 +457,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
+                WelcomeEvent::Clone => {
+                    this.get_from_vcs(window, cx);
+                }
                 WelcomeEvent::Open(path) => this.open_project(path.clone(), None, window, cx),
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
@@ -1690,6 +1694,18 @@ impl Workspace {
         self.pick_folder(window, cx, move |path, window, cx| {
             this.update(cx, |this, cx| this.open_project(path, None, window, cx)).ok();
         });
+    }
+
+    /// File › Get from Version Control…: clones a repository and opens it here.
+    pub fn get_from_vcs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::clone::CloneDialog> {
+        let dialog = crate::clone::open_clone(self.backend.clone(), crate::forge::all(), window, cx);
+        cx.subscribe_in(&dialog, window, |this, _, event: &crate::clone::CloneEvent, window, cx| {
+            let crate::clone::CloneEvent::Cloned(path) = event;
+            window.close_dialog(cx);
+            this.open_project(path.clone(), None, window, cx);
+        })
+        .detach();
+        dialog
     }
 
     fn browse_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {

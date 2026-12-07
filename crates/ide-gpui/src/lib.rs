@@ -25,6 +25,7 @@ pub mod find;
 pub mod find_popup;
 pub mod fuzzy;
 pub mod gfx;
+pub mod clone;
 pub mod git;
 pub mod github;
 pub mod groups;
