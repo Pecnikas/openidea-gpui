@@ -16,6 +16,7 @@ mod panel;
 mod revtree;
 mod remotes;
 mod share;
+mod worktrees;
 mod rewrite;
 mod shelf;
 mod stash;
@@ -29,6 +30,9 @@ pub use history::{HistoryRow, HistoryTab};
 pub use log::LogPanel;
 pub use merge::{ConflictsDialog, How};
 pub use panel::GitBar;
+pub use worktrees::{
+    NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
+};
 pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
 pub use revtree::RevisionBrowser;
@@ -135,6 +139,10 @@ pub struct Git {
     /// The History tabs next to the Log, and the one shown (`None`: the Log).
     pub histories: Vec<HistoryTab>,
     pub history_shown: Option<usize>,
+    /// The Worktrees tab of the Git window is shown.
+    pub worktrees_shown: bool,
+    pub worktrees: Vec<ide_vcs::Worktree>,
+    pub worktrees_error: Option<String>,
     /// Branch comparison shown in the log: (the other branch, the current one).
     pub compare: Option<(String, String)>,
     /// What the last update brought in: the range `from..to` and the number of commits.
@@ -220,6 +228,9 @@ impl Git {
             filter: LogFilter::default(),
             histories: Vec::new(),
             history_shown: None,
+            worktrees_shown: false,
+            worktrees: Vec::new(),
+            worktrees_error: None,
             compare: None,
             update_info: None,
             merge_seen: false,
@@ -259,6 +270,7 @@ impl Git {
         self.favorites = self.key.as_deref().and_then(|r| load_json(&keyed_file(&self.backend, r, "branch-favorites")));
         self.compare = None;
         self.update_info = None;
+        (self.worktrees, self.worktrees_error, self.worktrees_shown) = (Vec::new(), None, false);
         (self.filter.range, self.filter.branch, self.filter.author, self.filter.path) = (None, None, None, None);
         self.info = None;
         self.branches.clear();

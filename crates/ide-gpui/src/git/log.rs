@@ -221,6 +221,7 @@ pub struct LogPanel {
     cherry_on: bool,
     cherry: Option<HashSet<String>>,
     cherry_serial: u32,
+    worktrees: Entity<super::WorktreesView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -284,7 +285,9 @@ impl LogPanel {
                 }
             }),
         ];
+        let worktrees = cx.new(|cx| super::WorktreesView::new(git.clone(), cx));
         Self {
+            worktrees,
             git,
             workspace,
             scroll: UniformListScrollHandle::new(),
@@ -1821,10 +1824,8 @@ impl LogPanel {
     /// The tabs of the Git window once a History was opened: the Log and one tab per History, each closable.
     fn history_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
         let git = self.git.read(cx);
-        if git.histories.is_empty() {
-            return None;
-        }
-        let (p, shown) = (*theme::palette(cx), git.history_shown);
+        let (p, shown, worktrees) = (*theme::palette(cx), git.history_shown, git.worktrees_shown);
+        let shown = if worktrees { Some(usize::MAX) } else { shown };
         let tab = |id: String, label: String, on: bool| {
             Button::new(SharedString::from(id.clone())).ghost().small().selected(on).label(label)
         };
@@ -1874,6 +1875,12 @@ impl LogPanel {
                     ),
             );
         }
+        strip = strip.child(
+            div().debug_selector(|| "git-tab-worktrees".to_owned()).child(
+                tab("git-tab-worktrees".into(), "Worktrees".into(), worktrees)
+                    .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.show_worktrees(cx)))),
+            ),
+        );
         Some(strip)
     }
 
@@ -1989,6 +1996,7 @@ impl Render for LogPanel {
         }))
         .children(self.history_tabs(cx))
         .child(match self.git.read(cx).history_shown {
+            _ if self.git.read(cx).worktrees_shown => self.worktrees.clone().into_any_element(),
             Some(i) => self.history_list(i, cx).into_any_element(),
             None => div()
                 .flex_1()
