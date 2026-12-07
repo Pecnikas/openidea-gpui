@@ -305,6 +305,9 @@ impl DocView {
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
         }
+        if let Some(provider) = &provider {
+            provider.rust.set(language == "rust" && !info.read_only);
+        }
         let manifest = (provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path)).then(|| {
             let (path, intel) = (info.path.to_path_buf(), intel.clone());
             cx.on_release(move |_, cx| crate::manifest::forget(path, &intel, cx)).detach();
@@ -1506,6 +1509,21 @@ impl DocView {
                 }
                 if !taken.edits.is_empty() {
                     self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                }
+                let late = taken.late.zip(self.provider.clone());
+                if let Some(task) = late.map(|(item, p)| p.late_edits(*item, after.len(), cx)) {
+                    let before = edit.start_byte;
+                    cx.spawn_in(window, async move |this, cx| {
+                        let Ok(edits) = task.await else { return };
+                        this.update_in(cx, |this, window, cx| {
+                            if !edits.is_empty() {
+                                let text = this.state.read(cx).text().clone();
+                                this.add_edits(edits, before, &text, window, cx);
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
                 }
             }
             pasted_cr |= insert.contains('\r');

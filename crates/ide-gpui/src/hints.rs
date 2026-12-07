@@ -261,6 +261,8 @@ pub struct Fixes {
     cache: Rc<RefCell<Vec<ide_lsp::types::CodeAction>>>,
     /// The `Cargo.toml` version updates of the last list.
     updates: Rc<RefCell<Vec<crate::manifest::Outdated>>>,
+    /// The Rust derives of the last list.
+    derives: Rc<RefCell<Vec<crate::derive::Derive>>>,
 }
 
 impl Fixes {
@@ -300,16 +302,25 @@ impl CodeActionProvider for Fixes {
             }
             _ => Vec::new(),
         };
+        // Generate lists every derive the item lacks, Alt+Enter only `Debug`.
+        let derives = match only {
+            Some(Only::Generate) | None if self.provider.rust.get() => {
+                let mut found = crate::derive::derives_at(&text.to_string(), range.start);
+                found.retain(|d| only.is_some() || d.name == "Debug");
+                found
+            }
+            _ => Vec::new(),
+        };
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await
         });
-        let (cache, updates_cache) = (self.cache.clone(), self.updates.clone());
+        let (cache, updates_cache, derives_cache) = (self.cache.clone(), self.updates.clone(), self.derives.clone());
         cx.spawn(async move |_| {
             let mut actions = match ask.await {
                 Ok(actions) => Self::order(actions),
-                Err(_) if !updates.is_empty() => Vec::new(),
+                Err(_) if !updates.is_empty() || !derives.is_empty() => Vec::new(),
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
@@ -324,6 +335,15 @@ impl CodeActionProvider for Fixes {
             });
             let local: Vec<_> = local.collect();
             *updates_cache.borrow_mut() = updates;
+            let derived: Vec<_> = derives
+                .iter()
+                .map(|d| lsp_types::CodeAction {
+                    title: crate::derive::title(d.name),
+                    kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
+                    ..Default::default()
+                })
+                .collect();
+            *derives_cache.borrow_mut() = derives;
             Ok(local
                 .into_iter()
                 .chain(actions.iter().map(|a| lsp_types::CodeAction {
@@ -332,6 +352,7 @@ impl CodeActionProvider for Fixes {
                     is_preferred: Some(a.is_preferred),
                     ..Default::default()
                 }))
+                .chain(derived)
                 .collect())
         })
     }
@@ -349,6 +370,13 @@ impl CodeActionProvider for Fixes {
             // The kit calls this inside `state.update`: the edit waits until that is over.
             return window.spawn(cx, async move |cx| {
                 cx.update(|window, cx| crate::manifest::apply(&update, &state, window, cx))?;
+                Ok(())
+            });
+        }
+        let derive = self.derives.borrow().iter().find(|d| crate::derive::title(d.name) == action.title).cloned();
+        if let Some(derive) = derive {
+            return window.spawn(cx, async move |cx| {
+                cx.update(|window, cx| crate::derive::apply(&derive, &state, window, cx))?;
                 Ok(())
             });
         }
@@ -489,6 +517,7 @@ impl Hints {
             slot: Slot::default(),
             cache: Rc::default(),
             updates: Rc::default(),
+            derives: Rc::default(),
         }));
         lsp.hover_delay = HOVER_DELAY;
         lsp.completion_menu.max_width = px(720.);

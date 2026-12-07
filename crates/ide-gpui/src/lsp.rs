@@ -180,12 +180,16 @@ struct Extra {
     start: usize,
     snippet: Snippet,
     edits: Vec<ide_core::TextEdit>,
+    /// The item as the server listed it while its resolve, which may bring its imports, has not answered.
+    waiting: Option<Box<CompletionItem>>,
 }
 
 /// What an accepted completion brings along besides its text.
 pub struct Taken {
     pub edits: Vec<ide_core::TextEdit>,
     pub snippet: Snippet,
+    /// Accepted before its resolve answered: the item whose edits [`Provider::late_edits`] fetches.
+    pub late: Option<Box<CompletionItem>>,
 }
 
 /// Edits an accepted completion brings along (imports); the editor applies only the main one.
@@ -199,18 +203,20 @@ impl Extras {
             .iter()
             .position(|e| e.start == start && e.snippet.text == text && index.is_none_or(|n| e.index == n))?;
         let e = all.swap_remove(i);
-        Some(Taken { edits: e.edits, snippet: e.snippet })
+        let late = e.waiting.filter(|_| e.edits.is_empty());
+        Some(Taken { edits: e.edits, snippet: e.snippet, late })
     }
 
     /// A snippet about to replace text at `start` that no completion item carries (Tab on an abbreviation).
     pub fn expect(&self, start: usize, snippet: Snippet) {
-        self.0.borrow_mut().push(Extra { index: usize::MAX, start, snippet, edits: Vec::new() });
+        self.0.borrow_mut().push(Extra { index: usize::MAX, start, snippet, edits: Vec::new(), waiting: None });
     }
 
     /// The edits a resolve brought for item number `index` of the list (a late import).
     fn resolved(&self, index: usize, edits: Vec<ide_core::TextEdit>) {
         if let Some(e) = self.0.borrow_mut().iter_mut().find(|e| e.index == index) {
             e.edits = edits;
+            e.waiting = None;
         }
     }
 }
@@ -279,6 +285,8 @@ pub struct Provider {
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
     pub cargo_manifest: Cell<bool>,
+    /// The document is Rust source that can be edited: Generate and Alt+Enter offer derives.
+    pub rust: Cell<bool>,
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -290,6 +298,16 @@ struct Listed {
 }
 
 impl Provider {
+    /// The edits (imports) of `item`, asked again because it was accepted before its resolve answered; `len` is
+    /// the length of the text with the item in it.
+    pub fn late_edits(&self, item: CompletionItem, len: usize, cx: &mut App) -> Task<Result<Vec<ide_core::TextEdit>>> {
+        let asked = item;
+        let ask = self.ask(&self.resolving, len, cx, move |host, w, _, doc| async move {
+            ide_host::ops::lsp::lsp_resolve_completion(&host, &w, doc, asked).await
+        });
+        cx.background_executor().spawn(async move { Ok(ask.await?.additional_edits) })
+    }
+
     /// The end of the range Tab replaces for the listed item `item`, when the server gave one (`replaceRangeTab`).
     pub fn tab_end(&self, item: &lsp_types::CompletionItem, caret: usize) -> Option<usize> {
         let listed = self.listed.borrow();
@@ -378,6 +396,7 @@ impl Provider {
             only: Cell::new(None),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
+            rust: Cell::new(false),
         })
     }
 
@@ -861,7 +880,8 @@ impl CompletionProvider for Provider {
                 .enumerate()
                 .map(|(index, i)| {
                     let (range, snippet) = insertion(i, &text, offset, parens);
-                    Extra { index, start: range.start, snippet, edits: i.additional_edits.clone() }
+                    let waiting = i.data.is_some().then(|| Box::new(i.clone()));
+                    Extra { index, start: range.start, snippet, edits: i.additional_edits.clone(), waiting }
                 })
                 .collect();
             let items = list
