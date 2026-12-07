@@ -85,6 +85,16 @@ packaging/macos/bundle.sh          # dist/OpenIDEA GPUI.app
 packaging/macos/bundle.sh --dmg    # also writes a .dmg
 ```
 
+For a release that opens without the Gatekeeper warning, sign it with a Developer ID and notarize it (Apple Developer account needed):
+
+```sh
+xcrun notarytool store-credentials openidea-notary --apple-id <id> --team-id <TEAMID>   # once
+DEVELOPER_ID="Developer ID Application: <Name> (<TEAMID>)" NOTARY_PROFILE=openidea-notary \
+  packaging/macos/bundle.sh --dmg
+```
+
+The script signs with the hardened runtime, notarizes the app and the .dmg, staples both tickets and checks them with `stapler validate` and `spctl --assess`. Without these variables it signs ad hoc as before.
+
 A clean build takes a long time: gpui, gpui-component and the OpenIDEA crates are compiled from source. Later builds are incremental.
 
 ## Data locations
@@ -105,7 +115,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 ## Known limits
 
 - Tested on macOS (Apple Silicon) only. Other platforms are not tested; I do not ship builds for them.
-- Not notarized, ad-hoc signed.
+- Releases so far are ad-hoc signed and not notarized; `packaging/macos/bundle.sh` can sign with a Developer ID and notarize (see Build from source).
 - The six manual-only rows and two partial rows listed under Status.
 - Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
