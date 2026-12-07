@@ -21,9 +21,11 @@ use std::path::{Path, PathBuf};
 
 mod imagediff;
 mod panes;
+mod review;
 
 pub use imagediff::{ImageDiff, ImageMode, Picture, decode_data_url, is_image};
 use panes::Panes;
+pub use review::{Poster, Review, ReviewComment, ReviewPost, ReviewThread, threads_of};
 
 actions!(difftab, [NextChange, PreviousChange]);
 
@@ -340,6 +342,8 @@ pub struct DiffTab {
     built: u64,
     /// The pictures of a changed image, shown in place of a text diff.
     images: Option<Entity<ImageDiff>>,
+    /// The comment threads of a pull request under review.
+    review: Option<review::Review>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -460,6 +464,7 @@ impl DiffTab {
             pending: None,
             built: 0,
             images: None,
+            review: None,
             _subscriptions: subscriptions,
         };
         tab.load(cx);
@@ -1166,6 +1171,8 @@ impl Render for DiffTab {
             None => Vec::new(),
         };
         let unstage = self.index_change(cx) == Some(true);
+        let annotations = self.review_annotations(window, cx);
+        let on_add = self.on_add_comment(cx);
         let me = cx.entity().downgrade();
         let message = self
             .error
@@ -1353,6 +1360,11 @@ impl Render for DiffTab {
                                         d.child(
                                             Diff::new(&self.state)
                                                 .bg(crate::theme::code_background(cx))
+                                                .when_some(annotations, |d, (list, render)| {
+                                                    d.annotations(list)
+                                                        .render_annotation(move |a, w, cx| render(a, w, cx))
+                                                })
+                                                .when_some(on_add, |d, add| d.on_add_annotation(add))
                                                 .gutter_markers(markers)
                                                 .render_gutter_marker(move |marker, _, cx| {
                                                     let ElementId::NamedInteger(_, k) = marker.id().clone() else {

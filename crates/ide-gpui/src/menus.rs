@@ -24,6 +24,7 @@ actions!(
         ViewProblems,
         ViewTodo,
         ViewGitHubActions,
+        ViewPullRequests,
         ViewStructure,
         ViewBookmarks,
         ViewTerminal,
@@ -116,6 +117,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
     on!(true, ViewGitHubActions, |this, window, cx| this.open_tool(ToolId::Actions, window, cx));
+    on!(true, ViewPullRequests, |this, window, cx| this.open_tool(ToolId::PullRequests, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -268,6 +270,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
         MenuItem::action("GitHub Actions", ViewGitHubActions),
+        MenuItem::action("Pull Requests", ViewPullRequests),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),
@@ -435,6 +438,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
                 MenuItem::action("GitHub Accounts\u{2026}", GitHubAccounts),
                 MenuItem::action("Share Project on GitHub\u{2026}", GitShareGitHub),
+                MenuItem::action("Pull Requests", ViewPullRequests),
                 MenuItem::action("GitHub Actions", ViewGitHubActions),
                 MenuItem::action("Initialize Repository", GitInit),
             ],
