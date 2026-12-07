@@ -224,6 +224,15 @@ pub struct LogPanel {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Menu ids of the tag submenus: Delete Tag of tag `i` is `TAG_DELETE + i`, Push to remote `r` is [`tag_push`].
+const TAG_DELETE: usize = 200;
+const TAG_PUSH: usize = 1000;
+const TAG_REMOTES: usize = 32;
+
+fn tag_push(tag: usize, remote: usize) -> usize {
+    TAG_PUSH + tag * TAG_REMOTES + remote
+}
+
 impl LogPanel {
     pub fn new(
         git: Entity<Git>,
@@ -463,7 +472,25 @@ impl LogPanel {
         let short: String = id.chars().take(8).collect();
         let mut checkout: Vec<Row> = heads.iter().enumerate().map(|(i, b)| Row::item(100 + i, (*b).clone())).collect();
         checkout.push(Row::item(8, format!("Revision '{short}'")));
-        vec![
+        let remotes: Vec<&str> = git.remotes.iter().map(|r| r.name.as_str()).take(TAG_REMOTES).collect();
+        let tags: Vec<Row> = commit
+            .map(|c| super::remotes::tags_of(&c.refs))
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(i, tag)| {
+                let mut rows = vec![Row::item(TAG_DELETE + i, "Delete Tag\u{2026}")];
+                if !remotes.is_empty() {
+                    rows.push(Row::Sep);
+                }
+                rows.extend(
+                    remotes.iter().enumerate().map(|(r, name)| Row::item(tag_push(i, r), format!("Push to {name}"))),
+                );
+                Row::Sub { label: format!("Tag '{tag}'"), rows }
+            })
+            .collect();
+        let tag_rows = if tags.is_empty() || many { Vec::new() } else { [vec![Row::Sep], tags].concat() };
+        let mut rows = vec![
             Row::item(0, "Copy Revision Number"),
             Row::item(1, "Cherry-Pick"),
             Row::Sep,
@@ -483,7 +510,9 @@ impl LogPanel {
             Row::Sep,
             Row::item(6, "Go to Parent Commit").when(commit.is_some_and(|c| !c.parents.is_empty())),
             Row::item(7, "Go to Child Commit"),
-        ]
+        ];
+        rows.extend(tag_rows);
+        rows
     }
 
     pub fn run_commit(&mut self, id: String, action: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -551,6 +580,27 @@ impl LogPanel {
                 let browser = cx.new(|cx| RevisionBrowser::new(&git, id.clone(), window, cx));
                 self.browser = Some(browser.clone());
                 window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).child(browser.clone()));
+            }
+            n if n >= TAG_PUSH => {
+                let (tag, remote) = ((n - TAG_PUSH) / TAG_REMOTES, (n - TAG_PUSH) % TAG_REMOTES);
+                let g = git.read(cx);
+                let tag =
+                    g.log.iter().find(|c| c.id == id).and_then(|c| super::remotes::tags_of(&c.refs).get(tag).cloned());
+                let remote = g.remotes.get(remote).map(|r| r.name.clone());
+                if let (Some(tag), Some(remote)) = (tag, remote) {
+                    git.update(cx, |g, cx| g.push_tag(tag, remote, cx));
+                }
+            }
+            n if n >= TAG_DELETE => {
+                let tag = git
+                    .read(cx)
+                    .log
+                    .iter()
+                    .find(|c| c.id == id)
+                    .and_then(|c| super::remotes::tags_of(&c.refs).get(n - TAG_DELETE).cloned());
+                if let Some(tag) = tag {
+                    git.update(cx, |g, cx| g.confirm_delete_tag(tag, window, cx));
+                }
             }
             n => {
                 if let Some(branch) = heads.get(n - 100) {

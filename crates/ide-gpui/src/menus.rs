@@ -44,6 +44,7 @@ actions!(
         GitShowHistoryForSelection,
         GitCommitAndPush,
         GitBranches,
+        GitManageRemotes,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
@@ -170,6 +171,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
     on!(in_repo, GitPull, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_update(window, cx)));
     on!(in_repo, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
+    on!(in_repo, GitManageRemotes, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_remotes(git, window, cx);
+        });
+    });
     on!(project.is_some() && !in_repo, GitInit, |this, _, cx| this.git(cx).update(cx, |g, cx| g.init_repository(cx)));
     on!(in_repo, GitCommit, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
@@ -376,6 +383,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Push", GitPush),
                 MenuItem::action("Refresh", GitRefresh),
                 MenuItem::separator(),
+                MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),

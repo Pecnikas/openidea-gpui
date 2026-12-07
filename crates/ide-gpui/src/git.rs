@@ -14,6 +14,7 @@ mod merge;
 mod mutate;
 mod panel;
 mod revtree;
+mod remotes;
 mod rewrite;
 mod shelf;
 mod stash;
@@ -27,6 +28,7 @@ pub use history::{HistoryRow, HistoryTab};
 pub use log::LogPanel;
 pub use merge::{ConflictsDialog, How};
 pub use panel::GitBar;
+pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
 pub use revtree::RevisionBrowser;
 pub use shelf::ShelfPanel;
 pub use stash::StashPanel;
@@ -160,6 +162,10 @@ pub struct Git {
     again: bool,
     /// The refresh that waits for files changed outside the editor to settle.
     files_changed: Option<Task<()>>,
+    /// The tag the last Delete Tag removed, until it is restored.
+    pub last_deleted_tag: Option<ide_vcs::DeletedTag>,
+    /// The configured remotes at the last refresh.
+    pub remotes: Vec<ide_vcs::Remote>,
     _events: Subscription,
 }
 
@@ -231,6 +237,8 @@ impl Git {
             refreshing: false,
             lists_edits: 0,
             again: false,
+            last_deleted_tag: None,
+            remotes: Vec::new(),
             _events: events,
         }
     }
@@ -337,6 +345,7 @@ impl Git {
                 match result {
                     Ok((changes, info, branches, lists, stashes, shelves)) => {
                         this.repo = RepoState::Repo;
+                        this.refresh_remotes(cx);
                         this.revision += 1;
                         (this.changes, this.info, this.branches) = (changes, Some(info), branches);
                         this.stashes = stashes;
@@ -359,6 +368,7 @@ impl Git {
                         (this.changes, this.info, this.branches) = (Vec::new(), None, Vec::new());
                         this.stashes.clear();
                         this.shelves.clear();
+                        this.remotes.clear();
                         this.branches_version += 1;
                         (this.diff, this.shown) = (None, None);
                     }
@@ -651,7 +661,11 @@ impl Git {
             let range = if upstream { "@{u}..HEAD" } else { "HEAD" };
             let query = LogQuery { range: Some(range.into()), skip: 0, limit: 200, ..Default::default() };
             let commits = vcs::vcs_log(&host, &w, None, query).await?;
+            let mut remotes: Vec<String> =
+                vcs::vcs_remotes(&host, &w, None).await.unwrap_or_default().into_iter().map(|r| r.name).collect();
+            remotes.sort_by_key(|r| *r != target.selection.remote);
             Ok(PushPlan {
+                remotes,
                 remote: target.selection.remote,
                 branch: target.selection.branch,
                 target: target.selection.target,
@@ -663,10 +677,14 @@ impl Git {
     }
 
     pub fn push_with(&mut self, plan: PushPlan, options: PushOptions, cx: &mut Context<Self>) {
-        let tags = options.tags.then_some(PushTags::CurrentBranch);
-        let (count, to) =
-            (plan.commits.len(), format!("{}/{}", plan.remote, options.target.as_deref().unwrap_or(&plan.target)));
-        let op = match options.target {
+        let tags = options.tags;
+        let remote = options.remote.filter(|r| *r != plan.remote);
+        let target = if remote.is_some() { options.target.or_else(|| Some(plan.target.clone())) } else { options.target };
+        let (count, to) = (
+            plan.commits.len(),
+            format!("{}/{}", remote.as_deref().unwrap_or(&plan.remote), target.as_deref().unwrap_or(&plan.target)),
+        );
+        let op = match target {
             None => RemoteOp::Push {
                 force_with_lease: options.force_with_lease,
                 set_upstream: plan.set_upstream,
@@ -678,7 +696,7 @@ impl Git {
                 selection: PushSelection {
                     branch: plan.branch,
                     revision: None,
-                    remote: plan.remote,
+                    remote: remote.unwrap_or(plan.remote),
                     target,
                     special_ref: false,
                 },
@@ -1252,13 +1270,18 @@ pub struct PushPlan {
     pub target: String,
     pub set_upstream: bool,
     pub commits: Vec<Commit>,
+    /// Every configured remote, the planned one first.
+    pub remotes: Vec<String>,
     /// Settings > Version Control > Git > Protected branches.
     pub protected: String,
 }
 
 #[derive(Clone, Default)]
 pub struct PushOptions {
-    pub tags: bool,
+    /// Push dialog › Push tags: all of them or those of the current branch (`--follow-tags`).
+    pub tags: Option<PushTags>,
+    /// A remote other than the planned one.
+    pub remote: Option<String>,
     pub no_verify: bool,
     pub force_with_lease: bool,
     /// A branch on the remote other than the planned one.
