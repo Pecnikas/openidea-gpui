@@ -113,6 +113,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::notebook::ShowJupyterVariables, |this, window, cx| {
         this.open_tool(ToolId::JupyterVariables, window, cx)
     });
+    on!(true, crate::agent::ShowAgent, |this, window, cx| this.open_tool(ToolId::Agent, window, cx));
     on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
     on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
         this.upload_to_default_server(window, cx)
@@ -232,6 +233,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Database", crate::db::ViewDatabase),
         MenuItem::action("Remote Host", crate::deploy::BrowseRemoteHost),
         MenuItem::action("Jupyter Variables", crate::notebook::ShowJupyterVariables),
+        MenuItem::action("Agent", crate::agent::ShowAgent),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),

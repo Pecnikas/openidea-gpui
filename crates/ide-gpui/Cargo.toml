@@ -29,6 +29,7 @@ ide-scaffold.workspace = true
 ide-docker = { path = "../ide-docker" }
 ide-remote.workspace = true
 ide-ssh.workspace = true
+ide-agent.workspace = true
 ide-notebook.workspace = true
 ide-plugin.workspace = true
 ide-index.workspace = true

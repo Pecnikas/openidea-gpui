@@ -53,6 +53,7 @@ pub mod modules;
 pub mod nav;
 pub mod newfile;
 pub mod newproject;
+pub mod agent;
 pub mod notebook;
 pub mod plugins;
 pub mod outline;

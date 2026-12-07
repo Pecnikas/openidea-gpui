@@ -261,6 +261,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("thread-breakpoint", "openidea/debugger/threadBreakpoint"),
     ("thread-running", "openidea/debugger/threadRunning"),
     ("thread-suspended", "openidea/debugger/threadSuspended"),
+    ("toolwindow-agents", "openidea/toolwindows/agents"),
     ("toolwindow-bookmarks", "expui/toolwindows/bookmarks"),
     ("toolwindow-build", "expui/toolwindows/build"),
     ("toolwindow-commit", "expui/toolwindows/commit"),

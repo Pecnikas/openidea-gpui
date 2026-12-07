@@ -51,6 +51,7 @@ pub fn bind(cx: &mut App) {
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer")),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine

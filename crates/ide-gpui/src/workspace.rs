@@ -122,11 +122,12 @@ pub enum ToolId {
     Services,
     RemoteHost,
     JupyterVariables,
+    Agent,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 17] = [
+    pub const ALL: [ToolId; 18] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -144,6 +145,7 @@ impl ToolId {
         ToolId::Database,
         ToolId::RemoteHost,
         ToolId::JupyterVariables,
+        ToolId::Agent,
     ];
 
     pub fn label(self) -> &'static str {
@@ -165,6 +167,7 @@ impl ToolId {
             ToolId::RemoteHost => "Remote Host",
             ToolId::Services => "Services",
             ToolId::JupyterVariables => "Jupyter Variables",
+            ToolId::Agent => "Agent",
         }
     }
 
@@ -178,7 +181,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        matches!(self, ToolId::Hierarchy | ToolId::Database | ToolId::RemoteHost)
+        matches!(self, ToolId::Hierarchy | ToolId::Database | ToolId::RemoteHost | ToolId::Agent)
     }
 
     /// The icon of the tool window's stripe button.
@@ -201,6 +204,7 @@ impl ToolId {
             ToolId::RemoteHost => "toolwindow-remote-host",
             ToolId::Services => "toolwindow-services",
             ToolId::JupyterVariables => "toolwindow-jupyter",
+            ToolId::Agent => "toolwindow-agents",
         }
     }
 
@@ -232,7 +236,8 @@ impl ToolId {
             | ToolId::Todo
             | ToolId::Database
             | ToolId::RemoteHost
-            | ToolId::JupyterVariables => None,
+            | ToolId::JupyterVariables
+            | ToolId::Agent => None,
         }
     }
 }
@@ -441,6 +446,7 @@ impl Workspace {
             (ToolId::Database, database.clone().into()),
             (ToolId::RemoteHost, remote_host.clone().into()),
             (ToolId::JupyterVariables, cx.new(|cx| crate::notebook::VariablesPanel::new(backend.clone(), cx)).into()),
+            (ToolId::Agent, cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), window, cx)).into()),
             (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -990,6 +996,10 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    pub fn agent_panel(&self) -> Entity<crate::agent::AgentPanel> {
+        self.panel(ToolId::Agent).downcast().expect("the agent panel")
     }
 
     pub fn services_panel(&self) -> Entity<crate::services::ServicesPanel> {
@@ -2575,6 +2585,7 @@ impl Workspace {
                             this.ask_trust(root_for_trust.clone(), window, cx);
                         }
                         crate::mcp::set_ready(&this.backend, info.trusted, cx).detach();
+                        this.agent_panel().update(cx, |a, cx| a.attach(window, cx));
                         this.whats_new = None;
                         this.welcome_plugins = None;
                         if std::mem::take(&mut this.whats_new_pending) {
