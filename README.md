@@ -57,8 +57,9 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Integrations](https://github.com/Pecnikas/openidea-gpui/milestone/7) | [#127](https://github.com/Pecnikas/openidea-gpui/issues/127) | agents, MCP, databases, Docker, remote development, HTTP client and more |
 | [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | Vim mode, themes, presentation modes |
 | [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
+| [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | vtsls code intelligence, TSX, tsc project errors, run/debug/test of `.ts` files, Vitest and Jest |
 
-I only plan language work for Kotlin, Rust and Go. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+I only plan language work for Kotlin, Rust, Go and TypeScript. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
 ## Install
 
