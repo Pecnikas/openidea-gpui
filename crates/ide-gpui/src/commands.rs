@@ -32,6 +32,33 @@ pub fn open_arguments(args: Vec<PathBuf>, cx: &mut App) {
     }
 }
 
+/// The arguments of a later launch of the binary: a file inside an open window becomes a tab there, the rest
+/// opens as at the start; without arguments the app comes to the front.
+pub fn open_forwarded(args: Vec<PathBuf>, cx: &mut App) {
+    cx.activate(true);
+    let (inside, rest): (Vec<_>, Vec<_>) =
+        args.into_iter().partition(|a| !a.is_dir() && Workspace::find_containing(a, cx).is_some());
+    if inside.is_empty() && rest.is_empty() {
+        match Workspace::last_opened(cx) {
+            Some(ws) => Workspace::update_in_window(&ws, cx, |_, window, _| window.activate_window()),
+            None => {
+                Workspace::open_new(None, cx);
+            }
+        }
+    }
+    for file in inside {
+        if let Some(ws) = Workspace::find_containing(&file, cx) {
+            Workspace::update_in_window(&ws, cx, |w, window, cx| {
+                window.activate_window();
+                w.open_in_project(file, window, cx)
+            });
+        }
+    }
+    if !rest.is_empty() {
+        open_arguments(rest, cx);
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Open(PathBuf),

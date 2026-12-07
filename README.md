@@ -98,6 +98,8 @@ Configuration and data share that folder by default; move them separately with t
 - `OPENIDEA_GPUI_CONFIG_DIR` for configuration
 - `OPENIDEA_GPUI_DATA_DIR` for data (UI state, recovery files, caches)
 
+A second launch of the same binary hands its arguments to the running process and exits: a folder opens as a window (or brings its window forward), a file opens in the window whose project contains it. Set `OPENIDEA_GPUI_NEW_INSTANCE=1` to start a separate process instead.
+
 Things that live outside these folders are shared with any other tool, as usual: your projects, the per-project `.openidea/` folder, and toolchain folders such as `~/.cargo` and `~/go` that language support reads.
 
 ## Known limits
@@ -106,7 +108,6 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Not notarized, ad-hoc signed.
 - The six manual-only rows and two partial rows listed under Status.
 - Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
-- A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
 - Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
