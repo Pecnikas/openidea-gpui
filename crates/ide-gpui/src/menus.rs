@@ -48,6 +48,9 @@ actions!(
         GitHubAccounts,
         GetFromVcs,
         GitShareGitHub,
+        GitCreatePatch,
+        GitApplyPatch,
+        GitApplyPatchClipboard,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
@@ -188,6 +191,26 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         window.defer(cx, move |window, cx| {
             crate::git::open_share(git, std::sync::Arc::new(crate::forge::GitHub), window, cx);
         });
+    });
+    on!(in_repo, GitCreatePatch, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| git.update(cx, |g, cx| g.ask_changes_patch(Vec::new(), window, cx)));
+    });
+    on!(in_repo, GitApplyPatch, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_apply_patch(git, None, window, cx);
+        });
+    });
+    on!(in_repo, GitApplyPatchClipboard, |this, window, cx| {
+        let git = this.git(cx);
+        let text = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.trim().is_empty());
+        match text {
+            Some(text) => window.defer(cx, move |window, cx| {
+                crate::git::open_apply_patch(git, Some(text), window, cx);
+            }),
+            None => this.notify(crate::prompt::Level::Warning, "The clipboard has no patch", cx),
+        }
     });
     on!(true, GitHubAccounts, |this, window, cx| {
         let backend = this.backend().clone();
@@ -401,6 +424,10 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Pull", GitPull),
                 MenuItem::action("Push", GitPush),
                 MenuItem::action("Refresh", GitRefresh),
+                MenuItem::separator(),
+                MenuItem::action("Create Patch from Local Changes\u{2026}", GitCreatePatch),
+                MenuItem::action("Apply Patch\u{2026}", GitApplyPatch),
+                MenuItem::action("Apply Patch from Clipboard\u{2026}", GitApplyPatchClipboard),
                 MenuItem::separator(),
                 MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
                 MenuItem::action("GitHub Accounts\u{2026}", GitHubAccounts),

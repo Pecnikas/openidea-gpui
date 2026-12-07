@@ -13,6 +13,7 @@ mod log;
 mod merge;
 mod mutate;
 mod panel;
+mod patch;
 mod revtree;
 mod remotes;
 mod share;
@@ -33,6 +34,7 @@ pub use panel::GitBar;
 pub use worktrees::{
     NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
 };
+pub use patch::{ApplyPatchDialog, open_apply_patch};
 pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
 pub use revtree::RevisionBrowser;
