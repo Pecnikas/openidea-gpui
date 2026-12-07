@@ -1209,6 +1209,16 @@ impl Tree {
         cx.notify();
     }
 
+    /// Shows the folder `dir` selected and open.
+    pub fn open_folder(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_opened(dir, window, cx);
+        if self.expanded.insert(dir.to_path_buf()) && !self.children.contains_key(dir) {
+            self.load(dir.to_path_buf(), window, cx);
+        }
+        self.select(dir.to_path_buf(), cx);
+        self.rebuild();
+    }
+
     /// With "Always Select Opened File" on, the tree follows the editor.
     pub fn follow(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.autoscroll && path != self.followed {

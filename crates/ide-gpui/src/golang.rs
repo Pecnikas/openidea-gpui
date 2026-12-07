@@ -2,7 +2,7 @@
 //! `go generate` for a file, its package or one directive, and the `go mod` / `go work` commands.
 
 use ide_run::RunConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 gpui_kit::actions!(
     go,
@@ -90,6 +90,123 @@ pub fn changes_modules(config: &RunConfig) -> bool {
         && matches!(config.args.first().map(String::as_str), Some("mod" | "work"))
 }
 
+/// `module@version` in the module cache, its capitals escaped (`!x`) as `go` writes them.
+fn module_cache_dir(cache: &Path, module: &str, version: &str) -> PathBuf {
+    let mut escaped = String::with_capacity(module.len());
+    for c in module.chars() {
+        if c.is_ascii_uppercase() {
+            escaped.push('!');
+            escaped.push(c.to_ascii_lowercase());
+        } else {
+            escaped.push(c);
+        }
+    }
+    cache.join(format!("{escaped}@{version}"))
+}
+
+/// The module cache: `GOMODCACHE`, else `GOPATH/pkg/mod`, else `~/go/pkg/mod`.
+pub fn module_cache() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    var("GOMODCACHE")
+        .or_else(|| var("GOPATH").map(|p| std::env::split_paths(&p).next().unwrap_or(p).join("pkg/mod")))
+        .or_else(|| dirs::home_dir().map(|h| h.join("go/pkg/mod")))
+}
+
+/// `dir/to` with its `.` and `..` resolved by name (a replace target need not exist yet).
+fn local(dir: &Path, to: &str) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in dir.join(to).components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn is_local(path: &str) -> bool {
+    path.starts_with("./") || path.starts_with("../") || Path::new(path).is_absolute()
+}
+
+/// The folder a Cmd+click at byte `col` of line `row` in the `go.mod` at `path` opens: a `replace` target on disk,
+/// or the module cache folder of a required or replaced module (a module replaced by a folder opens that folder).
+pub fn go_mod_target(text: &str, row: usize, col: usize, path: &Path, cache: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    // Directive of each line: its first word, or that of the block it is in.
+    let mut block: Option<&str> = None;
+    let mut entries: Vec<(&str, &str, usize)> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.split("//").next().unwrap_or("").trim();
+        if block.is_some() && line == ")" {
+            block = None;
+            continue;
+        }
+        let (directive, rest) = match block {
+            Some(d) => (d, line),
+            None => {
+                let (d, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+                if rest.trim() == "(" {
+                    block = Some(d);
+                    continue;
+                }
+                (d, rest.trim())
+            }
+        };
+        entries.push((directive, rest, i));
+    }
+    let replaces: Vec<(&str, &str)> = entries
+        .iter()
+        .filter(|(d, ..)| *d == "replace")
+        .filter_map(|(_, rest, _)| {
+            let (left, right) = rest.split_once("=>")?;
+            Some((left.split_whitespace().next()?, right.trim()))
+        })
+        .collect();
+    let target = |module: &str, version: Option<&str>| -> Option<PathBuf> {
+        let replaced = replaces.iter().find(|(m, _)| *m == module).map(|(_, r)| *r);
+        let mut words = replaced.map(|r| r.split_whitespace());
+        match words.as_mut().and_then(|w| w.next()) {
+            Some(to) if is_local(to) => Some(local(dir, to)),
+            Some(to) => Some(module_cache_dir(cache, to, words.as_mut().and_then(|w| w.next())?)),
+            None => Some(module_cache_dir(cache, module, version?)),
+        }
+    };
+    let (directive, rest, _) = *entries.iter().find(|(.., i)| *i == row)?;
+    let line = text.lines().nth(row)?;
+    // The word under the caret, as the text of the line has it.
+    let start = line[..col.min(line.len())].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let end = line[start..].find(char::is_whitespace).map_or(line.len(), |i| start + i);
+    let word = &line[start..end];
+    match directive {
+        "require" => {
+            let mut words = rest.split_whitespace();
+            let module = words.next()?;
+            (word == module || words.next() == Some(word)).then_some(())?;
+            target(module, rest.split_whitespace().nth(1))
+        }
+        "replace" => {
+            let (left, right) = rest.split_once("=>")?;
+            let mut right_words = right.split_whitespace();
+            let to = right_words.next()?;
+            if word == to || right_words.next() == Some(word) {
+                return if is_local(to) {
+                    Some(local(dir, to))
+                } else {
+                    Some(module_cache_dir(cache, to, right.split_whitespace().nth(1)?))
+                };
+            }
+            let mut left_words = left.split_whitespace();
+            let module = left_words.next()?;
+            (word == module).then_some(())?;
+            target(module, left_words.next())
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     File,
@@ -167,6 +284,26 @@ mod tests {
         assert_eq!(ModOp::for_file(w), &ModOp::WORK);
         assert!(ModOp::for_file(Path::new("/w/main.go")).is_empty());
         assert!(!changes_modules(&generate(Path::new("/w/a.go"), Scope::File, None).unwrap()));
+    }
+
+    #[test]
+    fn go_mod_paths_open_their_module_folder() {
+        let text = "module demo\n\ngo 1.21\n\nrequire (\n\tgolang.org/x/text v0.3.0 // indirect\n\texample.com/lib v1.0.0\n\tgithub.com/BurntSushi/toml v1.2.0\n)\n\nrequire example.com/fork v0.1.0\n\nreplace example.com/lib => ../lib\n\nreplace (\n\texample.com/fork v0.1.0 => example.com/other v0.2.0\n)\n";
+        let (gomod, cache) = (Path::new("/w/app/go.mod"), Path::new("/c"));
+        let at = |row: usize, word: &str| {
+            let col = text.lines().nth(row).unwrap().find(word).unwrap() + 1;
+            go_mod_target(text, row, col, gomod, cache)
+        };
+        assert_eq!(at(5, "golang.org"), Some(PathBuf::from("/c/golang.org/x/text@v0.3.0")));
+        assert_eq!(at(5, "v0.3.0"), Some(PathBuf::from("/c/golang.org/x/text@v0.3.0")));
+        assert_eq!(at(5, "indirect"), None);
+        assert_eq!(at(6, "example.com"), Some(PathBuf::from("/w/lib")), "replaced by a folder");
+        assert_eq!(at(7, "github.com"), Some(PathBuf::from("/c/github.com/!burnt!sushi/toml@v1.2.0")));
+        assert_eq!(at(10, "example.com"), Some(PathBuf::from("/c/example.com/other@v0.2.0")));
+        assert_eq!(at(12, "../lib"), Some(PathBuf::from("/w/lib")));
+        assert_eq!(at(12, "example.com"), Some(PathBuf::from("/w/lib")));
+        assert_eq!(at(15, "example.com/other"), Some(PathBuf::from("/c/example.com/other@v0.2.0")));
+        assert_eq!(at(0, "demo"), None);
     }
 
     #[test]

@@ -514,6 +514,7 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&intel, window, |this, _, event: &IntelEvent, window, cx| match event {
+                IntelEvent::Open(path, _) if path.is_dir() => this.open_folder(path.clone(), window, cx),
                 IntelEvent::Open(path, pos) => this.open_file(path.clone(), *pos, window, cx),
                 IntelEvent::Show(tool) => this.show_tool(*tool, cx),
                 IntelEvent::QuickFixes(path, pos) => {
@@ -1078,6 +1079,20 @@ impl Workspace {
 
     pub fn open_file(&mut self, path: PathBuf, pos: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
         self.editors.update(cx, |area, cx| area.open(path, pos, window, cx));
+    }
+
+    /// A folder a navigation ended in (a `go.mod` replace target): shown open in the Project tree; one outside the
+    /// project (the module cache) opens its `go.mod`.
+    pub fn open_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.project.as_ref().map(|p| p.root.clone());
+        if root.as_ref().is_some_and(|r| dir.starts_with(r)) {
+            self.show_tool(ToolId::Project, cx);
+            self.tree.update(cx, |t, cx| t.open_folder(&dir, window, cx));
+        } else if dir.join("go.mod").is_file() {
+            self.open_file(dir.join("go.mod"), None, window, cx);
+        } else {
+            self.notify(Level::Info, format!("{} is outside the project", dir.display()), cx);
+        }
     }
 
     /// Opens `path`, then runs the editor command on it once the host holds its text.
