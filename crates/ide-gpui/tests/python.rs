@@ -1,5 +1,5 @@
 //! Python with the real tools: the project interpreter of the status bar against basedpyright, and
-//! gutter run targets through pytest and unittest, and debug sessions through debugpy.
+//! gutter run targets through pytest and unittest, pytest's test tree, and debug sessions through debugpy.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`) and `basedpyright-langserver` on PATH; the tests are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig_prepared};
-use gpui_kit::{Entity, TestAppContext};
+use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::debug::Debugger;
 use ide_gpui::python::Interpreters;
 use ide_gpui::run::Run;
@@ -408,4 +408,164 @@ fn an_interpreter_without_debugpy_offers_the_install(cx: &mut TestAppContext) {
         assert!(missing.can_install, "{missing:?}");
         assert!(!d.is_live() && d.sessions().is_empty());
     });
+}
+
+const MIX: &str = "import pytest
+
+
+@pytest.fixture
+def broken():
+    raise RuntimeError(\"fixture failed\")
+
+
+@pytest.mark.parametrize(\"value\", [\"a/b\", \"x::y\", \"with space\", \"br[0]\"])
+def test_ids(value):
+    assert value
+
+
+class TestMath:
+    def test_add(self):
+        assert 1 + 1 == 2
+
+    def test_wrong(self):
+        expected = 3
+        assert 1 + 1 == expected
+
+
+def test_uses_broken(broken):
+    pass
+
+
+@pytest.mark.skip(reason=\"later\")
+def test_skipped():
+    pass
+
+
+@pytest.mark.xfail
+def test_known_bug():
+    assert False
+";
+
+fn double_click(rig: &mut Rig, selector: String) {
+    let at =
+        rig.cx.debug_bounds(Box::leak(selector.clone().into_boxed_str())).unwrap_or_else(|| panic!("no {selector}"));
+    for click_count in [1, 2] {
+        let position = at.center();
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+        rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count });
+    }
+    rig.cx.run_until_parked();
+}
+
+/// The 1-based line of the caret once the active editor shows `file`.
+fn caret_line_in(rig: &mut Rig, file: &Path) -> u32 {
+    let (ws, want) = (rig.ws.clone(), file.to_path_buf());
+    rig.until("the file", move |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path == want))
+    });
+    rig.ws.read_with(&rig.cx, |w, cx| {
+        let v = w.editors().read(cx).active().unwrap().read(cx);
+        let s = v.state.read(cx);
+        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1
+    })
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with pytest"]
+fn a_pytest_run_fills_the_tree_jumps_to_tests_and_reruns_exactly_the_failed_ones(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"mix\"\nversion = \"0\"\n"),
+        ("tests/__init__.py", b""),
+        ("tests/test_mix.py", MIX.as_bytes()),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with(&project.join(".venv"), None, true);
+    });
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let mut config = ide_run::RunConfig {
+        id: "test:pytest".into(),
+        name: "pytest".into(),
+        kind: "pytest".into(),
+        command: "python3".into(),
+        args: vec!["-m".into(), "pytest".into(), "tests".into()],
+        cwd: Some(root.clone().into()),
+        env: Default::default(),
+        detected: true,
+        is_test: true,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    let run = run(&rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    let r = run.clone();
+    rig.until("the run to end", move |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some()));
+    let out = run.read_with(&rig.cx, |r, cx| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default());
+    assert!(out.contains("-v") || out.contains("PASSED"), "the run is verbose: {out}");
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 2));
+
+    let file = "tests/test_mix.py".to_owned();
+    let path =
+        |names: &[&str]| std::iter::once(file.clone()).chain(names.iter().map(|n| (*n).to_owned())).collect::<Vec<_>>();
+    let state = |names: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&path(names)));
+    use ide_gpui::testtree::Status::{Failed, Passed};
+    for case in ["[a/b]", "[x::y]", "[with space]", "[br[0]]"] {
+        assert_eq!(state(&["test_ids", case]), Some(Passed), "{case}: {out}");
+    }
+    assert_eq!(state(&["test_ids"]), Some(Passed));
+    assert_eq!(state(&["TestMath", "test_add"]), Some(Passed));
+    assert_eq!(state(&["TestMath", "test_wrong"]), Some(Failed));
+    assert_eq!(state(&["TestMath"]), Some(Failed));
+    assert_eq!(state(&["test_uses_broken"]), Some(Failed), "an erroring fixture fails its test");
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (6, 2, 1), "{out}");
+    assert_eq!(state(&["test_known_bug"]), Some(Passed), "an expected failure is not a failure");
+    // The gutter marks of a parametrized test and of a class take their tests' results.
+    let gutter = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        run.read_with(&rig.cx, |r, cx| r.test_state(&names, cx))
+    };
+    assert_eq!((gutter(&["test_ids"]), gutter(&["TestMath"])), (Some(Passed), Some(Failed)));
+    let mut failed = panel.read_with(&rig.cx, |p, _| p.failed());
+    failed.sort();
+    assert_eq!(failed, [path(&["TestMath", "test_wrong"]), path(&["test_uses_broken"])]);
+
+    // A failure opens its assertion; a passed test its `def`.
+    let mix = root.join("tests/test_mix.py");
+    double_click(&mut rig, "test-row-test_wrong".into());
+    assert_eq!(caret_line_in(&mut rig, &mix), 20);
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_filters(true, true, cx)));
+    rig.cx.run_until_parked();
+    let declared = ide_gpui::python::pytest_declaration(&path(&["TestMath", "test_add"]), &root.to_string_lossy());
+    assert_eq!(declared.and_then(|t| t.line), Some(15));
+    double_click(&mut rig, "test-row-[x::y]".into());
+    let ws = rig.ws.clone();
+    rig.until("the parametrized test's def (a double-click on a passed case)", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            let v = w.editors().read(cx).active().unwrap().read(cx);
+            let s = v.state.read(cx);
+            ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1 == 10
+        })
+    });
+
+    // Rerun failed runs exactly the two node ids.
+    config = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(config), &failed).unwrap();
+    let ids = ["tests/test_mix.py::TestMath::test_wrong", "tests/test_mix.py::test_uses_broken"];
+    assert!(ids.iter().all(|id| config.args.iter().any(|a| a == id)), "{:?}", config.args);
+    assert!(!config.args.iter().any(|a| a == "tests"), "{:?}", config.args);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
+    let r = run.clone();
+    rig.until("the rerun to end", move |cx| {
+        r.read_with(cx, |r, cx| {
+            r.exit_code(0).is_some() && r.view(0).is_some_and(|v| v.read(cx).text().contains("1 failed"))
+        })
+    });
+    let out = run.read_with(&rig.cx, |r, cx| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default());
+    assert!(out.contains("1 failed, 1 error"), "only the failed tests ran again: {out}");
+    assert!(!out.contains("passed"), "{out}");
 }

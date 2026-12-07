@@ -195,7 +195,8 @@ impl Results {
     /// The last result of a gutter target: failed when any test whose path ends with `path` failed, else passed.
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
         let mut passed = false;
-        for n in self.nodes.iter().filter(|n| n.children.is_empty() && n.path.ends_with(path)) {
+        let covers = |p: &[String]| p.ends_with(path) || crate::python::pytest_group_of(p, path);
+        for n in self.nodes.iter().filter(|n| n.children.is_empty() && covers(&n.path)) {
             match n.own {
                 Some(Status::Failed) => return Some(Status::Failed),
                 Some(Status::Passed) => passed = true,
@@ -409,6 +410,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 
 /// `go test` prints a line per test only with `-v`; without it a passing package is the only node in the tree.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
+    if framework_of(&config) == Some(Framework::Pytest) {
+        return crate::python::pytest_verbose(config);
+    }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
     let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
     if go_test && !tool_args.clone().any(|a| a == "-v" || a == "-json" || a.starts_with("-v=")) {
@@ -1468,7 +1472,12 @@ impl TestPanel {
     }
 
     fn jump(&mut self, i: usize, cx: &mut Context<Self>) {
-        let target = self.feed.lock().unwrap().results.get(i).and_then(|n| n.location.clone());
+        let target = {
+            let feed = self.feed.lock().unwrap();
+            let node = feed.results.get(i);
+            // A pytest test that did not fail has no line in the output: its `def`.
+            node.and_then(|n| n.location.clone().or_else(|| crate::python::pytest_declaration(&n.path, &feed.cwd)))
+        };
         if let Some(target) = target {
             cx.emit(TestEvt::Jump(target));
         }

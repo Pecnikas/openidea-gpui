@@ -555,6 +555,50 @@ pub async fn with_project_interpreter(
     }
 }
 
+// --- pytest results (`withTestReporting` and `pytestParser` of `features/run/testing`) ---
+
+/// A pytest run reports a line per test only with `-v`: added when nothing after `pytest` chooses the
+/// verbosity, as the web version does.
+pub fn pytest_verbose(mut config: RunConfig) -> RunConfig {
+    let is_pytest = |a: &str| {
+        let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
+        name == "pytest" || name == "pytest.exe"
+    };
+    let command = std::iter::once(config.command.as_str()).chain(config.args.iter().map(String::as_str));
+    let Some(at) = command.clone().position(is_pytest) else { return config };
+    let chosen = command.skip(at + 1).any(|a| {
+        let short = a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c == 'v' || c == 'q');
+        short || matches!(a, "--verbose" | "--quiet") || a.starts_with("--verbosity")
+    });
+    if !chosen {
+        config.args.push("-v".into());
+    }
+    config
+}
+
+/// Where the test (or class) at `path` of a pytest tree is declared: `[file.py, Class…, test, [case]]`
+/// opens the `def` in the file, `[file.py]` the file. `cwd` is the run's folder the paths are relative to.
+pub fn pytest_declaration(path: &[String], cwd: &str) -> Option<crate::links::FileTarget> {
+    let file = path.first().filter(|f| f.ends_with(".py"))?;
+    let names: Vec<&str> = path[1..].iter().map(String::as_str).filter(|p| !p.starts_with('[')).collect();
+    let line = (!names.is_empty())
+        .then(|| std::fs::read_to_string(Path::new(cwd).join(file)).ok())
+        .flatten()
+        .and_then(|text| {
+            targets(&text).into_iter().find(|t| t.path.iter().map(String::as_str).eq(names.iter().copied()))
+        })
+        .map(|t| t.row + 1);
+    Some(crate::links::FileTarget { path: file.clone(), line, col: None, by_name: false })
+}
+
+/// Whether the pytest result at `leaf` belongs to the gutter target `path` as one of its tests: a class
+/// covers its methods and a parametrized test its cases (`[file.py, Class, test, [case]]`).
+pub fn pytest_group_of(leaf: &[String], path: &[String]) -> bool {
+    leaf.first().is_some_and(|f| f.ends_with(".py"))
+        && !path.is_empty()
+        && (path.len()..leaf.len()).any(|k| leaf[..k].ends_with(path))
+}
+
 // --- Debugger settings (`debugpyLaunch` of `features/debugger/launch.ts`) ---
 
 /// Applies the debugger settings to a debugpy launch: Just My Code (`skipLibraryCode`), attaching to
@@ -659,6 +703,48 @@ mod tests {
         let c = target_config(&main[0], Path::new("/p/src/app.py"), "src/app.py", "").unwrap();
         assert_eq!((c.kind.as_str(), c.args[0].as_str(), c.is_test), ("python", "/p/src/app.py", false));
         assert_eq!(c.cwd.unwrap().0, Path::new("/p/src"));
+    }
+
+    fn pytest_config(command: &str, args: &[&str]) -> RunConfig {
+        RunConfig {
+            id: "t".into(),
+            name: "t".into(),
+            kind: "pytest".into(),
+            command: command.into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: None,
+            env: Default::default(),
+            detected: true,
+            is_test: true,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        }
+    }
+
+    #[test]
+    fn pytest_runs_get_v_unless_they_choose_the_verbosity() {
+        let args = |c: &str, a: &[&str]| pytest_verbose(pytest_config(c, a)).args;
+        assert_eq!(args("pytest", &[]), ["-v"]);
+        assert_eq!(args("python3", &["-m", "pytest", "tests"]), ["-m", "pytest", "tests", "-v"]);
+        assert_eq!(args("uv", &["run", "pytest", "-x"]), ["run", "pytest", "-x", "-v"]);
+        assert_eq!(args(".venv/bin/pytest", &["-q"]), ["-q"]);
+        assert_eq!(args("pytest", &["-vv"]), ["-vv"]);
+        assert_eq!(args("pytest", &["--verbosity=2"]), ["--verbosity=2"]);
+        assert_eq!(args("python3", &["-v", "-m", "pytest"]), ["-v", "-m", "pytest", "-v"], "python's own -v");
+        assert_eq!(args("python3", &["-m", "pytest_cov"]), ["-m", "pytest_cov"]);
+    }
+
+    #[test]
+    fn a_pytest_class_or_parametrized_test_covers_its_results() {
+        let leaf = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let case = leaf(&["t.py", "TestMath", "test_ids", "[x::y]"]);
+        assert!(pytest_group_of(&case, &leaf(&["test_ids"])));
+        assert!(pytest_group_of(&case, &leaf(&["TestMath"])));
+        assert!(pytest_group_of(&case, &leaf(&["TestMath", "test_ids"])));
+        assert!(!pytest_group_of(&case, &leaf(&["test_other"])));
+        assert!(!pytest_group_of(&case, &case), "the leaf itself is matched by its end");
+        assert!(!pytest_group_of(&leaf(&["pkg", "TestSum", "empty"]), &leaf(&["TestSum"])), "pytest only");
     }
 
     fn debugpy(module: Option<&str>, args: &[&str]) -> LaunchConfig {
