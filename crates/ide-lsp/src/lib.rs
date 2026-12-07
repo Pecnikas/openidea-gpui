@@ -166,9 +166,9 @@ struct DocState {
     version: i32,
     text: Arc<DocText>,
     servers: Vec<Attached>,
-    /// Open YAML document whose filename does not match a Compose glob and whose content is Compose.
-    /// `yaml.schemas` key this YAML document is associated with by its content (Compose, Kubernetes).
-    detected_schema: Option<&'static str>,
+    /// `yaml.schemas` key this YAML document is associated with by its content (Compose,
+    /// Kubernetes, OpenAPI) or its Helm chart (`values.schema.json`).
+    detected_schema: Option<std::borrow::Cow<'static, str>>,
     /// The notebook a code cell belongs to: synced through `notebookDocument/*`, not as a file.
     notebook: Option<PathBuf>,
     /// When the servers last got new text (open or change): diagnostics published before are stale.
@@ -1462,7 +1462,7 @@ impl LspManager {
             version: version as i32,
             text: Arc::new(DocText::new(text)),
             servers: servers.iter().map(|s| Attached { server: s.clone(), opened_gen: None }).collect(),
-            detected_schema,
+            detected_schema: detected_schema.clone(),
             notebook: None,
             changed: std::time::Instant::now(),
             flutter_outline: None,
@@ -1573,7 +1573,7 @@ impl LspManager {
         }
         let compose_changed = if d.language.as_str() == "yaml" && !compose::is_named_compose_file(&d.path) {
             let now = compose::detected_schema(&d.path, text.as_str());
-            let was = std::mem::replace(&mut d.detected_schema, now);
+            let was = std::mem::replace(&mut d.detected_schema, now.clone());
             let path = d.path.clone();
             // Another open copy of the same file keeps the association it had.
             was != now
@@ -4798,9 +4798,9 @@ impl LspManager {
         cfg
     }
 
-    fn open_detected_schemas(&self) -> Vec<(&'static str, PathBuf)> {
-        let mut files: Vec<(&'static str, PathBuf)> =
-            self.docs.lock().values().filter_map(|d| Some((d.detected_schema?, d.path.clone()))).collect();
+    fn open_detected_schemas(&self) -> Vec<(std::borrow::Cow<'static, str>, PathBuf)> {
+        let mut files: Vec<_> =
+            self.docs.lock().values().filter_map(|d| Some((d.detected_schema.clone()?, d.path.clone()))).collect();
         files.sort();
         files.dedup();
         files

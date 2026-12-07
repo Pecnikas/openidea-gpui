@@ -578,3 +578,17 @@ async fn openapi_schema_by_content() {
     let d = y.diagnostic("api/petstore.yaml", "respones").await;
     assert_eq!(d.range.start.line, 7, "{d:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn helm_values_follow_the_charts_schema() {
+    let y = Yaml::start(&[("charts/web/values-prod.yaml", "replicaCount: one\nimage:\n  tag: 2\n")]).await;
+    y.no_diagnostic("charts/web/values.yaml", "Incorrect type").await;
+    let d = y.diagnostic("charts/web/values-prod.yaml", "\"integer\"").await;
+    assert_eq!(d.range.start.line, 0, "{d:?}");
+    let d = y.diagnostic("charts/web/values-prod.yaml", "\"string\"").await;
+    assert_eq!(d.range.start.line, 2, "{d:?}");
+    let (doc, pos) = y.at("charts/web/values.yaml", "replicaCount: 1", "replicaCount").await;
+    let hover = y.hover(doc, pos).await;
+    assert!(hover.contains("How many pods run"), "{hover}");
+}
