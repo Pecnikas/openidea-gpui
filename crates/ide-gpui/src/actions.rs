@@ -343,8 +343,9 @@ pub fn move_statement(t: &str, sels: &[Sel], up: bool) -> Option<Out> {
 pub fn comment_tokens(language: &str) -> (Option<&'static str>, Option<(&'static str, &'static str)>) {
     const C: Option<(&str, &str)> = Some(("/*", "*/"));
     match language {
-        "rust" | "java" | "kotlin" | "javascript" | "typescript" | "tsx" | "jsx" | "go" | "c" | "cpp" | "csharp"
-        | "swift" | "scala" | "dart" | "php" | "groovy" | "zig" | "proto" | "jsonc" | "json5" => (Some("//"), C),
+        "rust" | "java" | "kotlin" | "javascript" | "typescript" | "tsx" | "jsx" | "typescriptreact"
+        | "javascriptreact" | "go" | "c" | "cpp" | "csharp" | "swift" | "scala" | "dart" | "php" | "groovy" | "zig"
+        | "proto" | "jsonc" | "json5" => (Some("//"), C),
         "python" | "ruby" | "shellscript" | "bash" | "sh" | "yaml" | "toml" | "makefile" | "dockerfile" | "perl"
         | "r" | "elixir" | "properties" | "gitignore" | "nix" => (Some("#"), None),
         "sql" | "lua" | "haskell" => (Some("--"), if language == "sql" { C } else { None }),

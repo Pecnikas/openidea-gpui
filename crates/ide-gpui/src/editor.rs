@@ -266,7 +266,7 @@ impl DocView {
                 .searchable(false)
                 .default_value(info.text.clone());
             if !plain {
-                state = state.language(language.clone());
+                state = state.language(crate::syntax::grammar_of(&backend.host, &language));
             }
             state
         });
