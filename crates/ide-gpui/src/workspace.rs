@@ -323,6 +323,8 @@ pub struct Workspace {
     /// The MCP tool call waiting for Allow / Deny, and the ones queued behind it.
     mcp_confirm: Option<Entity<crate::mcp::Confirm>>,
     mcp_queue: Vec<(u32, ide_core::event::McpUiRequest)>,
+    /// File › New Project, while open.
+    new_project: Option<Entity<crate::newproject::NewProjectDialog>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
 }
@@ -500,6 +502,7 @@ impl Workspace {
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
                 WelcomeEvent::TrustedLocations => this.manage_trusted_locations(window, cx),
+                WelcomeEvent::NewProject => this.new_project(window, cx),
                 WelcomeEvent::Open(path) => this.open_project(path.clone(), None, window, cx),
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
@@ -691,6 +694,7 @@ impl Workspace {
             whats_new: None,
             mcp_confirm: None,
             mcp_queue: Vec::new(),
+            new_project: None,
             whats_new_pending: false,
             toolbar_menu: None,
             recent: None,
@@ -888,6 +892,42 @@ impl Workspace {
         window.focus(&focus, cx);
         self.mcp_confirm = Some(confirm);
         cx.notify();
+    }
+
+    /// File › New Project: the generator dialog; the created project opens in this window.
+    pub fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let dialog = cx.new(|cx| crate::newproject::NewProjectDialog::new(backend, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &crate::newproject::NewProjectEvent, window, cx| {
+            this.new_project = None;
+            match event {
+                crate::newproject::NewProjectEvent::Created(dir) => this.open_project(dir.clone(), None, window, cx),
+                crate::newproject::NewProjectEvent::Close => window.focus(&this.focus, cx),
+            }
+            cx.notify();
+        })
+        .detach();
+        self.new_project = Some(dialog);
+        cx.notify();
+    }
+
+    pub fn new_project_dialog(&self) -> Option<&Entity<crate::newproject::NewProjectDialog>> {
+        self.new_project.as_ref()
+    }
+
+    /// Edit File Templates: the includes `#parse` inserts (`file-templates.json`), created on first use.
+    pub fn edit_file_templates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.backend.dirs.config.join(crate::newfile::SETTINGS_FILE);
+        if !path.exists() {
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, crate::newfile::SETTINGS_DEFAULT));
+            if let Err(e) = written {
+                return self.notify(Level::Error, format!("Cannot create {}: {e}", path.display()), cx);
+            }
+        }
+        self.open_file(path, None, window, cx);
     }
 
     /// The Allow / Deny dialog in front, for tests.
@@ -2824,6 +2864,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
             .on_action(cx.listener(|this, _: &crate::mcp::ToggleMcpServer, _, cx| this.toggle_mcp_server(cx)))
+            .on_action(cx.listener(|this, _: &crate::newproject::NewProject, window, cx| this.new_project(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::newproject::EditFileTemplates, window, cx| {
+                this.edit_file_templates(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
             .on_action(cx.listener(|this, _: &crate::httpclient::SelectHttpEnvironment, window, cx| {
                 this.http_choose_environment(window, cx)
@@ -3313,6 +3357,7 @@ impl Render for Workspace {
             .child(self.overlay.clone())
             .children(self.trust_question.clone())
             .children(self.mcp_confirm.clone())
+            .children(self.new_project.clone())
     }
 }
 

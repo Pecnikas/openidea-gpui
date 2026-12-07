@@ -286,12 +286,14 @@ pub fn menus() -> Vec<Menu> {
         menu(
             "File",
             vec![
+                MenuItem::action("New Project\u{2026}", crate::newproject::NewProject),
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("New Scratch File\u{2026}", crate::scratch::NewScratchFile),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
                 MenuItem::separator(),
                 MenuItem::action("Trusted Locations\u{2026}", crate::trust::ManageTrustedLocations),
+                MenuItem::action("Edit File Templates\u{2026}", crate::newproject::EditFileTemplates),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),

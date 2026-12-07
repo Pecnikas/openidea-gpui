@@ -51,6 +51,7 @@ pub mod menus;
 pub mod modules;
 pub mod nav;
 pub mod newfile;
+pub mod newproject;
 pub mod outline;
 pub mod problems;
 pub mod findbar;

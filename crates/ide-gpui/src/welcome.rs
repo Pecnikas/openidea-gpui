@@ -12,6 +12,7 @@ pub enum WelcomeEvent {
     Browse,
     Open(PathBuf),
     TrustedLocations,
+    NewProject,
 }
 
 impl EventEmitter<WelcomeEvent> for Welcome {}
@@ -90,10 +91,22 @@ impl Render for Welcome {
                     ),
             )
             .child(
-                Button::new("open-folder")
-                    .primary()
-                    .label("Open\u{2026}")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        Button::new("welcome-new-project")
+                            .debug_selector(|| "welcome-new-project".into())
+                            .label("New Project\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewProject))),
+                    )
+                    .child(
+                        Button::new("open-folder")
+                            .primary()
+                            .label("Open\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                    ),
             )
             .child(
                 div()
