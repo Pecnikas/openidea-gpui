@@ -129,6 +129,9 @@ fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
     }
 }
 
+/// The language servers that run tsserver for TypeScript and JavaScript files.
+pub const TYPESCRIPT_SERVERS: [&str; 2] = ["vtsls", "typescript-language-server"];
+
 pub struct DocView {
     pub blame: Entity<crate::blame::Blame>,
     pub path: PathBuf,
@@ -1019,6 +1022,35 @@ impl DocView {
                 ide_host::ops::lsp::lsp_open_typescript_file(&host, &w, doc, what).await
             },
             |_, (), _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// Restarts the TypeScript servers (vtsls, typescript-language-server) that serve this file.
+    pub fn restart_typescript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_typescript() {
+            return;
+        }
+        self.ask(
+            |host, w, _, doc, _| async move {
+                let serving = ide_host::ops::lsp::lsp_document_servers(&host, &w, doc)?;
+                let servers = ide_host::ops::lsp::lsp_servers(&host, &w)?;
+                let typescript: Vec<_> = servers
+                    .into_iter()
+                    .filter(|s| serving.contains(&s.id) && TYPESCRIPT_SERVERS.contains(&s.name.as_str()))
+                    .map(|s| s.id)
+                    .collect();
+                for id in &typescript {
+                    ide_host::ops::lsp::lsp_restart(&host, &w, *id).await?;
+                }
+                Ok(typescript.len())
+            },
+            |this, restarted, _, cx| {
+                if restarted == 0 {
+                    this.say(Level::Info, "No TypeScript server serves this file".into(), cx);
+                }
+            },
             window,
             cx,
         );
@@ -2491,6 +2523,9 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &crate::lsp::OpenTsServerLog, window, cx| {
                 this.open_typescript_file(ide_lsp::types::TypeScriptFile::ServerLog, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::RestartTypeScriptService, window, cx| {
+                this.restart_typescript(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))

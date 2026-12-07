@@ -403,3 +403,29 @@ fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
     wait_for(&mut rig, "the unused import to go", 30, move |rig| !text(rig, &v).contains("Unused"));
     assert!(text(&rig, &view).contains("import { Cart, type Product } from \"./cart.ts\";"));
 }
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn the_servers_popup_names_the_typescript_version_and_restart_brings_the_service_back(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    rig.cx.update(|_, cx| bar.update(cx, |b, cx| b.toggle(ide_gpui::statusbar::Item::Servers, cx)));
+    wait_for(&mut rig, "the TypeScript version", 30, |rig| {
+        bar.read_with(&rig.cx, |b, _| {
+            b.typescript_version().is_some_and(|v| v.split('.').take(2).all(|n| n.parse::<u32>().is_ok()))
+        })
+    });
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let pid = || {
+        backend
+            .host
+            .project(&backend.window)
+            .ok()
+            .and_then(|p| p.lsp.servers().into_iter().find(|s| s.name == "vtsls").and_then(|s| s.pid))
+    };
+    let before = pid().expect("vtsls runs");
+    caret_on(&mut rig, &view, "formatMoney(total)", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::RestartTypeScriptService);
+    wait_for(&mut rig, "a new vtsls", 60, |_| pid().is_some_and(|p| p != before));
+    ready(&mut rig, &view, ide_core::Pos::new(1, 10));
+}

@@ -34,6 +34,7 @@ actions!(
         GotoSourceDefinition,
         GotoProjectConfig,
         OpenTsServerLog,
+        RestartTypeScriptService,
         ParameterInfo,
         QuickDocumentation,
         NavBack,
