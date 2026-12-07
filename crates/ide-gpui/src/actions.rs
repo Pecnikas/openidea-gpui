@@ -1196,10 +1196,11 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
             let found =
                 ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let Some(edit) = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit) else {
+            // vtsls leaves the edit to `codeAction/resolve`: applying the action resolves it.
+            let Some(action) = found.into_iter().find(|a| a.disabled_reason.is_none()) else {
                 return Ok(false);
             };
-            ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
+            ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, action).await?;
             Ok(true)
         },
         |this, done, _, cx| {
