@@ -67,6 +67,7 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         _ => (sub, rest),
     };
     let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
+    let mut harness: Vec<String> = Vec::new();
     let cargo = if sub == "test" || sub == "nextest" {
         // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
         let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
@@ -76,6 +77,23 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         json!({ "args": args })
+    } else if sub == "bench" {
+        // Built without optimisation unless a profile is chosen, so breakpoints bind; the harness benchmarks only
+        // with `--bench`, which `cargo bench` passes it.
+        let profile = rest.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile="));
+        let args: Vec<&str> = toolchain
+            .into_iter()
+            .chain(["bench", "--no-run"])
+            .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
+            .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
+            .collect();
+        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
+        let filter = match name {
+            Some(name) => json!({ "name": name, "kind": "bench" }),
+            None => json!({ "kind": "lib" }),
+        };
+        harness.push("--bench".to_owned());
+        json!({ "args": args, "filter": filter })
     } else {
         let after = |flag: &str| rest.iter().position(|a| a == flag).and_then(|i| rest.get(i + 1));
         let filter = if let Some(name) = after("--bin") {
@@ -96,7 +114,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     if adapter == "lldb-dap" {
         extra["env"] = json!(env_strings(rc));
     }
-    LaunchConfig { args: program_args.to_vec(), extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+    harness.extend(program_args.iter().cloned());
+    LaunchConfig { args: harness, extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
 }
 
 fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
@@ -480,6 +499,23 @@ mod tests {
         ]));
         let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
+    }
+
+    #[test]
+    fn a_benchmark_is_debugged_unoptimised_with_the_harness_in_bench_mode() {
+        let args = ["bench", "--bench", "fib", "--", "small/fib 5", "--exact"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"],
+            json!({
+                "args": ["bench", "--no-run", "--profile", "dev", "--bench", "fib"],
+                "filter": { "name": "fib", "kind": "bench" },
+            })
+        );
+        assert_eq!(l.args, ["--bench", "small/fib 5", "--exact"]);
+        let l = launch(&rc("cargo", "cargo", &["bench", "--release", "--", "tests::b", "--exact"], Some("lldb-dap")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["bench", "--no-run", "--release"]));
+        assert_eq!(extra(&l)["cargo"]["filter"], json!({ "kind": "lib" }));
     }
 
     #[test]

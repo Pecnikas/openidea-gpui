@@ -1730,7 +1730,8 @@ impl Tree {
                 let pick = found
                     .iter()
                     .find(|t| t.kind == crate::targets::Kind::Main)
-                    .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite));
+                    .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite))
+                    .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Bench && t.path.is_empty()));
                 pick.cloned()
             }
             _ => None,

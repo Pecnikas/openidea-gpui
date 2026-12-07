@@ -1,6 +1,6 @@
 //! Runs of the `fixtures/rust-app` crate the way the Run tool window starts them: a configuration made with the
-//! Cargo form (features, backtrace), and gutter tests and Rerun Failed with cargo-nextest as the test runner.
-//! Real `cargo` and `cargo-nextest` on `PATH`.
+//! Cargo form (features, backtrace), gutter tests and Rerun Failed with cargo-nextest as the test runner, and the
+//! gutter of a doctest and of a criterion benchmark. Real `cargo` and `cargo-nextest` on `PATH`.
 //!
 //! `cargo test -p ide-gpui --test rust_cargo_e2e -- --ignored --nocapture`
 
@@ -191,4 +191,78 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     assert!(out.contains("PASS") && out.contains("inventory tests::formats_prices"), "{out}");
     let counts = tree(&out).counts();
     assert_eq!((counts.passed, counts.failed), (1, 0), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs cargo, and criterion from crates.io or Cargo's cache"]
+async fn doctest_and_benchmark_gutter_runs() {
+    let Env { _tmp, root, host, events } = setup();
+
+    // The gutter of the `///` example of `format_price` runs `cargo test --doc` for it alone.
+    let lib = root.join("src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    let found = targets::find("src/lib.rs", &text);
+    let doctest = found.iter().find(|t| t.kind == targets::Kind::Doctest).unwrap();
+    assert_eq!(doctest.name, "format_price (line 112)");
+    assert!(!targets::debuggable(doctest));
+    let config = targets::config(doctest, &lib, "src/lib.rs").unwrap();
+    assert_eq!(config.args, ["test", "--doc", "--", "format_price (line 112)"]);
+    // A gutter run of a doctest stays with cargo test when the runner is nextest.
+    let config = targets::with_rust_test_runner(config, true);
+    let (code, out) = run_to_end(&host, config.clone(), &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(0), "{out}");
+    let results = tree(&out);
+    assert_eq!(results.counts().passed, 1, "{out}");
+    assert_eq!(results.state_of(&doctest.path), Some(ide_gpui::testtree::Status::Passed));
+
+    // A failing doctest is a node at its code block, and Rerun Failed runs it alone.
+    std::fs::write(&lib, text.replace("format_price(1234), \"$12.34\"", "format_price(1234), \"$12.3\"")).unwrap();
+    let mut all = config.clone();
+    all.args = vec!["test".into()];
+    let (code, out) = run_to_end(&host, all.clone(), &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(101), "{out}");
+    let results = tree(&out);
+    assert_eq!(results.counts().failed, 1, "{out}");
+    let failed = results.failed_paths();
+    assert_eq!(failed, [["Doc-tests inventory", "src/lib.rs", "format_price (line 112)"]]);
+    let again = rerun_failed(&all, &failed).unwrap();
+    assert_eq!(again.args, ["test", "--doc", "--", "src/lib.rs - format_price (line 112)"]);
+    let (code, out) = run_to_end(&host, again, &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(101), "{out}");
+    assert!(out.contains("running 1 test"), "{out}");
+    assert_eq!(tree(&out).counts(), Counts { passed: 0, failed: 1, skipped: 0, running: 0 }, "{out}");
+
+    // A criterion benchmark of the crate runs from its `bench_function` line with `cargo bench`.
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap().replace(
+        "[dev-dependencies]\n",
+        "[dev-dependencies]\ncriterion = { version = \"0.5\", default-features = false }\n\n\
+         [[bench]]\nname = \"prices\"\nharness = false\n",
+    );
+    std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    std::fs::create_dir_all(root.join("benches")).unwrap();
+    let bench = "use criterion::{Criterion, criterion_group, criterion_main};\n\
+                 use std::hint::black_box;\n\n\
+                 fn prices(c: &mut Criterion) {\n\
+                 \x20   let mut group = c.benchmark_group(\"format\");\n\
+                 \x20   group.bench_function(\"price\", |b| b.iter(|| inventory::format_price(black_box(1234))));\n\
+                 \x20   group.finish();\n\
+                 }\n\n\
+                 criterion_group!(benches, prices);\n\
+                 criterion_main!(benches);\n";
+    let file = root.join("benches/prices.rs");
+    std::fs::write(&file, bench).unwrap();
+    let found = targets::find("benches/prices.rs", bench);
+    assert_eq!(found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["format/price", "prices"]);
+    let mut config = targets::config(&found[0], &file, "benches/prices.rs").unwrap();
+    assert_eq!(config.args, ["bench", "--bench", "prices", "--", "format/price", "--exact"]);
+    config.args.extend(["--warm-up-time", "0.2", "--measurement-time", "0.5"].map(String::from));
+    let (code, out) = run_to_end(&host, config, &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(0), "{out}");
+    let results = tree(&out);
+    assert_eq!(results.state_of(&found[0].path), Some(ide_gpui::testtree::Status::Passed), "{out}");
+    assert_eq!(results.counts().passed, 1, "{out}");
 }
