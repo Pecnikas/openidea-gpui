@@ -141,6 +141,28 @@ pub fn split_list(text: &str) -> Json {
     Json::Array(text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| Json::String(s.to_owned())).collect())
 }
 
+fn join_pairs(v: &Json) -> SharedString {
+    v.as_object()
+        .map(|m| m.iter().map(|(k, v)| format!("{k}={}", as_str(v))).collect::<Vec<_>>().join("; "))
+        .unwrap_or_default()
+        .into()
+}
+
+/// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`.
+pub fn split_pairs(text: &str) -> Json {
+    Json::Object(
+        text.split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                (k.trim().to_owned(), Json::String(v.trim().to_owned()))
+            })
+            .filter(|(k, _)| !k.is_empty())
+            .collect(),
+    )
+}
+
 fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> SettingItem {
     let get = |key: &SharedString| {
         let (draft, key) = (draft.clone(), key.clone());
@@ -220,6 +242,21 @@ fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> Se
                 },
             )
             .default_value(join_list(&default(key)));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::Pairs { key, label, hint } => {
+            let (get, put) = (get(key), put(key));
+            let current = get.clone();
+            let field = SettingField::input(
+                move |cx| join_pairs(&get(cx)),
+                move |v, cx| {
+                    let map = split_pairs(&v);
+                    if map != current(cx) {
+                        put(map, cx)
+                    }
+                },
+            )
+            .default_value(join_pairs(&default(key)));
             with_hint(SettingItem::new(label.clone(), field), hint)
         }
         Opt::Custom { label, render, .. } => {

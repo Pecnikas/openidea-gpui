@@ -51,6 +51,8 @@ pub enum Opt {
     Text { key: SharedString, label: SharedString, hint: Option<SharedString> },
     /// A string list key edited as comma-separated text (`a, b`).
     List { key: SharedString, label: SharedString, hint: Option<SharedString> },
+    /// A string-to-string map key edited as `NAME=value; NAME2=value` text (environment variables).
+    Pairs { key: SharedString, label: SharedString, hint: Option<SharedString> },
     /// Anything else; `label` and `keywords` are still indexed for the search.
     Custom { label: SharedString, keywords: Vec<SharedString>, render: CustomRender },
 }
@@ -108,6 +110,10 @@ impl Opt {
         Opt::List { key: key.into(), label: label.into(), hint: None }
     }
 
+    pub fn pairs(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Opt::Pairs { key: key.into(), label: label.into(), hint: None }
+    }
+
     pub fn custom(
         label: impl Into<SharedString>,
         keywords: &[&'static str],
@@ -127,7 +133,8 @@ impl Opt {
             | Opt::Number { hint, .. }
             | Opt::Select { hint, .. }
             | Opt::Text { hint, .. }
-            | Opt::List { hint, .. } => *hint = Some(text.into()),
+            | Opt::List { hint, .. }
+            | Opt::Pairs { hint, .. } => *hint = Some(text.into()),
             Opt::Custom { .. } => {}
         }
         self
@@ -140,6 +147,7 @@ impl Opt {
             | Opt::Select { label, .. }
             | Opt::Text { label, .. }
             | Opt::List { label, .. }
+            | Opt::Pairs { label, .. }
             | Opt::Custom { label, .. } => label,
         }
     }
@@ -151,7 +159,8 @@ impl Opt {
             | Opt::Number { key, .. }
             | Opt::Select { key, .. }
             | Opt::Text { key, .. }
-            | Opt::List { key, .. } => Some(key),
+            | Opt::List { key, .. }
+            | Opt::Pairs { key, .. } => Some(key),
             Opt::Custom { .. } => None,
         }
     }

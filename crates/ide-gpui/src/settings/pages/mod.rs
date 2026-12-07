@@ -7,6 +7,7 @@ mod build;
 mod code_style;
 mod editor;
 mod files;
+mod tools;
 mod vcs;
 
 use super::{Draft, Registry};
@@ -39,6 +40,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(files::pages());
     builtins.extend(vcs::pages());
     builtins.extend(build::pages());
+    builtins.extend(tools::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
         if !registry.pages.iter().any(|p| p.id == page.id) {
