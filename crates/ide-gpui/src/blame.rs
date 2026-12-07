@@ -2,6 +2,11 @@
 //! the blame is read for the editor's text (so lines edited since the commit come back uncommitted), 300 ms after
 //! the last edit or caret move; lines edited meanwhile are marked uncommitted at once, and nothing is shown or
 //! clickable for an uncommitted line.
+//!
+//! The gutter's context menu has the options of `blame.ts`: Annotate Previous Revision (the text blamed as of the
+//! line's commit's parent, so the lines that commit and later ones changed show as not committed yet), Ignore
+//! Whitespace (the `vcs.git.annotate.ignoreWhitespace` setting), Show Commit Details and Add to
+//! `.git-blame-ignore-revs`.
 
 use crate::backend::{Backend, BackendEvent};
 use crate::git::date;
@@ -107,6 +112,34 @@ struct Popup {
     at: Point<Pixels>,
 }
 
+/// Ids of the gutter menu.
+pub mod item {
+    pub const CLOSE: usize = 0;
+    pub const DETAILS: usize = 1;
+    pub const COPY: usize = 2;
+    pub const PREVIOUS: usize = 3;
+    pub const CURRENT: usize = 4;
+    pub const WHITESPACE: usize = 5;
+    pub const IGNORE: usize = 6;
+}
+
+/// The gutter menu of a committed line: `at_revision` adds the way back to the current one.
+pub fn menu_rows(at_revision: bool, ignore_whitespace: bool) -> Vec<crate::ctxpop::Row> {
+    use crate::ctxpop::Row;
+    vec![
+        Row::item(item::DETAILS, "Show Commit Details"),
+        Row::item(item::COPY, "Copy Revision Number"),
+        Row::Sep,
+        Row::item(item::PREVIOUS, "Annotate Previous Revision"),
+        Row::item(item::CURRENT, "Annotate Current Revision").when(at_revision),
+        Row::Sep,
+        Row::item(item::WHITESPACE, "Ignore Whitespace").active(ignore_whitespace),
+        Row::item(item::IGNORE, "Add to .git-blame-ignore-revs"),
+        Row::Sep,
+        Row::item(item::CLOSE, "Close Annotations"),
+    ]
+}
+
 pub struct Blame {
     path: PathBuf,
     doc: DocId,
@@ -122,6 +155,12 @@ pub struct Blame {
     timer: Option<Task<()>>,
     popup: Option<Popup>,
     message: HashMap<String, (String, String)>,
+    /// The gutter menu: the row it was opened on and where.
+    menu: Option<(usize, Point<Pixels>)>,
+    /// Annotate Previous Revision: the revision the lines are blamed as of (`None`: HEAD).
+    revision: Option<String>,
+    /// What the last gutter action said (no previous revision, a failure).
+    pub notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -166,6 +205,9 @@ impl Blame {
             timer: None,
             popup: None,
             message: HashMap::new(),
+            menu: None,
+            revision: None,
+            notice: None,
             _subscriptions: subscriptions,
         };
         this.read_settings();
@@ -196,8 +238,122 @@ impl Blame {
 
     pub fn toggle_annotate(&mut self, cx: &mut Context<Self>) {
         self.annotate = !self.annotate;
+        if !self.annotate && self.revision.take().is_some() {
+            self.fresh = false;
+        }
+        (self.menu, self.notice) = (None, None);
         self.schedule(cx);
         cx.notify();
+    }
+
+    /// The revision the annotations are as of; `None` for the current one.
+    pub fn revision(&self) -> Option<&str> {
+        self.revision.as_deref()
+    }
+
+    pub fn menu_open(&self) -> Option<usize> {
+        self.menu.map(|(row, _)| row)
+    }
+
+    pub fn open_menu(&mut self, row: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.lines.get(row).is_some_and(|l| !uncommitted(l)) {
+            self.popup = None;
+            self.menu = Some((row, at));
+            cx.notify();
+        }
+    }
+
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn ignore_whitespace(&self) -> bool {
+        ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window)
+            .vcs
+            .git
+            .annotate
+            .ignore_whitespace
+    }
+
+    /// Runs the gutter menu item `id` for `row`.
+    pub fn run_menu(&mut self, row: usize, id: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = None;
+        let Some(line) = self.lines.get(row).filter(|l| !uncommitted(l)).cloned() else { return cx.notify() };
+        match id {
+            item::CLOSE => return self.toggle_annotate(cx),
+            item::DETAILS => self.open_popup(row, at, cx),
+            item::COPY => cx.write_to_clipboard(ClipboardItem::new_string(line.commit)),
+            item::PREVIOUS => self.annotate_previous(line.commit, cx),
+            item::CURRENT => self.annotate_at(None, cx),
+            item::WHITESPACE => self.toggle_ignore_whitespace(cx),
+            item::IGNORE => self.ignore_commit(line.commit, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Blames the text as of `revision` (`None`: HEAD).
+    pub fn annotate_at(&mut self, revision: Option<String>, cx: &mut Context<Self>) {
+        self.revision = revision;
+        self.notice = None;
+        self.restart(cx);
+    }
+
+    /// The annotations as of the parent of `commit`: one step back in the history of the line.
+    pub fn annotate_previous(&mut self, commit: String, cx: &mut Context<Self>) {
+        let id = commit.clone();
+        let task = self.backend.call(cx, move |host, w| async move {
+            let query = LogQuery { branch: Some(id), limit: 1, ..Default::default() };
+            Ok(vcs::vcs_log(&host, &w, None, query).await?.pop().and_then(|c| c.parents.first().cloned()))
+        });
+        cx.spawn(async move |this, cx| {
+            let parent: ide_core::IdeResult<Option<String>> = task.await;
+            this.update(cx, |this, cx| match parent {
+                Ok(Some(parent)) => this.annotate_at(Some(parent), cx),
+                Ok(None) => {
+                    this.notice = Some(format!("{} is the first commit of the file", short(&commit)));
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.notice = Some(e.message);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Flips `vcs.git.annotate.ignoreWhitespace` for the user; every gutter reads the blame again on the settings event.
+    pub fn toggle_ignore_whitespace(&mut self, cx: &mut Context<Self>) {
+        let on = !self.ignore_whitespace();
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Global;
+                let key = "vcs.git.annotate.ignoreWhitespace".into();
+                ide_host::ops::project::settings_set(&host, &w, Global, key, on.to_string()).map(drop)
+            })
+            .detach();
+    }
+
+    /// Add to .git-blame-ignore-revs: annotate skips the commit from now on (the host says the repository changed).
+    pub fn ignore_commit(&mut self, commit: String, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            vcs::vcs_ignore_blame_revision(&host, &w, path, commit).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.notice = Some(e.message);
+                }
+                this.restart(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// An edit: the touched rows are uncommitted at once and the blame is read again after the debounce.
@@ -241,11 +397,13 @@ impl Blame {
             return;
         }
         let path = self.path.clone();
+        let revision = self.revision.clone();
         let task = self.backend.call(cx, move |host, w| async move {
-            if vcs::vcs_file_at(&host, &w, path.clone(), Some("HEAD".into())).await?.is_none() {
+            let at = revision.clone().unwrap_or_else(|| "HEAD".into());
+            if vcs::vcs_file_at(&host, &w, path.clone(), Some(at)).await?.is_none() {
                 return Ok(Vec::new());
             }
-            vcs::vcs_blame(&host, &w, path, Some(text), None).await
+            vcs::vcs_blame(&host, &w, path, Some(text), revision).await
         });
         cx.spawn(async move |this, cx| {
             let lines = task.await.unwrap_or_default();
@@ -350,8 +508,13 @@ impl Blame {
                         .cursor_pointer()
                         .child(div().w(px(DATE_WIDTH)).flex_none().child(date(line.time_ms)))
                         .child(div().flex_1().truncate().child(short_author(&line.author)))
-                        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
-                            entity.update(cx, |b, cx| b.open_popup(row, e.position, cx));
+                        .on_mouse_down(MouseButton::Left, {
+                            let entity = entity.clone();
+                            move |e, _, cx| entity.update(cx, |b, cx| b.open_popup(row, e.position, cx))
+                        })
+                        .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                            cx.stop_propagation();
+                            entity.update(cx, |b, cx| b.open_menu(row, e.position, cx));
                         })
                         .into_any_element(),
                 )
@@ -369,9 +532,50 @@ impl Blame {
                 .border_r_1()
                 .border_color(p.border_gutter)
                 .children(cells)
+                .children(me.badge(this, cx))
                 .into_any_element(),
         )
     }
+}
+
+impl Blame {
+    /// The foot of the strip: the revision the annotations are as of (a click returns to the current one), or the
+    /// notice of the last gutter action.
+    fn badge(&self, this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let p = *theme::palette(cx);
+        let text = match (&self.notice, &self.revision) {
+            (Some(notice), _) => notice.clone(),
+            (None, Some(rev)) => format!("Annotated at {} \u{b7} back to current", short(rev)),
+            (None, None) => return None,
+        };
+        let entity = this.clone();
+        Some(
+            div()
+                .id("blame-badge")
+                .debug_selector(|| "blame-badge".to_owned())
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .w_full()
+                .px(px(6.))
+                .py(px(2.))
+                .bg(p.island)
+                .border_t_1()
+                .border_color(p.border_gutter)
+                .text_size(metrics::FS_SMALL)
+                .text_color(p.fg_secondary)
+                .truncate()
+                .cursor_pointer()
+                .tooltip(theme::tooltip(text.clone()))
+                .child(text)
+                .on_click(move |_, _, cx| entity.update(cx, |b, cx| b.annotate_at(None, cx)))
+                .into_any_element(),
+        )
+    }
+}
+
+fn short(id: &str) -> String {
+    id.chars().take(8).collect()
 }
 
 impl Render for Blame {
@@ -454,7 +658,17 @@ impl Render for Blame {
             )
             .with_priority(3)
         });
-        div().children(inline).children(popup)
+        let menu = self.menu.map(|(row, at)| {
+            let rows = menu_rows(self.revision.is_some(), self.ignore_whitespace());
+            let (pick_me, close_me) = (me.clone(), me.clone());
+            let pick = move |id: usize| -> crate::ctxpop::Pick {
+                let me = pick_me.clone();
+                Box::new(move |_, _, cx| me.update(cx, |b, cx| b.run_menu(row, id, at, cx)))
+            };
+            let close = move |_: &mut Window, cx: &mut App| close_me.update(cx, |b, cx| b.close_menu(cx));
+            crate::ctxpop::menu("blame-menu", at, &rows, pick, close, cx).into_any_element()
+        });
+        div().children(inline).children(popup).children(menu)
     }
 }
 
