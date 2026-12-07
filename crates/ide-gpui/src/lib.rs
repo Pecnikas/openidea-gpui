@@ -25,6 +25,7 @@ pub mod find;
 pub mod find_popup;
 pub mod fuzzy;
 pub mod gfx;
+pub mod gotargets;
 pub mod git;
 pub mod groups;
 pub mod hierarchy;

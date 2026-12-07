@@ -146,24 +146,10 @@ fn rust(text: &str, rel: &str) -> Vec<Target> {
     out
 }
 
-fn go(text: &str) -> Vec<Target> {
-    let main = text.lines().any(|l| l.trim() == "package main");
-    text.lines()
-        .enumerate()
-        .filter_map(|(row, l)| {
-            let rest = l.strip_prefix("func ")?;
-            let name = ident(rest)?;
-            let row = row as u32;
-            let test = (name.starts_with("Test") || name.starts_with("Example")) && rest[name.len()..].starts_with('(');
-            if test && rest.contains("testing.T") {
-                Some(Target { row, kind: Kind::Test, name: name.into(), path: Vec::new() })
-            } else if name == "main" && main && rest.starts_with("main()") {
-                Some(Target { row, kind: Kind::Main, name: "main".into(), path: Vec::new() })
-            } else {
-                None
-            }
-        })
-        .collect()
+/// Go: tests, benchmarks, fuzz targets, examples and their subtests in `_test.go` files, and `main`.
+fn go(text: &str, rel: &str) -> Vec<Target> {
+    let test_file = rel.ends_with("_test.go");
+    crate::gotargets::targets(text).into_iter().filter(|t| t.kind == Kind::Main || test_file).collect()
 }
 
 fn python(text: &str) -> Vec<Target> {
@@ -517,7 +503,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
-        Some("go") => go(text),
+        Some("go") => go(text, rel),
         Some("py") => python(text),
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) => js(text),
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
@@ -617,7 +603,10 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
             },
             "go" => match target.kind {
                 Kind::Main => ("go", "go", vec!["run".into(), ".".into()], false, Some(dir)),
-                _ => ("go", "go", vec!["test".into(), "-run".into(), format!("^{}$", target.name)], true, Some(dir)),
+                _ => {
+                    let args = [vec!["test".to_owned()], crate::gotargets::selection(target)].concat();
+                    ("go", "go", args, true, Some(dir))
+                }
             },
             "py" => match target.kind {
                 Kind::Main => ("python", "python3", vec![file.to_string_lossy().into_owned()], false, Some(dir)),
@@ -766,7 +755,8 @@ mod tests {
     #[test]
     fn go_and_python_targets() {
         let go = find("a_test.go", "package main\n\nfunc TestAdd(t *testing.T) {\n}\nfunc main() {\n}\n");
-        assert_eq!(summary(&go), [(2, Kind::Test, "".into()), (4, Kind::Main, "".into())]);
+        assert_eq!(summary(&go), [(2, Kind::Test, "TestAdd".into()), (4, Kind::Main, "".into())]);
+        assert!(find("a.go", "package a\n\nfunc TestAdd(t *testing.T) {\n}\n").is_empty(), "only test files");
         let py = find(
             "t.py",
             "class TestX:\n    def test_a(self):\n        pass\n\nif __name__ == \"__main__\":\n    pass\n",
@@ -869,5 +859,16 @@ mod tests {
         let go = find("a_test.go", "package main\n\nfunc TestAdd(t *testing.T) {\n}\n");
         let go = config(&go[0], Path::new("/p/a_test.go"), "a_test.go").unwrap();
         assert_eq!(go.debug_adapter.as_deref(), Some("delve"));
+    }
+
+    #[test]
+    fn go_benchmarks_and_subtests_run_only_themselves() {
+        let text = "package calc\n\nimport \"testing\"\n\nfunc BenchmarkSum(b *testing.B) {}\n\nfunc TestSum(t *testing.T) {\n\tfor _, tc := range []struct{ name string }{\n\t\t{name: \"two items\"},\n\t} {\n\t\tt.Run(tc.name, func(t *testing.T) {})\n\t}\n}\n";
+        let found = find("calc/sum_test.go", text);
+        let args = |t: &Target| config(t, Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap().args;
+        assert_eq!(args(&found[0]), ["test", "-run", "^$", "-bench", "^BenchmarkSum$"]);
+        assert_eq!((found[2].row, args(&found[2])), (8, vec!["test".into(), "-run".into(), "^TestSum$/^two_items$".into()]));
+        let c = config(&found[2], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap();
+        assert_ne!(c.id, config(&found[1], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap().id);
     }
 }
