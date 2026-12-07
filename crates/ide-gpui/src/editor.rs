@@ -59,6 +59,8 @@ pub enum DocEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// The play icon of the request on this line of an `.http` file.
+    HttpRequest(u32),
     Saved,
     SaveFailed(String),
     Refactoring {
@@ -2619,6 +2621,12 @@ pub enum AreaEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// Send request `index` of `text`, the buffer of the `.http` file `path`.
+    Http {
+        path: PathBuf,
+        text: String,
+        index: u32,
+    },
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3641,6 +3649,13 @@ impl EditorArea {
             }
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
+            DocEvent::HttpRequest(row) => {
+                let text = view.read(cx).text(cx);
+                let index = ide_http::parse::requests(&text).iter().position(|r| r.line == *row);
+                if let Some(index) = index {
+                    cx.emit(AreaEvent::Http { path: view.read(cx).path.clone(), text, index: index as u32 });
+                }
+            }
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
             DocEvent::Refactoring { id, redo } => {
                 let (id, redo) = (*id, *redo);

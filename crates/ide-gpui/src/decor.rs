@@ -879,6 +879,9 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
 pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<DocView>) -> bool {
     let Some(mark) = view.decor.marks.nth(row as u32, slot) else { return false };
     match mark.kind {
+        MarkKind::Run(target) if target.kind == targets::Kind::Http => {
+            cx.emit(crate::editor::DocEvent::HttpRequest(mark.row));
+        }
         MarkKind::Run(target) => {
             view.decor.run_menu = Some((mark.row, target));
             cx.notify();

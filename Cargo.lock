@@ -6765,6 +6765,7 @@ dependencies = [
  "ide-github",
  "ide-gpui",
  "ide-host",
+ "ide-http",
  "ide-index",
  "ide-language",
  "ide-lsp",

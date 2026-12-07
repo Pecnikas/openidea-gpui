@@ -383,6 +383,13 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),
+        menu(
+            "Tools",
+            vec![
+                MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
+                MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+            ],
+        ),
         menu("Help", vec![MenuItem::action("What's New", crate::whatsnew::WhatsNew)]),
     ]
 }

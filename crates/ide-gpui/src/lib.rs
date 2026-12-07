@@ -31,6 +31,7 @@ pub mod git;
 pub mod groups;
 pub mod hierarchy;
 pub mod hints;
+pub mod httpclient;
 pub mod icons;
 pub mod importpaste;
 pub mod indent;
