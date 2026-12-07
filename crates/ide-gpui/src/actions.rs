@@ -1195,9 +1195,10 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
             let found =
                 ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let Some(edit) = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit) else {
-                return Ok(false);
-            };
+            let Some(action) = found.into_iter().find(|a| a.disabled_reason.is_none()) else { return Ok(false) };
+            // A lazy action (Ruff's `source.organizeImports.ruff`) brings its edit on `codeAction/resolve`.
+            let action = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, action).await?;
+            let Some(edit) = action.edit else { return Ok(false) };
             ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
             Ok(true)
         },
