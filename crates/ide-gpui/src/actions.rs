@@ -38,6 +38,10 @@ actions!(
         FindPrevious,
         FileStructure,
         OptimizeImports,
+        RemoveUnusedImports,
+        AddMissingImports,
+        FixAllProblems,
+        FixEslintProblems,
         JoinLines,
         ToggleCase,
         StartNewLine,
@@ -1213,6 +1217,61 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
     );
 }
 
+/// Applies the source actions of `kinds` (`source.fixAll`, `source.removeUnusedImports`…) to the file: with
+/// `each_server` the first one of every server in turn (vtsls, then ESLint), asked again after each edit; otherwise
+/// the first one found.
+pub(crate) fn source_actions(
+    view: &mut DocView,
+    kinds: &'static [&'static str],
+    each_server: bool,
+    nothing: &'static str,
+    window: &mut Window,
+    cx: &mut Context<DocView>,
+) {
+    view.ask(
+        move |host, w, _, doc, _| async move { apply_source_actions(&host, &w, doc, kinds, each_server).await },
+        move |this, applied, _, cx| {
+            if applied == 0 {
+                this.say(Level::Info, nothing.into(), cx);
+            }
+        },
+        window,
+        cx,
+    );
+}
+
+/// The number of actions applied; see [`source_actions`].
+pub async fn apply_source_actions(
+    host: &ide_host::Host,
+    w: &str,
+    doc: ide_core::DocId,
+    kinds: &[&str],
+    each_server: bool,
+) -> ide_core::IdeResult<usize> {
+    let at = ide_core::Pos::new(0, 0);
+    let only: Vec<String> = kinds.iter().map(|k| (*k).to_owned()).collect();
+    let mut done = Vec::new();
+    loop {
+        let found =
+            ide_host::ops::lsp::lsp_code_actions(host, w, doc, ide_core::Range { start: at, end: at }, only.clone())
+                .await?;
+        let next = found.into_iter().find(|a| {
+            a.disabled_reason.is_none()
+                && !done.contains(&a.server)
+                && a.kind
+                    .as_deref()
+                    .is_some_and(|k| kinds.iter().any(|want| k == *want || k.starts_with(&format!("{want}."))))
+        });
+        let Some(action) = next else { break };
+        done.push(action.server);
+        ide_host::ops::lsp::lsp_apply_code_action(host, w, doc, action).await?;
+        if !each_server {
+            break;
+        }
+    }
+    Ok(done.len())
+}
+
 impl DocView {
     pub(crate) fn focused(&self, w: &Window, cx: &App) -> bool {
         self.state.read(cx).focus_handle(cx).is_focused(w)
@@ -1254,7 +1313,24 @@ fn clip_line(view: &mut DocView, cut: bool, w: &mut Window, cx: &mut Context<Doc
 }
 
 /// The handlers of the editing commands, on the view that holds the editor.
+/// Remove Unused Imports, Add Missing Imports and the Fix All actions: the file's source actions of that kind.
+fn attach_source_actions(root: Div, cx: &mut Context<DocView>) -> Div {
+    root.on_action(cx.listener(|this, _: &RemoveUnusedImports, w, cx| {
+        source_actions(this, &["source.removeUnusedImports"], false, "No unused imports", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &AddMissingImports, w, cx| {
+        source_actions(this, &["source.addMissingImports"], false, "No missing imports to add", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &FixAllProblems, w, cx| {
+        source_actions(this, &["source.fixAll"], true, "Nothing to fix", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &FixEslintProblems, w, cx| {
+        source_actions(this, &["source.fixAll.eslint"], false, "No ESLint problems to fix", w, cx)
+    }))
+}
+
 pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
+    let root = attach_source_actions(root, cx);
     root.capture_action(cx.listener(|this, _: &gpui_kit::base::input::Backspace, w, cx| {
         if !this.focused(w, cx) || this.read_only {
             return;

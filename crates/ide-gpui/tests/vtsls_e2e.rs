@@ -375,3 +375,31 @@ fn typescript_project_configuration_opens_the_tsconfig(cx: &mut TestAppContext) 
     rig.cx.dispatch_action(ide_gpui::lsp::GotoProjectConfig);
     wait_for(&mut rig, "tsconfig.json", 60, |rig| active_path(rig).is_some_and(|p| p.ends_with("tsconfig.json")));
 }
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    type_line_after(
+        &mut rig,
+        &view,
+        "import { cents, formatMoney } from \"./money.ts\";",
+        "import { Cart as Unused } from \"./cart.ts\";",
+    );
+    type_line_after(&mut rig, &view, "const total = cart.total();", "  console.log(addMoney(total, total));");
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    wait_for(&mut rig, "the unresolved name", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("addMoney")))
+    });
+    caret_on(&mut rig, &view, "const total", 0);
+    rig.cx.dispatch_action(ide_gpui::actions::AddMissingImports);
+    let v = view.clone();
+    wait_for(&mut rig, "the added import", 30, move |rig| {
+        text(rig, &v).contains("import { addMoney, cents, formatMoney } from \"./money.ts\";")
+    });
+    rig.cx.dispatch_action(ide_gpui::actions::RemoveUnusedImports);
+    let v = view.clone();
+    wait_for(&mut rig, "the unused import to go", 30, move |rig| !text(rig, &v).contains("Unused"));
+    assert!(text(&rig, &view).contains("import { Cart, type Product } from \"./cart.ts\";"));
+}
