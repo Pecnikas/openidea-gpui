@@ -109,6 +109,7 @@ fn rig(cx: &mut TestAppContext, base: &Path, files: &[(&str, &str)]) -> Rig {
     }
     let project = project.canonicalize().unwrap();
     let (start, dirs) = (project.clone(), Dirs::under(base));
+    ide_gpui::trust::record_restricted(&Dirs::under(base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, dirs).unwrap();

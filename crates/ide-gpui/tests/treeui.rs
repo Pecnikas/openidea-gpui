@@ -96,6 +96,7 @@ fn rig_with(cx: &mut TestAppContext, layout: impl FnOnce(&std::path::Path)) -> R
     layout(&project);
     let project = project.canonicalize().unwrap();
     let (start, base) = (project.clone(), dir.path().to_path_buf());
+    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         ide_gpui::keymap::bind(cx);

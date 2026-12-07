@@ -11,6 +11,7 @@ use std::path::PathBuf;
 pub enum WelcomeEvent {
     Browse,
     Open(PathBuf),
+    TrustedLocations,
 }
 
 impl EventEmitter<WelcomeEvent> for Welcome {}
@@ -113,6 +114,16 @@ impl Render for Welcome {
                         d.child(div().text_color(p.fg_secondary).px_3().pb_1().child("Recent projects"))
                     })
                     .children(rows),
+            )
+            .child(
+                div()
+                    .id("welcome-trusted-locations")
+                    .debug_selector(|| "welcome-trusted-locations".into())
+                    .cursor_pointer()
+                    .text_color(p.link)
+                    .hover(|d| d.underline())
+                    .child("Trusted Locations\u{2026}")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::TrustedLocations))),
             )
     }
 }

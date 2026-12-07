@@ -215,6 +215,9 @@ impl ToolId {
     }
 }
 
+/// The Trusted Locations row of the gear menu, past the rows of its submenus.
+const GEAR_TRUST: usize = 1000;
+
 /// The tallest bottom panel: the title bar, the status bar and a few lines of editor always stay.
 pub fn bottom_max(window_height: Pixels) -> Pixels {
     (window_height - metrics::titlebar() - px(28.) - px(160.)).clamp(px(80.), px(900.))
@@ -290,6 +293,10 @@ pub struct Workspace {
     /// The project whose editor session is kept up to date; none while it loads.
     session_root: Option<PathBuf>,
     session_task: Option<Task<()>>,
+    /// Settings › Trusted Locations, while open.
+    trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
+    /// The first-open question about trusting the project, while unanswered.
+    trust_question: Option<Entity<crate::trust::TrustQuestion>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
 }
@@ -456,6 +463,7 @@ impl Workspace {
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
+                WelcomeEvent::TrustedLocations => this.manage_trusted_locations(window, cx),
                 WelcomeEvent::Open(path) => this.open_project(path.clone(), None, window, cx),
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
@@ -628,6 +636,8 @@ impl Workspace {
             more: None,
             stripe_menu: None,
             gear: None,
+            trust_dialog: None,
+            trust_question: None,
             toolbar_menu: None,
             recent: None,
             recent_marked: None,
@@ -1730,6 +1740,7 @@ impl Workspace {
                 match result {
                     Ok(info) => {
                         let root = info.root.to_path_buf();
+                        let root_for_trust = root.clone();
                         this.claim = Some(canonical(&root));
                         this.recovery.set_root(this.claim.clone());
                         this.editors.update(cx, |a, cx| a.close_all(window, cx));
@@ -1752,6 +1763,9 @@ impl Workspace {
                             this.open_file(file, None, window, cx);
                         }
                         this.offer_recovery(window, cx);
+                        if !info.trusted {
+                            this.ask_trust(root_for_trust.clone(), window, cx);
+                        }
                         this.tool_prompts.update(cx, |t, cx| t.check_toolchain(cx));
                         cx.notify();
                     }
@@ -1835,6 +1849,86 @@ impl Workspace {
         .detach();
     }
 
+    /// The first open of a folder nobody decided about asks whether to trust it (`features/project-trust`).
+    fn ask_trust(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let status = self.backend.call(cx, {
+            let root = root.clone();
+            move |host, _| async move { ops::project::project_trust_status(&host, root) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(status) = status.await else { return };
+            if status.decided {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                if this.project.as_ref().is_none_or(|p| p.root != root) {
+                    return;
+                }
+                let question = cx.new(|cx| crate::trust::TrustQuestion::new(root.clone(), window, cx));
+                cx.subscribe_in(&question, window, move |this, _, event: &crate::trust::QuestionEvent, window, cx| {
+                    this.trust_question = None;
+                    if let crate::trust::QuestionEvent::Decided(d) = event {
+                        this.decide_trust(root.clone(), *d, cx);
+                    }
+                    if !this.overlay.read(cx).is_open() {
+                        window.focus(&this.focus, cx);
+                    }
+                    cx.notify();
+                })
+                .detach();
+                this.trust_question = Some(question);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn decide_trust(&mut self, root: PathBuf, decision: crate::trust::Decision, cx: &mut Context<Self>) {
+        let task = self.backend.call(cx, {
+            let root = root.clone();
+            move |host, _| async move { crate::trust::decide(&host, &root, decision).await }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
+                        p.trusted = decision != crate::trust::Decision::Restricted;
+                        p.banner_dismissed = false;
+                    }
+                    cx.notify();
+                }
+                Err(e) => this.notify(Level::Error, format!("Cannot record the trust decision: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Settings › Trusted Locations.
+    pub fn manage_trusted_locations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.trust_dialog.is_some() {
+            return;
+        }
+        let dialog = cx.new(|cx| crate::trust::TrustedLocations::new(self.backend.clone(), window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, _: &crate::trust::LocationsEvent, window, cx| {
+            this.trust_dialog = None;
+            window.focus(&this.focus, cx);
+            cx.notify();
+        })
+        .detach();
+        self.trust_dialog = Some(dialog);
+        cx.notify();
+    }
+
+    pub fn trust_dialog(&self) -> Option<&Entity<crate::trust::TrustedLocations>> {
+        self.trust_dialog.as_ref()
+    }
+
+    pub fn trust_question(&self) -> Option<&Entity<crate::trust::TrustQuestion>> {
+        self.trust_question.as_ref()
+    }
     pub fn stay_restricted(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.project.as_mut() {
             p.banner_dismissed = true;
@@ -2168,12 +2262,16 @@ impl Render for Workspace {
                     Workspace::open_new(None, cx);
                 })
             }))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)));
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::trust::ManageTrustedLocations, window, cx| {
+                this.manage_trusted_locations(window, cx)
+            }));
         let root = crate::menus::attach(root, self, cx);
         let Some(project) = &self.project else {
             return root
                 .child(crate::titlebar::bar(window, cx))
                 .child(div().flex_1().min_h_0().child(self.welcome.clone()))
+                .children(self.trust_dialog.clone())
                 .child(self.overlay.clone());
         };
         let banner =
@@ -2379,13 +2477,25 @@ impl Render for Workspace {
                 at,
                 &[
                     crate::ctxpop::Row::Sub { label: "Theme".into(), rows: themes },
-                    crate::ctxpop::Row::Sub { label: "Customize Main Toolbar".into(), rows: Self::toolbar_rows(10, cx) },
+                    crate::ctxpop::Row::Sub {
+                        label: "Customize Main Toolbar".into(),
+                        rows: Self::toolbar_rows(10, cx),
+                    },
+                    crate::ctxpop::Row::Sep,
+                    crate::ctxpop::Row::item(GEAR_TRUST, "Trusted Locations\u{2026}"),
                 ],
                 move |id| {
                     let ws = pick.clone();
                     Box::new(move |_, window, cx| {
                         ws.update(cx, |w, cx| {
-                            if id < 2 { w.choose_theme(["light", "dark"][id], window, cx) } else { w.pick_toolbar(id - 10, window, cx) }
+                            if id == GEAR_TRUST {
+                                w.gear = None;
+                                w.manage_trusted_locations(window, cx)
+                            } else if id < 2 {
+                                w.choose_theme(["light", "dark"][id], window, cx)
+                            } else {
+                                w.pick_toolbar(id - 10, window, cx)
+                            }
                         })
                     })
                 },
@@ -2611,7 +2721,9 @@ impl Render for Workspace {
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
             .child(self.conflicts.clone())
+            .children(self.trust_dialog.clone())
             .child(self.overlay.clone())
+            .children(self.trust_question.clone())
     }
 }
 

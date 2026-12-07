@@ -285,6 +285,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
                 MenuItem::separator(),
+                MenuItem::action("Trusted Locations\u{2026}", crate::trust::ManageTrustedLocations),
+                MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
                 MenuItem::action("Close Tab", CloseTab),
