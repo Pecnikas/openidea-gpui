@@ -61,6 +61,7 @@ pub mod runtypes;
 pub mod search;
 pub mod serial;
 pub mod session;
+pub mod settings;
 pub mod signals;
 pub mod snippet;
 pub mod statusbar;

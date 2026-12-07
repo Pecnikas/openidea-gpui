@@ -377,7 +377,7 @@ impl HierarchyPanel {
             .child(div().flex_none().child(n.item.name.clone()))
             .children(note.map(|t| div().flex_none().text_color(p.fg_muted).child(t)))
             .children(n.item.detail.clone().map(|d| div().truncate().text_color(p.fg_muted).child(d)))
-            .child(div().flex_none().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(file))
+            .child(div().flex_none().text_color(p.fg_muted).text_size(metrics::fs_small()).child(file))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = Some(id);
                 this.open_node(i, window, cx);
@@ -446,7 +446,7 @@ impl Render for HierarchyPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(toolbar)
             .child(div().id("hierarchy-list").flex_1().min_h_0().overflow_y_scroll().px(px(4.)).children(rows))
             .into_any_element()

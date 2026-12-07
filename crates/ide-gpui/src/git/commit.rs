@@ -809,7 +809,7 @@ impl CommitPanel {
                 ),
             )
             .child(div().truncate().text_color(if is_file { tone } else { p.fg }).child(label))
-            .child(div().flex_1().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(hint))
+            .child(div().flex_1().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select(&click_key, event.modifiers().platform, cx);
@@ -920,7 +920,7 @@ impl CommitPanel {
             .h(px(28.))
             .border_t_1()
             .border_color(p.border)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(div().flex_1().min_w_0().truncate().child(text))
             .child(
                 div().debug_selector(|| "commit-abort-merge".to_owned()).child(

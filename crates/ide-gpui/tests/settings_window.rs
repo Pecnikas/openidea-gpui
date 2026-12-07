@@ -1,0 +1,124 @@
+//! The Settings window: Cmd+, opens it, the search goes to a page, Apply writes `settings.toml` and
+//! the live IDE follows, Reset drops the edits not applied yet, and other features add pages.
+
+mod common;
+
+use gpui_kit::TestAppContext;
+use ide_gpui::settings::{self, Draft, Opt, PageScope, PageSpec, Section, SettingsView};
+use serde_json::json;
+
+fn open_with_keys(rig: &mut common::Rig) -> gpui_kit::Entity<SettingsView> {
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-,");
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| settings::dialog_view(cx)).expect("Cmd+, opens Settings")
+}
+
+fn draft(rig: &common::Rig, view: &gpui_kit::Entity<SettingsView>) -> gpui_kit::Entity<Draft> {
+    view.read_with(&rig.cx, |v, _| v.draft.clone())
+}
+
+#[gpui_kit::test]
+fn cmd_comma_opens_settings_and_the_search_goes_to_the_page(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    view.update_in(&mut rig.cx, |v, window, cx| v.search("Compact mode", window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("appearance"));
+    view.update_in(&mut rig.cx, |v, window, cx| v.search("font", window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let page = view.read_with(&rig.cx, |v, cx| v.selected(cx)).unwrap();
+    let title = view.read_with(&rig.cx, |v, _| v.pages().iter().find(|p| p.id == page).unwrap().search_texts());
+    assert!(title.iter().any(|t| t.to_lowercase().contains("font")), "{page} shows for `font`");
+}
+
+#[gpui_kit::test]
+fn apply_writes_settings_toml_and_the_ui_font_follows(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    let draft = draft(&rig, &view);
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            d.set("appearance.useCustomFont", json!(true), PageScope::Global, cx);
+            d.set("appearance.uiFontSize", json!(16.0), PageScope::Global, cx);
+        })
+    });
+    assert_eq!(ide_gpui::theme::ui_font().1, 13.0, "nothing changes before Apply");
+    rig.cx.update(|window, cx| Draft::apply(&draft, window, cx).detach());
+    rig.until("the font size", |_| ide_gpui::theme::ui_font().1 == 16.0);
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(text.contains("uiFontSize = 16"), "{text}");
+    assert!(text.contains("useCustomFont = true"), "{text}");
+    assert!(!rig.cx.update(|_, cx| draft.read(cx).modified()));
+}
+
+#[gpui_kit::test]
+fn reset_restores_a_changed_value_before_apply(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    let draft = draft(&rig, &view);
+    rig.cx.update(|_, cx| draft.update(cx, |d, cx| d.set("appearance.zoom", json!(125), PageScope::Global, cx)));
+    assert_eq!(rig.cx.update(|_, cx| draft.read(cx).get("appearance.zoom", PageScope::Global)), json!(125));
+    rig.cx.update(|_, cx| draft.update(cx, |d, cx| d.reset(cx)));
+    assert_eq!(rig.cx.update(|_, cx| draft.read(cx).get("appearance.zoom", PageScope::Global)), json!(100));
+    assert!(!rig.cx.update(|_, cx| draft.read(cx).modified()));
+    assert!(
+        !rig.dir.path().join("config/settings.toml").exists() || {
+            let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+            !text.contains("zoom")
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn a_project_scope_edit_lands_in_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    let draft = draft(&rig, &view);
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            d.set_scope(ide_workspace::SettingsScope::Project, cx);
+            d.set("editor.tabSize", json!(2), PageScope::Chosen, cx);
+        })
+    });
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = Draft::apply(&draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true));
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains("tabSize = 2"), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_feature_page_is_listed_and_found(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    rig.cx.update(|_, cx| {
+        settings::register(
+            cx,
+            PageSpec::new("tools.sample", settings::groups::TOOLS, "Sample Tool")
+                .section(Section::plain(vec![Opt::toggle("editor.ligatures", "Use the frobnicator")])),
+        )
+    });
+    let view = open_with_keys(&mut rig);
+    view.update_in(&mut rig.cx, |v, window, cx| v.search("frobnicator", window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("tools.sample"));
+}

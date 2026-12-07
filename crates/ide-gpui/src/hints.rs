@@ -469,7 +469,7 @@ impl Hints {
         lsp.completion_menu.kind_icon = Some(crate::lsp::kind_icon);
         lsp.completion_menu.match_color = Some(|cx| crate::theme::palette(cx).completion_match);
         lsp.code_action_menu.font_family = Some(crate::theme::UI_FONT);
-        lsp.code_action_menu.text_size = crate::theme::metrics::FS_UI;
+        lsp.code_action_menu.text_size = crate::theme::metrics::fs_ui();
         lsp.code_action_menu.icon = Some(action_icon);
     }
 

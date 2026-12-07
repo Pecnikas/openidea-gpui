@@ -252,7 +252,7 @@ pub fn hint(view: &DocView, cx: &App) -> Option<AnyElement> {
             .py_1()
             .flex_none()
             .bg(p.elev)
-            .text_size(theme::metrics::FS_SMALL)
+            .text_size(theme::metrics::fs_small())
             .text_color(p.fg_subtle)
             .child("Rename in place: \u{21a9} to finish, \u{238b} to cancel, \u{21e7}F6 for more options")
             .into_any_element(),

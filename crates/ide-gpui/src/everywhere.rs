@@ -944,7 +944,7 @@ impl Everywhere {
             .border_color(p.border_popup)
             .bg(p.popup)
             .shadow_lg()
-            .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(title))
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(title))
             .when(self.tab == Tab::Text, |d| d.child(Input::new(&self.mask)))
             .children(rows.into_iter().enumerate().map(|(i, (label, on))| {
                 div()
@@ -1069,7 +1069,7 @@ impl Render for Everywhere {
                             .px_2()
                             .flex()
                             .items_center()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(sec.title())
                             .into_any_element(),
@@ -1116,7 +1116,7 @@ impl Render for Everywhere {
                                 .child(StyledText::new(e.label.clone()).with_highlights(marks))
                                 .child(
                                     div()
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
                                         .child(e.detail.clone()),
                                 )
@@ -1124,7 +1124,7 @@ impl Render for Everywhere {
                                     div()
                                         .ml_auto()
                                         .debug_selector(|| "entry-keys".to_owned())
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
                                         .child(keys)
                                 }))
@@ -1189,7 +1189,7 @@ impl Render for Everywhere {
                                     div()
                                         .flex_none()
                                         .debug_selector(|| "se-hint".to_owned())
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_subtle)
                                         .child("Type / to see commands"),
                                 )

@@ -797,7 +797,7 @@ impl DiffTab {
             .overflow_y_scroll()
             .border_r_1()
             .border_color(p.border)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .when(hist.loaded && hist.entries.is_empty(), |d| {
                 d.child(div().p_2().text_color(p.fg_muted).child("No local history for this path yet"))
             })
@@ -1014,7 +1014,7 @@ impl DiffTab {
             .overflow_y_scroll()
             .border_r_1()
             .border_color(p.border)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .children(self.chain.iter().enumerate().map(|(i, f)| {
                 let label = match &f.old {
                     Some(old) if *old != f.path => format!("{} -> {}", name(old), name(&f.path)),
@@ -1126,7 +1126,7 @@ impl Render for DiffTab {
                     .gap_1()
                     .border_b_1()
                     .border_color(p.border)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(self.action("diff-previous", "arrow-up", "Previous Difference", cx, Self::previous_change))
                     .child(self.action("diff-next", "arrow-down", "Next Difference", cx, Self::next_change))
                     .when(self.chain.len() > 1, |d| {

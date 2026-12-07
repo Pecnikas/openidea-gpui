@@ -48,6 +48,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-]", NavForward, ws),
         KeyBinding::new("cmd-alt-left", NavBack, ws),
         KeyBinding::new("cmd-alt-right", NavForward, ws),
+        // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
+        KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
+        KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine
