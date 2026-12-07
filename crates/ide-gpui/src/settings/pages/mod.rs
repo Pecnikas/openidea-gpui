@@ -3,6 +3,7 @@
 //! acts on.
 
 mod appearance;
+mod editor;
 
 use super::Registry;
 use gpui_kit::*;
@@ -23,6 +24,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     let mut builtins = Vec::new();
     builtins.extend(appearance::pages(cx));
     builtins.push(super::keymap::page());
+    builtins.extend(editor::pages(cx));
     let registry = cx.default_global::<Registry>();
     for page in builtins {
         if !registry.pages.iter().any(|p| p.id == page.id) {
