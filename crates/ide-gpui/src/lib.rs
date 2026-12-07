@@ -15,6 +15,7 @@ pub mod debug;
 pub mod deco_ui;
 pub mod decor;
 pub mod difftab;
+pub mod dircompare;
 pub mod docsync;
 pub mod editor;
 pub mod envdialog;

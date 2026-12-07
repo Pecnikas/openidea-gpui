@@ -364,6 +364,18 @@ impl DiffTab {
         Self::build(git, workspace, vec![ChainFile { path, old: None }], 0, revs, false, Some(sides), cx)
     }
 
+    /// Two files on disk (Compare Directories): the texts read when it opened, read-only.
+    pub fn two_files(
+        git: Entity<Git>,
+        workspace: WeakEntity<Workspace>,
+        path: PathBuf,
+        sides: (String, String),
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let revs = Some(("Left".to_owned(), "Right".to_owned()));
+        Self::build(git, workspace, vec![ChainFile { path, old: None }], 0, revs, false, Some(sides), cx)
+    }
+
     /// Local History of a file: its revisions on the left, the chosen one against the text on disk.
     pub fn local_history(
         git: Entity<Git>,

@@ -436,6 +436,13 @@ impl Workspace {
                         })
                     })
                 }
+                TreeEvent::CompareDirectories(left, right) => {
+                    let (left, right) = (left.clone(), right.clone());
+                    let ws = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        ws.update(cx, |w, cx| w.compare_directories(left, right, window, cx)).ok();
+                    });
+                }
                 TreeEvent::Terminal(dir) => {
                     this.show_tool(ToolId::Terminal, cx);
                     let (dir, term) = (dir.clone(), this.term.clone());
@@ -838,6 +845,18 @@ impl Workspace {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
+    /// Compare Directories of `left` and `right`.
+    pub fn compare_directories(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::dircompare::DirCompareDialog> {
+        let (backend, git) = (self.backend.clone(), self.git(cx));
+        crate::dircompare::open_dir_compare(backend, git, cx.weak_entity(), left, right, window, cx)
     }
 
     /// Opens `path` as a tab without showing it, so the diff viewer can edit its document.
