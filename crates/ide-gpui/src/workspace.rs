@@ -320,6 +320,9 @@ pub struct Workspace {
     whats_new: Option<Entity<crate::whatsnew::WhatsNewPage>>,
     /// What's New waits for the project that is loading.
     whats_new_pending: bool,
+    /// The MCP tool call waiting for Allow / Deny, and the ones queued behind it.
+    mcp_confirm: Option<Entity<crate::mcp::Confirm>>,
+    mcp_queue: Vec<(u32, ide_core::event::McpUiRequest)>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
 }
@@ -686,6 +689,8 @@ impl Workspace {
             trust_dialog: None,
             trust_question: None,
             whats_new: None,
+            mcp_confirm: None,
+            mcp_queue: Vec::new(),
             whats_new_pending: false,
             toolbar_menu: None,
             recent: None,
@@ -822,6 +827,91 @@ impl Workspace {
         self.panel(ToolId::Git).downcast().expect("the log panel")
     }
 
+    /// A request of the MCP server for this window: a confirmation waits in line for its dialog; opening a file
+    /// is done at once; what the window cannot do yet is refused with the reason.
+    fn mcp_request(
+        &mut self,
+        id: u32,
+        request: ide_core::event::McpUiRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use ide_core::event::McpUiRequest as R;
+        match &request {
+            R::Confirm { .. } => {
+                self.mcp_queue.push((id, request));
+                if self.mcp_confirm.is_none() {
+                    self.mcp_next(window, cx);
+                }
+            }
+            R::OpenFile { path, line, column } => {
+                let pos = line
+                    .map(|l| ide_core::Pos { line: l.saturating_sub(1), col: column.unwrap_or(1).saturating_sub(1) });
+                self.open_file(path.0.clone(), pos, window, cx);
+                crate::mcp::respond(&self.backend, id, true, None, cx).detach();
+            }
+            R::FlushBreakpoints => crate::mcp::respond(&self.backend, id, true, None, cx).detach(),
+            other => {
+                let reason = crate::mcp::unsupported(other);
+                crate::mcp::respond(&self.backend, id, false, Some(reason), cx).detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows the next queued confirmation.
+    fn mcp_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp_queue.is_empty() {
+            return;
+        }
+        let (id, request) = self.mcp_queue.remove(0);
+        if !matches!(request, ide_core::event::McpUiRequest::Confirm { .. }) {
+            return self.mcp_next(window, cx);
+        }
+        let confirm = cx.new(|cx| crate::mcp::Confirm::new(id, &request, cx).expect("a confirmation"));
+        cx.subscribe_in(&confirm, window, |this, _, event: &crate::mcp::ConfirmEvent, window, cx| {
+            let crate::mcp::ConfirmEvent::Answer(id, allow) = *event;
+            let error = (!allow).then(|| "The user denied the tool call".to_owned());
+            crate::mcp::respond(&this.backend, id, allow, error, cx).detach();
+            this.mcp_confirm = None;
+            this.mcp_next(window, cx);
+            if this.mcp_confirm.is_none() {
+                match this.editors.read(cx).active().cloned() {
+                    Some(view) => view.update(cx, |v, cx| v.request_focus(cx)),
+                    None => window.focus(&this.focus, cx),
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        let focus = confirm.read(cx).focus_handle();
+        window.focus(&focus, cx);
+        self.mcp_confirm = Some(confirm);
+        cx.notify();
+    }
+
+    /// The Allow / Deny dialog in front, for tests.
+    pub fn mcp_confirm(&self) -> Option<&Entity<crate::mcp::Confirm>> {
+        self.mcp_confirm.as_ref()
+    }
+
+    /// Tools › MCP Server: turns the IDE's MCP server on or off.
+    pub fn toggle_mcp_server(&mut self, cx: &mut Context<Self>) {
+        let on = !crate::mcp::enabled(&self.backend);
+        let task = crate::mcp::set_enabled(&self.backend, on, cx);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => cx.set_menus(crate::menus::menus()),
+                    Err(e) => this.notify(Level::Error, format!("MCP server: {}", e.message), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
 
     pub fn services_panel(&self) -> Entity<crate::services::ServicesPanel> {
         self.panel(ToolId::Services).downcast().expect("the services panel")
@@ -1498,8 +1588,20 @@ impl Workspace {
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
+                    crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
                     cx.notify();
                 }
+            }
+            BackendEvent::Ide(IdeEvent::McpRequest { id, request }) => {
+                self.mcp_request(*id, request.clone(), window, cx)
+            }
+            BackendEvent::Ide(IdeEvent::McpRequestClosed { id }) => {
+                self.mcp_queue.retain(|(i, _)| i != id);
+                if self.mcp_confirm.as_ref().is_some_and(|c| c.read(cx).id == *id) {
+                    self.mcp_confirm = None;
+                    self.mcp_next(window, cx);
+                }
+                cx.notify();
             }
             BackendEvent::Ide(IdeEvent::Notify { level, title, body }) => {
                 let level = match format!("{level:?}").as_str() {
@@ -1875,6 +1977,7 @@ impl Workspace {
                         if !info.trusted {
                             this.ask_trust(root_for_trust.clone(), window, cx);
                         }
+                        crate::mcp::set_ready(&this.backend, info.trusted, cx).detach();
                         this.whats_new = None;
                         if std::mem::take(&mut this.whats_new_pending) {
                             this.open_whats_new(window, cx);
@@ -2720,6 +2823,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::mcp::ToggleMcpServer, _, cx| this.toggle_mcp_server(cx)))
             .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
             .on_action(cx.listener(|this, _: &crate::httpclient::SelectHttpEnvironment, window, cx| {
                 this.http_choose_environment(window, cx)
@@ -3208,6 +3312,7 @@ impl Render for Workspace {
             .children(self.trust_dialog.clone())
             .child(self.overlay.clone())
             .children(self.trust_question.clone())
+            .children(self.mcp_confirm.clone())
     }
 }
 

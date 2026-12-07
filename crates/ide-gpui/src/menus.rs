@@ -392,6 +392,8 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
                 MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+                MenuItem::separator(),
+                MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
             ],
         ),
         menu("Help", vec![MenuItem::action("What's New", crate::whatsnew::WhatsNew)]),

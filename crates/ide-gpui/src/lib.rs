@@ -46,6 +46,7 @@ pub mod launch;
 pub mod lens;
 pub mod links;
 pub mod lsp;
+pub mod mcp;
 pub mod menus;
 pub mod modules;
 pub mod nav;
