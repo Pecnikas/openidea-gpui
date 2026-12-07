@@ -88,6 +88,7 @@ pub struct MrPanel {
     /// A finished action's message (checked out, approved…), or what went wrong.
     pub(super) status: Option<(bool, String)>,
     pub(super) busy: bool,
+    pub(super) merge_form: super::mr_actions::MergeForm,
     generation: u64,
     detail_generation: u64,
     link_key: Option<(String, String)>,
@@ -149,6 +150,7 @@ impl MrPanel {
             tab: Tab::Overview,
             status: None,
             busy: false,
+            merge_form: Default::default(),
             generation: 0,
             detail_generation: 0,
             link_key,
@@ -226,6 +228,7 @@ impl MrPanel {
             assignee: None,
             labels: text(&self.label).split(',').map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
             search: text(&self.search),
+            source_branch: None,
             limit: 100,
         }
     }
@@ -292,6 +295,7 @@ impl MrPanel {
         if self.selected != Some(iid) {
             self.details = None;
             self.status = None;
+            self.merge_form = Default::default();
         }
         self.selected = Some(iid);
         self.load_details(cx);
@@ -550,6 +554,7 @@ impl MrPanel {
                         mr.target_branch
                     )))
                     .child(self.actions(&d, cx))
+                    .child(self.review_actions(cx))
                     .children(self.status.clone().map(|(ok, text)| {
                         div()
                             .debug_selector(|| "gitlab-mr-status".to_owned())
@@ -589,7 +594,7 @@ impl MrPanel {
             .into_any_element()
     }
 
-    /// Checkout and Open in Browser, plus the review actions (`actions.rs`).
+    /// Checkout and Open in Browser; the review actions are under them (`mr_actions.rs`).
     fn actions(&self, d: &Details, cx: &mut Context<Self>) -> Div {
         let busy = self.busy;
         let opened = d.mr.state == "opened";

@@ -61,6 +61,8 @@ pub struct MrQuery {
     pub assignee: Option<String>,
     pub labels: Vec<String>,
     pub search: String,
+    /// Only the merge requests from this branch.
+    pub source_branch: Option<String>,
     pub limit: usize,
 }
 
@@ -85,6 +87,9 @@ impl MrQuery {
         }
         if !self.search.trim().is_empty() {
             q.push(("search", self.search.trim().to_owned()));
+        }
+        if let Some(b) = self.source_branch.as_deref().filter(|s| !s.is_empty()) {
+            q.push(("source_branch", b.to_owned()));
         }
         q
     }
@@ -567,6 +572,7 @@ mod tests {
             author: Some("@alice".into()),
             labels: vec!["bug".into(), "ui".into()],
             search: " crash ".into(),
+            source_branch: Some("feature/x".into()),
             ..Default::default()
         };
         let p = q.params();
@@ -574,6 +580,7 @@ mod tests {
         assert!(p.contains(&("author_username", "alice".into())));
         assert!(p.contains(&("labels", "bug,ui".into())));
         assert!(p.contains(&("search", "crash".into())));
+        assert!(p.contains(&("source_branch", "feature/x".into())));
         assert!(!p.iter().any(|(k, _)| *k == "reviewer_username"));
     }
 

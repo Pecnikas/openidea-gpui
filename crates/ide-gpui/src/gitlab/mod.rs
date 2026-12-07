@@ -4,7 +4,9 @@
 
 pub mod accounts;
 pub mod clone;
+pub mod create_mr;
 pub mod mr;
+pub mod mr_actions;
 pub mod review;
 pub mod share;
 
@@ -16,7 +18,7 @@ use ide_gitlab::{Account, AccountList, Client};
 use ide_host::gitlab::ProjectLink;
 use std::future::Future;
 
-actions!(gitlab, [ShowAccounts, CloneFromGitLab, ShareOnGitLab, ShowMergeRequests]);
+actions!(gitlab, [ShowAccounts, CloneFromGitLab, ShareOnGitLab, ShowMergeRequests, CreateMergeRequest]);
 
 /// Git › GitLab.
 pub fn menu() -> Menu {
@@ -27,6 +29,7 @@ pub fn menu() -> Menu {
             MenuItem::action("Share Project on GitLab\u{2026}", ShareOnGitLab),
             MenuItem::separator(),
             MenuItem::action("Merge Requests", ShowMergeRequests),
+            MenuItem::action("Create Merge Request\u{2026}", CreateMergeRequest),
             MenuItem::separator(),
             MenuItem::action("Accounts\u{2026}", ShowAccounts),
         ],

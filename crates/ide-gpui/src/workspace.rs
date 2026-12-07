@@ -271,6 +271,7 @@ pub struct Workspace {
     gitlab_accounts: Entity<crate::gitlab::accounts::AccountsDialog>,
     gitlab_clone: Entity<crate::gitlab::clone::CloneDialog>,
     gitlab_share: Entity<crate::gitlab::share::ShareDialog>,
+    gitlab_create_mr: Entity<crate::gitlab::create_mr::CreateMrDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -355,6 +356,22 @@ impl Workspace {
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
+        let gitlab_create_mr =
+            cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
+        for bar in [&git_bar, &status_branch] {
+            let (linked, ws) = (gitlab.clone(), weak.clone());
+            bar.update(cx, |b, _| {
+                b.add_action(crate::git::ExtraAction {
+                    id: "git-act-gitlab-mr",
+                    icon: "branch",
+                    label: "Create Merge Request\u{2026}",
+                    shown: std::rc::Rc::new(move |cx| linked.read(cx).link.is_some()),
+                    run: std::rc::Rc::new(move |window, cx| {
+                        ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                    }),
+                })
+            });
+        }
         let status_bar = cx.new(|cx| {
             crate::statusbar::StatusBar::new(
                 weak.clone(),
@@ -478,6 +495,23 @@ impl Workspace {
                     o.notify_with(crate::prompt::Level::Info, "Project shared on GitLab", vec![("Open in Browser", open)], cx)
                 });
                 this.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
+            }),
+            cx.subscribe_in(
+                &gitlab_create_mr,
+                window,
+                |this, _, event: &crate::gitlab::create_mr::Created, window, cx| {
+                    let iid = event.0;
+                    this.open_tool(ToolId::MergeRequests, window, cx);
+                    this.merge_requests().update(cx, |p, cx| {
+                        p.reload(cx);
+                        p.select(iid, cx);
+                    });
+                },
+            ),
+            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| {
+                if matches!(event, crate::git::GitEvent::Pushed) {
+                    this.offer_merge_request(cx);
+                }
             }),
             cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
                 this.open_cloned(event.0.clone(), window, cx)
@@ -646,6 +680,7 @@ impl Workspace {
             gitlab_accounts,
             gitlab_clone: gitlab_clone.clone(),
             gitlab_share,
+            gitlab_create_mr,
             conflicts,
             project_widget,
             status_bar,
@@ -826,6 +861,53 @@ impl Workspace {
     pub fn show_gitlab_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.project.as_ref().map(|p| p.name.clone()) else { return };
         self.gitlab_share.update(cx, |d, cx| d.open(name, window, cx));
+    }
+
+    pub fn gitlab_create_mr(&self) -> &Entity<crate::gitlab::create_mr::CreateMrDialog> {
+        &self.gitlab_create_mr
+    }
+
+    /// Git › GitLab › Create Merge Request…: from the current branch.
+    pub fn show_create_merge_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        self.gitlab_create_mr.update(cx, |d, cx| d.open(branch, window, cx));
+    }
+
+    /// After a push of a branch with no open merge request (and not the default branch), offers one.
+    fn offer_merge_request(&mut self, cx: &mut Context<Self>) {
+        let gitlab = self.gitlab.clone();
+        if gitlab.read(cx).link.is_none() {
+            return;
+        }
+        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        let query = ide_gitlab::MrQuery {
+            source_branch: Some(branch.clone()),
+            limit: 1,
+            ..Default::default()
+        };
+        let pushed = branch.clone();
+        let task = gitlab.read(cx).with_project(cx, move |client, link| async move {
+            let project = client.project(&link.project).await?;
+            if project.default_branch.as_deref() == Some(pushed.as_str()) {
+                return Ok(false);
+            }
+            Ok(client.merge_requests(&link.project, &query).await?.is_empty())
+        });
+        cx.spawn(async move |this, cx| {
+            if !matches!(task.await, Ok(true)) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                let ws = cx.entity().downgrade();
+                let create = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                });
+                let text = format!("Pushed {branch}. Create a merge request for it on GitLab?");
+                this.overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// A cloned folder opens in this window when it has no project, else in a new one.
@@ -2694,6 +2776,7 @@ impl Render for Workspace {
             .child(self.gitlab_accounts.clone())
             .child(self.gitlab_clone.clone())
             .child(self.gitlab_share.clone())
+            .child(self.gitlab_create_mr.clone())
             .child(self.conflicts.clone())
             .child(self.overlay.clone())
     }

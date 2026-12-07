@@ -335,3 +335,129 @@ fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: 
     assert!(body.contains(r#""new_path":"network/gitlab.go""#), "{body}");
     rig.until("the draft closed", |cx| review.read_with(cx, |r, _| r.draft().is_none()));
 }
+
+fn selected_mr(rig: &mut Rig) -> Entity<ide_gpui::gitlab::mr::MrPanel> {
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(ide_gitlab::mock::FIXTURE_MR, cx)));
+    rig.until("the details", |cx| panel.read_with(cx, |p, _| p.details().is_some() && !p.is_loading()));
+    panel
+}
+
+#[gpui_kit::test]
+fn a_merge_request_is_approved_merged_with_options_and_marked_as_draft(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::{FIXTURE_MR, FIXTURE_PROJECT_ID, fixture};
+    let mr = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}/merge_requests/{FIXTURE_MR}");
+    let auto = fixture::MERGE_REQUEST.replacen(
+        r#""merge_when_pipeline_succeeds": false"#,
+        r#""merge_when_pipeline_succeeds": true"#,
+        1,
+    );
+    let m = mock(|s| {
+        s.on("POST", &format!("{mr}/approve"), 201, "{}");
+        s.on("POST", &format!("{mr}/unapprove"), 201, "{}");
+        s.on("PUT", &format!("{mr}/merge"), 200, &auto);
+        s.on("PUT", &mr, 200, fixture::MERGE_REQUEST);
+    });
+    let mut rig = linked_rig(cx, &m);
+    let panel = selected_mr(&mut rig);
+    let idle = |rig: &mut Rig, what: &str| rig.until(what, |cx| panel.read_with(cx, |p, _| !p.is_busy()));
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.approve(true, cx)));
+    idle(&mut rig, "the approval");
+    let approve = m.server.requests_to("POST", &format!("{mr}/approve"));
+    assert_eq!(approve.len(), 1);
+    assert!(approve[0].body.contains(r#""sha":"a3956cf4"#), "{}", approve[0].body);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.status().cloned()), Some((true, "Approved".to_owned())));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.approve(false, cx)));
+    idle(&mut rig, "the revoke");
+    assert_eq!(m.server.requests_to("POST", &format!("{mr}/unapprove")).len(), 1);
+
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.toggle_merge_form(cx);
+            assert!(p.merge_form().open);
+            let form = ide_gpui::gitlab::mr_actions::MergeForm {
+                open: true,
+                squash: true,
+                remove_source_branch: true,
+                when_pipeline_succeeds: true,
+            };
+            p.set_merge_form(form, cx);
+            p.merge(cx);
+        })
+    });
+    idle(&mut rig, "the merge");
+    let merge = m.server.requests_to("PUT", &format!("{mr}/merge"));
+    let body = merge[0].json();
+    assert_eq!(body["squash"], true);
+    assert_eq!(body["should_remove_source_branch"], true);
+    assert_eq!(body["merge_when_pipeline_succeeds"], true);
+    panel.read_with(&rig.cx, |p, _| {
+        assert_eq!(p.status().cloned(), Some((true, "Set to merge when the pipeline succeeds".to_owned())));
+        assert!(!p.merge_form().open, "the form closes after the merge");
+    });
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_draft(true, cx)));
+    idle(&mut rig, "the draft");
+    let put = m.server.requests().into_iter().filter(|r| r.method == "PUT" && r.target == mr).collect::<Vec<_>>();
+    assert!(put[0].json()["title"].as_str().unwrap().starts_with("Draft: "), "{}", put[0].body);
+}
+
+#[gpui_kit::test]
+fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::{FIXTURE_PROJECT_ID, fixture};
+    let p = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}");
+    let m = mock(|s| {
+        s.on(
+            "GET",
+            &format!("{p}/repository/branches"),
+            200,
+            r#"[{"name":"main","default":true},{"name":"feature/add-login"}]"#,
+        );
+        s.on("GET", &format!("{p}/users"), 200, r#"[{"id":7,"username":"alice","name":"Alice"}]"#);
+        s.on("GET", &format!("{p}/merge_requests"), 200, "[]");
+        s.on("POST", &format!("{p}/merge_requests"), 201, fixture::MERGE_REQUEST);
+    });
+    let mut rig = linked_rig(cx, &m);
+    git(&rig.project(), &["checkout", "-qb", "feature/add-login"]);
+    let git_entity = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    rig.cx.update(|_, cx| git_entity.update(cx, |g, cx| g.refresh(cx)));
+    rig.until("the branch", |cx| git_entity.read_with(cx, |g, _| g.branch_name() == Some("feature/add-login")));
+
+    // A push of a branch without a merge request offers one.
+    rig.cx.update(|_, cx| git_entity.update(cx, |_, cx| cx.emit(ide_gpui::git::GitEvent::Pushed)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the offer", |cx| {
+        overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, t)| t.contains("Create a merge request")))
+    });
+    let asked = m.server.requests_to("GET", &format!("{p}/merge_requests?"));
+    assert!(asked.iter().any(|r| r.target.contains("source_branch=feature%2Fadd-login")), "{asked:?}");
+    m.server.on("GET", &format!("{p}/merge_requests"), 200, fixture::MERGE_REQUESTS);
+
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.gitlab_create_mr().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)));
+    rig.until("the target", |cx| dialog.read_with(cx, |d, cx| d.target(cx).is_some()));
+    dialog.read_with(&rig.cx, |d, cx| {
+        assert!(d.is_open());
+        assert_eq!(d.source(), "feature/add-login");
+        assert_eq!(d.target(cx).as_deref(), Some("main"));
+        assert_eq!(d.title_input().read(cx).value().as_ref(), "Add login");
+    });
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.reviewers_input().update(cx, |i, cx| i.set_value("@alice", window, cx));
+            d.labels_input().update(cx, |i, cx| i.set_value("ui, auth", window, cx));
+            d.set_draft(true, cx);
+            d.create(cx);
+        })
+    });
+    rig.until("the dialog closed", |cx| dialog.read_with(cx, |d, _| !d.is_open()));
+    let sent = m.server.requests_to("POST", &format!("{p}/merge_requests"))[0].json();
+    assert_eq!(sent["source_branch"], "feature/add-login");
+    assert_eq!(sent["target_branch"], "main");
+    assert_eq!(sent["title"], "Draft: Add login");
+    assert_eq!(sent["reviewer_ids"], serde_json::json!([7]));
+    assert_eq!(sent["labels"], "ui,auth");
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
+    rig.until("the new one shown", |cx| panel.read_with(cx, |p, _| p.details().is_some()));
+}

@@ -217,7 +217,7 @@ impl CommitPanel {
                         this.message.update(cx, |m, cx| m.set_value(text.clone(), window, cx));
                     }
                 }
-                GitEvent::TextFilterCleared => {}
+                GitEvent::TextFilterCleared | GitEvent::Pushed => {}
             }),
         ];
         Self {
