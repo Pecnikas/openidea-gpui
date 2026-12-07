@@ -27,6 +27,7 @@ pub mod fuzzy;
 pub mod gfx;
 pub mod golang;
 pub mod golint;
+pub mod goroutines;
 pub mod gotargets;
 pub mod git;
 pub mod groups;

@@ -1166,3 +1166,130 @@ fn exception_choices_are_kept_and_sent_whole(cx: &mut TestAppContext) {
     assert_eq!(choices, [("caught".to_owned(), true), ("uncaught".to_owned(), false)].into());
     assert_eq!(dbg.read_with(&rig.cx, |d, _| d.exception_error().map(str::to_owned)), None);
 }
+
+const WORKERS: &str = "package main
+
+import (
+	\"context\"
+	\"runtime/pprof\"
+	\"sync\"
+)
+
+func worker(n int, ready, done *sync.WaitGroup, ch chan int) {
+	defer done.Done()
+	ready.Done()
+	<-ch
+}
+
+func main() {
+	ch := make(chan int)
+	var ready, done sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		ready.Add(1)
+		done.Add(1)
+		go worker(i, &ready, &done, ch)
+	}
+	pprof.Do(context.Background(), pprof.Labels(\"job\", \"report\"), func(context.Context) {
+		ready.Add(1)
+		done.Add(1)
+		go worker(-1, &ready, &done, ch)
+	})
+	ready.Wait()
+	close(ch)
+	done.Wait()
+}
+";
+
+fn goroutine_rows(rig: &Rig, dbg: &Entity<Debugger>) -> Vec<(i64, String, String, String)> {
+    dbg.read_with(&rig.cx, |d, _| {
+        d.goroutine_rows().into_iter().map(|(g, status)| (g.id, status, g.function, g.label)).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn goroutines_are_listed_filtered_and_switch_the_frames(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") {
+        println!("SKIPPED: needs delve and go");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module workers\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, WORKERS).unwrap();
+    open(&mut rig, &main);
+    let bps = breakpoints(&mut rig);
+    let close_line = WORKERS.lines().position(|l| l.contains("close(ch)")).unwrap() as u32;
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&main, close_line, cx)));
+    let mut config = config(&["run", "."]);
+    (config.id, config.kind, config.command, config.debug_adapter) =
+        ("go:workers".into(), "go".into(), "go".into(), Some("delve".into()));
+    config.cwd = Some(dir.clone().into());
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some()));
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "debugging refused: {refused:?}");
+    assert!(dbg.read_with(&rig.cx, |d, _| d.is_go()));
+
+    // The Goroutines tab: every goroutine with its status, user frame and pprof labels.
+    show_debug(&mut rig);
+    let tab = rig.cx.debug_bounds("dbg-tab-goroutines").expect("the Goroutines tab").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the wait reasons", |cx| {
+        d.read_with(cx, |d, _| d.goroutine_rows().iter().filter(|(_, s)| s == "chan receive").count() >= 40)
+    });
+    let all = goroutine_rows(&rig, &dbg);
+    let workers = all.iter().filter(|g| g.2 == "main.worker").count();
+    assert_eq!(workers, 51, "{all:#?}");
+    assert!(all.iter().any(|g| g.2 == "main.main" && g.1 == "breakpoint"), "{all:#?}");
+    assert!(all.iter().any(|g| g.2 == "main.worker" && g.3 == "job:report"), "{all:#?}");
+    assert!(all.iter().any(|g| g.2.starts_with("runtime.")), "the runtime's own goroutines: {all:#?}");
+
+    // Filtering by text narrows the list.
+    let field = rig.cx.debug_bounds("dbg-goroutines-filter").expect("the filter").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("worker");
+    rig.cx.run_until_parked();
+    let found = goroutine_rows(&rig, &dbg);
+    assert_eq!(found.len(), 51, "{found:#?}");
+    assert!(found.iter().all(|g| g.2.contains("worker")));
+    for _ in 0.."worker".len() {
+        rig.cx.simulate_keystrokes("backspace");
+    }
+    rig.cx.simulate_input("report");
+    rig.cx.run_until_parked();
+    let found = goroutine_rows(&rig, &dbg);
+    assert_eq!(found.iter().map(|g| g.3.as_str()).collect::<Vec<_>>(), ["job:report"], "by label");
+    for _ in 0.."report".len() {
+        rig.cx.simulate_keystrokes("backspace");
+    }
+    rig.cx.run_until_parked();
+    assert_eq!(goroutine_rows(&rig, &dbg).len(), all.len());
+
+    // Show user code only hides the runtime's goroutines.
+    let user = rig.cx.debug_bounds("dbg-goroutines-user").expect("Show user code only").center();
+    rig.cx.simulate_click(user, Modifiers::default());
+    rig.cx.run_until_parked();
+    let user = goroutine_rows(&rig, &dbg);
+    assert!(user.len() < all.len() && user.len() >= 52, "{user:#?}");
+    assert!(!user.iter().any(|g| g.2.starts_with("runtime.")), "{user:#?}");
+
+    // A click on a goroutine shows its frames.
+    let (id, ..) = user.iter().find(|g| g.2 == "main.worker").cloned().unwrap();
+    let row = rig.cx.debug_bounds(leak(format!("dbg-goroutine-{id}"))).expect("the goroutine's row").center();
+    rig.cx.simulate_click(row, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the goroutine's frames", |cx| {
+        d.read_with(cx, |d, _| {
+            d.selected_thread() == Some(id) && d.frame_list().iter().any(|f| f.name == "main.worker")
+        })
+    });
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
