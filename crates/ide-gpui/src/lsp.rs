@@ -274,6 +274,8 @@ pub struct Provider {
     pub templates_only: Cell<bool>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
+    /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
+    pub outdated: RefCell<crate::manifest::Checked>,
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -371,7 +373,12 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             only: Cell::new(None),
+            outdated: RefCell::default(),
         })
+    }
+
+    pub fn intel(&self) -> &Entity<Intel> {
+        &self.intel
     }
 
     /// Hands the providers to the editor. Cmd-click and F12 end in `show_document`.
@@ -1118,21 +1125,7 @@ impl Intel {
                 if is_gradle_script(path) {
                     return;
                 }
-                let path = path.to_path_buf();
-                let by_source = self.diagnostics.entry(path.clone()).or_default();
-                if items.is_empty() {
-                    by_source.remove(source);
-                } else {
-                    by_source.insert(source.clone(), items.clone());
-                }
-                if by_source.is_empty() {
-                    self.diagnostics.remove(&path);
-                    self.tally.remove(&path);
-                } else {
-                    let tally = tally_of(&self.diagnostics_for(&path));
-                    self.tally.insert(path.clone(), tally);
-                }
-                cx.emit(IntelEvent::Diagnostics(path));
+                self.set_diagnostics(path.to_path_buf(), source, items.clone(), cx);
             }
             IdeEvent::LanguageServer { server, name, label, status, message } => {
                 if matches!(status, ServerStatus::Missing | ServerStatus::Misconfigured) {
@@ -1155,6 +1148,33 @@ impl Intel {
             }
             _ => return,
         }
+        cx.notify();
+    }
+
+    /// The problems one producer reports for `path`, replacing its earlier ones; none removes them.
+    pub fn set_diagnostics(
+        &mut self,
+        path: PathBuf,
+        source: &str,
+        items: Vec<ide_core::Diagnostic>,
+        cx: &mut Context<Self>,
+    ) {
+        let by_source = self.diagnostics.entry(path.clone()).or_default();
+        if items.is_empty() {
+            if by_source.remove(source).is_none() && !by_source.is_empty() {
+                return;
+            }
+        } else {
+            by_source.insert(source.to_owned(), items);
+        }
+        if by_source.is_empty() {
+            self.diagnostics.remove(&path);
+            self.tally.remove(&path);
+        } else {
+            let tally = tally_of(&self.diagnostics_for(&path));
+            self.tally.insert(path.clone(), tally);
+        }
+        cx.emit(IntelEvent::Diagnostics(path));
         cx.notify();
     }
 

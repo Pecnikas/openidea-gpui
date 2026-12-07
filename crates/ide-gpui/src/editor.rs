@@ -162,6 +162,8 @@ pub struct DocView {
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
     mirrored: usize,
     hints: Hints,
+    /// The newer-version check of a `Cargo.toml`.
+    manifest: Option<crate::manifest::Check>,
     pub(crate) diags: Vec<Diag>,
     /// The widget's counts of `diags`, set when they are replaced.
     pub(crate) inspections: [usize; 4],
@@ -297,6 +299,11 @@ impl DocView {
             });
         }
         let hints = Hints::new();
+        let manifest = (provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path)).then(|| {
+            let (path, intel) = (info.path.to_path_buf(), intel.clone());
+            cx.on_release(move |_, cx| crate::manifest::forget(path, &intel, cx)).detach();
+            crate::manifest::Check::default()
+        });
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
@@ -383,6 +390,7 @@ impl DocView {
             list_open: false,
             mirrored: 0,
             hints,
+            manifest,
             diags: Vec::new(),
             inspections: [0; 4],
             touched: None,
@@ -2337,6 +2345,9 @@ impl Render for DocView {
         if let Some(provider) = self.provider.clone() {
             let state = self.state.clone();
             self.hints.tick(&provider, &state, cx);
+            if let Some(check) = self.manifest.as_mut() {
+                check.tick(&self.path, &provider, &state, cx);
+            }
         }
         if self.state.read(cx).focus_handle(cx).contains_focused(window, cx) {
             let [wrap, whitespace] = crate::viewopts::shown(&self.state, cx);

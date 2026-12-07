@@ -1,0 +1,120 @@
+//! `Cargo.toml` newer-version hints against the real crates.io index: an info problem on an outdated
+//! requirement, its Update quick fix, and nothing asked when only the configured registries may be used.
+
+mod common;
+
+use gpui_kit::component::input::Position;
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use ide_core::Severity;
+use ide_gpui::editor::DocView;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const MANIFEST: &[u8] =
+    b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nanyhow = \"1.0.1\"\n";
+
+fn open(rig: &mut common::Rig) -> Entity<DocView> {
+    let file = rig.project().join("Cargo.toml");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+}
+
+fn hints(rig: &common::Rig, path: &Path) -> Vec<ide_core::Diagnostic> {
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    intel
+        .read_with(&rig.cx, |i, _| i.diagnostics_for(path))
+        .into_iter()
+        .filter(|d| d.server.as_deref() == Some(ide_gpui::manifest::PRODUCER))
+        .collect()
+}
+
+/// The editor's timers run on the test clock.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.update(|window, _| window.refresh());
+}
+
+fn text(view: &Entity<DocView>, cx: &VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| v.text(cx))
+}
+
+#[gpui_kit::test]
+fn an_outdated_crate_is_a_problem_and_alt_enter_updates_it(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/lib.rs", b"")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let path = rig.project().join("Cargo.toml");
+    let view = open(&mut rig);
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let outdated = |cx: &mut VisualTestContext| {
+        intel.read_with(cx, |i, _| i.diagnostics_for(&path)).iter().any(|d| d.message.starts_with("A newer"))
+    };
+    rig.until("the hint", |cx| {
+        settle(cx);
+        outdated(cx)
+    });
+    let found = hints(&rig, &path);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].severity, Severity::Info);
+    assert_eq!((found[0].range.start.line, found[0].range.start.col, found[0].range.end.col), (6, 10, 15));
+    let latest = found[0].message.strip_prefix("A newer version is available: ").unwrap().to_owned();
+    assert!(latest.starts_with("1.0.") && latest != "1.0.1", "{latest}");
+    // Problems lists it with the rest of the project's problems.
+    assert!(intel.read_with(&rig.cx, |i, _| i.files()).iter().any(|(p, list)| p == &path && !list.is_empty()));
+
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(6, 12), window, cx);
+    });
+    rig.cx.simulate_keystrokes("alt-enter");
+    rig.until("the list", |cx| state.read_with(cx, |s, _| s.code_action_menu_state().open));
+    rig.cx.simulate_keystrokes("enter");
+    let updated = format!("anyhow = \"{latest}\"\n");
+    rig.until("the update", |cx| text(&view, cx).ends_with(&updated));
+    // The new requirement is the latest one: the check finds nothing left to update.
+    let end = Instant::now() + Duration::from_secs(3);
+    rig.until("the check of the new text", |cx| {
+        settle(cx);
+        Instant::now() >= end && !outdated(cx)
+    });
+}
+
+#[gpui_kit::test]
+fn configured_registries_only_asks_crates_io_nothing(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/lib.rs", b"")]);
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        "toolDownloads.configuredRegistriesOnly".into(),
+        "true".into(),
+    )
+    .unwrap();
+    let path = rig.project().join("Cargo.toml");
+    open(&mut rig);
+    let end = Instant::now() + Duration::from_secs(3);
+    rig.until("the check to have run", |cx| {
+        settle(cx);
+        Instant::now() >= end
+    });
+    assert!(hints(&rig, &path).is_empty());
+    let cached: Vec<_> =
+        walk(rig.dir.path()).into_iter().filter(|p| p.to_string_lossy().contains("crates-io")).collect();
+    assert!(cached.is_empty(), "nothing fetched: {cached:?}");
+}
+
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() { walk(&p) } else { vec![p] }
+        })
+        .collect()
+}
