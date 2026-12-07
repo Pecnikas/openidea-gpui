@@ -61,7 +61,7 @@ pub fn squash_plan(range: &Range, ids: &HashSet<String>, message: &str) -> Vec<R
     plan
 }
 
-fn autosquash_target(subject: &str) -> Option<&str> {
+pub(super) fn autosquash_target(subject: &str) -> Option<&str> {
     ["fixup! ", "squash! ", "amend! "].iter().find_map(|p| subject.strip_prefix(p)).filter(|t| !t.is_empty())
 }
 
@@ -118,19 +118,20 @@ pub fn tag_problem(name: &str, existing: &[String]) -> Option<String> {
 enum Verb {
     Drop,
     Squash,
+    Interactive,
 }
 
 #[derive(Clone)]
-struct Prepared {
-    range: Range,
+pub(super) struct Prepared {
+    pub(super) range: Range,
     ids: HashSet<String>,
     branch: Option<String>,
     tip: String,
     /// The upstream the range was already pushed to.
     pushed: Option<String>,
     confirm_drop: bool,
-    /// Full messages of the selected commits, oldest first.
-    messages: Vec<String>,
+    /// Full messages of the selected commits (every commit of the range for a plan), oldest first.
+    pub(super) messages: Vec<String>,
 }
 
 struct Refusal {
@@ -195,6 +196,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         (Verb::Drop, 1) => "Cannot drop commit",
         (Verb::Drop, _) => "Cannot drop commits",
         (Verb::Squash, _) => "Cannot squash commits",
+        (Verb::Interactive, _) => "Cannot rebase",
     };
     let refuse = |body: &str| Ok(Err(Refusal { title, body: body.to_owned() }));
     let info = vcs::vcs_branch_info(host, w, None).await?;
@@ -214,6 +216,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
     if !ids.iter().all(|id| in_range.contains(id)) {
         return refuse("All selected commits must be on the current branch");
     }
+    let ids = if verb == Verb::Interactive { range.commits.iter().map(|c| c.id.clone()).collect() } else { ids };
     if verb == Verb::Drop && range.base.is_none() && range.commits.iter().all(|c| ids.contains(&c.id)) {
         return refuse(if ids.len() == 1 {
             "It is the only commit of the branch"
@@ -278,6 +281,11 @@ impl Git {
         }
     }
 
+    /// Interactively Rebase from Here: the plan dialog for `id` and the commits above it.
+    pub fn interactive_rebase(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.rewrite(vec![id], Verb::Interactive, window, cx);
+    }
+
     fn rewrite(&mut self, ids: Vec<String>, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selection(&ids);
         if self.busy.is_some() || selected.is_empty() {
@@ -298,7 +306,12 @@ impl Git {
 
     fn confirm_published(&mut self, prep: Prepared, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let Some(upstream) = prep.pushed.clone() else { return self.confirm_verb(prep, verb, window, cx) };
-        let (what, git) = (if verb == Verb::Drop { "Drop" } else { "Squash" }, cx.entity());
+        let what = match verb {
+            Verb::Drop => "Drop",
+            Verb::Squash => "Squash",
+            Verb::Interactive => "Rebase",
+        };
+        let git = cx.entity();
         let prompt = Prompt {
             title: what.to_owned(),
             body: format!(
@@ -319,6 +332,9 @@ impl Git {
     fn confirm_verb(&mut self, prep: Prepared, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let git = cx.entity();
         match verb {
+            Verb::Interactive => window.defer(cx, move |window, cx| {
+                super::rebaseplan::open_rebase_plan(git, prep, window, cx);
+            }),
             Verb::Drop if !prep.confirm_drop => self.run_rewrite(prep, verb, None, cx),
             Verb::Drop => {
                 let count = prep.ids.len();
@@ -391,7 +407,23 @@ impl Git {
                 "Squashing\u{2026}",
                 format!("Squashed {} commits", prep.ids.len()),
             ),
+            Verb::Interactive => return,
         };
+        self.start_plan(prep, plan, label, notice, cx);
+    }
+
+    /// Runs the rebase `plan` once the branch is still where `prep` found it; Undo goes back.
+    pub(super) fn start_plan(
+        &mut self,
+        prep: Prepared,
+        plan: Vec<RebaseEntry>,
+        label: &str,
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
         let base = prep.range.base.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             recheck(&host, &w, &prep).await?;

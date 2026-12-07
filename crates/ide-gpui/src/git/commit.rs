@@ -13,6 +13,7 @@ use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_host::ops::vcs::commands::GitOperation;
 use ide_vcs::{ChangeKind, ChangelistState, FileStatus};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -936,6 +937,50 @@ impl CommitPanel {
             )
     }
 
+    /// The rebase that stopped on a conflict or to edit a commit: Continue, Skip or Abort.
+    fn rebase_banner(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let git = self.git.read(cx);
+        let conflicts = git.changes.iter().filter(|c| c.unstaged == Some(ChangeKind::Conflicted)).count();
+        let text = match git.branch_name() {
+            Some(b) => format!("Rebasing '{b}'"),
+            None => "Rebasing".to_owned(),
+        };
+        let text = if conflicts > 0 {
+            format!("{text} \u{b7} {conflicts} conflicts")
+        } else {
+            format!("{text} \u{b7} stopped")
+        };
+        let step =
+            |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
+                div().debug_selector(move || id.to_owned()).child(
+                    Button::new(id).ghost().small().label(label).on_click(
+                        cx.listener(move |this, _, _, cx| this.git.update(cx, |g, cx| g.rebase_step(op(), cx))),
+                    ),
+                )
+            };
+        div()
+            .id("commit-rebase-banner")
+            .debug_selector(|| "commit-rebase-banner".to_owned())
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .h(px(28.))
+            .border_t_1()
+            .border_color(p.border)
+            .text_size(metrics::FS_SMALL)
+            .child(div().flex_1().min_w_0().truncate().child(text))
+            .when(conflicts == 0, |d| d.child(step("commit-rebase-continue", "Continue", || GitOperation::Continue)))
+            .child(step("commit-rebase-skip", "Skip Commit", || GitOperation::Skip))
+            .child(step("commit-rebase-abort", "Abort Rebase", || GitOperation::Abort {
+                expected: None,
+                expected_rebase: None,
+            }))
+    }
+
     fn commit_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let text = self.message.read(cx).value().to_string();
         let git = self.git.read(cx);
@@ -1213,6 +1258,7 @@ impl Render for CommitPanel {
                     .when(empty, |d| d.child(div().p_2().text_color(p.fg_muted).child("No changes"))),
             )
             .children(self.git.read(cx).merging().then(|| self.merge_banner(cx)))
+            .children(self.git.read(cx).rebasing().then(|| self.rebase_banner(cx)))
             .child(self.commit_box(cx))
             .children(self.menu_view(cx))
             .children(self.view_menu_view(cx))

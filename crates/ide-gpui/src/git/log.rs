@@ -510,6 +510,7 @@ impl LogPanel {
             Row::item(10, "New Tag\u{2026}"),
             Row::item(11, if many { "Drop Commits" } else { "Drop Commit" }),
             Row::item(12, "Squash Commits\u{2026}").when(many),
+            Row::item(14, "Interactively Rebase from Here\u{2026}").when(!many && on_head.is_some()),
             Row::Sep,
             Row::item(6, "Go to Parent Commit").when(commit.is_some_and(|c| !c.parents.is_empty())),
             Row::item(7, "Go to Child Commit"),
@@ -578,6 +579,7 @@ impl LogPanel {
                 let ids = self.selection_of(&id);
                 git.update(cx, |g, cx| g.squash_commits(ids, window, cx))
             }
+            14 => git.update(cx, |g, cx| g.interactive_rebase(id, window, cx)),
             13 => {
                 let title = format!("Repository at {}", id.chars().take(8).collect::<String>());
                 let browser = cx.new(|cx| RevisionBrowser::new(&git, id.clone(), window, cx));

@@ -14,6 +14,7 @@ mod merge;
 mod mutate;
 mod panel;
 mod patch;
+mod rebaseplan;
 mod revtree;
 mod remotes;
 mod share;
@@ -35,6 +36,7 @@ pub use worktrees::{
     NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
 };
 pub use patch::{ApplyPatchDialog, open_apply_patch};
+pub use rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};
 pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
 pub use revtree::RevisionBrowser;
@@ -145,6 +147,8 @@ pub struct Git {
     pub worktrees_shown: bool,
     pub worktrees: Vec<ide_vcs::Worktree>,
     pub worktrees_error: Option<String>,
+    /// The Interactive Rebase dialog while it is open.
+    pub rebase_plan: Option<WeakEntity<RebasePlanDialog>>,
     /// Branch comparison shown in the log: (the other branch, the current one).
     pub compare: Option<(String, String)>,
     /// What the last update brought in: the range `from..to` and the number of commits.
@@ -233,6 +237,7 @@ impl Git {
             worktrees_shown: false,
             worktrees: Vec::new(),
             worktrees_error: None,
+            rebase_plan: None,
             compare: None,
             update_info: None,
             merge_seen: false,
