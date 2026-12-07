@@ -120,11 +120,12 @@ pub enum ToolId {
     Todo,
     Database,
     Services,
+    RemoteHost,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 15] = [
+    pub const ALL: [ToolId; 16] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -140,6 +141,7 @@ impl ToolId {
         ToolId::Git,
         ToolId::Hierarchy,
         ToolId::Database,
+        ToolId::RemoteHost,
     ];
 
     pub fn label(self) -> &'static str {
@@ -158,6 +160,7 @@ impl ToolId {
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
             ToolId::Database => "Database",
+            ToolId::RemoteHost => "Remote Host",
             ToolId::Services => "Services",
         }
     }
@@ -172,7 +175,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        matches!(self, ToolId::Hierarchy | ToolId::Database)
+        matches!(self, ToolId::Hierarchy | ToolId::Database | ToolId::RemoteHost)
     }
 
     /// The icon of the tool window's stripe button.
@@ -192,6 +195,7 @@ impl ToolId {
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
             ToolId::Database => "toolwindow-database",
+            ToolId::RemoteHost => "toolwindow-remote-host",
             ToolId::Services => "toolwindow-services",
         }
     }
@@ -219,7 +223,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Database => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Database | ToolId::RemoteHost => None,
         }
     }
 }
@@ -314,6 +318,9 @@ pub struct Workspace {
     session_task: Option<Task<()>>,
     /// Settings › Trusted Locations, while open.
     trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
+    /// Deployment Configuration, Sync with Deployed or a password question.
+    deploy_dialog: Option<AnyView>,
+    deploy_restore: Option<FocusHandle>,
     /// The first-open question about trusting the project, while unanswered.
     trust_question: Option<Entity<crate::trust::TrustQuestion>>,
     /// What's New shown in place of the Welcome screen, while no project is open.
@@ -393,6 +400,7 @@ impl Workspace {
         let find_popup = cx.new(|cx| FindPopup::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let chooser = cx.new(|cx| crate::chooser::Chooser::new(window, cx));
         let database = cx.new(|cx| crate::db::DatabasePanel::new(backend.clone(), cx));
+        let remote_host = cx.new(|cx| crate::deploy::RemoteHostPanel::new(backend.clone(), cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Project, tree.clone().into()),
             (ToolId::Structure, cx.new(|cx| crate::structure::StructurePanel::new(editors.clone(), window, cx)).into()),
@@ -416,6 +424,7 @@ impl Workspace {
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Database, database.clone().into()),
+            (ToolId::RemoteHost, remote_host.clone().into()),
             (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -426,6 +435,14 @@ impl Workspace {
             ),
         ];
         let subscriptions = vec![
+            cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
+                use crate::deploy::RemoteHostEvent as E;
+                match event {
+                    E::Configure => this.deployment_configuration(window, cx),
+                    E::Load(server) => this.remote_host_load(server.clone(), window, cx),
+                    E::Open(server, entry) => this.remote_host_open(server.clone(), entry.clone(), window, cx),
+                }
+            }),
             cx.subscribe_in(&database, window, |this, _, event: &crate::db::DatabaseEvent, window, cx| match event {
                 crate::db::DatabaseEvent::OpenConsole(source) => this.open_db_console(source.clone(), window, cx),
                 crate::db::DatabaseEvent::OpenTable(source, schema, table) => {
@@ -690,6 +707,8 @@ impl Workspace {
             stripe_menu: None,
             gear: None,
             trust_dialog: None,
+            deploy_dialog: None,
+            deploy_restore: None,
             trust_question: None,
             whats_new: None,
             mcp_confirm: None,
@@ -955,6 +974,475 @@ impl Workspace {
 
     pub fn services_panel(&self) -> Entity<crate::services::ServicesPanel> {
         self.panel(ToolId::Services).downcast().expect("the services panel")
+    }
+
+    pub fn remote_host_panel(&self) -> Entity<crate::deploy::RemoteHostPanel> {
+        self.panel(ToolId::RemoteHost).downcast().expect("the remote host panel")
+    }
+
+    /// The deployment settings in force for this window (the project's over the global ones).
+    pub fn deployment_settings(&self) -> ide_core::remote_settings::DeploymentSettings {
+        ops::project::settings_get(&self.backend.host, &self.backend.window).deployment
+    }
+
+    /// The open deployment dialog, when it is a `T`.
+    pub fn deploy_dialog<T: 'static>(&self) -> Option<Entity<T>> {
+        self.deploy_dialog.clone()?.downcast::<T>().ok()
+    }
+
+    fn show_deploy_dialog(
+        &mut self,
+        view: AnyView,
+        focus: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.deploy_dialog.is_none() {
+            self.deploy_restore = window.focused(cx);
+        }
+        self.deploy_dialog = Some(view);
+        if let Some(focus) = focus {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn close_deploy_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.deploy_dialog = None;
+        if let Some(focus) = self.deploy_restore.take() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// How the SSH configuration (or FTP server) `key` signs in, and the `user@host` it names.
+    fn ssh_login(&self, key: &str) -> (ide_core::remote_settings::SshAuth, String) {
+        ops::project::settings_get_global(&self.backend.host)
+            .ssh
+            .configs
+            .into_iter()
+            .find(|c| c.id == key)
+            .map(|c| (c.auth, c.label()))
+            .unwrap_or((ide_core::remote_settings::SshAuth::Password, key.to_owned()))
+    }
+
+    /// Runs remote work for the SSH configuration (or FTP server) `key`; an unknown host key or a missing or
+    /// wrong password is asked about and the work tried again (`deployment/ssh.ts` `withSsh`).
+    pub fn with_ssh<T: Send + 'static>(
+        &mut self,
+        key: String,
+        run: impl Fn(&Backend, &mut App) -> Task<ide_core::IdeResult<T>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<ide_core::IdeResult<T>> {
+        use crate::deploy::Remedy;
+        let backend = self.backend.clone();
+        let closed = |_| ide_core::IdeError::cancelled();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut attempt = 0;
+            loop {
+                let result = cx.update(|_, cx| run(&backend, cx)).map_err(closed)?.await;
+                let (kind, message) = match &result {
+                    Ok(_) => return result,
+                    Err(e) => (e.kind, e.message.clone()),
+                };
+                attempt += 1;
+                let (auth, login) = this.read_with(cx, |w, _| w.ssh_login(&key)).map_err(closed)?;
+                match crate::deploy::remedy(kind, &message, auth) {
+                    _ if attempt > 3 => return result,
+                    Some(Remedy::TrustHostKey) => {
+                        let asked = this
+                            .update_in(cx, |w, window, cx| w.ask_trust_host(message, window, cx))
+                            .map_err(closed)?;
+                        if !asked.await.unwrap_or(false) {
+                            return result;
+                        }
+                        let key = key.clone();
+                        let trust = cx
+                            .update(|_, cx| {
+                                backend
+                                    .call(cx, move |host, _| async move { ops::ssh::ssh_trust_host(&host, key).await })
+                            })
+                            .map_err(closed)?;
+                        // Another request may have trusted it first: try again either way.
+                        trust.await.ok();
+                    }
+                    Some(Remedy::Secret) => {
+                        let title = format!("Password for {login}");
+                        let asked = this
+                            .update_in(cx, |w, window, cx| w.ask_password(title, Some(message), window, cx))
+                            .map_err(closed)?;
+                        let Ok(Some((secret, save))) = asked.await else { return result };
+                        let key = key.clone();
+                        let set = cx
+                            .update(|_, cx| {
+                                backend.call(cx, move |host, w| async move {
+                                    ops::ssh::ssh_set_secret(&host, &w, key, Some(secret), save);
+                                    Ok(())
+                                })
+                            })
+                            .map_err(closed)?;
+                        set.await?;
+                    }
+                    None => return result,
+                }
+            }
+        })
+    }
+
+    fn ask_trust_host(
+        &mut self,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> futures::channel::oneshot::Receiver<bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let prompt = Prompt {
+            title: "Unknown Host Key".into(),
+            body: message,
+            input: None,
+            choices: vec![
+                Choice::cancel(),
+                Choice::new("Trust and Connect", move |_, _, _| {
+                    tx.send(true).ok();
+                })
+                .primary(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        rx
+    }
+
+    fn ask_password(
+        &mut self,
+        title: String,
+        error: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> futures::channel::oneshot::Receiver<Option<(String, bool)>> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let view = cx.new(|cx| crate::deploy::PasswordPrompt::new(title, error, window, cx));
+        let mut tx = Some(tx);
+        cx.subscribe_in(&view, window, move |this, _, event: &crate::deploy::PasswordEvent, window, cx| {
+            let crate::deploy::PasswordEvent::Answer(answer) = event;
+            if let Some(tx) = tx.take() {
+                tx.send(answer.clone()).ok();
+            }
+            this.close_deploy_dialog(window, cx);
+        })
+        .detach();
+        self.show_deploy_dialog(view.into(), None, window, cx);
+        rx
+    }
+
+    /// The files Upload acts on: the Project view's selection while it has the focus, else the active editor's file.
+    fn deploy_targets(&self, window: &Window, cx: &App) -> Vec<PathBuf> {
+        let tree = self.tree.read(cx);
+        if tree.focus_handle(cx).contains_focused(window, cx) && !tree.selection().is_empty() {
+            return tree.selection();
+        }
+        match self.active_editor(cx) {
+            Some(view) => vec![view.read(cx).path.clone()],
+            None => tree.selection(),
+        }
+    }
+
+    /// The server Upload and Sync use, or `None` after saying why there is none.
+    fn deploy_server(&mut self, cx: &mut Context<Self>) -> Option<ide_core::remote_settings::DeploymentServer> {
+        let settings = self.deployment_settings();
+        if let Some(server) = crate::deploy::default_server(&settings) {
+            return Some(server.clone());
+        }
+        let text = if settings.servers.is_empty() {
+            "No deployment servers: add one with Tools \u{203a} Deployment \u{203a} Configuration\u{2026}"
+        } else {
+            "Choose the default deployment server in Tools \u{203a} Deployment \u{203a} Configuration\u{2026}"
+        };
+        self.notify(Level::Warning, text, cx);
+        None
+    }
+
+    pub fn upload_to_default_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.deploy_targets(window, cx);
+        if paths.is_empty() {
+            return self.notify(Level::Info, "Select files in the Project view or open a file in the editor", cx);
+        }
+        let Some(server) = self.deploy_server(cx) else { return };
+        let (id, name, files) = (server.id.clone(), server.name.clone(), crate::deploy::ipc(&paths));
+        let shown = id.clone();
+        let task = self.with_ssh(
+            crate::deploy::secret_key(&server),
+            move |backend, cx| {
+                let (files, id) = (files.clone(), id.clone());
+                backend.call_trusted(cx, move |host, w| async move {
+                    ops::deploy::deploy_upload(&w, &host, files, Some(id), ide_core::RequestId::next()).await
+                })
+            },
+            window,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let result = task.await.and_then(|r| crate::deploy::failure(&r).map_or(Ok(r), Err));
+            this.update(cx, |this, cx| match result {
+                Ok(report) => {
+                    let level = if report.errors.is_empty() { Level::Info } else { Level::Warning };
+                    this.notify(level, crate::deploy::report_text("uploaded to", &report, &name), cx);
+                    this.remote_host_panel().update(cx, |p, cx| {
+                        if p.server.as_deref() == Some(shown.as_str()) {
+                            p.refresh(cx)
+                        }
+                    });
+                }
+                Err(e) => this.notify(Level::Error, format!("Upload to {name} failed: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn sync_with_deployed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let Some(server) = self.deploy_server(cx) else { return };
+        let (id, name) = (server.id.clone(), server.name.clone());
+        let task = self.with_ssh(
+            crate::deploy::secret_key(&server),
+            move |backend, cx| {
+                let (path, id) = (ide_core::IpcPath::from(root.as_path()), id.clone());
+                backend.call_trusted(cx, move |host, w| async move {
+                    ops::deploy::deploy_compare(&w, &host, path, Some(id), ide_core::RequestId::next()).await
+                })
+            },
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(entries) => this.open_sync_dialog(server, entries, window, cx),
+                Err(e) => this.notify(Level::Error, format!("Sync with {name} failed: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_sync_dialog(
+        &mut self,
+        server: ide_core::remote_settings::DeploymentServer,
+        entries: Vec<ide_remote::SyncEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| crate::deploy::SyncDialog::new(server.name.clone(), entries, cx));
+        let focus = view.read(cx).focus_handle();
+        cx.subscribe_in(&view, window, move |this, view, event: &crate::deploy::SyncEvent, window, cx| match event {
+            crate::deploy::SyncEvent::Close => this.close_deploy_dialog(window, cx),
+            crate::deploy::SyncEvent::Run(steps) => {
+                this.run_sync(server.clone(), steps.clone(), view.clone(), window, cx)
+            }
+        })
+        .detach();
+        self.show_deploy_dialog(view.into(), Some(focus), window, cx);
+    }
+
+    fn run_sync(
+        &mut self,
+        server: ide_core::remote_settings::DeploymentServer,
+        steps: Vec<ide_remote::SyncStep>,
+        view: Entity<crate::deploy::SyncDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, name) = (server.id.clone(), server.name.clone());
+        let shown = id.clone();
+        let task = self.with_ssh(
+            crate::deploy::secret_key(&server),
+            move |backend, cx| {
+                let (steps, id) = (steps.clone(), id.clone());
+                backend.call_trusted(cx, move |host, w| async move {
+                    ops::deploy::deploy_sync(&w, &host, steps, Some(id), ide_core::RequestId::next()).await
+                })
+            },
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                let error = match result {
+                    Ok(report) if report.errors.is_empty() => {
+                        this.notify(Level::Info, crate::deploy::report_text("synchronized with", &report, &name), cx);
+                        if this.deploy_dialog::<crate::deploy::SyncDialog>().is_some_and(|d| d == view) {
+                            this.close_deploy_dialog(window, cx);
+                        }
+                        this.remote_host_panel().update(cx, |p, cx| {
+                            if p.server.as_deref() == Some(shown.as_str()) {
+                                p.refresh(cx)
+                            }
+                        });
+                        return;
+                    }
+                    Ok(report) => crate::deploy::report_text("synchronized with", &report, &name),
+                    Err(e) => e.message,
+                };
+                view.update(cx, |v, cx| {
+                    v.running = false;
+                    v.error = Some(error);
+                    cx.notify();
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn deployment_configuration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.deployment_settings();
+        let view = cx.new(|cx| crate::deploy::ConfigDialog::new(&settings, window, cx));
+        cx.subscribe_in(&view, window, |this, view, event: &crate::deploy::ConfigEvent, window, cx| {
+            use crate::deploy::ConfigEvent as E;
+            let result = match event {
+                E::Add(form) => this.add_deployment_server(form),
+                E::Remove(id) => this.change_deployment(|d| {
+                    d.servers.retain(|s| &s.id != id);
+                    if &d.default_server == id {
+                        d.default_server.clear();
+                    }
+                }),
+                E::SetDefault(id) => this.change_deployment(|d| d.default_server = id.clone()),
+                E::Close => return this.close_deploy_dialog(window, cx),
+            };
+            if let Err(e) = result {
+                view.update(cx, |v, cx| {
+                    v.error = Some(e.message);
+                    cx.notify();
+                });
+            }
+            let settings = this.deployment_settings();
+            view.update(cx, |v, cx| v.set_servers(&settings, cx));
+            this.remote_host_panel().update(cx, |p, cx| p.set_settings(&settings, cx));
+        })
+        .detach();
+        self.show_deploy_dialog(view.into(), None, window, cx);
+    }
+
+    /// Writes the deployment servers and the default server: to the project's settings when a project is open.
+    fn change_deployment(
+        &mut self,
+        change: impl FnOnce(&mut ide_core::remote_settings::DeploymentSettings),
+    ) -> ide_core::IdeResult<()> {
+        let mut deployment = self.deployment_settings();
+        change(&mut deployment);
+        let scope = if self.project.is_some() {
+            ide_workspace::SettingsScope::Project
+        } else {
+            ide_workspace::SettingsScope::Global
+        };
+        let (host, w) = (&self.backend.host, &self.backend.window);
+        ops::project::settings_set(
+            host,
+            w,
+            scope,
+            "deployment.servers".into(),
+            serde_json::to_string(&deployment.servers).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
+        )?;
+        ops::project::settings_set(
+            host,
+            w,
+            scope,
+            "deployment.defaultServer".into(),
+            serde_json::to_string(&deployment.default_server)
+                .map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
+        )?;
+        Ok(())
+    }
+
+    /// Adds the SSH configuration and the SFTP server of the form; the first server becomes the default.
+    fn add_deployment_server(&mut self, form: &crate::deploy::ServerForm) -> ide_core::IdeResult<()> {
+        let mut configs = ops::project::settings_get_global(&self.backend.host).ssh.configs;
+        let ssh_ids: Vec<String> = configs.iter().map(|c| c.id.clone()).collect();
+        let server_ids: Vec<String> = self.deployment_settings().servers.iter().map(|s| s.id.clone()).collect();
+        let (ssh, server) = crate::deploy::server_from(form, &ssh_ids, &server_ids);
+        configs.push(ssh.clone());
+        let (host, w) = (self.backend.host.clone(), self.backend.window.clone());
+        ops::project::settings_set(
+            &host,
+            &w,
+            ide_workspace::SettingsScope::Global,
+            "ssh.configs".into(),
+            serde_json::to_string(&configs).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
+        )?;
+        if !form.password.is_empty() {
+            ops::ssh::ssh_set_secret(&host, &w, ssh.id.clone(), Some(form.password.clone()), form.save_password);
+        }
+        self.change_deployment(move |d| {
+            if d.default_server.is_empty() {
+                d.default_server = server.id.clone();
+            }
+            d.servers.push(server);
+        })
+    }
+
+    /// The root of a server and its entries, for the Remote Host tool window; an empty id only takes the servers.
+    fn remote_host_load(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.deployment_settings();
+        let panel = self.remote_host_panel();
+        if server.is_empty() {
+            panel.update(cx, |p, cx| p.set_settings(&settings, cx));
+            return;
+        }
+        let Some(found) = settings.servers.iter().find(|s| s.id == server).cloned() else { return };
+        let connection = crate::deploy::connection(&found);
+        let id = found.id.clone();
+        let task = self.with_ssh(
+            crate::deploy::secret_key(&found),
+            move |backend, cx| {
+                let (id, connection) = (id.clone(), connection.clone());
+                backend.call_trusted(cx, move |host, w| async move {
+                    let root = ops::deploy::deploy_server_root(&w, &host, id).await?.root;
+                    let entries = ops::deploy::remote_list(&host, connection, root.clone()).await?;
+                    Ok((root, entries))
+                })
+            },
+            window,
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            panel.update(cx, |p, cx| p.loaded(&server, result, cx));
+        })
+        .detach();
+    }
+
+    /// Opens a remote file: a local copy in the editor.
+    fn remote_host_open(
+        &mut self,
+        server: String,
+        entry: ide_ssh::RemoteEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = self.deployment_settings();
+        let Some(found) = settings.servers.iter().find(|s| s.id == server).cloned() else { return };
+        let connection = crate::deploy::connection(&found);
+        let task = self.with_ssh(
+            crate::deploy::secret_key(&found),
+            move |backend, cx| {
+                let (connection, path) = (connection.clone(), entry.path.clone());
+                backend.call(cx, move |host, _| async move { ops::deploy::remote_open(&host, connection, path).await })
+            },
+            window,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(path) => this.open_file(path.to_path_buf(), None, window, cx),
+                Err(e) => this.notify(Level::Error, format!("Cannot open the remote file: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn database_panel(&self) -> Entity<crate::db::DatabasePanel> {
@@ -3358,6 +3846,7 @@ impl Render for Workspace {
             .children(self.trust_question.clone())
             .children(self.mcp_confirm.clone())
             .children(self.new_project.clone())
+            .children(self.deploy_dialog.clone())
     }
 }
 

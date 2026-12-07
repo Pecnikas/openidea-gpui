@@ -109,6 +109,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
     on!(true, crate::db::ViewDatabase, |this, window, cx| this.open_tool(ToolId::Database, window, cx));
+    on!(true, crate::deploy::BrowseRemoteHost, |this, window, cx| this.open_tool(ToolId::RemoteHost, window, cx));
+    on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
+    on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
+        this.upload_to_default_server(window, cx)
+    });
+    on!(project == Some(true), crate::deploy::SyncWithDeployed, |this, window, cx| this.sync_with_deployed(window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -221,6 +227,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
         MenuItem::action("Database", crate::db::ViewDatabase),
+        MenuItem::action("Remote Host", crate::deploy::BrowseRemoteHost),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),
@@ -394,6 +401,18 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
                 MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+                MenuItem::separator(),
+                MenuItem::submenu(Menu {
+                    name: "Deployment".into(),
+                    items: vec![
+                        MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),
+                        MenuItem::action("Sync with Deployed\u{2026}", crate::deploy::SyncWithDeployed),
+                        MenuItem::action("Browse Remote Host", crate::deploy::BrowseRemoteHost),
+                        MenuItem::separator(),
+                        MenuItem::action("Configuration\u{2026}", crate::deploy::DeploymentConfiguration),
+                    ],
+                    disabled: false,
+                }),
                 MenuItem::separator(),
                 MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
             ],

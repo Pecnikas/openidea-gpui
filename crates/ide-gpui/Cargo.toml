@@ -26,6 +26,8 @@ ide-http.workspace = true
 ide-db.workspace = true
 ide-scaffold.workspace = true
 ide-docker = { path = "../ide-docker" }
+ide-remote.workspace = true
+ide-ssh.workspace = true
 ide-index.workspace = true
 ide-language.workspace = true
 ide-run.workspace = true
