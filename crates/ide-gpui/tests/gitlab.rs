@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Rig, rig};
-use gpui_kit::{AppContext as _, Entity};
+use gpui_kit::Entity;
 use ide_gitlab::mock::MockServer;
 use ide_gpui::gitlab::accounts::{AccountsDialog, Check, Mode};
 
@@ -84,4 +84,82 @@ fn a_refused_token_keeps_the_form_with_the_servers_answer(cx: &mut gpui_kit::Tes
     });
     let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
     assert!(gitlab.read_with(&rig.cx, |g, _| g.list.accounts.is_empty()));
+}
+
+fn git(cwd: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[gpui_kit::test]
+fn clone_lists_searches_filters_and_clones_a_project(cx: &mut gpui_kit::TestAppContext) {
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["init", "-q"]);
+    std::fs::write(origin.path().join("README.md"), "hello\n").unwrap();
+    git(origin.path(), &["add", "-A"]);
+    git(origin.path(), &["commit", "-qm", "first"]);
+    let project = serde_json::json!([{
+        "id": 7, "name": "App", "path": "app", "path_with_namespace": "team/app",
+        "description": "The app", "visibility": "private",
+        "http_url_to_repo": format!("file://{}", origin.path().display()),
+        "ssh_url_to_repo": "git@gitlab.example:team/app.git",
+        "web_url": "https://gitlab.example/team/app", "last_activity_at": "2026-12-01T10:00:00Z"
+    }]);
+    let m = mock(|s| {
+        s.on("GET", "/api/v4/projects", 200, &project.to_string());
+    });
+    let mut rig = rig(cx);
+    let accounts = dialog(&rig);
+    add_token(&mut rig, &accounts, &m.server.url, "glpat-clone");
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    rig.until("the account", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.len() == 1));
+    rig.cx.update(|_, cx| accounts.update(cx, |d, cx| d.close(cx)));
+
+    let d = rig.ws.read_with(&rig.cx, |w, _| w.gitlab_clone().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.show_gitlab_clone(window, cx)));
+    rig.until("the projects", |cx| d.read_with(cx, |d, _| !d.is_loading() && d.projects().len() == 1));
+    assert_eq!(
+        d.read_with(&rig.cx, |d, _| d.selected().map(|p| p.path_with_namespace.clone())),
+        Some("team/app".into())
+    );
+    let listed = m.server.requests_to("GET", "/api/v4/projects");
+    assert!(listed.last().unwrap().target.contains("membership=true"), "{}", listed.last().unwrap().target);
+
+    rig.cx.update(|window, cx| d.update(cx, |d, cx| d.set_filter(ide_gitlab::ProjectFilter::Owned, window, cx)));
+    rig.until("owned", |_| {
+        m.server.requests_to("GET", "/api/v4/projects").iter().any(|r| r.target.contains("owned=true"))
+    });
+    let search = d.read_with(&rig.cx, |d, _| d.search_input().clone());
+    rig.cx.update(|window, cx| search.update(cx, |i, cx| i.focus(window, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("app");
+    // The search waits for the typing to pause.
+    rig.cx.executor().advance_clock(std::time::Duration::from_millis(300));
+    rig.until("the search", |_| {
+        m.server.requests_to("GET", "/api/v4/projects").iter().any(|r| r.target.contains("search=app"))
+    });
+    rig.until("the projects again", |cx| d.read_with(cx, |d, _| !d.is_loading() && d.selected().is_some()));
+
+    let dest = rig.dir.path().join("clones/app");
+    let target = dest.to_string_lossy().into_owned();
+    rig.cx.update(|window, cx| {
+        d.update(cx, |d, cx| {
+            d.directory_input().update(cx, |i, cx| i.set_value(target, window, cx));
+            d.clone_selected(cx);
+        })
+    });
+    rig.until("the clone", |cx| d.read_with(cx, |d, _| !d.is_cloning()));
+    d.read_with(&rig.cx, |d, _| {
+        assert!(d.error().is_none(), "{:?}", d.error());
+        assert!(!d.is_open());
+    });
+    assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "hello\n");
+    let config = std::fs::read_to_string(dest.join(".git/config")).unwrap();
+    assert!(!config.contains("glpat-clone"), "{config}");
 }

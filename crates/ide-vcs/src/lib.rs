@@ -1135,6 +1135,20 @@ pub fn clone(
     cancel: &CancellationToken,
     on_output: &dyn Fn(String),
 ) -> IdeResult<()> {
+    clone_with_env(url, dest, depth, recurse_submodules, &[], cancel, on_output)
+}
+
+/// [`clone`] with extra environment for git, e.g. `GIT_CONFIG_*` entries that authenticate one
+/// server for this clone only.
+pub fn clone_with_env(
+    url: &str,
+    dest: &Path,
+    depth: Option<u32>,
+    recurse_submodules: bool,
+    env: &[(String, String)],
+    cancel: &CancellationToken,
+    on_output: &dyn Fn(String),
+) -> IdeResult<()> {
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     let dest = if dest.is_absolute() { dest.to_path_buf() } else { std::env::current_dir()?.join(dest) };
@@ -1145,7 +1159,8 @@ pub fn clone(
     let _scope = ExecutionScope::enter(true);
     let args = clone_args(url, &dest, depth, recurse_submodules)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    cli::run_streaming(cwd.path(), &args, cancel, on_output)
+    let env: Vec<(&str, &std::ffi::OsStr)> = env.iter().map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v))).collect();
+    cli::run_streaming_env(cwd.path(), &args, &env, cancel, on_output)
 }
 
 #[cfg(test)]

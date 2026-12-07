@@ -3,6 +3,7 @@
 //! client is `ide-gitlab`; tokens and the account list live in `ide_host::gitlab`.
 
 pub mod accounts;
+pub mod clone;
 
 use crate::backend::Backend;
 use crate::theme::Palette;
@@ -12,11 +13,19 @@ use ide_gitlab::{Account, AccountList, Client};
 use ide_host::gitlab::ProjectLink;
 use std::future::Future;
 
-actions!(gitlab, [ShowAccounts]);
+actions!(gitlab, [ShowAccounts, CloneFromGitLab]);
 
 /// Git › GitLab.
 pub fn menu() -> Menu {
-    Menu { name: "GitLab".into(), items: vec![MenuItem::action("Accounts\u{2026}", ShowAccounts)], disabled: false }
+    Menu {
+        name: "GitLab".into(),
+        items: vec![
+            MenuItem::action("Clone\u{2026}", CloneFromGitLab),
+            MenuItem::separator(),
+            MenuItem::action("Accounts\u{2026}", ShowAccounts),
+        ],
+        disabled: false,
+    }
 }
 
 pub struct GitLab {

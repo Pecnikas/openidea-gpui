@@ -265,6 +265,7 @@ pub struct Workspace {
     sync_dialog: Entity<SyncDialog>,
     gitlab: Entity<crate::gitlab::GitLab>,
     gitlab_accounts: Entity<crate::gitlab::accounts::AccountsDialog>,
+    gitlab_clone: Entity<crate::gitlab::clone::CloneDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -344,6 +345,7 @@ impl Workspace {
         let gitlab = cx.new(|cx| crate::gitlab::GitLab::new(backend.clone(), cx));
         let gitlab_accounts =
             cx.new(|cx| crate::gitlab::accounts::AccountsDialog::new(gitlab.clone(), overlay.clone(), window, cx));
+        let gitlab_clone = cx.new(|cx| crate::gitlab::clone::CloneDialog::new(gitlab.clone(), window, cx));
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
@@ -458,6 +460,9 @@ impl Workspace {
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
+            }),
+            cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
+                this.open_cloned(event.0.clone(), window, cx)
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
@@ -621,6 +626,7 @@ impl Workspace {
             sync_dialog,
             gitlab,
             gitlab_accounts,
+            gitlab_clone: gitlab_clone.clone(),
             conflicts,
             project_widget,
             status_bar,
@@ -772,6 +778,33 @@ impl Workspace {
 
     pub fn gitlab_accounts(&self) -> &Entity<crate::gitlab::accounts::AccountsDialog> {
         &self.gitlab_accounts
+    }
+
+    pub fn gitlab_clone(&self) -> &Entity<crate::gitlab::clone::CloneDialog> {
+        &self.gitlab_clone
+    }
+
+    /// Git › GitLab › Clone…: new clones go next to the most recent project.
+    pub fn show_gitlab_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let recent = self.backend.recent.list_live();
+        let parent = recent
+            .first()
+            .and_then(|r| r.path.parent().map(Path::to_path_buf))
+            .or_else(|| self.backend.host.home_dir())
+            .unwrap_or_default();
+        self.gitlab_clone.update(cx, |d, cx| d.open(parent, window, cx));
+    }
+
+    /// A cloned folder opens in this window when it has no project, else in a new one.
+    fn open_cloned(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.is_none() {
+            self.open_project(root, None, window, cx);
+        } else {
+            // After this update: opening a window reads every workspace, this one included.
+            cx.defer(move |cx| {
+                Workspace::open_target(root, cx);
+            });
+        }
     }
 
     pub fn log_panel(&self) -> Entity<LogPanel> {
@@ -2626,6 +2659,7 @@ impl Render for Workspace {
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
             .child(self.gitlab_accounts.clone())
+            .child(self.gitlab_clone.clone())
             .child(self.conflicts.clone())
             .child(self.overlay.clone())
     }

@@ -343,6 +343,38 @@ where
     f(client, link).await
 }
 
+/// Git › GitLab › Clone: clones `url` (the project's HTTPS URL) into `dest` with the token of
+/// `account_id`, given to git for this clone only, so the repository's config keeps no secret.
+/// Later fetches and pushes use the user's own git credentials.
+pub async fn clone(
+    host: &Host,
+    account_id: &str,
+    url: &str,
+    dest: PathBuf,
+    cancel: CancellationToken,
+    on_output: impl Fn(String) + Send + 'static,
+) -> IdeResult<()> {
+    let settings = host.global_settings.effective();
+    if !settings.vcs.git.enabled {
+        return Err(IdeError::unavailable("Git integration is disabled in Settings › Version Control › Git"));
+    }
+    let account =
+        host.gitlab.account(account_id).ok_or_else(|| IdeError::not_found("the GitLab account was removed"))?;
+    if dest.is_file() || dest.read_dir().is_ok_and(|mut d| d.next().is_some()) {
+        return Err(IdeError::invalid(format!("{} already exists and is not an empty folder", dest.display())));
+    }
+    // Refreshes an OAuth token that is about to expire.
+    host.gitlab.client(&account).await?;
+    let env = host.gitlab.git_env(&account);
+    let recurse_submodules = settings.vcs.git.clone_submodules;
+    let url = url.to_owned();
+    tokio::task::spawn_blocking(move || {
+        ide_vcs::clone_with_env(&url, &dest, None, recurse_submodules, &env, &cancel, &on_output)
+    })
+    .await
+    .map_err(|e| IdeError::internal(e.to_string()))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +493,52 @@ mod tests {
         assert_eq!(env["GIT_CONFIG_KEY_1"], "http.https://gl.example/gitlab/.sslVerify");
         a.insecure = false;
         assert_eq!(gl.git_env(&a).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_clone_uses_the_token_for_that_clone_only() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let host = Host::new(crate::HostConfig::for_test(&base));
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        let origin = base.join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q"]);
+        std::fs::write(origin.join("README.md"), "hello\n").unwrap();
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-qm", "first"]);
+        let account = Account {
+            id: "a".into(),
+            server: "https://gitlab.example".into(),
+            username: "alice".into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::Token,
+            scopes: vec!["api".into()],
+            insecure: false,
+            oauth_app_id: None,
+        };
+        host.gitlab.save(account, &Credential::Token { token: "glpat-clone-secret".into() }).unwrap();
+        let url = format!("file://{}", origin.display());
+
+        let dest = base.join("clones/app");
+        clone(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "hello\n");
+        let config = std::fs::read_to_string(dest.join(".git/config")).unwrap();
+        assert!(!config.contains("glpat-clone-secret") && !config.contains("extraHeader"), "{config}");
+
+        let err = clone(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("not an empty folder"), "{}", err.message);
+        let err = clone(&host, "gone", &url, base.join("other"), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("removed"), "{}", err.message);
     }
 }
