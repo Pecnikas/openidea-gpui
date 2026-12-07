@@ -996,6 +996,18 @@ impl DocView {
         self.rename.is_some()
     }
 
+    /// Copy Reference: the YAML key path at the caret (`jobs.build.steps[0].uses`); elsewhere
+    /// the path from the project root and the caret's line, as `src/main.rs:12`.
+    pub(crate) fn reference(&self, cx: &App) -> String {
+        let state = self.state.read(cx);
+        let pos = lsp::pos_at(state.text(), state.cursor());
+        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(&self.backend.host, &self.backend.window, self.doc, pos) {
+            return path;
+        }
+        let file = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
+        format!("{}:{}", file.display(), pos.line + 1)
+    }
+
     pub(crate) fn word(&self, cx: &App) -> String {
         let state = self.state.read(cx);
         state.text().word_at(state.cursor())
@@ -2644,6 +2656,17 @@ struct DragFrom(EntityId, WeakEntity<DraggedDocTab>);
 impl Global for DragFrom {}
 
 /// The view of the tab being dragged now: none for a drag of something else (a tree row, a Finder file).
+/// A menu hint: `text`, or its last characters after an ellipsis when it is long.
+fn clipped(text: &str) -> String {
+    const MAX: usize = 40;
+    let count = text.chars().count();
+    if count <= MAX {
+        return text.to_owned();
+    }
+    let tail: String = text.chars().skip(count - (MAX - 1)).collect();
+    format!("\u{2026}{tail}")
+}
+
 fn dragged_tab(cx: &App) -> Option<EntityId> {
     let from = cx.try_global::<DragFrom>()?;
     (cx.has_active_drag() && from.1.upgrade().is_some()).then_some(from.0)
@@ -2710,6 +2733,7 @@ mod cmd {
     pub const NEW_WINDOW: usize = 22;
     pub const REOPEN: usize = 23;
     pub const REVEAL: usize = 24;
+    pub const COPY_REFERENCE: usize = 25;
     /// Rows of the File Color submenu: `COLOR + index`, then `CLEAR_COLOR`.
     pub const COLOR: usize = 30;
     pub const CLEAR_COLOR: usize = 37;
@@ -4072,6 +4096,7 @@ impl EditorArea {
                     Some(Row::item(COPY_ABSOLUTE, "Absolute Path")),
                     Some(Row::item(COPY_NAME, "File Name")),
                     inside.then(|| Row::item(COPY_RELATIVE, "Path From Content Root")),
+                    Some(Row::item(COPY_REFERENCE, "Reference").hint(&clipped(&view.read(cx).reference(cx)))),
                 ]
                 .into_iter()
                 .flatten()
@@ -4185,6 +4210,7 @@ impl EditorArea {
             }
             COPY_ABSOLUTE => copy(path.display().to_string(), cx),
             COPY_NAME => copy(view.read(cx).name(), cx),
+            COPY_REFERENCE => copy(view.read(cx).reference(cx), cx),
             COPY_RELATIVE => {
                 if let Some(rel) = self.root.as_ref().and_then(|r| path.strip_prefix(r).ok()) {
                     copy(rel.display().to_string(), cx)

@@ -42,6 +42,7 @@ actions!(
         ToggleCase,
         StartNewLine,
         PasteFromHistory,
+        CopyReference,
     ]
 );
 
@@ -1303,6 +1304,9 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             .collect();
         let out = start_new_line(&text, &sels, &|at| indents[&at].clone());
         state.update(cx, |s, cx| apply(s, out, w, cx));
+    }))
+    .on_action(cx.listener(|this, _: &CopyReference, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(this.reference(cx)));
     }))
     .on_action(cx.listener(|this, _: &PasteFromHistory, _, cx| {
         if this.read_only {

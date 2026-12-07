@@ -1,6 +1,6 @@
-//! YAML anchors (`&name`) and the aliases (`*name`) that refer to them. An alias
-//! refers to the closest anchor of that name before it in the same document; a
-//! later anchor of the same name starts a new binding.
+//! YAML anchors (`&name`) and the aliases (`*name`) that refer to them, and the key
+//! path at a position. An alias refers to the closest anchor of that name before
+//! it in the same document; a later anchor of the same name starts a new binding.
 use super::ParsedTree;
 use super::lines::{LineIndex, byte_at};
 use ide_core::{Pos, Range};
@@ -51,6 +51,89 @@ impl ParsedTree<'_> {
             aliases: found.aliases.into_iter().map(|(s, e)| lines.range(s, e)).collect(),
         })
     }
+}
+
+impl ParsedTree<'_> {
+    /// The key path of the value or key at `pos` within its document, as Copy Reference
+    /// gives it: keys joined by `.`, `[i]` for a sequence item, and `["key"]` for a key
+    /// holding `.`, `[`, `]`, `"` or a space. None outside any key or item, and under
+    /// a complex (multi-line, flow or alias) key.
+    pub fn yaml_key_path(&self, pos: Pos) -> Option<String> {
+        if self.grammar != "yaml" {
+            return None;
+        }
+        let at = byte_at(self.text, pos)?;
+        let mut node = self.tree.root_node().descendant_for_byte_range(at, at)?;
+        // At the end of a key or value the caret still names it.
+        if at > 0 && matches!(node.kind(), "block_mapping" | "block_node" | "document" | "stream" | "block_sequence") {
+            node = self.tree.root_node().descendant_for_byte_range(at - 1, at - 1)?;
+        }
+        let mut steps = Vec::new();
+        loop {
+            let parent = node.parent();
+            match node.kind() {
+                "block_mapping_pair" | "flow_pair" => {
+                    let key = node.child_by_field_name("key")?;
+                    steps.push(Step::Key(key_name(&self.text[key.byte_range()])?));
+                }
+                "block_sequence_item" => steps.push(Step::Index(item_index(node)?)),
+                "flow_node" if parent.is_some_and(|p| p.kind() == "flow_sequence") => {
+                    steps.push(Step::Index(item_index(node)?))
+                }
+                "document" => break,
+                _ => {}
+            }
+            node = parent?;
+        }
+        if steps.is_empty() {
+            return None;
+        }
+        let mut path = String::new();
+        for step in steps.into_iter().rev() {
+            match step {
+                Step::Index(i) => path.push_str(&format!("[{i}]")),
+                Step::Key(key) if key.contains(['.', '[', ']', '"', ' ']) || key.is_empty() => {
+                    path.push_str(&format!("[{}]", serde_json::Value::String(key)))
+                }
+                Step::Key(key) => {
+                    if !path.is_empty() {
+                        path.push('.');
+                    }
+                    path.push_str(&key);
+                }
+            }
+        }
+        Some(path)
+    }
+}
+
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+/// The position of a sequence item among its parent's items, comments skipped.
+fn item_index(node: Node<'_>) -> Option<usize> {
+    let parent = node.parent()?;
+    let mut cursor = parent.walk();
+    parent.named_children(&mut cursor).filter(|n| n.kind() != "comment").position(|n| n == node)
+}
+
+/// A plain or quoted scalar key as written, unquoted; none for a complex key.
+fn key_name(raw: &str) -> Option<String> {
+    if raw.contains('\n') {
+        return None;
+    }
+    if raw.len() >= 2 && raw.starts_with('\'') && raw.ends_with('\'') {
+        return Some(raw[1..raw.len() - 1].replace("''", "'"));
+    }
+    if raw.starts_with('"') {
+        return serde_json::from_str::<String>(raw).ok();
+    }
+    if raw.starts_with(['{', '[', '*', '&', '!']) {
+        return None;
+    }
+    Some(raw.to_owned())
 }
 
 struct Binding {
@@ -154,6 +237,47 @@ mod tests {
         let text = "ключ: &ä \"v\"\nx: *ä\n";
         let found = anchor(text, 1, 4).unwrap();
         assert_eq!((found.name.as_str(), found.definition, found.aliases), ("ä", r(0, 7, 8), vec![r(1, 4, 5)]));
+    }
+
+    fn key_path(text: &str, line: u32, col: u32) -> Option<String> {
+        let syntax = Syntax::new();
+        syntax.with_parsed(&LanguageId::new("yaml"), text, &|| false, |t| t.yaml_key_path(Pos::new(line, col))).unwrap()
+    }
+
+    const WORKFLOW: &str = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      # setup\n      - uses: actions/checkout@v4\n      - name: Test\n        run: cargo test\n";
+
+    #[test]
+    fn key_paths_through_mappings_and_sequences() {
+        assert_eq!(key_path(WORKFLOW, 6, 8).as_deref(), Some("jobs.build.steps[0].uses"), "on the key");
+        assert_eq!(key_path(WORKFLOW, 6, 20).as_deref(), Some("jobs.build.steps[0].uses"), "in the value");
+        assert_eq!(key_path(WORKFLOW, 6, 34).as_deref(), Some("jobs.build.steps[0].uses"), "at the value's end");
+        assert_eq!(key_path(WORKFLOW, 8, 10).as_deref(), Some("jobs.build.steps[1].run"));
+        assert_eq!(key_path(WORKFLOW, 3, 6).as_deref(), Some("jobs.build.runs-on"));
+        assert_eq!(key_path(WORKFLOW, 2, 3).as_deref(), Some("jobs.build"));
+        assert_eq!(key_path(WORKFLOW, 0, 0).as_deref(), Some("on"));
+        assert_eq!(key_path("# only a comment\n", 0, 3), None);
+    }
+
+    #[test]
+    fn key_paths_in_flow_collections() {
+        let text = "matrix: {os: [linux, mac], rust: stable}\n";
+        assert_eq!(key_path(text, 0, 22).as_deref(), Some("matrix.os[1]"));
+        assert_eq!(key_path(text, 0, 28).as_deref(), Some("matrix.rust"));
+    }
+
+    #[test]
+    fn key_paths_stay_in_their_document() {
+        let text = "kind: Service\n---\nkind: Deployment\nspec:\n  replicas: 2\n";
+        assert_eq!(key_path(text, 4, 4).as_deref(), Some("spec.replicas"));
+        assert_eq!(key_path(text, 0, 1).as_deref(), Some("kind"));
+    }
+
+    #[test]
+    fn quoted_keys_and_keys_with_dots() {
+        let text = "'it''s':\n  \"a.b\": 1\n  \"plain\": [x]\n";
+        assert_eq!(key_path(text, 1, 3).as_deref(), Some("it's[\"a.b\"]"));
+        assert_eq!(key_path(text, 2, 12).as_deref(), Some("it's.plain[0]"));
+        assert_eq!(key_path("? [a, b]\n: 1\n", 1, 2), None, "a complex key has no path");
     }
 
     #[test]

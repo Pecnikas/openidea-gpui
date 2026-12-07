@@ -1,10 +1,11 @@
-//! YAML anchors and aliases from the syntax tree: Go to Definition from `*alias` to
-//! its `&anchor`, highlights and usages of an anchor binding. yaml-language-server
-//! answers none of these (its definition lands on the anchored value, not the name).
+//! YAML from the syntax tree: Go to Definition from `*alias` to its `&anchor`,
+//! highlights and usages of an anchor binding, which yaml-language-server does not
+//! answer (its definition lands on the anchored value, not the name); and the key
+//! path at a position for Copy Reference.
 
 use super::blocking;
 use crate::Host;
-use ide_core::{DocId, Location, Pos};
+use ide_core::{DocId, IdeResult, Location, Pos};
 use ide_language::YamlAnchor;
 use ide_lsp::types::{Highlight, HighlightKind, References};
 use std::path::PathBuf;
@@ -52,4 +53,19 @@ pub(crate) async fn references(
     let (path, anchor) = anchor_at(host, window, doc, pos).await?;
     let ranges = anchor.ranges().skip(usize::from(!include_declaration));
     Some(References { locations: ranges.map(|r| Location::file(path.clone(), r)).collect(), ..Default::default() })
+}
+
+/// The key path at `pos` in YAML document `doc` (`jobs.build.steps[0].uses`); none in
+/// other languages and outside any key. Parses at most once per document version.
+pub fn key_path(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Option<String>> {
+    let project = host.project(window)?;
+    let snap = project.documents.text_snapshot(doc)?;
+    if snap.large || snap.language.as_str() != "yaml" {
+        return Ok(None);
+    }
+    Ok(project
+        .syntax
+        .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| t.yaml_key_path(pos))
+        .ok()
+        .flatten())
 }
