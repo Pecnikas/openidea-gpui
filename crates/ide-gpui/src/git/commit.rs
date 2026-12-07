@@ -979,6 +979,9 @@ impl CommitPanel {
             .border_t_1()
             .border_color(theme.border)
             .child(Textarea::new(&self.message).h(px(64.)))
+            .children(self.workspace.upgrade().and_then(|w| {
+                crate::gitlab::references::reference_row("git-commit-references", &text, w.read(cx).gitlab(), cx)
+            }))
             .child(
                 div()
                     .flex()

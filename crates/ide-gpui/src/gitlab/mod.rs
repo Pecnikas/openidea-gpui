@@ -9,6 +9,7 @@ pub mod create_mr;
 pub mod mr;
 pub mod mr_actions;
 pub mod pipelines;
+pub mod references;
 pub mod review;
 pub mod share;
 
@@ -47,14 +48,24 @@ pub struct GitLab {
     pub link: Option<ProjectLink>,
     /// The account list and link have been read at least once.
     pub loaded: bool,
+    /// Titles of the issues and merge requests that links point to, read on hover.
+    pub titles: Entity<references::RefTitles>,
     generation: u64,
     _task: Option<Task<()>>,
 }
 
 impl GitLab {
     pub fn new(backend: Backend, cx: &mut Context<Self>) -> Self {
-        let mut this =
-            Self { backend, list: AccountList::default(), link: None, loaded: false, generation: 0, _task: None };
+        let titles = cx.new(|_| references::RefTitles::default());
+        let mut this = Self {
+            backend,
+            list: AccountList::default(),
+            link: None,
+            loaded: false,
+            titles,
+            generation: 0,
+            _task: None,
+        };
         this.reload(cx);
         this
     }

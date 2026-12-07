@@ -848,6 +848,14 @@ impl LogPanel {
         .detach();
     }
 
+    /// `text` with its GitLab references (`#12`, `!4`) as links when an account serves a remote.
+    fn linked(&self, id: &'static str, text: String, cx: &App) -> AnyElement {
+        match &self.gitlab {
+            Some((gitlab, _)) => crate::gitlab::references::linked_text(id, text, gitlab, cx),
+            None => text.into_any_element(),
+        }
+    }
+
     /// Replaces `gh api` as the way the checks are read.
     pub fn set_checks_sender(&mut self, sender: ChecksSender) {
         self.checks_sender = Some(sender);
@@ -1690,7 +1698,7 @@ impl LogPanel {
         pane.flex()
             .flex_col()
             .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(c.summary.clone()))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.linked("git-details-summary", c.summary.clone(), cx)))
             .when(c.message.trim() != c.summary.trim(), |d| {
                 d.child(
                     div()
@@ -1700,7 +1708,7 @@ impl LogPanel {
                         .flex_none()
                         .overflow_y_scroll()
                         .whitespace_normal()
-                        .child(c.message.trim().to_owned()),
+                        .child(self.linked("git-details-message-text", c.message.trim().to_owned(), cx)),
                 )
             })
             .child(div().flex().flex_row().flex_wrap().gap(px(4.)).children(self.chips(&c.refs, &remotes, cx)))

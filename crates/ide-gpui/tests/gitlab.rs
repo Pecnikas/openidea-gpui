@@ -575,3 +575,53 @@ fn pipelines_show_their_jobs_and_coloured_logs_and_ask_before_a_retry_or_cancel(
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel Pipeline", window, cx)));
     rig.until("the cancel", |_| !m.server.requests_to("POST", &cancel).is_empty());
 }
+
+#[gpui_kit::test]
+fn references_in_messages_link_to_gitlab_and_show_their_title_on_hover(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::FIXTURE_PROJECT_ID;
+    let m = mock(|s| {
+        let issue = r#"{"iid":12,"title":"Crash when the log is empty","state":"opened"}"#;
+        s.on("GET", &format!("/api/v4/projects/{FIXTURE_PROJECT_ID}/issues/12"), 200, issue);
+    });
+    let mut rig = linked_rig(cx, &m);
+    std::fs::write(rig.project().join("main.rs"), "fn main() { run() }\n").unwrap();
+    git(&rig.project(), &["commit", "-qam", "Fix #12\n\nSee !8136 and other/lib#7"]);
+
+    // The Git Log details.
+    let git_entity = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    rig.cx.update(|_, cx| git_entity.update(cx, |g, cx| g.load_log(true, cx)));
+    let log = show_log(&mut rig);
+    rig.until("the new commit", |cx| git_entity.read_with(cx, |g, _| g.log.len() == 2));
+    let id = git_entity.read_with(&rig.cx, |g, _| g.log[0].id.clone());
+    rig.cx.update(|_, cx| git_entity.update(cx, |g, cx| g.show_commit(id, cx)));
+    rig.until("the files", |cx| git_entity.read_with(cx, |g, _| !g.commit_files.is_empty()));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("git-details-message").is_some());
+    drop(log);
+
+    // The commit message being written.
+    let commit = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Commit, window, cx));
+        let message = commit.read(cx).message().clone();
+        message.update(cx, |i, cx| i.set_value("Closes #12", window, cx));
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let links = rig.cx.debug_bounds("git-commit-references-links").expect("the references under the message");
+    rig.cx.simulate_mouse_move(
+        gpui_kit::point(links.left() + gpui_kit::px(6.), links.center().y),
+        None,
+        gpui_kit::Modifiers::none(),
+    );
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    rig.cx.run_until_parked();
+    let titles = rig.ws.read_with(&rig.cx, |w, cx| w.gitlab().read(cx).titles.clone());
+    let key = (ide_gitlab::mock::FIXTURE_PROJECT.to_owned(), ide_gitlab::RefKind::Issue, 12);
+    rig.until("the title", |cx| titles.read_with(cx, |t, _| t.get(&key).is_some()));
+    let title = titles.read_with(&rig.cx, |t, _| t.get(&key).cloned()).unwrap().unwrap();
+    assert_eq!(title.title, "Crash when the log is empty");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gitlab-ref-tooltip").is_some(), "the title shows on hover");
+}
