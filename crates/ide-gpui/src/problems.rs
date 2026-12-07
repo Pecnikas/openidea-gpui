@@ -46,6 +46,7 @@ const OPTION_SEVERITY: usize = 1;
 const OPTION_NAME: usize = 2;
 const OPTION_PREVIEW: usize = 3;
 const OPTION_AUTOSCROLL: usize = 4;
+const OPTION_TSC_WATCH: usize = 5;
 
 /// Rows drawn; the rest is counted in the header.
 const MAX_ROWS: usize = 500;
@@ -214,6 +215,31 @@ impl ProblemsPanel {
             Opt::Autoscroll => &mut o.autoscroll,
         };
         *flag = !*flag;
+        cx.notify();
+    }
+
+    /// Problems › TypeScript project errors: the project's own `tsc --watch` (a project setting).
+    pub fn tsc_watch(&self) -> bool {
+        self.backend
+            .host
+            .project(&self.backend.window)
+            .is_ok_and(|p| p.settings.effective().languages.typescript.watch_problems)
+    }
+
+    pub fn set_tsc_watch(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(
+                    &host,
+                    &w,
+                    Project,
+                    "languages.typescript.watchProblems".into(),
+                    on.to_string(),
+                )
+                .map(drop)
+            })
+            .detach();
         cx.notify();
     }
 
@@ -421,6 +447,7 @@ impl Render for ProblemsPanel {
                         cx.notify()
                     })),
             );
+        let tsc_watch = self.menu.is_some() && self.tsc_watch();
         let menu = self.menu.map(|at| {
             let rows = vec![
                 ctxpop::Row::item(OPTION_SORT, "Sort By").when(false),
@@ -429,6 +456,10 @@ impl Render for ProblemsPanel {
                 ctxpop::Row::Sep,
                 ctxpop::Row::item(OPTION_PREVIEW, "Show Preview").active(o.preview),
                 ctxpop::Row::item(OPTION_AUTOSCROLL, "Autoscroll to Source").active(o.autoscroll),
+                ctxpop::Row::Sep,
+                ctxpop::Row::item(OPTION_TSC_WATCH, "TypeScript Project Errors (tsc --watch)")
+                    .active(tsc_watch)
+                    .when(root.is_some()),
             ];
             let (pick, close) = (cx.entity(), cx.entity());
             ctxpop::menu(
@@ -440,6 +471,9 @@ impl Render for ProblemsPanel {
                     Box::new(move |_, _, cx| {
                         panel.update(cx, |this, cx| {
                             this.menu = None;
+                            if id == OPTION_TSC_WATCH {
+                                return this.set_tsc_watch(!tsc_watch, cx);
+                            }
                             let opt = match id {
                                 OPTION_SEVERITY => Opt::BySeverity,
                                 OPTION_NAME => Opt::ByName,
