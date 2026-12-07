@@ -191,8 +191,12 @@ pub struct DoubleShift {
 }
 
 impl DoubleShift {
-    pub fn key(&mut self) {
-        self.last = None;
+    /// A key pressed between the two presses cancels the gesture. GPUI also reports a modifier
+    /// released alone as a keystroke named after it, which is the gesture itself, not a key.
+    pub fn key(&mut self, key: &str) {
+        if !matches!(key, "shift" | "control" | "alt" | "platform" | "function") {
+            self.last = None;
+        }
     }
 
     /// `shift` is whether Shift alone is held now; true when this press completes the gesture.
@@ -1245,10 +1249,21 @@ mod tests {
         assert!(d.modifiers(true, false, at(100)));
         assert!(!d.modifiers(false, false, at(150)));
         assert!(!d.modifiers(true, false, at(200)));
-        d.key();
+        d.key("a");
         assert!(!d.modifiers(false, false, at(210)));
         assert!(!d.modifiers(true, false, at(220)));
         assert!(!d.modifiers(false, false, at(230)));
         assert!(!d.modifiers(true, false, at(800)));
+    }
+
+    #[test]
+    fn the_release_of_shift_reported_as_a_keystroke_does_not_cancel_the_gesture() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut d = DoubleShift::default();
+        assert!(!d.modifiers(true, false, at(0)));
+        assert!(!d.modifiers(false, false, at(50)));
+        d.key("shift");
+        assert!(d.modifiers(true, false, at(100)));
     }
 }

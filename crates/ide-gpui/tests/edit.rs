@@ -439,3 +439,19 @@ fn a_breakpoint_and_an_earlier_save_do_not_keep_the_mark_after_undo(cx: &mut Tes
     assert_eq!(text(&rig), saved);
     rig.until("clean after undo", |r| !dirty(r));
 }
+
+#[gpui_kit::test]
+fn shift_pressed_twice_alone_opens_search_everywhere_on_the_all_tab(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let mut rig = rig_with(cx, &files(&[("a.rs", "ab\ncd\n")]));
+    open(&mut rig, "a.rs");
+    let shift = Modifiers { shift: true, ..Default::default() };
+    for _ in 0..2 {
+        rig.cx.simulate_modifiers_change(shift);
+        rig.cx.simulate_modifiers_change(Modifiers::none());
+    }
+    rig.cx.run_until_parked();
+    let everywhere = rig.ws.read_with(&rig.cx, |w, _| w.everywhere().clone());
+    assert!(everywhere.read_with(&rig.cx, |e, _| e.is_open()));
+    assert_eq!(everywhere.read_with(&rig.cx, |e, _| e.tab()), ide_gpui::everywhere::Tab::All);
+}
