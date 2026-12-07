@@ -42,6 +42,24 @@ The two non-core partial rows are dragging tabs to reorder or split (the inserti
 - Search: Find in Files with masks and history, Search Everywhere.
 - Windows: several project windows in one process; recovery of unsaved files after a crash.
 
+## Roadmap
+
+What is not in the native app yet is tracked as GitHub issues grouped in milestones, and each milestone has an epic issue that lists its issues.
+
+| Milestone | Epic | What |
+| --- | --- | --- |
+| [Kotlin + Gradle](https://github.com/Pecnikas/openidea-gpui/milestone/1) | [#121](https://github.com/Pecnikas/openidea-gpui/issues/121) | run/test/debug depth, Gradle tool window, coverage, refactoring dialogs, Kotest |
+| [Rust + Cargo](https://github.com/Pecnikas/openidea-gpui/milestone/2) | [#122](https://github.com/Pecnikas/openidea-gpui/issues/122) | Cargo tool window and run form, nextest, coverage, profiling, debugger views |
+| [Go](https://github.com/Pecnikas/openidea-gpui/milestone/3) | [#123](https://github.com/Pecnikas/openidea-gpui/issues/123) | go.mod/go.work actions, run fields, goroutines, coverage, pprof |
+| [Git + GitHub](https://github.com/Pecnikas/openidea-gpui/milestone/4) | [#124](https://github.com/Pecnikas/openidea-gpui/issues/124) | pull requests, clone/share, worktrees, rebase plan, patches, submodules, image and directory diff |
+| [GitLab](https://github.com/Pecnikas/openidea-gpui/milestone/5) | [#125](https://github.com/Pecnikas/openidea-gpui/issues/125) | gitlab.com and self-hosted, merge requests, pipelines and job logs |
+| [Settings](https://github.com/Pecnikas/openidea-gpui/milestone/6) | [#126](https://github.com/Pecnikas/openidea-gpui/issues/126) | the Settings window and its pages |
+| [Integrations](https://github.com/Pecnikas/openidea-gpui/milestone/7) | [#127](https://github.com/Pecnikas/openidea-gpui/issues/127) | agents, MCP, databases, Docker, remote development, HTTP client and more |
+| [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | Vim mode, themes, presentation modes |
+| [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
+
+I only plan language work for Kotlin, Rust and Go. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+
 ## Install
 
 1. From the latest release on the Releases page, download `OpenIDEA-GPUI-<version>-macos-arm64.dmg` and its `.dmg.sha256` file. In the download folder, check the file:
@@ -92,7 +110,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 - A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
-- Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development.
+- Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.
 
 ## Relationship to upstream
