@@ -1757,7 +1757,11 @@ impl Tree {
                     .iter()
                     .find(|t| t.kind == crate::targets::Kind::Main)
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite));
-                pick.cloned()
+                let script = pick.is_none().then(|| crate::targets::script(&rel)).flatten();
+                if script.is_some() {
+                    crate::targets::warm_node_version();
+                }
+                pick.cloned().or(script)
             }
             _ => None,
         };

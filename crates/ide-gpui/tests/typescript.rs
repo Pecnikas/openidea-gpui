@@ -52,3 +52,29 @@ fn comment_line_in_a_tsx_file(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "//const a = 1;\nconst b = 2;\n");
 }
+
+/// The configuration of Run 'index.ts' runs the fixture with the Node.js on PATH (skipped without one).
+#[test]
+fn run_index_ts_of_the_fixture() {
+    let Ok(version) = std::process::Command::new("node").arg("--version").output() else { return };
+    let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
+    if ide_gpui::targets::node_type_stripping(&version).is_none() {
+        return eprintln!("Node.js {version} cannot strip types: skipped");
+    }
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
+    let file = fixture.join("src/index.ts").canonicalize().unwrap();
+    let target = ide_gpui::targets::script("src/index.ts").unwrap();
+    ide_gpui::targets::warm_node_version();
+    let config = ide_gpui::targets::config(&target, &file, "src/index.ts").unwrap();
+    let out = std::process::Command::new(&config.command)
+        .args(&config.args)
+        .current_dir(config.cwd.as_ref().unwrap())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("Total"),
+        "{config:?}\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
