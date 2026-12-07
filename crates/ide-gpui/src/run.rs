@@ -107,12 +107,19 @@ impl Render for DraggedTab {
     }
 }
 
+/// A setting the listed configurations are resolved with; `settings.toml` is the file edited by hand.
+fn toolchain_setting(key: &str) -> bool {
+    let under = |root: &str| key == root || key.strip_prefix(root).is_some_and(|rest| rest.starts_with('.'));
+    key.is_empty() || key == "settings.toml" || ["languages", "cmake", "toolchains"].into_iter().any(under)
+}
+
 impl Run {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| {
-            if let BackendEvent::Ide(IdeEvent::RunExited { run, code }) = event {
-                this.exited(*run, *code, cx);
-            }
+        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
+            BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
+            // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
+            _ => {}
         });
         let wrap =
             backend.call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).console.soft_wrap) });
