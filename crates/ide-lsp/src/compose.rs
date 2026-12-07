@@ -1,5 +1,6 @@
-//! Docker Compose and Kubernetes content detection and `yaml-language-server` schema association
-//! for open YAML documents whose filename does not already map them (`*compose*.y(a)ml`).
+//! Docker Compose, Kubernetes and OpenAPI content detection and `yaml-language-server` schema
+//! association for open YAML documents whose filename does not already map them
+//! (`*compose*.y(a)ml`, `openapi.yaml`).
 
 use ide_language::{COMPOSE_SCHEMA_URL, LanguageServerConfig};
 use serde_json::{Value, json};
@@ -220,11 +221,51 @@ pub fn is_kubernetes_content(text: &str) -> bool {
     api_version && kind.as_deref().is_some_and(|k| !k.is_empty() && !NOT_KUBERNETES_KINDS.contains(&k))
 }
 
+/// SchemaStore's OpenAPI 3.x schema (3.0, 3.1 and 3.2 by the `openapi` version).
+pub const OPENAPI_SCHEMA_URL: &str = "https://www.schemastore.org/openapi-3.X.json";
+/// The Swagger 2.0 schema SchemaStore's catalog maps to `swagger.json`.
+pub const SWAGGER_SCHEMA_URL: &str = "https://spec.openapis.org/oas/2.0/schema/2017-08-27";
+
+/// The OpenAPI or Swagger schema of a spec, by its top-level `openapi: 3.x` or
+/// `swagger: "2.0"`; none for one SchemaStore maps by name (`openapi.yaml`, `*.openapi.yml`).
+fn openapi_schema(path: &Path, text: &str) -> Option<&'static str> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let named = ["openapi.yaml", "openapi.yml"].contains(&name.as_str())
+        || name.ends_with(".openapi.yaml")
+        || name.ends_with(".openapi.yml");
+    let mut started = false;
+    for line in text.lines() {
+        // The first document only.
+        if line.trim_end() == "---" {
+            if started {
+                break;
+            }
+            continue;
+        }
+        started |= !line.trim().is_empty() && !line.starts_with('#');
+        let value = |key: &str| {
+            let rest = line.strip_prefix(key)?.strip_prefix(':')?;
+            let rest = rest.split(" #").next().unwrap_or_default().trim();
+            Some(rest.trim_matches(['"', '\'']).to_owned())
+        };
+        if let Some(version) = value("openapi") {
+            return (version.starts_with("3.") && !named).then_some(OPENAPI_SCHEMA_URL);
+        }
+        if let Some(version) = value("swagger") {
+            return (version == "2.0").then_some(SWAGGER_SCHEMA_URL);
+        }
+    }
+    None
+}
+
 /// The `yaml.schemas` key a YAML document is associated with by its content, when its name
-/// does not do that already: the Compose schema or the Kubernetes schema.
+/// does not do that already: the Compose, Kubernetes, OpenAPI or Swagger schema.
 pub fn detected_schema(path: &Path, text: &str) -> Option<&'static str> {
     if is_named_compose_file(path) {
         return None;
+    }
+    if let Some(spec) = openapi_schema(path, text) {
+        return Some(spec);
     }
     if is_compose_content(text) {
         Some(COMPOSE_SCHEMA_URL)
@@ -272,6 +313,19 @@ pub fn configure_detected_schemas(cfg: &mut LanguageServerConfig, files: &[(&str
 mod tests {
     use super::*;
     use ide_language::LanguageRegistry;
+
+    #[test]
+    fn openapi_and_swagger_specs_by_their_version_key() {
+        let spec = |name: &str, text: &str| detected_schema(Path::new(name), text);
+        assert_eq!(spec("/w/petstore.yaml", "openapi: 3.0.3\ninfo: {}\n"), Some(OPENAPI_SCHEMA_URL));
+        assert_eq!(spec("/w/api.yml", "# API\nopenapi: \"3.1.0\"\n"), Some(OPENAPI_SCHEMA_URL));
+        assert_eq!(spec("/w/legacy.yaml", "---\nswagger: '2.0'\n"), Some(SWAGGER_SCHEMA_URL));
+        assert_eq!(spec("/w/two.yaml", "a: 1\n---\nopenapi: 3.0.0\n"), None, "the first document only");
+        assert_eq!(spec("/w/openapi.yaml", "openapi: 3.0.3\n"), None, "SchemaStore maps it by name");
+        assert_eq!(spec("/w/pets.openapi.yml", "openapi: 3.0.3\n"), None);
+        assert_eq!(spec("/w/old.yaml", "openapi: 2.0\n"), None);
+        assert_eq!(spec("/w/x.yaml", "info:\n  openapi: 3.0.0\n"), None, "only a top-level key");
+    }
 
     #[test]
     fn detects_compose_content_and_ignores_other_manifests() {
