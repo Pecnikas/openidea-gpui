@@ -8,6 +8,7 @@ pub mod commit_status;
 pub mod create_mr;
 pub mod mr;
 pub mod mr_actions;
+pub mod pipelines;
 pub mod review;
 pub mod share;
 
@@ -19,7 +20,7 @@ use ide_gitlab::{Account, AccountList, Client};
 use ide_host::gitlab::ProjectLink;
 use std::future::Future;
 
-actions!(gitlab, [ShowAccounts, CloneFromGitLab, ShareOnGitLab, ShowMergeRequests, CreateMergeRequest]);
+actions!(gitlab, [ShowAccounts, CloneFromGitLab, ShareOnGitLab, ShowMergeRequests, CreateMergeRequest, ShowPipelines]);
 
 /// Git › GitLab.
 pub fn menu() -> Menu {
@@ -31,6 +32,7 @@ pub fn menu() -> Menu {
             MenuItem::separator(),
             MenuItem::action("Merge Requests", ShowMergeRequests),
             MenuItem::action("Create Merge Request\u{2026}", CreateMergeRequest),
+            MenuItem::action("Pipelines", ShowPipelines),
             MenuItem::separator(),
             MenuItem::action("Accounts\u{2026}", ShowAccounts),
         ],

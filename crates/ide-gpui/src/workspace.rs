@@ -119,11 +119,12 @@ pub enum ToolId {
     Hierarchy,
     Todo,
     MergeRequests,
+    Pipelines,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 14] = [
+    pub const ALL: [ToolId; 15] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -137,6 +138,7 @@ impl ToolId {
         ToolId::Todo,
         ToolId::Git,
         ToolId::MergeRequests,
+        ToolId::Pipelines,
         ToolId::Hierarchy,
     ];
 
@@ -150,6 +152,7 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::Pipelines => "Pipelines",
             ToolId::MergeRequests => "Merge Requests",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
@@ -183,6 +186,7 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::Pipelines => "toolwindow-services",
             ToolId::MergeRequests => "branch",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
@@ -214,7 +218,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::MergeRequests => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Pipelines | ToolId::MergeRequests => None,
         }
     }
 }
@@ -420,6 +424,15 @@ impl Workspace {
             (
                 ToolId::MergeRequests,
                 cx.new(|cx| crate::gitlab::mr::MrPanel::new(gitlab.clone(), git.clone(), window, cx)).into(),
+            ),
+            (
+                ToolId::Pipelines,
+                cx.new(|cx| {
+                    let mut panel = crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
+                    panel.follow_git(&git, cx);
+                    panel
+                })
+                .into(),
             ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
@@ -861,6 +874,10 @@ impl Workspace {
 
     pub fn merge_requests(&self) -> Entity<crate::gitlab::mr::MrPanel> {
         self.panel(ToolId::MergeRequests).downcast().expect("the merge requests panel")
+    }
+
+    pub fn pipelines(&self) -> Entity<crate::gitlab::pipelines::PipelinesPanel> {
+        self.panel(ToolId::Pipelines).downcast().expect("the pipelines panel")
     }
 
     pub fn gitlab_share(&self) -> &Entity<crate::gitlab::share::ShareDialog> {

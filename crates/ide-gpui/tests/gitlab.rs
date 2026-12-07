@@ -516,3 +516,62 @@ fn a_remote_without_an_account_shows_no_pipeline_column_and_asks_nothing(cx: &mu
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     assert!(overlay.read_with(&rig.cx, |o, _| o.notice().is_none_or(|(l, _)| *l != ide_gpui::prompt::Level::Error)));
 }
+
+#[gpui_kit::test]
+fn pipelines_show_their_jobs_and_coloured_logs_and_ask_before_a_retry_or_cancel(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::{FIXTURE_PIPELINE, FIXTURE_PROJECT_ID};
+    use ide_gpui::gitlab::pipelines::{Target, Verb};
+    let p = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}");
+    let job = 18712775489u64;
+    let m = mock(|s| {
+        s.on("POST", &format!("{p}/jobs/{job}/retry"), 201, r#"{"id":1,"name":"unit tests","status":"pending"}"#);
+        s.on(
+            "POST",
+            &format!("{p}/pipelines/{FIXTURE_PIPELINE}/cancel"),
+            200,
+            r#"{"id":3163635291,"status":"canceled"}"#,
+        );
+    });
+    let mut rig = linked_rig(cx, &m);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.pipelines());
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Pipelines, window, cx))
+    });
+    rig.until("the pipelines", |cx| panel.read_with(cx, |p, _| !p.pipelines().is_empty()));
+    let asked = m.server.requests_to("GET", &format!("{p}/pipelines?"));
+    assert!(asked.iter().any(|r| r.target.contains("ref=main")), "the current branch: {asked:?}");
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(FIXTURE_PIPELINE, cx)));
+    rig.until("the jobs", |cx| panel.read_with(cx, |p, _| !p.jobs().is_empty()));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open_job(job, cx)));
+    rig.until("the log", |cx| panel.read_with(cx, |p, _| !p.trace().is_empty()));
+    panel.read_with(&rig.cx, |p, _| {
+        assert!(p.trace().iter().any(|l| l.spans.iter().any(|s| s.fg.is_some())), "ANSI colours are kept");
+        assert!(p.trace().iter().any(|l| l.section.is_some()), "sections fold");
+    });
+
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.ask(Verb::Retry, Target::Job(job), window, cx)));
+    rig.cx.run_until_parked();
+    assert!(overlay.read_with(&rig.cx, |o, _| o.title().is_some_and(|t| t.starts_with("Retry"))));
+    assert!(m.server.requests_to("POST", &format!("{p}/jobs/")).is_empty(), "nothing before the answer");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Retry", window, cx)));
+    rig.until("the retry", |cx| panel.read_with(cx, |p, _| p.status().is_some()));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.status().cloned()), Some((true, "Started job unit tests".to_owned())));
+    assert_eq!(m.server.requests_to("POST", &format!("{p}/jobs/{job}/retry")).len(), 1);
+
+    let cancel = format!("{p}/pipelines/{FIXTURE_PIPELINE}/cancel");
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| p.ask(Verb::Cancel, Target::Pipeline(FIXTURE_PIPELINE), window, cx))
+    });
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.cx.run_until_parked();
+    assert!(m.server.requests_to("POST", &cancel).is_empty(), "dismissed");
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| p.ask(Verb::Cancel, Target::Pipeline(FIXTURE_PIPELINE), window, cx))
+    });
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel Pipeline", window, cx)));
+    rig.until("the cancel", |_| !m.server.requests_to("POST", &cancel).is_empty());
+}

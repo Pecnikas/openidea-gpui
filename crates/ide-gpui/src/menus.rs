@@ -211,6 +211,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.gitlab_accounts().update(cx, |d, cx| d.open(window, cx))
     });
     on!(true, crate::gitlab::ShowMergeRequests, |this, window, cx| this.open_tool(ToolId::MergeRequests, window, cx));
+    on!(true, crate::gitlab::ShowPipelines, |this, window, cx| this.open_tool(ToolId::Pipelines, window, cx));
     on!(project == Some(true), crate::gitlab::CreateMergeRequest, |this, window, cx| {
         this.show_create_merge_request(window, cx)
     });
