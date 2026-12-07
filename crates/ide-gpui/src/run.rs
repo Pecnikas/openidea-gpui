@@ -14,6 +14,7 @@ use crate::prompt::{Choice, Prompt};
 use crate::runtypes::{self, Control, Params};
 use crate::serial::Serial;
 use crate::term::{Feed, TermView, pipe};
+use crate::jsrecords::RecordFilter;
 use crate::testtree::{self, TestEvt, TestPanel};
 use crate::theme::{self, metrics};
 use crate::workspace::{ToolId, Workspace};
@@ -792,11 +793,23 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
+        // The records of the IDE's JS test reporter are the test tree's, not the console's.
+        let records = testtree::records_runner(&config).map(|_| std::sync::Mutex::new(RecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
                     feed.lock().unwrap().push(text);
                 }
+                let chunk = match (&records, chunk) {
+                    (Some(filter), OutputChunk::Stdout { text }) => {
+                        let text = filter.lock().unwrap().filter(&text);
+                        if text.is_empty() {
+                            return;
+                        }
+                        OutputChunk::Stdout { text }
+                    }
+                    (_, chunk) => chunk,
+                };
                 if let (Some(ports), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&ports, &chunk) {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());

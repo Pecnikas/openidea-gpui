@@ -94,3 +94,203 @@ fn a_package_json_script_runs_from_its_line_as_the_detected_configuration(cx: &m
         v.read_with(cx, |v, _| v.decor.marks.run_state(3) == Some(ide_gpui::testtree::Status::Passed))
     });
 }
+
+/// The files of `fixtures/<name>` (without `node_modules`), for `rig_with`.
+fn fixture(name: &str) -> Vec<(String, Vec<u8>)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
+    let mut out = Vec::new();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                if e.file_name() != "node_modules" {
+                    dirs.push(path);
+                }
+            } else {
+                let rel = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+fn rig_of(cx: &mut TestAppContext, name: &str) -> Rig {
+    let files = fixture(name);
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    let mut rig = rig_with(cx, &files);
+    let modules =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name).join("node_modules");
+    if modules.is_dir() {
+        std::os::unix::fs::symlink(modules, rig.project().join("node_modules")).unwrap();
+    }
+    rig.trust();
+    rig
+}
+
+fn tab_of(rig: &Rig, run: &Entity<Run>, id: &str) -> Option<usize> {
+    run.read_with(&rig.cx, |r, _| (0..).map_while(|i| r.tab_config(i)).position(|c| c.id == id))
+}
+
+/// The detected `npm run test` of the fixture, failing on purpose (`OPENIDEA_FAIL`), started from the run list:
+/// its tab.
+fn run_failing_tests(rig: &mut Rig, run: &Entity<Run>) -> usize {
+    let r = run.clone();
+    rig.until("the detected test script", |cx| r.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == "npm:test")));
+    let mut config = run.read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.id == "npm:test").unwrap().clone());
+    config.env.insert("OPENIDEA_FAIL".into(), "1".into());
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
+    rig.cx.run_until_parked();
+    let tab = tab_of(rig, run, "npm:test").expect("the run's tab");
+    let r = run.clone();
+    rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(tab).is_some()));
+    rig.cx.run_until_parked();
+    tab
+}
+
+fn tree(rig: &Rig, run: &Entity<Run>, tab: usize) -> Entity<ide_gpui::testtree::TestPanel> {
+    run.read_with(&rig.cx, |r, _| r.tests(tab).cloned().expect("a test tree"))
+}
+
+fn names(rig: &Rig, panel: &Entity<ide_gpui::testtree::TestPanel>) -> Vec<(String, usize)> {
+    panel.read_with(&rig.cx, |p, _| p.row_names())
+}
+
+fn click(rig: &mut Rig, id: &str, count: usize) {
+    let selector: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {id}")).center();
+    for count in 1..=count {
+        let (button, modifiers) = (gpui_kit::MouseButton::Left, Default::default());
+        rig.cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: count,
+            first_mouse: false,
+        });
+        rig.cx.simulate_event(gpui_kit::MouseUpEvent { position: at, button, modifiers, click_count: count });
+    }
+    rig.cx.run_until_parked();
+}
+
+/// A double click on a test row opens its file at the declaration.
+fn opens_at(rig: &mut Rig, row: &str, file: &str, line: u32) {
+    click(rig, row, 2);
+    let ws = rig.ws.clone();
+    let file = file.to_owned();
+    rig.until("the test's file", |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path.ends_with(&file)))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let caret = view.read_with(&rig.cx, |v, cx| {
+        let s = v.state.read(cx);
+        s.text().to_string()[..s.cursor()].matches('\n').count() as u32
+    });
+    assert_eq!(caret, line - 1, "the caret is on the test's line");
+}
+
+#[gpui_kit::test]
+fn node_test_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx: &mut TestAppContext) {
+    if !has("npm") {
+        eprintln!("skipped: no npm on PATH");
+        return;
+    }
+    let mut rig = rig_of(cx, "node-test-app");
+    let run = run(&rig);
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (4, 1), "{counts:?}");
+    let failed = "intentionally fails (set OPENIDEA_FAIL=1)";
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [["test/inventory.test.js", "inventory", failed]]);
+    let shown: Vec<String> = names(&rig, &panel).into_iter().map(|r| r.0).collect();
+    assert_eq!(shown, ["test/inventory.test.js", "inventory", failed], "the failed test under its file and suite");
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    click(&mut rig, &format!("test-row-{failed}"), 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("1 !== 2")), "the failure's message: {out:?}");
+    let console = output(&rig, &run);
+    assert!(console.contains("intentionally fails") && !console.contains("@@openidea"), "{console}");
+    opens_at(&mut rig, &format!("test-row-{failed}"), "test/inventory.test.js", 20);
+
+    click(&mut rig, "tests-rerun-failed", 1);
+    let r = run.clone();
+    rig.until("the rerun", |cx| r.read_with(cx, |r, _| r.exit_code(tab).is_some_and(|c| c.is_some())));
+    let config = run.read_with(&rig.cx, |r, _| r.tab_config(tab).cloned().unwrap());
+    assert_eq!(config.args, ["run", "test", "--", "test/inventory.test.js"]);
+    assert!(
+        config.env["NODE_OPTIONS"]
+            .ends_with(r#"--test-name-pattern="^(?:inventory intentionally fails \\(set OPENIDEA_FAIL=1\\))$""#),
+        "{:?}",
+        config.env
+    );
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("the rerun's tree", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (0, 1), "only the failed test ran: {counts:?}");
+}
+
+#[gpui_kit::test]
+fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(cx: &mut TestAppContext) {
+    let modules =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mocha-app/node_modules/.bin/mocha");
+    if !has("npm") || !modules.exists() {
+        eprintln!("skipped: no npm, or no Mocha in fixtures/mocha-app (npm install there)");
+        return;
+    }
+    let mut rig = rig_of(cx, "mocha-app");
+    let run = run(&rig);
+    open(&mut rig, "test/pricing.spec.js");
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let v = view.clone();
+    rig.until("the test icons", |cx| v.read_with(cx, |v, _| v.decor.marks.run_rows().len() == 8));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let text = std::fs::read_to_string(rig.project().join("test/pricing.spec.js")).unwrap();
+    let at = text.find("it(\"rejects").unwrap();
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
+    let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
+    assert_eq!(ide_gpui::targets::title(&target), "Run 'pricing > withTax > rejects a negative rate'");
+    rig.cx.simulate_keystrokes("ctrl-shift-r");
+    let r = run.clone();
+    rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
+    let config = run.read_with(&rig.cx, |r, _| r.tab_config(0).cloned().unwrap());
+    assert_eq!(config.args, ["test/pricing.spec.js", "--grep", "^pricing withTax rejects a negative rate$"]);
+    assert!(config.command.ends_with("node_modules/.bin/mocha"), "{}", config.command);
+    let panel = tree(&rig, &run, 0);
+    let p = panel.clone();
+    rig.until("the result", |cx| p.read_with(cx, |p, _| p.counts().passed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (1, 0, 0), "only that test ran: {counts:?}");
+    let v = view.clone();
+    rig.until("the passed icon", |cx| {
+        v.read_with(cx, |v, _| v.decor.marks.run_state(9) == Some(ide_gpui::testtree::Status::Passed))
+    });
+
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("the failed test", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let failed = "intentionally fails (set OPENIDEA_FAIL=1)";
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [["test/pricing.spec.js", "pricing", failed]]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 4);
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    click(&mut rig, &format!("test-row-{failed}"), 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("11 !== 11.5")), "the failure's message: {out:?}");
+    opens_at(&mut rig, &format!("test-row-{failed}"), "test/pricing.spec.js", 25);
+
+    click(&mut rig, "tests-rerun-failed", 1);
+    let r = run.clone();
+    rig.until("the rerun", |cx| r.read_with(cx, |r, _| r.exit_code(tab).is_some_and(|c| c.is_some())));
+    let config = run.read_with(&rig.cx, |r, _| r.tab_config(tab).cloned().unwrap());
+    let grep = r"^(?:pricing intentionally fails \(set OPENIDEA_FAIL=1\))$";
+    assert_eq!(config.args, ["run", "test", "--", "test/pricing.spec.js", "--grep", grep]);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("the rerun's tree", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 0, "only the failed test ran");
+}
