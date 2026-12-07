@@ -1,0 +1,112 @@
+//! The memory indicator of the status bar (the web's `MemoryStatus.tsx`): the footprint of the IDE process and
+//! of the processes it started, sampled off the UI thread. Hidden by default; the status bar menu shows it.
+
+use std::time::Duration;
+
+/// Status bar widget id, as the web's `MEMORY_WIDGET` (`appearance.statusBarWidgets`).
+pub const WIDGET: &str = "perf.memory";
+/// How often the indicator samples (`METRICS_INTERVAL_MS`).
+pub const INTERVAL: Duration = Duration::from_secs(5);
+
+const KB: f64 = 1024.;
+const MB: f64 = KB * 1024.;
+const GB: f64 = MB * 1024.;
+
+fn trim(n: f64) -> String {
+    let s = format!("{n:.1}");
+    s.strip_suffix(".0").map(str::to_owned).unwrap_or(s)
+}
+
+/// `512B`, `12K`, `412M`, `1.9G` (binary units, as IDEA's indicator and the web's `formatBytes`).
+pub fn format_bytes(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b < KB {
+        return format!("{bytes}B");
+    }
+    if b < MB {
+        return format!("{}K", (b / KB).round());
+    }
+    let m = (b / MB).round();
+    if m < 1024. { format!("{m}M") } else { format!("{}G", trim(b / GB)) }
+}
+
+/// `560 MB`, `1.1 GB` (the web's `formatSize`).
+pub fn format_size(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b < KB {
+        return format!("{bytes} B");
+    }
+    if b < MB {
+        return format!("{} KB", (b / KB).round());
+    }
+    let m = (b / MB).round();
+    if m < 1024. { format!("{m} MB") } else { format!("{} GB", trim(b / GB)) }
+}
+
+/// One reading of the indicator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sample {
+    /// The IDE process itself.
+    pub app: u64,
+    /// Language servers, runs, terminals and other processes it started.
+    pub processes: u64,
+}
+
+impl Sample {
+    /// Status bar text: `OpenIDEA 560M`.
+    pub fn label(&self) -> String {
+        format!("OpenIDEA {}", format_bytes(self.app))
+    }
+
+    /// Tooltip: `OpenIDEA 560 MB · processes 80 MB`.
+    pub fn tooltip(&self) -> String {
+        let mut text = format!("OpenIDEA {}", format_size(self.app));
+        if self.processes > 0 {
+            text.push_str(&format!(" \u{b7} processes {}", format_size(self.processes)));
+        }
+        text.push_str(". Click to release free memory");
+        text
+    }
+}
+
+/// Reads the footprint of this process and its descendants; blocking, call off the UI thread.
+pub fn sample() -> Option<Sample> {
+    use ide_workspace::memory::{ProcessTable, footprint_bytes};
+    let me = std::process::id();
+    let app = footprint_bytes(me)?;
+    let table = ProcessTable::snapshot();
+    let processes = table.tree(me).into_iter().filter(|pid| *pid != me).filter_map(footprint_bytes).sum();
+    Some(Sample { app, processes })
+}
+
+/// What a click does: hands the pages the allocator freed back to the OS, then reads again.
+pub fn collect() -> Option<Sample> {
+    ide_core::memory::release_free_pages();
+    sample()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn sizes_read_as_the_web_formats_them() {
+        assert_eq!(format_bytes(512), "512B");
+        assert_eq!(format_bytes(12 * 1024), "12K");
+        assert_eq!(format_bytes(412 * 1024 * 1024), "412M");
+        assert_eq!(format_bytes((1.9 * GB) as u64), "1.9G");
+        assert_eq!(format_bytes((1023.6 * MB) as u64), "1G");
+        assert_eq!(format_size(560 * 1024 * 1024), "560 MB");
+        assert_eq!(format_size((1.1 * GB) as u64), "1.1 GB");
+        let s = Sample { app: 560 << 20, processes: 80 << 20 };
+        assert_eq!(s.label(), "OpenIDEA 560M");
+        assert!(s.tooltip().starts_with("OpenIDEA 560 MB \u{b7} processes 80 MB"));
+    }
+
+    #[test]
+    fn this_process_has_a_footprint() {
+        let s = sample().expect("a sample of this process");
+        assert!(s.app > 1 << 20, "{s:?}");
+    }
+}

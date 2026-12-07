@@ -47,6 +47,7 @@ const LINE_ENDINGS: [(&str, &str, LineEnding); 3] = [
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
+    Memory,
     Servers,
     Tasks,
     Caret,
@@ -62,6 +63,7 @@ impl Item {
     pub fn priority(self) -> u32 {
         match self {
             Item::Tasks => 0,
+            Item::Memory => 10,
             Item::Servers => 90,
             Item::Caret => 20,
             Item::LineEnding => 30,
@@ -72,7 +74,8 @@ impl Item {
         }
     }
 
-    const ALL: [Item; 8] = [
+    const ALL: [Item; 9] = [
+        Item::Memory,
         Item::Servers,
         Item::Tasks,
         Item::Caret,
@@ -85,6 +88,7 @@ impl Item {
 
     fn name(self) -> &'static str {
         match self {
+            Item::Memory => "memory",
             Item::Servers => "servers",
             Item::Tasks => "tasks",
             Item::Caret => "caret",
@@ -95,6 +99,11 @@ impl Item {
             Item::Branch => "branch",
         }
     }
+}
+
+/// Whether `appearance.statusBarWidgets` shows the memory indicator (hidden by default, as on the web).
+fn memory_shown(cx: &App) -> bool {
+    Backend::appearance(cx).and_then(|a| a.status_bar_widgets.get(crate::memory::WIDGET).copied()).unwrap_or(false)
 }
 
 /// The items that go into the overflow popup: the lowest priorities first, until the rest and the
@@ -140,6 +149,13 @@ pub struct StatusBar {
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    /// The memory indicator: shown, its last reading and the task that keeps reading.
+    memory_shown: bool,
+    memory: Option<crate::memory::Sample>,
+    memory_poll: Option<gpui_kit::Task<()>>,
+    collected: usize,
+    /// The status bar menu (right click): where it opened.
+    menu: Option<Point<Pixels>>,
     _subscription: Subscription,
 }
 
@@ -155,6 +171,12 @@ impl StatusBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, _, cx| {
+            if let BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) = event {
+                let shown = memory_shown(cx);
+                if shown != this.memory_shown {
+                    this.show_memory(shown, cx);
+                }
+            }
             if let BackendEvent::Ide(IdeEvent::Task { id, title, message, fraction, done, cancellable }) = event {
                 this.upsert(
                     Task {
@@ -177,7 +199,7 @@ impl StatusBar {
             }
         })
         .detach();
-        Self {
+        let mut bar = Self {
             search,
             workspace,
             editors,
@@ -188,8 +210,93 @@ impl StatusBar {
             tasks: Vec::new(),
             open: None,
             more: false,
+            memory_shown: false,
+            memory: None,
+            memory_poll: None,
+            collected: 0,
+            menu: None,
             _subscription: subscription,
+        };
+        bar.show_memory(memory_shown(cx), cx);
+        bar
+    }
+
+    /// Shows or hides the memory indicator; while shown it reads the memory every few seconds.
+    fn show_memory(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.memory_shown = shown;
+        self.memory_poll = shown.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let sample = cx.background_executor().spawn(async { crate::memory::sample() }).await;
+                    if this
+                        .update(cx, |this, cx| {
+                            this.memory = sample;
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    cx.background_executor().timer(crate::memory::INTERVAL).await;
+                }
+            })
+        });
+        if !shown {
+            self.memory = None;
         }
+        cx.notify();
+    }
+
+    /// The memory indicator's click: frees what the allocator holds back and reads again.
+    pub fn collect_memory(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async { crate::memory::collect() });
+        cx.spawn(async move |this, cx| {
+            let sample = task.await;
+            this.update(cx, |this, cx| {
+                this.collected += 1;
+                if this.memory_shown {
+                    this.memory = sample.or(this.memory);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn memory(&self) -> Option<crate::memory::Sample> {
+        self.memory.filter(|_| self.memory_shown)
+    }
+
+    /// How many times a click freed memory.
+    pub fn collected(&self) -> usize {
+        self.collected
+    }
+
+    pub fn memory_shown(&self) -> bool {
+        self.memory_shown
+    }
+
+    /// The status bar menu's "Memory Indicator": shows or hides it and stores `appearance.statusBarWidgets`.
+    pub fn toggle_memory_widget(&mut self, cx: &mut Context<Self>) {
+        let shown = !self.memory_shown;
+        self.menu = None;
+        self.show_memory(shown, cx);
+        let mut widgets = Backend::appearance(cx).map(|a| a.status_bar_widgets).unwrap_or_default();
+        widgets.insert(crate::memory::WIDGET.to_owned(), shown);
+        let json = serde_json::to_string(&widgets).unwrap_or_else(|_| "{}".into());
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Global;
+                ide_host::ops::project::settings_set(&host, &w, Global, "appearance.statusBarWidgets".into(), json)
+                    .map(drop)
+            })
+            .detach();
+    }
+
+    pub fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some(at);
+        cx.notify();
     }
 
     fn upsert(&mut self, task: Task, cx: &mut Context<Self>) {
@@ -308,6 +415,7 @@ impl StatusBar {
             }
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
+            Item::Memory => self.memory().map(|m| m.label()),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
         }
     }
@@ -497,6 +605,7 @@ impl StatusBar {
                 d.child(icons::icon_tinted(name, px(14.), tint, cx))
             })
             .when(!matches!(item, Item::ReadOnly | Item::Tasks | Item::Servers), |d| d.child(label))
+            .when_some(self.memory().filter(|_| item == Item::Memory), |d, m| d.tooltip(theme::tooltip(m.tooltip())))
             .on_click(cx.listener(move |this, _, window, cx| match item {
                 Item::Caret => {
                     this.close(cx);
@@ -506,6 +615,7 @@ impl StatusBar {
                     });
                 }
                 Item::ReadOnly => this.toggle_read_only(window, cx),
+                Item::Memory => this.collect_memory(cx),
                 Item::Encoding => {
                     this.search.update(cx, |s, cx| {
                         s.set_value("", window, cx);
@@ -532,6 +642,7 @@ impl StatusBar {
                 .debug_selector(move || sel.clone())
         };
         Some(match item {
+            Item::Memory => return None,
             Item::Servers => {
                 let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
@@ -813,7 +924,35 @@ impl Render for StatusBar {
                     ))
                 })
         });
+        let menu = self.menu.map(|at| {
+            let me = cx.entity();
+            let (pick, close) = (me.clone(), me);
+            crate::ctxpop::menu(
+                "status-menu",
+                at,
+                &[crate::ctxpop::Row::item(0, "Memory Indicator").active(self.memory_shown)],
+                move |_| {
+                    let bar = pick.clone();
+                    Box::new(move |_, _, cx| bar.update(cx, |b, cx| b.toggle_memory_widget(cx)))
+                },
+                move |_, cx| {
+                    close.update(cx, |b, cx| {
+                        b.menu = None;
+                        cx.notify();
+                    })
+                },
+                cx,
+            )
+            .into_any_element()
+        });
         div()
+            .id("status-bar")
+            .debug_selector(|| "status-bar".into())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| this.open_menu(e.position, cx)),
+            )
+            .children(menu)
             .flex()
             .flex_row()
             .items_center()
