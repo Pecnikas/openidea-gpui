@@ -214,6 +214,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::modes::ToggleZenMode, |this, window, cx| {
         this.toggle_view_mode(crate::modes::Mode::Zen, window, cx)
     });
+    on!(true, crate::wintabs::MergeAllWindows, |_this, window, _cx| window.merge_all_windows());
+    on!(true, crate::wintabs::MoveTabToNewWindow, |_this, window, _cx| window.move_tab_to_new_window());
+    on!(true, crate::wintabs::ShowAllTabs, |_this, window, _cx| window.toggle_window_tab_overview());
+    on!(true, crate::tbdialog::CustomizeMainToolbar, |this, window, cx| this.customize_main_toolbar(window, cx));
     on!(true, crate::modes::TogglePresentationAssistant, |this, _, cx| this.toggle_presentation_assistant(cx));
     on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
     on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
@@ -240,6 +244,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
     ];
     items.extend(crate::modes::menu_items());
+    items.push(MenuItem::action("Customize Main Toolbar\u{2026}", crate::tbdialog::CustomizeMainToolbar));
     items.extend([
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
@@ -299,7 +304,7 @@ pub fn menus() -> Vec<Menu> {
         run.push(MenuItem::separator());
         run.extend(debug);
     }
-    vec![
+    let mut menus = vec![
         menu("OpenIDEA GPUI", vec![MenuItem::action("Quit", Quit)]),
         menu(
             "File",
@@ -402,5 +407,10 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),
-    ]
+    ];
+    let window = crate::wintabs::menu_items();
+    if !window.is_empty() {
+        menus.push(menu("Window", window));
+    }
+    menus
 }

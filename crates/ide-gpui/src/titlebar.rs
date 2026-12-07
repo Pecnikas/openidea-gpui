@@ -29,6 +29,7 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: None,
+        tabbing_identifier: crate::wintabs::tabbing_identifier(),
         ..gpui_kit::component::TitleBar::window_options()
     }
 }

@@ -278,8 +278,9 @@ pub struct Workspace {
     pinned: std::collections::HashSet<ToolId>,
     more: Option<Point<Pixels>>,
     stripe_menu: Option<(ToolId, Point<Pixels>)>,
-    gear: Option<Point<Pixels>>,
-    toolbar_menu: Option<Point<Pixels>>,
+    pub(crate) gear: Option<Point<Pixels>>,
+    pub(crate) toolbar_menu: Option<Point<Pixels>>,
+    pub(crate) toolbar_dialog: Option<WeakEntity<crate::tbdialog::ToolbarDialog>>,
     /// View > Recent Changes: where the list stands and its entries (newest first).
     recent: Option<(Point<Pixels>, Vec<ide_workspace::HistoryEntry>)>,
     recent_marked: Option<PathBuf>,
@@ -636,6 +637,7 @@ impl Workspace {
             stripe_menu: None,
             gear: None,
             toolbar_menu: None,
+            toolbar_dialog: None,
             recent: None,
             recent_marked: None,
             maximized: None,
@@ -1248,8 +1250,19 @@ impl Workspace {
 
     /// Customize Main Toolbar: shows or hides the widget `id` (`None` restores the default toolbar) and stores `appearance.mainToolbar`.
     fn customize_toolbar(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = cx.global::<theme::Setting>().main_toolbar.clone();
+        self.set_main_toolbar(id.map(|id| toolbar::toggle(saved.as_ref(), id)), window, cx);
+    }
+
+    /// Saves the title bar layout (`appearance.mainToolbar`); `None` is the default one.
+    pub fn set_main_toolbar(
+        &mut self,
+        layout: Option<ide_core::settings::MainToolbarSettings>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut setting = cx.global::<theme::Setting>().clone();
-        setting.main_toolbar = id.map(|id| toolbar::toggle(setting.main_toolbar.as_ref(), id));
+        setting.main_toolbar = layout;
         let json = serde_json::to_string(&setting.main_toolbar).unwrap_or_else(|_| "null".into());
         theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
         self.backend
@@ -1274,11 +1287,15 @@ impl Workspace {
             .map(|(i, (id, label, _))| Row::item(base + i, *label).active(toolbar::shown(&layout, id)))
             .collect();
         rows.push(Row::Sep);
+        rows.push(Row::item(base + 101, "Customize Toolbar\u{2026}"));
         rows.push(Row::item(base + 100, "Reset to Default"));
         rows
     }
 
     fn pick_toolbar(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if id == 101 {
+            return self.customize_main_toolbar(window, cx);
+        }
         let widget = (id < 100).then(|| toolbar::WIDGETS[id % 10].0);
         self.customize_toolbar(widget, window, cx);
     }
