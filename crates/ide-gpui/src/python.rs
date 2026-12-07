@@ -801,6 +801,111 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
     Some(out)
 }
 
+// --- The Interpreter field of the Python run form (`interpreterField` of `features/run/pythonTypes.ts`) ---
+
+/// The Interpreter choice that shows the Command field (`uv`, `poetry`, a relative path).
+pub const CUSTOM_INTERPRETER: &str = "custom";
+
+fn is_plain_python(command: &str) -> bool {
+    matches!(command, "python" | "python3")
+}
+
+/// An executable the host runs as an interpreter of its own (`python`, `python3`, `python3.12`).
+fn is_python_executable(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let version = name.strip_prefix("python3").or_else(|| (name == "python").then_some(""));
+    version.is_some_and(|v| {
+        v.is_empty() || v.strip_prefix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The Interpreter field's value: `""` (Project default), an interpreter's path, or
+/// [`CUSTOM_INTERPRETER`]. The command is what runs; `interpreter` only records a choice the command
+/// cannot tell, so configurations made before the field open with the choice their command means.
+pub fn interpreter_choice(params: &crate::runtypes::Params) -> String {
+    let command = params.get("command").map_or("", |c| c.trim());
+    let chosen = params.get("interpreter").map_or("", String::as_str);
+    if chosen == CUSTOM_INTERPRETER || (!chosen.is_empty() && chosen == command) {
+        return chosen.to_owned();
+    }
+    if command.is_empty() || is_plain_python(command) {
+        return String::new();
+    }
+    if command.starts_with('/') && is_python_executable(command) {
+        command.to_owned()
+    } else {
+        CUSTOM_INTERPRETER.to_owned()
+    }
+}
+
+/// `params` after choosing `choice`: Project default runs a plain `python3`, which the host swaps for the
+/// project interpreter at launch; an interpreter runs as itself.
+pub fn choose_interpreter(choice: &str, params: &crate::runtypes::Params) -> crate::runtypes::Params {
+    let mut out = params.clone();
+    out.remove("interpreter");
+    match choice {
+        CUSTOM_INTERPRETER => {
+            out.insert("interpreter".into(), CUSTOM_INTERPRETER.into());
+        }
+        "" => {
+            out.insert("command".into(), "python3".into());
+        }
+        path => {
+            out.insert("interpreter".into(), path.into());
+            out.insert("command".into(), path.into());
+        }
+    }
+    out
+}
+
+/// The Command field shows for the Custom command choice.
+pub fn custom_command_visible(params: &crate::runtypes::Params) -> bool {
+    interpreter_choice(params) == CUSTOM_INTERPRETER
+}
+
+/// The detected interpreters (those removed from the list left out) as (path, label), and the chosen one
+/// when detection misses it: by its name if it still runs, else marked as not found. None when the
+/// project interpreter is a run target's: a local path would not run there.
+pub async fn interpreter_options(
+    host: &std::sync::Arc<ide_host::Host>,
+    window: &str,
+    chosen: &str,
+) -> Vec<(String, String)> {
+    let python = ops::project::settings_get(host, window).languages.python;
+    if python.interpreter.trim().starts_with("target:") {
+        return Vec::new();
+    }
+    let key = |p: &str| p.trim_end_matches('/').to_owned();
+    let hidden: Vec<String> = python.hidden_interpreters.iter().map(|h| key(h)).collect();
+    let sdks = ops::sdk::sdk_detect(host, window, SdkKind::Python).await.unwrap_or_default();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for sdk in sdks {
+        let path = sdk.path.to_path_buf().display().to_string();
+        if hidden.contains(&key(&path)) || out.iter().any(|(p, _)| *p == path) {
+            continue;
+        }
+        let label = if sdk.name.is_empty() { path.clone() } else { sdk.name.clone() };
+        out.push((path, label));
+    }
+    if !chosen.is_empty() && chosen != CUSTOM_INTERPRETER && !out.iter().any(|(p, _)| p == chosen) {
+        let found = ops::sdk::sdk_python_interpreter(host, window, PathBuf::from(chosen)).await.ok().flatten();
+        let label = match found {
+            Some(sdk) if !sdk.name.is_empty() => sdk.name,
+            Some(_) => chosen.to_owned(),
+            None => format!("{chosen} (not found)"),
+        };
+        out.push((chosen.to_owned(), label));
+    }
+    // Several interpreters share a name ("Python 3.12"); their paths tell them apart.
+    let names: Vec<String> = out.iter().map(|(_, l)| l.clone()).collect();
+    for (path, label) in &mut out {
+        if names.iter().filter(|n| *n == label).count() > 1 {
+            *label = format!("{label}  {}", home_relative(Path::new(path)));
+        }
+    }
+    out
+}
+
 // --- Debugger settings (`debugpyLaunch` of `features/debugger/launch.ts`) ---
 
 /// Applies the debugger settings to a debugpy launch: Just My Code (`skipLibraryCode`), attaching to
@@ -850,6 +955,30 @@ pub async fn missing_debugpy(host: &ide_host::Host, window: &str, error: &str) -
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn the_interpreter_choice_follows_the_command_and_a_choice_sets_it() {
+        let params = |pairs: &[(&str, &str)]| -> crate::runtypes::Params {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        };
+        assert_eq!(interpreter_choice(&params(&[("command", "python3")])), "");
+        assert_eq!(interpreter_choice(&params(&[])), "");
+        assert_eq!(interpreter_choice(&params(&[("command", "/p/.venv/bin/python3.12")])), "/p/.venv/bin/python3.12");
+        assert_eq!(interpreter_choice(&params(&[("command", ".venv/bin/python")])), CUSTOM_INTERPRETER);
+        assert_eq!(interpreter_choice(&params(&[("command", "uv")])), CUSTOM_INTERPRETER);
+        assert_eq!(interpreter_choice(&params(&[("command", "/opt/py"), ("interpreter", "/opt/py")])), "/opt/py");
+        assert_eq!(interpreter_choice(&params(&[("command", "python3"), ("interpreter", "custom")])), "custom");
+
+        let chosen = choose_interpreter("/p/.venv/bin/python", &params(&[("command", "uv"), ("script", "a.py")]));
+        assert_eq!(
+            chosen,
+            params(&[("command", "/p/.venv/bin/python"), ("interpreter", "/p/.venv/bin/python"), ("script", "a.py")])
+        );
+        let default = choose_interpreter("", &chosen);
+        assert_eq!(default, params(&[("command", "python3"), ("script", "a.py")]));
+        let custom = choose_interpreter(CUSTOM_INTERPRETER, &default);
+        assert!(custom_command_visible(&custom) && !custom_command_visible(&default));
+    }
 
     fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {
         t.iter().map(|t| (t.row, t.kind, t.path.join("::"))).collect()

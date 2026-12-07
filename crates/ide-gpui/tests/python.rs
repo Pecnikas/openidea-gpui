@@ -603,14 +603,29 @@ fn python_test(kind: &str, args: &[&str], cwd: &Path) -> ide_run::RunConfig {
 
 /// Starts `config` in a fresh tab 0 (or the finished one it replaces) and waits for its end.
 fn run_to_end(rig: &mut Rig, config: ide_run::RunConfig) -> String {
+    run_ended(rig, config).1
+}
+
+/// Starts `config` and waits for its end in whichever tab it opens: its exit code and console text.
+fn run_ended(rig: &mut Rig, config: ide_run::RunConfig) -> (Option<i32>, String) {
     let run = run(rig);
-    let before = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    let ids = |r: &Run| (0..r.tab_count()).filter_map(|t| r.run_id(t)).collect::<Vec<_>>();
+    let before = run.read_with(&rig.cx, |r, _| ids(r));
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
     let r = run.clone();
+    let tab = std::rc::Rc::new(std::cell::Cell::new(0));
+    let found = tab.clone();
     rig.until("the run to end", move |cx| {
-        r.read_with(cx, |r, _| r.run_id(0).is_some() && r.run_id(0) != before && r.exit_code(0).is_some())
+        r.read_with(cx, |r, _| {
+            let new = (0..r.tab_count())
+                .find(|&t| r.run_id(t).is_some_and(|id| !before.contains(&id)) && r.exit_code(t).is_some());
+            new.inspect(|&t| found.set(t)).is_some()
+        })
     });
-    run.read_with(&rig.cx, |r, cx| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default())
+    let tab = tab.get();
+    run.read_with(&rig.cx, |r, cx| {
+        (r.exit_code(tab).flatten(), r.view(tab).map(|v| v.read(cx).text()).unwrap_or_default())
+    })
 }
 
 #[gpui_kit::test]
@@ -913,4 +928,136 @@ fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mu
 
 fn rig_text(cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::editor::DocView>) -> String {
     view.read_with(cx, |v, cx| v.text(cx))
+}
+
+fn applied(rig: &mut Rig, config: ide_run::RunConfig) -> ide_run::RunConfig {
+    ask(rig, move |host, w| async move { Ok(ide_gpui::python::with_project_interpreter(&host, &w, config).await) })
+        .unwrap()
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with pytest"]
+fn detected_configurations_run_on_the_project_venv(cx: &mut TestAppContext) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/python-app");
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        copy_dir(&fixture, project);
+        venv_with(&project.join(".venv"), None, true);
+    });
+    rig.trust();
+    let venv_python = rig.project().join(".venv/bin/python");
+    let run = run(&rig);
+    let r = run.clone();
+    rig.until("the detected configurations", move |cx| {
+        r.read_with(cx, |r, _| {
+            let ids: Vec<&str> = r.configs().iter().map(|c| c.id.as_str()).collect();
+            ids.contains(&"python:script:tasks") && ids.contains(&"pytest")
+        })
+    });
+    let detected = |id: &str| run.read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.id == id).unwrap().clone());
+    let (tasks, pytest) = (detected("python:script:tasks"), detected("pytest"));
+
+    assert_eq!(applied(&mut rig, tasks.clone()).command, venv_python.display().to_string());
+    let (code, out) = run_ended(&mut rig, tasks);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("Write release notes"), "{out}");
+
+    let on_venv = applied(&mut rig, pytest.clone());
+    assert_eq!(on_venv.command, venv_python.display().to_string(), "{on_venv:?}");
+    let (code, out) = run_ended(&mut rig, pytest);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("9 passed"), "{out}");
+}
+
+const WHO: &[u8] = b"import sys\n\nprint('prefix=' + sys.prefix)\nprint('dev=' + str(sys.flags.dev_mode))\n";
+
+/// A Python configuration made in the run form, its interpreter chosen with the field's chip of `choice`.
+fn python_form(rig: &mut Rig, name: &str, choice: impl Fn(&str) -> bool) -> ide_run::RunConfig {
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
+    rig.cx.update(|window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)));
+    rig.cx.run_until_parked();
+    let form = bar.read_with(&rig.cx, |b, _| b.form().unwrap().clone());
+    rig.cx.update(|window, cx| {
+        form.update(cx, |f, cx| {
+            f.set_kind("python", window, cx);
+            f.set_param("script", "who.py", window, cx);
+            f.set_param("interpreterOptions", "-X dev", window, cx);
+            f.name.update(cx, |s, cx| s.set_value(name.to_owned(), window, cx));
+        })
+    });
+    let f = form.clone();
+    rig.until("the interpreters", move |cx| f.read_with(cx, |f, _| !f.loading_interpreters()));
+    let options = form.read_with(&rig.cx, |f, _| f.interpreters.clone());
+    let at = std::iter::once(String::new()).chain(options.iter().map(|(p, _)| p.clone())).position(|p| choice(&p));
+    let at = at.unwrap_or_else(|| panic!("no such interpreter in {options:?}"));
+    let selector = format!("cfg-p-interpreter-{at}");
+    let chip =
+        rig.cx.debug_bounds(Box::leak(selector.clone().into_boxed_str())).unwrap_or_else(|| panic!("no {selector}"));
+    let (position, button, modifiers) = (chip.center(), MouseButton::Left, Modifiers::default());
+    rig.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count: 1, first_mouse: false });
+    rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count: 1 });
+    rig.cx.run_until_parked();
+    let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
+    rig.cx.update(|window, cx| gpui_kit::component::WindowExt::close_dialog(window, cx));
+    // Saved and read back, as the run list keeps it.
+    let run = run(rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.save(config.clone(), cx)));
+    let (r, id) = (run.clone(), config.id.clone());
+    rig.until("the saved configuration", move |cx| {
+        r.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == id && !c.detected))
+    });
+    run.read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.id == config.id).unwrap().clone())
+}
+
+/// Runs the listed configuration named `name` as the Run list does, and returns its console text.
+fn run_listed(rig: &mut Rig, name: &str) -> String {
+    let listed = run(rig).read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.name == name).cloned());
+    run_to_end(rig, listed.unwrap_or_else(|| panic!("no {name} in the list")))
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn project_default_follows_the_project_interpreter_and_a_chosen_one_stays(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[("pyproject.toml", b"[project]\nname = \"who\"\nversion = \"0\"\n"), ("who.py", WHO)];
+    let mut other = None;
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), None);
+        other = Some(venv(&project.join("envs/other"), None));
+    });
+    let other = other.unwrap();
+    rig.trust();
+    let root = rig.project();
+
+    let default = python_form(&mut rig, "who default", str::is_empty);
+    assert_eq!(default.extras.params.get("command").map(String::as_str), Some("python3"));
+    assert!(!default.extras.params.contains_key("interpreter"));
+    let chosen = python_form(&mut rig, "who on .venv", |p| p.ends_with(".venv/bin/python"));
+    let explicit = chosen.extras.params.get("interpreter").cloned().unwrap_or_default();
+    assert!(explicit.ends_with(".venv/bin/python"), "{chosen:?}");
+    assert_eq!(chosen.extras.params.get("command"), Some(&explicit));
+
+    let prefix = |out: &str| out.lines().find_map(|l| l.strip_prefix("prefix=")).map(str::to_owned);
+    let out = run_listed(&mut rig, "who default");
+    assert!(prefix(&out).is_some_and(|p| p.ends_with(".venv")) && out.contains("dev=True"), "{out}");
+
+    let python = interpreters(&rig);
+    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
+    settle(&mut rig, &python);
+    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.select(other.clone(), cx)));
+    let p = python.clone();
+    rig.until("the new project interpreter", move |cx| {
+        p.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone()))
+            .is_some_and(|py| py.ends_with("envs/other/bin/python"))
+    });
+
+    let r = run(&rig);
+    rig.until("the list on the new interpreter", move |cx| {
+        r.read_with(cx, |r, _| {
+            r.configs().iter().any(|c| c.name == "who default" && c.command.ends_with("envs/other/bin/python"))
+        })
+    });
+    let out = run_listed(&mut rig, "who default");
+    assert!(prefix(&out).is_some_and(|p| p.ends_with("envs/other")), "Project default follows: {out}");
+    let out = run_listed(&mut rig, "who on .venv");
+    assert!(prefix(&out).is_some_and(|p| p.ends_with(".venv")), "the chosen interpreter stays: {out}");
 }

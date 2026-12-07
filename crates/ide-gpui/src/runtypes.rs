@@ -17,6 +17,8 @@ pub enum Control {
     Area,
     Select(&'static [(&'static str, &'static str)]),
     Check,
+    /// The Python interpreter: Project default, a detected interpreter, or a command of its own.
+    Interpreter,
 }
 
 pub struct Field {
@@ -348,7 +350,9 @@ static PYTHON: Type = Type {
         only(req("script", "Script path"), |q| p(q, "mode") != "module"),
         only(req("module", "Module"), |q| p(q, "mode") == "module"),
         f("args", "Arguments"),
-        req("command", "Interpreter"),
+        Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
+        only(req("command", "Command"), crate::python::custom_command_visible),
+        f("interpreterOptions", "Interpreter options"),
         f("runnerArgs", "Runner arguments"),
     ],
     line: |q| {
@@ -360,7 +364,7 @@ static PYTHON: Type = Type {
             (false, false) => vec![target.to_owned()],
         };
         let command = if p(q, "command").trim().is_empty() { "python3" } else { p(q, "command").trim() };
-        line(command, [words(q, "runnerArgs"), program, words(q, "args")].concat())
+        line(command, [words(q, "runnerArgs"), words(q, "interpreterOptions"), program, words(q, "args")].concat())
     },
     from: |c| {
         if c.kind != "python" {
@@ -722,6 +726,18 @@ mod tests {
         assert_eq!(
             line(&PYTHON, &[("mode", "module"), ("module", "http.server"), ("command", "python3"), ("args", "8000")]).1,
             ["-m", "http.server", "8000"]
+        );
+        assert_eq!(
+            line(
+                &PYTHON,
+                &[
+                    ("script", "app.py"),
+                    ("command", "uv"),
+                    ("runnerArgs", "run python"),
+                    ("interpreterOptions", "-X dev")
+                ]
+            ),
+            ("uv".into(), ["run", "python", "-X", "dev", "app.py"].map(String::from).to_vec(), None)
         );
         assert_eq!(
             line(&MAVEN, &[("tasks", "spring-boot:run"), ("vmOptions", "-Xmx1g"), ("activeProfiles", "dev")]).1,

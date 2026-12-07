@@ -776,7 +776,8 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
-        let records = crate::python::reports_records(&config).then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
+        let records = crate::python::reports_records(&config)
+            .then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
@@ -787,7 +788,9 @@ impl Run {
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
                 let chunk = match (&records, chunk) {
-                    (Some(f), OutputChunk::Stdout { text }) => OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) },
+                    (Some(f), OutputChunk::Stdout { text }) => {
+                        OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) }
+                    }
                     (_, chunk) => chunk,
                 };
                 output.send(render_chunk(chunk, pty))
@@ -2078,6 +2081,9 @@ pub struct ConfigForm {
     is_test: bool,
     watch: bool,
     local: bool,
+    /// The Interpreter field's choices of a Python configuration: (path, label).
+    pub interpreters: Vec<(String, String)>,
+    interpreters_load: Option<Task<()>>,
 }
 
 impl ConfigForm {
@@ -2166,6 +2172,8 @@ impl ConfigForm {
             is_test: b.is_some_and(|c| c.is_test),
             watch: x.is_some_and(|x| x.watch),
             local: x.is_some_and(|x| x.local),
+            interpreters: Vec::new(),
+            interpreters_load: None,
             root: None,
             launch_kind: LAUNCH_KINDS[0],
             members: x.map(|x| x.compound.clone()).unwrap_or_default(),
@@ -2336,6 +2344,9 @@ impl ConfigForm {
         self.typed = params.is_some();
         self.params = params.unwrap_or_default();
         let Some(ty) = runtypes::type_for(&self.kind).filter(|_| self.typed) else { return };
+        if ty.fields.iter().any(|f| f.control == Control::Interpreter) {
+            self.load_interpreters(cx);
+        }
         for field in ty.fields.iter().filter(|f| matches!(f.control, Control::Text | Control::Area)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
@@ -2376,6 +2387,38 @@ impl ConfigForm {
 
     pub fn param(&self, key: &str, cx: &App) -> String {
         self.current_params(cx).get(key).cloned().unwrap_or_default()
+    }
+
+    fn load_interpreters(&mut self, cx: &mut Context<Self>) {
+        let chosen = crate::python::interpreter_choice(&self.params);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            Ok(crate::python::interpreter_options(&host, &w, &chosen).await)
+        });
+        self.interpreters_load = Some(cx.spawn(async move |this, cx| {
+            let options = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.interpreters = options;
+                this.interpreters_load = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// The Interpreter field's choice: `""` (Project default), an interpreter's path, or Custom command.
+    pub fn interpreter(&self, cx: &App) -> String {
+        crate::python::interpreter_choice(&self.current_params(cx))
+    }
+
+    pub fn loading_interpreters(&self) -> bool {
+        self.interpreters_load.is_some()
+    }
+
+    pub fn choose_interpreter(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let params = crate::python::choose_interpreter(choice, &self.current_params(cx));
+        let chosen = params.get("interpreter").cloned().unwrap_or_default();
+        self.set_param("interpreter", &chosen, window, cx);
+        self.set_param("command", params.get("command").map_or("", String::as_str), window, cx);
     }
 
     pub fn set_param(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2687,6 +2730,33 @@ impl Render for ConfigForm {
                             )
                         }))
                         .into_any_element(),
+                    Control::Interpreter => {
+                        let current = crate::python::interpreter_choice(&params);
+                        let choices = std::iter::once((String::new(), "Project default".to_owned()))
+                            .chain(self.interpreters.iter().cloned())
+                            .chain(std::iter::once((
+                                crate::python::CUSTOM_INTERPRETER.to_owned(),
+                                "Custom command".to_owned(),
+                            )));
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(div().w(px(130.)).flex_none().text_color(muted).child(field.label))
+                            .children(choices.enumerate().map(|(i, (value, label))| {
+                                let on = value == current;
+                                chip(format!("{id}-{i}"), &label, on)
+                                    .when(i > 0 && value != crate::python::CUSTOM_INTERPRETER, |d| {
+                                        d.tooltip(theme::tooltip(value.clone()))
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_interpreter(&value, window, cx)
+                                    }))
+                            }))
+                            .into_any_element()
+                    }
                     Control::Check => {
                         let on = params.get(key).is_some_and(|v| v == "true");
                         check_dyn(id.clone(), field.label, on)
