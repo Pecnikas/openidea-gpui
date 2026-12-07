@@ -23,6 +23,7 @@ pub mod kotlin;
 pub mod kotlin_lsp;
 mod memory;
 pub mod native;
+pub mod rebuild;
 pub mod rust_syntax;
 mod session;
 mod stream_trace;
@@ -933,6 +934,14 @@ impl DebugManager {
         self.live_sessions()
             .into_iter()
             .filter(|s| s.owner.key == owner && s.configured.load(Ordering::Acquire) && !s.conn.is_closed())
+            .collect()
+    }
+
+    /// The programs that live sessions debug (the adapters' `systemProcessId`).
+    pub fn debuggee_pids(&self) -> Vec<u32> {
+        self.live_sessions()
+            .iter()
+            .filter_map(|s| u32::try_from(s.debuggee_pid.load(Ordering::Acquire)).ok().filter(|p| *p > 0))
             .collect()
     }
 

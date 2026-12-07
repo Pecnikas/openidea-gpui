@@ -709,8 +709,12 @@ fn debug_pressed_again_replaces_the_session_of_the_same_configuration(cx: &mut T
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
     rig.until("the program of the first session to be gone", |_| !alive(&first));
     let d = dbg.clone();
+    let old = first.clone();
     rig.until("the second stop", |cx| {
-        d.read_with(cx, |d, _| d.is_stopped() && has_var(d, "pid") && d.sessions().len() == 1)
+        d.read_with(cx, |d, _| {
+            let pid = d.variable_rows().iter().find(|v| v.1 == "pid").map(|v| v.2.clone());
+            d.is_stopped() && pid.is_some_and(|p| p != old) && d.sessions().len() == 1
+        })
     });
     let second = pid_of(&mut rig);
     assert_ne!(first, second);

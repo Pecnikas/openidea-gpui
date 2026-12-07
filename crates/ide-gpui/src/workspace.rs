@@ -1538,6 +1538,11 @@ impl Workspace {
         })
     }
 
+    /// The OS window `workspace` is shown in.
+    pub fn window_of(workspace: &WeakEntity<Workspace>, cx: &App) -> Option<AnyWindowHandle> {
+        Workspace::live(cx).into_iter().find(|(_, ws)| ws.entity_id() == workspace.entity_id()).map(|(h, _)| h)
+    }
+
     /// The window whose folder contains `path`.
     pub fn find_containing(path: &Path, cx: &App) -> Option<WeakEntity<Workspace>> {
         let path = canonical(path);

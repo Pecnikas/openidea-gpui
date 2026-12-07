@@ -109,7 +109,6 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Run while the same configuration runs opens a second tab instead of replacing it.
 - A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.
-- Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
 - Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.
 

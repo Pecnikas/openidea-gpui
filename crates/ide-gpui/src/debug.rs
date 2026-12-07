@@ -1389,6 +1389,11 @@ impl Debugger {
 
     /// Debugs `config`, or the configuration the Run picker shows.
     pub fn start_with(&mut self, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
+        self.start_checked(config, true, cx)
+    }
+
+    /// `check`: a native program that is still running is found first, since the build would rewrite its binary.
+    fn start_checked(&mut self, config: Option<ide_run::RunConfig>, check: bool, cx: &mut Context<Self>) {
         if self.starting {
             return;
         }
@@ -1408,6 +1413,9 @@ impl Debugger {
         };
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
+        }
+        if check && matches!(config.debug_adapter.as_deref(), Some("codelldb" | "lldb-dap" | "gdb")) {
+            return self.check_running(config, &root, cx);
         }
         let files = self.breakpoints.read(cx).for_host();
         self.show(cx);
@@ -1487,6 +1495,94 @@ impl Debugger {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Asks to stop the processes of the binary `config` builds or starts, then debugs it. lldb-dap can hang when
+    /// the build rewrites a binary that is still running (#32).
+    fn check_running(&mut self, config: ide_run::RunConfig, root: &Path, cx: &mut Context<Self>) {
+        let Ok(launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
+            return self.start_checked(Some(config), false, cx);
+        };
+        // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
+        // replaced (and stopped) anyway, and one of another configuration keeps running.
+        let found = self.backend.call(cx, move |host, _| async move {
+            let ours = host.debugger.debuggee_pids();
+            let found = ide_dap::rebuild::running_debuggees(&launch).await?;
+            Ok(found.into_iter().filter(|d| !ours.contains(&d.pid)).collect::<Vec<_>>())
+        });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| match found {
+                Ok(list) if !list.is_empty() => this.ask_stop_running(config, list, cx),
+                Ok(_) => this.start_checked(Some(config), false, cx),
+                Err(e) => {
+                    tracing::debug!("cannot look for a running debuggee: {}", e.message);
+                    this.start_checked(Some(config), false, cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn ask_stop_running(
+        &mut self,
+        config: ide_run::RunConfig,
+        running: Vec<ide_dap::rebuild::RunningDebuggee>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.clone() else { return };
+        let (Some(handle), Ok(overlay)) =
+            (Workspace::window_of(&workspace, cx), workspace.read_with(cx, |w, _| w.overlay().clone()))
+        else {
+            return;
+        };
+        let file = |d: &ide_dap::rebuild::RunningDebuggee| {
+            d.exe.file_name().map_or_else(|| d.exe.display().to_string(), |n| n.to_string_lossy().into_owned())
+        };
+        let pids: Vec<String> = running.iter().map(|d| d.pid.to_string()).collect();
+        let prompt = crate::prompt::Prompt {
+            title: format!("\"{}\" is running", file(&running[0])),
+            body: format!(
+                "Debugging builds {} again while it runs (process {}). Stop it and debug?",
+                running[0].exe.display(),
+                pids.join(", ")
+            ),
+            input: None,
+            choices: vec![
+                crate::prompt::Choice::new("Stop and Debug", {
+                    let debugger = cx.entity();
+                    move |_, _, cx| debugger.update(cx, |d, cx| d.stop_then_start(config, running, cx))
+                })
+                .primary(),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        cx.spawn(async move |_, cx| {
+            handle.update(cx, |_, window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx))).ok();
+        })
+        .detach();
+    }
+
+    fn stop_then_start(
+        &mut self,
+        config: ide_run::RunConfig,
+        running: Vec<ide_dap::rebuild::RunningDebuggee>,
+        cx: &mut Context<Self>,
+    ) {
+        let pids = running.iter().map(|d| d.pid).collect();
+        let stopped = self.backend.call(cx, move |_, _| async move {
+            ide_dap::rebuild::stop_debuggees(pids, std::time::Duration::from_secs(3)).await
+        });
+        cx.spawn(async move |this, cx| {
+            let stopped = stopped.await;
+            this.update(cx, |this, cx| match stopped {
+                Ok(()) => this.start_checked(Some(config), false, cx),
+                Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn started(&mut self, result: IdeResult<Started>, config: ide_run::RunConfig, cx: &mut Context<Self>) {

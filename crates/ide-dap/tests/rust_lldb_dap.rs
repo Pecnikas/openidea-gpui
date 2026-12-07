@@ -3,6 +3,9 @@
 //! CodeLLDB; a C condition on a number (`i > 2`) still stops where it holds. (lldb's C evaluator
 //! misreads fields of Rust structs, such as a `Vec`'s `len`, so the message does not suggest them.)
 //!
+//! Also: the debug build of a program that is still running finds it first (#32), and no lldb-dap
+//! process is left once a session ends.
+//!
 //! `cargo test -p ide-dap --test rust_lldb_dap -- --ignored --nocapture` (needs cargo and lldb-dap,
 //! `lldb-dap-18` on Debian/Ubuntu).
 
@@ -28,8 +31,11 @@ const MAIN: &str = r#"fn main() {
 /// 0-based line of `println!`.
 const LOOP_LINE: u32 = 4;
 
-fn project() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rust-lldb-dap-{}", std::process::id()));
+/// The tests count lldb-dap processes, so they run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn project(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rust-lldb-dap-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("Cargo.toml"),
@@ -65,6 +71,71 @@ fn bp(condition: &str) -> Breakpoint {
     }
 }
 
+fn manager() -> (Arc<DebugManager>, SessionOwner, Events) {
+    let events: Arc<Mutex<Vec<(DebugSessionId, DebugEvent)>>> = Arc::default();
+    let sink_events = events.clone();
+    let sink: SharedSink = Arc::new(move |e: IdeEvent| {
+        if let IdeEvent::Debug { session, event } = e {
+            sink_events.lock().push((session, event));
+        }
+    });
+    let manager = DebugManager::new(Arc::new(LanguageRegistry::from_configs(Vec::new())));
+    (manager, SessionOwner::new("test", sink), Events(events))
+}
+
+fn lldb_dap_processes() -> Vec<u32> {
+    attach::list_processes()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.exe.rsplit('/').next().is_some_and(|n| n.starts_with("lldb-dap") || n.starts_with("lldb-vscode")))
+        .map(|p| p.pid)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo and lldb-dap"]
+async fn a_running_program_is_found_and_stopped_before_its_debug_build() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = project("running");
+    let source = dir.join("src/main.rs");
+    let built = std::process::Command::new("cargo").arg("build").current_dir(&dir).status().unwrap();
+    assert!(built.success());
+    // What Run (or a terminal) started and is still running.
+    let mut running =
+        std::process::Command::new(dir.join("target/debug/demo")).stdout(std::process::Stdio::null()).spawn().unwrap();
+
+    let found = rebuild::running_debuggees(&launch(&dir)).await.unwrap();
+    println!("running before the debug build: {found:?}");
+    assert_eq!(found.iter().map(|d| d.pid).collect::<Vec<_>>(), [running.id()]);
+    // A plain native launch of the same binary is found the same way.
+    let mut native = launch(&dir);
+    (native.program, native.extra_json) = (Some("target/debug/demo".into()), None);
+    assert_eq!(rebuild::running_debuggees(&native).await.unwrap().len(), 1);
+
+    rebuild::stop_debuggees(found.iter().map(|d| d.pid).collect(), Duration::from_secs(3)).await.unwrap();
+    assert!(running.try_wait().unwrap().is_some(), "the running program was stopped");
+    assert!(rebuild::running_debuggees(&launch(&dir)).await.unwrap().is_empty());
+
+    // The debug session then builds and stops as usual, and leaves no lldb-dap behind.
+    let before = lldb_dap_processes();
+    let (manager, owner, events) = manager();
+    let mut line = bp("i > 0");
+    line.condition = None;
+    manager.set_breakpoints("test", source.clone(), vec![line]).await.unwrap();
+    let id = manager.start(launch(&dir), owner).await.expect("lldb-dap session starts");
+    let (s, _) = events.stopped_after(0).await.expect("stops at the breakpoint");
+    assert_eq!(s, id);
+    assert!(lldb_dap_processes().len() > before.len(), "the session runs an lldb-dap");
+    manager.stop(s).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lldb_dap_processes().len() > before.len() {
+        assert!(Instant::now() < deadline, "lldb-dap is still running after the session ended");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    println!("no lldb-dap left after the session");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 struct Events(Arc<Mutex<Vec<(DebugSessionId, DebugEvent)>>>);
 
 impl Events {
@@ -91,7 +162,8 @@ impl Events {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs cargo and lldb-dap"]
 async fn rust_syntax_is_refused_under_lldb_dap() {
-    let dir = project();
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = project("syntax");
     let source = dir.join("src/main.rs");
     let events: Arc<Mutex<Vec<(DebugSessionId, DebugEvent)>>> = Arc::default();
     let sink_events = events.clone();
