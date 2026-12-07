@@ -306,3 +306,25 @@ async fn structure_formatting_and_alias_definition() {
     assert!(found.iter().all(|(path, _)| path == "config.yaml"), "{found:?}");
     assert!(found.iter().any(|(_, r)| r.start.line <= 2), "the alias resolves to the anchored block: {found:?}");
 }
+
+const CLOUDFORMATION: &str = "AWSTemplateFormatVersion: \"2010-09-09\"\nResources:\n  Bucket:\n    Type: AWS::S3::Bucket\nOutputs:\n  Name:\n    Value: !Ref Bucket\n  Arn:\n    Value: !GetAtt Bucket.Arn\n  Url:\n    Value: !Sub \"https://${Bucket}.s3.amazonaws.com\"\n";
+
+const BROKEN_DEPLOYMENT: &str = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: two\n  selector:\n    matchLabels:\n      app: api\n  template:\n    metadata:\n      labels:\n        app: api\n    spec:\n      containers:\n        - name: api\n          image: api:1\n";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to the Kubernetes schema"]
+async fn custom_tags_and_kubernetes_schema_by_content() {
+    let y = Yaml::start(&[("infra/template.yaml", CLOUDFORMATION), ("k8s/api.yaml", BROKEN_DEPLOYMENT)]).await;
+    y.no_diagnostic(".gitlab-ci.yml", "Unresolved tag").await;
+    y.no_diagnostic("infra/template.yaml", "Unresolved tag").await;
+
+    let d = y.diagnostic("k8s/api.yaml", "Incorrect type").await;
+    assert_eq!(d.range.start.line, 5, "`replicas: two`: {d:?}");
+    let (doc, pos) = y.at("k8s/deployment.yaml", "replicas: 2", "replicas").await;
+    let shown = y
+        .retry("hover from the Kubernetes schema", || async {
+            Some(y.hover(doc, pos).await).filter(|h| h.contains("desired pods")).ok_or(())
+        })
+        .await;
+    assert!(!shown.is_empty());
+}

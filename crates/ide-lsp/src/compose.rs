@@ -1,5 +1,5 @@
-//! Docker Compose content detection and `yaml-language-server` schema association
-//! for open YAML documents whose filename does not already match `*compose*.y(a)ml`.
+//! Docker Compose and Kubernetes content detection and `yaml-language-server` schema association
+//! for open YAML documents whose filename does not already map them (`*compose*.y(a)ml`).
 
 use ide_language::{COMPOSE_SCHEMA_URL, LanguageServerConfig};
 use serde_json::{Value, json};
@@ -122,11 +122,6 @@ pub fn is_named_compose_file(path: &Path) -> bool {
     is_head(stem) || stem.match_indices('.').any(|(i, _)| i + 1 < stem.len() && is_head(&stem[..i]))
 }
 
-/// Whether `path` is a YAML file whose name does not match a Compose glob, but whose content is Compose.
-pub fn is_content_detected_compose_file(path: &Path, text: &str) -> bool {
-    !is_named_compose_file(path) && is_compose_content(text)
-}
-
 /// Whether `text` looks like a Docker Compose YAML configuration.
 pub fn is_compose_content(text: &str) -> bool {
     let mut has_services = false;
@@ -189,10 +184,61 @@ pub fn is_compose_content(text: &str) -> bool {
     has_services && (has_compose_top || has_service_prop)
 }
 
-/// Appends open content-detected Compose files to `yaml-language-server`'s
-/// `yaml.schemas[COMPOSE_SCHEMA_URL]` unless excluded by user settings.
-pub fn configure_yaml_compose_schemas(cfg: &mut LanguageServerConfig, compose_files: &[PathBuf]) {
-    if cfg.name != SERVER || compose_files.is_empty() {
+/// `yaml-language-server`'s `yaml.schemas` key for its built-in Kubernetes schema.
+pub const KUBERNETES: &str = "kubernetes";
+
+/// Kinds whose files SchemaStore maps by name and the Kubernetes schema does not describe.
+const NOT_KUBERNETES_KINDS: &[&str] = &["Kustomization", "Component"];
+
+/// Whether a document of `text` has `apiVersion` and `kind` at its top level, as every
+/// Kubernetes object (and custom resource) does. Documents are split at `---`.
+pub fn is_kubernetes_content(text: &str) -> bool {
+    let (mut api_version, mut kind) = (false, None::<String>);
+    for raw in text.lines().take(2000) {
+        let line = raw.trim_end_matches('\r');
+        if line.starts_with("---") || line.starts_with("...") {
+            if api_version && kind.as_deref().is_some_and(|k| !NOT_KUBERNETES_KINDS.contains(&k)) {
+                return true;
+            }
+            (api_version, kind) = (false, None);
+            continue;
+        }
+        if line.starts_with([' ', '\t', '#']) {
+            continue;
+        }
+        let Some(key) = parse_key(line) else { continue };
+        match key {
+            "openapi" | "swagger" | "AWSTemplateFormatVersion" | "services" | "jobs" => return false,
+            "apiVersion" => api_version = true,
+            "kind" => {
+                let value = line[line.find(':').unwrap_or(0) + 1..].split('#').next().unwrap_or("").trim();
+                kind = Some(value.trim_matches(['"', '\'']).to_owned());
+            }
+            _ => {}
+        }
+    }
+    api_version && kind.as_deref().is_some_and(|k| !k.is_empty() && !NOT_KUBERNETES_KINDS.contains(&k))
+}
+
+/// The `yaml.schemas` key a YAML document is associated with by its content, when its name
+/// does not do that already: the Compose schema or the Kubernetes schema.
+pub fn detected_schema(path: &Path, text: &str) -> Option<&'static str> {
+    if is_named_compose_file(path) {
+        return None;
+    }
+    if is_compose_content(text) {
+        Some(COMPOSE_SCHEMA_URL)
+    } else if is_kubernetes_content(text) {
+        Some(KUBERNETES)
+    } else {
+        None
+    }
+}
+
+/// Appends each open content-detected file to `yaml-language-server`'s `yaml.schemas[schema]`
+/// unless excluded there by user settings (`!path`).
+pub fn configure_detected_schemas(cfg: &mut LanguageServerConfig, files: &[(&str, PathBuf)]) {
+    if cfg.name != SERVER || files.is_empty() {
         return;
     }
     let mut settings = cfg.settings.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
@@ -204,12 +250,12 @@ pub fn configure_yaml_compose_schemas(cfg: &mut LanguageServerConfig, compose_fi
         .as_object_mut()
         .and_then(|yaml| yaml.entry("schemas").or_insert_with(|| json!({})).as_object_mut());
     if let Some(schemas) = schemas {
-        let entry = schemas.entry(COMPOSE_SCHEMA_URL).or_insert_with(|| json!([]));
-        if let Value::String(single) = entry {
-            *entry = json!([single.clone()]);
-        }
-        if let Some(list) = entry.as_array_mut() {
-            for path in compose_files {
+        for (schema, path) in files {
+            let entry = schemas.entry(*schema).or_insert_with(|| json!([]));
+            if let Value::String(single) = entry {
+                *entry = json!([single.clone()]);
+            }
+            if let Some(list) = entry.as_array_mut() {
                 let p = path.to_string_lossy().replace('\\', "/");
                 let negated = format!("!{p}");
                 if list.iter().any(|v| v.as_str() == Some(&p) || v.as_str() == Some(&negated)) {
@@ -245,18 +291,55 @@ mod tests {
         {
             assert!(!is_named_compose_file(Path::new(unnamed)), "{unnamed}");
         }
-        assert!(is_content_detected_compose_file(
-            Path::new("/work/docker-compose-dev.yml"),
-            "services:\n  db:\n    image: postgres:16\n"
+        assert_eq!(
+            detected_schema(Path::new("/work/docker-compose-dev.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            Some(COMPOSE_SCHEMA_URL)
+        );
+        assert_eq!(
+            detected_schema(Path::new("/work/docker-compose.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            None
+        );
+        assert_eq!(
+            detected_schema(Path::new("/work/custom-stack.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            Some(COMPOSE_SCHEMA_URL)
+        );
+    }
+
+    #[test]
+    fn detects_kubernetes_objects_in_any_document() {
+        let deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n";
+        assert!(is_kubernetes_content(deployment));
+        assert!(is_kubernetes_content(&format!("# app\n---\n{deployment}---\napiVersion: v1\nkind: Service\n")));
+        assert!(is_kubernetes_content("kind: \"ConfigMap\" # comment\napiVersion: v1\n"));
+        assert!(is_kubernetes_content(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n---\napiVersion: v1\nkind: Pod\n"
         ));
-        assert!(!is_content_detected_compose_file(
-            Path::new("/work/docker-compose.yml"),
-            "services:\n  db:\n    image: postgres:16\n"
-        ));
-        assert!(is_content_detected_compose_file(
-            Path::new("/work/custom-stack.yml"),
-            "services:\n  db:\n    image: postgres:16\n"
-        ));
+        assert!(!is_kubernetes_content("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"));
+        assert!(!is_kubernetes_content("apiVersion: v2\nname: chart\nversion: 0.1.0\n"), "Chart.yaml has no kind");
+        assert!(!is_kubernetes_content("metadata:\n  apiVersion: v1\n  kind: Pod\n"), "nested keys are not top level");
+        assert!(!is_kubernetes_content("openapi: 3.0.0\napiVersion: v1\nkind: Pod\n"));
+        assert_eq!(detected_schema(Path::new("/w/k8s/web.yaml"), deployment), Some(KUBERNETES));
+        assert_eq!(
+            detected_schema(Path::new("/w/stack.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            Some(COMPOSE_SCHEMA_URL)
+        );
+        assert_eq!(detected_schema(Path::new("/w/compose.yaml"), "services:\n  db:\n    image: x\n"), None);
+        assert_eq!(detected_schema(Path::new("/w/config.yaml"), "a: 1\n"), None);
+    }
+
+    #[test]
+    fn detected_kubernetes_files_join_the_kubernetes_key() {
+        let reg = LanguageRegistry::load(None).unwrap();
+        let yaml = reg.get(&ide_core::LanguageId::new("yaml")).unwrap();
+        let mut cfg = yaml.language_servers[0].clone();
+        cfg.settings.as_mut().unwrap()["yaml"]["schemas"][KUBERNETES] = json!("!/w/skip.yaml");
+        configure_detected_schemas(
+            &mut cfg,
+            &[(KUBERNETES, PathBuf::from("/w/web.yaml")), (KUBERNETES, PathBuf::from("/w/skip.yaml"))],
+        );
+        let schemas = &cfg.settings.as_ref().unwrap()["yaml"]["schemas"];
+        assert_eq!(schemas[KUBERNETES], json!(["!/w/skip.yaml", "/w/web.yaml"]));
+        assert!(schemas[COMPOSE_SCHEMA_URL].as_array().unwrap().iter().all(|v| v != "/w/web.yaml"));
     }
 
     #[test]
@@ -271,7 +354,7 @@ mod tests {
             .unwrap()
             .push(json!("!/work/excluded.yml"));
 
-        configure_yaml_compose_schemas(&mut cfg, &[a, b]);
+        configure_detected_schemas(&mut cfg, &[(COMPOSE_SCHEMA_URL, a), (COMPOSE_SCHEMA_URL, b)]);
         let list = cfg.settings.as_ref().unwrap()["yaml"]["schemas"][COMPOSE_SCHEMA_URL]
             .as_array()
             .unwrap()

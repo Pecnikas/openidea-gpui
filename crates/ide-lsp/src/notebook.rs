@@ -257,7 +257,7 @@ impl LspManager {
                     version: 1,
                     text: Arc::new(DocText::new(&cell.source)),
                     servers: state.servers.iter().map(|s| Attached { server: s.clone(), opened_gen: None }).collect(),
-                    compose_detected: false,
+                    detected_schema: None,
                     notebook: Some(path.to_owned()),
                     changed: std::time::Instant::now(),
                     flutter_outline: None,
