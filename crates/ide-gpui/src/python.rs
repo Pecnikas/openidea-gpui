@@ -8,6 +8,8 @@ use crate::backend::{Backend, BackendEvent};
 use crate::targets::{Kind, Target};
 use gpui_kit::*;
 use ide_core::IdeEvent;
+use ide_core::settings::DebuggerSettings;
+use ide_dap::LaunchConfig;
 use ide_host::ops;
 use ide_run::RunConfig;
 use ide_sdk::{Sdk, SdkKind};
@@ -553,6 +555,51 @@ pub async fn with_project_interpreter(
     }
 }
 
+// --- Debugger settings (`debugpyLaunch` of `features/debugger/launch.ts`) ---
+
+/// Applies the debugger settings to a debugpy launch: Just My Code (`skipLibraryCode`), attaching to
+/// subprocesses and gevent. A Flask server runs without Werkzeug's in-browser debugger (it would catch
+/// exceptions first) and, without subprocess attach, without its reloader (whose child process serves
+/// the requests); uvicorn likewise drops `--reload`. Other adapters are left alone.
+pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSettings) {
+    if launch.adapter != "debugpy" {
+        return;
+    }
+    let mut extra = match launch.extra_json.as_deref().map(serde_json::from_str::<serde_json::Value>) {
+        Some(Ok(serde_json::Value::Object(map))) => map,
+        _ => serde_json::Map::new(),
+    };
+    let attach = settings.python.attach_subprocess;
+    extra.insert("justMyCode".into(), settings.skip_library_code.into());
+    extra.insert("subProcess".into(), attach.into());
+    if settings.python.gevent {
+        extra.insert("gevent".into(), true.into());
+    }
+    let module = extra.get("module").and_then(|m| m.as_str()).unwrap_or_default().to_owned();
+    if module == "flask"
+        && let Some(run) = launch.args.iter().position(|a| a == "run")
+    {
+        let off = ["--no-debugger"].into_iter().chain((!attach).then_some("--no-reload"));
+        let missing: Vec<String> = off.filter(|a| !launch.args.iter().any(|x| x == a)).map(str::to_owned).collect();
+        launch.args.splice(run + 1..run + 1, missing);
+    } else if module == "uvicorn" && !attach {
+        launch.args.retain(|a| a != "--reload");
+    }
+    launch.extra_json = Some(serde_json::Value::Object(extra).to_string());
+}
+
+/// The tool to offer when the host reports that the debuggee's interpreter has no debugpy
+/// (`DEBUGPY_MISSING`): OpenIDEA's private copy, which works with every interpreter. The tool list
+/// can call debugpy found when only the default interpreter has it (a venv still lacks it), so this
+/// asks for anything short of the private copy being installed.
+pub async fn missing_debugpy(host: &ide_host::Host, window: &str, error: &str) -> Option<ide_tools::ToolInfo> {
+    if !error.starts_with(ide_dap::adapter::DEBUGPY_MISSING) {
+        return None;
+    }
+    let list = ops::tools::tools_list(host, window).await.ok()?;
+    list.into_iter().find(|t| t.name == ide_dap::adapter::DEBUGPY_TOOL && t.status != ide_tools::ToolStatus::Installed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,6 +659,63 @@ mod tests {
         let c = target_config(&main[0], Path::new("/p/src/app.py"), "src/app.py", "").unwrap();
         assert_eq!((c.kind.as_str(), c.args[0].as_str(), c.is_test), ("python", "/p/src/app.py", false));
         assert_eq!(c.cwd.unwrap().0, Path::new("/p/src"));
+    }
+
+    fn debugpy(module: Option<&str>, args: &[&str]) -> LaunchConfig {
+        let extra = module.map_or(serde_json::json!({"justMyCode": true}), |m| serde_json::json!({"module": m}));
+        LaunchConfig {
+            name: "app".into(),
+            adapter: "debugpy".into(),
+            request: "launch".into(),
+            program: None,
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: None,
+            env: Default::default(),
+            extra_json: Some(extra.to_string()),
+        }
+    }
+
+    fn extra(l: &LaunchConfig) -> serde_json::Value {
+        serde_json::from_str(l.extra_json.as_deref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn debugger_settings_reach_a_debugpy_launch() {
+        let mut settings = DebuggerSettings::default();
+        let mut l = debugpy(None, &[]);
+        apply_debugger_settings(&mut l, &settings);
+        assert_eq!((extra(&l)["justMyCode"].clone(), extra(&l)["subProcess"].clone()), (true.into(), true.into()));
+        assert!(extra(&l).get("gevent").is_none());
+
+        settings.skip_library_code = false;
+        settings.python.attach_subprocess = false;
+        settings.python.gevent = true;
+        let mut l = debugpy(None, &[]);
+        apply_debugger_settings(&mut l, &settings);
+        let e = extra(&l);
+        assert_eq!(
+            (e["justMyCode"].clone(), e["subProcess"].clone(), e["gevent"].clone()),
+            (false.into(), false.into(), true.into())
+        );
+
+        let mut flask = debugpy(Some("flask"), &["--app", "app", "run", "--port", "5001"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["--app", "app", "run", "--no-debugger", "--no-reload", "--port", "5001"]);
+        let mut uvicorn = debugpy(Some("uvicorn"), &["main:app", "--reload"]);
+        apply_debugger_settings(&mut uvicorn, &settings);
+        assert_eq!(uvicorn.args, ["main:app"]);
+
+        settings.python.attach_subprocess = true;
+        let mut flask = debugpy(Some("flask"), &["run", "--no-debugger"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["run", "--no-debugger"], "the reloader stays and no flag is doubled");
+        let mut uvicorn = debugpy(Some("uvicorn"), &["main:app", "--reload"]);
+        apply_debugger_settings(&mut uvicorn, &settings);
+        assert_eq!(uvicorn.args, ["main:app", "--reload"]);
+
+        let mut other = LaunchConfig { adapter: "delve".into(), extra_json: None, ..debugpy(None, &[]) };
+        apply_debugger_settings(&mut other, &settings);
+        assert_eq!(other.extra_json, None);
     }
 
     fn sdk(path: &str, name: &str, source: &str) -> Sdk {

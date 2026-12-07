@@ -1462,6 +1462,7 @@ impl Debugger {
                     launch = launch::launch_config(&config, &root).map_err(IdeError::unavailable)?;
                 }
             }
+            crate::python::apply_debugger_settings(&mut launch, &ops::project::settings_get(&host, &w).debugger);
             let adapter = launch.adapter.clone();
             // The session starts with exactly this window's list, even if a push is still on its way.
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
@@ -1470,7 +1471,10 @@ impl Debugger {
                 Err(e) => {
                     let tool = match codelldb_missing {
                         Some(info) => e.message.starts_with(ide_dap::native::NO_NATIVE_DEBUGGER).then_some(info),
-                        None => missing_tool(&host, &w, &adapter).await,
+                        None => match crate::python::missing_debugpy(&host, &w, &e.message).await {
+                            Some(info) => Some(info),
+                            None => missing_tool(&host, &w, &adapter).await,
+                        },
                     };
                     tool.map_or(Err(e), |info| Ok(Started::Missing(Box::new(info))))
                 }
