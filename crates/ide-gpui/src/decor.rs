@@ -64,6 +64,11 @@ pub struct Marks {
 }
 
 impl Marks {
+    /// The rows of the play icons.
+    pub fn run_rows(&self) -> Vec<u32> {
+        self.run.borrow().iter().map(|m| m.row).collect()
+    }
+
     pub fn run_state(&self, row: u32) -> Option<crate::testtree::Status> {
         self.states.borrow().get(&row).copied()
     }
@@ -346,7 +351,7 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             *v.decor.marks.run.borrow_mut() =
                 found.into_iter().map(|t| Mark { row: t.row, kind: MarkKind::Run(t) }).collect();
             if let Some(run) = v.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade()) {
-                set_states(&v.decor.marks, run.read(cx), cx);
+                set_states(v, run.read(cx), cx);
             }
             v.state.update(cx, |_, cx| cx.notify());
         },
@@ -354,13 +359,20 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     view.decor.put(Slot::Run, task);
 }
 
-fn set_states(marks: &Marks, run: &crate::run::Run, cx: &App) {
+fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
+    let marks = &view.decor.marks;
+    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
+    let rel = rel.to_string_lossy();
     let states = marks
         .run
         .borrow()
         .iter()
         .filter_map(|m| match &m.kind {
             MarkKind::Run(t) if !t.path.is_empty() => Some((m.row, run.test_state(&t.path, cx)?)),
+            MarkKind::Run(t) if t.kind == targets::Kind::Script => {
+                let config = targets::config(t, &view.path, &rel)?;
+                Some((m.row, run.config_state(&config.id)?))
+            }
             _ => None,
         })
         .collect();
@@ -370,7 +382,7 @@ fn set_states(marks: &Marks, run: &crate::run::Run, cx: &App) {
 /// Re-reads the last test result of every play icon of `view` (a run ended).
 pub fn refresh_states(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mut Context<DocView>) {
     *view.decor.marks.runs.borrow_mut() = Some(run.downgrade());
-    set_states(&view.decor.marks, run.read(cx), cx);
+    set_states(view, run.read(cx), cx);
     view.state.update(cx, |_, cx| cx.notify());
 }
 

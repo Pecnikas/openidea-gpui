@@ -445,12 +445,12 @@ impl Workspace {
                 TreeEvent::Run(config) => {
                     let run = this.run_bar.read(cx).run().clone();
                     this.show_tool(ToolId::Run, cx);
-                    let config = (**config).clone();
+                    let config = this.listed(config, cx);
                     cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
                 }
                 TreeEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
-                    let config = (**config).clone();
+                    let config = this.listed(config, cx);
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
             }),
@@ -558,12 +558,12 @@ impl Workspace {
                     AreaEvent::Run(config) => {
                         let run = this.run_bar.read(cx).run().clone();
                         this.show_tool(ToolId::Run, cx);
-                        let config = (**config).clone();
+                        let config = this.listed(config, cx);
                         cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
                     }
                     AreaEvent::Debug(config) => {
                         let debugger = this.debugger.clone();
-                        let config = (**config).clone();
+                        let config = this.listed(config, cx);
                         cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                     }
                     AreaEvent::Diff(path) => this.open_diff(path.clone(), cx),
@@ -680,6 +680,12 @@ impl Workspace {
 
     pub fn project(&self) -> Option<&ProjectState> {
         self.project.as_ref()
+    }
+
+    /// A configuration from the gutter or a context menu, or the listed one that runs the same thing.
+    fn listed(&self, config: &ide_run::RunConfig, cx: &App) -> ide_run::RunConfig {
+        let run = self.run_bar.read(cx).run().read(cx);
+        run.same_as_listed(config).unwrap_or_else(|| config.clone())
     }
 
     pub fn backend(&self) -> &Backend {
