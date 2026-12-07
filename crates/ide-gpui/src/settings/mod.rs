@@ -10,6 +10,7 @@
 mod dialog;
 pub mod keymap;
 pub mod pages;
+pub mod rows;
 pub mod spec;
 
 pub use dialog::{SettingsView, current as dialog_view};

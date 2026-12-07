@@ -1,5 +1,6 @@
 //! The Settings pages act on the live IDE after Apply: inspection profiles hide squiggles, Code
-//! Style indents reach Reformat Code, and the soft wrap and font options reach open editors.
+//! Style indents reach Reformat Code, the soft wrap and font options reach open editors, and the
+//! list editors write the records other features read.
 
 mod common;
 
@@ -142,4 +143,17 @@ fn the_parameter_info_delay_is_read_when_the_popup_is_due(cx: &mut TestAppContex
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let settings = ide_host::ops::project::settings_get(&backend.host, &backend.window);
     assert_eq!(settings.editor.completion.parameter_info_delay, 250);
+}
+
+#[gpui_kit::test]
+fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("scopes", json!([{ "name": "Generated", "pattern": "file:gen//*" }]))]);
+    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    assert_eq!(settings.scopes.len(), 1);
+    assert_eq!(settings.scopes[0].pattern, "file:gen//*");
+
+    apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "patterns": ["*.foo"] } }))]);
+    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    assert_eq!(settings.files.file_types["rust"].patterns, vec!["*.foo".to_owned()]);
 }

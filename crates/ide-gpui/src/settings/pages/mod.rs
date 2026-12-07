@@ -5,6 +5,7 @@
 mod appearance;
 mod code_style;
 mod editor;
+mod files;
 
 use super::Registry;
 use gpui_kit::*;
@@ -27,6 +28,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.push(super::keymap::page());
     builtins.extend(editor::pages(cx));
     builtins.extend(code_style::pages());
+    builtins.extend(files::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
         if !registry.pages.iter().any(|p| p.id == page.id) {
