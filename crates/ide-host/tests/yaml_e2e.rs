@@ -592,3 +592,28 @@ async fn helm_values_follow_the_charts_schema() {
     let hover = y.hover(doc, pos).await;
     assert!(hover.contains("How many pods run"), "{hover}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn reformat_keeps_comments_and_documents_and_a_selection_says_it_cannot() {
+    let text = "# Settings\nfirst:\n    a:   1   # why\n---\nsecond:\n    b:    2\n";
+    let y = Yaml::start(&[("indented.yaml", text)]).await;
+    let (doc, before) = y.doc("indented.yaml").await;
+    let options = FormatOptions { tab_size: 2, insert_spaces: true, on_save: false, tool: None };
+    let formatted = y
+        .retry("format", || async {
+            match ops::lsp::lsp_format(&y.host, WINDOW, doc, None, options.clone()).await {
+                Ok(edits) if !edits.is_empty() => {
+                    let mut document = ide_text::Document::new(&before);
+                    document.apply_edits(&edits).map(|_| document.text()).map_err(|e| format!("{e:?}"))
+                }
+                other => Err(format!("{other:?}")),
+            }
+        })
+        .await;
+    assert_eq!(formatted, "# Settings\nfirst:\n  a: 1 # why\n---\nsecond:\n  b: 2\n");
+    // Re-indenting only some lines of a block would change what the YAML means.
+    let selection = Range::new(Pos::new(4, 0), Pos::new(5, 10));
+    let refused = ops::lsp::lsp_format(&y.host, WINDOW, doc, Some(selection), options).await.unwrap_err();
+    assert!(refused.message.contains("doesn't support range formatting"), "{refused:?}");
+}
