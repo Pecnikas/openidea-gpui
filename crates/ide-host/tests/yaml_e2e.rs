@@ -10,7 +10,7 @@ mod common;
 
 use ide_core::{DocId, IdeEvent, Pos, Range, RequestId};
 use ide_host::{Host, HostConfig, ops};
-use ide_lsp::types::{FormatOptions, GotoKind};
+use ide_lsp::types::{FormatOptions, GotoKind, HighlightKind};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -265,7 +265,7 @@ async fn compose_schema_reports_a_wrong_type() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs yaml-language-server"]
-async fn structure_formatting_and_alias_definition() {
+async fn structure_and_formatting() {
     let y = Yaml::start(&[("messy.yaml", "# kept\nroot:\n    child:   1\n    list:\n    -   a\n")]).await;
 
     let (doc, _) = y.doc(".github/workflows/ci.yml").await;
@@ -298,13 +298,60 @@ async fn structure_formatting_and_alias_definition() {
         })
         .await;
     assert_eq!(formatted, "# kept\nroot:\n  child: 1\n  list:\n    - a\n");
+}
+
+fn names(line: u32, col: u32, len: u32) -> Range {
+    Range::new(Pos::new(line, col), Pos::new(line, col + len))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn anchors_and_aliases_navigate_highlight_and_rename() {
+    let y = Yaml::start(&[]).await;
+    // `defaults: &defaults` on line 1, `<<: *defaults` on lines 6 and 10.
+    let anchor = names(1, 11, 8);
+    let aliases = [names(6, 7, 8), names(10, 7, 8)];
 
     let (doc, pos) = y.at("config.yaml", "<<: *defaults", "defaults").await;
-    let found = y
-        .retry("definition", || async { Some(y.definition(doc, pos).await).filter(|f| !f.is_empty()).ok_or(()) })
+    assert_eq!(y.definition(doc, pos).await, vec![("config.yaml".to_owned(), anchor)], "the alias names its anchor");
+
+    let pos = Pos::new(anchor.start.line, anchor.start.col + 2);
+    let shown = ops::lsp::lsp_document_highlights(&y.host, WINDOW, doc, pos).await.unwrap();
+    let shown: Vec<_> = shown.into_iter().map(|h| (h.range, h.kind)).collect();
+    assert_eq!(
+        shown,
+        vec![(anchor, HighlightKind::Write), (aliases[0], HighlightKind::Read), (aliases[1], HighlightKind::Read)]
+    );
+
+    let partial = ops::Channel::new(|_| {});
+    let usages =
+        ops::lsp::lsp_references(&y.host, WINDOW, RequestId(4), doc, pos, false, true, false, partial).await.unwrap();
+    let usages: Vec<_> = usages.locations.into_iter().map(|l| l.range).collect();
+    assert_eq!(usages, aliases.to_vec(), "Find Usages lists the aliases");
+
+    // Rename is the server's: the anchor and both aliases change together.
+    let (doc, before) = y.doc("config.yaml").await;
+    let renamed = y
+        .retry("rename", || async {
+            let renamed = ops::lsp::lsp_rename(&y.host, WINDOW, RequestId(5), doc, aliases[1].start, "base".into())
+                .await
+                .map_err(|e| format!("{e:?}"))?;
+            let edits: Vec<_> = renamed
+                .edit
+                .files
+                .into_iter()
+                .flat_map(|f| match f {
+                    ide_core::FileEdit::Edit { edits, .. } => edits,
+                    _ => Vec::new(),
+                })
+                .collect();
+            if edits.is_empty() { Err("no edits".to_owned()) } else { Ok(edits) }
+        })
         .await;
-    assert!(found.iter().all(|(path, _)| path == "config.yaml"), "{found:?}");
-    assert!(found.iter().any(|(_, r)| r.start.line <= 2), "the alias resolves to the anchored block: {found:?}");
+    let mut document = ide_text::Document::new(&before);
+    document.apply_edits(&renamed).unwrap();
+    let after = document.text();
+    assert!(after.contains("defaults: &base\n") && after.matches("<<: *base\n").count() == 2, "{after}");
 }
 
 const CLOUDFORMATION: &str = "AWSTemplateFormatVersion: \"2010-09-09\"\nResources:\n  Bucket:\n    Type: AWS::S3::Bucket\nOutputs:\n  Name:\n    Value: !Ref Bucket\n  Arn:\n    Value: !GetAtt Bucket.Arn\n  Url:\n    Value: !Sub \"https://${Bucket}.s3.amazonaws.com\"\n";

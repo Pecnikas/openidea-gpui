@@ -457,6 +457,12 @@ pub async fn lsp_edit_argument(
 #[command(trust = trusted)]
 pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
     let target = position_document(host, window, doc, pos).await?;
+    if target == doc
+        && kind == GotoKind::Definition
+        && let Some(anchor) = super::yaml::definition(host, window, doc, pos).await
+    {
+        return Ok(anchor);
+    }
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
     // editor to tell.
@@ -988,6 +994,9 @@ pub async fn lsp_references(
     on_partial: super::Channel<References>,
 ) -> IdeResult<References> {
     // Java: without `libraries`, the dependencies and the JDK are not searched.
+    if let Some(anchor) = super::yaml::references(host, window, doc, pos, include_declaration).await {
+        return Ok(anchor);
+    }
     let project = host.project(window)?;
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
@@ -1130,6 +1139,11 @@ fn merge_indexed_references(mut server: References, symbol: &crate::plugins::nav
 #[command(trust = trusted)]
 pub async fn lsp_document_highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Vec<Highlight>> {
     let target = position_document(host, window, doc, pos).await?;
+    if target == doc
+        && let Some(anchor) = super::yaml::highlights(host, window, doc, pos).await
+    {
+        return Ok(anchor);
+    }
     let server = host.project(window)?.lsp.document_highlights(target, pos).await;
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::DocumentHighlights) else {
         return server;
