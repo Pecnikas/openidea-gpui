@@ -713,6 +713,7 @@ impl Run {
     }
 
     fn launch(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        let config = crate::python::with_test_runner(config, &crate::python::test_runner(&self.backend));
         let config = testtree::with_reporting(config);
         let pty = config.extras.emulate_terminal;
         let id = Rc::new(Cell::new(None::<RunId>));
@@ -768,6 +769,7 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
+        let records = crate::python::reports_records(&config).then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
@@ -777,6 +779,10 @@ impl Run {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
+                let chunk = match (&records, chunk) {
+                    (Some(f), OutputChunk::Stdout { text }) => OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) },
+                    (_, chunk) => chunk,
+                };
                 output.send(render_chunk(chunk, pty))
             });
             let config = crate::python::with_project_interpreter(&host, &w, config).await;

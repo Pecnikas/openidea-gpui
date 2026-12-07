@@ -539,8 +539,42 @@ pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Opt
     })
 }
 
-/// `config` with the project interpreter in place of a bare `python3` (and a detected pytest's),
-/// as the host applies it to the configurations it lists; other kinds are returned as they are.
+/// The file and the test path of a gutter test configuration (`gutter:{rel}:{Class::test}`).
+fn gutter_test(config: &RunConfig) -> Option<(String, Vec<String>)> {
+    let rest = config.id.strip_prefix("gutter:")?;
+    let at = rest.find(".py:")? + 3;
+    let names: Vec<String> = rest[at + 1..].split("::").map(str::to_owned).collect();
+    (config.is_test && names.iter().all(|n| !n.is_empty())).then(|| (rest[..at].to_owned(), names))
+}
+
+/// A gutter test run on the Default test runner of Settings › Python › Testing: `unittest` runs a
+/// test of a class by its dotted name, `pytest` by its node id; `auto` keeps what the file asks for
+/// (unittest for a module of TestCase tests). A function outside a class stays with pytest.
+pub fn with_test_runner(mut config: RunConfig, runner: &str) -> RunConfig {
+    let Some((rel, names)) = gutter_test(&config) else { return config };
+    match (runner, config.kind.as_str()) {
+        ("unittest", "pytest") if names.len() >= 2 => {
+            let module = rel.strip_suffix(".py").unwrap_or(&rel).replace('/', ".");
+            let dotted = std::iter::once(module).chain(names).collect::<Vec<_>>().join(".");
+            (config.kind, config.args) = ("unittest".into(), vec!["-m".into(), "unittest".into(), dotted]);
+        }
+        ("pytest", "unittest") => {
+            let id = std::iter::once(rel).chain(names).collect::<Vec<_>>().join("::");
+            (config.kind, config.args) = ("pytest".into(), vec!["-m".into(), "pytest".into(), id]);
+        }
+        _ => {}
+    }
+    config
+}
+
+/// Settings › Python › Testing › Default test runner of the project.
+pub fn test_runner(backend: &Backend) -> String {
+    ops::project::settings_get(&backend.host, &backend.window).languages.python.test_runner
+}
+
+/// `config` ready to launch: a gutter test on the Default test runner, then the project interpreter in
+/// place of a bare `python3` (and a detected pytest's), as the host applies it to the configurations it
+/// lists. Other kinds are returned as they are.
 pub async fn with_project_interpreter(
     host: &std::sync::Arc<ide_host::Host>,
     window: &str,
@@ -549,6 +583,8 @@ pub async fn with_project_interpreter(
     if !ide_run::is_python_kind(&config.kind) {
         return config;
     }
+    let runner = ops::project::settings_get(host, window).languages.python.test_runner;
+    let config = with_test_runner(config, &runner);
     match ops::run::run_apply_settings(host, window, vec![config.clone()]).await {
         Ok(mut applied) if applied.len() == 1 => applied.pop().unwrap_or(config),
         _ => config,
@@ -597,6 +633,172 @@ pub fn pytest_group_of(leaf: &[String], path: &[String]) -> bool {
     leaf.first().is_some_and(|f| f.ends_with(".py"))
         && !path.is_empty()
         && (path.len()..leaf.len()).any(|k| leaf[..k].ends_with(path))
+}
+
+// --- unittest and doctest results (`pythonUnittest.ts`, `pythonDoctest.ts`, `records.ts`) ---
+
+/// What the IDE's reporters print before each record; the test tree reads these lines, the console hides them.
+pub const RECORD_MARK: &str = "@@openidea:test@@";
+const UNITTEST_REPORTER: &str = include_str!("../../../src/features/run/testing/unittestReporter.py");
+const DOCTEST_REPORTER: &str = include_str!("../../../src/features/run/testing/doctestReporter.py");
+const UNITTEST_VAR: &str = "OPENIDEA_UNITTEST_REPORTER";
+const DOCTEST_VAR: &str = "OPENIDEA_DOCTEST_REPORTER";
+
+/// Index of `-m module` in `args`, or of the reporter's `-c <bootstrap>` that took its place.
+fn module_at(args: &[String], module: &str) -> Option<usize> {
+    let var = if module == "unittest" { UNITTEST_VAR } else { DOCTEST_VAR };
+    args.windows(2).position(|w| (w[0] == "-m" && w[1] == module) || (w[0] == "-c" && w[1].contains(var)))
+}
+
+/// Whether the run is `python -m unittest` or `python -m doctest`, which report through the IDE's reporters.
+pub fn reports_records(config: &RunConfig) -> bool {
+    matches!(config.kind.as_str(), "unittest" | "doctest")
+        || module_at(&config.args, "unittest").is_some()
+        || module_at(&config.args, "doctest").is_some()
+}
+
+/// `config` with `-m unittest` (`-m doctest`) replaced by the IDE's reporter, which runs unittest's
+/// (doctest's) own main program with the same arguments and also prints a record per test. The
+/// reporter's source travels in an environment variable, so the command line stays short.
+pub fn with_reporter(mut config: RunConfig) -> RunConfig {
+    for (module, var, source) in
+        [("unittest", UNITTEST_VAR, UNITTEST_REPORTER), ("doctest", DOCTEST_VAR, DOCTEST_REPORTER)]
+    {
+        if let Some(at) = module_at(&config.args, module).filter(|&at| config.args[at] == "-m") {
+            let bootstrap = format!("import os; exec(os.environ.pop(\"{var}\"))");
+            config.args.splice(at..at + 2, ["-c".to_owned(), bootstrap]);
+            config.env.insert(var.to_owned(), source.to_owned());
+            break;
+        }
+    }
+    config
+}
+
+#[derive(serde::Deserialize)]
+struct Record {
+    path: Vec<String>,
+    status: String,
+    ms: Option<f64>,
+    file: Option<String>,
+    line: Option<u32>,
+    col: Option<u32>,
+    error: Option<String>,
+}
+
+/// The records of the IDE's reporters (`recordsParser` of the web version): a result per test, its
+/// declaration (`file`, else the path's first element) and its failure text.
+#[derive(Default)]
+pub struct RecordsParser;
+
+impl crate::testtree::LineParser for RecordsParser {
+    fn feed(&mut self, line: &str) -> Vec<crate::testtree::Event> {
+        use crate::testtree::{Event, Status};
+        let Some(at) = line.find(RECORD_MARK) else { return Vec::new() };
+        let Ok(r) = serde_json::from_str::<Record>(&line[at + RECORD_MARK.len()..]) else { return Vec::new() };
+        if r.path.is_empty() {
+            return Vec::new();
+        }
+        let status = match r.status.as_str() {
+            "passed" => Status::Passed,
+            "skipped" => Status::Skipped,
+            _ => Status::Failed,
+        };
+        let mut events = vec![Event::Result { path: r.path.clone(), status, ms: r.ms }];
+        let file = r.file.or_else(|| (r.path.len() > 1).then(|| r.path[0].clone()));
+        if let (Some(line), Some(file)) = (r.line, file) {
+            let target = crate::links::FileTarget { path: file, line: Some(line), col: r.col, by_name: false };
+            events.push(Event::Location { path: r.path.clone(), target });
+        }
+        for text in r.error.iter().flat_map(|e| e.split('\n')) {
+            events.push(Event::Output { path: r.path.clone(), line: text.to_owned() });
+        }
+        events
+    }
+}
+
+/// Drops the reporters' record lines from a run's console output, which arrives in arbitrary chunks:
+/// a partial line that may still become a record waits for the rest.
+#[derive(Default)]
+pub struct RecordFilter {
+    pending: String,
+}
+
+impl RecordFilter {
+    pub fn filter(&mut self, text: &str) -> String {
+        self.pending.push_str(text);
+        let mut out = String::new();
+        while let Some(end) = self.pending.find('\n') {
+            let line: String = self.pending.drain(..=end).collect();
+            if !line.contains(RECORD_MARK) {
+                out.push_str(&line);
+            }
+        }
+        let partial = self.pending.trim_start_matches('\r');
+        if !partial.contains(RECORD_MARK) && !RECORD_MARK.starts_with(partial) {
+            out.push_str(&std::mem::take(&mut self.pending));
+        }
+        out
+    }
+}
+
+/// The dotted module of a file, as the doctest reporter imports it: `pkg/calc.py` is `pkg.calc`.
+fn module_of(file: &str) -> String {
+    let stem = file.strip_suffix(".py").unwrap_or(file);
+    let stem = stem.strip_suffix("/__init__").or_else(|| (stem == "__init__").then_some("")).unwrap_or(stem);
+    stem.replace('/', ".")
+}
+
+/// The arguments of a unittest or doctest run that runs only the tests at `failed` (tree paths), or
+/// `None` when it is neither. unittest: a `-k` pattern per test in place of the run's own, matching the
+/// whole id (`*module.Class.test`) so `test_a` does not also run `test_ab`; a failed class or module
+/// fixture runs all of its tests. doctest: `file::Object` per object, the whole file for its module
+/// docstring, the run's options kept.
+pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    if module_at(args, "unittest").is_some() {
+        let mut kept = Vec::new();
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "-k" {
+                i += 1;
+            } else if !args[i].starts_with("-k") {
+                kept.push(args[i].clone());
+            }
+            i += 1;
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for p in failed {
+            let id = p.iter().take(3).cloned().collect::<Vec<_>>().join(".") + if p.len() < 3 { ".*" } else { "" };
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        kept.extend(ids.into_iter().flat_map(|id| ["-k".to_owned(), format!("*{id}")]));
+        return Some(kept);
+    }
+    let at = module_at(args, "doctest")?;
+    let is_module = |file: &str, owner: &str| format!(".{}", module_of(file)).ends_with(&format!(".{owner}"));
+    let targets: Vec<String> = failed
+        .iter()
+        .filter_map(|p| {
+            let file = p.first()?;
+            Some(match p.get(1) {
+                Some(owner) if !is_module(file, owner) => format!("{file}::{owner}"),
+                _ => file.clone(),
+            })
+        })
+        .collect();
+    let rest = &args[at + 2..];
+    let options = rest.iter().enumerate().filter(|(i, a)| a.starts_with('-') || (*i > 0 && rest[i - 1] == "-o"));
+    let whole: Vec<&String> = targets.iter().filter(|t| !t.contains("::")).collect();
+    let mut out: Vec<String> = args[..at + 2].to_vec();
+    out.extend(options.map(|(_, a)| a.clone()));
+    for t in &targets {
+        let covered = t.contains("::") && whole.iter().any(|w| t.split("::").next() == Some(w.as_str()));
+        if !covered && !out[at + 2..].contains(t) {
+            out.push(t.clone());
+        }
+    }
+    Some(out)
 }
 
 // --- Debugger settings (`debugpyLaunch` of `features/debugger/launch.ts`) ---
@@ -745,6 +947,91 @@ mod tests {
         assert!(!pytest_group_of(&case, &leaf(&["test_other"])));
         assert!(!pytest_group_of(&case, &case), "the leaf itself is matched by its end");
         assert!(!pytest_group_of(&leaf(&["pkg", "TestSum", "empty"]), &leaf(&["TestSum"])), "pytest only");
+    }
+
+    #[test]
+    fn the_default_test_runner_decides_how_a_gutter_test_runs() {
+        let file = Path::new("/p/tests/test_calc.py");
+        let text = "import unittest\n\nclass CalcTest(unittest.TestCase):\n    def test_add(self):\n        pass\n\ndef test_free():\n    pass\n";
+        let found = targets(text);
+        let config = |name: &str| {
+            target_config(found.iter().find(|t| t.name == name).unwrap(), file, "tests/test_calc.py", text).unwrap()
+        };
+        let auto = config("CalcTest.test_add");
+        assert_eq!(with_test_runner(auto.clone(), "auto"), auto);
+        let pytest = with_test_runner(auto.clone(), "pytest");
+        assert_eq!(
+            (pytest.kind.as_str(), pytest.args[2].as_str()),
+            ("pytest", "tests/test_calc.py::CalcTest::test_add")
+        );
+        let back = with_test_runner(pytest, "unittest");
+        assert_eq!((back.kind.as_str(), back.args[2].as_str()), ("unittest", "tests.test_calc.CalcTest.test_add"));
+        let free = config("test_free");
+        assert_eq!(with_test_runner(free.clone(), "unittest"), free, "a function stays with pytest");
+        let suite = with_test_runner(config("CalcTest"), "pytest");
+        assert_eq!(suite.args[2], "tests/test_calc.py::CalcTest");
+    }
+
+    #[test]
+    fn unittest_and_doctest_runs_go_through_the_reporters() {
+        let c = with_reporter(pytest_config("python3", &["-m", "unittest", "discover", "-s", "tests"]));
+        assert_eq!(c.args[0], "-c");
+        assert!(c.args[1].contains(UNITTEST_VAR) && c.env[UNITTEST_VAR].contains(RECORD_MARK));
+        assert_eq!(&c.args[2..], ["discover", "-s", "tests"]);
+        assert!(reports_records(&c), "recognised after the replacement too");
+        assert_eq!(with_reporter(c.clone()), c);
+        let d = with_reporter(pytest_config("python3", &["-m", "doctest", "-v", "calc.py"]));
+        assert!(d.args[1].contains(DOCTEST_VAR) && d.env.contains_key(DOCTEST_VAR));
+        assert!(!reports_records(&pytest_config("python3", &["-m", "pytest"])));
+    }
+
+    #[test]
+    fn records_fill_the_tree_and_leave_the_console() {
+        use crate::testtree::{Event, LineParser, Status};
+        let mut p = RecordsParser;
+        let line = format!(
+            r#"{RECORD_MARK}{{"path":["tests.test_a","ATest","test_x"],"status":"failed","ms":1.5,"file":"tests/test_a.py","line":7,"error":"Traceback\nAssertionError"}}"#
+        );
+        let events = p.feed(&line);
+        assert!(matches!(&events[0], Event::Result { status: Status::Failed, ms: Some(_), .. }));
+        assert!(
+            matches!(&events[1], Event::Location { target, .. } if target.path == "tests/test_a.py" && target.line == Some(7))
+        );
+        assert_eq!(events.len(), 4);
+        assert!(p.feed("Ran 1 test in 0.001s").is_empty());
+
+        let mut f = RecordFilter::default();
+        let mut out = f.filter("start\n@@open");
+        out += &f.filter("idea:test@@{\"path\":[\"a\"]}\nRan 1 te");
+        out += &f.filter("st\n");
+        assert_eq!(out, "start\nRan 1 test\n");
+    }
+
+    #[test]
+    fn reruns_select_the_failed_unittest_ids_and_doctest_objects() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let failed = [
+            args(&["tests.test_a", "ATest", "test_x"]),
+            args(&["tests.test_a", "ATest", "test_x", "(i=1)"]),
+            args(&["tests.test_b"]),
+        ];
+        let failed: Vec<&Vec<String>> = failed.iter().collect();
+        let rerun = rerun_args(&args(&["-m", "unittest", "discover", "-k", "old"]), &failed).unwrap();
+        assert_eq!(
+            rerun,
+            args(&["-m", "unittest", "discover", "-k", "*tests.test_a.ATest.test_x", "-k", "*tests.test_b.*"])
+        );
+
+        let docs = [
+            args(&["shop/money.py", "Money.add", "1"]),
+            args(&["shop/money.py", "money", "1"]),
+            args(&["calc.py", "double", "1"]),
+        ];
+        let docs: Vec<&Vec<String>> = docs.iter().collect();
+        let rerun =
+            rerun_args(&args(&["-m", "doctest", "-o", "ELLIPSIS", "-v", "shop/money.py", "calc.py"]), &docs).unwrap();
+        assert_eq!(rerun, args(&["-m", "doctest", "-o", "ELLIPSIS", "-v", "shop/money.py", "calc.py::double"]));
+        assert_eq!(rerun_args(&args(&["-m", "pytest"]), &docs), None);
     }
 
     fn debugpy(module: Option<&str>, args: &[&str]) -> LaunchConfig {

@@ -1,5 +1,6 @@
 //! Python with the real tools: the project interpreter of the status bar against basedpyright, and
-//! gutter run targets through pytest and unittest, pytest's test tree, and debug sessions through debugpy.
+//! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest, and
+//! debug sessions through debugpy.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`) and `basedpyright-langserver` on PATH; the tests are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
@@ -568,4 +569,173 @@ fn a_pytest_run_fills_the_tree_jumps_to_tests_and_reruns_exactly_the_failed_ones
     let out = run.read_with(&rig.cx, |r, cx| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default());
     assert!(out.contains("1 failed, 1 error"), "only the failed tests ran again: {out}");
     assert!(!out.contains("passed"), "{out}");
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn python_test(kind: &str, args: &[&str], cwd: &Path) -> ide_run::RunConfig {
+    ide_run::RunConfig {
+        id: format!("test:{kind}"),
+        name: kind.into(),
+        kind: kind.into(),
+        command: "python3".into(),
+        args: args.iter().map(|a| (*a).to_owned()).collect(),
+        cwd: Some(cwd.to_path_buf().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: true,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    }
+}
+
+/// Starts `config` in a fresh tab 0 (or the finished one it replaces) and waits for its end.
+fn run_to_end(rig: &mut Rig, config: ide_run::RunConfig) -> String {
+    let run = run(rig);
+    let before = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
+    let r = run.clone();
+    rig.until("the run to end", move |cx| {
+        r.read_with(cx, |r, _| r.run_id(0).is_some() && r.run_id(0) != before && r.exit_code(0).is_some())
+    });
+    run.read_with(&rig.cx, |r, cx| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default())
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn a_unittest_run_fills_the_tree_and_reruns_only_the_failed_method(cx: &mut TestAppContext) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/unittest-app");
+    let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let mut config = python_test("unittest", &["-m", "unittest", "discover", "-s", "tests", "-t", "."], &root);
+    config.env.insert("OPENIDEA_FAIL".into(), "1".into());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    let out = run_to_end(&mut rig, config.clone());
+    assert!(out.contains("Ran 9 tests") && !out.contains(ide_gpui::python::RECORD_MARK), "{out}");
+
+    let run = run(&rig);
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!(
+        (counts.passed, counts.failed, counts.skipped),
+        (9, 1, 1),
+        "methods, with subtests in place of theirs: {out}"
+    );
+    let path = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    use ide_gpui::testtree::Status::Passed;
+    let state = |p: &[&str]| panel.read_with(&rig.cx, |panel, _| panel.state_of(&path(p)));
+    assert_eq!(state(&["tests.test_stock", "StockTests", "test_add"]), Some(Passed));
+    assert_eq!(
+        state(&["tests.test_stock", "StockTests", "test_rejects_bad_quantities", "(quantity=-1)"]),
+        Some(Passed)
+    );
+    assert_eq!(state(&["tests.test_total", "TotalTests", "test_empty"]), Some(Passed));
+    let failed = panel.read_with(&rig.cx, |p, _| p.failed());
+    assert_eq!(failed, [path(&["tests.test_stock", "StockTests", "test_failing"])]);
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select_name("test_failing", cx)));
+    let output = panel.read_with(&rig.cx, |p, _| p.selected_output()).unwrap_or_default();
+    assert!(output.iter().any(|l| l.contains("AssertionError: 3 != 4")), "the traceback: {output:?}");
+
+    // A double-click opens the failing line.
+    double_click(&mut rig, "test-row-test_failing".into());
+    assert_eq!(caret_line_in(&mut rig, &root.join("tests/test_stock.py")), 40);
+
+    // Rerun failed runs that method alone, and the tree is replaced.
+    let rerun = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(config), &failed).unwrap();
+    let out = run_to_end(&mut rig, rerun);
+    assert!(out.contains("Ran 1 test"), "{out}");
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the new tree", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 0, "only the failed method ran");
+}
+
+const CALC: &str = "\"\"\"Arithmetic.
+
+>>> 1 + 1
+2
+\"\"\"
+
+
+def double(n):
+    \"\"\"Twice n.
+
+    >>> double(2)
+    4
+    >>> double(3)
+    7
+    \"\"\"
+    return n * 2
+
+
+def half(n):
+    \"\"\"Half of n.
+
+    >>> half(4)
+    2.0
+    \"\"\"
+    return n / 2
+";
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn a_doctest_run_reports_each_example_and_reruns_the_failed_object(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("calc.py", CALC.as_bytes())];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let config = python_test("doctest", &["-m", "doctest", "calc.py"], &root);
+    let out = run_to_end(&mut rig, config.clone());
+    assert!(!out.contains(ide_gpui::python::RECORD_MARK), "{out}");
+    let run = run(&rig);
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let failed = panel.read_with(&rig.cx, |p, _| p.failed());
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0], ["calc.py", "double", "double(3)"]);
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (3, 1), "{out}");
+
+    let rerun = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(config), &failed).unwrap();
+    assert_eq!(rerun.args.last().map(String::as_str), Some("calc.py::double"), "{:?}", rerun.args);
+    run_to_end(&mut rig, rerun);
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the new tree", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 1, "double's two examples only");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with pytest"]
+fn the_default_test_runner_setting_runs_a_unittest_method_with_pytest(cx: &mut TestAppContext) {
+    let unittest = b"import unittest\n\n\nclass StockTest(unittest.TestCase):\n    def test_take(self):\n        self.assertEqual(2, 2)\n\n    def test_take_more(self):\n        self.assertEqual(3, 3)\n";
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"calc\"\nversion = \"0\"\n"),
+        (".openidea/settings.toml", b"[languages.python]\ntestRunner = \"pytest\"\n"),
+        ("tests/__init__.py", b""),
+        ("tests/test_stock.py", unittest),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with(&project.join(".venv"), None, true);
+    });
+    rig.trust();
+    let (config, out) = run_target(&mut rig, "tests/test_stock.py", "StockTest.test_take", 0);
+    assert_eq!(config.kind, "unittest", "the file alone asks for unittest");
+    assert!(out.contains("tests/test_stock.py::StockTest::test_take PASSED") && out.contains("1 passed"), "{out}");
 }
