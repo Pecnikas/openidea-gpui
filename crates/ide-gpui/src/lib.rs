@@ -51,6 +51,7 @@ pub mod problems;
 pub mod findbar;
 pub mod todo;
 pub mod prompt;
+pub mod python;
 pub mod pullup;
 pub mod quick;
 pub mod quickdoc;

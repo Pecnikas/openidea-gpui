@@ -9,6 +9,7 @@ use crate::icons;
 use crate::indent::Indent;
 use crate::lsp::Intel;
 use crate::prompt::{Choice, Level, Overlay, Prompt};
+use crate::python::{Interpreters, InterpretersEvent};
 use crate::quick::Mode;
 use crate::theme::{self, metrics};
 use crate::titlebar::{popup_frame, popup_row, popup_rule};
@@ -55,6 +56,7 @@ pub enum Item {
     Indent,
     ReadOnly,
     Branch,
+    Interpreter,
 }
 
 impl Item {
@@ -69,10 +71,11 @@ impl Item {
             Item::Indent => 50,
             Item::ReadOnly => 55,
             Item::Branch => 60,
+            Item::Interpreter => 58,
         }
     }
 
-    const ALL: [Item; 8] = [
+    const ALL: [Item; 9] = [
         Item::Servers,
         Item::Tasks,
         Item::Caret,
@@ -80,6 +83,7 @@ impl Item {
         Item::Encoding,
         Item::Indent,
         Item::ReadOnly,
+        Item::Interpreter,
         Item::Branch,
     ];
 
@@ -93,6 +97,7 @@ impl Item {
             Item::Indent => "indent",
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
+            Item::Interpreter => "python-interpreter",
         }
     }
 }
@@ -135,6 +140,7 @@ pub struct StatusBar {
     overlay: Entity<Overlay>,
     intel: Entity<Intel>,
     branch: Entity<GitBar>,
+    python: Entity<Interpreters>,
     backend: Backend,
     tasks: Vec<Task>,
     search: Entity<InputState>,
@@ -171,6 +177,16 @@ impl StatusBar {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let python = cx.new(|cx| Interpreters::new(backend.clone(), cx));
+        cx.observe(&python, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&python, |this, _, event: &InterpretersEvent, cx| {
+            let (level, text) = match event {
+                InterpretersEvent::Selected(text) => (Level::Info, text.clone()),
+                InterpretersEvent::Failed(text) => (Level::Error, text.clone()),
+            };
+            this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+        })
+        .detach();
         cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -184,6 +200,7 @@ impl StatusBar {
             overlay,
             intel,
             branch,
+            python,
             backend,
             tasks: Vec::new(),
             open: None,
@@ -273,6 +290,45 @@ impl StatusBar {
         }
     }
 
+    pub fn interpreters(&self) -> &Entity<Interpreters> {
+        &self.python
+    }
+
+    /// A Python executable or virtualenv folder picked from disk becomes the project interpreter.
+    fn add_interpreter(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Interpreter".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.python.update(cx, |p, cx| p.add(path, cx))).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The project settings file, where the interpreter is stored, until the Settings window has its page.
+    fn interpreter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.backend.host.clone();
+        let file = host
+            .project(&self.backend.window)
+            .ok()
+            .and_then(|p| p.settings.file(ide_workspace::SettingsScope::Project).map(|f| f.to_path_buf()));
+        match file.filter(|f| f.is_file()) {
+            Some(file) => {
+                self.workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)).ok();
+            }
+            None => self.overlay.update(cx, |o, cx| {
+                o.notify(Level::Info, "The project has no settings file yet: choose an interpreter to create it.", cx)
+            }),
+        }
+    }
+
     fn view(&self, cx: &App) -> Option<Entity<DocView>> {
         self.editors.read(cx).active().cloned()
     }
@@ -309,6 +365,10 @@ impl StatusBar {
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
+            Item::Interpreter => {
+                let python = self.python.read(cx);
+                python.status().map(|s| s.label(&python.hidden()))
+            }
         }
     }
 
@@ -329,6 +389,9 @@ impl StatusBar {
         match item {
             Item::ReadOnly | Item::Servers => 30.,
             Item::Branch => self.branch_width(window, cx),
+            Item::Interpreter if self.python.read(cx).status().is_some_and(|s| s.warns()) => {
+                text_width(window, label) + 16. + 6. + 14.
+            }
             _ => text_width(window, label) + 16.,
         }
     }
@@ -495,6 +558,11 @@ impl StatusBar {
                     _ => ("error", Some(p.wave_error)),
                 };
                 d.child(icons::icon_tinted(name, px(14.), tint, cx))
+            })
+            .when(item == Item::Interpreter, |d| {
+                let status = self.python.read(cx).status().cloned().unwrap_or_default();
+                d.when(status.warns(), |d| d.child(icons::icon_tinted("warning", px(14.), Some(p.warning), cx)))
+                    .tooltip(theme::tooltip(status.tooltip()))
             })
             .when(!matches!(item, Item::ReadOnly | Item::Tasks | Item::Servers), |d| d.child(label))
             .on_click(cx.listener(move |this, _, window, cx| match item {
@@ -674,6 +742,44 @@ impl StatusBar {
                     })
                     .into_any_element()
             }
+            Item::Interpreter => {
+                let python = self.python.read(cx);
+                let status = python.status()?.clone();
+                let choices = status.choices(&python.hidden());
+                frame(300., cx)
+                    .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("Python Interpreter"))
+                    .children(choices.into_iter().enumerate().map(|(i, c)| {
+                        let checked = status.is_current(&c);
+                        let path = c.path.clone();
+                        popup_row(
+                            SharedString::from(format!("python-interpreter-{i}")),
+                            Some(if checked { "check" } else { "" }),
+                            c.name,
+                            c.detail,
+                            cx,
+                        )
+                        .debug_selector(move || format!("python-interpreter-{i}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close(cx);
+                            let path = path.clone();
+                            this.python.update(cx, |p, cx| p.select(path, cx));
+                        }))
+                    }))
+                    .child(popup_rule(cx))
+                    .child(row("python-add".into(), "Add Interpreter\u{2026}".into(), false, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.close(cx);
+                            this.add_interpreter(cx);
+                        },
+                    )))
+                    .child(row("python-settings".into(), "Interpreter Settings\u{2026}".into(), false, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.close(cx);
+                            this.interpreter_settings(window, cx);
+                        }),
+                    ))
+                    .into_any_element()
+            }
             Item::Caret | Item::ReadOnly | Item::Branch => return None,
         })
     }
@@ -709,6 +815,7 @@ impl Render for StatusBar {
         let view = self.view(cx);
         let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let restricted = self.workspace.read_with(cx, |w, _| w.project().is_some_and(|p| !p.trusted)).unwrap_or(false);
+        self.python.update(cx, |py, cx| py.sync(root.as_deref(), !restricted, cx));
         let crumbs = view.as_ref().map(|v| crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx)).unwrap_or_default();
         let crumb_width: f32 = crumbs.iter().map(|c| text_width(window, &c.label) + 36.).sum();
         let last = crumbs.len().saturating_sub(1);
