@@ -2,6 +2,7 @@
 //! by state, author, reviewer and labels and searched on the server; the selected one's
 //! description, approvals, pipeline, changed files and commits, and a checkout of its branch.
 
+use super::review::{Changed, Review};
 use super::{GitLab, ago, status_icon, status_label};
 use crate::git::Git;
 use crate::theme::{self, metrics};
@@ -81,6 +82,7 @@ pub struct MrPanel {
     loaded: bool,
     error: Option<String>,
     pub(super) details: Option<Details>,
+    review: Option<(Entity<Review>, Subscription)>,
     details_loading: bool,
     pub(super) tab: Tab,
     /// A finished action's message (checked out, approved…), or what went wrong.
@@ -142,6 +144,7 @@ impl MrPanel {
             loaded: false,
             error: None,
             details: None,
+            review: None,
             details_loading: false,
             tab: Tab::Overview,
             status: None,
@@ -330,6 +333,7 @@ impl MrPanel {
                         if let Some(row) = this.list.iter_mut().find(|m| m.iid == details.mr.iid) {
                             *row = MergeRequest { head_pipeline: None, diff_refs: None, ..details.mr.clone() };
                         }
+                        this.sync_review(&details, cx);
                         this.details = Some(details);
                     }
                     Err(e) => this.status = Some((false, e.message)),
@@ -701,7 +705,27 @@ impl MrPanel {
 
     /// The changed files (the review diff with threads is `review.rs`).
     pub(super) fn changes(&self, d: &Details, cx: &mut Context<Self>) -> AnyElement {
-        file_list(d, cx).into_any_element()
+        match self.review.as_ref().filter(|(r, _)| r.read(cx).iid() == d.mr.iid) {
+            Some((review, _)) => review.clone().into_any_element(),
+            None => file_list(d, cx).into_any_element(),
+        }
+    }
+
+    /// The review of the shown merge request: threads, replies and new comments on its diff.
+    pub fn review(&self) -> Option<&Entity<Review>> {
+        self.review.as_ref().map(|(r, _)| r)
+    }
+
+    fn sync_review(&mut self, details: &Details, cx: &mut Context<Self>) {
+        if let Some((review, _)) = self.review.as_ref().filter(|(r, _)| r.read(cx).iid() == details.mr.iid) {
+            review.update(cx, |r, cx| r.update(details, cx));
+            return;
+        }
+        let gitlab = self.gitlab.clone();
+        let review = cx.new(|cx| Review::new(gitlab, details, cx));
+        // A comment, reply or resolve changed the threads: read them again.
+        let sub = cx.subscribe(&review, |this, _, _: &Changed, cx| this.load_details(cx));
+        self.review = Some((review, sub));
     }
 
     fn commits(&self, d: &Details, cx: &mut Context<Self>) -> impl IntoElement {

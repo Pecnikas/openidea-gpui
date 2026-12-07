@@ -514,6 +514,43 @@ fn merge_request_refspec(remote: &str, iid: u64, source_branch: &str, from_fork:
     ))
 }
 
+/// Merge requests › Apply Suggestion: replaces the commented lines of `path` (relative to the
+/// repository, as the server names it) in the working tree with `suggestion`. The merge
+/// request's branch has to be checked out, and the path has to stay inside the repository.
+pub async fn apply_suggestion(
+    host: &Host,
+    window: &str,
+    branch: String,
+    path: String,
+    line: u32,
+    suggestion: ide_gitlab::Suggestion,
+) -> IdeResult<()> {
+    use std::path::Component;
+    host.require_trust(window)?;
+    let link = project_link(host, window)
+        .await?
+        .ok_or_else(|| IdeError::unavailable("No GitLab account serves this project's remotes"))?;
+    let relative = Path::new(&path);
+    if relative.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err(IdeError::invalid(format!("{path} is not a path inside the repository")));
+    }
+    let repo =
+        host.project(window)?.repos().all().iter().find(|r| r.root() == link.root).cloned().ok_or_else(|| {
+            IdeError::not_found(format!("{} is no longer a repository of the project", link.root.display()))
+        })?;
+    crate::ops::blocking(move || {
+        let (current, _) = repo.head()?;
+        if current.as_deref() != Some(branch.as_str()) {
+            return Err(IdeError::invalid(format!("Check out {branch} first: the suggestion applies to its files")));
+        }
+        let file = repo.root().join(&path);
+        let text = std::fs::read_to_string(&file).map_err(|e| IdeError::not_found(format!("{path}: {e}")))?;
+        let changed = ide_gitlab::apply_suggestion(&text, line, &suggestion)?;
+        std::fs::write(&file, changed).map_err(|e| IdeError::internal(format!("{path}: {e}")))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -842,5 +879,55 @@ mod tests {
             assert_eq!(tracking, want);
             assert_eq!(git(&project, &["rev-parse", &tracking]), feature);
         }
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_is_applied_on_the_merge_request_branch_only() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let host = Host::new(crate::HostConfig::for_test(&base));
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        let project = base.join("app");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(project.join("src/a.rs"), "one\ntwo\nthree\n").unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["add", "-A"]);
+        git(&project, &["commit", "-qm", "first"]);
+        git(&project, &["remote", "add", "origin", "https://gitlab.example/team/app.git"]);
+        host.trust.inherit(&project).unwrap();
+        host.open_project("main", &project).unwrap();
+        let account = Account {
+            id: "a".into(),
+            server: "https://gitlab.example".into(),
+            username: "alice".into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::Token,
+            scopes: vec!["api".into()],
+            insecure: false,
+            oauth_app_id: None,
+        };
+        host.gitlab.save(account, &Credential::Token { token: "t".into() }).unwrap();
+        let suggestion = || ide_gitlab::Suggestion { above: 0, below: 0, lines: vec!["TWO".into()] };
+
+        let err =
+            apply_suggestion(&host, "main", "feature".into(), "src/a.rs".into(), 2, suggestion()).await.unwrap_err();
+        assert!(err.message.contains("Check out feature"), "{}", err.message);
+        git(&project, &["checkout", "-qb", "feature"]);
+        let err = apply_suggestion(&host, "main", "feature".into(), "../outside.rs".into(), 2, suggestion())
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("not a path inside"), "{}", err.message);
+        apply_suggestion(&host, "main", "feature".into(), "src/a.rs".into(), 2, suggestion()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(project.join("src/a.rs")).unwrap(), "one\nTWO\nthree\n");
     }
 }

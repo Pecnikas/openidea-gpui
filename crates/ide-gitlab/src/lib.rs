@@ -14,6 +14,7 @@ pub mod mock;
 mod model;
 pub mod oauth;
 mod remote;
+mod review;
 mod suggestion;
 mod trace;
 
@@ -23,6 +24,7 @@ pub use client::{Client, Connection, normalize_server};
 pub use links::{RefKind, Reference, find_references, reference_project, reference_url};
 pub use model::*;
 pub use remote::{GitLabRemote, parse_remote, project_web_url};
+pub use review::{LinePair, file_patch, line_pair, position_for};
 pub use suggestion::{Suggestion, apply_suggestion, parse_suggestions};
 pub use trace::{AnsiColor, TraceLine, TraceSpan, parse_trace};
 

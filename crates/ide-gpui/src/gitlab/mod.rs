@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod clone;
 pub mod mr;
+pub mod review;
 pub mod share;
 
 use crate::backend::Backend;

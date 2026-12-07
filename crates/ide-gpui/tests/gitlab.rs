@@ -277,3 +277,61 @@ fn merge_requests_are_listed_filtered_and_shown_with_their_details(cx: &mut gpui
         assert!(d.mr.head_pipeline.is_some());
     });
 }
+
+#[gpui_kit::test]
+fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::{FIXTURE_MR, FIXTURE_PROJECT_ID};
+    let threads: serde_json::Value = serde_json::from_str(ide_gitlab::mock::fixture::DISCUSSIONS).unwrap();
+    let thread = threads.as_array().unwrap().iter().find(|d| d["notes"][0]["resolvable"] == true).unwrap().clone();
+    let id = thread["id"].as_str().unwrap().to_owned();
+    let mr = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}/merge_requests/{FIXTURE_MR}");
+    let note = r#"{"id":99,"body":"ok","system":false,"resolvable":true,"resolved":false}"#;
+    let m = mock(|s| {
+        s.on("PUT", &format!("{mr}/discussions/{id}"), 200, &thread.to_string());
+        s.on("POST", &format!("{mr}/discussions/{id}/notes"), 201, note);
+        s.on("POST", &format!("{mr}/discussions"), 201, &format!(r#"{{"id":"new","notes":[{note}]}}"#));
+    });
+    let mut rig = linked_rig(cx, &m);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.select(FIXTURE_MR, cx);
+            p.set_tab(ide_gpui::gitlab::mr::Tab::Changes, cx);
+        })
+    });
+    rig.until("the review", |cx| panel.read_with(cx, |p, _| p.review().is_some()));
+    let review = panel.read_with(&rig.cx, |p, _| p.review().unwrap().clone());
+    assert!(review.read_with(&rig.cx, |r, _| r.threads().any(|d| d.id == id)), "the inline thread is placed");
+
+    rig.cx.update(|_, cx| review.update(cx, |r, cx| r.set_resolved(id.clone(), true, cx)));
+    rig.until("the resolve", |_| !m.server.requests_to("PUT", &format!("{mr}/discussions/")).is_empty());
+    assert!(m.server.requests_to("PUT", &mr)[0].body.contains(r#""resolved":true"#));
+
+    rig.cx.update(|window, cx| {
+        review.update(cx, |r, cx| {
+            let input = r.reply_input(&id, window, cx);
+            input.update(cx, |i, cx| i.set_value("Thanks, fixed", window, cx));
+            r.send_reply(id.clone(), cx);
+        })
+    });
+    rig.until("the reply", |_| !m.server.requests_to("POST", &format!("{mr}/discussions/{id}/notes")).is_empty());
+    assert!(m.server.requests_to("POST", &format!("{mr}/discussions/{id}/notes"))[0].body.contains("Thanks, fixed"));
+
+    rig.until("the review idle", |cx| review.read_with(cx, |r, _| !r.is_busy()));
+    rig.cx.update(|window, cx| {
+        review.update(cx, |r, cx| {
+            let draft = ide_gpui::gitlab::review::Draft { path: "network/gitlab.go".into(), new_side: true, line: 790 };
+            r.comment_on(draft, window, cx);
+            let input = r.draft().unwrap().1.clone();
+            input.update(cx, |i, cx| i.set_value("Nit: name this", window, cx));
+            r.send_comment(cx);
+        })
+    });
+    let new = format!("{mr}/discussions");
+    rig.until("the comment", |_| m.server.requests_to("POST", &new).iter().any(|r| r.target.ends_with("/discussions")));
+    let body =
+        m.server.requests_to("POST", &new).into_iter().find(|r| r.target.ends_with("/discussions")).unwrap().body;
+    assert!(body.contains("Nit: name this") && body.contains(r#""new_line":790"#), "{body}");
+    assert!(body.contains(r#""new_path":"network/gitlab.go""#), "{body}");
+    rig.until("the draft closed", |cx| review.read_with(cx, |r, _| r.draft().is_none()));
+}
