@@ -98,15 +98,20 @@ impl Render for GitBar {
                     cx.notify();
                 }))
         };
+        let repositories = if self.open { self.git.read(cx).repository_labels() } else { Vec::new() };
         let actions: Vec<_> = if self.open {
-            vec![
+            let mut actions = vec![
                 action("git-act-update", "git-pull", "Update Project\u{2026}", cx),
                 action("git-act-commit", "commit", "Commit\u{2026}", cx),
                 action("git-act-push", "git-push", "Push\u{2026}", cx),
                 action("git-act-sync", "history", "Incoming and Outgoing Commits\u{2026}", cx),
                 action("git-act-new", "plus", "New Branch\u{2026}", cx),
                 action("git-act-rev", "branch", "Checkout Tag or Revision\u{2026}", cx),
-            ]
+            ];
+            if repositories.len() > 1 {
+                actions.push(action("git-act-submodules", "refresh", "Update Submodules", cx));
+            }
+            actions
         } else {
             Vec::new()
         };
@@ -208,6 +213,19 @@ impl Render for GitBar {
         let section = |title: &'static str| {
             div().px_2().pt_1().text_size(crate::theme::metrics::FS_SMALL).text_color(p.fg_muted).child(title)
         };
+        // Submodules and nested repositories: each with the branch or commit it is on.
+        let repositories: Vec<_> = if repositories.len() > 1 {
+            repositories
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, head))| {
+                    crate::titlebar::popup_row(("git-repo", i), Some("folder"), name, Some(head), cx)
+                        .debug_selector(move || format!("git-repo-row-{i}"))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         div()
             .relative()
             .child(
@@ -249,6 +267,7 @@ impl Render for GitBar {
                         .child(div().p_1().child(Input::new(&self.search)))
                         .children(actions)
                         .child(crate::titlebar::popup_rule(cx))
+                        .when(!repositories.is_empty(), |d| d.child(section("Repositories")).children(repositories))
                         .child(section("Local"))
                         .children(local.into_iter().map(|(b, _)| b))
                         .child(section("Remote"))

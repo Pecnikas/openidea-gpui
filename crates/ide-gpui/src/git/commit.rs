@@ -775,7 +775,13 @@ impl CommitPanel {
                     Some(ChangeKind::Conflicted) => p.vcs_conflict,
                     _ => p.vcs_modified,
                 };
-                (name, dir.map(|d| d.display().to_string()).unwrap_or_default(), tone, format!("commit-file-{rel}"))
+                let mut hint = dir.map(|d| d.display().to_string()).unwrap_or_default();
+                if git.is_submodule(path) {
+                    hint = if hint.is_empty() { "submodule".into() } else { format!("{hint} \u{b7} submodule") };
+                } else if let Some(repo) = git.repository_of(path) {
+                    hint = if hint.is_empty() { repo } else { format!("{repo}/{hint}") };
+                }
+                (name, hint, tone, format!("commit-file-{rel}"))
             }
         };
         let is_file = matches!(row.item, Item::File { .. });

@@ -1480,7 +1480,43 @@ impl LogPanel {
                     .border_color(p.border)
                     .child(fetch),
             )
+            .children(self.repositories(p, cx))
             .child(rows_list)
+    }
+
+    /// The repositories of the project when it has submodules: each one's folder and the branch it is on.
+    fn repositories(&self, p: theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let labels = self.git.read(cx).repository_labels();
+        if labels.len() < 2 {
+            return None;
+        }
+        let rows = labels.into_iter().enumerate().map(|(i, (name, head))| {
+            div()
+                .id(("git-bpane-repo", i))
+                .h(px(24.))
+                .pl(px(8.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.))
+                .child(crate::icons::icon("folder", px(14.), cx))
+                .child(div().truncate().child(name))
+                .child(div().flex_none().text_color(p.fg_muted).child(head))
+        });
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .border_b_1()
+                .border_color(p.border)
+                .debug_selector(|| "git-bpane-repositories".to_owned())
+                .child(
+                    div().h(px(24.)).pl(px(4.)).flex().items_center().text_color(p.fg_secondary).child("Repositories"),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn branch_row(

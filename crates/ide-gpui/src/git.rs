@@ -22,6 +22,7 @@ mod worktrees;
 mod rewrite;
 mod shelf;
 mod stash;
+mod submodules;
 mod sync;
 
 pub use branchmenu::rows as branch_menu_rows;
@@ -182,6 +183,8 @@ pub struct Git {
     pub last_deleted_tag: Option<ide_vcs::DeletedTag>,
     /// The configured remotes at the last refresh.
     pub remotes: Vec<ide_vcs::Remote>,
+    /// The repositories of the project, the primary first (submodules and nested repositories after it).
+    pub roots: Vec<vcs::VcsRoot>,
     _events: Subscription,
 }
 
@@ -259,6 +262,7 @@ impl Git {
             again: false,
             last_deleted_tag: None,
             remotes: Vec::new(),
+            roots: Vec::new(),
             _events: events,
         }
     }
@@ -281,6 +285,7 @@ impl Git {
         (self.filter.range, self.filter.branch, self.filter.author, self.filter.path) = (None, None, None, None);
         self.info = None;
         self.branches.clear();
+        self.roots.clear();
         self.branches_version += 1;
         self.diff = None;
         self.shown = None;
@@ -367,6 +372,7 @@ impl Git {
                     Ok((changes, info, branches, lists, stashes, shelves)) => {
                         this.repo = RepoState::Repo;
                         this.refresh_remotes(cx);
+                        this.load_roots(cx);
                         this.revision += 1;
                         (this.changes, this.info, this.branches) = (changes, Some(info), branches);
                         this.stashes = stashes;
@@ -512,6 +518,11 @@ impl Git {
     }
 
     fn revert(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (pointers, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| self.is_submodule(p));
+        if !pointers.is_empty() {
+            return self.rollback_pointers(pointers, others, cx);
+        }
+        let paths = others;
         let task =
             self.backend.call_trusted(cx, move |host, w| async move { vcs::vcs_discard(&host, &w, paths).await });
         self.exec("Reverting\u{2026}", task, cx, |_, (), _| {});
@@ -541,7 +552,11 @@ impl Git {
         };
         let (message, push) = (request.message.clone(), request.push);
         let include = request.include.clone();
+        let roots = self.root_paths();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
+            if roots.len() > 1 {
+                return commit_each(&host, &w, &roots, include, request.message, options).await;
+            }
             if let Some(include) = include {
                 let status = ops::vcs::vcs_status(&host, &w).await?;
                 plan_ticked(&status, &include, &mut options);
@@ -657,7 +672,11 @@ impl Git {
                 let op = RemoteOp::Pull { rebase, expected_branch: None };
                 this.remote_tracked("Updating\u{2026}", op, true, cx, move |this, received, cx| {
                     this.update_info = received.clone().filter(|(_, n)| *n > 0);
-                    this.notify_update(received.map_or(0, |(_, n)| n), rebase, cx)
+                    this.notify_update(received.map_or(0, |(_, n)| n), rebase, cx);
+                    let detached = this.roots.iter().any(|r| r.head.is_none() && this.is_submodule(&r.root.0));
+                    if detached || !this.uninitialized_submodules().is_empty() {
+                        this.update_submodules(cx);
+                    }
                 })
             },
             cx,
@@ -1315,6 +1334,36 @@ fn push_notice(count: usize, to: &str) -> String {
         1 => format!("Pushed 1 commit to {to}"),
         n => format!("Pushed {n} commits to {to}"),
     }
+}
+
+/// A commit in each repository that has something to commit, submodules before their parents.
+async fn commit_each(
+    host: &ide_host::Host,
+    w: &str,
+    roots: &[PathBuf],
+    include: Option<Vec<PathBuf>>,
+    message: String,
+    options: CommitOptions,
+) -> IdeResult<String> {
+    let status = ops::vcs::vcs_status(host, w).await?;
+    let files: Vec<PathBuf> = match &include {
+        Some(include) => include.clone(),
+        None => status.iter().filter(|c| c.staged.is_some()).map(|c| c.path.0.clone()).collect(),
+    };
+    let mut last = String::new();
+    for (root, files) in submodules::by_repository(roots, &files) {
+        let mut options = options.clone();
+        if include.is_some() {
+            let own: Vec<FileStatus> = status
+                .iter()
+                .filter(|c| submodules::owner_of(roots, &c.path.0) == Some(&root))
+                .cloned()
+                .collect();
+            plan_ticked(&own, &files, &mut options);
+        }
+        last = vcs::vcs_commit(host, w, Some(root), message.clone(), options).await?;
+    }
+    Ok(last)
 }
 
 /// Stages every ticked file that has working tree changes and leaves the unticked staged ones out,

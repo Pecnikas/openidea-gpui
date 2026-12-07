@@ -173,6 +173,7 @@ impl Git {
             "git-act-sync" => self.show_sync(true, window, cx),
             "git-act-new" => self.ask_new_branch(None, window, cx),
             "git-act-rev" => self.ask_checkout_revision(window, cx),
+            "git-act-submodules" => self.update_submodules(cx),
             _ => {}
         }
     }
