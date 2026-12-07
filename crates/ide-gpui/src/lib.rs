@@ -41,6 +41,7 @@ pub mod lane;
 pub mod launch;
 pub mod lens;
 pub mod links;
+pub mod look;
 pub mod lsp;
 pub mod memory;
 pub mod menus;

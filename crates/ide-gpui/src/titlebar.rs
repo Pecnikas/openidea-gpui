@@ -33,16 +33,22 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     }
 }
 
+/// The two colours of a project's avatar gradient.
+pub fn project_colors(name: &str) -> (Hsla, Hsla) {
+    let (a, b) = COLORS[color_slot(name)];
+    (rgb(a).into(), rgb(b).into())
+}
+
 /// The one bar of a window: draggable, zooms on double click, and leaves room for the traffic lights
-/// except in full screen, where there are none.
-pub fn bar(window: &Window, cx: &App) -> gpui_kit::component::TitleBar {
+/// except in full screen, where there are none. The project colour washes in from the left.
+pub fn bar(window: &Window, project: Option<&str>, cx: &App) -> gpui_kit::component::TitleBar {
     let lights = if cfg!(target_os = "macos") && !window.is_fullscreen() { LIGHTS / window.ui_zoom() } else { px(0.) };
     gpui_kit::component::TitleBar::new()
         .h(metrics::titlebar())
         .pl(lights)
         .pr(px(0.))
         .border_b_0()
-        .bg(theme::palette(cx).frame)
+        .bg(crate::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
 }
 
 /// IDEA's avatar initials (`projectInitials` of the web version).

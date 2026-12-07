@@ -198,3 +198,37 @@ fn the_context_menu_of_a_stripe_button_hides_it_under_more_tool_windows(cx: &mut
     assert!(rig.cx.debug_bounds("stripe-Terminal").is_none());
     assert!(!rig.ws.read_with(&rig.cx, |w, _| w.pinned(ToolId::Terminal)));
 }
+
+#[gpui_kit::test]
+fn a_background_image_shows_over_the_workbench_and_removing_it_restores_the_plain_background(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let image = rig.dir.path().join("bg.png");
+    std::fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
+    assert!(rig.cx.debug_bounds("background-image").is_none());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.set_background_image(Some(image.clone()), window, cx)));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("background-image").is_some(), "the image layer is drawn");
+    let path = image.to_string_lossy().into_owned();
+    rig.until("the stored image", |cx| {
+        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.background_image.path == path))
+    });
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.set_background_image(None, window, cx)));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("background-image").is_none(), "removed");
+    rig.until("the image removed from the settings", |cx| {
+        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.background_image.path.is_empty()))
+    });
+}
+
+#[gpui_kit::test]
+fn the_splash_screen_closes_when_the_window_paints(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::look::show_splash(cx));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.read(ide_gpui::look::splash_open));
+    assert_eq!(rig.cx.read(|cx| cx.windows().len()), 2);
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(!rig.cx.read(ide_gpui::look::splash_open));
+    assert_eq!(rig.cx.read(|cx| cx.windows().len()), 1, "only the project window is left");
+}

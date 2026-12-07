@@ -2075,6 +2075,7 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.gfx.drawn(window, cx);
+        crate::look::close_splash(window, cx);
         let hidden = *self.slot(ToolId::Project) != Some(ToolId::Project);
         self.editors.update(cx, |a, _| a.project_hidden = hidden);
         let p = *theme::palette(cx);
@@ -2190,7 +2191,7 @@ impl Render for Workspace {
         let root = crate::menus::attach(root, self, cx);
         let Some(project) = &self.project else {
             return root
-                .child(crate::titlebar::bar(window, cx))
+                .child(crate::titlebar::bar(window, None, cx))
                 .child(div().flex_1().min_h_0().child(self.welcome.clone()))
                 .child(self.overlay.clone());
         };
@@ -2258,7 +2259,8 @@ impl Render for Workspace {
                         })),
                 );
         }
-        let title = crate::titlebar::bar(window, cx).child(row);
+        let name = project.root.file_name().map(|n| n.to_string_lossy().into_owned());
+        let title = crate::titlebar::bar(window, name.as_deref(), cx).child(row);
         let strip = |buttons: Vec<_>| div().flex().flex_col().gap(px(10.)).children(buttons);
         let shown = |t: &ToolId| {
             self.pinned.contains(t) || [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t))
@@ -2406,6 +2408,14 @@ impl Render for Workspace {
                         label: "Customize Main Toolbar".into(),
                         rows: Self::toolbar_rows(10, cx),
                     },
+                    crate::ctxpop::Row::Sub {
+                        label: "Background Image".into(),
+                        rows: vec![
+                            crate::ctxpop::Row::item(8, "Set Background Image\u{2026}"),
+                            crate::ctxpop::Row::item(9, "Remove Background Image")
+                                .when(!current.background.path.is_empty()),
+                        ],
+                    },
                 ],
                 move |id| {
                     let ws = pick.clone();
@@ -2413,6 +2423,14 @@ impl Render for Workspace {
                         ws.update(cx, |w, cx| match id {
                             _ if id < theme::BUILTIN_THEMES.len() => {
                                 w.choose_theme(theme::BUILTIN_THEMES[id].0, window, cx)
+                            }
+                            8 => {
+                                w.gear = None;
+                                w.choose_background_image(window, cx)
+                            }
+                            9 => {
+                                w.gear = None;
+                                w.set_background_image(None, window, cx)
                             }
                             _ if id < 10 => w.toggle_red_green(window, cx),
                             _ => w.pick_toolbar(id - 10, window, cx),
@@ -2629,6 +2647,7 @@ impl Render for Workspace {
                     .children(right_strip),
             )
             .child(self.status_bar.clone())
+            .children(crate::look::background(cx.global::<theme::Setting>()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)

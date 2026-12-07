@@ -723,6 +723,12 @@ pub struct Setting {
     pub main_toolbar: Option<ide_core::settings::MainToolbarSettings>,
     /// `appearance.redGreenVision`: colours adjusted for red-green vision deficiency.
     pub red_green: bool,
+    /// `appearance.backgroundImage`: an image shown through the window.
+    pub background: ide_core::settings::BackgroundImageSettings,
+    /// `appearance.projectColorsInToolbar` and `projectColorStrength` (percent): the project colour washes
+    /// into the title bar.
+    pub project_colors: bool,
+    pub project_color_strength: u8,
 }
 
 impl Default for Setting {
@@ -743,6 +749,9 @@ impl From<&AppearanceSettings> for Setting {
             show_main_toolbar: a.show_main_toolbar,
             main_toolbar: a.main_toolbar.clone(),
             red_green: a.red_green_vision,
+            background: a.background_image.clone(),
+            project_colors: a.project_colors_in_toolbar,
+            project_color_strength: a.project_color_strength.clamp(10, 70),
         }
     }
 }
