@@ -84,14 +84,14 @@ fn quoted_end(text: &str, start: usize, quote: char) -> usize {
     text.len()
 }
 
-/// A raw token: the text, its first line, and whether it is a `//go:generate` comment at a line start.
-pub(crate) struct Raw<'a> {
-    pub text: &'a str,
-    pub line: u32,
-    pub at_line_start: bool,
+/// A raw token: the text, its first line, and whether it starts a line.
+struct Raw<'a> {
+    text: &'a str,
+    line: u32,
+    at_line_start: bool,
 }
 
-pub(crate) fn scan(text: &str) -> Vec<Raw<'_>> {
+fn scan(text: &str) -> Vec<Raw<'_>> {
     let mut out = Vec::new();
     let (mut i, mut line) = (0usize, 0u32);
     while i < text.len() {
@@ -238,7 +238,18 @@ fn test_prefix(name: &str) -> Option<&'static str> {
     })
 }
 
+/// A `//go:generate` comment at the start of a line, followed by a command.
+fn generate(raw: &Raw) -> Option<String> {
+    let rest = raw.text.strip_prefix("//go:generate")?;
+    (raw.at_line_start && rest.starts_with([' ', '\t']) && !rest.trim().is_empty())
+        .then(|| raw.text.trim_end().to_owned())
+}
+
 pub fn targets(text: &str) -> Vec<Target> {
+    let directives = scan(text)
+        .iter()
+        .filter_map(|r| Some(Target { row: r.line, kind: Kind::Generate, name: generate(r)?, path: Vec::new() }))
+        .collect::<Vec<_>>();
     let tokens = tokens(text);
     let mut pairs = std::collections::HashMap::new();
     let mut stack = Vec::new();
@@ -309,6 +320,7 @@ pub fn targets(text: &str) -> Vec<Target> {
         i = end + 1;
     }
     let mut out = scan.out;
+    out.extend(directives);
     out.sort_by_key(|t| t.row);
     out
 }

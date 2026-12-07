@@ -386,7 +386,9 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                 cx.notify();
             }))
             .child(item("run-item", format!("Run '{name}'"), false, config.clone(), cx))
-            .child(item("debug-item", format!("Debug '{name}'"), true, config.clone(), cx))
+            .when(config.debug_adapter.is_some(), |m| {
+                m.child(item("debug-item", format!("Debug '{name}'"), true, config.clone(), cx))
+            })
             .children(
                 crate::gotargets::with_fuzzing(&target, config)
                     .map(|fuzz| item("fuzz-item", format!("Run '{name}' with Fuzzing"), false, fuzz, cx)),

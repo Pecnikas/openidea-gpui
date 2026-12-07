@@ -8,6 +8,8 @@ pub enum Kind {
     Main,
     Test,
     Suite,
+    /// Go: a `//go:generate` directive; its name is the directive's source line.
+    Generate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,10 +148,11 @@ fn rust(text: &str, rel: &str) -> Vec<Target> {
     out
 }
 
-/// Go: tests, benchmarks, fuzz targets, examples and their subtests in `_test.go` files, and `main`.
+/// Go: tests, benchmarks, fuzz targets, examples and their subtests in `_test.go` files, `main`, and
+/// `//go:generate` directives.
 fn go(text: &str, rel: &str) -> Vec<Target> {
     let test_file = rel.ends_with("_test.go");
-    crate::gotargets::targets(text).into_iter().filter(|t| t.kind == Kind::Main || test_file).collect()
+    crate::gotargets::targets(text).into_iter().filter(|t| t.kind != Kind::Test || test_file).collect()
 }
 
 fn python(text: &str) -> Vec<Target> {
@@ -523,12 +526,17 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
 }
 
 pub fn label(t: &Target) -> String {
-    if t.kind == Kind::Main { "main".into() } else { t.name.clone() }
+    match t.kind {
+        Kind::Main => "main".into(),
+        Kind::Generate => "go generate".into(),
+        _ => t.name.clone(),
+    }
 }
 
 pub fn title(t: &Target) -> String {
     match t.kind {
         Kind::Main => "Run 'main'".into(),
+        Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
         Kind::Test => format!("Run '{}'", t.name),
     }
@@ -575,6 +583,9 @@ fn main_config(target: &Target, file: &Path, project: &Path, module_dir: &Path) 
 
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    if target.kind == Kind::Generate {
+        return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
+    }
     let dir = file.parent()?;
     let mut command_override = None::<String>;
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
@@ -593,7 +604,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 Kind::Suite => {
                     ("cargo", "cargo", vec!["test".into(), "--".into(), target.path.join("::") + "::"], true, None)
                 }
-                Kind::Test => (
+                Kind::Test | Kind::Generate => (
                     "cargo",
                     "cargo",
                     vec!["test".into(), "--".into(), target.path.join("::"), "--exact".into()],
@@ -757,6 +768,11 @@ mod tests {
         let go = find("a_test.go", "package main\n\nfunc TestAdd(t *testing.T) {\n}\nfunc main() {\n}\n");
         assert_eq!(summary(&go), [(2, Kind::Test, "TestAdd".into()), (4, Kind::Main, "".into())]);
         assert!(find("a.go", "package a\n\nfunc TestAdd(t *testing.T) {\n}\n").is_empty(), "only test files");
+        let generate = find("tools/gen.go", "package tools\n//go:generate go run gen.go -out=$GOFILE\nfunc helper() {}\n// go:generate ignored\n//go:generate   \n\t//go:generate indented\n");
+        assert_eq!(generate.iter().map(|t| (t.row, t.kind, t.name.as_str())).collect::<Vec<_>>(), [(1, Kind::Generate, "//go:generate go run gen.go -out=$GOFILE")]);
+        let c = config(&generate[0], Path::new("/p/tools/gen.go"), "tools/gen.go").unwrap();
+        assert_eq!(c.args, ["generate", "-run", r"^//go:generate go run gen\.go -out=\$GOFILE$", "gen.go"]);
+        assert_eq!(c.cwd.unwrap().0, Path::new("/p/tools"));
         let py = find(
             "t.py",
             "class TestX:\n    def test_a(self):\n        pass\n\nif __name__ == \"__main__\":\n    pass\n",

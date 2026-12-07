@@ -93,6 +93,8 @@ mod cmd {
     pub const BOOKMARK: usize = 40;
     pub const COMPACT: usize = 41;
     pub const PREVIEW_TAB: usize = 42;
+    pub const GO_GENERATE_FILE: usize = 43;
+    pub const GO_GENERATE_PACKAGE: usize = 44;
     pub const LOCAL_HISTORY: usize = 38;
     pub const PUT_LABEL: usize = 39;
     pub const NEW_PACKAGE: usize = 100;
@@ -1683,6 +1685,19 @@ impl Tree {
             }
             .when(single),
         ];
+        let go_file = file && sel.first().is_some_and(|p| p.extension().is_some_and(|e| e == "go"));
+        if go_file {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(
+                at..at,
+                [
+                    MenuRow::item(GO_GENERATE_FILE, "Go Generate File"),
+                    MenuRow::item(GO_GENERATE_PACKAGE, "Go Generate Package"),
+                    MenuRow::Sep,
+                ],
+            );
+        }
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
             let title = crate::targets::title(target);
             let at =
@@ -1872,6 +1887,13 @@ impl Tree {
                     Some(config) if command == RUN => cx.emit(TreeEvent::Run(Box::new(config))),
                     Some(config) => cx.emit(TreeEvent::Debug(Box::new(config))),
                     None => self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Nothing to run in this file", cx)),
+                }
+            }
+            GO_GENERATE_FILE | GO_GENERATE_PACKAGE => {
+                let scope =
+                    if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
+                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
+                    cx.emit(TreeEvent::Run(Box::new(config)));
                 }
             }
             BOOKMARK => self.toggle_bookmark(cx),

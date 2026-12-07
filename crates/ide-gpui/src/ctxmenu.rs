@@ -101,6 +101,19 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
     v
 }
 
+/// Items that depend on the kind of file: Go's generate commands.
+pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
+    let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("go") => vec![
+            Entry::Sep,
+            item("Go Generate File", Box::new(crate::golang::GoGenerateFile)),
+            item("Go Generate Package", Box::new(crate::golang::GoGeneratePackage)),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 /// The right-click menu of an editor that is open.
 #[derive(Clone, Copy)]
 pub enum Menu {
@@ -196,7 +209,9 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
         Menu::Text(at) => {
             let selection = !view.state.read(cx).selected_range().is_empty();
             let focus = view.state.read(cx).focus_handle(cx);
-            (at, rows(entries(selection, view.read_only), window, &focus, &mut actions), "editor-menu")
+            let mut list = entries(selection, view.read_only);
+            list.extend(file_entries(&view.path));
+            (at, rows(list, window, &focus, &mut actions), "editor-menu")
         }
         Menu::Imports(at) => {
             let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();

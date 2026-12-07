@@ -442,12 +442,7 @@ impl Workspace {
                         term.update(cx, |t, cx| t.new_tab_in(None, Some(dir), window, cx))
                     });
                 }
-                TreeEvent::Run(config) => {
-                    let run = this.run_bar.read(cx).run().clone();
-                    this.show_tool(ToolId::Run, cx);
-                    let config = (**config).clone();
-                    cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
-                }
+                TreeEvent::Run(config) => this.run_config((**config).clone(), cx),
                 TreeEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
@@ -924,6 +919,21 @@ impl Workspace {
     }
 
     /// View > Recent Changes: the project's latest Local History events; choosing one opens its history.
+    /// Runs `config` in the Run window, as the play icons do.
+    pub fn run_config(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        let run = self.run_bar.read(cx).run().clone();
+        self.show_tool(ToolId::Run, cx);
+        cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+    }
+
+    /// Go Generate File / Package on the active editor's file.
+    pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
+        let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+            self.run_config(config, cx);
+        }
+    }
+
     pub fn show_recent_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
         let list = self.git(cx).read(cx).read_history(root.clone(), cx);
