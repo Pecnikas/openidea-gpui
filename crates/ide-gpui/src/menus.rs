@@ -198,6 +198,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
         this.go_generate(crate::golang::Scope::File, cx)
     });
+    on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
     on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
         this.go_generate(crate::golang::Scope::Package, cx)
     });
@@ -353,6 +354,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
                 MenuItem::action("Optimize Imports", OptimizeImports),
+                MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),
                 MenuItem::action("Completion", ShowCompletions),
                 MenuItem::action("Insert Live Template\u{2026}", crate::templates::InsertLiveTemplate),
                 MenuItem::action("Surround With\u{2026}", crate::templates::SurroundWith),

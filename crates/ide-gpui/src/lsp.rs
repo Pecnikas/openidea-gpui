@@ -416,6 +416,14 @@ impl Provider {
     }
 
     /// Runs a host call on the text of `len` bytes once the host has it.
+    /// Shows `items` as the diagnostics `source` reports for `path`, as if the host had raised them.
+    pub fn publish(&self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut App) {
+        let source = source.to_owned();
+        self.backend.events.update(cx, |_, cx| {
+            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }))
+        });
+    }
+
     pub fn ask<T, F>(
         &self,
         slot: &Slot,

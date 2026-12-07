@@ -935,6 +935,42 @@ impl Workspace {
         }
     }
 
+    /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
+    pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let task = self.backend.call_trusted(cx, move |_, _| async move {
+            tokio::task::spawn_blocking(move || crate::golint::run(&root))
+                .await
+                .map_err(|e| ide_core::IdeError::unavailable(e.to_string()))?
+        });
+        let events = self.backend.events.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(issues) => {
+                    let gone = crate::golint::remember(&issues);
+                    let count: usize = issues.values().map(Vec::len).sum();
+                    events.update(cx, |_, cx| {
+                        let empty = gone.into_iter().map(|p| (p, Vec::new()));
+                        for (path, items) in empty.chain(issues) {
+                            let source = crate::golint::SOURCE.to_owned();
+                            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }));
+                        }
+                    });
+                    if count == 0 {
+                        this.notify(Level::Info, "golangci-lint found no issues", cx);
+                    } else {
+                        this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
+                        this.show_tool(ToolId::Problems, cx);
+                    }
+                }
+                Err(e) => this.notify(Level::Error, e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
     pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if op != crate::golang::ModOp::Use {

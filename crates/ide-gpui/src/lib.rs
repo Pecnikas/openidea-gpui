@@ -26,6 +26,7 @@ pub mod find_popup;
 pub mod fuzzy;
 pub mod gfx;
 pub mod golang;
+pub mod golint;
 pub mod gotargets;
 pub mod git;
 pub mod groups;
