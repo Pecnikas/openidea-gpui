@@ -1,6 +1,6 @@
 //! Python with the real tools: the project interpreter of the status bar against basedpyright, and
-//! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest, and
-//! debug sessions through debugpy.
+//! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest,
+//! debug sessions through debugpy, and the editor's code intelligence through basedpyright and Ruff.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`) and `basedpyright-langserver` on PATH; the tests are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
@@ -738,4 +738,179 @@ fn the_default_test_runner_setting_runs_a_unittest_method_with_pytest(cx: &mut T
     let (config, out) = run_target(&mut rig, "tests/test_stock.py", "StockTest.test_take", 0);
     assert_eq!(config.kind, "unittest", "the file alone asks for unittest");
     assert!(out.contains("tests/test_stock.py::StockTest::test_take PASSED") && out.contains("1 passed"), "{out}");
+}
+
+const INTEL_MAIN: &str = "import sys
+import json
+import os
+from shapes import Point
+
+
+def main() -> None:
+    p = Point(1)
+    print(p.al)
+    print(json.dumps(sys.argv))
+x=1
+";
+const INTEL_SHAPES: &str = "class Point:
+    \"\"\"A point on a line.\"\"\"
+
+    def __init__(self, alpha: int) -> None:
+        self.alpha = alpha
+";
+
+fn active_text(rig: &Rig) -> String {
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).map(|v| v.read(cx).text(cx)).unwrap_or_default())
+}
+
+/// Runs `f` on the host and waits for its answer.
+fn ask<T: Send + 'static, F: std::future::Future<Output = ide_core::IdeResult<T>> + Send + 'static>(
+    rig: &mut Rig,
+    f: impl FnOnce(std::sync::Arc<ide_host::Host>, std::sync::Arc<str>) -> F + Send + 'static,
+) -> ide_core::IdeResult<T> {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sink = answer.clone();
+    rig.cx.update(|_, cx| {
+        let task = backend.call_trusted(cx, f);
+        cx.spawn(async move |_| *sink.borrow_mut() = Some(task.await)).detach();
+    });
+    rig.until("the host's answer", |_| answer.borrow().is_some());
+    answer.borrow_mut().take().unwrap()
+}
+
+#[gpui_kit::test]
+#[ignore = "needs basedpyright-langserver and ruff"]
+fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::{GoToDefinition, Position};
+    use ide_core::{Pos, RequestId};
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"intel\"\nversion = \"0\"\n\n[tool.ruff]\nline-length = 100\n"),
+        ("main.py", INTEL_MAIN.as_bytes()),
+        ("shapes.py", INTEL_SHAPES.as_bytes()),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let main = root.join("main.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(main.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+
+    // Both servers report: Ruff the unused import, basedpyright the unknown attribute.
+    let (ws, m) = (rig.ws.clone(), main.clone());
+    rig.until("Ruff's and basedpyright's problems", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            let list = w.intel().read(cx).diagnostics_for(&m);
+            list.iter().any(|d| d.message.contains("`os` imported but unused"))
+                && list.iter().any(|d| d.message.contains("\"al\""))
+        })
+    });
+    let status = rig.ws.read_with(&rig.cx, |w, cx| w.intel().read(cx).status_text());
+    eprintln!("servers: {status}");
+
+    // Completion of `p.al` offers `alpha`.
+    let end = state.read_with(&rig.cx, |s, _| s.text().to_string().find("p.al").unwrap() + 4);
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(end..end, cx);
+        s.focus(window, cx);
+    });
+    let s = state.clone();
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until("the completion", move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(5) {
+            s.update_in(cx, |s, window, cx| {
+                s.dismiss_lsp_overlays(cx);
+                s.show_completions(window, cx)
+            });
+            asked = std::time::Instant::now();
+        }
+        s.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "alpha"))
+    });
+    let item = state.read_with(&rig.cx, |s, _| {
+        s.completion_menu_state().items.iter().find(|i| i.label == "alpha").cloned().unwrap()
+    });
+    state.update_in(&mut rig.cx, |s, window, cx| s.insert_completion(&item, end..end, window, cx));
+    rig.cx.run_until_parked();
+    assert!(active_text(&rig).contains("print(p.alpha)\n"), "{}", active_text(&rig));
+
+    // Hover on `Point` shows the class and its docstring.
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let hover = ask(&mut rig, move |host, w| async move {
+        ide_host::ops::lsp::lsp_hover(&host, &w, RequestId::next(), doc, Pos::new(7, 9)).await
+    });
+    let hover = format!("{:?}", hover.unwrap().expect("a hover"));
+    assert!(hover.contains("class Point") && hover.contains("A point on a line"), "{hover}");
+
+    // Go to definition of `Point` opens shapes.py.
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(Position::new(3, 20), window, cx);
+        s.focus(window, cx);
+    });
+    let (ws, want) = (rig.ws.clone(), root.join("shapes.py"));
+    rig.until("the definition", move |cx| {
+        cx.dispatch_action(GoToDefinition);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(main.clone(), None, window, cx)));
+    let (ws, m) = (rig.ws.clone(), main.clone());
+    rig.until("main.py again", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == m))
+    });
+
+    // Show Quick Fixes on Ruff's problem lists "Remove unused import", which removes it.
+    let (backend, intel, editors) =
+        rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
+    let panel = rig.cx.update(|_, cx| {
+        gpui_kit::AppContext::new(cx, |cx| ide_gpui::problems::ProblemsPanel::new(backend, intel, editors, cx))
+    });
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(main.clone(), Pos::new(2, 7), cx)));
+    let s = state.clone();
+    rig.until("the fixes", move |cx| s.read_with(cx, |s, _| s.code_action_menu_state().open));
+    let titles: Vec<String> = state
+        .read_with(&rig.cx, |s, _| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect());
+    let at = titles.iter().position(|t| t.contains("Remove unused import")).unwrap_or_else(|| panic!("{titles:?}"));
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the fix", |cx| !rig_text(cx, &view).contains("import os\n"));
+
+    // Optimize Imports sorts them; Reformat Code runs `ruff format`.
+    rig.cx.simulate_keystrokes("ctrl-alt-o");
+    rig.until("the sorted imports", |cx| rig_text(cx, &view).starts_with("import json\nimport sys\n"));
+    rig.cx.simulate_keystrokes("cmd-alt-l");
+    rig.until("the formatted file", |cx| rig_text(cx, &view).ends_with("\nx = 1\n"));
+    let text = active_text(&rig);
+    assert!(text.contains("from shapes import Point\n\n\ndef main()"), "{text}");
+
+    // Refactor This on a selected expression lists pylsp-rope's extractions.
+    let start = text.find("json.dumps(sys.argv)").unwrap();
+    let end = start + "json.dumps(sys.argv)".len();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.dismiss_lsp_overlays(cx);
+        s.set_selected_range(start..end, cx);
+        s.focus(window, cx);
+    });
+    let s = state.clone();
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until("pylsp-rope's refactorings", move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(5) {
+            cx.dispatch_action(ide_gpui::lsp::RefactorThis);
+            asked = std::time::Instant::now();
+        }
+        s.read_with(cx, |s, _| {
+            let titles: Vec<String> =
+                s.code_action_menu_state().items.iter().map(|i| i.action.title.to_lowercase()).collect();
+            titles.iter().any(|t| t.contains("extract method")) && titles.iter().any(|t| t.contains("extract variable"))
+        })
+    });
+}
+
+fn rig_text(cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::editor::DocView>) -> String {
+    view.read_with(cx, |v, cx| v.text(cx))
 }
