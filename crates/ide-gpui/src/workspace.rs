@@ -1273,6 +1273,38 @@ impl Workspace {
         })
     }
 
+    /// Asks whether this project's Rust tests (gutter, Rerun Failed) run with `cargo test` or `cargo nextest run`.
+    pub fn choose_rust_test_runner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);
+        let set = |runner: &'static str, backend: Backend| {
+            move |_: Option<String>, _: &mut Window, cx: &mut App| {
+                backend
+                    .call(cx, move |host, w| async move {
+                        use ide_workspace::SettingsScope::Project;
+                        let runner = serde_json::Value::from(runner).to_string();
+                        ops::project::settings_set(&host, &w, Project, "languages.rust.testRunner".into(), runner)
+                            .map(drop)
+                    })
+                    .detach();
+            }
+        };
+        let prompt = Prompt {
+            title: "Rust Test Runner".into(),
+            body: format!(
+                "Gutter test runs and Rerun Failed use {} in this project. cargo nextest run needs cargo-nextest \
+                 (cargo install cargo-nextest); doctests always run with cargo test.",
+                if nextest { "cargo nextest run" } else { "cargo test" }
+            ),
+            input: None,
+            choices: vec![
+                Choice::new("cargo test", set("cargo", self.backend.clone())).primary_if(!nextest),
+                Choice::new("cargo nextest run", set("nextest", self.backend.clone())).primary_if(nextest),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
     /// View › Compact Mode: flips `appearance.compactMode` in every window, stores it and refreshes the menu check mark.
     pub fn toggle_compact_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut setting = cx.global::<theme::Setting>().clone();

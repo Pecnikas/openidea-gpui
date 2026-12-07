@@ -155,7 +155,7 @@ fn the_editor_form_saves_a_configuration(cx: &mut TestAppContext) {
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
     rig.cx.update(|window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)));
     rig.cx.run_until_parked();
-    click(&mut rig, "cfg-kind-cargo");
+    click(&mut rig, "cfg-kind-program");
     let form = bar.read_with(&rig.cx, |b, _| b.form().unwrap().clone());
     rig.cx.update(|window, cx| {
         let set =
@@ -164,11 +164,12 @@ fn the_editor_form_saves_a_configuration(cx: &mut TestAppContext) {
              window: &mut gpui_kit::Window,
              cx: &mut gpui_kit::App| { state.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx)) };
         let f = form.read(cx);
-        let (name, command, args, cwd, env) =
-            (f.name.clone(), f.command.clone(), f.args.clone(), f.cwd.clone(), f.env.clone());
+        let (name, cwd, env) = (f.name.clone(), f.cwd.clone(), f.env.clone());
         set(&name, "Say hi", window, cx);
-        set(&command, "sh", window, cx);
-        set(&args, "-c 'echo'", window, cx);
+        form.update(cx, |f, cx| {
+            f.set_param("program", "sh", window, cx);
+            f.set_param("arguments", "-c 'echo'", window, cx);
+        });
         set(&cwd, "", window, cx);
         set(&env, "A=1 B=two", window, cx);
         let config = form.read(cx).config(cx);
@@ -531,9 +532,14 @@ fn the_form_shows_the_fields_of_its_type_and_says_what_is_missing(cx: &mut TestA
     let errors = |rig: &Rig| form.read_with(&rig.cx, |f, cx| f.errors(cx).into_iter().collect::<Vec<_>>());
     assert_eq!(errors(&rig), [("name", "Name is required".to_owned()), ("path", "Script path is required".to_owned())]);
     assert!(rig.cx.debug_bounds("cfg-error-name").is_some() && rig.cx.debug_bounds("cfg-error-path").is_some());
+    click(&mut rig, "cfg-kind-program");
+    assert_eq!(
+        errors(&rig),
+        [("name", "Name is required".to_owned()), ("program", "Executable is required".to_owned())]
+    );
+    assert!(rig.cx.debug_bounds("cfg-error-program").is_some());
     click(&mut rig, "cfg-kind-cargo");
-    assert_eq!(errors(&rig), [("command", "Command is required".to_owned()), ("name", "Name is required".to_owned())]);
-    assert!(rig.cx.debug_bounds("cfg-error-command").is_some());
+    assert_eq!(errors(&rig), [("name", "Name is required".to_owned())], "the Cargo form runs `cargo run` as it is");
     click(&mut rig, "cfg-kind-compound");
     assert!(rig.cx.debug_bounds("cfg-error-command").is_none());
     assert_eq!(
@@ -543,11 +549,12 @@ fn the_form_shows_the_fields_of_its_type_and_says_what_is_missing(cx: &mut TestA
     click(&mut rig, "cfg-kind-cargo");
     assert_eq!(form.read_with(&rig.cx, |f, _| f.kind().to_owned()), "cargo");
     rig.cx.update(|window, cx| {
-        let (name, command) = form.read_with(cx, |f, _| (f.name.clone(), f.command.clone()));
+        let name = form.read_with(cx, |f, _| f.name.clone());
         name.update(cx, |s, cx| s.set_value("Build".to_owned(), window, cx));
-        command.update(cx, |s, cx| s.set_value("make".to_owned(), window, cx));
+        form.update(cx, |f, cx| f.set_param("command", "build", window, cx));
     });
     assert!(errors(&rig).is_empty());
+    assert_eq!(form.read_with(&rig.cx, |f, cx| f.config(cx).args), ["build"]);
 }
 
 #[gpui_kit::test]

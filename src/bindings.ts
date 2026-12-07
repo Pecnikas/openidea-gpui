@@ -16009,6 +16009,8 @@ export type RustSettings = {
 	checkCommand?: string,
 	/**  Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated. */
 	rustfmtArgs?: string,
+	/**  `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`). */
+	testRunner?: string,
 };
 
 /**  Input payload for creating or updating an [`AgentAutomation`]. */

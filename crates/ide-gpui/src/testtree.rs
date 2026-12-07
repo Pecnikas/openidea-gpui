@@ -285,7 +285,15 @@ static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static NEXTEST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(PASS|FAIL|SKIP|SIGSEGV|SIGABRT|TIMEOUT|LEAK)\s+\[\s*([\d.]+s)\]\s+(\S+)\s+(.+)$").unwrap()
+    Regex::new(
+        r"^\s*(PASS|FAIL|SKIP|SIGSEGV|SIGABRT|SIGBUS|SIGILL|TIMEOUT|LEAK)\s+\[\s*([\d.]+s)\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(.+)$",
+    )
+    .unwrap()
+});
+/// nextest's last line: `Summary [   0.032s] 9 tests run: 8 passed, 1 failed, 1 skipped`.
+static NEXTEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+ tests? run: (\d+) passed(?:.*?(\d+) failed)?")
+        .unwrap()
 });
 static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
 
@@ -295,6 +303,8 @@ pub struct CargoParser {
     suite: Option<String>,
     failure: Option<Vec<String>>,
     totals: (u32, u32, u32, f64),
+    /// nextest printed its summary: the failures it repeats after it have no output of their own.
+    summarised: bool,
 }
 
 impl CargoParser {
@@ -338,8 +348,22 @@ impl CargoParser {
                 "SKIP" => Status::Skipped,
                 _ => Status::Failed,
             };
-            let path = std::iter::once(m[3].to_owned()).chain(m[4].split("::").map(str::to_owned)).collect();
+            let path: Vec<String> =
+                std::iter::once(m[3].to_owned()).chain(m[4].split("::").map(str::to_owned)).collect();
+            // The captured output nextest prints for a failure follows its FAIL line.
+            self.failure = (status == Status::Failed && !self.summarised).then(|| path.clone());
             out.push(Event::Result { path, status, ms: seconds(&m[2]) });
+        } else if let Some(m) = NEXTEST_SUMMARY.captures(line) {
+            self.failure = None;
+            self.summarised = true;
+            let n = |i: usize| m.get(i).and_then(|d| d.as_str().parse::<u32>().ok()).unwrap_or(0);
+            // nextest's skipped also counts the tests a name filter left out: only SKIP lines count.
+            out.push(Event::Summary {
+                passed: n(2),
+                failed: n(3),
+                skipped: 0,
+                ms: m[1].parse::<f64>().ok().map(|s| s * 1000.),
+            });
         } else if let Some(path) = self.failure.clone() {
             if line.starts_with("failures:") {
                 self.failure = None;
@@ -1733,6 +1757,53 @@ mod tests {
         let math = r.index[&vec!["src/lib.rs".to_owned(), "math".into()]];
         assert_eq!(r.status(math), Some(Status::Failed));
         assert_eq!(r.failed_paths(), [["src/lib.rs", "math", "fails"]]);
+    }
+
+    /// `cargo nextest run --no-fail-fast` 0.9.152 on `fixtures/rust-app` with `--features failing-tests`, an excerpt.
+    const NEXTEST_OUTPUT: &[&str] = &[
+        "    Starting 10 tests across 3 binaries",
+        "        PASS [   0.008s] ( 1/10) inventory tests::formats_prices",
+        "        FAIL [   0.125s] ( 5/10) inventory tests::intentionally_failing",
+        "  stderr ───",
+        "    thread 'tests::intentionally_failing' (14898) panicked at src/lib.rs:162:9:",
+        "    assertion `left == right` failed",
+        "        PASS [   0.016s] (10/10) inventory::integration unknown_sku_is_an_error",
+        "────────────",
+        "     Summary [   0.147s] 10 tests run: 9 passed, 1 failed",
+        "        FAIL [   0.125s] ( 5/10) inventory tests::intentionally_failing",
+        "error: test run failed",
+    ];
+
+    #[test]
+    fn nextest_output_becomes_a_tree_by_binary_and_reruns_with_nextest() {
+        let r = run(NEXTEST_OUTPUT);
+        assert_eq!(r.counts(), Counts { passed: 9, failed: 1, skipped: 0, running: 0 });
+        assert_eq!(r.total_ms(), Some(147.));
+        let failing = r.index[&vec!["inventory".to_owned(), "tests".into(), "intentionally_failing".into()]];
+        assert_eq!(
+            r.get(failing).unwrap().location.as_ref().map(|t| (t.path.as_str(), t.line)),
+            Some(("src/lib.rs", Some(162)))
+        );
+        assert!(r.index.contains_key(&vec![
+            "inventory::integration".to_owned(),
+            "unknown_sku_is_an_error".into()
+        ]));
+        let config = RunConfig {
+            id: "n".into(),
+            name: "n".into(),
+            kind: "cargo".into(),
+            command: "cargo".into(),
+            args: vec!["nextest".into(), "run".into()],
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: true,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let again = rerun_failed(&config, &r.failed_paths()).unwrap();
+        assert_eq!(again.args, ["nextest", "run", "--", "tests::intentionally_failing", "--exact"]);
     }
 
     #[test]

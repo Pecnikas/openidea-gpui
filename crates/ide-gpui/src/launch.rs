@@ -61,9 +61,18 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
+    let (sub, rest) = match (sub, rest.split_first()) {
+        // `cargo +nightly …`: the toolchain stays in front.
+        (toolchain, Some((s, r))) if toolchain.starts_with('+') => (s.as_str(), r),
+        _ => (sub, rest),
+    };
+    let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
     let cargo = if sub == "test" || sub == "nextest" {
-        let args: Vec<&str> = ["test", "--no-run"]
+        // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
+        let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
+        let args: Vec<&str> = toolchain
             .into_iter()
+            .chain(["test", "--no-run"])
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         json!({ "args": args })
@@ -76,7 +85,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         } else {
             json!({ "kind": "bin" })
         };
-        let args: Vec<&str> = ["build"].into_iter().chain(rest.iter().map(String::as_str)).collect();
+        let args: Vec<&str> =
+            toolchain.into_iter().chain(["build"]).chain(rest.iter().map(String::as_str)).collect();
         json!({ "args": args, "filter": filter })
     };
     let mut extra = json!({ "cargo": cargo });
@@ -463,6 +473,13 @@ mod tests {
         assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "--workspace"] }));
         let l = launch(&rc("cargo", "cargo", &["run", "--example", "demo"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["filter"], json!({ "name": "demo", "kind": "example" }));
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "--", "tests::a", "--exact"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run"] }), vec![
+            "tests::a".to_owned(),
+            "--exact".to_owned()
+        ]));
+        let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
     }
 
     #[test]

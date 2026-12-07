@@ -1969,6 +1969,8 @@ pub struct RustSettings {
     pub check_command: String,
     /// Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated.
     pub rustfmt_args: String,
+    /// `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`).
+    pub test_runner: String,
 }
 
 impl Default for RustSettings {
@@ -1979,6 +1981,7 @@ impl Default for RustSettings {
             check_on_save: true,
             check_command: "check".into(),
             rustfmt_args: String::new(),
+            test_runner: "cargo".into(),
         }
     }
 }

@@ -48,6 +48,7 @@ actions!(
         LocalHistoryPutLabel,
         RecentChanges,
         ToggleCompactMode,
+        RustTestRunner,
     ]
 );
 
@@ -154,6 +155,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
+    on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
     on!(project == Some(true), NewConfiguration, |this, window, cx| {
         let bar = this.run_bar().clone();
         window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)))
@@ -270,6 +272,8 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
+        MenuItem::separator(),
+        MenuItem::action("Rust Test Runner\u{2026}", RustTestRunner),
     ];
     let debug = debug_items();
     if !debug.is_empty() {

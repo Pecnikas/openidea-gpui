@@ -587,6 +587,24 @@ fn main_config(target: &Target, file: &Path, project: &Path, module_dir: &Path) 
     })
 }
 
+/// `cargo test …` as `cargo nextest run …`, for a project whose Rust tests run with nextest. Doctests stay with
+/// `cargo test`, which nextest cannot run.
+pub fn with_rust_test_runner(mut config: RunConfig, nextest: bool) -> RunConfig {
+    if !nextest || config.kind != "cargo" || config.args.iter().any(|a| a == "--doc") {
+        return config;
+    }
+    let at = usize::from(config.args.first().is_some_and(|a| a.starts_with('+')));
+    if config.args.get(at).is_some_and(|a| a == "test") {
+        config.args.splice(at..=at, ["nextest".to_owned(), "run".to_owned()]);
+    }
+    config
+}
+
+/// Whether the project's Rust tests run with `cargo nextest run` (Rust settings, Test runner).
+pub fn nextest(host: &ide_host::Host, window: &str) -> bool {
+    ide_host::ops::project::settings_get(host, window).languages.rust.test_runner == "nextest"
+}
+
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let dir = file.parent()?;
@@ -816,6 +834,19 @@ mod tests {
         );
         let cs = find("A.cs", "namespace N;\nclass T {\n  [Fact]\n  public void Adds() {}\n}\n");
         assert_eq!(summary(&cs), [(3, Kind::Suite, "N.T".into()), (3, Kind::Test, "N.T::Adds".into())]);
+    }
+
+    #[test]
+    fn nextest_replaces_cargo_test_but_not_doctests() {
+        let t = find("src/lib.rs", "mod tests {\n    #[test]\n    fn adds() {}\n}\n");
+        let c = config(&t[1], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap();
+        assert_eq!(with_rust_test_runner(c.clone(), false).args, c.args);
+        assert_eq!(with_rust_test_runner(c, true).args, ["nextest", "run", "--", "tests::adds", "--exact"]);
+        let mut doc = config(&t[1], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap();
+        doc.args = vec!["+nightly".into(), "test".into(), "--doc".into()];
+        assert_eq!(with_rust_test_runner(doc.clone(), true).args, doc.args);
+        doc.args.retain(|a| a != "--doc");
+        assert_eq!(with_rust_test_runner(doc, true).args, ["+nightly", "nextest", "run"]);
     }
 
     #[test]
