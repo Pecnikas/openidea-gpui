@@ -1971,6 +1971,11 @@ pub struct RustSettings {
     pub rustfmt_args: String,
     /// `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`).
     pub test_runner: String,
+    /// Features chosen in the Cargo tool window, as `package/feature`: rust-analyzer's `cargo.features`, and
+    /// `--features` of the gutter, detected and Cargo window runs of their package.
+    pub features: Vec<String>,
+    /// `dev` | `release`: the profile of the gutter, detected and Cargo window runs (`--release`).
+    pub profile: String,
 }
 
 impl Default for RustSettings {
@@ -1982,6 +1987,8 @@ impl Default for RustSettings {
             check_command: "check".into(),
             rustfmt_args: String::new(),
             test_runner: "cargo".into(),
+            features: Vec::new(),
+            profile: "dev".into(),
         }
     }
 }

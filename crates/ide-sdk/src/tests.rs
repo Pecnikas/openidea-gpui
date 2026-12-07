@@ -527,6 +527,12 @@ fn rust_analyzer_check_command_and_toolchain() {
         Some(toml::Value::try_from(serde_json::json!({ "cargo": { "features": "all" } })).unwrap());
     configure_server(&mut again, tmp.path(), tmp.path(), &s);
     assert_eq!(again, cfg);
+    // The features chosen in the Cargo tool window.
+    s.languages.rust.features = vec!["app/tls".into()];
+    let mut chosen = server("rust-analyzer");
+    configure_server(&mut chosen, tmp.path(), tmp.path(), &s);
+    let opts = serde_json::to_value(chosen.initialization_options.unwrap()).unwrap();
+    assert_eq!(opts["cargo"]["features"], serde_json::json!(["app/tls"]));
 }
 
 #[test]

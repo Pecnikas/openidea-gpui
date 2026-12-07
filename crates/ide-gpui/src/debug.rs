@@ -1411,6 +1411,7 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
+        let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
         }

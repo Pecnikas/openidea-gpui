@@ -401,6 +401,11 @@ export const commands = {
 	 *  has ended or can't be cancelled.
 	 */
 	cancelTask: (id: TaskId) => __TAURI_INVOKE<boolean>("cancel_task", { id }),
+	/**
+	 *  The Cargo tool window: the workspace's packages, their targets and features (`cargo metadata
+	 *  --no-deps --offline`, which resolves nothing and runs no build script); cargo's message when it fails.
+	 */
+	cargoWorkspace: () => typedError<CargoWorkspace, IdeError>(__TAURI_INVOKE("cargo_workspace")),
 	clearCaches: () => typedError<ClearCachesResult, IdeError>(__TAURI_INVOKE("clear_caches")),
 	/**  Absolute paths on the clipboard, empty when it holds no file list. */
 	clipboardFileList: () => typedError<string[], IdeError>(__TAURI_INVOKE("clipboard_file_list")),
@@ -6145,6 +6150,44 @@ export type CaretMoved = {
 	col: number,
 	/**  The caret came to rest at this position; plugins may load what a hover needs. */
 	settled?: boolean,
+};
+
+export type CargoFeature = {
+	name: string,
+	enables: string[],
+};
+
+export type CargoPackage = {
+	name: string,
+	version: string,
+	manifest: string,
+	targets: CargoTarget[],
+	/**  Every feature but `default`, by name, with what each enables. */
+	features: CargoFeature[],
+	/**  What `default` enables. */
+	defaultFeatures: string[],
+};
+
+export type CargoTarget = {
+	name: string,
+	/**
+	 *  `bin`, `lib`, `example`, `test`, `bench`, `custom-build`, `proc-macro`; a library's
+	 *  crate types (`rlib`, `cdylib`) are `lib`.
+	 */
+	kind: string,
+	src: string,
+	requiredFeatures: string[],
+};
+
+export type CargoWorkspace = {
+	root: string,
+	/**  The workspace members, in `cargo metadata` order. */
+	packages: CargoPackage[],
+	/**
+	 *  The package of the root `Cargo.toml`, when it is not a virtual manifest: the one a
+	 *  command without `-p` selects.
+	 */
+	rootPackage: string | null,
 };
 
 /**
@@ -16011,6 +16054,13 @@ export type RustSettings = {
 	rustfmtArgs?: string,
 	/**  `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`). */
 	testRunner?: string,
+	/**
+	 *  Features chosen in the Cargo tool window, as `package/feature`: rust-analyzer's `cargo.features`, and
+	 *  `--features` of the gutter, detected and Cargo window runs of their package.
+	 */
+	features?: string[],
+	/**  `dev` | `release`: the profile of the gutter, detected and Cargo window runs (`--release`). */
+	profile?: string,
 };
 
 /**  Input payload for creating or updating an [`AgentAutomation`]. */

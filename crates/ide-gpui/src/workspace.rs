@@ -118,11 +118,12 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Cargo,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -136,6 +137,7 @@ impl ToolId {
         ToolId::Todo,
         ToolId::Git,
         ToolId::Hierarchy,
+        ToolId::Cargo,
     ];
 
     pub fn label(self) -> &'static str {
@@ -153,6 +155,7 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Cargo => "Cargo",
         }
     }
 
@@ -166,7 +169,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        self == ToolId::Hierarchy
+        matches!(self, ToolId::Hierarchy | ToolId::Cargo)
     }
 
     /// The icon of the tool window's stripe button.
@@ -185,6 +188,7 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Cargo => "file-cargo",
         }
     }
 
@@ -210,7 +214,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Cargo => None,
         }
     }
 }
@@ -356,7 +360,9 @@ impl Workspace {
         });
         let search_panel = cx.new(|cx| SearchPanel::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let find_popup = cx.new(|cx| FindPopup::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
+        let cargo = cx.new(|cx| crate::cargo::CargoPanel::new(backend.clone(), window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
+            (ToolId::Cargo, cargo.clone().into()),
             (ToolId::Project, tree.clone().into()),
             (ToolId::Structure, cx.new(|cx| crate::structure::StructurePanel::new(editors.clone(), window, cx)).into()),
             (
@@ -449,6 +455,19 @@ impl Workspace {
                     cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
                 }
                 TreeEvent::Debug(config) => {
+                    let debugger = this.debugger.clone();
+                    let config = (**config).clone();
+                    cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+                }
+            }),
+            cx.subscribe(&cargo, |this, _, event: &crate::cargo::CargoEvent, cx| match event {
+                crate::cargo::CargoEvent::Run(config) => {
+                    let run = this.run_bar.read(cx).run().clone();
+                    this.show_tool(ToolId::Run, cx);
+                    let config = (**config).clone();
+                    cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+                }
+                crate::cargo::CargoEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
@@ -1167,6 +1186,10 @@ impl Workspace {
     }
 
     fn restore_session(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // A Cargo project shows the Cargo tool window's button, unless a saved layout lists the buttons shown.
+        if root.join("Cargo.toml").is_file() {
+            self.pinned.insert(ToolId::Cargo);
+        }
         let Some(session) = crate::session::load(&self.backend.dirs.data, root) else { return };
         if let Some(tools) = &session.tools {
             let find = |name: &Option<String>| ToolId::ALL.into_iter().find(|t| Some(t.label()) == name.as_deref());

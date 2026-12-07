@@ -760,6 +760,99 @@ pub fn with_rust_test_runner(mut config: RunConfig, nextest: bool) -> RunConfig 
     config
 }
 
+/// Whether `config` is one the IDE made (gutter, detected, Cargo tool window) rather than one the user wrote: the
+/// features and profile chosen in the Cargo tool window apply to these only.
+pub fn takes_cargo_options(config: &RunConfig) -> bool {
+    config.kind == "cargo"
+        && (config.detected || config.id.starts_with("gutter:") || config.id.starts_with(crate::cargo::TARGET_ID))
+}
+
+/// `config` with the Cargo tool window's choices: the chosen `package/feature`s of the packages it selects added to
+/// its `--features` (unless it has `--all-features`), and `--release` for the release profile when it names no
+/// profile. `root_package` is the package a command without `-p` selects; `None` for a virtual workspace.
+pub fn with_cargo_options(
+    mut config: RunConfig,
+    features: &[String],
+    profile: &str,
+    root_package: Option<&str>,
+) -> RunConfig {
+    let at = usize::from(config.args.first().is_some_and(|a| a.starts_with('+')));
+    let Some(sub) = config.args.get(at).cloned() else { return config };
+    let mut insert = at + 1;
+    if sub == "nextest" {
+        if config.args.get(insert).is_none_or(|a| a != "run") {
+            return config;
+        }
+        insert += 1;
+    } else if !matches!(sub.as_str(), "run" | "build" | "test" | "bench" | "check" | "clippy" | "doc") {
+        return config;
+    }
+    let end = config.args.iter().position(|a| a == "--").unwrap_or(config.args.len());
+    let own = &config.args[..end];
+    let flag_value = |names: &[&str]| {
+        own.iter().enumerate().find_map(|(i, a)| {
+            names.iter().find_map(|n| {
+                if a == n {
+                    own.get(i + 1).map(|v| (i + 1, v.clone()))
+                } else {
+                    a.strip_prefix(&format!("{n}=")).map(|v| (i, v.to_owned()))
+                }
+            })
+        })
+    };
+    let package = flag_value(&["-p", "--package"]).map(|(_, p)| p).or_else(|| root_package.map(str::to_owned));
+    let chosen = ide_sdk::cargo::features_for(features, package.as_deref());
+    if !chosen.is_empty() && !own.iter().any(|a| a == "--all-features") {
+        match flag_value(&["--features", "-F"]) {
+            Some((i, given)) => {
+                let mut all: Vec<String> =
+                    given.split([',', ' ']).filter(|f| !f.is_empty()).map(str::to_owned).collect();
+                let missing: Vec<String> = chosen
+                    .into_iter()
+                    .filter(|f| {
+                        let bare = f.split_once('/').map_or(f.as_str(), |(_, n)| n);
+                        !all.iter().any(|g| g == f || g == bare)
+                    })
+                    .collect();
+                all.extend(missing);
+                let joined = all.join(",");
+                let arg = &mut config.args[i];
+                *arg = match arg.split_once('=') {
+                    Some((flag, _)) if flag.starts_with('-') => format!("{flag}={joined}"),
+                    _ => joined,
+                };
+            }
+            None => {
+                config.args.splice(insert..insert, ["--features".to_owned(), chosen.join(",")]);
+            }
+        }
+    }
+    let own = &config.args[..config.args.iter().position(|a| a == "--").unwrap_or(config.args.len())];
+    let named = own.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile="));
+    if profile == "release" && sub != "bench" && !named {
+        config.args.insert(insert, "--release".into());
+    }
+    config
+}
+
+/// [`with_cargo_options`] with the project's Rust settings, for a configuration the IDE made.
+pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, window: &str) -> RunConfig {
+    if !takes_cargo_options(&config) {
+        return config;
+    }
+    let rust = ide_host::ops::project::settings_get(host, window).languages.rust;
+    let root = host.project(window).ok().map(|p| p.root.clone());
+    let package = root.as_deref().and_then(root_package);
+    with_cargo_options(config, &rust.features, &rust.profile, package.as_deref())
+}
+
+/// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
+pub fn root_package(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    let manifest: toml::Value = toml::from_str(&text).ok()?;
+    Some(manifest.get("package")?.get("name")?.as_str()?.to_owned())
+}
+
 /// Whether the project's Rust tests run with `cargo nextest run` (Rust settings, Test runner).
 pub fn nextest(host: &ide_host::Host, window: &str) -> bool {
     ide_host::ops::project::settings_get(host, window).languages.rust.test_runner == "nextest"
@@ -1078,6 +1171,44 @@ criterion_main!(benches);
         assert_eq!(args(&found[2]), ["bench", "--bench", "fib"]);
         assert_eq!(title(&found[2]), "Run benchmarks of 'fib'");
         assert!(config(&found[2], file, "benches/fib.rs").unwrap().is_test && debuggable(&found[2]));
+    }
+
+    #[test]
+    fn cargo_window_features_and_profile_reach_the_ide_s_own_runs() {
+        let cargo = |args: &[&str]| RunConfig {
+            id: "gutter:src/main.rs:main".into(),
+            name: "main".into(),
+            kind: "cargo".into(),
+            command: "cargo".into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let chosen = ["app/tls".to_owned(), "core/simd".to_owned()];
+        let with = |args: &[&str], profile, root| with_cargo_options(cargo(args), &chosen, profile, root).args;
+        assert_eq!(with(&["run"], "dev", Some("app")), ["run", "--features", "app/tls"]);
+        assert_eq!(with(&["run", "-p", "core"], "dev", Some("app")), ["run", "--features", "core/simd", "-p", "core"]);
+        assert_eq!(
+            with(&["test", "--", "tests::a", "--exact"], "release", None),
+            ["test", "--release", "--features", "app/tls,core/simd", "--", "tests::a", "--exact"]
+        );
+        assert_eq!(
+            with(&["+nightly", "nextest", "run", "--features=x", "--release"], "release", Some("app")),
+            ["+nightly", "nextest", "run", "--features=x,app/tls", "--release"]
+        );
+        assert_eq!(with(&["test", "--features", "tls"], "dev", Some("app")), ["test", "--features", "tls"]);
+        assert_eq!(with(&["test", "--all-features"], "dev", Some("app")), ["test", "--all-features"]);
+        assert_eq!(with(&["bench", "--bench", "b"], "release", Some("app")), ["bench", "--features", "app/tls", "--bench", "b"]);
+        assert_eq!(with(&["fmt"], "release", Some("app")), ["fmt"]);
+        assert!(takes_cargo_options(&cargo(&["run"])));
+        let mut own = cargo(&["run"]);
+        own.id = "cargo:run:mine".into();
+        assert!(!takes_cargo_options(&own));
     }
 
     #[test]

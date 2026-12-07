@@ -520,6 +520,7 @@ impl Run {
         } else {
             config
         };
+        let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
         if !self.trusted(cx) {
             self.message = Some(RESTRICTED.into());
             self.tell(RESTRICTED.into(), cx);

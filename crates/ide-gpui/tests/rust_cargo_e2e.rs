@@ -95,10 +95,15 @@ struct Env {
 }
 
 fn setup() -> Env {
+    setup_with(|root| copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-app"), root))
+}
+
+/// A host with the project `make` writes open in [`WINDOW`].
+fn setup_with(make: impl FnOnce(&Path)) -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     let root = base.join("rust-app");
-    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rust-app"), &root);
+    make(&root);
     // Only a configuration's own backtrace setting reaches the runs below.
     unsafe { std::env::remove_var("RUST_BACKTRACE") };
     let data = base.join("app/data");
@@ -265,4 +270,80 @@ async fn doctest_and_benchmark_gutter_runs() {
     let results = tree(&out);
     assert_eq!(results.state_of(&found[0].path), Some(ide_gpui::testtree::Status::Passed), "{out}");
     assert_eq!(results.counts().passed, 1, "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs cargo"]
+async fn cargo_window_reads_the_workspace_and_its_choices_reach_the_runs() {
+    let Env { _tmp, root: _, host, events } = setup_with(|root| {
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("Cargo.toml", "[workspace]\nmembers = [\"app\", \"core\"]\nresolver = \"2\"\n");
+        write(
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.2.0\"\nedition = \"2021\"\n\n\
+             [features]\ndefault = []\nloud = []\n\n[[bin]]\nname = \"tool\"\nrequired-features = [\"loud\"]\n",
+        );
+        write(
+            "app/src/main.rs",
+            "fn main() {\n    println!(\"loud={} release={}\", cfg!(feature = \"loud\"), !cfg!(debug_assertions));\n}\n",
+        );
+        write("app/src/bin/tool.rs", "fn main() {\n    println!(\"tool\");\n}\n");
+        write(
+            "core/Cargo.toml",
+            "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\nsimd = []\n",
+        );
+        write("core/src/lib.rs", "pub fn f() {}\n");
+        write("core/examples/demo.rs", "fn main() {}\n");
+    });
+
+    // Reload Project: real `cargo metadata` through the host.
+    let workspace = ide_host::ops::build::cargo_workspace(&host, WINDOW).await.unwrap();
+    assert_eq!(workspace.root_package, None);
+    let names: Vec<&str> = workspace.packages.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["app", "core"]);
+    let app = &workspace.packages[0];
+    let targets: Vec<(&str, &str)> = app.targets.iter().map(|t| (t.name.as_str(), t.kind.as_str())).collect();
+    assert_eq!(targets, [("app", "bin"), ("tool", "bin")]);
+    assert_eq!(app.features.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["loud"]);
+    let core = &workspace.packages[1];
+    assert!(core.targets.iter().any(|t| (t.name.as_str(), t.kind.as_str()) == ("demo", "example")));
+
+    // Double-click on the `app` binary, with nothing chosen.
+    let run = |config: ide_run::RunConfig| ide_gpui::targets::with_project_cargo_options(config, &host, WINDOW);
+    let bin = ide_gpui::cargo::target_config(&workspace.root, app, &app.targets[0]);
+    assert_eq!(bin.args, ["run", "-p", "app", "--bin", "app"]);
+    let (code, out) = run_to_end(&host, run(bin.clone()), &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("loud=false release=false"), "{out}");
+
+    // `loud` and `core/simd` checked, the release profile: the next run of the binary has its package's feature.
+    let set = |key: &str, value: &str| {
+        ops::project::settings_set(&host, WINDOW, SettingsScope::Project, key.into(), value.into()).unwrap();
+    };
+    set("languages.rust.features", r#"["app/loud", "core/simd"]"#);
+    set("languages.rust.profile", r#""release""#);
+    let config = run(bin);
+    assert_eq!(config.args, ["run", "--release", "--features", "app/loud", "-p", "app", "--bin", "app"]);
+    let (code, out) = run_to_end(&host, config, &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("loud=true release=true"), "{out}");
+
+    // A target with required features names them; a typed command runs as typed.
+    let tool = ide_gpui::cargo::target_config(&workspace.root, app, &app.targets[1]);
+    assert_eq!(tool.args, ["run", "-p", "app", "--bin", "tool", "--features", "app/loud"]);
+    let (code, out) = run_to_end(&host, run(tool), &events).await;
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.lines().any(|l| l == "tool"), "{out}");
+    let typed = ide_gpui::cargo::command_config(&workspace.root, "cargo build -p core --features simd").unwrap();
+    let typed = run(typed);
+    assert_eq!(typed.args, ["build", "-p", "core", "--features", "simd"]);
+    let (code, out) = run_to_end(&host, typed, &events).await;
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("Finished `dev` profile"), "{out}");
 }

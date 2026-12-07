@@ -1535,6 +1535,9 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
         }
+        if !r.features.is_empty() {
+            layer.insert("cargo".into(), json!({ "features": r.features }));
+        }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));
         }
