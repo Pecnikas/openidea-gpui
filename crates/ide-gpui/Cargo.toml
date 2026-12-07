@@ -30,6 +30,7 @@ ide-docker = { path = "../ide-docker" }
 ide-remote.workspace = true
 ide-ssh.workspace = true
 ide-notebook.workspace = true
+ide-plugin.workspace = true
 ide-index.workspace = true
 ide-language.workspace = true
 ide-run.workspace = true

@@ -338,6 +338,10 @@ pub struct Workspace {
     whats_new: Option<Entity<crate::whatsnew::WhatsNewPage>>,
     /// What's New waits for the project that is loading.
     whats_new_pending: bool,
+    /// The Plugins page shown in place of the Welcome screen, while no project is open.
+    welcome_plugins: Option<Entity<crate::plugins::PluginsPage>>,
+    /// The Plugins page this window listens to.
+    plugins_subscription: Option<(EntityId, Subscription)>,
     /// The MCP tool call waiting for Allow / Deny, and the ones queued behind it.
     mcp_confirm: Option<Entity<crate::mcp::Confirm>>,
     mcp_queue: Vec<(u32, ide_core::event::McpUiRequest)>,
@@ -729,6 +733,8 @@ impl Workspace {
             mcp_queue: Vec::new(),
             new_project: None,
             whats_new_pending: false,
+            welcome_plugins: None,
+            plugins_subscription: None,
             toolbar_menu: None,
             recent: None,
             recent_marked: None,
@@ -2205,6 +2211,7 @@ impl Workspace {
                 };
                 self.notify(level, text, cx);
             }
+            BackendEvent::Plugin(event) => self.on_plugin_event(event, window, cx),
             _ => {}
         }
     }
@@ -2569,6 +2576,7 @@ impl Workspace {
                         }
                         crate::mcp::set_ready(&this.backend, info.trusted, cx).detach();
                         this.whats_new = None;
+                        this.welcome_plugins = None;
                         if std::mem::take(&mut this.whats_new_pending) {
                             this.open_whats_new(window, cx);
                         }
@@ -2763,6 +2771,223 @@ impl Workspace {
 
     pub fn whats_new_page(&self) -> Option<&Entity<crate::whatsnew::WhatsNewPage>> {
         self.whats_new.as_ref()
+    }
+
+    /// The Plugins page: an editor tab, or in place of the Welcome screen while no project is open.
+    pub fn open_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::plugins::PluginsPage> {
+        let backend = self.backend.clone();
+        let page = if self.project.is_none() {
+            let page = self
+                .welcome_plugins
+                .get_or_insert_with(|| cx.new(|cx| crate::plugins::PluginsPage::new(backend, cx)))
+                .clone();
+            cx.notify();
+            page
+        } else {
+            let view = self.editors.update(cx, |a, cx| {
+                a.open_extra(
+                    crate::plugins::TAB_KEY,
+                    "Plugins",
+                    "plugin",
+                    |cx| cx.new(|cx| crate::plugins::PluginsPage::new(backend, cx)).into(),
+                    cx,
+                )
+            });
+            window.focus(&self.focus, cx);
+            view.downcast::<crate::plugins::PluginsPage>().expect("the Plugins tab holds the Plugins page")
+        };
+        if self.plugins_subscription.as_ref().is_none_or(|(id, _)| *id != page.entity_id()) {
+            let subscription = cx.subscribe_in(&page, window, |this, _, event, window, cx| match event {
+                crate::plugins::PluginsEvent::Install(path) => this.install_plugin(path.clone(), window, cx),
+                crate::plugins::PluginsEvent::Changed => this.refresh_plugins(cx),
+                crate::plugins::PluginsEvent::Pick { theme } => this.pick_plugin_source(*theme, window, cx),
+            });
+            self.plugins_subscription = Some((page.entity_id(), subscription));
+        }
+        page
+    }
+
+    /// The open Plugins page, if any.
+    pub fn plugins_page(&self, cx: &App) -> Option<Entity<crate::plugins::PluginsPage>> {
+        self.welcome_plugins.clone().or_else(|| {
+            self.editors
+                .read(cx)
+                .extra(crate::plugins::TAB_KEY)
+                .and_then(|v| v.downcast::<crate::plugins::PluginsPage>().ok())
+        })
+    }
+
+    /// Reads the plugins' commands and theme again, and the Plugins page's list.
+    pub fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
+        if let Some(plugins) = self.backend.plugins() {
+            crate::plugins::refresh(&plugins, cx);
+        }
+        if let Some(page) = self.plugins_page(cx) {
+            page.update(cx, |p, cx| p.refresh(cx));
+        }
+        cx.notify();
+    }
+
+    /// Install from Disk… (a plugin folder or package) or Import IntelliJ Theme… (a `.jar`, `.zip` or `.theme.json`).
+    pub fn pick_plugin_source(&mut self, theme: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some(if theme { "Import" } else { "Install" }.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update_in(cx, |this, window, cx| {
+                    if theme { this.import_intellij_theme(path, cx) } else { this.install_plugin(path, window, cx) }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Installs the plugin package at `path`, asking first when it needs consent (a first install, new permissions,
+    /// an unsigned package or another signer).
+    pub fn install_plugin(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plugins) = self.backend.plugins() else { return };
+        let preview = cx.background_spawn({
+            let (plugins, path) = (plugins.clone(), path.clone());
+            async move { plugins.preview_install(&path) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let preview = preview.await;
+            this.update_in(cx, |this, window, cx| match preview {
+                Err(e) => this.notify(Level::Error, format!("Could not install the plugin: {}", e.message), cx),
+                Ok(preview) if !preview.needs_consent => this.finish_install(path, Default::default(), cx),
+                Ok(preview) => {
+                    let me = cx.weak_entity();
+                    let consent = crate::plugins::consent_for(&preview);
+                    let prompt = Prompt {
+                        title: format!("Install {} {}?", preview.name, preview.version),
+                        body: crate::plugins::consent_text(&preview),
+                        input: None,
+                        choices: vec![
+                            Choice::new("Install", move |_, _, cx| {
+                                me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
+                            })
+                            .primary(),
+                            Choice::cancel(),
+                        ],
+                    };
+                    this.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_install(&mut self, path: PathBuf, consent: ide_host::plugins::Consent, cx: &mut Context<Self>) {
+        let Some(plugins) = self.backend.plugins() else { return };
+        let task = cx.background_spawn(async move { plugins.install_from_dir(&path, &consent) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(info) => this.notify(Level::Info, format!("Installed {} {}", info.name, info.version), cx),
+                    Err(e) => this.notify(Level::Error, format!("Could not install the plugin: {}", e.message), cx),
+                }
+                this.refresh_plugins(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Imports an IntelliJ theme plugin or `.theme.json` as a theme plugin and switches to its first theme.
+    pub fn import_intellij_theme(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(plugins) = self.backend.plugins() else { return };
+        let task = cx.background_spawn(async move { crate::plugins::import_intellij_theme(&plugins, &path) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(imported) => {
+                        this.notify(Level::Info, format!("Imported {}", imported.name), cx);
+                        crate::plugins::use_theme(&this.backend, &imported.plugin, &imported.theme, cx);
+                    }
+                    Err(e) => this.notify(Level::Error, format!("Could not import the theme: {}", e.message), cx),
+                }
+                this.refresh_plugins(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Runs the plugin command Find Action chose.
+    pub fn run_plugin_command(&mut self, cx: &mut Context<Self>) {
+        let (Some(plugins), Some((plugin, command))) = (self.backend.plugins(), crate::plugins::take_command(cx))
+        else {
+            return;
+        };
+        let editor = self.editors.read(cx).active().map(|view| {
+            let view = view.read(cx);
+            let s = view.state.read(cx);
+            let selections = s
+                .selections()
+                .into_iter()
+                .map(|(r, _)| ide_core::Range {
+                    start: lsp::pos_at(s.text(), r.start),
+                    end: lsp::pos_at(s.text(), r.end),
+                })
+                .collect();
+            ide_plugin::EditorContext { path: view.path.clone(), language: view.language.clone(), selections }
+        });
+        let invocation = ide_plugin::Invocation {
+            client: Some(self.backend.window.to_string()),
+            workspace_root: self.project.as_ref().map(|p| p.root.clone()),
+            editor,
+            ..Default::default()
+        };
+        let task = cx.background_spawn(async move { plugins.run_command(&plugin, &command, None, invocation) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                this.update(cx, |this, cx| this.notify(Level::Error, e.message, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn on_plugin_event(&mut self, event: &ide_host::plugins::PluginEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use ide_host::plugins::PluginEvent;
+        use ide_plugin::NotificationLevel;
+        match event {
+            PluginEvent::CommandsChanged => self.refresh_plugins(cx),
+            PluginEvent::ThemeChanged { theme } => {
+                crate::plugins::apply_theme(theme.as_ref(), cx);
+                cx.refresh_windows();
+            }
+            PluginEvent::Notification { level, title, body, .. } => {
+                let level = match level {
+                    NotificationLevel::Error => Level::Error,
+                    NotificationLevel::Warning => Level::Warning,
+                    _ => Level::Info,
+                };
+                let text = if body.is_empty() { title.clone() } else { format!("{title}: {body}") };
+                self.notify(level, text, cx);
+            }
+            PluginEvent::CopyToClipboard { text, .. } => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
+            PluginEvent::OpenUrl { url, .. } if url.starts_with("https://") || url.starts_with("http://") => {
+                cx.open_url(url)
+            }
+            PluginEvent::OpenLocation { path, line, column, .. } => {
+                let pos = Pos { line: *line, col: *column };
+                self.open_file(path.0.clone(), Some(pos), window, cx);
+            }
+            PluginEvent::EditorOpen { path, selection, .. } => {
+                self.open_file(path.0.clone(), selection.map(|r| r.start), window, cx);
+            }
+            _ => {}
+        }
     }
 
     /// Run Anything: recent command lines and the run configurations; a typed line runs through the shell.
@@ -3417,6 +3642,16 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::plugins::ShowPlugins, window, cx| {
+                this.open_plugins(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::plugins::RunPluginCommand, _, cx| this.run_plugin_command(cx)))
+            .on_action(cx.listener(|this, _: &crate::plugins::InstallPluginFromDisk, window, cx| {
+                this.pick_plugin_source(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::plugins::ImportIntellijTheme, window, cx| {
+                this.pick_plugin_source(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::mcp::ToggleMcpServer, _, cx| this.toggle_mcp_server(cx)))
             .on_action(cx.listener(|this, _: &crate::newproject::NewProject, window, cx| this.new_project(window, cx)))
             .on_action(cx.listener(|this, _: &crate::newproject::EditFileTemplates, window, cx| {
@@ -3440,17 +3675,22 @@ impl Render for Workspace {
             return root
                 .child(crate::titlebar::bar(window, cx))
                 .child(div().flex_1().min_h_0().map(|d| {
-                    match self.whats_new.clone() {
-                        Some(page) => d
+                    let page: Option<(AnyView, &'static str)> = match (&self.whats_new, &self.welcome_plugins) {
+                        (Some(page), _) => Some((page.clone().into(), "whats-new-close")),
+                        (None, Some(page)) => Some((page.clone().into(), "plugins-close")),
+                        (None, None) => None,
+                    };
+                    match page {
+                        Some((page, close)) => d
                             .flex()
                             .flex_col()
                             .child(div().flex().flex_row().justify_end().px_2().py_1().bg(p.island).child(
-                                Button::new("whats-new-close").small().label("Close").on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.whats_new = None;
-                                        cx.notify();
-                                    },
-                                )),
+                                Button::new(close).small().label("Close").on_click(cx.listener(|this, _, _, cx| {
+                                    if this.whats_new.take().is_none() {
+                                        this.welcome_plugins = None;
+                                    }
+                                    cx.notify();
+                                })),
                             ))
                             .child(div().flex_1().min_h_0().child(page)),
                         None => d.child(self.welcome.clone()),

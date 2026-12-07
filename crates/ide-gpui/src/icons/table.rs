@@ -205,6 +205,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("patch", "expui/vcs/patch"),
     ("pause", "expui/run/pause"),
     ("pin", "expui/general/pin"),
+    ("plugin", "expui/nodes/plugin"),
     ("plus", "expui/general/add"),
     ("preserve-case", "expui/inline/preserveCase"),
     ("profile", "expui/run/profile"),

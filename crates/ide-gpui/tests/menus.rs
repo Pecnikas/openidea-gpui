@@ -15,7 +15,7 @@ fn available(rig: &mut common::Rig, action: &dyn gpui_kit::Action) -> bool {
 fn every_area_has_a_menu() {
     let menus = menus();
     let names: Vec<_> = menus.iter().map(|m| m.name.to_string()).collect();
-    assert_eq!(names, ["OpenIDEA", "File", "Edit", "View", "Navigate", "Code", "Run", "Git"]);
+    assert_eq!(names, ["OpenIDEA GPUI", "File", "Edit", "View", "Navigate", "Code", "Run", "Git", "Tools", "Help"]);
     let items = |name: &str| -> Vec<String> {
         let menu = menus.iter().find(|m| m.name == name).unwrap();
         menu.items
@@ -26,7 +26,7 @@ fn every_area_has_a_menu() {
     assert!(
         ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"].iter().all(|n| items("Edit").contains(&n.to_string()))
     );
-    assert_eq!(items("View").len(), 19);
+    assert_eq!(items("View").len(), 23);
     assert!(items("Navigate").iter().any(|n| n.starts_with("Go to Definition")));
     assert!(items("Code").iter().any(|n| n.starts_with("Rename")));
 }

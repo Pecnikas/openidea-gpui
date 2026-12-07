@@ -54,6 +54,7 @@ pub mod nav;
 pub mod newfile;
 pub mod newproject;
 pub mod notebook;
+pub mod plugins;
 pub mod outline;
 pub mod problems;
 pub mod findbar;
