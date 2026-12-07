@@ -1382,6 +1382,11 @@ impl Workspace {
                     }
                 }
             }
+            // A language server shows a file (vtsls' project configuration and server log) or a web page.
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, .. }) => match path {
+                Some(path) => self.open_file(path.to_path_buf(), selection.map(|s| s.start), window, cx),
+                None => cx.open_url(uri),
+            },
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;

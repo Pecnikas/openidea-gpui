@@ -979,6 +979,51 @@ impl DocView {
         );
     }
 
+    /// Whether a TypeScript server (vtsls) serves this file: the TypeScript commands apply.
+    pub fn is_typescript(&self) -> bool {
+        matches!(self.language.as_str(), "typescript" | "typescriptreact" | "javascript" | "javascriptreact")
+    }
+
+    /// Go to Source Definition: the JavaScript implementation of a symbol instead of its `.d.ts`.
+    fn source_definition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_typescript() {
+            return;
+        }
+        let intel = self.intel.clone();
+        self.ask(
+            move |host, w, request, doc, pos| async move {
+                ide_host::ops::lsp::lsp_source_definition(&host, &w, request, doc, pos).await
+            },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No source definition found".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
+                _ => intel.update(cx, |i, cx| i.pick("Source definitions", hints::goto_items(&found), cx)),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The `tsconfig.json` of this file or the TS Server log: vtsls shows it with `window/showDocument`.
+    pub fn open_typescript_file(
+        &mut self,
+        what: ide_lsp::types::TypeScriptFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_typescript() {
+            return;
+        }
+        self.ask(
+            move |host, w, _, doc, _| async move {
+                ide_host::ops::lsp::lsp_open_typescript_file(&host, &w, doc, what).await
+            },
+            |_, (), _, _| {},
+            window,
+            cx,
+        );
+    }
+
     /// Enter and Tab finish a rename in place, Escape and undo cancel it; other keys are not touched.
     fn rename_key(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.rename.is_none() {
@@ -2435,6 +2480,17 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &GotoTypeDeclaration, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::TypeDefinition, "Type declarations", window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::lsp::GotoSourceDefinition, window, cx| {
+                    this.source_definition(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::lsp::GotoProjectConfig, window, cx| {
+                this.open_typescript_file(ide_lsp::types::TypeScriptFile::ProjectConfig, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::OpenTsServerLog, window, cx| {
+                this.open_typescript_file(ide_lsp::types::TypeScriptFile::ServerLog, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))

@@ -335,3 +335,43 @@ fn the_errors_of_the_file_are_in_problems(cx: &mut TestAppContext) {
     let (_, items) = listed.iter().find(|(f, _)| *f == path).expect("src/index.ts in Problems");
     assert!(items.iter().any(|(d, _)| d.message.contains("unusedHelper")), "{items:?}");
 }
+
+fn active_path(rig: &Rig) -> Option<PathBuf> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).map(|v| v.read(cx).path.clone()))
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn go_to_source_definition_opens_the_javascript_of_a_package(cx: &mut TestAppContext) {
+    let Some(mut rig) = ts_app(cx) else { return };
+    let pkg = rig.project().join("node_modules/greeter");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"greeter","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(pkg.join("index.d.ts"), "export declare function greet(name: string): string;\n").unwrap();
+    std::fs::write(pkg.join("index.js"), "export function greet(name) {\n  return `hi ${name}`;\n}\n").unwrap();
+    std::fs::write(
+        rig.project().join("src/greet.ts"),
+        "import { greet } from \"greeter\";\n\nconsole.log(greet(\"a\"));\n",
+    )
+    .unwrap();
+    let view = open(&mut rig, "src/greet.ts");
+    ready(&mut rig, &view, ide_core::Pos::new(0, 10));
+    caret_on(&mut rig, &view, "greet(\"a\")", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoSourceDefinition);
+    wait_for(&mut rig, "index.js", 60, |rig| {
+        active_path(rig).is_some_and(|p| p.ends_with("node_modules/greeter/index.js"))
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn typescript_project_configuration_opens_the_tsconfig(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    caret_on(&mut rig, &view, "formatMoney(total)", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoProjectConfig);
+    wait_for(&mut rig, "tsconfig.json", 60, |rig| active_path(rig).is_some_and(|p| p.ends_with("tsconfig.json")));
+}
