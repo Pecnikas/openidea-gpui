@@ -684,8 +684,14 @@ impl Debugger {
             return;
         }
         s.threads = threads;
-        // The top frame can be library code without a source: start at the first one that has a file.
-        let first = frames.iter().position(|f| f.path.is_some()).unwrap_or(0);
+        // The top frame can be library code without a source: start at the first one that has a file. In Go, past
+        // the runtime's frames too: a panic or a core dump stops inside them, below the code that failed.
+        let go = s.adapter == "delve";
+        let first = frames
+            .iter()
+            .position(|f| f.path.is_some() && !(go && goroutines::is_runtime(&f.name)))
+            .or_else(|| frames.iter().position(|f| f.path.is_some()))
+            .unwrap_or(0);
         s.frames = frames;
         self.select_frame(first, cx);
     }

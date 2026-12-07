@@ -283,6 +283,17 @@ fn go_tags(params: &Params) -> Vec<String> {
     if tags.is_empty() { vec![] } else { vec![format!("-tags={}", tags.join(","))] }
 }
 
+/// The Go kinds that build the program (not Go Remote or Go Core Dump).
+fn builds(params: &Params) -> bool {
+    !matches!(p(params, "goKind"), "remote" | "core")
+}
+
+/// `host:port` of a Go Remote configuration's Delve server.
+pub fn go_remote_address(params: &Params) -> String {
+    let host = p(params, "host").trim();
+    format!("{}:{}", if host.is_empty() { "localhost" } else { host }, p(params, "port").trim())
+}
+
 static GO: Type = Type {
     id: "go",
     label: "Go",
@@ -293,23 +304,39 @@ static GO: Type = Type {
         ("target", "."),
         ("runAfterBuild", "true"),
         ("useTags", "true"),
+        ("host", "localhost"),
+        ("port", "2345"),
     ],
     fields: &[
-        sel("goKind", "Go configuration", &[("build", "Go Build"), ("run", "Go Run"), ("test", "Go Test")]),
-        sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]),
-        req("target", "Target"),
+        sel(
+            "goKind",
+            "Go configuration",
+            &[
+                ("build", "Go Build"),
+                ("run", "Go Run"),
+                ("test", "Go Test"),
+                ("remote", "Go Remote"),
+                ("core", "Go Core Dump"),
+            ],
+        ),
+        only(req("host", "Host"), |q| p(q, "goKind") == "remote"),
+        only(req("port", "Port"), |q| p(q, "goKind") == "remote"),
+        only(req("binary", "Executable"), |q| p(q, "goKind") == "core"),
+        only(req("coreFile", "Core dump"), |q| p(q, "goKind") == "core"),
+        only(sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]), builds),
+        only(req("target", "Target"), builds),
         only(f("outputDir", "Output directory"), |q| p(q, "goKind") == "build"),
         only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") == "build"),
         only(f("workDir", "Working directory"), |q| {
             p(q, "goKind") == "run" || (p(q, "goKind") == "build" && p(q, "runAfterBuild") == "true")
         }),
         only(f("pattern", "Pattern"), |q| p(q, "goKind") == "test"),
-        f("buildTags", "Build tags"),
-        f("goos", "GOOS"),
-        f("goarch", "GOARCH"),
-        f("toolArgs", "Go tool arguments"),
-        check("useTags", "Use all custom build tags"),
-        f("programArgs", "Program arguments"),
+        only(f("buildTags", "Build tags"), builds),
+        only(f("goos", "GOOS"), builds),
+        only(f("goarch", "GOARCH"), builds),
+        only(f("toolArgs", "Go tool arguments"), builds),
+        only(check("useTags", "Use all custom build tags"), builds),
+        only(f("programArgs", "Program arguments"), builds),
         f("module", "Module"),
     ],
     line: |q| {
@@ -321,6 +348,12 @@ static GO: Type = Type {
             vec![target.to_owned()]
         };
         let command = if p(q, "executable").is_empty() { "go" } else { p(q, "executable") };
+        // Debug-only kinds: run, they open Delve's own client on the server or the dump.
+        match p(q, "goKind") {
+            "remote" => return line("dlv", vec!["connect".into(), go_remote_address(q)]),
+            "core" => return line("dlv", vec!["core".into(), p(q, "binary").into(), p(q, "coreFile").into()]),
+            _ => {}
+        }
         let args = match p(q, "goKind") {
             "test" => {
                 let pattern = if p(q, "pattern").is_empty() {
@@ -678,6 +711,9 @@ impl Type {
             let q = &mut config.extras.params;
             q.insert("programArgv".into(), serde_json::to_string(&split_args(p(q, "programArgs"))).unwrap_or_default());
             config.is_test = p(&config.extras.params, "goKind") == "test";
+            if config.debug_adapter.is_none() {
+                config.debug_adapter = Some("delve".into());
+            }
         }
         config
     }

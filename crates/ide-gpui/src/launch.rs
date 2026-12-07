@@ -405,6 +405,37 @@ fn go_form_plain(rc: &RunConfig, root: &str) -> RunConfig {
     plain
 }
 
+/// A Go Remote configuration attaches to the Delve server at its address; a Go Core Dump one opens its dump with the
+/// executable that wrote it.
+fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, String>> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
+    let mut out = base(rc, "delve", &cwd);
+    match get("goKind") {
+        "remote" => {
+            if get("port").parse::<u16>().is_err() {
+                return Some(Err(format!("\"{}\" has no valid port of the Delve server.", rc.name)));
+            }
+            out.request = "attach".into();
+            let address = crate::runtypes::go_remote_address(q);
+            out.extra_json = Some(json!({ "mode": "remote", "debugServer": address }).to_string());
+        }
+        "core" => {
+            if get("binary").is_empty() || get("coreFile").is_empty() {
+                return Some(Err(format!("\"{}\" needs the executable and its core dump.", rc.name)));
+            }
+            let program = join(&cwd, get("binary"));
+            let core = join(&cwd, get("coreFile"));
+            out.program = Some(program.clone());
+            out.extra_json =
+                Some(json!({ "mode": "core", "program": program, "coreFilePath": core }).to_string());
+        }
+        _ => return None,
+    }
+    Some(Ok(out))
+}
+
 /// The launch configuration that debugs `rc`, or the message to show when it cannot be. `root` is the project root.
 pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String> {
     let Some(adapter) = rc.debug_adapter.as_deref() else {
@@ -415,6 +446,11 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     };
     if let Some(reason) = unsupported_reason(rc, adapter) {
         return Err(reason);
+    }
+    if adapter == "delve"
+        && let Some(launch) = go_remote_or_core(rc, root)
+    {
+        return launch;
     }
     let plain;
     let rc = if adapter == "delve" && rc.extras.params.contains_key("goKind") {
@@ -682,5 +718,35 @@ mod tests {
         assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
         test.extras.params.insert("scope".into(), "file".into());
         assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+    }
+
+    #[test]
+    fn a_go_remote_configuration_attaches_and_a_core_dump_one_opens_its_dump() {
+        let ty = crate::runtypes::type_for("go").unwrap();
+        let go = |params: &[(&str, &str)]| {
+            let mut q = ty.new_params();
+            q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            ty.apply(rc("go", "go", &[], None), q)
+        };
+        let remote = go(&[("goKind", "remote"), ("host", "10.0.0.5"), ("port", "40000")]);
+        assert_eq!(remote.command, "dlv");
+        assert_eq!(remote.args, ["connect", "10.0.0.5:40000"]);
+        assert_eq!(remote.debug_adapter.as_deref(), Some("delve"));
+        let l = launch(&remote);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("attach", None));
+        assert_eq!(extra(&l), json!({"mode": "remote", "debugServer": "10.0.0.5:40000"}));
+        let no_port = go(&[("goKind", "remote"), ("port", "")]);
+        assert!(launch_config(&no_port, "/p").unwrap_err().contains("port"));
+
+        let core = go(&[("goKind", "core"), ("binary", "bin/app"), ("coreFile", "/tmp/core.1")]);
+        assert_eq!(core.args, ["core", "bin/app", "/tmp/core.1"]);
+        let l = launch(&core);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("launch", Some("/p/bin/app")));
+        assert_eq!(extra(&l), json!({"mode": "core", "program": "/p/bin/app", "coreFilePath": "/tmp/core.1"}));
+        let missing: Vec<&str> = ty.missing(&core.extras.params).iter().map(|f| f.key).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        let blank = go(&[("goKind", "core")]);
+        let missing: Vec<&str> = ty.missing(&blank.extras.params).iter().map(|f| f.key).collect();
+        assert_eq!(missing, ["binary", "coreFile"]);
     }
 }
