@@ -266,6 +266,7 @@ pub struct Workspace {
     gitlab: Entity<crate::gitlab::GitLab>,
     gitlab_accounts: Entity<crate::gitlab::accounts::AccountsDialog>,
     gitlab_clone: Entity<crate::gitlab::clone::CloneDialog>,
+    gitlab_share: Entity<crate::gitlab::share::ShareDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -346,6 +347,7 @@ impl Workspace {
         let gitlab_accounts =
             cx.new(|cx| crate::gitlab::accounts::AccountsDialog::new(gitlab.clone(), overlay.clone(), window, cx));
         let gitlab_clone = cx.new(|cx| crate::gitlab::clone::CloneDialog::new(gitlab.clone(), window, cx));
+        let gitlab_share = cx.new(|cx| crate::gitlab::share::ShareDialog::new(gitlab.clone(), window, cx));
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
@@ -460,6 +462,14 @@ impl Workspace {
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
+            }),
+            cx.subscribe(&gitlab_share, |this, _, event: &crate::gitlab::share::Shared, cx| {
+                let url = event.0.clone();
+                let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&url));
+                this.overlay.update(cx, |o, cx| {
+                    o.notify_with(crate::prompt::Level::Info, "Project shared on GitLab", vec![("Open in Browser", open)], cx)
+                });
+                this.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
             }),
             cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
                 this.open_cloned(event.0.clone(), window, cx)
@@ -627,6 +637,7 @@ impl Workspace {
             gitlab,
             gitlab_accounts,
             gitlab_clone: gitlab_clone.clone(),
+            gitlab_share,
             conflicts,
             project_widget,
             status_bar,
@@ -793,6 +804,16 @@ impl Workspace {
             .or_else(|| self.backend.host.home_dir())
             .unwrap_or_default();
         self.gitlab_clone.update(cx, |d, cx| d.open(parent, window, cx));
+    }
+
+    pub fn gitlab_share(&self) -> &Entity<crate::gitlab::share::ShareDialog> {
+        &self.gitlab_share
+    }
+
+    /// Git › GitLab › Share Project on GitLab…: the project's folder name is the suggested name.
+    pub fn show_gitlab_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.project.as_ref().map(|p| p.name.clone()) else { return };
+        self.gitlab_share.update(cx, |d, cx| d.open(name, window, cx));
     }
 
     /// A cloned folder opens in this window when it has no project, else in a new one.
@@ -2660,6 +2681,7 @@ impl Render for Workspace {
             .child(self.sync_dialog.clone())
             .child(self.gitlab_accounts.clone())
             .child(self.gitlab_clone.clone())
+            .child(self.gitlab_share.clone())
             .child(self.conflicts.clone())
             .child(self.overlay.clone())
     }

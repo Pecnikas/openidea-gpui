@@ -19,7 +19,7 @@ use std::time::Duration;
 use crate::theme::{self, metrics};
 
 #[derive(Clone)]
-pub struct AccountItem(String, SharedString);
+pub struct AccountItem(pub(super) String, pub(super) SharedString);
 
 impl SelectItem for AccountItem {
     type Value = String;

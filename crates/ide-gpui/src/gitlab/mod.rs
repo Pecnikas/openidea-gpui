@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod clone;
+pub mod share;
 
 use crate::backend::Backend;
 use crate::theme::Palette;
@@ -13,7 +14,7 @@ use ide_gitlab::{Account, AccountList, Client};
 use ide_host::gitlab::ProjectLink;
 use std::future::Future;
 
-actions!(gitlab, [ShowAccounts, CloneFromGitLab]);
+actions!(gitlab, [ShowAccounts, CloneFromGitLab, ShareOnGitLab]);
 
 /// Git › GitLab.
 pub fn menu() -> Menu {
@@ -21,6 +22,7 @@ pub fn menu() -> Menu {
         name: "GitLab".into(),
         items: vec![
             MenuItem::action("Clone\u{2026}", CloneFromGitLab),
+            MenuItem::action("Share Project on GitLab\u{2026}", ShareOnGitLab),
             MenuItem::separator(),
             MenuItem::action("Accounts\u{2026}", ShowAccounts),
         ],

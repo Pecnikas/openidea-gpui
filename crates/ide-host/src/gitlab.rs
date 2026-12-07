@@ -375,6 +375,83 @@ pub async fn clone(
     .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
+/// Git › GitLab › Share Project on GitLab: what the dialog asks for.
+#[derive(Clone, Debug, Default)]
+pub struct ShareRequest {
+    pub account: String,
+    /// None: the user's own namespace.
+    pub namespace_id: Option<u64>,
+    pub name: String,
+    /// `private`, `internal` or `public`.
+    pub visibility: String,
+    pub description: String,
+    pub remote: String,
+}
+
+/// Creates the project on the server, adds it as `remote` and pushes the current branch with its
+/// upstream set. A folder that is not a repository yet becomes one, and a repository without
+/// commits gets an initial commit of its files (those `.gitignore` does not exclude). A name
+/// taken on the server is refused with the server's message before anything is added locally.
+pub async fn share(
+    host: &Host,
+    window: &str,
+    req: ShareRequest,
+    cancel: CancellationToken,
+    on_output: impl Fn(String) + Send + 'static,
+) -> IdeResult<ide_gitlab::Project> {
+    host.require_trust(window)?;
+    host.ensure_git_enabled(window)?;
+    let project = host.project(window)?;
+    let account =
+        host.gitlab.account(&req.account).ok_or_else(|| IdeError::not_found("the GitLab account was removed"))?;
+    let remote = req.remote.trim().to_owned();
+    if remote.is_empty() || remote.starts_with('-') || remote.contains(char::is_whitespace) {
+        return Err(IdeError::invalid("enter a remote name without spaces"));
+    }
+    let client = host.gitlab.client(&account).await?;
+    let root = project.root.clone();
+    let prepared = project.clone();
+    let check = remote.clone();
+    let (repo, branch) = crate::ops::blocking(move || {
+        if prepared.repos().primary().is_none() {
+            ide_vcs::init(&root)?;
+            prepared.refresh_repositories();
+        }
+        let repo = prepared
+            .repos()
+            .primary()
+            .cloned()
+            .ok_or_else(|| IdeError::unavailable("the project folder could not be made a Git repository"))?;
+        if repo.remotes()?.iter().any(|r| r.name == check) {
+            return Err(IdeError::invalid(format!("the repository already has a remote named {check}")));
+        }
+        let (branch, commit) = repo.head()?;
+        let branch = branch.ok_or_else(|| IdeError::invalid("check out a branch to share"))?;
+        if commit.is_none() {
+            repo.stage(&[repo.root().to_path_buf()])?;
+            repo.commit("Initial commit", false, false)?;
+        }
+        Ok((repo, branch))
+    })
+    .await?;
+    let created = client
+        .create_project(&ide_gitlab::CreateProject {
+            name: req.name,
+            namespace_id: req.namespace_id,
+            visibility: req.visibility,
+            description: req.description,
+        })
+        .await?;
+    let env = host.gitlab.git_env(&account);
+    let url = created.http_url_to_repo.clone();
+    crate::ops::blocking(move || {
+        repo.edit_remote(&ide_vcs::RemoteEdit::Add { name: remote.clone(), url })?;
+        repo.push_upstream_with_env(&remote, &branch, &env, &cancel, &on_output)
+    })
+    .await?;
+    Ok(created)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,5 +617,82 @@ mod tests {
         assert!(err.message.contains("not an empty folder"), "{}", err.message);
         let err = clone(&host, "gone", &url, base.join("other"), CancellationToken::new(), |_| {}).await.unwrap_err();
         assert!(err.message.contains("removed"), "{}", err.message);
+    }
+
+    #[tokio::test]
+    async fn share_creates_the_project_adds_the_remote_and_pushes_the_branch() {
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let host = Host::new(crate::HostConfig::for_test(&base));
+        let git = |cwd: &Path, args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let server_repo = base.join("server.git");
+        std::fs::create_dir_all(&server_repo).unwrap();
+        git(&server_repo, &["init", "-q", "--bare"]);
+        let project = base.join("app");
+        std::fs::create_dir_all(&project).unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        std::fs::write(project.join("main.rs"), "fn main() {}\n").unwrap();
+        git(&project, &["add", "-A"]);
+        git(&project, &["commit", "-qm", "first"]);
+        host.trust.inherit(&project).unwrap();
+        host.open_project("main", &project).unwrap();
+
+        let s = MockServer::start().await;
+        let created = format!(
+            r#"{{"id":9,"name":"app","path_with_namespace":"team/app","web_url":"{0}/team/app","http_url_to_repo":"file://{1}","default_branch":"main"}}"#,
+            s.url,
+            server_repo.display()
+        );
+        s.on("POST", "/api/v4/projects", 201, &created);
+        let account = Account {
+            id: "a".into(),
+            server: s.url.clone(),
+            username: "alice".into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::Token,
+            scopes: vec!["api".into()],
+            insecure: false,
+            oauth_app_id: None,
+        };
+        host.gitlab.save(account, &Credential::Token { token: "glpat-share-secret".into() }).unwrap();
+        let request = |name: &str, remote: &str| ShareRequest {
+            account: "a".into(),
+            namespace_id: Some(7),
+            name: name.into(),
+            visibility: "private".into(),
+            description: String::new(),
+            remote: remote.into(),
+        };
+
+        let shared = share(&host, "main", request("app", "origin"), CancellationToken::new(), |_| {}).await.unwrap();
+        assert_eq!(shared.web_url, format!("{}/team/app", s.url));
+        let body = &s.requests_to("POST", "/api/v4/projects")[0].body;
+        assert!(body.contains(r#""namespace_id":7"#) && body.contains(r#""visibility":"private""#), "{body}");
+        assert_eq!(git(&server_repo, &["rev-parse", "main"]), git(&project, &["rev-parse", "HEAD"]));
+        assert_eq!(git(&project, &["config", "branch.main.remote"]), "origin");
+        let config = std::fs::read_to_string(project.join(".git/config")).unwrap();
+        assert!(!config.contains("glpat-share-secret") && !config.contains("extraHeader"), "{config}");
+
+        // A remote of that name already there: refused before the server is asked.
+        let err = share(&host, "main", request("app", "origin"), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("already has a remote named origin"), "{}", err.message);
+        assert_eq!(s.requests_to("POST", "/api/v4/projects").len(), 1);
+
+        // A name the server already has: its message, and no remote added.
+        s.on("POST", "/api/v4/projects", 400, r#"{"message":{"name":["has already been taken"]}}"#);
+        let err = share(&host, "main", request("app", "gitlab"), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("has already been taken"), "{}", err.message);
+        assert!(!git(&project, &["remote"]).contains("gitlab"));
     }
 }

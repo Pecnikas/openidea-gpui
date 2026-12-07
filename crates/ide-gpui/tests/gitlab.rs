@@ -163,3 +163,62 @@ fn clone_lists_searches_filters_and_clones_a_project(cx: &mut gpui_kit::TestAppC
     let config = std::fs::read_to_string(dest.join(".git/config")).unwrap();
     assert!(!config.contains("glpat-clone"), "{config}");
 }
+
+#[gpui_kit::test]
+fn share_creates_the_project_in_the_chosen_group_and_pushes(cx: &mut gpui_kit::TestAppContext) {
+    let server_repo = tempfile::tempdir().unwrap();
+    git(server_repo.path(), &["init", "-q", "--bare"]);
+    let created = serde_json::json!({
+        "id": 9, "name": "project", "path": "project", "path_with_namespace": "team/project",
+        "http_url_to_repo": format!("file://{}", server_repo.path().display()),
+        "ssh_url_to_repo": "git@gitlab.example:team/project.git",
+        "web_url": "https://gitlab.example/team/project"
+    });
+    let namespaces = serde_json::json!([
+        { "id": 3, "name": "user1", "path": "user1", "full_path": "user1", "kind": "user" },
+        { "id": 7, "name": "Team", "path": "team", "full_path": "team", "kind": "group" }
+    ]);
+    let m = mock(|s| {
+        s.on("GET", "/api/v4/namespaces", 200, &namespaces.to_string());
+        s.on("POST", "/api/v4/projects", 201, &created.to_string());
+    });
+    let mut rig = common::rig_prepared(cx, &[("main.rs", b"fn main() {}\n")], false, |dir| {
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "first"]);
+    });
+    rig.trust();
+    let accounts = dialog(&rig);
+    add_token(&mut rig, &accounts, &m.server.url, "glpat-share");
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    rig.until("the account", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.len() == 1));
+    rig.cx.update(|_, cx| accounts.update(cx, |d, cx| d.close(cx)));
+
+    let d = rig.ws.read_with(&rig.cx, |w, _| w.gitlab_share().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.show_gitlab_share(window, cx)));
+    rig.until("the namespaces", |cx| d.read_with(cx, |d, _| d.namespaces().len() == 2));
+    assert_eq!(d.read_with(&rig.cx, |d, cx| d.remote_input().read(cx).value().to_string()), "origin");
+    assert_eq!(d.read_with(&rig.cx, |d, cx| d.name_input().read(cx).value().to_string()), "project");
+    rig.cx.update(|window, cx| {
+        d.update(cx, |d, cx| {
+            d.set_namespace(Some(7), window, cx);
+            d.set_visibility("internal", window, cx);
+            d.share(cx);
+        })
+    });
+    rig.until("the push", |cx| d.read_with(cx, |d, _| !d.is_sharing()));
+    d.read_with(&rig.cx, |d, _| {
+        assert!(d.error().is_none(), "{:?}", d.error());
+        assert!(!d.is_open());
+    });
+    let body = m.server.requests_to("POST", "/api/v4/projects")[0].body.clone();
+    assert!(body.contains(r#""namespace_id":7"#) && body.contains(r#""visibility":"internal""#), "{body}");
+    let pushed = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "-q", "refs/heads/main"])
+        .current_dir(server_repo.path())
+        .output()
+        .unwrap();
+    assert!(pushed.status.success(), "main was not pushed");
+    let config = std::fs::read_to_string(rig.project().join(".git/config")).unwrap();
+    assert!(config.contains("[remote \"origin\"]") && !config.contains("glpat-share"), "{config}");
+}
