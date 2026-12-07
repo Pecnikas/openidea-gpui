@@ -106,7 +106,6 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Not notarized, ad-hoc signed.
 - The six manual-only rows and two partial rows listed under Status.
 - Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
-- Run while the same configuration runs opens a second tab instead of replacing it.
 - A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
