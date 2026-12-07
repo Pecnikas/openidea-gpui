@@ -1201,12 +1201,30 @@ impl Workspace {
             .call(cx, move |host, w| async move {
                 use ide_host::ops::project::settings_set;
                 use ide_workspace::SettingsScope::Global;
-                settings_set(&host, &w, Global, "appearance.theme".into(), id)?;
-                settings_set(&host, &w, Global, "appearance.syncWithOs".into(), "false".into()).map(drop)
+                // The theme last: once it is stored, so is the rest.
+                settings_set(&host, &w, Global, "appearance.syncWithOs".into(), "false".into())?;
+                settings_set(&host, &w, Global, "appearance.theme".into(), id).map(drop)
             })
             .detach();
         self.gear = None;
         cx.notify();
+    }
+
+    /// Appearance › "Adjust colors for red-green vision deficiency": flips `appearance.redGreenVision` and stores it.
+    pub fn toggle_red_green(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut setting = cx.global::<theme::Setting>().clone();
+        setting.red_green = !setting.red_green;
+        let on = setting.red_green.to_string();
+        theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_host::ops::project::settings_set;
+                use ide_workspace::SettingsScope::Global;
+                settings_set(&host, &w, Global, "appearance.redGreenVision".into(), on).map(drop)
+            })
+            .detach();
+        self.gear = None;
+        cx.refresh_windows();
     }
 
     /// Customize Main Toolbar: shows or hides the widget `id` (`None` restores the default toolbar) and stores `appearance.mainToolbar`.
@@ -2368,24 +2386,36 @@ impl Render for Workspace {
         });
         let gear_menu = self.gear.map(|at| {
             let current = cx.global::<theme::Setting>().clone();
-            let shown = if current.is_dark(false) { "dark" } else { "light" };
-            let themes = vec![
-                crate::ctxpop::Row::item(0, "Islands Light").active(shown == "light"),
-                crate::ctxpop::Row::item(1, "Islands Dark").active(shown == "dark"),
-            ];
+            let shown = current.theme_id(window.appearance() == WindowAppearance::Dark);
+            let mut themes: Vec<_> = theme::BUILTIN_THEMES
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label, _))| crate::ctxpop::Row::item(i, *label).active(shown == *id))
+                .collect();
+            themes.push(crate::ctxpop::Row::Sep);
+            themes.push(
+                crate::ctxpop::Row::item(theme::BUILTIN_THEMES.len(), "Red-Green Vision").active(current.red_green),
+            );
             let (pick, close) = (me.clone(), me.clone());
             crate::ctxpop::menu(
                 "gear-menu",
                 at,
                 &[
                     crate::ctxpop::Row::Sub { label: "Theme".into(), rows: themes },
-                    crate::ctxpop::Row::Sub { label: "Customize Main Toolbar".into(), rows: Self::toolbar_rows(10, cx) },
+                    crate::ctxpop::Row::Sub {
+                        label: "Customize Main Toolbar".into(),
+                        rows: Self::toolbar_rows(10, cx),
+                    },
                 ],
                 move |id| {
                     let ws = pick.clone();
                     Box::new(move |_, window, cx| {
-                        ws.update(cx, |w, cx| {
-                            if id < 2 { w.choose_theme(["light", "dark"][id], window, cx) } else { w.pick_toolbar(id - 10, window, cx) }
+                        ws.update(cx, |w, cx| match id {
+                            _ if id < theme::BUILTIN_THEMES.len() => {
+                                w.choose_theme(theme::BUILTIN_THEMES[id].0, window, cx)
+                            }
+                            _ if id < 10 => w.toggle_red_green(window, cx),
+                            _ => w.pick_toolbar(id - 10, window, cx),
                         })
                     })
                 },

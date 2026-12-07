@@ -128,7 +128,8 @@ impl Marks {
 pub struct Decor {
     /// Counts the edits of the text; an answer for an older count is dropped.
     pub rev: u64,
-    dark: bool,
+    /// The theme generation the colours were last applied for (`theme::generation`).
+    themed: u32,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
     stripe: OverviewRulerDecorationCollection,
@@ -143,7 +144,7 @@ pub struct Decor {
     occurrences: RangeDecorationCollection,
     brackets: RangeDecorationCollection,
     bold: TextDecorationCollection,
-    seen: Option<(Range<usize>, u64, bool)>,
+    seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
     pub indent: (u8, bool),
@@ -171,7 +172,7 @@ impl Decor {
             lane,
             typos: state.create_decorations_collection(Vec::new(), cx),
             rev: 0,
-            dark: false,
+            themed: 0,
             gutter,
             ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
@@ -856,14 +857,14 @@ fn occurrences(view: &mut DocView, cx: &mut Context<DocView>) {
 
 /// Called each frame the editor renders: acts only when the selection, the text or the theme changed.
 pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
-    let dark = theme::is_dark(cx);
-    let key = (view.state.read(cx).selected_range(), view.decor.rev, dark);
+    let generation = theme::generation();
+    let key = (view.state.read(cx).selected_range(), view.decor.rev, generation);
     if view.decor.seen.as_ref() == Some(&key) {
         return;
     }
-    let themed = view.decor.dark != dark;
+    let themed = view.decor.themed != generation;
     view.decor.seen = Some(key);
-    view.decor.dark = dark;
+    view.decor.themed = generation;
     brackets(view, cx);
     occurrences(view, cx);
     if themed {

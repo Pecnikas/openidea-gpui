@@ -32,6 +32,30 @@ fn the_kit_reads_the_islands_palettes_and_switches_at_run_time(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn solarized_dark_recolours_chrome_and_editor_and_is_stored(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.choose_theme("solarized-dark", window, cx)));
+    rig.cx.run_until_parked();
+    let solarized = Palette::named("solarized-dark", false);
+    rig.cx.read(|cx| {
+        assert_eq!(theme::palette(cx).island, solarized.island);
+        assert_eq!(cx.theme().background, solarized.frame);
+        assert_eq!(cx.theme().highlight_theme.style.editor_background, Some(solarized.island));
+        assert!(theme::is_dark(cx));
+    });
+    // The choice survives a restart: the stored appearance names it.
+    rig.until("the stored theme", |cx| {
+        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.theme == "solarized-dark"))
+    });
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.toggle_red_green(window, cx)));
+    rig.until("red-green stored", |cx| {
+        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.red_green_vision))
+    });
+    let adjusted = Palette::named("solarized-dark", true);
+    rig.cx.read(|cx| assert_eq!(theme::palette(cx).vcs_added, adjusted.vcs_added));
+}
+
+#[gpui_kit::test]
 fn embedded_icons_rasterise_in_colour(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.cx.read(|cx| {
