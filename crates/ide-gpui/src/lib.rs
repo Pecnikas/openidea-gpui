@@ -81,4 +81,5 @@ pub mod tree;
 pub mod trust;
 pub mod viewopts;
 pub mod welcome;
+pub mod whatsnew;
 pub mod workspace;

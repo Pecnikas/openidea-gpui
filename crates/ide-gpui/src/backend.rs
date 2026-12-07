@@ -118,6 +118,10 @@ pub struct Core {
 }
 
 impl Core {
+    pub fn host(&self) -> Arc<Host> {
+        self.host.clone()
+    }
+
     pub fn quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)
     }

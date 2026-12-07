@@ -41,6 +41,9 @@ fn main() {
         })
         .detach();
         ide_gpui::commands::open_arguments(args, cx);
+        if ide_gpui::whatsnew::check_after_update(&Backend::core(cx).host()) {
+            Workspace::show_whats_new_in_first(cx);
+        }
         if let Some(file) = std::env::var_os(ide_gpui::commands::ENV_COMMANDS).map(PathBuf::from) {
             ide_gpui::commands::watch(file, cx);
         }

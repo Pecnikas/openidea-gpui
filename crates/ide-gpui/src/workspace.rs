@@ -297,6 +297,10 @@ pub struct Workspace {
     trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
     /// The first-open question about trusting the project, while unanswered.
     trust_question: Option<Entity<crate::trust::TrustQuestion>>,
+    /// What's New shown in place of the Welcome screen, while no project is open.
+    whats_new: Option<Entity<crate::whatsnew::WhatsNewPage>>,
+    /// What's New waits for the project that is loading.
+    whats_new_pending: bool,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
 }
@@ -638,6 +642,8 @@ impl Workspace {
             gear: None,
             trust_dialog: None,
             trust_question: None,
+            whats_new: None,
+            whats_new_pending: false,
             toolbar_menu: None,
             recent: None,
             recent_marked: None,
@@ -1608,6 +1614,12 @@ impl Workspace {
     }
 
     /// A new window, cascaded so that it does not cover the others exactly.
+    /// What's New after an update: in the first window, once its project (if any) has loaded.
+    pub fn show_whats_new_in_first(cx: &mut App) {
+        let Some(first) = cx.default_global::<Windows>().list.first().map(|(_, ws)| ws.clone()) else { return };
+        Workspace::update_in_window(&first, cx, |w, window, cx| w.open_whats_new(window, cx));
+    }
+
     pub fn open_new(start: Option<PathBuf>, cx: &mut App) -> Option<WeakEntity<Workspace>> {
         Workspace::open_window(start, false, cx)
     }
@@ -1765,6 +1777,10 @@ impl Workspace {
                         this.offer_recovery(window, cx);
                         if !info.trusted {
                             this.ask_trust(root_for_trust.clone(), window, cx);
+                        }
+                        this.whats_new = None;
+                        if std::mem::take(&mut this.whats_new_pending) {
+                            this.open_whats_new(window, cx);
                         }
                         this.tool_prompts.update(cx, |t, cx| t.check_toolchain(cx));
                         cx.notify();
@@ -1928,6 +1944,35 @@ impl Workspace {
 
     pub fn trust_question(&self) -> Option<&Entity<crate::trust::TrustQuestion>> {
         self.trust_question.as_ref()
+    }
+
+    /// Help › What's New: the notes of the running version in an editor tab (in place of Welcome without a project).
+    pub fn open_whats_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading {
+            self.whats_new_pending = true;
+            return;
+        }
+        let version = crate::whatsnew::VERSION.to_owned();
+        let backend = self.backend.clone();
+        if self.project.is_none() {
+            self.whats_new = Some(cx.new(|_| crate::whatsnew::WhatsNewPage::new(backend, version)));
+            cx.notify();
+            return;
+        }
+        self.editors.update(cx, |a, cx| {
+            a.open_extra(
+                &crate::whatsnew::tab_key(&version),
+                "What's New",
+                "info",
+                |cx| cx.new(|_| crate::whatsnew::WhatsNewPage::new(backend, version)).into(),
+                cx,
+            );
+        });
+        window.focus(&self.focus, cx);
+    }
+
+    pub fn whats_new_page(&self) -> Option<&Entity<crate::whatsnew::WhatsNewPage>> {
+        self.whats_new.as_ref()
     }
     pub fn stay_restricted(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.project.as_mut() {
@@ -2263,6 +2308,7 @@ impl Render for Workspace {
                 })
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
             .on_action(cx.listener(|this, _: &crate::trust::ManageTrustedLocations, window, cx| {
                 this.manage_trusted_locations(window, cx)
             }));
@@ -2270,7 +2316,23 @@ impl Render for Workspace {
         let Some(project) = &self.project else {
             return root
                 .child(crate::titlebar::bar(window, cx))
-                .child(div().flex_1().min_h_0().child(self.welcome.clone()))
+                .child(div().flex_1().min_h_0().map(|d| {
+                    match self.whats_new.clone() {
+                        Some(page) => d
+                            .flex()
+                            .flex_col()
+                            .child(div().flex().flex_row().justify_end().px_2().py_1().bg(p.island).child(
+                                Button::new("whats-new-close").small().label("Close").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.whats_new = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            ))
+                            .child(div().flex_1().min_h_0().child(page)),
+                        None => d.child(self.welcome.clone()),
+                    }
+                }))
                 .children(self.trust_dialog.clone())
                 .child(self.overlay.clone());
         };

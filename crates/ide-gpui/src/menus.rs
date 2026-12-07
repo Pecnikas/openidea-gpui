@@ -381,5 +381,6 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),
+        menu("Help", vec![MenuItem::action("What's New", crate::whatsnew::WhatsNew)]),
     ]
 }
