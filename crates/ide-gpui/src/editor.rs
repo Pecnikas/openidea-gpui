@@ -2627,6 +2627,8 @@ pub enum AreaEvent {
         text: String,
         index: u32,
     },
+    /// Open the notebook `path` in the notebook editor.
+    Notebook(PathBuf),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3487,6 +3489,14 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A notebook shows its cells; the diff viewer still reads it as text.
+        if crate::notebook::is_notebook(&path) && (activate || restore) && !self.diff_wanted.contains(&path) {
+            if restore {
+                self.restored_one(&path, None, cx);
+            }
+            cx.emit(AreaEvent::Notebook(path));
+            return;
+        }
         if activate {
             self.wanted = Some(path.clone());
         }

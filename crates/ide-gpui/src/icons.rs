@@ -290,6 +290,13 @@ mod tests {
     }
 
     #[test]
+    fn every_tool_window_has_its_icon() {
+        for tool in crate::workspace::ToolId::ALL {
+            assert!(known(tool.icon()), "{tool:?}");
+        }
+    }
+
+    #[test]
     fn names_resolve_like_the_web_version() {
         assert_eq!(file_icon_name("main.rs"), "file-rust");
         assert_eq!(file_icon_name("Cargo.toml"), "file-cargo");

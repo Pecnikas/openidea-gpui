@@ -121,11 +121,12 @@ pub enum ToolId {
     Database,
     Services,
     RemoteHost,
+    JupyterVariables,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 16] = [
+    pub const ALL: [ToolId; 17] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -142,6 +143,7 @@ impl ToolId {
         ToolId::Hierarchy,
         ToolId::Database,
         ToolId::RemoteHost,
+        ToolId::JupyterVariables,
     ];
 
     pub fn label(self) -> &'static str {
@@ -162,6 +164,7 @@ impl ToolId {
             ToolId::Database => "Database",
             ToolId::RemoteHost => "Remote Host",
             ToolId::Services => "Services",
+            ToolId::JupyterVariables => "Jupyter Variables",
         }
     }
 
@@ -197,6 +200,7 @@ impl ToolId {
             ToolId::Database => "toolwindow-database",
             ToolId::RemoteHost => "toolwindow-remote-host",
             ToolId::Services => "toolwindow-services",
+            ToolId::JupyterVariables => "toolwindow-jupyter",
         }
     }
 
@@ -223,7 +227,12 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Database | ToolId::RemoteHost => None,
+            ToolId::Build
+            | ToolId::Hierarchy
+            | ToolId::Todo
+            | ToolId::Database
+            | ToolId::RemoteHost
+            | ToolId::JupyterVariables => None,
         }
     }
 }
@@ -281,6 +290,8 @@ pub struct Workspace {
     http_subscribed: Option<EntityId>,
     /// Run Again / Environment asked for by the response tab, handled on the next render with a window.
     http_pending: Option<crate::httpclient::Source>,
+    /// A notebook the editor area was asked to open; it opens in the next frame, which has a window.
+    notebook_pending: Option<PathBuf>,
     http_choose_pending: bool,
     /// The pick list of New Scratch File, Run Anything and New from Template.
     chooser: Entity<crate::chooser::Chooser>,
@@ -425,6 +436,7 @@ impl Workspace {
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Database, database.clone().into()),
             (ToolId::RemoteHost, remote_host.clone().into()),
+            (ToolId::JupyterVariables, cx.new(|cx| crate::notebook::VariablesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -627,6 +639,7 @@ impl Workspace {
                             crate::httpclient::Source { path: path.clone(), text: text.clone(), index: *index };
                         this.http_pending = Some(source);
                     }
+                    AreaEvent::Notebook(path) => this.notebook_pending = Some(path.clone()),
                     AreaEvent::Run(config) => {
                         let run = this.run_bar.read(cx).run().clone();
                         this.show_tool(ToolId::Run, cx);
@@ -686,6 +699,7 @@ impl Workspace {
             http_env: None,
             http_subscribed: None,
             http_pending: None,
+            notebook_pending: None,
             http_choose_pending: false,
             search_panel: search_panel.clone(),
             double_shift: Default::default(),
@@ -978,6 +992,54 @@ impl Workspace {
 
     pub fn remote_host_panel(&self) -> Entity<crate::deploy::RemoteHostPanel> {
         self.panel(ToolId::RemoteHost).downcast().expect("the remote host panel")
+    }
+
+    pub fn variables_panel(&self) -> Entity<crate::notebook::VariablesPanel> {
+        self.panel(ToolId::JupyterVariables).downcast().expect("the Jupyter Variables panel")
+    }
+
+    /// The notebook editor of `path`, when its tab is open.
+    pub fn notebook(&self, path: &Path, cx: &App) -> Option<Entity<crate::notebook::NotebookView>> {
+        self.editors.read(cx).extra(&crate::notebook::tab_key(path)).and_then(|v| v.downcast().ok())
+    }
+
+    /// Opens `path` in the notebook editor: a tab of its cells, whose runs the Jupyter Variables tool window follows.
+    pub fn open_notebook(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let key = crate::notebook::tab_key(&path);
+        let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let backend = self.backend.clone();
+        let mut made = None;
+        let view = self.editors.update(cx, |a, cx| {
+            a.open_extra(
+                &key,
+                title,
+                "file-jupyter",
+                |cx| {
+                    let view = cx.new(|cx| crate::notebook::NotebookView::new(backend, path.clone(), window, cx));
+                    made = Some(view.clone());
+                    view.into()
+                },
+                cx,
+            )
+        });
+        if let Some(view) = made {
+            cx.subscribe(&view, move |this, view, event: &crate::notebook::NotebookEvent, cx| {
+                use crate::notebook::NotebookEvent as E;
+                let panel = this.variables_panel();
+                match event {
+                    E::Changed => {
+                        let title = view.read(cx).title(cx);
+                        this.editors.update(cx, |a, cx| a.set_extra_title(&key, title, cx));
+                    }
+                    E::Ran(id) => panel.update(cx, |p, cx| p.refresh(id.clone(), cx)),
+                    E::KernelGone(id) => panel.update(cx, |p, cx| p.forget(id, cx)),
+                }
+            })
+            .detach();
+        }
+        if let Ok(view) = view.downcast::<crate::notebook::NotebookView>() {
+            window.focus(&view.focus_handle(cx), cx);
+        }
     }
 
     /// The deployment settings in force for this window (the project's over the global ones).
@@ -3226,6 +3288,10 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.gfx.drawn(window, cx);
+        if let Some(path) = self.notebook_pending.take() {
+            let me = cx.entity();
+            window.defer(cx, move |window, cx| me.update(cx, |this, cx| this.open_notebook(path, window, cx)));
+        }
         if let Some(source) = self.http_pending.take() {
             let me = cx.entity();
             window.defer(cx, move |window, cx| me.update(cx, |this, cx| this.http_send(source, window, cx)));

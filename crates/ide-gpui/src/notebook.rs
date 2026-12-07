@@ -1,0 +1,976 @@
+//! Jupyter notebooks (`features/notebook`): an `.ipynb` file opens in a tab of cells that run on a kernel, with
+//! their outputs below them, and the Jupyter Variables tool window lists the values of the kernel.
+
+use crate::backend::Backend;
+use crate::theme::{self, metrics};
+use base64::Engine as _;
+use futures::StreamExt as _;
+use futures::channel::mpsc::unbounded;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_core::error::ErrorKind;
+use ide_core::{IdeResult, RequestId};
+use ide_host::Host;
+use ide_host::notebook::NotebookVariable;
+use ide_host::ops;
+use ide_notebook::{NotebookEdit, NotebookSnapshot};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+actions!(notebook, [RunCell, RunAllCells, InterruptKernel, RestartKernel, ShowJupyterVariables]);
+
+/// Whether `path` opens in the notebook editor.
+pub fn is_notebook(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ipynb"))
+}
+
+/// The key of the editor tab of `path`.
+pub fn tab_key(path: &Path) -> String {
+    format!("notebook:{}", path.display())
+}
+
+/// One output of a cell, as it is shown.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Output {
+    /// A stream (`stderr` when `error`), a result or a display as text.
+    Text { text: String, error: bool },
+    /// An exception: its traceback without terminal colours.
+    Error { name: String, value: String, traceback: String },
+    /// A PNG image.
+    Image(Vec<u8>),
+}
+
+/// The text of a MIME value: a string, or the lines of an array.
+pub fn mime_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Array(lines) => lines.iter().filter_map(Value::as_str).collect(),
+        _ => String::new(),
+    }
+}
+
+/// `text` without ANSI escape sequences (IPython colours its tracebacks).
+pub fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if chars.peek() == Some(&'[') {
+            chars.next();
+            // Parameters and intermediates, then one final byte.
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            chars.next();
+        }
+    }
+    out
+}
+
+/// How the outputs of a cell show: text for what has no image, the traceback of an error.
+pub fn outputs(raw: &[Value]) -> Vec<Output> {
+    raw.iter()
+        .filter_map(|o| match o["output_type"].as_str()? {
+            "stream" => Some(Output::Text { text: strip_ansi(&mime_text(&o["text"])), error: o["name"] == "stderr" }),
+            "error" => {
+                let traceback = o["traceback"]
+                    .as_array()
+                    .map(|lines| lines.iter().filter_map(Value::as_str).map(strip_ansi).collect::<Vec<_>>().join("\n"))
+                    .unwrap_or_default();
+                Some(Output::Error {
+                    name: o["ename"].as_str().unwrap_or_default().to_owned(),
+                    value: o["evalue"].as_str().unwrap_or_default().to_owned(),
+                    traceback,
+                })
+            }
+            "execute_result" | "display_data" => {
+                let data = &o["data"];
+                if let Some(png) = data.get("image/png").map(mime_text)
+                    && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(png.replace(['\n', '\r'], ""))
+                {
+                    return Some(Output::Image(bytes));
+                }
+                let text = data
+                    .get("text/plain")
+                    .map(mime_text)
+                    .or_else(|| data.as_object().and_then(|m| m.keys().next()).map(|mime| format!("[{mime}]")))?;
+                Some(Output::Text { text: strip_ansi(&text), error: false })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The cell `after` the one with id `cell` in `snapshot`, to select once it ran.
+fn next_code_cell(snapshot: &NotebookSnapshot, cell: &str) -> Option<String> {
+    let at = snapshot.cells.iter().position(|c| c.id == cell)?;
+    snapshot.cells[at + 1..].iter().find(|c| c.cell_type == "code").map(|c| c.id.clone())
+}
+
+/// Sends the changed sources `edits` against the live version, then returns the notebook as it stands.
+async fn send_edits(host: &Host, window: &str, id: &str, edits: Vec<(String, String)>) -> IdeResult<NotebookSnapshot> {
+    let mut snapshot = ops::notebook::notebook_get(host, window, id.to_owned())?;
+    for (cell, source) in edits {
+        let edit = NotebookEdit::SetSource { cell, source };
+        snapshot = ops::notebook::notebook_edit(host, window, id.to_owned(), snapshot.version, edit).await?;
+    }
+    Ok(snapshot)
+}
+
+pub enum NotebookEvent {
+    /// The title or the dirty state changed.
+    Changed,
+    /// A run ended: the kernel has new values.
+    Ran(String),
+    /// The kernel stopped or restarted: its values are gone.
+    KernelGone(String),
+}
+
+impl EventEmitter<NotebookEvent> for NotebookView {}
+
+pub struct NotebookView {
+    backend: Backend,
+    pub path: PathBuf,
+    pub snapshot: Option<NotebookSnapshot>,
+    editors: HashMap<String, Entity<TextareaState>>,
+    /// The source of each cell the host holds: a cell whose editor differs has edits to send.
+    sent: HashMap<String, String>,
+    pub selected: Option<String>,
+    pub running: bool,
+    /// The cells of the run in flight.
+    pub queued: Vec<String>,
+    pub error: Option<String>,
+    /// The interpreter the kernel runs on; the project's when `None`.
+    pub python: Option<String>,
+    request: Option<RequestId>,
+    flush: Option<Task<()>>,
+    _events: Option<Task<()>>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+}
+
+impl NotebookView {
+    pub fn new(backend: Backend, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this: &mut Self, cx| {
+            if let Some(id) = this.snapshot.as_ref().map(|s| s.id.clone()) {
+                this.backend
+                    .call(cx, move |host, w| async move { ops::notebook::notebook_close(&host, &w, id).await })
+                    .detach();
+            }
+        })
+        .detach();
+        let mut this = Self {
+            backend,
+            path,
+            snapshot: None,
+            editors: HashMap::new(),
+            sent: HashMap::new(),
+            selected: None,
+            running: false,
+            queued: Vec::new(),
+            error: None,
+            python: None,
+            request: None,
+            flush: None,
+            _events: None,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+        };
+        this.load(window, cx);
+        this
+    }
+
+    pub fn id(&self) -> Option<String> {
+        self.snapshot.as_ref().map(|s| s.id.clone())
+    }
+
+    pub fn title(&self, cx: &App) -> String {
+        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if self.is_dirty(cx) { format!("{name} *") } else { name }
+    }
+
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.dirty) || !self.pending_edits(cx).is_empty()
+    }
+
+    pub fn editor(&self, cell: &str) -> Option<&Entity<TextareaState>> {
+        self.editors.get(cell)
+    }
+
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.to_string_lossy().into_owned();
+        let task =
+            self.backend.call(cx, move |host, w| async move { ops::notebook::notebook_open(&host, &w, path).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(snapshot) => this.apply(snapshot, window, cx),
+                Err(e) => {
+                    this.error = Some(e.message);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes the host's notebook: new cells get an editor, and an editor without local edits follows its source.
+    fn apply(&mut self, snapshot: NotebookSnapshot, window: &mut Window, cx: &mut Context<Self>) {
+        for cell in &snapshot.cells {
+            match self.editors.get(&cell.id) {
+                Some(editor) => {
+                    let text = editor.read(cx).value().to_string();
+                    let clean = self.sent.get(&cell.id).is_some_and(|s| *s == text);
+                    if clean && text != cell.source {
+                        let source = cell.source.clone();
+                        editor.update(cx, |e, cx| e.set_value(source, window, cx));
+                    }
+                }
+                None => {
+                    let editor =
+                        cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 40).default_value(cell.source.clone()));
+                    let id = cell.id.clone();
+                    cx.subscribe_in(&editor, window, move |this, _, event: &InputEvent, window, cx| match event {
+                        InputEvent::Change => this.edited(cx),
+                        InputEvent::Focus => this.select(id.clone(), cx),
+                        InputEvent::PressEnter { secondary: true, .. } => {
+                            this.selected = Some(id.clone());
+                            this.run_selected(window, cx);
+                        }
+                        _ => {}
+                    })
+                    .detach();
+                    self.editors.insert(cell.id.clone(), editor);
+                }
+            }
+            self.sent.insert(cell.id.clone(), cell.source.clone());
+        }
+        self.editors.retain(|id, _| snapshot.cells.iter().any(|c| c.id == *id));
+        self.sent.retain(|id, _| snapshot.cells.iter().any(|c| c.id == *id));
+        if self.selected.as_ref().is_none_or(|s| !snapshot.cells.iter().any(|c| c.id == *s)) {
+            self.selected = snapshot.cells.iter().find(|c| c.cell_type == "code").map(|c| c.id.clone());
+        }
+        self.snapshot = Some(snapshot);
+        cx.emit(NotebookEvent::Changed);
+        cx.notify();
+    }
+
+    /// The cells whose editor holds text the host has not got.
+    fn pending_edits(&self, cx: &App) -> Vec<(String, String)> {
+        let Some(snapshot) = &self.snapshot else { return Vec::new() };
+        snapshot
+            .cells
+            .iter()
+            .filter_map(|c| {
+                let text = self.editors.get(&c.id)?.read(cx).value().to_string();
+                (self.sent.get(&c.id) != Some(&text)).then(|| (c.id.clone(), text))
+            })
+            .collect()
+    }
+
+    /// A cell was typed in: its source goes to the host once typing pauses.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        cx.emit(NotebookEvent::Changed);
+        self.flush = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let Ok(task) = this.update(cx, |this, cx| this.send(cx)) else { return };
+            if let Some(task) = task {
+                task.await;
+            }
+        }));
+    }
+
+    /// Sends the pending edits; `None` when there are none (or a run sends them).
+    fn send(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let edits = self.pending_edits(cx);
+        let id = self.id()?;
+        if edits.is_empty() || self.running {
+            return None;
+        }
+        for (cell, text) in &edits {
+            self.sent.insert(cell.clone(), text.clone());
+        }
+        let task = self.backend.call(cx, move |host, w| async move { send_edits(&host, &w, &id, edits).await });
+        Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(snapshot) => {
+                        // Outputs or a version may have changed meanwhile; the sources are the ones just sent.
+                        this.snapshot = Some(snapshot);
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e.message),
+                }
+                cx.emit(NotebookEvent::Changed);
+                cx.notify();
+            })
+            .ok();
+        }))
+    }
+
+    pub fn select(&mut self, cell: String, cx: &mut Context<Self>) {
+        if self.selected.as_ref() != Some(&cell) {
+            self.selected = Some(cell);
+            cx.notify();
+        }
+    }
+
+    fn selected_code(&self) -> Option<String> {
+        let snapshot = self.snapshot.as_ref()?;
+        let id = self.selected.as_ref()?;
+        snapshot.cells.iter().find(|c| c.id == *id && c.cell_type == "code").map(|c| c.id.clone())
+    }
+
+    /// Run Cell: the selected code cell, then the next code cell is selected.
+    pub fn run_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cell) = self.selected_code() else { return };
+        if let Some(next) = self.snapshot.as_ref().and_then(|s| next_code_cell(s, &cell)) {
+            self.selected = Some(next);
+        }
+        self.run(vec![cell], window, cx);
+    }
+
+    /// Run All: every code cell in order.
+    pub fn run_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(snapshot) = &self.snapshot else { return };
+        let cells = snapshot.cells.iter().filter(|c| c.cell_type == "code").map(|c| c.id.clone()).collect();
+        self.run(cells, window, cx);
+    }
+
+    /// Runs `cells` on the kernel (starting it when none runs); outputs show while they come.
+    pub fn run(&mut self, cells: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        if self.running || cells.is_empty() {
+            return;
+        }
+        let edits = self.pending_edits(cx);
+        for (cell, text) in &edits {
+            self.sent.insert(cell.clone(), text.clone());
+        }
+        self.flush = None;
+        self.running = true;
+        self.error = None;
+        self.queued = cells.clone();
+        let request = RequestId::next();
+        self.request = Some(request);
+        let python = self.python.clone();
+        let (tx, mut rx) = unbounded();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            send_edits(&host, &w, &id, edits).await?;
+            let channel = ops::Channel::new(move |event: ops::notebook::NotebookOutputEvent| {
+                tx.unbounded_send(event.cell).ok();
+            });
+            ops::notebook::notebook_execute(&host, &w, id, cells, python, request, channel).await
+        });
+        // Outputs stream in: the notebook is read again after each burst of them.
+        self._events = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Some(cell) = rx.next().await {
+                let mut done = vec![cell];
+                while let Ok(cell) = rx.try_recv() {
+                    done.push(cell);
+                }
+                let Ok(task) = this.update(cx, |this, cx| {
+                    let id = this.id()?;
+                    Some(
+                        this.backend.call(cx, move |host, w| async move { ops::notebook::notebook_get(&host, &w, id) }),
+                    )
+                }) else {
+                    return;
+                };
+                if let Some(Ok(snapshot)) = match task {
+                    Some(task) => Some(task.await),
+                    None => None,
+                } {
+                    this.update_in(cx, |this, window, cx| {
+                        if this.running {
+                            this.apply(snapshot, window, cx)
+                        }
+                    })
+                    .ok();
+                }
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+            }
+        }));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                this.running = false;
+                this.request = None;
+                this.queued.clear();
+                this._events = None;
+                match result {
+                    Ok(snapshot) => {
+                        let id = snapshot.id.clone();
+                        this.apply(snapshot, window, cx);
+                        cx.emit(NotebookEvent::Ran(id));
+                    }
+                    Err(e) if e.kind == ErrorKind::Cancelled => this.refresh(window, cx),
+                    Err(e) => {
+                        this.error = Some(e.message);
+                        this.refresh(window, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the notebook from the host again.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let task = self.backend.call(cx, move |host, w| async move { ops::notebook::notebook_get(&host, &w, id) });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(snapshot) = task.await {
+                this.update_in(cx, |this, window, cx| this.apply(snapshot, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn interrupt(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.id().filter(|_| self.running) else { return };
+        self.backend
+            .call(cx, move |host, w| async move { ops::notebook::notebook_interrupt(&host, &w, id).await })
+            .detach();
+    }
+
+    /// Restart Kernel: the kernel starts afresh and its variables are gone.
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let task = self.backend.call_trusted(cx, {
+            let id = id.clone();
+            move |host, w| async move { ops::notebook::notebook_restart(&host, &w, id).await }
+        });
+        cx.emit(NotebookEvent::KernelGone(id));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(snapshot) => this.apply(snapshot, window, cx),
+                Err(e) => {
+                    this.error = Some(e.message);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds a cell of `kind` (`code` or `markdown`) below the selected one.
+    pub fn add_cell(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let edit = NotebookEdit::InsertCell { after: self.selected.clone(), cell_type: kind.to_owned() };
+        self.change(edit, true, window, cx);
+    }
+
+    pub fn delete_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cell) = self.selected.clone() else { return };
+        self.change(NotebookEdit::DeleteCell { cell }, false, window, cx);
+    }
+
+    /// Applies a structural `edit` after the pending sources; `select_new` selects the cell it adds.
+    fn change(&mut self, edit: NotebookEdit, select_new: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        if self.running {
+            return;
+        }
+        let edits = self.pending_edits(cx);
+        for (cell, text) in &edits {
+            self.sent.insert(cell.clone(), text.clone());
+        }
+        let before: Vec<String> = self.snapshot.iter().flat_map(|s| s.cells.iter().map(|c| c.id.clone())).collect();
+        let task = self.backend.call(cx, move |host, w| async move {
+            let snapshot = send_edits(&host, &w, &id, edits).await?;
+            ops::notebook::notebook_edit(&host, &w, id, snapshot.version, edit).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(snapshot) => {
+                    let added = snapshot.cells.iter().find(|c| !before.contains(&c.id)).map(|c| c.id.clone());
+                    this.apply(snapshot, window, cx);
+                    if let Some(cell) = added.filter(|_| select_new) {
+                        this.selected = Some(cell.clone());
+                        if let Some(editor) = this.editors.get(&cell) {
+                            editor.update(cx, |e, cx| e.focus(window, cx));
+                        }
+                    }
+                }
+                Err(e) => {
+                    this.error = Some(e.message);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Save: the pending sources, then the file.
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.id() else { return };
+        let edits = self.pending_edits(cx);
+        for (cell, text) in &edits {
+            self.sent.insert(cell.clone(), text.clone());
+        }
+        let task = self.backend.call(cx, move |host, w| async move {
+            send_edits(&host, &w, &id, edits).await?;
+            ops::notebook::notebook_save(&host, &w, id).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(snapshot) => this.apply(snapshot, window, cx),
+                Err(e) => {
+                    this.error = Some(e.message);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn cell(&self, at: usize, cell: &ide_notebook::NotebookCell, cx: &mut Context<Self>) -> AnyElement {
+        let p = *theme::palette(cx);
+        let selected = self.selected.as_deref() == Some(cell.id.as_str());
+        let queued = self.queued.contains(&cell.id);
+        let code = cell.cell_type == "code";
+        let prompt = if queued {
+            "[*]".to_owned()
+        } else if code {
+            format!("[{}]", cell.execution_count.map(|n| n.to_string()).unwrap_or_else(|| " ".into()))
+        } else {
+            String::new()
+        };
+        let id = cell.id.clone();
+        let editor = self.editors.get(&cell.id).cloned();
+        let outputs: Vec<AnyElement> =
+            outputs(&cell.outputs).into_iter().enumerate().map(|(i, o)| output(&cell.id, i, o, cx)).collect();
+        let has_outputs = !outputs.is_empty();
+        div()
+            .id(SharedString::from(format!("nb-cell-{}", cell.id)))
+            .debug_selector({
+                let s = format!("nb-cell-{at}");
+                move || s
+            })
+            .flex()
+            .flex_row()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(metrics::control_radius())
+            .border_1()
+            .border_color(if selected { p.accent } else { p.border })
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+            .child(
+                div()
+                    .w(px(40.))
+                    .flex_none()
+                    .pt_1()
+                    .font_family(theme::CODE_FONT)
+                    .text_size(metrics::FS_SMALL)
+                    .text_color(p.fg_muted)
+                    .child(prompt),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(!code, |d| {
+                        d.child(div().text_size(metrics::FS_TINY).text_color(p.fg_muted).child("Markdown"))
+                    })
+                    .children(editor.map(|e| {
+                        div()
+                            .font_family(theme::CODE_FONT)
+                            .text_size(metrics::FS_CODE)
+                            .child(Textarea::new(&e).aria_label(if code { "Code cell" } else { "Markdown cell" }))
+                    }))
+                    .when(has_outputs, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(p.border)
+                                .font_family(theme::CODE_FONT)
+                                .text_size(metrics::FS_CODE)
+                                .children(outputs),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+fn output(cell: &str, i: usize, out: Output, cx: &App) -> AnyElement {
+    let p = *theme::palette(cx);
+    let selector = format!("nb-out-{cell}-{i}");
+    let el = match out {
+        Output::Text { text, error } => div()
+            .when(error, |d| d.text_color(p.danger))
+            .children(text.trim_end_matches('\n').lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>())
+            .into_any_element(),
+        Output::Error { name, value, traceback } => {
+            let text = if traceback.trim().is_empty() { format!("{name}: {value}") } else { traceback };
+            div()
+                .p_1()
+                .rounded(metrics::control_radius())
+                .bg(p.feedback_error)
+                .text_color(p.fg_strong)
+                .children(text.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>())
+                .into_any_element()
+        }
+        Output::Image(bytes) => img(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+            .max_w(px(640.))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+    };
+    div().debug_selector(move || selector).child(el).into_any_element()
+}
+
+impl Focusable for NotebookView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for NotebookView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let _ = window;
+        let loaded = self.snapshot.is_some();
+        let running = self.running;
+        let can_run = loaded && !running && self.selected_code().is_some();
+        let toolbar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                Button::new("nb-run")
+                    .debug_selector(|| "nb-run".into())
+                    .small()
+                    .primary()
+                    .label("Run Cell")
+                    .tooltip("Run the selected cell (Ctrl+Enter)")
+                    .disabled(!can_run)
+                    .on_click(cx.listener(|this, _, window, cx| this.run_selected(window, cx))),
+            )
+            .child(
+                Button::new("nb-run-all")
+                    .debug_selector(|| "nb-run-all".into())
+                    .small()
+                    .label("Run All")
+                    .disabled(!loaded || running)
+                    .on_click(cx.listener(|this, _, window, cx| this.run_all(window, cx))),
+            )
+            .child(
+                Button::new("nb-interrupt")
+                    .debug_selector(|| "nb-interrupt".into())
+                    .small()
+                    .label("Interrupt")
+                    .tooltip("Interrupt Kernel")
+                    .disabled(!running)
+                    .on_click(cx.listener(|this, _, _, cx| this.interrupt(cx))),
+            )
+            .child(
+                Button::new("nb-restart")
+                    .debug_selector(|| "nb-restart".into())
+                    .small()
+                    .label("Restart Kernel")
+                    .disabled(!loaded)
+                    .on_click(cx.listener(|this, _, window, cx| this.restart(window, cx))),
+            )
+            .child(div().w(px(1.)).h(px(16.)).bg(p.border))
+            .child(
+                Button::new("nb-add-code")
+                    .debug_selector(|| "nb-add-code".into())
+                    .small()
+                    .label("+ Code")
+                    .tooltip("Add a code cell below")
+                    .disabled(!loaded || running)
+                    .on_click(cx.listener(|this, _, window, cx| this.add_cell("code", window, cx))),
+            )
+            .child(
+                Button::new("nb-add-markdown")
+                    .debug_selector(|| "nb-add-markdown".into())
+                    .small()
+                    .label("+ Markdown")
+                    .tooltip("Add a Markdown cell below")
+                    .disabled(!loaded || running)
+                    .on_click(cx.listener(|this, _, window, cx| this.add_cell("markdown", window, cx))),
+            )
+            .child(
+                Button::new("nb-delete")
+                    .debug_selector(|| "nb-delete".into())
+                    .small()
+                    .label("Delete Cell")
+                    .disabled(!loaded || running || self.selected.is_none())
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_cell(window, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(metrics::FS_SMALL)
+                    .text_color(p.fg_muted)
+                    .child(self.python.clone().unwrap_or_else(|| "Project interpreter".into())),
+            );
+        let body: AnyElement = match &self.snapshot {
+            None if self.error.is_none() => {
+                div().p_4().text_color(p.fg_muted).child("Opening the notebook\u{2026}").into_any_element()
+            }
+            None => div().into_any_element(),
+            Some(snapshot) => {
+                let cells: Vec<AnyElement> =
+                    snapshot.cells.clone().iter().enumerate().map(|(i, c)| self.cell(i, c, cx)).collect();
+                div()
+                    .id("nb-cells")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(cells)
+                    .when(snapshot.cells.is_empty(), |d| {
+                        d.child(div().p_4().text_color(p.fg_muted).child("No cells: add one with + Code"))
+                    })
+                    .into_any_element()
+            }
+        };
+        div()
+            .id("notebook")
+            .key_context("Notebook")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.island)
+            .text_size(metrics::FS_UI)
+            .text_color(p.fg)
+            .on_action(cx.listener(|this, _: &crate::workspace::Save, window, cx| this.save(window, cx)))
+            .on_action(cx.listener(|this, _: &RunCell, window, cx| this.run_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &RunAllCells, window, cx| this.run_all(window, cx)))
+            .on_action(cx.listener(|this, _: &InterruptKernel, _, cx| this.interrupt(cx)))
+            .on_action(cx.listener(|this, _: &RestartKernel, window, cx| this.restart(window, cx)))
+            .child(toolbar)
+            .children(self.error.clone().map(|e| {
+                div()
+                    .debug_selector(|| "nb-error".into())
+                    .px_2()
+                    .py_1()
+                    .bg(p.feedback_error)
+                    .text_color(p.fg_strong)
+                    .child(e)
+            }))
+            .child(body)
+    }
+}
+
+/// The Jupyter Variables tool window: the values of the kernel of the notebook that ran last.
+pub struct VariablesPanel {
+    backend: Backend,
+    /// The notebook whose kernel is listed.
+    pub notebook: Option<String>,
+    /// `None` while no kernel runs.
+    pub rows: Option<Vec<NotebookVariable>>,
+    pub error: Option<String>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+}
+
+impl VariablesPanel {
+    pub fn new(backend: Backend, cx: &mut Context<Self>) -> Self {
+        Self { backend, notebook: None, rows: None, error: None, focus: cx.focus_handle(), scroll: ScrollHandle::new() }
+    }
+
+    /// Lists the variables of notebook `id`'s kernel.
+    pub fn refresh(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.notebook.as_ref() != Some(&id) {
+            self.rows = None;
+        }
+        self.notebook = Some(id.clone());
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { ops::notebook::notebook_variables(&host, &w, id).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(rows) => {
+                        this.rows = rows;
+                        this.error = None;
+                    }
+                    // A busy kernel keeps the last list; the next finished run asks again.
+                    Err(e) if matches!(e.kind, ErrorKind::Unavailable | ErrorKind::Cancelled) => {}
+                    Err(e) => this.error = Some(e.message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The kernel of notebook `id` is gone.
+    pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.notebook.as_deref() == Some(id) {
+            self.rows = None;
+            self.error = None;
+            cx.notify();
+        }
+    }
+}
+
+impl Focusable for VariablesPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for VariablesPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let panel = div()
+            .id("jupyter-variables")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_size(metrics::FS_UI)
+            .text_color(p.fg);
+        let empty = |title: &str, detail: Option<&str>| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(div().text_color(p.fg_muted).child(title.to_owned()))
+                .children(
+                    detail.map(|d| div().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(d.to_owned())),
+                )
+        };
+        if self.notebook.is_none() {
+            return panel.child(empty("No notebook open", None));
+        }
+        if let Some(error) = &self.error {
+            return panel.child(empty("Could not read the variables", Some(error)));
+        }
+        let Some(rows) = &self.rows else {
+            return panel.child(empty("No kernel running", Some("Run a cell to start the kernel.")));
+        };
+        if rows.is_empty() {
+            return panel.child(empty("No variables", None));
+        }
+        let rows: Vec<AnyElement> = rows
+            .iter()
+            .map(|v| {
+                let selector = format!("var-{}", v.name);
+                div()
+                    .id(SharedString::from(format!("var-{}", v.name)))
+                    .debug_selector(move || selector)
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .px_2()
+                    .h(px(22.))
+                    .items_center()
+                    .hover(|d| d.bg(p.hover))
+                    .tooltip(theme::tooltip(v.value.clone()))
+                    .child(div().w(px(140.)).flex_none().truncate().text_color(p.fg_strong).child(v.name.clone()))
+                    .child(div().w(px(90.)).flex_none().truncate().text_color(p.fg_muted).child(v.type_name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme::CODE_FONT)
+                            .child(v.value.lines().next().unwrap_or_default().to_owned()),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        panel.child(
+            div().id("var-rows").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).children(rows),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    use serde_json::json;
+
+    #[test]
+    fn strips_terminal_colours() {
+        assert_eq!(strip_ansi("\u{1b}[0;31mZeroDivisionError\u{1b}[0m: x"), "ZeroDivisionError: x");
+        assert_eq!(strip_ansi("plain"), "plain");
+    }
+
+    #[test]
+    fn reads_outputs() {
+        let raw = vec![
+            json!({"output_type": "stream", "name": "stdout", "text": ["4", "2\n"]}),
+            json!({"output_type": "stream", "name": "stderr", "text": "warn"}),
+            json!({"output_type": "execute_result", "data": {"text/plain": "41"}, "execution_count": 1}),
+            json!({"output_type": "display_data", "data": {"text/html": "<b>x</b>"}}),
+            json!({"output_type": "error", "ename": "ZeroDivisionError", "evalue": "division by zero",
+                "traceback": ["\u{1b}[31mTraceback\u{1b}[0m", "ZeroDivisionError: division by zero"]}),
+            json!({"output_type": "display_data", "data": {"image/png": "iVBORw0K\nGgo=", "text/plain": "<Figure>"}}),
+        ];
+        assert_eq!(
+            outputs(&raw),
+            vec![
+                Output::Text { text: "42\n".into(), error: false },
+                Output::Text { text: "warn".into(), error: true },
+                Output::Text { text: "41".into(), error: false },
+                Output::Text { text: "[text/html]".into(), error: false },
+                Output::Error {
+                    name: "ZeroDivisionError".into(),
+                    value: "division by zero".into(),
+                    traceback: "Traceback\nZeroDivisionError: division by zero".into(),
+                },
+                Output::Image(vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']),
+            ]
+        );
+    }
+
+    #[test]
+    fn notebooks_by_extension() {
+        assert!(is_notebook(Path::new("/p/a.ipynb")));
+        assert!(is_notebook(Path::new("/p/A.IPYNB")));
+        assert!(!is_notebook(Path::new("/p/a.py")));
+    }
+}

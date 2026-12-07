@@ -268,6 +268,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("toolwindow-find", "expui/toolwindows/find"),
     ("toolwindow-git", "expui/toolwindows/vcs"),
     ("toolwindow-hierarchy", "expui/toolwindows/hierarchy"),
+    ("toolwindow-jupyter", "expui/fileTypes/jupyter"),
     ("toolwindow-notifications", "expui/toolwindows/notifications"),
     ("toolwindow-problems", "expui/toolwindows/problems"),
     ("toolwindow-project", "expui/toolwindows/project"),
