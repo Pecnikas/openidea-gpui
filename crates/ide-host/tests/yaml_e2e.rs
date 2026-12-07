@@ -1,0 +1,308 @@
+//! YAML code intelligence on `fixtures/yaml` with the real yaml-language-server and its
+//! SchemaStore schemas: diagnostics, completion, hover, the Structure view, Reformat Code and
+//! navigation, through the `ops` the app's commands call.
+//!
+//! `#[ignore]`d: they need yaml-language-server on the PATH (the version in
+//! `.github/tool-versions.env`, `npm i -g yaml-language-server@<version>`) and network access to
+//! the schemas. `cargo test -p ide-host --test yaml_e2e -- --ignored`
+
+mod common;
+
+use ide_core::{DocId, IdeEvent, Pos, Range, RequestId};
+use ide_host::{Host, HostConfig, ops};
+use ide_lsp::types::{FormatOptions, GotoKind};
+use std::collections::BTreeSet;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const WINDOW: &str = "main";
+/// The first answer waits for the server to start and SchemaStore's catalog to download.
+const WARM_UP: Duration = Duration::from_secs(60);
+
+type Events = Arc<Mutex<Vec<IdeEvent>>>;
+
+struct Yaml {
+    host: Arc<Host>,
+    root: PathBuf,
+    events: Events,
+    _tmp: tempfile::TempDir,
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn utf16_len(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+impl Yaml {
+    /// A copy of the fixture with `files` added, open in a fresh host.
+    async fn start(files: &[(&str, &str)]) -> Self {
+        // yaml-language-server matches SchemaStore globs (`**/.github/workflows/*.yml`) without
+        // dot segments, so the copy must not live under a `.tmpXYZ` folder.
+        let tmp = tempfile::Builder::new().prefix("yaml-e2e-").tempdir().unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
+        let root = base.join("yaml");
+        let dotted = root
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .find(|c| c.starts_with('.') && *c != "." && *c != "..");
+        assert!(dotted.is_none(), "the project copy {} is under a dot-folder", root.display());
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/yaml"), &root);
+        for (path, text) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let events: Events = Arc::default();
+        let host = Arc::new(Host::new(HostConfig {
+            sink_for: Box::new({
+                let events = events.clone();
+                move |_| {
+                    let events = events.clone();
+                    Arc::new(move |e: IdeEvent| events.lock().unwrap().push(e))
+                }
+            }),
+            ..common::host_config(&base.join("app"))
+        }));
+        host.trust.decide(&root, true, false).unwrap();
+        host.open_project(WINDOW, &root).unwrap();
+        Yaml { host, root, events, _tmp: tmp }
+    }
+
+    fn fail(&self, check: &str, message: impl std::fmt::Display) -> ! {
+        let servers = ops::lsp::lsp_servers(&self.host, WINDOW).unwrap_or_default();
+        let servers: Vec<String> = servers.iter().map(|s| format!("{} ({:?})", s.name, s.status)).collect();
+        panic!("yaml — {check}: {message}\nservers: {servers:?}")
+    }
+
+    /// Retries `f` until it succeeds; on timeout, fails with its last answer.
+    async fn retry<T, D: std::fmt::Debug, F: Future<Output = Result<T, D>>>(
+        &self,
+        check: &str,
+        mut f: impl FnMut() -> F,
+    ) -> T {
+        let deadline = Instant::now() + WARM_UP;
+        loop {
+            let last = match f().await {
+                Ok(v) => return v,
+                Err(last) => last,
+            };
+            if Instant::now() > deadline {
+                self.fail(check, format_args!("timed out after {WARM_UP:?}; last answer: {last:?}"));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn doc(&self, file: &str) -> (DocId, String) {
+        let info = ops::doc::doc_open(&self.host, WINDOW, self.root.join(file)).await.unwrap();
+        let info = ops::doc::doc_snapshot(&self.host, WINDOW, info.id).await.unwrap();
+        (info.id, info.text)
+    }
+
+    /// `word` on the first line of `file` containing `line` (the `nth` match of the word there).
+    async fn at(&self, file: &str, line: &str, word: &str) -> (DocId, Pos) {
+        let (doc, text) = self.doc(file).await;
+        let (n, content) = text
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains(line))
+            .unwrap_or_else(|| panic!("{file}: no line containing {line:?}"));
+        let col = content.find(word).unwrap_or_else(|| panic!("{file}: {word:?} not on {content:?}"));
+        (doc, Pos::new(n as u32, utf16_len(&content[..col])))
+    }
+
+    fn line_of(text: &str, line: &str) -> u32 {
+        text.lines().position(|l| l.contains(line)).unwrap_or_else(|| panic!("no line containing {line:?}")) as u32
+    }
+
+    /// The latest diagnostics of `file` contain one whose message contains `message`.
+    async fn diagnostic(&self, file: &str, message: &str) -> ide_core::Diagnostic {
+        let _ = self.doc(file).await;
+        let path = self.root.join(file);
+        self.retry("diagnostics", || async {
+            let events = self.events.lock().unwrap();
+            let latest = events.iter().rev().find_map(|e| match e {
+                IdeEvent::Diagnostics { path: p, items, .. } if **p == *path => Some(items.clone()),
+                _ => None,
+            });
+            match latest {
+                Some(items) => match items.iter().find(|d| d.message.contains(message)) {
+                    Some(d) => Ok(d.clone()),
+                    None => Err(items.iter().map(|d| d.message.clone()).collect::<Vec<_>>()),
+                },
+                None => Err(vec![]),
+            }
+        })
+        .await
+    }
+
+    /// Diagnostics of `file` once the server has published them, with none containing `message`.
+    async fn no_diagnostic(&self, file: &str, message: &str) {
+        let _ = self.doc(file).await;
+        let path = self.root.join(file);
+        let items = self
+            .retry("diagnostics published", || async {
+                let events = self.events.lock().unwrap();
+                events
+                    .iter()
+                    .rev()
+                    .find_map(|e| match e {
+                        IdeEvent::Diagnostics { path: p, items, .. } if **p == *path => Some(items.clone()),
+                        _ => None,
+                    })
+                    .ok_or("none yet")
+            })
+            .await;
+        // A second publication may follow the schema download; give it a moment.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let events = self.events.lock().unwrap();
+        let latest = events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                IdeEvent::Diagnostics { path: p, items, .. } if **p == *path => Some(items.clone()),
+                _ => None,
+            })
+            .unwrap_or(items);
+        if let Some(d) = latest.iter().find(|d| d.message.contains(message)) {
+            self.fail("no diagnostic", format_args!("{file} reports {:?}", d.message));
+        }
+    }
+
+    async fn completion(&self, doc: DocId, pos: Pos) -> Vec<String> {
+        ops::lsp::lsp_completion(&self.host, WINDOW, RequestId(3), doc, pos, None)
+            .await
+            .map(|l| l.items.into_iter().map(|i| i.label).collect())
+            .unwrap_or_default()
+    }
+
+    async fn hover(&self, doc: DocId, pos: Pos) -> String {
+        match ops::lsp::lsp_hover(&self.host, WINDOW, RequestId(2), doc, pos).await {
+            Ok(Some(h)) => h.contents.value,
+            _ => String::new(),
+        }
+    }
+
+    async fn definition(&self, doc: DocId, pos: Pos) -> Vec<(String, Range)> {
+        ops::lsp::lsp_goto(&self.host, WINDOW, doc, pos, GotoKind::Definition)
+            .await
+            .map(|found| {
+                found
+                    .into_iter()
+                    .map(|l| {
+                        let path = Path::new(&*l.path).strip_prefix(&self.root).unwrap_or(&l.path).to_path_buf();
+                        (path.to_string_lossy().replace('\\', "/"), l.range)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn outline_names(items: &[ide_core::OutlineItem], out: &mut BTreeSet<String>) {
+    for item in items {
+        out.insert(item.name.clone());
+        outline_names(&item.children, out);
+    }
+}
+
+const BROKEN_WORKFLOW: &str = "name: Lint\non: push\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    timeout-minutes: soon\n    steps:\n      - run: echo lint\n";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to SchemaStore"]
+async fn schema_diagnostics_completion_and_hover() {
+    let y = Yaml::start(&[(".github/workflows/lint.yml", BROKEN_WORKFLOW)]).await;
+
+    let d = y.diagnostic(".github/workflows/lint.yml", "Incorrect type").await;
+    assert_eq!(d.range.start.line, 5, "the type error is on `timeout-minutes: soon`: {d:?}");
+    y.no_diagnostic(".github/workflows/ci.yml", "Incorrect type").await;
+
+    let (doc, pos) = y.at(".github/workflows/ci.yml", "runs-on: ubuntu-latest", "runs-on").await;
+    let shown = y
+        .retry("hover", || async { Some(y.hover(doc, pos).await).filter(|h| h.contains("GitHub Workflow")).ok_or(()) })
+        .await;
+    assert!(shown.contains("machine to run the job on"), "{shown}");
+
+    // A key typed at job level is completed from the workflow schema.
+    let (doc, text) = y.doc(".github/workflows/ci.yml").await;
+    let line = Yaml::line_of(&text, "name: Build");
+    let version = ops::doc::doc_snapshot(&y.host, WINDOW, doc).await.unwrap().version;
+    let start: usize = text.lines().take(line as usize + 1).map(|l| l.len() + 1).sum();
+    let at = utf16_len(&text[..start]);
+    let change = ide_core::TextChange { from: at, to: at, insert: "    ti\n".into() };
+    ops::doc::doc_edit(&y.host, WINDOW, doc, version, ide_core::ChangeSet { changes: vec![change] }).await.unwrap();
+    let labels = y
+        .retry("completion", || async {
+            let labels = y.completion(doc, Pos::new(line + 1, 6)).await;
+            if labels.iter().any(|l| l == "timeout-minutes") { Ok(labels) } else { Err(labels) }
+        })
+        .await;
+    assert!(labels.iter().any(|l| l == "timeout-minutes"), "{labels:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to the Compose schema"]
+async fn compose_schema_reports_a_wrong_type() {
+    let y = Yaml::start(&[("compose.yaml", "services:\n  web:\n    image: nginx\n    ports: 80\n")]).await;
+    let d = y.diagnostic("compose.yaml", "Incorrect type").await;
+    assert_eq!(d.range.start.line, 3, "{d:?}");
+    y.no_diagnostic("docker-compose.yml", "Incorrect type").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn structure_formatting_and_alias_definition() {
+    let y = Yaml::start(&[("messy.yaml", "# kept\nroot:\n    child:   1\n    list:\n    -   a\n")]).await;
+
+    let (doc, _) = y.doc(".github/workflows/ci.yml").await;
+    let shown = y
+        .retry("structure", || async {
+            let mut names = BTreeSet::new();
+            if let Ok(items) = ops::doc::doc_outline(&y.host, WINDOW, doc).await {
+                outline_names(&items, &mut names);
+            }
+            if ["jobs", "build", "test", "steps", "runs-on"].iter().all(|n| names.contains(*n)) {
+                Ok(names)
+            } else {
+                Err(names)
+            }
+        })
+        .await;
+    assert!(shown.contains("release"), "{shown:?}");
+
+    let (doc, before) = y.doc("messy.yaml").await;
+    let options = FormatOptions { tab_size: 2, insert_spaces: true, on_save: false, tool: None };
+    let formatted = y
+        .retry("format", || async {
+            match ops::lsp::lsp_format(&y.host, WINDOW, doc, None, options.clone()).await {
+                Ok(edits) if !edits.is_empty() => {
+                    let mut document = ide_text::Document::new(&before);
+                    document.apply_edits(&edits).map(|_| document.text()).map_err(|e| format!("{e:?}"))
+                }
+                other => Err(format!("{other:?}")),
+            }
+        })
+        .await;
+    assert_eq!(formatted, "# kept\nroot:\n  child: 1\n  list:\n    - a\n");
+
+    let (doc, pos) = y.at("config.yaml", "<<: *defaults", "defaults").await;
+    let found = y
+        .retry("definition", || async { Some(y.definition(doc, pos).await).filter(|f| !f.is_empty()).ok_or(()) })
+        .await;
+    assert!(found.iter().all(|(path, _)| path == "config.yaml"), "{found:?}");
+    assert!(found.iter().any(|(_, r)| r.start.line <= 2), "the alias resolves to the anchored block: {found:?}");
+}
