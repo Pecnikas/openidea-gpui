@@ -7,10 +7,13 @@
 
 use super::blocking;
 use crate::Host;
+use ide_core::settings::JsonSchemaMapping;
 use ide_core::{DocId, IdeResult, Location, Pos, Range};
 use ide_language::{YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames};
 use ide_lsp::types::{CompletionItem, CompletionKind, Highlight, HighlightKind, References};
+use ide_lsp::{NO_SCHEMA_URL, YamlSchema};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What the syntax tree knows at a position of a YAML document.
 enum Found {
@@ -389,9 +392,80 @@ pub fn key_path(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Op
         .flatten())
 }
 
+/// The schemas yaml-language-server validates the document with (`all`: every schema it knows,
+/// the document's first); `None` when the server does not serve it or is not running yet.
+pub async fn schemas(host: &Host, window: &str, doc: DocId, all: bool) -> IdeResult<Option<Vec<YamlSchema>>> {
+    let project = host.project(window)?;
+    project.lsp.yaml_schemas(doc, all).await
+}
+
+/// A schema picked for one file in the status bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SchemaChoice {
+    /// What the file's name and content give (SchemaStore, Settings › JSON Schema Mappings).
+    Automatic,
+    /// Validated against nothing.
+    NoSchema,
+    Schema {
+        name: String,
+        uri: String,
+    },
+}
+
+/// The schema chosen for the file at `path` with [`choose_schema`]: a project mapping that names it.
+pub fn chosen_schema(host: &Host, window: &str, path: &Path) -> Option<String> {
+    let project = host.project(window).ok()?;
+    let rel = project_relative(&project.root, path)?;
+    let mappings = project.settings.layer(ide_workspace::SettingsScope::Project).json_schemas;
+    mappings.into_iter().find(|m| m.files.iter().any(|f| f.trim() == rel)).map(|m| m.schema)
+}
+
+/// Stores the choice for the file at `path` as a project JSON Schema mapping; the servers get it
+/// with their settings.
+pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: SchemaChoice) -> IdeResult<()> {
+    let project = host.project(window)?;
+    let rel = project_relative(&project.root, path)
+        .ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
+    let mappings = project.settings.layer(ide_workspace::SettingsScope::Project).json_schemas;
+    let value = serde_json::to_string(&with_choice(mappings, &rel, &choice))
+        .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
+    super::project::settings_set(host, window, ide_workspace::SettingsScope::Project, "jsonSchemas".into(), value)
+        .map(drop)
+}
+
+fn project_relative(root: &Path, path: &Path) -> Option<String> {
+    Some(path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/"))
+}
+
+/// `mappings` with `rel` taken out of each (a mapping left without files goes) and put in the
+/// mapping of the chosen schema.
+fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoice) -> Vec<JsonSchemaMapping> {
+    let mut out: Vec<JsonSchemaMapping> = mappings
+        .into_iter()
+        .filter_map(|mut m| {
+            let before = m.files.len();
+            m.files.retain(|f| f.trim() != rel);
+            let emptied =
+                m.files.len() < before && m.files.iter().all(|f| f.trim().is_empty() || f.trim().starts_with('!'));
+            (!emptied).then_some(m)
+        })
+        .collect();
+    let (name, uri) = match choice {
+        SchemaChoice::Automatic => return out,
+        SchemaChoice::NoSchema => ("No JSON Schema".to_owned(), NO_SCHEMA_URL.to_owned()),
+        SchemaChoice::Schema { name, uri } => (name.clone(), uri.clone()),
+    };
+    match out.iter_mut().find(|m| m.schema.trim() == uri) {
+        Some(m) => m.files.push(rel.to_owned()),
+        None => out.push(JsonSchemaMapping { name, schema: uri, files: vec![rel.to_owned()] }),
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{compose_completion, dialect, entry_word};
+    use super::{SchemaChoice, compose_completion, dialect, entry_word, with_choice};
+    use ide_core::settings::JsonSchemaMapping;
     use ide_core::{Pos, Range};
     use ide_language::YamlDialect;
     use std::path::Path;
@@ -458,5 +532,41 @@ mod tests {
         assert_eq!(offered("    volumes:\n      - source: \n", 4, 16), ["data"]);
         assert_eq!(offered("    extends:\n      service: \n", 4, 15), ["db"]);
         assert!(offered("    environment:\n      - \n", 4, 8).is_empty());
+    }
+
+    #[test]
+    fn a_chosen_schema_moves_the_file_between_mappings() {
+        let mapping = |name: &str, schema: &str, files: &[&str]| JsonSchemaMapping {
+            name: name.into(),
+            schema: schema.into(),
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+        };
+        let user = mapping("Mine", "schemas/app.json", &["config/*.yaml", "ci.yml"]);
+        let none = with_choice(vec![user.clone()], "ci.yml", &SchemaChoice::NoSchema);
+        assert_eq!(
+            none,
+            [
+                mapping("Mine", "schemas/app.json", &["config/*.yaml"]),
+                mapping("No JSON Schema", super::NO_SCHEMA_URL, &["ci.yml"])
+            ]
+        );
+        let workflow = SchemaChoice::Schema {
+            name: "GitHub Workflow".into(),
+            uri: "https://json.schemastore.org/github-workflow.json".into(),
+        };
+        let picked = with_choice(none, "ci.yml", &workflow);
+        assert_eq!(
+            picked,
+            [
+                mapping("Mine", "schemas/app.json", &["config/*.yaml"]),
+                mapping("GitHub Workflow", "https://json.schemastore.org/github-workflow.json", &["ci.yml"]),
+            ]
+        );
+        let other = with_choice(picked.clone(), "release.yml", &workflow);
+        assert_eq!(other[1].files, ["ci.yml", "release.yml"]);
+        assert_eq!(
+            with_choice(picked, "ci.yml", &SchemaChoice::Automatic),
+            [mapping("Mine", "schemas/app.json", &["config/*.yaml"])]
+        );
     }
 }

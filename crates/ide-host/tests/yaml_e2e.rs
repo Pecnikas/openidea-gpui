@@ -617,3 +617,57 @@ async fn reformat_keeps_comments_and_documents_and_a_selection_says_it_cannot() 
     let refused = ops::lsp::lsp_format(&y.host, WINDOW, doc, Some(selection), options).await.unwrap_err();
     assert!(refused.message.contains("doesn't support range formatting"), "{refused:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to SchemaStore"]
+async fn a_schema_chosen_for_a_file_replaces_the_one_it_has() {
+    use ide_host::ops::yaml::{SchemaChoice, choose_schema, chosen_schema, schemas};
+    let file = ".github/workflows/lint.yml";
+    let y = Yaml::start(&[(file, BROKEN_WORKFLOW)]).await;
+    y.diagnostic(file, "Incorrect type").await;
+    let (doc, _) = y.doc(file).await;
+    let workflow = y
+        .retry("schemas", || async {
+            let found = schemas(&y.host, WINDOW, doc, false).await.ok().flatten().unwrap_or_default();
+            found.into_iter().find(|s| s.label() == "GitHub Workflow").ok_or(())
+        })
+        .await;
+    let all = schemas(&y.host, WINDOW, doc, true).await.unwrap().unwrap();
+    assert!(all.first().is_some_and(|s| s.uri == workflow.uri && s.used_for_current_file), "{:?}", all.first());
+    assert!(all.iter().any(|s| s.label().contains("GitLab")), "the list holds the SchemaStore catalog: {}", all.len());
+
+    let path = y.root.join(file);
+    let published = |message: &'static str, present: bool| {
+        let (y, path) = (&y, path.clone());
+        async move {
+            y.retry("diagnostics after the choice", || async {
+                let events = y.events.lock().unwrap();
+                let latest = events.iter().rev().find_map(|e| match e {
+                    IdeEvent::Diagnostics { path: p, items, .. } if **p == *path => Some(items.clone()),
+                    _ => None,
+                });
+                let messages: Vec<_> = latest.unwrap_or_default().into_iter().map(|d| d.message).collect();
+                if messages.iter().any(|m| m.contains(message)) == present { Ok(()) } else { Err(messages) }
+            })
+            .await
+        }
+    };
+    choose_schema(&y.host, WINDOW, &path, SchemaChoice::NoSchema).unwrap();
+    assert_eq!(chosen_schema(&y.host, WINDOW, &path).as_deref(), Some(ide_lsp::NO_SCHEMA_URL));
+    published("Incorrect type", false).await;
+    let none = y
+        .retry("no schema", || async {
+            let found = schemas(&y.host, WINDOW, doc, false).await.ok().flatten();
+            found.filter(Vec::is_empty).ok_or(())
+        })
+        .await;
+    assert!(none.is_empty());
+
+    let name = workflow.label();
+    choose_schema(&y.host, WINDOW, &path, SchemaChoice::Schema { name, uri: workflow.uri.clone() }).unwrap();
+    published("Incorrect type", true).await;
+    choose_schema(&y.host, WINDOW, &path, SchemaChoice::Automatic).unwrap();
+    assert_eq!(chosen_schema(&y.host, WINDOW, &path), None);
+    let settings = ops::project::settings_get(&y.host, WINDOW);
+    assert!(settings.json_schemas.is_empty(), "{:?}", settings.json_schemas);
+}
