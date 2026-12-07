@@ -13,6 +13,7 @@ mod clang_tidy;
 mod closing_labels;
 mod compose;
 mod convert;
+mod expand_macro;
 mod external_project;
 mod file_ops;
 mod file_watch;

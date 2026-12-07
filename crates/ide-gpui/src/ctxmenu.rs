@@ -6,9 +6,10 @@ use crate::actions::{FoldAll, ToggleColumnMode, UnfoldAll};
 use crate::ctxpop::{self, Row};
 use crate::editor::DocView;
 use crate::lsp::{
-    FindReferences, GenerateCode, GotoImplementation, GotoSuperMethod, GotoTypeDeclaration, RefactorConstant,
-    RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp, RefactorPushDown,
-    RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
+    ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoSuperMethod, GotoTypeDeclaration,
+    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
+    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RenameSymbol,
 };
 use crate::menus::{GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow};
 use crate::search::FindInFiles;
@@ -98,6 +99,13 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
             item("Show History for Selection", Box::new(GitShowHistoryForSelection)),
         ],
     ));
+    v
+}
+
+/// A Rust file's menu also has Expand Macro Recursively, after Go To.
+pub fn with_rust_items(mut v: Vec<Entry>) -> Vec<Entry> {
+    let at = v.iter().position(|e| e.label() == Some("Go To")).map_or(v.len(), |i| i + 1);
+    v.insert(at, Entry::Item("Expand Macro Recursively", Box::new(ExpandMacroRecursively), false));
     v
 }
 
@@ -196,7 +204,11 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
         Menu::Text(at) => {
             let selection = !view.state.read(cx).selected_range().is_empty();
             let focus = view.state.read(cx).focus_handle(cx);
-            (at, rows(entries(selection, view.read_only), window, &focus, &mut actions), "editor-menu")
+            let mut found = entries(selection, view.read_only);
+            if view.language == "rust" {
+                found = with_rust_items(found);
+            }
+            (at, rows(found, window, &focus, &mut actions), "editor-menu")
         }
         Menu::Imports(at) => {
             let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();

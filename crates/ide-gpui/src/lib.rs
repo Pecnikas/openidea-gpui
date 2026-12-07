@@ -43,6 +43,7 @@ pub mod launch;
 pub mod lens;
 pub mod links;
 pub mod lsp;
+pub mod macroexp;
 pub mod manifest;
 pub mod menus;
 pub mod modules;

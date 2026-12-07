@@ -334,6 +334,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Go to Definition", GoToDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),

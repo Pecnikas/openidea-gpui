@@ -14,8 +14,9 @@ use crate::hints::{self, Hints, Only};
 use crate::icons;
 use crate::lens::{self, Lens};
 use crate::lsp::{
-    self, ApplyQuickFix, Diag, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoSuperMethod,
-    GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo, PrevProblem, Provider, QuickDocumentation,
+    self, ApplyQuickFix, Diag, ExpandMacroRecursively, FindReferences, FormatDocument, GenerateCode,
+    GotoImplementation, GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo,
+    PrevProblem, Provider, QuickDocumentation,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
     RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
     RenameSymbol, ShowUsages,
@@ -187,6 +188,8 @@ pub struct DocView {
     /// Where a Kotlin call that takes arguments was accepted: the caret goes inside the `()` the server inserts there.
     pub(crate) call_inside: Option<usize>,
     pub(crate) quick: crate::quickdoc::QuickDoc,
+    /// Expand Macro Recursively's popup.
+    pub macros: crate::macroexp::MacroPopup,
     pub(crate) rename: Option<crate::rename::Session>,
     pub(crate) rename_old: Option<(String, usize)>,
     pub(crate) rename_marks: gpui_kit::component::input::RangeDecorationCollection,
@@ -413,6 +416,7 @@ impl DocView {
             away: 0,
             call_inside: None,
             quick: Default::default(),
+            macros: Default::default(),
             rename: None,
             rename_old: None,
             rename_marks,
@@ -2369,6 +2373,7 @@ impl Render for DocView {
             self.quick.follow_caret(at, &cx.weak_entity(), cx);
         }
         let quick_doc = self.quick.view(&self.state.clone(), cx);
+        let macro_popup = crate::macroexp::view(self, cx);
         if std::mem::take(&mut self.focus_pending) {
             let handle = self.state.read(cx).focus_handle(cx);
             if !self.overlay.update(cx, |o, _| o.keep_focus_for(handle.clone())) {
@@ -2421,6 +2426,9 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::templates::SurroundWith, w, cx| this.surround_with(false, w, cx)))
             .on_action(cx.listener(|this, _: &crate::templates::SurroundWithLiveTemplate, w, cx| {
                 this.surround_with(true, w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExpandMacroRecursively, window, cx| {
+                crate::macroexp::expand(this, window, cx)
             }))
             .on_action(cx.listener(|this, _: &GotoImplementation, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx)
@@ -2529,7 +2537,7 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.hints.close_signature() | this.quick.close_unpinned() {
+                    if this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close() {
                         cx.notify();
                     }
                 }
@@ -2559,6 +2567,7 @@ impl Render for DocView {
                         .child(self.hints.paint_bulb(&self.state, cx))
                         .children(signature)
                         .children(quick_doc)
+                        .children(macro_popup)
                         .children(self.hierarchy_view(cx))
                         .children(self.java_card_view(cx))
                         .children(deco_ui::overlays(self, cx))

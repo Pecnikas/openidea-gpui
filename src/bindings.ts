@@ -1168,6 +1168,11 @@ export const commands = {
 	 *  follow-up command. Edits the server requests arrive via `workspace/applyEdit`.
 	 */
 	lspExecuteCommand: (doc: DocId, command: Command) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_execute_command", { doc, command })),
+	/**
+	 *  Expand Macro Recursively (Rust): rust-analyzer's expansion of the macro call or derive at `pos`; `None` when
+	 *  there is no macro there or no rust-analyzer. Cancel with `cancel_request(request)`.
+	 */
+	lspExpandMacro: (request: RequestId, doc: DocId, pos: Pos) => typedError<ExpandedMacro | null, IdeError>(__TAURI_INVOKE("lsp_expand_macro", { request, doc, pos })),
 	lspExtractInterface: (request: RequestId, doc: DocId, pos: Pos, members: string[], name: string, destination: string, confirmation: string | null) => typedError<ServerRefactored, IdeError>(__TAURI_INVOKE("lsp_extract_interface", { request, doc, pos, members, name, destination, confirmation })),
 	lspExtractInterfaceInfo: (request: RequestId, doc: DocId, pos: Pos) => typedError<ExtractInterfaceInfo, IdeError>(__TAURI_INVOKE("lsp_extract_interface_info", { request, doc, pos })),
 	/**
@@ -9374,6 +9379,14 @@ export type ExceptionFilter = {
 };
 
 export type ExecutionEvent = { type: "started"; index: number } | { type: "completed"; index: number; outcome: DbStatementOutcome } | { type: "done"; error: IdeError | null };
+
+/**  rust-analyzer's recursive expansion of the macro call or derive at a position (`rust-analyzer/expandMacro`). */
+export type ExpandedMacro = {
+	/**  The macro's name: `vec`, `Debug`. */
+	name: string,
+	/**  The code it expands to, formatted. */
+	expansion: string,
+};
 
 /**  Result of `expression_at` (Extract Variable / Introduce … fallback). */
 export type ExpressionAt = {

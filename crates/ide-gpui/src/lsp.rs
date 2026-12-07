@@ -42,6 +42,7 @@ actions!(
         PrevProblem,
         ApplyQuickFix,
         GenerateCode,
+        ExpandMacroRecursively,
         RefactorThis,
         RefactorMove,
         RefactorVariable,
