@@ -1,8 +1,9 @@
 //! Python with the real tools: the project interpreter of the status bar against basedpyright, and
 //! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest,
-//! debug sessions through debugpy, and the editor's code intelligence through basedpyright and Ruff.
+//! debug sessions through debugpy, the editor's code intelligence through basedpyright and Ruff, run
+//! configurations on the project interpreter, and new environments made with venv and uv.
 //!
-//! Needs `python3` (with `venv`, `pytest` and `debugpy`) and `basedpyright-langserver` on PATH; the tests are ignored by default:
+//! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
 
 mod common;
@@ -1060,4 +1061,114 @@ fn project_default_follows_the_project_interpreter_and_a_chosen_one_stays(cx: &m
     assert!(prefix(&out).is_some_and(|p| p.ends_with("envs/other")), "Project default follows: {out}");
     let out = run_listed(&mut rig, "who on .venv");
     assert!(prefix(&out).is_some_and(|p| p.ends_with(".venv")), "the chosen interpreter stays: {out}");
+}
+
+/// Opens Create Virtual Environment from the interpreter popup's action and waits for what it offers.
+fn venv_dialog(rig: &mut Rig) -> Entity<ide_gpui::venv::VenvDialog> {
+    let python = interpreters(rig);
+    let root = rig.project();
+    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
+    settle(rig, &python);
+    rig.cx.dispatch_action(ide_gpui::venv::CreateVirtualEnvironment);
+    rig.cx.run_until_parked();
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    let dialog = bar.read_with(&rig.cx, |b, _| b.venv_dialog().cloned()).expect("the dialog");
+    let d = dialog.clone();
+    rig.until("the tools and interpreters", move |cx| d.read_with(cx, |d, _| !d.loading()));
+    dialog
+}
+
+/// Creates the environment and waits until the dialog has closed on it and it is the project interpreter.
+fn create_and_select(rig: &mut Rig, dialog: &Entity<ide_gpui::venv::VenvDialog>, python: &Path) {
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    let d = dialog.clone();
+    rig.until("the environment", move |cx| {
+        let error = d.read_with(cx, |d, _| d.error.clone());
+        assert!(error.is_none(), "{error:?}");
+        bar.read_with(cx, |b, _| b.venv_dialog().is_none())
+    });
+    let p = interpreters(rig);
+    let want = python.to_path_buf();
+    rig.until("the new project interpreter", move |cx| {
+        p.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone())).is_some_and(|py| py == want)
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3 with venv"]
+fn create_virtual_environment_with_venv_inheriting_packages_selects_it(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"fresh\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.trust();
+    let root = rig.project();
+    let dialog = venv_dialog(&mut rig);
+    let (tool, location) = dialog.read_with(&rig.cx, |d, cx| (d.tool, d.location.read(cx).value().to_string()));
+    assert_eq!(tool, ide_sdk::python::VenvTool::Venv, "no lock file asks for another tool");
+    assert_eq!(location, root.join(".venv").display().to_string());
+    assert!(dialog.read_with(&rig.cx, |d, _| d.base.is_some()), "a system Python is offered");
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.set_inherit(true, cx)));
+    create_and_select(&mut rig, &dialog, &root.join(".venv/bin/python"));
+    let cfg = std::fs::read_to_string(root.join(".venv/pyvenv.cfg")).unwrap();
+    assert!(cfg.contains("include-system-site-packages = true"), "{cfg}");
+    let settings = std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains(".venv/bin/python"), "{settings}");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs uv"]
+fn create_virtual_environment_with_uv_is_suggested_by_uv_lock_and_selected(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[("pyproject.toml", b"[project]\nname = \"fresh\"\nversion = \"0\"\n"), ("uv.lock", b"version = 1\n")];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.trust();
+    let root = rig.project();
+    let dialog = venv_dialog(&mut rig);
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.tool), ide_sdk::python::VenvTool::Uv, "uv.lock suggests uv");
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| d.location.update(cx, |s, cx| s.set_value("envs/uv-env", window, cx)))
+    });
+    create_and_select(&mut rig, &dialog, &root.join("envs/uv-env/bin/python"));
+    let cfg = std::fs::read_to_string(root.join("envs/uv-env/pyvenv.cfg")).unwrap();
+    assert!(cfg.contains("uv = "), "made by uv: {cfg}");
+    let settings = std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains("envs/uv-env/bin/python"), "{settings}");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"fresh\"\nversion = \"0\"\n")];
+    let mut bad = None;
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), None);
+        let python = project.join("broken/bin/python");
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, "#!/bin/sh\necho 'Error: No module named venv' >&2\nexit 3\n").unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bad = Some(python);
+    });
+    rig.trust();
+    let root = rig.project();
+    let dialog = venv_dialog(&mut rig);
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.set_base(bad.clone().unwrap(), cx);
+            d.location.update(cx, |s, cx| s.set_value("other-env", window, cx));
+            d.create(cx);
+        })
+    });
+    let d = dialog.clone();
+    rig.until("the failure", move |cx| d.read_with(cx, |d, _| !d.busy() && d.error.is_some()));
+    let (error, log) = dialog.read_with(&rig.cx, |d, _| (d.error.clone().unwrap(), d.log.join("\n")));
+    assert!(format!("{error}\n{log}").contains("No module named venv"), "the tool's own words: {error} / {log}");
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_some()), "the dialog stays open");
+    assert!(!root.join(".openidea/settings.toml").exists(), "no interpreter was chosen");
+    let p = interpreters(&rig);
+    assert_eq!(
+        p.read_with(&rig.cx, |p, _| p.status().and_then(|s| s.python.clone())),
+        Some(root.join(".venv/bin/python"))
+    );
 }

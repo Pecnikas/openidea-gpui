@@ -149,6 +149,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         let bar = this.run_bar().clone();
         window.defer(cx, move |_, cx| bar.update(cx, |b, cx| b.start(cx)))
     });
+    on!(project == Some(true), crate::venv::CreateVirtualEnvironment, |this, window, cx| {
+        let bar = this.status_bar().clone();
+        bar.update(cx, |b, cx| b.create_venv(window, cx))
+    });
     on!(project == Some(true), BuildProject, |this, _, cx| {
         this.show_tool(ToolId::Build, cx);
         this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));

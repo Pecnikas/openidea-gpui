@@ -78,6 +78,7 @@ pub mod toolbar;
 pub mod toolprompt;
 pub mod tplui;
 pub mod tree;
+pub mod venv;
 pub mod viewopts;
 pub mod welcome;
 pub mod workspace;

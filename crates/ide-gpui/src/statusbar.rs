@@ -146,6 +146,7 @@ pub struct StatusBar {
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    venv: Option<Entity<crate::venv::VenvDialog>>,
     _subscription: Subscription,
 }
 
@@ -205,6 +206,7 @@ impl StatusBar {
             tasks: Vec::new(),
             open: None,
             more: false,
+            venv: None,
             _subscription: subscription,
         }
     }
@@ -310,6 +312,58 @@ impl StatusBar {
             }
         })
         .detach();
+    }
+
+    /// The Create Virtual Environment dialog while it is open.
+    pub fn venv_dialog(&self) -> Option<&Entity<crate::venv::VenvDialog>> {
+        self.venv.as_ref()
+    }
+
+    /// Opens Create Virtual Environment; the environment it creates becomes the project interpreter.
+    pub fn create_venv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::venv::{VenvDialog, VenvEvent};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::dialog::DialogFooter;
+        let Some(root) = self.python.read(cx).status().map(|s| s.root.clone()).filter(|r| !r.as_os_str().is_empty())
+        else {
+            return;
+        };
+        let (backend, python) = (self.backend.clone(), self.python.clone());
+        let dialog = cx.new(|cx| VenvDialog::new(backend, root, python, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &VenvEvent, window, cx| match event {
+            VenvEvent::Created(_) => {
+                this.venv = None;
+                window.close_dialog(cx);
+            }
+        })
+        .detach();
+        self.venv = Some(dialog.clone());
+        let bar = cx.entity().downgrade();
+        window.open_dialog(cx, move |d, _, cx| {
+            let (create, cancel, close) = (dialog.clone(), dialog.clone(), bar.clone());
+            let busy = dialog.read(cx).busy();
+            d.title("Create Virtual Environment")
+                .child(dialog.clone())
+                .on_close(move |_, _, cx| {
+                    cancel.update(cx, |d, cx| d.cancel(cx));
+                    close.update(cx, |b, _| b.venv = None).ok();
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("venv-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("venv-create")
+                                .primary()
+                                .label(if busy { "Creating\u{2026}" } else { "Create" })
+                                .on_click(move |_, _, cx| create.update(cx, |d, cx| d.create(cx))),
+                        ),
+                )
+        });
     }
 
     /// The project settings file, where the interpreter is stored, until the Settings window has its page.
@@ -772,6 +826,13 @@ impl StatusBar {
                             this.add_interpreter(cx);
                         },
                     )))
+                    .child(
+                        row("python-create-venv".into(), "Create Virtual Environment\u{2026}".into(), false, cx)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close(cx);
+                                this.create_venv(window, cx);
+                            })),
+                    )
                     .child(row("python-settings".into(), "Interpreter Settings\u{2026}".into(), false, cx).on_click(
                         cx.listener(|this, _, window, cx| {
                             this.close(cx);
