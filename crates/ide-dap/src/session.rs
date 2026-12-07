@@ -466,7 +466,17 @@ impl Session {
         breakpoints: &[Breakpoint],
         temp_line: Option<u32>,
     ) -> Result<Vec<BreakpointState>, DapError> {
-        let enabled: Vec<usize> = (0..breakpoints.len()).filter(|&i| breakpoints[i].enabled).collect();
+        // A Rust condition lldb-dap would parse as C is not sent: the breakpoint says why instead.
+        let refused: Vec<(usize, String)> = (0..breakpoints.len())
+            .filter(|&i| breakpoints[i].enabled)
+            .filter_map(|i| {
+                let condition = breakpoints[i].condition.as_deref().filter(|c| !c.trim().is_empty())?;
+                crate::rust_syntax::check_condition(&self.adapter, path, condition).err().map(|m| (i, m))
+            })
+            .collect();
+        let enabled: Vec<usize> = (0..breakpoints.len())
+            .filter(|&i| breakpoints[i].enabled && !refused.iter().any(|(r, _)| *r == i))
+            .collect();
         let mut source_bps: Vec<Value> = enabled
             .iter()
             .map(|&i| {
@@ -522,6 +532,9 @@ impl Session {
             if !states[i].verified && states[i].message.is_none() && NATIVE_ADAPTERS.contains(&self.adapter.as_str()) {
                 states[i].message = Some(UNBOUND_NATIVE.to_owned());
             }
+        }
+        for (i, message) in refused {
+            states[i].message = Some(message);
         }
         Ok(states)
     }

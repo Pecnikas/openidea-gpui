@@ -105,7 +105,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Tested on macOS (Apple Silicon) only. Other platforms are not tested; I do not ship builds for them.
 - Not notarized, ad-hoc signed.
 - The six manual-only rows and two partial rows listed under Status.
-- Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
+- Without CodeLLDB, Rust is debugged with lldb-dap, which evaluates C: Rust conditions and watches are refused with a message, and CodeLLDB is offered for installation.
 - Run while the same configuration runs opens a second tab instead of replacing it.
 - A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.

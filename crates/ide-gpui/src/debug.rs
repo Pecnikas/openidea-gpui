@@ -256,7 +256,8 @@ pub struct Missing {
 }
 
 enum Started {
-    Session(DebugSessionId, Option<String>),
+    /// The session, the Java module jdtls built, and CodeLLDB when a Rust program fell back to lldb-dap without it.
+    Session(DebugSessionId, Option<String>, Option<Box<ide_tools::ToolInfo>>),
     Missing(Box<ide_tools::ToolInfo>),
 }
 
@@ -1393,6 +1394,7 @@ impl Debugger {
         }
         let Some(workspace) = self.workspace.clone() else { return };
         self.message = None;
+        self.missing = None;
         let Ok(Some((root, trusted, run))) = workspace.read_with(cx, |w, cx| {
             w.project().map(|p| (p.root.clone(), p.trusted, w.run_bar().read(cx).run().clone()))
         }) else {
@@ -1466,7 +1468,10 @@ impl Debugger {
             // The session starts with exactly this window's list, even if a push is still on its way.
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
             match ops::debug::debug_start(&host, &w, launch).await {
-                Ok(id) => Ok(Started::Session(id, module)),
+                Ok(id) => {
+                    let rust = config.kind == "cargo";
+                    Ok(Started::Session(id, module, codelldb_missing.filter(|_| rust).map(Box::new)))
+                }
                 Err(e) => {
                     let tool = match codelldb_missing {
                         Some(info) => e.message.starts_with(ide_dap::native::NO_NATIVE_DEBUGGER).then_some(info),
@@ -1486,8 +1491,11 @@ impl Debugger {
 
     fn started(&mut self, result: IdeResult<Started>, config: ide_run::RunConfig, cx: &mut Context<Self>) {
         match result {
-            Ok(Started::Session(id, module)) => {
+            Ok(Started::Session(id, module, codelldb)) => {
                 self.starting = false;
+                if let Some(info) = codelldb {
+                    self.missing = Some(Missing::lldb_dap_instead(&info));
+                }
                 let session = self.session_mut(id);
                 session.config = Some(config);
                 session.module = module;
@@ -1583,7 +1591,7 @@ impl Debugger {
                     Err(e) => return Err(e),
                 };
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
-            Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module)))
+            Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module), None))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1676,6 +1684,17 @@ async fn missing_tool(host: &ide_host::Host, window: &str, name: &str) -> Option
 }
 
 impl Missing {
+    /// A Rust program debugged with lldb-dap because CodeLLDB is not installed: it works, but evaluates C.
+    fn lldb_dap_instead(info: &ide_tools::ToolInfo) -> Self {
+        Self {
+            title: format!("Debugging with lldb-dap: {} is not installed", info.display_name),
+            note: "lldb-dap evaluates breakpoint conditions and watches as C, so Rust expressions such as \
+                   `v.len()` are refused. Install it to use Rust expressions from the next session."
+                .into(),
+            ..Self::of(info)
+        }
+    }
+
     fn of(info: &ide_tools::ToolInfo) -> Self {
         let how = match (info.can_install, &info.unavailable_reason, &info.install_hint) {
             (true, ..) => "It can be installed from here.".to_owned(),

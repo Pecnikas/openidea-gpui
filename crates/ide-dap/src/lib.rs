@@ -23,6 +23,7 @@ pub mod kotlin;
 pub mod kotlin_lsp;
 mod memory;
 pub mod native;
+pub mod rust_syntax;
 mod session;
 mod stream_trace;
 mod swiftpm;
@@ -747,6 +748,17 @@ pub(crate) fn session_capabilities(session: &Session) -> DebugCapabilities {
     caps.live_evaluate = session.adapter == js_debug::ADAPTER;
     caps.stream_trace = stream_trace::available(session);
     caps
+}
+
+/// A failed evaluation of Rust syntax under lldb-dap, which parsed it as C, explained.
+fn rust_evaluate_error(session: &Session, expression: &str, error: IdeError) -> IdeError {
+    if session.adapter != rust_syntax::LLDB_DAP || !rust_syntax::in_cargo_project(&session.spec.cwd) {
+        return error;
+    }
+    match rust_syntax::rust_only(expression) {
+        Some(fragment) => IdeError::invalid(rust_syntax::lldb_dap_message(expression.trim(), &fragment)),
+        None => error,
+    }
 }
 
 /// States of a file's line breakpoints that no session has been sent.
@@ -2020,7 +2032,10 @@ impl DebugManager {
         if let Some(f) = frame_id {
             args["frameId"] = f.into();
         }
-        let body = session.conn.request_timeout("evaluate", args, REQUEST_TIMEOUT).await?;
+        let body = match session.conn.request_timeout("evaluate", args, REQUEST_TIMEOUT).await {
+            Ok(body) => body,
+            Err(e) => return Err(rust_evaluate_error(&session, &expression, e.into())),
+        };
         let result = Variable {
             name: expression.clone(),
             value: body.get("result").and_then(Value::as_str).unwrap_or_default().to_owned(),

@@ -602,9 +602,11 @@ fn a_detected_codelldb_configuration_runs_under_lldb_dap_when_codelldb_is_missin
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
     let d = dbg.clone();
-    rig.until("a stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some() || d.missing().is_some()));
+    // The banner that says lldb-dap runs instead shows as soon as the session starts, before the stop.
+    rig.until("a stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some()));
     dbg.read_with(&rig.cx, |d, _| {
         assert!(d.is_stopped(), "{:?} {:?}", d.message(), d.missing());
+        assert!(d.missing().is_none_or(|m| m.tool == "codelldb"), "{:?}", d.missing());
     });
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
 }
