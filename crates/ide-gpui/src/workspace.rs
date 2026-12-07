@@ -443,6 +443,7 @@ impl Workspace {
                     });
                 }
                 TreeEvent::Run(config) => this.run_config((**config).clone(), cx),
+                TreeEvent::GoModule(op, path) => this.go_module(*op, path.clone(), window, cx),
                 TreeEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
@@ -932,6 +933,38 @@ impl Workspace {
         if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
             self.run_config(config, cx);
         }
+    }
+
+    /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
+    pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if op != crate::golang::ModOp::Use {
+            if op == crate::golang::ModOp::Tidy {
+                for view in self.editors.read(cx).tabs().to_vec() {
+                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
+                }
+            }
+            if let Some(config) = crate::golang::module_command(op, &path, None) {
+                self.run_config(config, cx);
+            }
+            return;
+        }
+        let ws = cx.entity();
+        let prompt = crate::prompt::Prompt {
+            title: "Add Directory to Go Workspace".into(),
+            body: "Module directory: relative to go.work, or an absolute folder that holds a go.mod.".into(),
+            input: Some("./".into()),
+            choices: vec![
+                crate::prompt::Choice::new("Add", move |answer, _, cx| {
+                    let config = answer.and_then(|d| crate::golang::module_command(op, &path, Some(&d)));
+                    if let Some(config) = config {
+                        ws.update(cx, |w, cx| w.run_config(config, cx));
+                    }
+                })
+                .primary(),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     pub fn show_recent_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {

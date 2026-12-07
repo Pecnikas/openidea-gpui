@@ -147,6 +147,10 @@ pub struct DocView {
     pub library: Option<Library>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     edits: u64,
+    /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
+    edits_at_save: u64,
+    /// A `go.mod` was edited and saved since the last `go mod tidy`: its banner offers to run it.
+    pub tidy_due: bool,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
     pub hier: Option<crate::pullup::Dialog>,
     pub sig: Option<crate::javadlg::SignatureCard>,
@@ -359,6 +363,8 @@ impl DocView {
             read_only: info.read_only || info.too_large,
             library: None,
             edits: 0,
+            edits_at_save: 0,
+            tidy_due: false,
             pasted: None,
             hier: None,
             sig: None,
@@ -1422,6 +1428,14 @@ impl DocView {
         self.pump(cx);
     }
 
+    /// `go mod tidy` ran on `go_mod`: its banner goes away.
+    pub fn tidy_done(&mut self, go_mod: &Path, cx: &mut Context<Self>) {
+        if self.tidy_due && self.path == go_mod {
+            self.tidy_due = false;
+            cx.notify();
+        }
+    }
+
     pub fn keep_mine(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
         cx.notify();
@@ -2139,6 +2153,10 @@ impl DocView {
                     Ok(()) => {
                         self.conflict = None;
                         self.base = self.save_base.take().or(self.base);
+                        if self.path.file_name().is_some_and(|n| n == "go.mod") && self.edits != self.edits_at_save {
+                            self.tidy_due = true;
+                        }
+                        self.edits_at_save = self.edits;
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
@@ -2286,6 +2304,32 @@ impl Render for DocView {
                         .label("Keep my version")
                         .on_click(cx.listener(|this, _, _, cx| this.keep_mine(cx))),
                 )
+        });
+        let tidy = self.tidy_due.then(|| {
+            div()
+                .id("go-tidy-banner")
+                .debug_selector(|| "go-tidy-banner".to_owned())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .bg(theme.muted)
+                .text_color(theme.muted_foreground)
+                .child(div().flex_1().truncate().child("go.mod changed: the module requirements may need go mod tidy."))
+                .child(
+                    Button::new("go-tidy")
+                        .small()
+                        .label("Go Mod Tidy")
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            window.dispatch_action(Box::new(crate::golang::GoModTidy), cx)
+                        })),
+                )
+                .child(Button::new("go-tidy-dismiss").small().label("Dismiss").on_click(cx.listener(|this, _, _, cx| {
+                    this.tidy_due = false;
+                    cx.notify();
+                })))
         });
         let library = self.library.clone();
         let note = self.note.map(|text| {
@@ -2516,6 +2560,7 @@ impl Render for DocView {
             }))
             .children(note)
             .children(bar)
+            .children(tidy)
             .children(find_bar)
             .map(|d| crate::actions::attach(d, cx))
             .child(

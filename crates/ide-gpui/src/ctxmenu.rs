@@ -101,7 +101,7 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
     v
 }
 
-/// Items that depend on the kind of file: Go's generate commands.
+/// Items that depend on the kind of file: Go's generate commands, and the `go mod` / `go work` commands.
 pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
     let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
     match path.extension().and_then(|e| e.to_str()) {
@@ -110,7 +110,14 @@ pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
             item("Go Generate File", Box::new(crate::golang::GoGenerateFile)),
             item("Go Generate Package", Box::new(crate::golang::GoGeneratePackage)),
         ],
-        _ => Vec::new(),
+        _ => {
+            let ops = crate::golang::ModOp::for_file(path);
+            let mut v: Vec<Entry> = ops.iter().map(|op| item(op.title(), op.action())).collect();
+            if !v.is_empty() {
+                v.insert(0, Entry::Sep);
+            }
+            v
+        }
     }
 }
 
