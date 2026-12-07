@@ -1,8 +1,9 @@
 //! YAML from the syntax tree, for what yaml-language-server does not answer: anchors and
 //! aliases (its definition lands on the anchored value, not the name; it has no highlights
 //! or usages), the names of a dialect (GitHub Actions and GitLab CI jobs, Docker Compose
-//! services, networks, volumes, configs and secrets) and its local file links (`uses: ./…`,
-//! `include: local`), and the key path at a position for Copy Reference.
+//! services, networks, volumes, configs and secrets, OpenAPI components) and its local links
+//! (`uses: ./…`, `include: local`, `$ref: common.yaml#/Pet`), and the key path at a position
+//! for Copy Reference.
 
 use super::blocking;
 use crate::Host;
@@ -15,7 +16,9 @@ use std::path::{Path, PathBuf};
 enum Found {
     Anchor(YamlAnchor),
     Name(YamlNames, YamlName),
-    Path(PathBuf),
+    /// A local link as written, resolved by [`resolve`] once the tree is let go.
+    Link(YamlDialect, String),
+    Path(PathBuf, Range),
 }
 
 /// The dialect of the YAML file at `path`, from its location; Compose also by its content.
@@ -33,6 +36,11 @@ fn dialect(path: &Path, text: &str) -> Option<YamlDialect> {
     if gitlab || dir.contains("/.gitlab/ci") {
         return Some(YamlDialect::GitlabCi);
     }
+    // A spec, or a file a spec's `$ref`s point into.
+    let spec = text.lines().any(|l| l.starts_with("openapi:") || l.starts_with("swagger:"));
+    if spec || text.contains("$ref:") {
+        return Some(YamlDialect::OpenApi);
+    }
     let compose = ide_lsp::is_named_compose_file(Path::new(&path)) || ide_lsp::is_compose_content(text);
     compose.then_some(YamlDialect::Compose)
 }
@@ -42,22 +50,39 @@ fn job_keys(dialect: YamlDialect) -> &'static [&'static str] {
     match dialect {
         YamlDialect::GithubWorkflow => &["needs"],
         YamlDialect::GitlabCi => &["extends", "needs", "dependencies"],
-        YamlDialect::Compose => &[],
+        YamlDialect::Compose | YamlDialect::OpenApi => &[],
     }
 }
 
-/// The file a local path of `dialect` names, as its runner resolves it: GitHub Actions from
-/// the repository root (the folder holding `.github`), a folder by its `action.yml`; GitLab
-/// CI from the repository root (the project's `root` outside a repository).
-fn resolve(dialect: YamlDialect, root: &Path, file: &Path, written: &str) -> Option<PathBuf> {
-    match dialect {
+/// The text of YAML file `path`: as open in the editor, else as saved.
+fn text_of(project: &crate::Project, path: &Path) -> Option<String> {
+    match project.documents.by_path(path) {
+        Some(doc) => project.documents.text_snapshot(doc).ok().map(|s| s.text.to_string()),
+        None => std::fs::read_to_string(path).ok(),
+    }
+}
+
+/// Where a local link of `dialect` in `file` leads, as its tool resolves it: GitHub Actions
+/// from the repository root (the folder holding `.github`), a folder by its `action.yml`;
+/// GitLab CI from the repository root (the project's `root` outside a repository); an
+/// OpenAPI `$ref` from `file`'s folder, then its JSON Pointer within the target.
+fn resolve(
+    dialect: YamlDialect,
+    project: &crate::Project,
+    syntax: &ide_language::Syntax,
+    file: &Path,
+    written: &str,
+) -> Option<(PathBuf, Range)> {
+    let root = project.root.as_path();
+    let target = match dialect {
         YamlDialect::GithubWorkflow => {
             let root = file.parent()?.parent()?.parent()?;
             let target = root.join(written.trim_start_matches("./"));
             if target.is_file() {
-                return Some(target);
+                Some(target)
+            } else {
+                ["action.yml", "action.yaml"].into_iter().map(|f| target.join(f)).find(|f| f.is_file())
             }
-            ["action.yml", "action.yaml"].into_iter().map(|f| target.join(f)).find(|f| f.is_file())
         }
         // `include: local` paths are from the repository root, with or without a leading `/`.
         YamlDialect::GitlabCi => {
@@ -65,11 +90,21 @@ fn resolve(dialect: YamlDialect, root: &Path, file: &Path, written: &str) -> Opt
             Some(repository.join(written.trim_start_matches('/'))).filter(|t| t.is_file())
         }
         YamlDialect::Compose => None,
-    }
+        YamlDialect::OpenApi => {
+            let (relative, pointer) = written.split_once('#').unwrap_or((written, ""));
+            let target = if relative.is_empty() { file.to_path_buf() } else { file.parent()?.join(relative) };
+            let text = text_of(project, &target)?;
+            let yaml = ide_core::LanguageId::new("yaml");
+            let range = syntax.with_parsed(&yaml, &text, &|| false, |t| t.yaml_pointer(pointer)).ok()??;
+            return Some((target, range));
+        }
+    }?;
+    Some((target, Range::default()))
 }
 
 async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(PathBuf, Found)> {
     let project = host.project(window).ok()?;
+    let syntax = host.syntax();
     blocking(move || {
         let snap = project.documents.text_snapshot(doc)?;
         if snap.large || snap.language.as_str() != "yaml" {
@@ -87,10 +122,16 @@ async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(Pa
                 if let Some(name) = names.at(pos).cloned() {
                     return Some(Found::Name(names, name));
                 }
-                resolve(dialect?, &project.root, &path, names.path_at(pos)?).map(Found::Path)
+                Some(Found::Link(dialect?, names.path_at(pos)?.to_owned()))
             })
             .ok()
             .flatten();
+        let found = match found {
+            Some(Found::Link(dialect, written)) => {
+                resolve(dialect, &project, &syntax, &path, &written).map(|(target, range)| Found::Path(target, range))
+            }
+            found => found,
+        };
         Ok(found.map(|found| (path, found)))
     })
     .await
@@ -105,7 +146,8 @@ pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) 
         Found::Name(names, name) => {
             names.declarations_of(&name).map(|d| Location::file(path.clone(), d.range)).collect()
         }
-        Found::Path(target) => vec![Location::file(target, Range::default())],
+        Found::Path(target, range) => vec![Location::file(target, range)],
+        Found::Link(..) => return None,
     })
 }
 
@@ -116,7 +158,7 @@ pub(crate) async fn highlights(host: &Host, window: &str, doc: DocId, pos: Pos) 
             names.declarations_of(&name).map(|d| d.range).collect(),
             names.references_of(&name).map(|r| r.range).collect(),
         ),
-        Found::Path(_) => return None,
+        Found::Path(..) | Found::Link(..) => return None,
     };
     let written = definitions.into_iter().map(|range| Highlight { range, kind: HighlightKind::Write });
     Some(written.chain(uses.into_iter().map(|range| Highlight { range, kind: HighlightKind::Read })).collect())
@@ -136,7 +178,7 @@ pub(crate) async fn references(
             names.declarations_of(&name).map(|d| d.range).collect(),
             names.references_of(&name).map(|r| r.range).collect(),
         ),
-        Found::Path(_) => return None,
+        Found::Path(..) | Found::Link(..) => return None,
     };
     let definitions = definitions.into_iter().filter(|_| include_declaration);
     let locations = definitions.chain(uses).map(|r| Location::file(path.clone(), r)).collect();
@@ -368,6 +410,9 @@ mod tests {
         assert_eq!(dialect(Path::new("/r/docker-compose.yml"), ""), Some(YamlDialect::Compose));
         let stack = "services:\n  db:\n    image: postgres\n";
         assert_eq!(dialect(Path::new("/r/stack.yml"), stack), Some(YamlDialect::Compose));
+        assert_eq!(dialect(Path::new("/r/pets.yaml"), "openapi: 3.1.0\n"), Some(YamlDialect::OpenApi));
+        let fragment = "Pet:\n  properties:\n    owner:\n      $ref: '#/Owner'\n";
+        assert_eq!(dialect(Path::new("/r/common.yaml"), fragment), Some(YamlDialect::OpenApi));
     }
 
     #[test]

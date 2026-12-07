@@ -539,3 +539,42 @@ async fn compose_services_navigate_and_complete() {
     assert!(offered.iter().any(|l| l == "web") && offered.iter().any(|l| l == "db"), "{offered:?}");
     assert!(!offered.iter().any(|l| l == "cache"), "not the service itself: {offered:?}");
 }
+
+const PETSTORE: &str = "openapi: 3.0.3\ninfo:\n  title: Store\n  version: '1'\npaths:\n  /pets:\n    get:\n      respones:\n        default:\n          $ref: common.yaml#/Error\n  /owners:\n    $ref: '#/paths/~1pets'\n";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server"]
+async fn openapi_refs_navigate_within_and_across_files() {
+    let y = Yaml::start(&[
+        ("api/petstore.yaml", PETSTORE),
+        ("api/common.yaml", "Error:\n  type: object\nPet:\n  $ref: openapi.yaml#/components/schemas/Pet\n"),
+    ])
+    .await;
+    const SPEC: &str = "api/openapi.yaml";
+    let (_, text) = y.doc(SPEC).await;
+    let pet = names(Yaml::line_of(&text, "    Pet:"), 4, 3);
+
+    let (doc, pos) = y.at(SPEC, "$ref: \"#/components/schemas/Pet\"", "Pet").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(SPEC.to_owned(), pet)], "a local `$ref` names the component");
+    let partial = ops::Channel::new(|_| {});
+    let usages = ops::lsp::lsp_references(&y.host, WINDOW, RequestId(9), doc, pet.start, false, true, false, partial)
+        .await
+        .unwrap();
+    assert_eq!(usages.locations.iter().map(|l| l.range.start.line).collect::<Vec<_>>(), [pos.line]);
+
+    let (doc, pos) = y.at("api/petstore.yaml", "common.yaml#/Error", "Error").await;
+    assert_eq!(y.definition(doc, pos).await, vec![("api/common.yaml".to_owned(), names(0, 0, 5))]);
+    let (doc, pos) = y.at("api/petstore.yaml", "#/paths/~1pets", "pets").await;
+    assert_eq!(y.definition(doc, pos).await, vec![("api/petstore.yaml".to_owned(), names(5, 2, 5))]);
+    let (doc, pos) = y.at("api/common.yaml", "openapi.yaml#/components", "components").await;
+    assert_eq!(y.definition(doc, pos).await, vec![(SPEC.to_owned(), pet)], "a fragment's `$ref` too");
+}
+
+/// A spec named other than `openapi.yaml` gets the OpenAPI schema by its `openapi:` key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs yaml-language-server and network access to schemastore.org and spec.openapis.org"]
+async fn openapi_schema_by_content() {
+    let y = Yaml::start(&[("api/petstore.yaml", PETSTORE)]).await;
+    let d = y.diagnostic("api/petstore.yaml", "respones").await;
+    assert_eq!(d.range.start.line, 7, "{d:?}");
+}

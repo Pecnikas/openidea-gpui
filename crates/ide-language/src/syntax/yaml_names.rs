@@ -1,8 +1,8 @@
 //! Names a YAML dialect declares and refers to, from the syntax tree: GitHub Actions jobs
 //! and their `needs`; GitLab CI jobs and their `extends`, `needs`, `dependencies` and
 //! `!reference`s; Docker Compose services, networks, volumes, configs and secrets and the
-//! service settings that name them; and the local files a file points at (`uses: ./…`,
-//! `include: local`).
+//! service settings that name them; OpenAPI components and the `$ref`s to them; and the
+//! local files a file points at (`uses: ./…`, `include: local`, `$ref: common.yaml#/Pet`).
 use super::ParsedTree;
 use super::lines::LineIndex;
 use ide_core::{Pos, Range};
@@ -17,7 +17,13 @@ pub enum YamlDialect {
     GitlabCi,
     /// `compose.yaml`, `docker-compose.yml` and Compose content under other names
     Compose,
+    /// OpenAPI 3 and Swagger 2 specs and the files their `$ref`s point into
+    OpenApi,
 }
+
+/// Sections of a spec whose keys are named components: OpenAPI 3's under `components`,
+/// Swagger 2's at the top level.
+const SWAGGER_SECTIONS: [&str; 4] = ["definitions", "parameters", "responses", "securityDefinitions"];
 
 /// Compose's top-level sections and the kind of name each declares.
 const COMPOSE_SECTIONS: [(&str, YamlNameKind); 5] = [
@@ -52,6 +58,8 @@ pub enum YamlNameKind {
     Volume,
     Config,
     Secret,
+    /// An OpenAPI component, named by its JSON Pointer (`/components/schemas/Pet`).
+    Component,
 }
 
 impl YamlNameKind {
@@ -75,6 +83,7 @@ impl YamlNameKind {
             Self::Volume => "volume",
             Self::Config => "config",
             Self::Secret => "secret",
+            Self::Component => "component",
         }
     }
 }
@@ -117,7 +126,44 @@ impl YamlNames {
     }
 }
 
+/// A JSON Pointer token for `key`: `~` as `~0`, `/` as `~1`.
+fn pointer_token(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
 impl ParsedTree<'_> {
+    /// The key a JSON Pointer (`/components/schemas/Pet`; `~1` for `/`, `~0` for `~`, a number
+    /// for a sequence item) names in the first document: the range of the key, or of the item.
+    /// The empty pointer names the document's start.
+    pub fn yaml_pointer(&self, pointer: &str) -> Option<Range> {
+        if self.grammar != "yaml" {
+            return None;
+        }
+        let index = Index { text: self.text, lines: LineIndex::new(self.text) };
+        let root = self.tree.root_node();
+        let mut cursor = root.walk();
+        let document = root.named_children(&mut cursor).find(|d| d.kind() == "document")?;
+        if pointer.is_empty() {
+            return Some(Range::new(index.range(document).start, index.range(document).start));
+        }
+        let mut cursor = document.walk();
+        let mut node = document.named_children(&mut cursor).find(|n| matches!(n.kind(), "block_node" | "flow_node"))?;
+        let mut found = None;
+        for token in pointer.strip_prefix('/')?.split('/') {
+            let token = token.replace("~1", "/").replace("~0", "~");
+            if let Some(mapping) = index.mapping(node) {
+                let (_, range, value) = index.pairs(mapping).into_iter().find(|(k, _, _)| *k == token)?;
+                found = Some(range);
+                node = value?;
+            } else {
+                let item = *index.items(node).get(token.parse::<usize>().ok()?)?;
+                found = Some(index.range(item));
+                node = item;
+            }
+        }
+        found
+    }
+
     pub fn yaml_names(&self, dialect: YamlDialect) -> YamlNames {
         let mut names = YamlNames::default();
         if self.grammar != "yaml" {
@@ -132,6 +178,7 @@ impl ParsedTree<'_> {
                 YamlDialect::GithubWorkflow => index.workflow(top, &mut names),
                 YamlDialect::GitlabCi => index.gitlab(document, top, &mut names),
                 YamlDialect::Compose => index.compose(top, &mut names),
+                YamlDialect::OpenApi => index.openapi(document, top, &mut names),
             }
         }
         names
@@ -318,6 +365,56 @@ impl<'a> Index<'a> {
                             _ => self.named(kind, item, false, names),
                         },
                     }
+                }
+            }
+        }
+    }
+
+    fn openapi(&self, document: Node<'_>, top: Node<'_>, names: &mut YamlNames) {
+        let mut sections: Vec<(String, Node<'_>)> = Vec::new();
+        if let Some(components) = self.value_of(top, "components").and_then(|c| self.mapping(c)) {
+            for (section, _, value) in self.pairs(components) {
+                sections.extend(value.map(|v| (format!("/components/{}", pointer_token(&section)), v)));
+            }
+        }
+        for section in SWAGGER_SECTIONS {
+            sections.extend(self.value_of(top, section).map(|v| (format!("/{section}"), v)));
+        }
+        for (prefix, value) in sections {
+            let Some(mapping) = self.mapping(value) else { continue };
+            for (name, range, _) in self.pairs(mapping) {
+                let name = format!("{prefix}/{}", pointer_token(&name));
+                names.declarations.push(YamlName { kind: YamlNameKind::Component, name, range });
+            }
+        }
+        // Every `$ref` of the document: one to a component of this file is a reference to it,
+        // any other (another file, a pointer to a path or an example) a link.
+        let mut cursor = document.walk();
+        'walk: loop {
+            let node = cursor.node();
+            if matches!(node.kind(), "block_mapping_pair" | "flow_pair")
+                && let Some(key) = node.child_by_field_name("key")
+                && self.scalar(key).is_some_and(|(k, _)| k == "$ref")
+                && let Some((target, range)) = node.child_by_field_name("value").and_then(|v| self.scalar(v))
+            {
+                let local = target.strip_prefix('#').filter(|p| names.declarations.iter().any(|d| d.name == *p));
+                match local {
+                    Some(pointer) => {
+                        let name = pointer.to_owned();
+                        names.references.push(YamlName { kind: YamlNameKind::Component, name, range });
+                    }
+                    None => names.paths.push((target, range)),
+                }
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            loop {
+                if cursor.goto_next_sibling() {
+                    continue 'walk;
+                }
+                if !cursor.goto_parent() || cursor.node() == document {
+                    break 'walk;
                 }
             }
         }
@@ -549,5 +646,38 @@ mod tests {
             ],
             "paths, bind mounts, other files' services and `container:` are not names"
         );
+    }
+
+    const SPEC: &str = "openapi: 3.0.3\npaths:\n  /pets/{id}:\n    get:\n      parameters:\n        - $ref: '#/components/parameters/Id'\n      responses:\n        \"200\":\n          content:\n            application/json:\n              schema: {$ref: \"#/components/schemas/Pet\"}\n        default:\n          $ref: common.yaml#/Error\n  /pets:\n    $ref: '#/paths/~1pets~1{id}'\ncomponents:\n  schemas:\n    Pet:\n      type: object\n    a/b~c:\n      type: string\n  parameters:\n    Id:\n      in: path\n";
+
+    #[test]
+    fn openapi_components_and_their_refs() {
+        let found = names(SPEC, YamlDialect::OpenApi);
+        let declared: Vec<_> = found.declarations.iter().map(|d| (d.name.as_str(), d.range.start.line)).collect();
+        assert_eq!(
+            declared,
+            [("/components/schemas/Pet", 17), ("/components/schemas/a~1b~0c", 19), ("/components/parameters/Id", 22)]
+        );
+        let referenced: Vec<_> = found.references.iter().map(|d| (d.name.as_str(), d.range)).collect();
+        assert_eq!(
+            referenced,
+            [("/components/parameters/Id", r(5, 17, 43)), ("/components/schemas/Pet", r(10, 30, 54))]
+        );
+        let links: Vec<_> = found.paths.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(links, ["common.yaml#/Error", "#/paths/~1pets~1{id}"]);
+    }
+
+    #[test]
+    fn json_pointers_with_escapes_and_indexes() {
+        let pointer = |p: &str| {
+            Syntax::new().with_parsed(&LanguageId::new("yaml"), SPEC, &|| false, |t| t.yaml_pointer(p)).unwrap()
+        };
+        assert_eq!(pointer("/components/schemas/Pet"), Some(r(17, 4, 7)));
+        assert_eq!(pointer("/components/schemas/a~1b~0c"), Some(r(19, 4, 9)));
+        assert_eq!(pointer("/paths/~1pets~1{id}/get"), Some(r(3, 4, 7)));
+        assert_eq!(pointer("/paths/~1pets~1{id}/get/parameters/0").map(|r| r.start), Some(Pos::new(5, 10)));
+        assert_eq!(pointer(""), Some(r(0, 0, 0)));
+        assert_eq!(pointer("/components/schemas/Dog"), None);
+        assert_eq!(pointer("/paths/~1pets~1{id}/get/parameters/3"), None);
     }
 }
