@@ -48,6 +48,7 @@ const LINE_ENDINGS: [(&str, &str, LineEnding); 3] = [
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
     Memory,
+    Vim,
     Servers,
     Tasks,
     Caret,
@@ -64,6 +65,7 @@ impl Item {
         match self {
             Item::Tasks => 0,
             Item::Memory => 10,
+            Item::Vim => 45,
             Item::Servers => 90,
             Item::Caret => 20,
             Item::LineEnding => 30,
@@ -74,8 +76,9 @@ impl Item {
         }
     }
 
-    const ALL: [Item; 9] = [
+    const ALL: [Item; 10] = [
         Item::Memory,
+        Item::Vim,
         Item::Servers,
         Item::Tasks,
         Item::Caret,
@@ -89,6 +92,7 @@ impl Item {
     fn name(self) -> &'static str {
         match self {
             Item::Memory => "memory",
+            Item::Vim => "vim",
             Item::Servers => "servers",
             Item::Tasks => "tasks",
             Item::Caret => "caret",
@@ -416,6 +420,7 @@ impl StatusBar {
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
             Item::Memory => self.memory().map(|m| m.label()),
+            Item::Vim => crate::vim::status(cx),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
         }
     }
@@ -616,6 +621,7 @@ impl StatusBar {
                 }
                 Item::ReadOnly => this.toggle_read_only(window, cx),
                 Item::Memory => this.collect_memory(cx),
+                Item::Vim => {}
                 Item::Encoding => {
                     this.search.update(cx, |s, cx| {
                         s.set_value("", window, cx);
@@ -642,7 +648,7 @@ impl StatusBar {
                 .debug_selector(move || sel.clone())
         };
         Some(match item {
-            Item::Memory => return None,
+            Item::Memory | Item::Vim => return None,
             Item::Servers => {
                 let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();

@@ -2371,6 +2371,7 @@ impl Render for DocView {
         crate::rename::tick(self, window, cx);
         decor::tick(self, cx);
         crate::rainbow::tick(self, cx);
+        crate::vim::tick(self, cx);
         lens::tick(self, cx);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);

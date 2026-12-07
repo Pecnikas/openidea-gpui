@@ -83,6 +83,7 @@ pub mod toolprompt;
 pub mod tplui;
 pub mod tree;
 pub mod viewopts;
+pub mod vim;
 pub mod welcome;
 pub mod wintabs;
 pub mod workspace;

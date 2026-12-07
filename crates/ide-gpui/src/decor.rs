@@ -148,6 +148,9 @@ pub struct Decor {
     pub(crate) rainbow: TextDecorationCollection,
     pub(crate) separators: RangeDecorationCollection,
     pub(crate) rainbow_seen: Option<(u64, u32, u64, crate::rainbow::Look)>,
+    /// The block caret of Vim's Normal mode and where it was drawn.
+    pub(crate) vim_block: RangeDecorationCollection,
+    pub(crate) vim_seen: Option<Option<Range<usize>>>,
     /// Counts the outlines received.
     pub(crate) outline_rev: u64,
     seen: Option<(Range<usize>, u64, u32)>,
@@ -192,6 +195,8 @@ impl Decor {
             rainbow: state.create_decorations_collection(Vec::new(), cx),
             separators: state.create_range_decorations_collection(Vec::new(), cx),
             rainbow_seen: None,
+            vim_block: state.create_range_decorations_collection(Vec::new(), cx),
+            vim_seen: None,
             outline_rev: 0,
             seen: None,
             marks: Rc::default(),

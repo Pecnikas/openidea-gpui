@@ -217,6 +217,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::wintabs::MergeAllWindows, |_this, window, _cx| window.merge_all_windows());
     on!(true, crate::wintabs::MoveTabToNewWindow, |_this, window, _cx| window.move_tab_to_new_window());
     on!(true, crate::wintabs::ShowAllTabs, |_this, window, _cx| window.toggle_window_tab_overview());
+    on!(true, crate::vim::ToggleVim, |this, _, cx| this.toggle_vim(cx));
+    on!(true, crate::vim::ReloadRc, |this, _, cx| this.reload_vimrc(cx));
     on!(true, crate::tbdialog::CustomizeMainToolbar, |this, window, cx| this.customize_main_toolbar(window, cx));
     on!(true, crate::modes::TogglePresentationAssistant, |this, _, cx| this.toggle_presentation_assistant(cx));
     on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
@@ -408,6 +410,13 @@ pub fn menus() -> Vec<Menu> {
             ],
         ),
     ];
+    menus.push(menu(
+        "Tools",
+        vec![
+            MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
+            MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
+        ],
+    ));
     let window = crate::wintabs::menu_items();
     if !window.is_empty() {
         menus.push(menu("Window", window));

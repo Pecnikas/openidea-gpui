@@ -656,6 +656,7 @@ impl Workspace {
             presented_count: 0,
         };
         crate::modes::set_assistant(assistant.enabled);
+        crate::vim::install(cx);
         this._subscriptions.push(cx.observe_keystrokes(|this, event, _, cx| {
             let Some(action) = event.action.as_ref() else { return };
             let keystroke = crate::ctxmenu::keystroke_label(&event.keystroke);
@@ -1570,6 +1571,12 @@ impl Workspace {
     }
 
     /// The windows that are open, oldest first.
+    /// The workspace of `window`.
+    pub fn of_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
+        let handle = window.window_handle();
+        Workspace::live(cx).into_iter().find(|(h, _)| *h == handle).and_then(|(_, ws)| ws.upgrade())
+    }
+
     pub fn open_windows(cx: &App) -> Vec<WeakEntity<Workspace>> {
         Workspace::live(cx).into_iter().map(|(_, ws)| ws).collect()
     }
