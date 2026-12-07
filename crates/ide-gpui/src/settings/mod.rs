@@ -145,6 +145,8 @@ impl Draft {
         match page {
             PageScope::Global => SettingsScope::Global,
             PageScope::Chosen => self.scope,
+            PageScope::Project if self.has_project => SettingsScope::Project,
+            PageScope::Project => SettingsScope::Global,
         }
     }
 

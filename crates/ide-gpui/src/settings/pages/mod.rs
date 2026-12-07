@@ -3,6 +3,7 @@
 //! acts on.
 
 mod appearance;
+mod code_style;
 mod editor;
 
 use super::Registry;
@@ -25,6 +26,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(appearance::pages(cx));
     builtins.push(super::keymap::page());
     builtins.extend(editor::pages(cx));
+    builtins.extend(code_style::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
         if !registry.pages.iter().any(|p| p.id == page.id) {

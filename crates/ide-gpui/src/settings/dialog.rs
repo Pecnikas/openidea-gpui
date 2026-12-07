@@ -167,12 +167,16 @@ fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> Se
         }
         Opt::Number { key, label, min, max, step, integer, hint } => {
             let (get, put, integer) = (get(key), put(key), *integer);
+            // A key without a default (a per-language override) shows unset as 0 and stores 0 as unset.
+            let optional = default(key).is_null();
             let options = NumberFieldOptions { min: *min, max: *max, step: *step };
             let field = SettingField::number_input(
                 options,
                 move |cx| get(cx).as_f64().unwrap_or(0.),
                 move |v, cx| {
-                    let value = if integer {
+                    let value = if optional && v == 0. {
+                        Json::Null
+                    } else if integer {
                         Json::from(v.round() as i64)
                     } else {
                         Json::from(v)
@@ -185,10 +189,12 @@ fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> Se
         }
         Opt::Select { key, label, options, hint } => {
             let (get, put) = (get(key), put(key));
+            // As for numbers: the empty choice of a key without a default stores unset.
+            let optional = default(key).is_null();
             let field = SettingField::scrollable_dropdown(
                 options.clone(),
                 move |cx| as_str(&get(cx)),
-                move |v, cx| put(Json::String(v.to_string()), cx),
+                move |v, cx| put(if optional && v.is_empty() { Json::Null } else { Json::String(v.to_string()) }, cx),
             )
             .default_value(as_str(&default(key)));
             with_hint(SettingItem::new(label.clone(), field), hint)

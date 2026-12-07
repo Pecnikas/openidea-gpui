@@ -21,6 +21,9 @@ pub enum PageScope {
     Global,
     /// The scope chosen in the dialog (Global or This project).
     Chosen,
+    /// The project's own settings (the user settings when no project is open), for values IDEA
+    /// keeps with the project whatever the switch says (Project Default inspection profile).
+    Project,
 }
 
 #[derive(Clone)]

@@ -1,11 +1,14 @@
-//! The Settings pages act on the live IDE after Apply: the soft wrap and font options reach open
-//! editors.
+//! The Settings pages act on the live IDE after Apply: inspection profiles hide squiggles, Code
+//! Style indents reach Reformat Code, and the soft wrap and font options reach open editors.
 
 mod common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
+use ide_gpui::backend::BackendEvent;
 use ide_gpui::settings::{Draft, PageScope};
 use serde_json::{Value as Json, json};
+use std::path::Path;
 
 fn open(rig: &mut common::Rig, name: &str) -> Entity<ide_gpui::editor::DocView> {
     let file = rig.project().join(name);
@@ -49,6 +52,68 @@ fn apply_in(rig: &mut common::Rig, scope: PageScope, edits: &[(&str, Json)]) {
     rig.until("the write", |_| done.get().is_some());
     assert_eq!(done.get(), Some(true), "{:?}", rig.cx.update(|_, cx| draft.read(cx).error().map(str::to_owned)));
     rig.cx.run_until_parked();
+}
+
+fn diagnostic(rig: &mut common::Rig, path: &Path, source: &str, code: Option<&str>) {
+    let item = Diagnostic {
+        range: Range::new(Pos::new(0, 0), Pos::new(0, 3)),
+        severity: Severity::Warning,
+        message: format!("{source} says no"),
+        source: None,
+        code: code.map(str::to_owned),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let event = IdeEvent::Diagnostics { path: path.to_path_buf().into(), source: source.into(), items: vec![item] };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(BackendEvent::Ide(event))));
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn disabling_an_inspection_removes_its_squiggle(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"bad code\n")]);
+    let view = open(&mut rig, "a.txt");
+    let file = rig.project().join("a.txt");
+    diagnostic(&mut rig, &file, "rust-analyzer", Some("unused"));
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.diagnostics_shown(cx)), 1);
+
+    apply(&mut rig, &[("inspections.default", json!({ "lsp:rust-analyzer": { "enabled": false } }))]);
+    rig.until("the squiggle goes", |cx| view.read_with(cx, |v, cx| v.diagnostics_shown(cx)) == 0);
+    let counts = rig.ws.read_with(&rig.cx, |w, cx| w.intel().read(cx).counts());
+    assert_eq!(counts, (0, 0), "Problems counts follow the profile");
+
+    // A code's own override: the server's other diagnostics stay.
+    apply(&mut rig, &[("inspections.default", json!({ "lsp:rust-analyzer:unused": { "severity": "error" } }))]);
+    rig.until("the squiggle is back", |cx| view.read_with(cx, |v, cx| v.diagnostics_shown(cx)) == 1);
+    let counts = rig.ws.read_with(&rig.cx, |w, cx| w.intel().read(cx).counts());
+    assert_eq!(counts, (1, 0), "the severity override makes it an error");
+}
+
+#[gpui_kit::test]
+fn a_language_indent_is_what_reformat_code_asks_for(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("A.kt", b"fun main() {\n}\n"), ("a.go", b"package a\n")]);
+    let kotlin = open(&mut rig, "A.kt");
+    assert_eq!(kotlin.read_with(&rig.cx, |v, _| v.format_indent().width()), 4);
+    apply(&mut rig, &[("editor.codeStyle.languages.kotlin.indent", json!(2))]);
+    rig.until("the Kotlin indent", |cx| kotlin.read_with(cx, |v, _| v.format_indent().width()) == 2);
+    assert!(kotlin.read_with(&rig.cx, |v, _| v.format_indent().insert_spaces));
+
+    let go = open(&mut rig, "a.go");
+    apply_in(&mut rig, PageScope::Chosen, &[("editor.codeStyle.languages.go.tabSize", json!(2))]);
+    rig.until("the Go tab size", |cx| go.read_with(cx, |v, _| v.format_indent().tab_size) == 2);
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains("tabSize = 2"), "{text}");
+}
+
+#[gpui_kit::test]
+fn an_unset_override_is_removed_not_stored_as_zero(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("editor.codeStyle.languages.kotlin.indent", json!(2))]);
+    apply(&mut rig, &[("editor.codeStyle.languages.kotlin.indent", Json::Null)]);
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(!text.contains("indent"), "{text}");
 }
 
 #[gpui_kit::test]

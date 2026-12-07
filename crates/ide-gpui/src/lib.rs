@@ -32,6 +32,7 @@ pub mod hints;
 pub mod icons;
 pub mod importpaste;
 pub mod indent;
+pub mod inspections;
 pub mod javadebug;
 pub mod javadlg;
 pub mod javarun;
