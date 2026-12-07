@@ -926,6 +926,36 @@ impl Git {
         })
     }
 
+    /// The two pictures of an image's diff, each absent where the image is not (added, deleted): between `revs`,
+    /// or as `staging` says between HEAD, the index and the working tree.
+    #[allow(clippy::type_complexity)]
+    pub fn read_image_sides(
+        &self,
+        path: PathBuf,
+        old: Option<PathBuf>,
+        revs: Option<(String, String)>,
+        staging: Staging,
+        cx: &App,
+    ) -> Task<IdeResult<(Option<(ImageFormat, Vec<u8>)>, Option<(ImageFormat, Vec<u8>)>)>> {
+        self.backend.call(cx, move |host, w| async move {
+            let decode = |url: Option<String>| url.as_deref().and_then(crate::difftab::decode_data_url);
+            let (from, to) = match (revs, staging) {
+                (Some((from, to)), _) => (from, Some(to)),
+                (None, Staging::Staged) => ("HEAD".into(), Some(":0".into())),
+                (None, Staging::Unstaged) => (":0".into(), None),
+                (None, Staging::All) => ("HEAD".into(), None),
+            };
+            let old_path = old.unwrap_or_else(|| path.clone());
+            let before = vcs::vcs_image_at(&host, &w, old_path, from).await.ok().flatten();
+            let after = match to {
+                Some(rev) => vcs::vcs_image_at(&host, &w, path, rev).await?,
+                None if path.is_file() => Some(ops::bytes::fs_read_image(&host, path).await?),
+                None => None,
+            };
+            Ok((decode(before), decode(after)))
+        })
+    }
+
     /// The two texts of the working tree diff of `path`: the committed one (under its earlier name `old` after a
     /// rename) and the working tree, or the index on one side as `staging` says. Read off the UI thread.
     pub fn read_sides(
