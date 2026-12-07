@@ -1365,6 +1365,7 @@ impl Workspace {
         match event {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
+                crate::settings::keymap::sync(cx);
                 if let Some(all) = Backend::settings(cx) {
                     let setting = theme::Setting::from_settings(&all);
                     if setting != *cx.global::<theme::Setting>() {

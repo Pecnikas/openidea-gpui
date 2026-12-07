@@ -8,6 +8,7 @@
 //! follows a hand edit of `settings.toml` follows the dialog too, and runs the [`on_applied`] hooks.
 
 mod dialog;
+pub mod keymap;
 pub mod pages;
 pub mod spec;
 

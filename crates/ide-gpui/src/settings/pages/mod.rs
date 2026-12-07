@@ -19,8 +19,10 @@ pub(super) fn ensure_builtins(cx: &mut App) {
         return;
     }
     cx.set_global(Loaded);
+    super::on_applied(cx, |_, _, cx| super::keymap::sync(cx));
     let mut builtins = Vec::new();
     builtins.extend(appearance::pages(cx));
+    builtins.push(super::keymap::page());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
         if !registry.pages.iter().any(|p| p.id == page.id) {
