@@ -1086,14 +1086,27 @@ impl Render for CommitPanel {
                 .gap_2()
                 .child("This project is not a git repository.")
                 .child(
-                    div().child(
-                        Button::new("commit-init")
-                            .primary()
-                            .small()
-                            .label("Initialize repository")
-                            .disabled(busy)
-                            .on_click(move |_, _, cx| git.update(cx, |g, cx| g.init_repository(cx))),
-                    ),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            Button::new("commit-init")
+                                .primary()
+                                .small()
+                                .label("Initialize repository")
+                                .disabled(busy)
+                                .on_click(move |_, _, cx| git.update(cx, |g, cx| g.init_repository(cx))),
+                        )
+                        .child(
+                            Button::new("commit-share")
+                                .small()
+                                .label("Share Project on GitHub\u{2026}")
+                                .disabled(busy)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::menus::GitShareGitHub), cx)
+                                }),
+                        ),
                 )
                 .into_any_element();
         }

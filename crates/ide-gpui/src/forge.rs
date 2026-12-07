@@ -93,6 +93,10 @@ pub trait Forge: Send + Sync {
     fn owners(&self, account: &Account) -> IdeResult<Vec<String>>;
     fn repo_exists(&self, account: &Account, full_name: &str) -> IdeResult<bool>;
     fn create_repository(&self, account: &Account, repo: &NewRepo) -> IdeResult<RemoteRepo>;
+    /// What Share Project offers, the default first.
+    fn visibilities(&self) -> &'static [Visibility] {
+        &[Visibility::Private, Visibility::Public]
+    }
 }
 
 /// The forges the views offer, in tab order.

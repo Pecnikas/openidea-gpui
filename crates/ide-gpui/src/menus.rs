@@ -47,6 +47,7 @@ actions!(
         GitManageRemotes,
         GitHubAccounts,
         GetFromVcs,
+        GitShareGitHub,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
@@ -181,6 +182,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(true, GetFromVcs, |this, window, cx| {
         this.get_from_vcs(window, cx);
+    });
+    on!(project.is_some(), GitShareGitHub, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_share(git, std::sync::Arc::new(crate::forge::GitHub), window, cx);
+        });
     });
     on!(true, GitHubAccounts, |this, window, cx| {
         let backend = this.backend().clone();
@@ -397,6 +404,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
                 MenuItem::action("GitHub Accounts\u{2026}", GitHubAccounts),
+                MenuItem::action("Share Project on GitHub\u{2026}", GitShareGitHub),
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),

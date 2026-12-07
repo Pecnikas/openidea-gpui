@@ -118,3 +118,96 @@ fn the_accounts_page_shows_access_and_switches_the_project_account(cx: &mut Test
         probe.read_with(cx, |p, _| p.state().is_some_and(|s| s.access_of("carol") == Some(&AccountStatus::Ready)))
     });
 }
+
+fn git_model(rig: &Rig) -> gpui_kit::Entity<ide_gpui::git::Git> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.git(cx))
+}
+
+#[gpui_kit::test]
+fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &mut TestAppContext) {
+    use ide_gpui::git::RepoState;
+    for (key, value) in [
+        ("GIT_AUTHOR_NAME", "Tester"),
+        ("GIT_AUTHOR_EMAIL", "t@example.com"),
+        ("GIT_COMMITTER_NAME", "Tester"),
+        ("GIT_COMMITTER_EMAIL", "t@example.com"),
+    ] {
+        // SAFETY: the same values for every test of this binary.
+        unsafe { std::env::set_var(key, value) };
+    }
+    let mut rig = common::rig_with(cx, &[("main.txt", b"hello\n")]);
+    let gh = fake_gh(
+        rig.dir.path(),
+        serde_json::json!({
+            "accounts": [{"login": "alice", "active": true}],
+            "access": {"alice": ["alice/taken"]},
+            "orgs": {"alice": ["acme"]},
+        }),
+    );
+    rig.trust();
+    let git = git_model(&rig);
+    let probe = git.clone();
+    rig.until("no repository", |cx| {
+        probe.update(cx, |g, cx| g.sync(cx));
+        probe.read_with(cx, |g, _| g.repo == RepoState::NotRepo)
+    });
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge.clone(), window, cx)).unwrap();
+    let probe = dialog.clone();
+    rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.owners().to_vec()), ["alice", "acme"]);
+
+    // A name the account has already: refused, nothing created or changed.
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.set_fields("taken", "", window, cx);
+            d.share(window, cx);
+        })
+    });
+    let probe = dialog.clone();
+    rig.until("the refusal", |cx| probe.read_with(cx, |d, _| !d.sharing() && d.error().is_some()));
+    assert_eq!(
+        dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)).as_deref(),
+        Some("Repository alice/taken already exists")
+    );
+    assert!(gh.read().get("created").is_none());
+    assert!(!rig.project().join(".git").exists());
+
+    // A private repository of the organization: git init, the initial commit, the remote and the push.
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.set_fields("app", "An app", window, cx);
+            d.set_owner(1, cx);
+            d.share(window, cx);
+        })
+    });
+    let probe = dialog.clone();
+    rig.until("the share", |cx| {
+        probe.read_with(cx, |d, _| !d.sharing() && (d.shared().is_some() || d.error().is_some()))
+    });
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)), None);
+    assert_eq!(
+        gh.read()["created"],
+        serde_json::json!([{"full_name": "acme/app", "private": true, "description": "An app"}])
+    );
+    let dir = rig.project();
+    let bare = rig.dir.path().join("gh-remotes/acme/app.git");
+    let branch = git_cli(&dir, &["branch", "--show-current"]).trim().to_owned();
+    assert_eq!(git_cli(&bare, &["log", "--format=%s", &branch]).trim(), "Initial commit");
+    assert!(git_cli(&bare, &["ls-tree", "--name-only", &branch]).lines().any(|l| l == "main.txt"));
+    assert_eq!(git_cli(&dir, &["remote", "get-url", "origin"]).trim(), bare.to_str().unwrap());
+    assert_eq!(git_cli(&dir, &["rev-parse", "--abbrev-ref", "@{u}"]).trim(), format!("origin/{branch}"));
+    let probe = git.clone();
+    rig.until("the remote in the model", |cx| {
+        probe.read_with(cx, |g, _| g.busy.is_none() && g.remotes.iter().any(|r| r.name == "origin"))
+    });
+
+    // Shared already (a GitHub URL; the fake's is a folder): a notice instead of the dialog.
+    git_cli(&dir, &["remote", "set-url", "origin", "https://github.com/acme/app.git"]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    let probe = git.clone();
+    rig.until("the GitHub remote", |cx| {
+        probe.read_with(cx, |g, _| g.busy.is_none() && g.remotes.iter().any(|r| r.url.contains("github.com")))
+    });
+    assert!(rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge.clone(), window, cx)).is_none());
+}
