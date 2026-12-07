@@ -7,6 +7,7 @@ mod build;
 mod code_style;
 mod editor;
 mod files;
+mod vcs;
 
 use super::{Draft, Registry};
 use gpui_kit::component::button::Button;
@@ -36,6 +37,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(editor::pages(cx));
     builtins.extend(code_style::pages());
     builtins.extend(files::pages());
+    builtins.extend(vcs::pages());
     builtins.extend(build::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
