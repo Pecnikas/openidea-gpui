@@ -52,6 +52,7 @@ mod vue_refs;
 mod xml_catalog;
 mod xml_comment;
 
+pub use compose::{is_compose_content, is_named_compose_file};
 pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
 pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
 pub use jdtls::exception_breakpoints::JdtExceptionBreakpoints;
