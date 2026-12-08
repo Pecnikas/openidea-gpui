@@ -21,9 +21,10 @@ case "$*" in
   *--format*) printf '%s\n' "$input" | sed 's/^    /  /' ;;
   *)
     if printf '%s\n' "$input" | grep -q '^    return'; then
-      echo '[{"file":"<stdin>","errors":[{"line":4,"column":5,"message":"Unexpected indentation (4) (should be 2)","rule":"standard:indent"}]}]'
+      echo '[{"file":"<stdin>","errors":[{"line":4,"column":5,"message":"Unexpected indentation (4) (should be 2)","rule":"standard:indent"}]}]' >&2
+      exit 1
     else
-      echo '[]'
+      echo '[]' >&2
     fi ;;
 esac
 "#;
