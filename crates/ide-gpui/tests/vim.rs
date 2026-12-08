@@ -125,3 +125,26 @@ fn an_rc_mapping_applies_and_the_choice_is_remembered(cx: &mut TestAppContext) {
     assert_eq!(status(&mut rig), None);
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), r#"{"enabled":false}"#);
 }
+
+#[gpui_kit::test]
+fn a_pending_command_does_not_follow_the_focus_to_another_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"one two three"), ("b.txt", b"one two three")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    vim_on(&mut rig);
+    for (n, name) in ["a.txt", "b.txt"].into_iter().enumerate() {
+        let file = rig.project().join(name);
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+        let ws = rig.ws.clone();
+        rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == n + 1));
+        rig.cx.run_until_parked();
+        let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+        put_caret(&mut rig, 0);
+        if n == 0 {
+            press(&mut rig, "d");
+        }
+    }
+    press(&mut rig, "w");
+    assert_eq!(text(&rig), "one two three");
+    assert_eq!(caret(&rig), 4);
+}

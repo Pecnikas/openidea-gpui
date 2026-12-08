@@ -21,6 +21,7 @@ struct State {
     engine: Vim,
     rc: Option<PathBuf>,
     loaded: bool,
+    focused: Option<EntityId>,
     _intercept: Option<Subscription>,
 }
 
@@ -155,12 +156,19 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     }
     let Some(ws) = Workspace::of_window(window, cx) else { return };
     let Some(view) = ws.read(cx).active_editor(cx) else { return };
+    if view.read(cx).rename_active() {
+        return;
+    }
     let state = view.read(cx).state.clone();
     if !state.read(cx).focus_handle(cx).is_focused(window) {
         return;
     }
     let Some(key) = key_name(&event.keystroke) else { return };
-    let vim = &cx.global::<State>().engine;
+    let global = cx.global_mut::<State>();
+    if global.focused.replace(state.entity_id()).is_some_and(|was| was != state.entity_id()) {
+        global.engine.reset();
+    }
+    let vim = &global.engine;
     // Typing in Insert mode stays with the editor, unless it may start an Insert mode mapping.
     if vim.mode == Mode::Insert && key.chars().count() == 1 && !vim.has_insert_maps() {
         return;
@@ -170,10 +178,12 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         (s.text().to_string(), s.selected_range(), s.is_selection_reversed())
     };
     let out = cx.global_mut::<State>().engine.key(&key, &text, selection, reversed);
-    if !out.handled {
+    if !out.handled && out.edit.is_none() {
         return;
     }
-    cx.stop_propagation();
+    if out.handled {
+        cx.stop_propagation();
+    }
     state.update(cx, |s, cx| {
         let after = out.selection.clone().map_or_else(Vec::new, |(r, rev)| vec![(r, rev)]);
         match &out.edit {
