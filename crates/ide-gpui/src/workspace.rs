@@ -3198,6 +3198,9 @@ impl Workspace {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
+                    if *trusted {
+                        self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
+                    }
                     cx.notify();
                 }
             }

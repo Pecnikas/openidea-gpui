@@ -552,6 +552,14 @@ impl AgentPanel {
         self.load_providers(cx);
     }
 
+    /// The project became trusted: the provider query and the reconcile it failed before are asked again.
+    pub fn project_trusted(&mut self, cx: &mut Context<Self>) {
+        self.load_providers(cx);
+        if self.pinned.is_none() {
+            self.reconcile(cx);
+        }
+    }
+
     /// Forgets what belongs to the previous project when the window opens another folder.
     fn reset_project_state(&mut self) {
         self.tasks.clear();
