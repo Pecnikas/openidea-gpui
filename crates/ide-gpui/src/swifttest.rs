@@ -407,7 +407,7 @@ mod tests {
 
     const LINUX: &str = include_str!("../tests/fixtures/swift-test-linux.txt");
     /// The web version's recording of the same run on macOS.
-    const MACOS: &str = include_str!("../../../src/features/run/testing/fixtures/swift-test.txt");
+    const MACOS: &str = include_str!("../data/swift-test.txt");
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app")

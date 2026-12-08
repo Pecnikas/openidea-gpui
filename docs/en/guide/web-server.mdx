@@ -7,11 +7,14 @@ OpenIDEA can run as a headless web application using `openidea-server --web`. Th
 
 ## Build
 
-Build both the frontend bundle and `openidea-server`:
+<Warning>
+  The web frontend was removed from the repository together with the Tauri app, so this repository no longer builds the
+  frontend bundle that `--web` serves. You need a bundle built from an earlier revision (`--web-dir`).
+</Warning>
+
+Build `openidea-server`:
 
 ```bash
-pnpm install
-pnpm build
 cargo build --release -p ide-host --bin openidea-server
 ```
 

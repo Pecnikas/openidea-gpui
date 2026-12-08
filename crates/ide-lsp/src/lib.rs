@@ -4786,7 +4786,7 @@ impl LspManager {
         }
     }
 
-    /// Called when a server sends `workspace/applyEdit`; installed by `src-tauri`
+    /// Called when a server sends `workspace/applyEdit`; installed by the desktop app
     /// so edits flow through `ide-workspace::Documents`.
     pub fn set_config_hook(&self, hook: Box<ConfigFn>) {
         *self.config_hook.write() = Some(Arc::from(hook));
@@ -4796,7 +4796,7 @@ impl LspManager {
         *self.prepare_hook.write() = Some(Arc::from(hook));
     }
 
-    /// Installed by `src-tauri` to apply the servers enabled / defined in settings.
+    /// Installed by the desktop app to apply the servers enabled / defined in settings.
     pub fn set_servers_hook(&self, hook: Box<ServersFn>) {
         *self.servers_hook.write() = Some(Arc::from(hook));
     }

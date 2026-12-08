@@ -1,4 +1,4 @@
-//! Colours, metrics and fonts of the window, taken from `src/styles/tokens.css` (Islands Dark and Islands Light).
+//! Colours, metrics and fonts of the window, of the Islands Dark and Islands Light themes.
 //!
 //! Views read colours through [`palette`] and sizes from [`metrics`]; the kit's own widgets read the same
 //! values because both palettes are installed into gpui-component's `Theme` (see [`config`]).
@@ -82,7 +82,7 @@ pub fn compact() -> bool {
     COMPACT.get()
 }
 
-/// Sizes of the default density; the heights that differ follow compact mode (`tokens.css` `:root[data-compact]`).
+/// Sizes of the default density; the heights that differ follow compact mode.
 pub mod metrics {
     use gpui_kit::{Pixels, px};
 
@@ -423,7 +423,7 @@ fn mix(base: Hsla, with: Hsla, by: f32) -> Hsla {
     Rgba { r: a.r + (b.r - a.r) * by, g: a.g + (b.g - a.g) * by, b: a.b + (b.b - a.b) * by, a: 1. }.into()
 }
 
-/// The roles of a Solarized palette (`--palette-*` of `tokens.css`).
+/// The roles of a Solarized palette.
 struct Solarized {
     bg: u32,
     panel: u32,
@@ -677,7 +677,7 @@ fn high_contrast() -> Palette {
 
 impl Palette {
     /// The palette of a built-in theme id (an unknown id gets the Islands theme of its kind), with the
-    /// red-green vision adjustment (`[data-red-green]` of `tokens.css`) when `red_green` is on.
+    /// red-green vision adjustment when `red_green` is on.
     pub fn named(id: &str, red_green: bool) -> Palette {
         let (id, _, dark) = builtin(id);
         let mut p = match id {
@@ -735,7 +735,7 @@ pub fn contrast(a: Hsla, b: Hsla) -> f32 {
 
 type Field = fn(&mut Palette) -> &mut Hsla;
 
-/// The palette colour each design token of `src/styles/tokens.css` sets, for themes from plugins.
+/// The palette colour each design token sets, for themes from plugins.
 static TOKENS: &[(&str, Field)] = &[
     ("--bg-frame", |p| &mut p.frame),
     ("--bg-island", |p| &mut p.island),

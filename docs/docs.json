@@ -216,9 +216,7 @@
                 "pages": [
                   "en/contribute/architecture/overview",
                   "en/contribute/architecture/boundaries",
-                  "en/contribute/architecture/ipc",
                   "en/contribute/architecture/crates",
-                  "en/contribute/architecture/frontend",
                   "en/contribute/architecture/code-intelligence",
                   "en/contribute/architecture/plugin-host",
                   "en/contribute/architecture/remote"
@@ -226,15 +224,11 @@
               },
               {
                 "group": "Guidelines",
-                "pages": [
-                  "en/contribute/guidelines/ui",
-                  "en/contribute/guidelines/i18n",
-                  "en/contribute/guidelines/code-style"
-                ]
+                "pages": ["en/contribute/guidelines/code-style"]
               },
               {
                 "group": "Testing",
-                "pages": ["en/contribute/testing/unit-e2e", "en/contribute/testing/smoke", "en/contribute/testing/perf"]
+                "pages": ["en/contribute/testing/smoke"]
               }
             ]
           },
@@ -446,9 +440,7 @@
                 "pages": [
                   "zh/contribute/architecture/overview",
                   "zh/contribute/architecture/boundaries",
-                  "zh/contribute/architecture/ipc",
                   "zh/contribute/architecture/crates",
-                  "zh/contribute/architecture/frontend",
                   "zh/contribute/architecture/code-intelligence",
                   "zh/contribute/architecture/plugin-host",
                   "zh/contribute/architecture/remote"
@@ -456,15 +448,11 @@
               },
               {
                 "group": "规范",
-                "pages": [
-                  "zh/contribute/guidelines/ui",
-                  "zh/contribute/guidelines/i18n",
-                  "zh/contribute/guidelines/code-style"
-                ]
+                "pages": ["zh/contribute/guidelines/code-style"]
               },
               {
                 "group": "测试",
-                "pages": ["zh/contribute/testing/unit-e2e", "zh/contribute/testing/smoke", "zh/contribute/testing/perf"]
+                "pages": ["zh/contribute/testing/smoke"]
               }
             ]
           },

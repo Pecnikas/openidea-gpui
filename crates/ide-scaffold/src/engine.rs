@@ -15,27 +15,6 @@ use std::process::Command;
 
 pub type Emit<'a> = &'a dyn Fn(ScaffoldEvent);
 
-/// Text of this crate the UI shows (translated there), besides the definitions'.
-#[cfg(test)]
-pub(crate) const SHOWN: &[&str] = &[
-    "Downloading the project",
-    "Extracting",
-    "Writing files",
-    "Creating Git repository",
-    "Enter a project name",
-    "The name contains characters a folder name cannot have",
-    "Language:",
-    "Type:",
-    "Packaging:",
-    "Configuration:",
-    "Dependencies:",
-    "Extensions:",
-    "Application type:",
-    "Build system:",
-    "Test framework:",
-    "Features:",
-];
-
 fn unknown(id: &str) -> IdeError {
     IdeError::new(ErrorKind::NotFound, format!("Unknown project generator `{id}`"))
 }

@@ -55,39 +55,32 @@ Keep the description short and in plain words. If it doesn't fit in a few senten
 
 This section is required. Include:
 
-- the commands you actually ran and their results (tests, clippy, `pnpm e2e`, a smoke test…);
+- the commands you actually ran and their results (tests, clippy, a smoke test…);
 - what else the change could affect, and how you checked it;
 - **visible UI changes:** before/after screenshots; **multi-step interactions:** a recording;
 - **backend changes:** logs or command output.
 
 Screenshots are not needed for UI that goes away with a removed feature, copy-only changes or non-visual changes; write "No visible change" and say what you checked instead. [`AGENTS.md`](https://github.com/l0ng-ai/openidea/blob/main/AGENTS.md#issues--prs) lists the evidence for each kind of change: failing-then-passing tests, smoke output, before/after performance numbers, real-machine logs for platform-only changes, and so on.
 
-A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when it is opened or edited. If **How it was verified** is missing or empty, or the PR changes UI files (`.tsx` or `.css` under `src/`, tests excluded) and the section has no screenshot or recording and doesn't say "No visible change", it comments and adds `needs-info`; once you fix it, it removes its comment and the label. It reads the title, the description and the list of changed file names, never your code.
+A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when it is opened or edited. If **How it was verified** is missing or empty, or the PR changes UI files and the section has no screenshot or recording and doesn't say "No visible change", it comments and adds `needs-info`; once you fix it, it removes its comment and the label. It reads the title, the description and the list of changed file names, never your code.
 
 ### Checks to run
 
 | You touched             | Run                                                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Rust                    | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` |
-| IPC types               | `pnpm gen:bindings`, and commit `src/bindings.ts`                                                                   |
-| Frontend                | `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm knip`, `pnpm test`, `pnpm build`; `pnpm e2e` for UI flows |
 | Plugins, SDK or `wit/`  | `plugins/build.sh`, `cargo test -p ide-host --test plugins`                                                         |
-| UI or runtime behaviour | Verify in the running app (`pnpm tauri dev`)                                                                        |
-
-See [Unit and E2E tests](/en/contribute/testing/unit-e2e) for details.
+| UI or runtime behaviour | Verify in the running app (`cargo run -p ide-gpui`)                                                                 |
 
 ### What CI runs
 
-`.github/workflows/ci.yml` first classifies the changed files, so a docs-only or frontend-only PR skips the jobs it can't affect:
+`.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
-- **Rust** on macOS, Ubuntu and Windows: `cargo fmt --check` (Linux), clippy with `-D warnings`, `cargo nextest run --workspace`, and a check that `src/bindings.ts` is up to date.
-- **Remote server**: a static Linux (musl) build of `openidea-server`.
-- **Plugins**: format, clippy (host and `wasm32-wasip2`) and tests of the SDK, the official plugins and the test fixtures; plugin web pages typechecked and tested; `plugins/build.sh --check`.
-- **Cargo deny**: `cargo deny check` (licences, advisories, sources).
-- **Frontend**: typecheck, lint, format check, knip, tests, build.
-- **E2E**: `pnpm e2e` in Chromium.
+- **Linux**: `cargo build -p ide-gpui`, tests of the rest of the workspace, then `ide-host` and `ide-lsp` tests one test binary at a time.
+- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`.
+- **macOS arm64**: `cargo build -p ide-gpui`.
 
-`.github/workflows/language-smoke.yml` runs the [language smoke tests](/en/contribute/testing/smoke) when crates, `languages/`, `fixtures/`, the run/debugger features, `src/platform/` or `smoke/` change.
+`.github/workflows/e2e.yml` (Real-server e2e) runs nightly and by hand the `#[ignore]`d [language smoke tests](/en/contribute/testing/smoke) and other real-server tests.
 
 ## Product decisions
 

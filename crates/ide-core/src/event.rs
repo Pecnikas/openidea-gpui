@@ -1,9 +1,8 @@
 //! The backend → UI event bus.
 //!
-//! Feature crates emit through an [`EventSink`]; `src-tauri` implements it by
-//! forwarding to the webview as the single `ide://event` Tauri event. High
-//! volume streams (terminal bytes, search hits, process output) do *not* use
-//! this bus; they use per-request `tauri::ipc::Channel`s.
+//! Feature crates emit through an [`EventSink`]; the desktop app implements it.
+//! High volume streams (terminal bytes, search hits, process output) do *not* use
+//! this bus; they use per-request channels.
 
 use crate::{DebugSessionId, Diagnostic, DocId, RunId, ServerId, TaskId, TerminalId, TextChange};
 use serde::{Deserialize, Serialize};

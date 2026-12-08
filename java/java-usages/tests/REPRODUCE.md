@@ -76,7 +76,7 @@ export PATH=/path/to/jdk25/bin:$PATH
 python3 java/java-usages/tests/read-write.py /path/to/jdtls /path/to/lombok.jar > /tmp/read-write.json
 ```
 
-Then launch the desktop app with `pnpm tauri dev` and open the same Java/Lombok
+Then launch the desktop app with `cargo run -p ide-gpui` and open the same Java/Lombok
 fixture. Check Read only, Write only, both toggles and Open in Find Window. The
 chosen mode and exact source ranges must survive transfer. Select a Java access
 mode, then run a non-Java search: it must show a plain count and no access toolbar.

@@ -139,7 +139,7 @@ components:
 
 The interface is a workbench, not a showroom. Code, trees, logs and diffs are the work. The chrome around them stays quiet, so the eye goes to the content and a long session stays calm.
 
-The visual language is the JetBrains new UI in its **Islands** form, and this document records it rather than inventing one. The tokens in `src/styles/tokens.css` take their values from the Islands Light and Islands Dark theme JSON and editor schemes, at 100% zoom. Component metrics follow the matching IntelliJ theme keys (a Swing `arc` is a diameter, so the CSS radius is half of it), and component CSS names the key it follows. Behaviour follows IDEA as well, from focus and selection to dialogs and drag and drop. Users bring their JetBrains muscle memory, so a layout, metric or state that looks or behaves differently from IDEA counts as a bug, not a style choice.
+The visual language is the JetBrains new UI in its **Islands** form, and this document records it rather than inventing one. The colours and metrics in `crates/ide-gpui/src/theme.rs` take their values from the Islands Light and Islands Dark theme JSON and editor schemes, at 100% zoom. Component metrics follow the matching IntelliJ theme keys (a Swing `arc` is a diameter, so the CSS radius is half of it), and the code names the key it follows. Behaviour follows IDEA as well, from focus and selection to dialogs and drag and drop. Users bring their JetBrains muscle memory, so a layout, metric or state that looks or behaves differently from IDEA counts as a bug, not a style choice.
 
 Every panel sits on a grey frame as a rounded island (10px corners, 6px gaps). Depth comes from that tonal step, not from decoration. The density is that of a professional desktop tool: 13px UI text, 24px rows, 28px controls, with a compact mode that tightens all of them.
 
@@ -149,7 +149,7 @@ Expression is kept to precise details: one blue accent, controls with no frame u
 
 ### Named Rules
 
-**The IDEA Reference Rule.** When tokens and this document don't answer a question, the answer is what IntelliJ IDEA does in the Islands theme, with the same metric and the same state behaviour. Take the value from the theme key, add it as a token, and name the key in a CSS comment.
+**The IDEA Reference Rule.** When tokens and this document don't answer a question, the answer is what IntelliJ IDEA does in the Islands theme, with the same metric and the same state behaviour. Take the value from the theme key, add it as a token, and name the key in a code comment.
 
 **Key Characteristics:**
 
@@ -159,7 +159,7 @@ Expression is kept to precise details: one blue accent, controls with no frame u
 - High density on a 4px grid. Compact mode is a first-class variant.
 - Controls are quiet at rest: toolbar buttons and chips have no frame until hover.
 - Semantic colour (status, VCS, diff, syntax) carries meaning and is never decoration.
-- Every colour and metric is a token in `src/styles/tokens.css`. Tokens are the public theme API for plugins.
+- Every colour and metric comes from `crates/ide-gpui/src/theme.rs`.
 
 ## Colors
 
@@ -193,7 +193,7 @@ A near-neutral grey ramp with one cool blue accent. Status, VCS and syntax colou
 
 **The One Accent Rule.** Workbench Blue is the only accent. Every other hue in the UI belongs to a functional vocabulary (status, VCS, diff, syntax, charts) and means something specific. If a new colour has no meaning to carry, it doesn't ship.
 
-**The Token Only Rule.** Components never contain hex, `rgb()` or named colour literals. A new colour is a new token with a value in every theme variant, named for its purpose. Run `pnpm gen:theme-docs` afterwards.
+**The Token Only Rule.** Components never contain hex, `rgb()` or named colour literals. A new colour is a new token with a value in every theme variant, named for its purpose.
 
 ## Typography
 
@@ -248,7 +248,7 @@ Corners scale with the size of the surface. Small controls get 4px (buttons, fie
 
 ## Components
 
-Quiet and dependable. Components don't call attention to themselves, they behave the same everywhere, and they come from `src/ui/` primitives before anything custom.
+Quiet and dependable. Components don't call attention to themselves, they behave the same everywhere, and they come from `gpui-kit` widgets and existing views before anything custom.
 
 ### Buttons
 
@@ -302,14 +302,14 @@ The edge bars of tool window buttons are 58px wide on Frame Grey, with icons ove
 
 ### Do:
 
-- **Do** match IntelliJ IDEA's Islands theme for any metric or state that isn't tokenized yet. Take the value from the theme key and name the key in a CSS comment (for example `Button.arc 8 (radius 4)`).
-- **Do** take every colour and metric from `src/styles/tokens.css`, and add a token for every theme variant when you need a new one.
+- **Do** match IntelliJ IDEA's Islands theme for any metric or state that isn't tokenized yet. Take the value from the theme key and name the key in a code comment (for example `Button.arc 8 (radius 4)`).
+- **Do** take every colour and metric from `crates/ide-gpui/src/theme.rs`, and add a token for every theme variant when you need a new one.
 - **Do** separate regions with a tonal step (frame against island) or a 1px hairline, never with a shadow.
 - **Do** keep toolbar buttons and chips without a frame at rest, with the toolbar hover wash over the full hit target.
 - **Do** draw frames and focus rings as inset box-shadows (1px at rest, doubled on focus), and keep the 2px Workbench Blue focus outline visible.
 - **Do** check every surface in Islands Light and Islands Dark at least, as the contribution guidelines require. Check High Contrast and compact density whenever a change touches colour or metrics.
 - **Do** keep transitions to state changes: 80ms (`--dur-fast`), 140ms (`--dur`) or at most 220ms (`--dur-slow`) with `--ease`, and none under reduced motion.
-- **Do** use icons from the `src/ui/icons.tsx` registry, drawn in `currentColor`.
+- **Do** use icons from `crates/ide-gpui/src/icons`, drawn in `currentColor`.
 
 ### Don't:
 
@@ -319,5 +319,5 @@ The edge bars of tool window buttons are 58px wide on Frame Grey, with icons ove
 - **Don't** add attention-seeking animation: no bounces, no staggered entrances, and no state transition over 220ms. Looping animation is only for activity that is really happening (spinners, progress, loading shimmer, a running pulse, the caret), never decoration.
 - **Don't** put shadows on docked panels, islands, rows or controls.
 - **Don't** use sizes off the 11/12/13/15px scale, or hard-code a font size users can change.
-- **Don't** use hex, `rgb()` or named colours in component CSS or inline styles.
+- **Don't** use hex, `rgb()` or named colours in views.
 - **Don't** use emoji as icons or decoration, or inline ad-hoc SVG in a feature.

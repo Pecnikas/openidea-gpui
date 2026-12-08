@@ -45,7 +45,7 @@ jobs:
                 const ui = files
                   .filter(f => f.status !== 'removed')
                   .map(f => f.filename)
-                  .filter(name => /^src\/.*\.(tsx|css)$/.test(name) && !/\.(test|spec)\.tsx$/.test(name));
+                  .filter(name => /^crates\/ide-gpui\/src\/.*\.rs$/.test(name));
                 if (ui.length) {
                   const shown = ui.slice(0, 3).map(n => `\`${n}\``).join(', ') + (ui.length > 3 ? ', …' : '');
                   problems.push(`This PR changes UI files (${shown}). Add before/after screenshots, or a recording for interactions, to **How it was verified**; if nothing users see changed, write "No visible change" and say what you checked.`);

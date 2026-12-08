@@ -1,5 +1,4 @@
-//! `cargo bench -p ide-host`: the plugin runtime budgets, checked by `pnpm perf:rust` against
-//! `perf/budgets.json` › rust (`plugins/…`).
+//! `cargo bench -p ide-host`: the plugin runtime benchmarks.
 //!
 //! - `load_50`: start-up load of 50 installed plugins (20 with code, 10
 //!   languages with a syntax provider, 10 icon themes, 10 declarations only),

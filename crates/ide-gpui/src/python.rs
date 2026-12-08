@@ -662,8 +662,8 @@ pub fn pytest_group_of(leaf: &[String], path: &[String]) -> bool {
 
 /// What the IDE's reporters print before each record; the test tree reads these lines, the console hides them.
 pub const RECORD_MARK: &str = "@@openidea:test@@";
-const UNITTEST_REPORTER: &str = include_str!("../../../src/features/run/testing/unittestReporter.py");
-const DOCTEST_REPORTER: &str = include_str!("../../../src/features/run/testing/doctestReporter.py");
+const UNITTEST_REPORTER: &str = include_str!("../data/unittestReporter.py");
+const DOCTEST_REPORTER: &str = include_str!("../data/doctestReporter.py");
 const UNITTEST_VAR: &str = "OPENIDEA_UNITTEST_REPORTER";
 const DOCTEST_VAR: &str = "OPENIDEA_DOCTEST_REPORTER";
 

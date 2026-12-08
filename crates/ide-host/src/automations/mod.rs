@@ -1,6 +1,6 @@
 //! Host-owned Agent Automation scheduler (`AutomationService`).
 //!
-//! Runs identically inside the desktop `Host` (`src-tauri`), `openidea-server --daemon` (remote
+//! Runs identically inside the desktop `Host`, `openidea-server --daemon` (remote
 //! development over SSH / WSL / Dev Containers), and headless `openidea-server --scheduler`.
 
 pub mod boot;
