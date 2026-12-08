@@ -25,6 +25,7 @@ actions!(
         ViewTodo,
         ViewGitHubActions,
         ViewPullRequests,
+        ViewLogcat,
         ViewStructure,
         ViewBookmarks,
         ViewTerminal,
@@ -131,6 +132,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::irb::ExecuteSelectionInIrbConsole, |this, _, cx| {
         crate::irb::execute_selection(this, cx)
     });
+    on!(true, ViewLogcat, |this, window, cx| this.open_tool(ToolId::Logcat, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -334,6 +336,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("TODO", ViewTodo),
         MenuItem::action("GitHub Actions", ViewGitHubActions),
         MenuItem::action("Pull Requests", ViewPullRequests),
+        MenuItem::action("Logcat", ViewLogcat),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),

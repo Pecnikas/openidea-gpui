@@ -1,0 +1,613 @@
+//! The Logcat tool window (`features/logcat`): what an Android device prints, through `adb logcat` (`ide-android`),
+//! live, with its time, pid, tag and message coloured by level. The device picker lists what `adb devices -l` reports;
+//! one stream runs for the chosen device, off the UI thread, and stops when another device is chosen or the window goes.
+
+use crate::icons;
+use crate::theme::{self, metrics};
+use futures::StreamExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_android::{AndroidDevice, LogcatLevel, LogcatLine};
+use ide_core::CancellationToken;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// Kept lines; a chatty device must not grow the buffer without bound.
+pub const MAX_LINES: usize = 20_000;
+
+/// A line plus the identity the list needs: old lines leave from the front, so an index is not stable.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub id: u64,
+    pub line: Rc<LogcatLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Running,
+    /// The stream stopped with this message.
+    Stopped(String),
+}
+
+/// "11-04 12:52:39.123" → "12:52:39.123": the date is the same for the whole session.
+pub fn short_time(time: &str) -> &str {
+    time.get(6..).filter(|_| time.len() > 6).unwrap_or(time)
+}
+
+/// What the picker shows for a device: its model and serial, and why it cannot be used when it cannot.
+pub fn device_label(device: &AndroidDevice) -> String {
+    match &device.model {
+        Some(model) if !model.trim().is_empty() => format!("{model} ({})", device.serial),
+        _ => device.serial.clone(),
+    }
+}
+
+/// The text colour of a line of `level`, as Android Studio: errors red, warnings amber, info plain, the rest muted.
+pub fn level_color(level: LogcatLevel, p: &theme::Palette) -> Hsla {
+    match level {
+        LogcatLevel::Verbose | LogcatLevel::Debug | LogcatLevel::Unknown => p.fg_subtle,
+        LogcatLevel::Info => p.fg,
+        LogcatLevel::Warn => p.warning,
+        LogcatLevel::Error | LogcatLevel::Fatal => p.danger,
+    }
+}
+
+/// The running `adb logcat`: dropping it cancels the stream, which kills the process.
+struct Stream {
+    cancel: CancellationToken,
+    _task: Task<()>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+enum Event {
+    Lines(Vec<LogcatLine>),
+    End(Result<(), String>),
+}
+
+pub struct LogcatPanel {
+    focus: FocusHandle,
+    devices: Vec<AndroidDevice>,
+    devices_error: Option<String>,
+    loading_devices: bool,
+    /// `adb -s` value of the device being watched.
+    serial: Option<String>,
+    paused: bool,
+    status: Status,
+    lines: VecDeque<Row>,
+    /// Lines received while paused, applied on resume.
+    pending: Vec<Row>,
+    next_id: u64,
+    list: ListState,
+    /// The rows the list shows, in order: the lines that pass the filters.
+    shown: Vec<Row>,
+    stream: Option<Stream>,
+    devices_task: Option<Task<()>>,
+    started: bool,
+    /// Where the device picker opened, while it is open.
+    picker: Option<Point<Pixels>>,
+}
+
+impl LogcatPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        list.set_follow_mode(FollowMode::Tail);
+        Self {
+            focus: cx.focus_handle(),
+            devices: Vec::new(),
+            devices_error: None,
+            loading_devices: false,
+            serial: None,
+            paused: false,
+            status: Status::Idle,
+            lines: VecDeque::new(),
+            pending: Vec::new(),
+            next_id: 0,
+            list,
+            shown: Vec::new(),
+            stream: None,
+            devices_task: None,
+            started: false,
+            picker: None,
+        }
+    }
+
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub fn devices(&self) -> &[AndroidDevice] {
+        &self.devices
+    }
+
+    pub fn devices_error(&self) -> Option<&str> {
+        self.devices_error.as_deref()
+    }
+
+    pub fn loading_devices(&self) -> bool {
+        self.loading_devices
+    }
+
+    pub fn serial(&self) -> Option<&str> {
+        self.serial.as_deref()
+    }
+
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// The buffered lines, oldest first.
+    pub fn lines(&self) -> Vec<LogcatLine> {
+        self.lines.iter().map(|r| (*r.line).clone()).collect()
+    }
+
+    /// The lines the window shows, oldest first.
+    pub fn shown(&self) -> Vec<LogcatLine> {
+        self.shown.iter().map(|r| (*r.line).clone()).collect()
+    }
+
+    pub fn following(&self) -> bool {
+        self.list.is_following_tail()
+    }
+
+    /// Asks `adb devices -l` again; the watched device stays chosen while it is still online.
+    pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.loading_devices = true;
+        cx.notify();
+        let list = cx.background_spawn(async move { ide_android::devices() });
+        self.devices_task = Some(cx.spawn(async move |this, cx| {
+            let result = list.await;
+            this.update(cx, |this, cx| {
+                this.loading_devices = false;
+                match result {
+                    Ok(devices) => {
+                        this.devices_error = None;
+                        this.set_devices(devices, cx);
+                    }
+                    Err(e) => {
+                        this.devices = Vec::new();
+                        this.devices_error = Some(e.message);
+                        this.select(None, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn set_devices(&mut self, devices: Vec<AndroidDevice>, cx: &mut Context<Self>) {
+        let usable: Vec<String> = devices.iter().filter(|d| d.is_online()).map(|d| d.serial.clone()).collect();
+        self.devices = devices;
+        let keep = self.serial.clone().filter(|s| usable.contains(s));
+        self.select(keep.or_else(|| usable.first().cloned()), cx);
+    }
+
+    /// Watches `serial` (an online device of the list), or nothing.
+    pub fn select(&mut self, serial: Option<String>, cx: &mut Context<Self>) {
+        // A stream that ended (device unplugged and back) starts again.
+        if self.serial == serial && (serial.is_none() || self.status == Status::Running) {
+            return;
+        }
+        if self.serial != serial {
+            self.clear(cx);
+        }
+        self.serial = serial.clone();
+        self.stream = None;
+        self.status = Status::Idle;
+        if let Some(serial) = serial {
+            self.start(serial, cx);
+        }
+        cx.notify();
+    }
+
+    fn start(&mut self, serial: String, cx: &mut Context<Self>) {
+        let cancel = CancellationToken::new();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
+        let (who, stop) = (serial, cancel.clone());
+        // `adb logcat` runs until cancelled: a thread of its own, not one of the shared background workers.
+        std::thread::Builder::new()
+            .name("logcat".into())
+            .spawn(move || {
+                let lines = tx.clone();
+                let result = ide_android::logcat(&who, false, &stop, &mut |batch| {
+                    let _ = lines.unbounded_send(Event::Lines(batch));
+                });
+                let _ = tx.unbounded_send(Event::End(result.map_err(|e| e.message)));
+            })
+            .ok();
+        self.status = Status::Running;
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.next().await {
+                let alive = this
+                    .update(cx, |this, cx| match event {
+                        Event::Lines(batch) => this.append(batch, cx),
+                        Event::End(result) => {
+                            this.status = match result {
+                                Ok(()) => Status::Idle,
+                                Err(message) => Status::Stopped(message),
+                            };
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        });
+        self.stream = Some(Stream { cancel, _task: task });
+    }
+
+    /// Applies a stream batch. While paused the lines wait instead, so resuming shows what happened meanwhile.
+    pub fn append(&mut self, batch: Vec<LogcatLine>, cx: &mut Context<Self>) {
+        let rows: Vec<Row> = batch
+            .into_iter()
+            .map(|line| {
+                self.next_id += 1;
+                Row { id: self.next_id, line: Rc::new(line) }
+            })
+            .collect();
+        if self.paused {
+            self.pending.extend(rows);
+            if self.pending.len() > MAX_LINES {
+                self.pending.drain(..self.pending.len() - MAX_LINES);
+            }
+            return;
+        }
+        self.push(rows);
+        cx.notify();
+    }
+
+    fn push(&mut self, rows: Vec<Row>) {
+        let passing: Vec<Row> = rows.iter().filter(|r| self.passes(&r.line)).cloned().collect();
+        self.lines.extend(rows);
+        let at = self.shown.len();
+        self.shown.extend(passing);
+        self.list.splice(at..at, self.shown.len() - at);
+        if self.lines.len() > MAX_LINES {
+            self.lines.drain(..self.lines.len() - MAX_LINES);
+            let first = self.lines.front().map_or(u64::MAX, |r| r.id);
+            let gone = self.shown.iter().take_while(|r| r.id < first).count();
+            if gone > 0 {
+                self.shown.drain(..gone);
+                self.list.splice(0..gone, 0);
+            }
+        }
+    }
+
+    /// Whether a line passes the filters of the window.
+    fn passes(&self, _line: &LogcatLine) -> bool {
+        true
+    }
+
+    /// Shows the lines that pass the filters again, after a filter changed.
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.shown = self.lines.iter().filter(|r| self.passes(&r.line)).cloned().collect();
+        self.list.reset(self.shown.len());
+        if self.list.is_following_tail() {
+            self.list.scroll_to_end();
+        }
+        cx.notify();
+    }
+
+    pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        self.paused = paused;
+        if !paused && !self.pending.is_empty() {
+            let rows = std::mem::take(&mut self.pending);
+            self.push(rows);
+        }
+        cx.notify();
+    }
+
+    /// Empties the view (the device's own buffer stays).
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.lines.clear();
+        self.pending.clear();
+        self.refilter(cx);
+    }
+
+    /// Scroll to End: back to the last line, following it again.
+    pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.list.scroll_to_end();
+        cx.notify();
+    }
+
+    fn picker_rows(&self) -> Vec<crate::ctxpop::Row> {
+        use crate::ctxpop::Row as Item;
+        let mut rows: Vec<Item> = self
+            .devices
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let row = Item::item(i, device_label(d))
+                    .active(self.serial.as_deref() == Some(d.serial.as_str()))
+                    .when(d.is_online());
+                if d.is_online() { row } else { row.hint(&d.state) }
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(Item::item(usize::MAX, "No devices").when(false));
+        }
+        rows
+    }
+
+    fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.picker = None;
+        if let Some(device) = self.devices.get(index).filter(|d| d.is_online()) {
+            let serial = device.serial.clone();
+            self.select(Some(serial), cx);
+        }
+        cx.notify();
+    }
+
+    fn render_row(&self, row: &Row, cx: &App) -> AnyElement {
+        let p = theme::palette(cx);
+        let line = &row.line;
+        let color = level_color(line.level, p);
+        div()
+            .w_full()
+            .px_2()
+            .flex()
+            .flex_row()
+            .gap_2()
+            .text_color(color)
+            .hover(|d| d.bg(p.hover))
+            .child(div().flex_none().w(px(92.)).text_color(p.fg_subtle).child(short_time(&line.time).to_owned()))
+            .child(div().flex_none().w(px(44.)).flex().justify_end().text_color(p.fg_subtle).child(if line.pid == 0 {
+                String::new()
+            } else {
+                line.pid.to_string()
+            }))
+            .child(div().flex_none().max_w(px(180.)).truncate().text_color(p.fg_muted).child(line.tag.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(line.level == LogcatLevel::Fatal, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(line.message.clone()),
+            )
+            .into_any_element()
+    }
+}
+
+fn tool_button(id: &'static str, icon: &'static str, tip: &'static str, pressed: bool, cx: &App) -> Stateful<Div> {
+    let p = theme::palette(cx);
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .size(px(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(metrics::control_radius())
+        .cursor_pointer()
+        .when(pressed, |d| d.bg(p.selected))
+        .hover(|d| d.bg(p.hover))
+        .tooltip(theme::tooltip(tip))
+        .child(icons::icon(icon, metrics::ICON, cx))
+}
+
+impl Focusable for LogcatPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for LogcatPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.started {
+            self.started = true;
+            self.refresh_devices(cx);
+        }
+        let p = *theme::palette(cx);
+        let chosen = self
+            .serial
+            .as_ref()
+            .and_then(|s| self.devices.iter().find(|d| &d.serial == s))
+            .map(device_label)
+            .unwrap_or_else(|| "No devices".to_owned());
+        let picker = div()
+            .id("logcat-device")
+            .debug_selector(|| "logcat-device".to_owned())
+            .h(px(24.))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .max_w(px(260.))
+            .rounded(metrics::control_radius())
+            .cursor_pointer()
+            .hover(|d| d.bg(p.hover))
+            .tooltip(theme::tooltip("Device"))
+            .child(div().min_w_0().truncate().child(chosen))
+            .child(icons::icon("chevron-down", metrics::ICON, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.picker = Some(window.mouse_position());
+                cx.notify()
+            }));
+        let toolbar = div()
+            .flex_none()
+            .h(px(30.))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(p.border)
+            .child(picker)
+            .child(div().flex_1())
+            .child(
+                tool_button(
+                    "logcat-pause",
+                    if self.paused { "resume" } else { "pause" },
+                    if self.paused { "Resume" } else { "Pause" },
+                    self.paused,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let paused = !this.paused;
+                    this.set_paused(paused, cx)
+                })),
+            )
+            .child(
+                tool_button(
+                    "logcat-end",
+                    "scroll-to-end",
+                    if self.following() { "Following the End" } else { "Scroll to End" },
+                    self.following(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
+            )
+            .child(
+                tool_button("logcat-clear", "trash", "Clear", false, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
+            )
+            .child(
+                tool_button("logcat-refresh", "refresh", "Refresh Devices", false, cx)
+                    .when(!self.loading_devices, |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| this.refresh_devices(cx)))
+                    }),
+            );
+        let empty = |title: &str, detail: &str| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .px_4()
+                .child(div().text_color(p.fg).child(title.to_owned()))
+                .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(detail.to_owned()))
+                .into_any_element()
+        };
+        let body = if let Some(error) = &self.devices_error {
+            empty("No Android devices", error)
+        } else if self.devices.is_empty() {
+            empty(
+                if self.loading_devices { "Looking for devices\u{2026}" } else { "No Android devices" },
+                "Connect a device over USB, or start an emulator. Logcat uses the Android SDK's adb.",
+            )
+        } else if self.shown.is_empty() {
+            empty(if self.lines.is_empty() { "Waiting for output\u{2026}" } else { "No lines match the filter" }, "")
+        } else {
+            let this = cx.entity();
+            list(self.list.clone(), move |i, _, cx| {
+                let panel = this.read(cx);
+                match panel.shown.get(i) {
+                    Some(row) => panel.render_row(row, cx),
+                    None => div().into_any_element(),
+                }
+            })
+            .flex_1()
+            .min_h_0()
+            .font_family(theme::CODE_FONT)
+            .text_size(metrics::fs_code())
+            .into_any_element()
+        };
+        let count = if self.shown.len() == self.lines.len() {
+            self.lines.len().to_string()
+        } else {
+            format!("{} / {}", self.shown.len(), self.lines.len())
+        };
+        let status = div()
+            .flex_none()
+            .h(px(22.))
+            .px_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .border_t_1()
+            .border_color(p.border)
+            .text_size(metrics::fs_small())
+            .text_color(p.fg_muted)
+            .child(match &self.status {
+                Status::Running => "Streaming",
+                Status::Stopped(_) => "Stopped",
+                Status::Idle => "Idle",
+            })
+            .when(self.paused, |d| d.child(div().text_color(p.warning).child("Paused")))
+            .child(div().flex_1())
+            .when_some(
+                match &self.status {
+                    Status::Stopped(message) => Some(message.clone()),
+                    _ => None,
+                },
+                |d, message| d.child(div().min_w_0().truncate().text_color(p.danger).child(message)),
+            )
+            .child(count);
+        let rows = self.picker_rows();
+        let menu = self.picker.map(|at| {
+            let (pick, close) = (cx.entity(), cx.entity());
+            crate::ctxpop::menu(
+                "logcat-devices",
+                at,
+                &rows,
+                move |i| {
+                    let panel = pick.clone();
+                    Box::new(move |_, _, cx| panel.update(cx, |this, cx| this.pick(i, cx)))
+                },
+                move |_, cx| {
+                    close.update(cx, |this, cx| {
+                        this.picker = None;
+                        cx.notify()
+                    })
+                },
+                cx,
+            )
+        });
+        div()
+            .id("logcat")
+            .key_context("Logcat")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_size(metrics::fs_ui())
+            .child(toolbar)
+            .child(body)
+            .child(status)
+            .children(menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_time_drops_the_date() {
+        assert_eq!(short_time("11-04 12:52:39.123"), "12:52:39.123");
+        assert_eq!(short_time(""), "");
+    }
+
+    #[test]
+    fn a_device_is_named_by_its_model_and_serial() {
+        let d = AndroidDevice {
+            serial: "emulator-5554".into(),
+            state: "device".into(),
+            model: Some("sdk_gphone64_x86_64".into()),
+            product: None,
+            device: None,
+            transport_id: None,
+        };
+        assert_eq!(device_label(&d), "sdk_gphone64_x86_64 (emulator-5554)");
+        assert_eq!(device_label(&AndroidDevice { model: None, ..d }), "emulator-5554");
+    }
+}
