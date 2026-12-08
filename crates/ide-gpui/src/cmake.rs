@@ -96,7 +96,9 @@ pub struct Database {
 
 impl Database {
     pub fn of(configs: &[RunConfig]) -> Self {
-        let configure = active_configure(configs);
+        // A Meson project's setup writes its database the same way.
+        let meson = || configs.iter().find(|c| c.kind == "meson" && c.args.first().is_some_and(|a| a == "setup"));
+        let configure = active_configure(configs).or_else(meson);
         Self {
             dir: configure.and_then(|c| c.extras.params.get("buildDir")).cloned(),
             unconfigured: configure.and_then(|c| c.extras.params.get(NEEDS_CONFIGURE)).is_some_and(|v| v == "true"),

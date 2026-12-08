@@ -1292,6 +1292,9 @@ static CMAKE_APPLICATION: Type = Type {
     from: |c| Some(params(&[("executable", c.command.clone()), ("programArgs", join_args(&c.args))])),
 };
 
+/// A Meson executable, as a CMake Application: built by the before launch step the detection added.
+static MESON_APPLICATION: Type = Type { id: "meson-application", label: "Meson Application", ..CMAKE_APPLICATION };
+
 static MAKE: Type = Type {
     id: "make",
     label: "Makefile",
@@ -1317,7 +1320,7 @@ static MAKE: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 20] = [
+pub static TYPES: [&Type; 21] = [
     &SHELL,
     &PROGRAM,
     &CARGO,
@@ -1337,6 +1340,7 @@ pub static TYPES: [&Type; 20] = [
     &ANDROID,
     &CC,
     &CMAKE_APPLICATION,
+    &MESON_APPLICATION,
     &MAKE,
 ];
 
@@ -1354,7 +1358,7 @@ impl Type {
     pub fn form_params(&self, config: &RunConfig) -> Option<Params> {
         let own = &config.extras.params;
         // A CMake target's params are the detection's own (its sources): the form's come from its command line.
-        if self.id == "cmake-application" {
+        if matches!(self.id, "cmake-application" | "meson-application") {
             let mut merged = own.clone();
             for (key, value) in (self.from)(config)? {
                 merged.entry(key).or_insert(value);

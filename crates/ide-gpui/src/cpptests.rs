@@ -14,6 +14,8 @@ pub enum CppFramework {
     Catch2,
     Doctest,
     Ctest,
+    /// `meson test`.
+    Meson,
 }
 
 impl CppFramework {
@@ -24,6 +26,7 @@ impl CppFramework {
             "catch2" => Some(Self::Catch2),
             "doctest" => Some(Self::Doctest),
             "ctest" => Some(Self::Ctest),
+            "meson" => Some(Self::Meson),
             _ => None,
         }
     }
@@ -350,12 +353,67 @@ impl LineParser for CtestParser {
     }
 }
 
+// --- meson test ---
+
+static MESON_RESULT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*\d+/\d+\s+(\S.*?)\s+(OK|FAIL|SKIP|TIMEOUT|ERROR|EXPECTEDFAIL|UNEXPECTEDPASS|INTERRUPT)\s+(\d+(?:\.\d+)?)s\b")
+        .unwrap()
+});
+
+/// `meson test`'s result lines (`2/3 hello:fails   FAIL   0.01s   exit status 1`), a leaf per test under its
+/// project; with `--print-errorlogs`, the log printed after a failed test goes to that test. The summary of
+/// failures at the end repeats results already shown.
+#[derive(Default)]
+pub struct MesonParser {
+    failed_output: Option<Vec<String>>,
+    summary: bool,
+}
+
+impl LineParser for MesonParser {
+    fn feed(&mut self, line: &str) -> Vec<Event> {
+        if self.summary {
+            return Vec::new();
+        }
+        if line.trim() == "Summary of Failures:" {
+            self.summary = true;
+            return Vec::new();
+        }
+        if let Some(m) = MESON_RESULT.captures(line) {
+            let path: Vec<String> = match m[1].split_once(':') {
+                Some((project, name)) => vec![project.to_owned(), name.trim().to_owned()],
+                None => vec![m[1].to_owned()],
+            };
+            let status = match &m[2] {
+                "OK" | "EXPECTEDFAIL" => Status::Passed,
+                "SKIP" => Status::Skipped,
+                _ => Status::Failed,
+            };
+            let ms = m[3].parse::<f64>().ok().map(|s| (s * 1000.).round());
+            self.failed_output = (status == Status::Failed).then(|| path.clone());
+            return vec![result(path, status, ms)];
+        }
+        let Some(path) = self.failed_output.clone() else { return Vec::new() };
+        // The separators around the log, and the environment line, are meson's own.
+        let ornament = line.trim().chars().all(|c| matches!(c, '―' | '✀' | ' ')) || line.starts_with(">>> ");
+        if ornament || line.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        if let Some(at) = source_at(line) {
+            events.push(location(&path, &at));
+        }
+        events.push(Event::Output { path, line: line.to_owned() });
+        events
+    }
+}
+
 pub fn parser(framework: CppFramework) -> Box<dyn LineParser> {
     match framework {
         CppFramework::Gtest => Box::<GtestParser>::default(),
         CppFramework::Catch2 => Box::<Catch2Parser>::default(),
         CppFramework::Doctest => Box::<DoctestParser>::default(),
         CppFramework::Ctest => Box::<CtestParser>::default(),
+        CppFramework::Meson => Box::<MesonParser>::default(),
     }
 }
 
@@ -462,7 +520,7 @@ pub fn filter(framework: CppFramework, test: &Declaration) -> Vec<String> {
             vec![if test.macro_name == "TEMPLATE_TEST_CASE" { format!("{spec} - *") } else { spec }]
         }
         CppFramework::Doctest => vec![format!("--test-case={}", escape_spec(first, DOCTEST_SPECIAL))],
-        CppFramework::Ctest => Vec::new(),
+        CppFramework::Ctest | CppFramework::Meson => Vec::new(),
     }
 }
 
@@ -527,6 +585,7 @@ pub fn rerun_args(framework: CppFramework, args: &[String], failed: &[&Vec<Strin
     for path in failed {
         let name = match framework {
             CppFramework::Gtest => path.join("."),
+            CppFramework::Meson => path.join(":"),
             _ => path.last()?.clone(),
         };
         if !names.contains(&name) {
@@ -566,6 +625,23 @@ pub fn rerun_args(framework: CppFramework, args: &[String], failed: &[&Vec<Strin
             out = kept;
             let alternatives: Vec<String> = names.iter().map(|n| regex_escape(n)).collect();
             out.extend(["-R".to_owned(), format!("^({})$", alternatives.join("|"))]);
+        }
+        CppFramework::Meson => {
+            // `meson test [options] [tests]`: the tests named before go, the options stay.
+            const VALUED: &[&str] = &["-C", "--suite", "--no-suite", "--setup", "--num-processes", "-t"];
+            const MORE_VALUED: &[&str] = &["--timeout-multiplier", "--wrapper", "--repeat", "--test-args"];
+            let mut kept = Vec::new();
+            let mut it = args.iter().enumerate();
+            while let Some((i, a)) = it.next() {
+                if i == 0 && a == "test" || a.starts_with('-') {
+                    kept.push(a.clone());
+                    if VALUED.contains(&a.as_str()) || MORE_VALUED.contains(&a.as_str()) {
+                        kept.extend(it.next().map(|(_, v)| v.clone()));
+                    }
+                }
+            }
+            out = kept;
+            out.extend(names.iter().cloned());
         }
     }
     Some(out)
@@ -813,5 +889,40 @@ TEST_CASE_METHOD(Fixture, "uses the fixture") {}
             Some(p(&["--test-dir", "build", "-R", r"^(Math\.Fails|a\+b)$"]))
         );
         assert_eq!(rerun_args(CppFramework::Gtest, &[], &[]), None);
+        let h = p(&["hello", "fails"]);
+        assert_eq!(
+            rerun_args(CppFramework::Meson, &p(&["test", "-C", "build", "--print-errorlogs", "hello:old"]), &[&h]),
+            Some(p(&["test", "-C", "build", "--print-errorlogs", "hello:fails"]))
+        );
+    }
+
+    const MESON: &str = "ninja: no work to do.
+1/3 hello:passes  OK              0.01s
+2/3 hello:skipped SKIP            0.01s   exit status 77
+3/3 hello:fails   FAIL            0.01s   exit status 1
+>>> MALLOC_PERTURB_=57 /b/build/check
+――――――――――――― ✀  ―――――――――――――
+stderr:
+check.c:1: expected 2, got 3
+――――――――――――――――――――――――――――
+
+
+Summary of Failures:
+
+3/3 hello:fails   FAIL            0.01s   exit status 1
+
+Ok:                1
+Fail:              1
+";
+
+    #[test]
+    fn meson_results_become_leaves_under_their_project() {
+        let r = parse(CppFramework::Meson, MESON);
+        assert_eq!(own(&r, &["hello", "passes"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["hello", "skipped"]), Some(Status::Skipped));
+        assert_eq!(own(&r, &["hello", "fails"]), Some(Status::Failed));
+        let fails = node(&r, &["hello", "fails"]);
+        assert_eq!(fails.ms, Some(10.));
+        assert_eq!(fails.output, ["stderr:", "check.c:1: expected 2, got 3"]);
     }
 }

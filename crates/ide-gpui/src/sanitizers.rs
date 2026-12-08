@@ -297,7 +297,7 @@ pub type Feed = Arc<Mutex<Reports>>;
 /// A C/C++ configuration's run: the sanitizer options that keep reports symbolised, with a stack trace for
 /// UndefinedBehaviorSanitizer, unless the configuration or the IDE's environment sets them.
 pub fn with_defaults(mut config: RunConfig) -> RunConfig {
-    if !matches!(config.kind.as_str(), "cmake-application" | "ctest") {
+    if !matches!(config.kind.as_str(), "cmake-application" | "meson-application" | "ctest") {
         return config;
     }
     for (name, value) in [("ASAN_OPTIONS", "symbolize=1"), ("UBSAN_OPTIONS", "print_stacktrace=1")] {

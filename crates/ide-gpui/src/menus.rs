@@ -39,6 +39,7 @@ actions!(
         RebuildProject,
         ReloadCMakeProject,
         ResetCMakeCache,
+        GenerateCompilationDatabase,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -262,6 +263,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(cmake, ResetCMakeCache, |this, _, cx| {
         this.show_tool(ToolId::Run, cx);
         this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(true, cx));
+    });
+    let makefile = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_makefile();
+    on!(makefile, GenerateCompilationDatabase, |this, _, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.generate_compile_database(cx));
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
@@ -520,6 +525,7 @@ pub fn menus() -> Vec<Menu> {
             ],
             disabled: false,
         }),
+        MenuItem::action("Generate Compilation Database", GenerateCompilationDatabase),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),

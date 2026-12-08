@@ -1671,3 +1671,65 @@ fn a_cpp_executable_from_the_new_project_generator_opens_configured_and_prints_h
         })
     });
 }
+
+#[gpui_kit::test]
+#[ignore = "needs make and a C compiler"]
+fn build_project_on_a_makefile_project_shows_its_error_and_generates_a_compilation_database(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("Makefile", b"all:\n\t$(MAKE) -C lib\n"),
+        ("lib/Makefile", b"CFLAGS = -I../include\nutil.o: util.c\n\t$(CC) $(CFLAGS) -c util.c\n"),
+        ("include/util.h", b"int twice(int x);\n"),
+        ("lib/util.c", b"#include \"util.h\"\nint twice(int x) {\n    return 2 * x\n}\n"),
+    ];
+    let mut rig = cmake_project(cx, files);
+    let root = rig.project();
+    wait_config(&mut rig, "make", "make all");
+
+    // Build Project runs make; the error of the make it recursed into points at lib/util.c.
+    rig.cx.dispatch_action(ide_gpui::menus::BuildProject);
+    let outcome = wait_build(&mut rig);
+    assert!(outcome.contains("error"), "{outcome}");
+    let b = build(&rig);
+    let files: Vec<_> = b.read_with(&rig.cx, |b, _| b.messages().iter().filter_map(|m| m.path.clone()).collect());
+    let util = root.join("lib/util.c").canonicalize().unwrap();
+    assert!(files.iter().any(|f| f.0.canonicalize().is_ok_and(|f| f == util)), "{files:?}");
+
+    // Build › Generate Compilation Database records the compilation for clangd, building nothing.
+    rig.cx.dispatch_action(ide_gpui::menus::GenerateCompilationDatabase);
+    let database = root.join("compile_commands.json");
+    until(&mut rig, "the compilation database", |_| database.is_file());
+    let text = std::fs::read_to_string(&database).unwrap();
+    assert!(text.contains("util.c") && text.contains("-I../include"), "{text}");
+    assert!(!root.join("lib/util.o").exists());
+}
+
+const MESON: &[u8] = b"project('hello', 'c')\nexe = executable('hello', 'main.c')\ntest('passes', exe)\n\
+test('fails', executable('check', 'check.c'))\n";
+
+#[gpui_kit::test]
+#[ignore = "needs meson, ninja and a C compiler"]
+fn a_meson_project_sets_itself_up_and_its_executable_runs_and_its_tests_fill_the_tree(cx: &mut TestAppContext) {
+    use ide_gpui::testtree::Status::{Failed, Passed};
+    let files: &[(&str, &[u8])] = &[
+        ("meson.build", MESON),
+        ("main.c", b"#include <stdio.h>\nint main(void) { puts(\"hello from meson\"); return 0; }\n"),
+        ("check.c", b"#include <stdio.h>\nint main(void) { fputs(\"check.c:2: expected 2\\n\", stderr); return 1; }\n"),
+    ];
+    let mut rig = cmake_project(cx, files);
+    let root = rig.project();
+    // Opening the project runs `meson setup build` by itself; the executables show up when it is done.
+    let app = wait_config(&mut rig, "meson-application", "hello");
+    assert!(root.join("build/compile_commands.json").is_file(), "meson wrote the database clangd reads");
+    assert_eq!(app.debug_adapter.as_deref(), Some("lldb-dap"));
+    let tab = run_to_end(&mut rig, app);
+    assert!(run_text(&rig, tab).contains("hello from meson"), "{}", run_text(&rig, tab));
+
+    let test = wait_config(&mut rig, "meson", "Meson Test");
+    let tab = run_to_end(&mut rig, test);
+    let panel = panel_of(&rig, tab);
+    let p = panel.clone();
+    until(&mut rig, "the meson test results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let state = |names: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&path(names)));
+    assert_eq!(state(&["hello", "passes"]), Some(Passed));
+    assert_eq!(state(&["hello", "fails"]), Some(Failed));
+}

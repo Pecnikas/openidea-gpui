@@ -42,7 +42,7 @@ use std::rc::Rc;
 /// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
 static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(
-        r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|package\.json|deno\.jsonc?|Cargo\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|Makefile|justfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json)$",
+        r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|package\.json|deno\.jsonc?|Cargo\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|(?:GNU)?[Mm]akefile|justfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json|meson\.build|intro-targets\.json)$",
     )
     .unwrap()
 });
@@ -598,7 +598,16 @@ impl Run {
             .cloned()
             .collect();
         for config in pending {
-            self.start_job(config, Job { quiet: true, ..Job::default() }, cx);
+            // Meson's introspection files are not reported by the file watcher: the targets are read again once
+            // the setup is done.
+            let done: Option<Done> = (config.kind == "meson").then(|| {
+                Box::new(|this: &mut Run, ok: bool, cx: &mut Context<Run>| {
+                    if ok {
+                        this.reload(cx);
+                    }
+                }) as Done
+            });
+            self.start_job(config, Job { quiet: true, done, ..Job::default() }, cx);
         }
     }
 
@@ -700,6 +709,33 @@ impl Run {
                 Err(e) => this.tell(format!("Cannot change the CMake profile: {}", e.message), cx),
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Whether the project has a Makefile (its targets are detected as `make` configurations).
+    pub fn has_makefile(&self) -> bool {
+        self.configs.iter().any(|c| c.kind == "make")
+    }
+
+    /// Build › Generate Compilation Database (CLion's Makefile project import): the project's `compile_commands.json`
+    /// for clangd, which the host restarts on it.
+    pub fn generate_compile_database(&mut self, cx: &mut Context<Self>) {
+        let task = self.backend.call_trusted(cx, |host, w| async move {
+            ops::build::build_compile_database(&host, &w, ide_core::RequestId::next()).await
+        });
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |_, cx| {
+            let (level, text) = match task.await {
+                Ok(db) => (
+                    crate::prompt::Level::Info,
+                    format!("Compilation database written: {} ({} files)", db.path.display(), db.entries),
+                ),
+                Err(e) => {
+                    (crate::prompt::Level::Error, format!("Cannot generate the compilation database: {}", e.message))
+                }
+            };
+            workspace.update(cx, |w, cx| w.notify(level, text, cx)).ok();
         })
         .detach();
     }
@@ -2041,7 +2077,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "application" => "class",
         "java-file" => "file-java",
         "rustc" => "file-rust",
-        "cc" | "cmake-application" => "file-cpp",
+        "cc" | "cmake-application" | "meson-application" => "file-cpp",
         "shell" => "file-shell",
         "ruby" => "file-ruby",
         "php" => "file-php",
