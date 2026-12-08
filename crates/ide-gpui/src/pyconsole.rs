@@ -2,7 +2,7 @@
 //! Console): the project interpreter running the web version's driver (`console.py`, embedded
 //! unchanged) under `run_start`. Requests are JSON lines on its stdin; its own messages come back on
 //! stdout as `\x1e`+JSON lines (`ready`, `done` with the variables). The native app puts a small
-//! prelude ahead of the driver that answers completion requests (`pyconsole.py`).
+//! prelude ahead of the driver that answers its completion requests (`pyconsole.py`).
 
 use crate::backend::{Backend, BackendEvent};
 use crate::editor::EditorArea;
@@ -1056,6 +1056,27 @@ mod tests {
     #[test]
     fn a_backslash_before_a_multibyte_character_in_a_string_does_not_split_it() {
         assert!(!needs_more("print(r'\\\u{e9}')"));
+    }
+
+    #[test]
+    fn a_line_the_running_code_reads_is_never_taken_for_a_completion_request() {
+        use std::io::Write;
+        let mut child = std::process::Command::new("python3")
+            .args(["-c", &format!("{PRELUDE}\n{DRIVER}")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(completion_request("pri", 1).as_bytes()).unwrap();
+        stdin.write_all(request("reply = input()\nprint(repr(reply))").as_bytes()).unwrap();
+        stdin.write_all(b"{\"complete\":true}\n").unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        let (text, messages) = StdoutParser::default().feed(&String::from_utf8_lossy(&out.stdout));
+        assert!(text.contains("'{\"complete\":true}'"), "{text}");
+        let completions = messages.iter().filter(|m| matches!(m, Message::Completions { .. })).count();
+        assert_eq!(completions, 1, "{messages:?}");
     }
 
     #[test]
