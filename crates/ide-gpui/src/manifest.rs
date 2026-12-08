@@ -238,6 +238,51 @@ pub fn completion_list(found: ide_workspace::dependencies::CargoCompletion) -> i
     ide_lsp::types::CompletionList { is_incomplete: true, items }
 }
 
+/// Version completion in a `package.json` (web `versionCompletions`): the registry's versions of the dependency whose
+/// requirement holds the caret (`offset`, UTF-16), newest first, those that start with what was typed after the range
+/// operator; the operator (`^`, `~`, `>=`) stays in front of the chosen version.
+pub fn version_list(
+    text: &str,
+    offset: u32,
+    item: &ide_workspace::dependencies::DependencyVersions,
+) -> ide_lsp::types::CompletionList {
+    let d = &item.dependency;
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let typed =
+        String::from_utf16_lossy(&utf16[(d.from as usize).min(utf16.len())..(offset as usize).min(utf16.len())]);
+    let operator = typed.len() - typed.trim_start_matches(|c: char| c.is_whitespace() || "^~<>=".contains(c)).len();
+    let (prefix, filter) = typed.split_at(operator);
+    let range = ide_core::Range::new(pos_of(text, d.from), pos_of(text, d.to));
+    let items = item
+        .versions
+        .iter()
+        .filter(|v| v.starts_with(filter))
+        .enumerate()
+        .map(|(n, version)| ide_lsp::types::CompletionItem {
+            label: version.clone(),
+            label_detail: None,
+            label_description: Some(d.package.clone()),
+            detail: Some(d.package.clone()),
+            kind: Some(ide_lsp::types::CompletionKind::Value),
+            documentation: None,
+            sort_text: Some(format!("{n:04}")),
+            filter_text: Some(format!("{prefix}{version}")),
+            preselect: false,
+            deprecated: false,
+            insert_text: format!("{prefix}{version}"),
+            is_snippet: false,
+            replace_range: Some(range),
+            replace_range_tab: Some(range),
+            additional_edits: Vec::new(),
+            commit_characters: Vec::new(),
+            command: None,
+            data: None,
+            server: ide_core::ServerId(0),
+        })
+        .collect();
+    ide_lsp::types::CompletionList { is_incomplete: true, items }
+}
+
 /// Takes the file's problems away once its last tab is gone.
 pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
     intel.update(cx, |i, cx| i.publish(path, PRODUCER, Vec::new(), cx));
@@ -245,7 +290,24 @@ pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Outdated, behind, diagnostics, fixes, title, units};
+    use super::{Outdated, behind, diagnostics, fixes, title, units, version_list};
+
+    #[test]
+    fn package_json_versions_complete_after_the_range_operator() {
+        let text = "{\n  \"dependencies\": {\n    \"lodash\": \"^4\"\n  }\n}\n";
+        let caret = text.find("^4").unwrap() as u32 + 2;
+        let dependency = ide_workspace::dependencies::npm::dependency_at(text, caret).unwrap();
+        assert_eq!((dependency.package.as_str(), dependency.requirement.as_str()), ("lodash", "^4"));
+        // The registry's answer for lodash, newest first, as the host's cache returns it.
+        let versions = ["4.17.21", "4.17.20", "3.10.1", "4.0.0"].map(String::from).to_vec();
+        let item = ide_workspace::dependencies::DependencyVersions { dependency, versions, update: None };
+        let list = version_list(text, caret, &item);
+        let shown: Vec<(&str, &str)> = list.items.iter().map(|i| (i.label.as_str(), i.insert_text.as_str())).collect();
+        assert_eq!(shown, [("4.17.21", "^4.17.21"), ("4.17.20", "^4.17.20"), ("4.0.0", "^4.0.0")]);
+        let range = list.items[0].replace_range.unwrap();
+        assert_eq!((range.start.line, range.start.col, range.end.col), (2, 15, 17), "the whole requirement");
+        assert_eq!(list.items[0].detail.as_deref(), Some("lodash"));
+    }
     use ide_core::{Pos, Severity};
 
     fn anyhow(text: &str) -> Outdated {

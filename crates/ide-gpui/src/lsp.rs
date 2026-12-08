@@ -1001,6 +1001,13 @@ impl CompletionProvider for Provider {
             .filter(|n| ide_workspace::dependencies::gradle::is_gradle_file(n))
             .map(|_| text.to_string());
         let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
+        // A package.json completes the versions of a dependency's requirement from the npm registry.
+        let package_json = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .filter(|v| v.read(cx).path.file_name().is_some_and(|n| n == "package.json"))
+            .map(|_| text.to_string());
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some(whole) = coordinates {
@@ -1011,6 +1018,15 @@ impl CompletionProvider for Provider {
                         && !found.options.is_empty()
                     {
                         return Ok((coordinate_items(&whole, found), false));
+                    }
+                }
+                if let Some(whole) = package_json {
+                    let at = crate::manifest::units(&whole, offset);
+                    let found = ide_host::ops::dependencies::dependency_versions(&host, &w, doc, Some(at), id).await;
+                    if let Some(item) =
+                        found.ok().into_iter().flatten().find(|i| i.dependency.from <= at && at <= i.dependency.to)
+                    {
+                        return Ok((crate::manifest::version_list(&whole, at, &item), true));
                     }
                 }
                 // A Cargo.toml completes crate names, versions and features from crates.io, in the host's order.

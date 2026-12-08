@@ -1078,8 +1078,9 @@ impl Tree {
             let build = ops::build::build_model(&host, &w).await.ok();
             Ok(tokio::task::spawn_blocking(move || {
                 let libs = crate::modules::library_roots(&root, build.as_ref(), &caches);
-                let names: HashMap<PathBuf, String> =
+                let mut names: HashMap<PathBuf, String> =
                     crate::modules::swift_dependencies(&root).into_iter().map(|d| (d.dir, d.label)).collect();
+                names.extend(crate::modules::node_dependencies(&root, caches.path.as_deref()));
                 let libs = libs
                     .into_iter()
                     .map(|l| {
