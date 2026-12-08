@@ -2610,7 +2610,7 @@ impl Render for ConfigForm {
                     .debug_selector(move || format!("cfg-error-{key}"))
                     .pl(px(138.))
                     .text_color(danger)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(m.clone())
             })
         };
@@ -2760,7 +2760,7 @@ impl Render for ConfigForm {
                         .debug_selector(|| "cfg-preview".into())
                         .pl(px(138.))
                         .text_color(muted)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .child(format!("Command line: {preview}")),
                 )
             })

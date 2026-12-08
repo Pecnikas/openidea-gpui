@@ -2144,7 +2144,9 @@ impl Render for Tree {
                 .child(icons::folder_icon(icons::FolderKind::Plain, metrics::ICON, cx))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                 .when(show_root_paths, |d| {
-                    d.child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(path))
+                    d.child(
+                        div().min_w_0().truncate().text_size(metrics::fs_small()).text_color(p.fg_subtle).child(path),
+                    )
                 })
                 .drag_over::<TreeDrag>(|d, _, _, cx| d.bg(theme::palette(cx).hover))
                 .drag_over::<ExternalPaths>(|d, _, _, cx| d.bg(theme::palette(cx).hover))
@@ -2164,7 +2166,7 @@ impl Render for Tree {
                 }))
         });
         let query = (!self.query.is_empty()).then(|| {
-            div().px(px(12.)).h(px(22.)).text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(self.query.clone())
+            div().px(px(12.)).h(px(22.)).text_size(metrics::fs_small()).text_color(p.fg_muted).child(self.query.clone())
         });
         let list = uniform_list(
             "tree-rows",
@@ -2254,7 +2256,14 @@ impl Render for Tree {
                             })
                             .child(name)
                             .when_some(row.detail.clone().filter(|_| this.show_root_paths), |d, text| {
-                                d.child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(text))
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(metrics::fs_small())
+                                        .text_color(p.fg_subtle)
+                                        .child(text),
+                                )
                             })
                             .on_drag(
                                 TreeDrag {
@@ -2275,7 +2284,11 @@ impl Render for Tree {
                             }))
                             .when_some(details, |d, text| {
                                 d.child(
-                                    div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(text),
+                                    div()
+                                        .flex_none()
+                                        .text_size(metrics::fs_small())
+                                        .text_color(p.fg_subtle)
+                                        .child(text),
                                 )
                             })
                             .on_mouse_down(

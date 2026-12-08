@@ -340,7 +340,7 @@ impl DocView {
                 .border_1()
                 .border_color(p.border)
                 .bg(p.island)
-                .text_size(metrics::FS_UI)
+                .text_size(metrics::fs_ui())
                 .shadow_md()
         };
         let buttons = |ok: &'static str, cancel: &'static str, ready: bool, cx: &mut Context<Self>| {

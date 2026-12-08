@@ -313,7 +313,7 @@ fn inspection(view: &DocView, cx: &mut Context<DocView>) -> AnyElement {
         .h(px(22.))
         .rounded(metrics::control_radius())
         .bg(p.island.opacity(0.85))
-        .text_size(metrics::FS_SMALL)
+        .text_size(metrics::fs_small())
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,
@@ -379,7 +379,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .shadow_md()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.decor.run_menu = None;
@@ -424,7 +424,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .shadow_md()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.decor.popup = None;
@@ -550,7 +550,7 @@ fn crumb_popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> 
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .shadow_md()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.decor.crumb_popup = None;
@@ -597,7 +597,7 @@ pub fn breadcrumbs(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyEleme
         .px(px(10.))
         .gap(px(2.))
         .overflow_hidden()
-        .text_size(metrics::FS_SMALL)
+        .text_size(metrics::fs_small())
         .text_color(p.fg_secondary)
         .border_t_1()
         .border_color(p.border_gutter);
