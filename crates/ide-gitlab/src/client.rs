@@ -64,6 +64,7 @@ pub fn normalize_server(input: &str) -> IdeResult<String> {
 pub struct Client {
     server: String,
     http: reqwest::Client,
+    insecure: bool,
     credential: Option<Credential>,
 }
 
@@ -81,8 +82,12 @@ pub(crate) struct Page<T> {
 
 impl Client {
     pub fn new(conn: &Connection) -> IdeResult<Self> {
-        let http = if conn.insecure { insecure_client()? } else { ide_http::client::shared()? };
-        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, credential: conn.credential.clone() })
+        let http = if conn.insecure {
+            insecure_client()?
+        } else {
+            ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), same_origin_redirects())?
+        };
+        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, insecure: conn.insecure, credential: conn.credential.clone() })
     }
 
     pub fn server(&self) -> &str {
@@ -219,7 +224,22 @@ impl Client {
         if url.starts_with(&format!("{}/", self.server)) {
             req = self.authorize(req);
         }
-        let resp = req.send().await.map_err(|e| IdeError::new(ErrorKind::Io, ide_http::client::describe(&e)))?;
+        let mut resp = req.send().await.map_err(|e| IdeError::new(ErrorKind::Io, ide_http::client::describe(&e)))?;
+        if resp.status().is_redirection() {
+            let next = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| url::Url::parse(url).ok()?.join(l).ok())
+                .ok_or_else(|| status_error(resp.status().as_u16(), ""))?;
+            let plain = if self.insecure { insecure_client()? } else { ide_http::client::shared()? };
+            resp = plain
+                .get(next)
+                .timeout(TIMEOUT)
+                .send()
+                .await
+                .map_err(|e| IdeError::new(ErrorKind::Io, ide_http::client::describe(&e)))?;
+        }
         if !resp.status().is_success() {
             return Err(status_error(resp.status().as_u16(), ""));
         }
@@ -316,6 +336,23 @@ pub(crate) fn status_error(status: u16, text: &str) -> IdeError {
     }
 }
 
+/// Same origin, or the same host upgraded from http to https on the same (or default) port.
+fn redirect_keeps_origin(prev: &url::Url, next: &url::Url) -> bool {
+    prev.origin() == next.origin()
+        || (prev.scheme() == "http"
+            && next.scheme() == "https"
+            && prev.host() == next.host()
+            && (prev.port() == next.port() || (prev.port().is_none() && next.port().is_none())))
+}
+
+/// reqwest keeps custom headers (`PRIVATE-TOKEN`) across a redirect to another host, so only same-host ones are followed.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| match attempt.previous().last() {
+        Some(prev) if redirect_keeps_origin(prev, attempt.url()) && attempt.previous().len() < 10 => attempt.follow(),
+        _ => attempt.stop(),
+    })
+}
+
 /// A client that accepts any server certificate, for an instance with a self-signed one; the
 /// account setting says so explicitly.
 fn insecure_client() -> IdeResult<reqwest::Client> {
@@ -329,6 +366,7 @@ fn insecure_client() -> IdeResult<reqwest::Client> {
         .with_no_client_auth();
     let builder = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
+        .redirect(same_origin_redirects())
         .connect_timeout(Duration::from_secs(30))
         .user_agent(concat!("OpenIDEA/", env!("CARGO_PKG_VERSION")));
     ide_http::client::with_proxy(builder, &ide_core::proxy_settings::proxy())
@@ -391,6 +429,17 @@ mod tests {
         assert_eq!(normalize_server("https://user:pw@gl.example?x=1").unwrap(), "https://gl.example");
         assert!(normalize_server("").is_err());
         assert!(normalize_server("ftp://gl.example").is_err());
+    }
+
+    #[test]
+    fn redirects_may_upgrade_to_https_on_the_same_host_only() {
+        let ok = |a: &str, b: &str| redirect_keeps_origin(&a.parse().unwrap(), &b.parse().unwrap());
+        assert!(ok("http://gitlab.corp/api", "https://gitlab.corp/api"));
+        assert!(ok("http://gitlab.corp:8080/a", "https://gitlab.corp:8080/a"));
+        assert!(ok("https://gitlab.corp/a", "https://gitlab.corp/b"));
+        assert!(!ok("https://gitlab.corp/a", "http://gitlab.corp/a"));
+        assert!(!ok("http://gitlab.corp/a", "https://evil.corp/a"));
+        assert!(!ok("http://gitlab.corp/a", "https://gitlab.corp:8443/a"));
     }
 
     #[test]
