@@ -25,6 +25,12 @@ pub struct CargoTarget {
     pub kind: &'static str,
     pub name: Option<String>,
     pub profile: String,
+    /// `--target-dir`, relative to the launch's folder when not absolute.
+    pub target_dir: Option<String>,
+    /// `--target <triple>`: the output goes to `<target-dir>/<triple>/<profile>`.
+    pub triple: Option<String>,
+    /// `--manifest-path`, which `cargo metadata` needs too.
+    pub manifest: Option<String>,
 }
 
 pub fn cargo_target(args: &[String]) -> CargoTarget {
@@ -45,18 +51,35 @@ pub fn cargo_target(args: &[String]) -> CargoTarget {
         None if args.iter().any(|a| a == "--release" || a == "-r") => "release".into(),
         None => "dev".into(),
     };
-    CargoTarget { package: value("-p").or_else(|| value("--package")), kind, name, profile }
+    CargoTarget {
+        package: value("-p").or_else(|| value("--package")),
+        kind,
+        name,
+        profile,
+        target_dir: value("--target-dir"),
+        triple: value("--target"),
+        manifest: value("--manifest-path"),
+    }
 }
 
 /// The executables `target` produces, from `cargo metadata --no-deps --format-version 1` run in `cwd`.
 pub fn executables(metadata: &Value, cwd: &Path, target: &CargoTarget) -> Vec<PathBuf> {
-    let Some(dir) = metadata.get("target_directory").and_then(Value::as_str) else { return Vec::new() };
+    let Some(dir) = target
+        .target_dir
+        .as_deref()
+        .or_else(|| metadata.get("target_directory").and_then(Value::as_str))
+        .map(|d| cwd.join(d))
+    else {
+        return Vec::new();
+    };
     let profile_dir = match target.profile.as_str() {
         "dev" | "test" => "debug",
         "bench" => "release",
         other => other,
     };
-    let mut out_dir = PathBuf::from(dir).join(profile_dir);
+    let mut out_dir = dir;
+    out_dir.extend(target.triple.as_deref());
+    out_dir.push(profile_dir);
     if target.kind == "example" {
         out_dir.push("examples");
     }
@@ -133,8 +156,9 @@ pub async fn running_debuggees(launch: &LaunchConfig) -> IdeResult<Vec<RunningDe
         Some(args) if builds_tests(args) => return Ok(Vec::new()),
         Some(args) => {
             let args: Vec<String> = args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-            let metadata = cargo_metadata(&cwd).await?;
-            executables(&metadata, &cwd, &cargo_target(&args))
+            let target = cargo_target(&args);
+            let metadata = cargo_metadata(&cwd, target.manifest.as_deref()).await?;
+            executables(&metadata, &cwd, &target)
         }
         None => match &launch.program {
             Some(program) if launch.request == "launch" => vec![cwd.join(program)],
@@ -149,10 +173,11 @@ pub async fn running_debuggees(launch: &LaunchConfig) -> IdeResult<Vec<RunningDe
         .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
-async fn cargo_metadata(cwd: &Path) -> IdeResult<Value> {
+async fn cargo_metadata(cwd: &Path, manifest: Option<&str>) -> IdeResult<Value> {
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
     let out = tokio::process::Command::new(cargo)
         .args(["metadata", "--no-deps", "--format-version", "1", "--offline"])
+        .args(manifest.map(|m| ["--manifest-path", m]).into_iter().flatten())
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
         .output()
@@ -238,7 +263,8 @@ mod tests {
                 package: Some("app".into()),
                 kind: "bin",
                 name: Some("srv".into()),
-                profile: "release".into()
+                profile: "release".into(),
+                ..CargoTarget::default()
             }
         );
         let t = cargo_target(&args(&["build", "--example=demo", "--profile", "fast"]));
@@ -278,6 +304,22 @@ mod tests {
             executables(&m, Path::new("/w/app"), &cargo_target(&args(&["build", "--example", "demo"]))),
             [exe("/w/target/debug/examples/demo")]
         );
+    }
+
+    #[test]
+    fn the_output_follows_the_launch_s_target_dir_and_triple() {
+        let exe = |p: &str| PathBuf::from(format!("{p}{}", std::env::consts::EXE_SUFFIX));
+        let m = metadata();
+        let target = cargo_target(&args(&["run", "--target-dir", "/tmp/app-build", "--bin", "app"]));
+        assert_eq!(executables(&m, Path::new("/w/app"), &target), [exe("/tmp/app-build/debug/app")]);
+        let target = cargo_target(&args(&["build", "--target-dir=out", "--target", "x86_64-unknown-linux-musl", "-r"]));
+        assert_eq!(
+            executables(&m, Path::new("/w/app"), &target),
+            [exe("/w/app/out/x86_64-unknown-linux-musl/release/app")]
+        );
+        let target = cargo_target(&args(&["build", "--manifest-path", "app/Cargo.toml", "--target=wasm32-wasip1"]));
+        assert_eq!(target.manifest.as_deref(), Some("app/Cargo.toml"));
+        assert_eq!(executables(&m, Path::new("/w/app"), &target), [exe("/w/target/wasm32-wasip1/debug/app")]);
     }
 
     #[test]
