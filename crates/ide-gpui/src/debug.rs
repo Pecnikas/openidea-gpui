@@ -909,7 +909,12 @@ impl Debugger {
 
     pub fn select_session(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
         if self.sessions.iter().any(|s| s.id == id) {
+            if self.active != Some(id) {
+                self.memory.block = None;
+                self.memory.error = None;
+            }
             self.active = Some(id);
+            self.refresh_low_level(cx);
             cx.notify();
         }
     }
@@ -1606,7 +1611,7 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.memory.address.as_ref() != Some(&address) || this.memory.offset != offset {
+                if this.active != Some(id) || this.memory.address.as_ref() != Some(&address) || this.memory.offset != offset {
                     return;
                 }
                 match result {
@@ -1625,6 +1630,9 @@ impl Debugger {
     pub fn refresh_disassembly(&mut self, cx: &mut Context<Self>) {
         use crate::memview::{BEFORE, INSTRUCTIONS};
         let Some(id) = self.active else { return };
+        if self.disassembly.session != Some(id) {
+            self.disassembly = crate::memview::DisassemblyView { session: Some(id), ..Default::default() };
+        }
         let pc = self
             .current()
             .filter(|s| !s.running)
@@ -1632,6 +1640,7 @@ impl Debugger {
             .and_then(|f| f.instruction_pointer_reference.clone());
         let Some(pc) = pc else {
             self.disassembly = crate::memview::DisassemblyView {
+                session: Some(id),
                 error: Some("The selected frame has no instruction pointer".into()),
                 ..Default::default()
             };
@@ -1649,7 +1658,7 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.disassembly.pc.as_ref() != Some(&pc) {
+                if this.active != Some(id) || this.disassembly.pc.as_ref() != Some(&pc) {
                     return;
                 }
                 match result {
@@ -1892,6 +1901,12 @@ impl Debugger {
         let files = self.breakpoints.read(cx).for_host();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let adapter = launch.adapter.clone();
+            let launch = if adapter == crate::javadebug::JAVA_ADAPTER {
+                let server = ops::java::java_debug_server(&host, &w, PathBuf::new()).await?;
+                crate::attachdlg::with_debug_server(launch, server)
+            } else {
+                launch
+            };
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
             match ops::debug::debug_start(&host, &w, launch).await {
                 Ok(id) => Ok(Started::Session(id, None, None)),
