@@ -1380,12 +1380,35 @@ fn closing_the_tab_of_a_run_that_is_still_starting_stops_its_process(cx: &mut Te
         })
     });
     assert_eq!(tabs(&rig), 0);
+    // The host's own word: the launch reached it, and that run then ended.
+    let runs = |rig: &mut Rig| {
+        let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+        let task =
+            rig.cx.update(|_, cx| backend.call(cx, |host, _| async move { Ok(ide_host::ops::run::run_list(&host)) }));
+        let (tx, rx) = std::sync::mpsc::channel();
+        rig.cx.update(|_, cx| cx.spawn(async move |_| drop(tx.send(task.await))).detach());
+        let mut out = None;
+        rig.until("the run list", |_| {
+            out = rx.try_recv().ok();
+            out.is_some()
+        });
+        let runs = out.unwrap().unwrap_or_default();
+        runs.into_iter().filter(|r| r.config_id == "test:early").collect::<Vec<_>>()
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while runs(&mut rig).is_empty() {
+        assert!(std::time::Instant::now() < end, "the launch never reached the host");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let alive = |pid: &str| {
         let status = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status();
         status.unwrap().success()
     };
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    rig.until("a moment for the process to start", |_| std::time::Instant::now() > end);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while runs(&mut rig).iter().any(|r| r.running) {
+        assert!(std::time::Instant::now() < end, "the closed tab's run is still running");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let pids = std::fs::read_to_string(&log).unwrap_or_default();
     rig.until("no process left", |_| pids.lines().all(|p| !alive(p)));
 }

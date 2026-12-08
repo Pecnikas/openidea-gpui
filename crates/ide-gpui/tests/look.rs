@@ -224,6 +224,25 @@ fn a_background_image_shows_over_the_workbench_and_removing_it_restores_the_plai
 }
 
 #[gpui_kit::test]
+fn choosing_a_background_image_keeps_other_keys_of_its_settings_table(cx: &mut TestAppContext) {
+    let mut rig = common::rig_prepared(cx, &[], false, |project| {
+        let config = project.parent().unwrap().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.toml"), "[appearance.backgroundImage]\nopacity = 30\nfutureKey = 7\n")
+            .unwrap();
+    });
+    let image = rig.dir.path().join("bg.png");
+    std::fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.set_background_image(Some(image.clone()), window, cx)));
+    let file = rig.dir.path().join("config/settings.toml");
+    let path = image.to_string_lossy().into_owned();
+    rig.until("the stored image", |_| std::fs::read_to_string(&file).is_ok_and(|t| t.contains(&path)));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("futureKey = 7"), "{text}");
+    assert!(text.contains("opacity = 30"), "{text}");
+}
+
+#[gpui_kit::test]
 fn the_splash_screen_closes_when_the_window_paints(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.cx.update(|_, cx| ide_gpui::look::show_splash(cx));

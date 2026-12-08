@@ -132,35 +132,53 @@ fn as_str(v: &Json) -> SharedString {
 const PAIR_SEPARATORS: &[char] = &[';', '='];
 const LIST_SEPARATORS: &[char] = &[','];
 
-/// A backslash only escapes a separator or another backslash; any other backslash is plain text.
-fn escapes(next: Option<char>, separators: &[char]) -> bool {
-    next.is_some_and(|n| n == '\\' || separators.contains(&n))
+/// Backslashes are plain text except in a run right before a separator or the end of an entry: there
+/// each pair stands for one backslash, and an odd one left over escapes the separator (as on a Windows
+/// command line). So `\\server\share` and `C:\jdk` stay as typed.
+fn backslash_run(chars: &[char], i: usize) -> usize {
+    chars[i..].iter().take_while(|&&c| c == '\\').count()
 }
 
 fn escape(text: &str, separators: &[char]) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        let next = chars.get(i + 1).copied();
-        if separators.contains(&c) || (c == '\\' && (next.is_none() || escapes(next, separators))) {
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            let n = backslash_run(&chars, i);
+            let next = chars.get(i + n);
+            let doubled = next.is_none_or(|n| separators.contains(n));
+            out.extend(std::iter::repeat_n('\\', if doubled { 2 * n } else { n }));
+            i += n;
+            continue;
+        }
+        if separators.contains(&c) {
             out.push('\\');
         }
         out.push(c);
+        i += 1;
     }
     out
 }
 
 /// Splits at each `sep` that no backslash escapes; the pieces keep their escapes.
 fn split_unescaped<'a>(text: &'a str, sep: char, separators: &[char]) -> Vec<&'a str> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let chars: Vec<char> = text.chars().collect();
+    let offsets: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
     let (mut parts, mut start, mut i) = (Vec::new(), 0, 0);
     while i < chars.len() {
-        let (at, c) = chars[i];
-        if c == '\\' && escapes(chars.get(i + 1).map(|x| x.1), separators) {
-            i += 1;
-        } else if c == sep {
-            parts.push(&text[start..at]);
-            start = at + 1;
+        if chars[i] == '\\' {
+            let n = backslash_run(&chars, i);
+            i += n;
+            if n % 2 == 1 && chars.get(i).is_some_and(|c| separators.contains(c)) {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i] == sep {
+            parts.push(&text[start..offsets[i]]);
+            start = offsets[i] + 1;
         }
         i += 1;
     }
@@ -169,13 +187,28 @@ fn split_unescaped<'a>(text: &'a str, sep: char, separators: &[char]) -> Vec<&'a
 }
 
 fn unescape(text: &str, separators: &[char]) -> String {
-    let mut chars = text.chars().peekable();
+    let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' && escapes(chars.peek().copied(), separators) {
-            out.extend(chars.next());
-        } else {
-            out.push(c);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '\\' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let n = backslash_run(&chars, i);
+        i += n;
+        match chars.get(i) {
+            Some(c) if separators.contains(c) => {
+                out.extend(std::iter::repeat_n('\\', n / 2));
+                if n % 2 == 1 {
+                    out.push(*c);
+                    i += 1;
+                }
+            }
+            // An odd backslash at the end was typed, not written by `escape`: keep it.
+            None => out.extend(std::iter::repeat_n('\\', n / 2 + n % 2)),
+            Some(_) => out.extend(std::iter::repeat_n('\\', n)),
         }
     }
     out
@@ -189,7 +222,7 @@ fn join_list(v: &Json) -> SharedString {
 }
 
 /// `a, b,,c ` → `["a", "b", "c"]`; `\,` stands for a comma in an entry, `\\` for a backslash before a
-/// comma or another backslash; other backslashes are kept.
+/// comma or at the end of an entry; other backslashes are kept.
 pub fn split_list(text: &str) -> Json {
     let items = split_unescaped(text, ',', LIST_SEPARATORS).into_iter().map(str::trim).filter(|s| !s.is_empty());
     Json::Array(items.map(|s| Json::String(unescape(s, LIST_SEPARATORS))).collect())
@@ -208,7 +241,7 @@ fn join_pairs(v: &Json) -> SharedString {
 }
 
 /// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`; `\;` and `\=` stand for those characters in a
-/// name or value, `\\` for a backslash before a separator or another backslash; other backslashes are kept.
+/// name or value, `\\` for a backslash before a separator or at the end; other backslashes are kept.
 pub fn split_pairs(text: &str) -> Json {
     Json::Object(
         split_unescaped(text, ';', PAIR_SEPARATORS)
@@ -475,5 +508,16 @@ mod tests {
         assert_eq!(split_list(r"\.gen"), j(r#"["\\.gen"]"#));
         let tricky = j(r#"{"A": "x\\", "B": "\\;\\\\;y"}"#);
         assert_eq!(split_pairs(&join_pairs(&tricky)), tricky);
+    }
+
+    #[test]
+    fn a_network_path_keeps_both_leading_backslashes() {
+        assert_eq!(split_list(r"\\server\share, b"), j(r#"["\\\\server\\share", "b"]"#));
+        assert_eq!(split_pairs(r"ROOT=\\server\share"), j(r#"{"ROOT": "\\\\server\\share"}"#));
+        let list = j(r#"["\\\\server\\share", "a\\\\", "b\\,c"]"#);
+        assert_eq!(join_list(&list), r"\\server\share, a\\\\, b\\\,c");
+        assert_eq!(split_list(&join_list(&list)), list);
+        let pairs = j(r#"{"\\\\h\\k": "\\\\server\\share", "D": "C:\\dir\\"}"#);
+        assert_eq!(split_pairs(&join_pairs(&pairs)), pairs);
     }
 }

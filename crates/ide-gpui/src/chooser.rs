@@ -16,6 +16,8 @@ pub struct Item {
     pub icon: Option<&'static str>,
     /// A heading drawn above the item when it differs from the one before.
     pub section: Option<String>,
+    /// Typed text that differs from `label` only in case still selects the item (a name, not a command line).
+    pub any_case: bool,
 }
 
 impl Item {
@@ -37,6 +39,21 @@ impl Item {
         self.section = Some(section.into());
         self
     }
+
+    pub fn any_case(mut self) -> Self {
+        self.any_case = true;
+        self
+    }
+}
+
+/// The row of `shown` that the typed text names: its label exactly, else an [`Item::any_case`] label in any case.
+fn typed_row(items: &[Item], shown: &[usize], typed: &str) -> usize {
+    let exact = shown.iter().position(|i| items[*i].label == typed);
+    let folded = || {
+        let typed = typed.to_lowercase();
+        shown.iter().position(|i| items[*i].any_case && items[*i].label.to_lowercase() == typed)
+    };
+    exact.or_else(folded).unwrap_or(usize::MAX)
 }
 
 /// What was picked: an item by its index in the list given to [`Chooser::show`], or the typed text.
@@ -178,7 +195,7 @@ impl Chooser {
         self.shown = filter(&self.items, &query, self.per_section);
         self.selected = match (self.free_text, query.trim()) {
             (true, "") | (false, _) => 0,
-            (true, typed) => self.shown.iter().position(|i| self.items[*i].label == typed).unwrap_or(usize::MAX),
+            (true, typed) => typed_row(&self.items, &self.shown, typed),
         };
         cx.notify();
     }
@@ -336,6 +353,16 @@ impl Render for Chooser {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_name_typed_in_another_case_selects_its_row_and_a_command_line_does_not() {
+        let items = vec![Item::new("LS"), Item::new("Build").any_case(), Item::new("build").any_case()];
+        let shown = vec![0, 1, 2];
+        assert_eq!(typed_row(&items, &shown, "build"), 2, "the exact name first");
+        assert_eq!(typed_row(&items, &shown, "BUILD"), 1);
+        assert_eq!(typed_row(&items, &shown, "ls"), usize::MAX, "a command line runs as typed");
+        assert_eq!(typed_row(&items, &shown, "LS"), 0);
+    }
 
     #[test]
     fn an_empty_query_keeps_the_order_and_a_query_ranks_the_labels_first() {
