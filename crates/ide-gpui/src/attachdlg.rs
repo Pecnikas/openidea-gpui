@@ -61,6 +61,15 @@ pub fn launch(p: &AttachableProcess, cwd: Option<&Path>) -> LaunchConfig {
     }
 }
 
+/// `launch` for a JVM, with the port of the java-debug adapter that talks to it.
+pub fn with_debug_server(mut launch: LaunchConfig, server: u16) -> LaunchConfig {
+    let mut extra: serde_json::Value =
+        launch.extra_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_else(|| json!({}));
+    extra["debugServer"] = json!(server);
+    launch.extra_json = Some(extra.to_string());
+    launch
+}
+
 /// The processes whose name, pid or command line holds `query` (case ignored), the ones named in `recent` first in
 /// that order, the newest of a name first.
 pub fn visible<'a>(all: &'a [AttachableProcess], query: &str, recent: &[String]) -> Vec<&'a AttachableProcess> {
@@ -81,6 +90,12 @@ pub fn visible<'a>(all: &'a [AttachableProcess], query: &str, recent: &[String])
         (r, std::cmp::Reverse(if r < usize::MAX { p.pid } else { 0 }))
     });
     out
+}
+
+/// The row to select after the list changed from `old` to `new`: the one holding the process selected before, the
+/// first when it left.
+fn reselect(old: &[AttachableProcess], selected: usize, new: &[AttachableProcess]) -> usize {
+    old.get(selected).and_then(|p| new.iter().position(|n| n.pid == p.pid)).unwrap_or(0)
 }
 
 pub struct AttachDialog {
@@ -115,10 +130,12 @@ impl AttachDialog {
                 let result = list.await;
                 let alive = this
                     .update(cx, |this, cx| {
+                        let before = this.rows(cx);
                         match result {
                             Ok(all) => (this.all, this.error) = (all, None),
                             Err(e) => this.error = Some(e.message),
                         }
+                        this.selected = reselect(&before, this.selected, &this.rows(cx));
                         this.loaded = true;
                         cx.notify();
                     })
@@ -244,7 +261,7 @@ pub fn open(debugger: Entity<Debugger>, window: &mut Window, cx: &mut App) -> En
 
 #[cfg(test)]
 mod tests {
-    use super::{launch, visible};
+    use super::{launch, reselect, visible};
     use ide_dap::attach::{AttachKind, AttachableProcess};
     use serde_json::json;
     use std::path::Path;
@@ -264,6 +281,22 @@ mod tests {
             host: None,
             port,
         }
+    }
+
+    #[test]
+    fn a_jvm_attach_carries_the_adapters_own_port() {
+        let launch = launch(&process(7, "java", AttachKind::Java, Some(5005)), None);
+        let extra: serde_json::Value =
+            serde_json::from_str(super::with_debug_server(launch, 4711).extra_json.as_deref().unwrap()).unwrap();
+        assert_eq!((extra["debugServer"].as_u64(), extra["port"].as_u64()), (Some(4711), Some(5005)));
+    }
+
+    #[test]
+    fn selection_follows_its_process_across_a_refresh() {
+        let rows = |pids: &[u32]| pids.iter().map(|p| process(*p, "app", AttachKind::Native, None)).collect::<Vec<_>>();
+        assert_eq!(reselect(&rows(&[1, 2, 3]), 1, &rows(&[2, 3])), 0);
+        assert_eq!(reselect(&rows(&[1, 2, 3]), 2, &rows(&[2, 3])), 1);
+        assert_eq!(reselect(&rows(&[1, 2, 3]), 1, &rows(&[1, 3])), 0);
     }
 
     #[test]
