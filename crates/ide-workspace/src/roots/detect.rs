@@ -399,6 +399,14 @@ fn generated_roots(dir: &Path) -> Vec<(String, RootKind)> {
         for lang in ["kotlin", "java", "resources"] {
             out.push((format!("build/generated/ksp/{set}/{lang}"), kind(&set, lang == "resources")));
         }
+        for sub in sets(&format!("build/generated/ksp/{set}"))
+            .iter()
+            .filter(|s| !["kotlin", "java", "resources"].contains(&s.as_str()))
+        {
+            for lang in ["kotlin", "java", "resources"] {
+                out.push((format!("build/generated/ksp/{set}/{sub}/{lang}"), kind(sub, lang == "resources")));
+            }
+        }
     }
     for base in ["build/generated/source/kapt", "build/generated/source/kaptKotlin"] {
         out.extend(sets(base).into_iter().map(|set| (format!("{base}/{set}"), kind(&set, false))));
@@ -579,6 +587,24 @@ mod tests {
                 "src/main/kotlin=Source@build.gradle.kts",
                 "src/main/resources=Resources@build.gradle.kts",
                 "src/test/resources=TestResources@build.gradle.kts",
+            ]
+        );
+    }
+
+    #[test]
+    fn multiplatform_ksp_outputs_sit_under_the_target_and_the_source_set() {
+        let dir = tree(&[
+            "settings.gradle.kts",
+            "build.gradle.kts",
+            "build/generated/ksp/jvm/jvmMain/kotlin/",
+            "build/generated/ksp/jvm/jvmTest/kotlin/",
+        ]);
+        assert_eq!(
+            summary(&detect(dir.path())),
+            vec![
+                "build=Excluded@build.gradle.kts",
+                "build/generated/ksp/jvm/jvmMain/kotlin=Source@build.gradle.kts",
+                "build/generated/ksp/jvm/jvmTest/kotlin=Test@build.gradle.kts",
             ]
         );
     }
