@@ -2431,6 +2431,7 @@ pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback:
                 }
                 let env = gradle_build_env(root, &build_dir, &c.command, s, None);
                 apply_java_home(c, &env, java_home_is_derived(c));
+                crate::kotlin_compiler::add_gradle_args(&mut c.args, root, s);
                 add_gradle_installations(c);
                 for (key, value) in env {
                     c.env.entry(key).or_insert(value);
@@ -2560,6 +2561,14 @@ pub fn without_derived_in(config: &RunConfig, root: &Path, fallback: Option<&Pat
         .map(|(key, _)| key.clone())
     {
         out.env.remove(&key);
+    }
+    // Settings › Gradle's and the Kotlin compiler's arguments.
+    if out.kind == "gradle" {
+        let mut probe = out.clone();
+        crate::kotlin_compiler::remove_gradle_args(&mut probe.args, root, s);
+        if applied(&probe).args == applied(&out).args {
+            out.args = probe.args;
+        }
     }
     // Settings › Maven's options, which applying puts back ahead of the goals.
     if out.kind == "maven" {

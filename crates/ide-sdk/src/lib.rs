@@ -21,6 +21,7 @@ pub mod java;
 pub mod jdtls;
 pub mod jdtls_workspaces;
 pub mod json_schemas;
+pub mod kotlin_compiler;
 pub mod libraries;
 pub mod locate;
 pub mod lombok;

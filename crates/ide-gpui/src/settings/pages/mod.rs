@@ -73,7 +73,7 @@ struct Detected(Vec<(SdkKind, Option<Vec<Sdk>>)>);
 impl Global for Detected {}
 
 /// The detected SDKs of `kind`: `None` while the first detection runs (and starts it).
-fn detected(kind: SdkKind, root: Option<std::path::PathBuf>, cx: &mut App) -> Option<Vec<Sdk>> {
+pub(super) fn detected(kind: SdkKind, root: Option<std::path::PathBuf>, cx: &mut App) -> Option<Vec<Sdk>> {
     let cache = cx.default_global::<Detected>();
     if let Some((_, list)) = cache.0.iter().find(|(k, _)| *k == kind) {
         return list.clone();

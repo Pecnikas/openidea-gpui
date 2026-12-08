@@ -463,11 +463,12 @@ const MENU_ANALYZE: usize = 5;
 
 impl GradlePanel {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &crate::backend::BackendEvent, cx| {
-            if let crate::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) = event {
-                this.load(cx);
-            }
-        });
+        let events =
+            cx.subscribe(&backend.events.clone(), |this, _, event: &crate::backend::BackendEvent, cx| match event {
+                crate::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
+                crate::backend::BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => cx.notify(),
+                _ => {}
+            });
         Self {
             workspace,
             backend,
@@ -504,7 +505,7 @@ impl GradlePanel {
     }
 
     pub fn options(&self) -> Options {
-        self.options
+        Options { offline: self.options.offline || self.offline_setting(), ..self.options }
     }
 
     pub fn models(&self) -> &[GradleModel] {
@@ -590,7 +591,7 @@ impl GradlePanel {
             return;
         }
         let request = RequestId::next();
-        let offline = self.options.offline;
+        let offline = self.options().offline;
         self.sync = Sync::Running { request, message: "Reloading Gradle project\u{2026}".into() };
         cx.notify();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<SyncProgress>();
@@ -641,9 +642,35 @@ impl GradlePanel {
         cx.notify();
     }
 
+    /// Settings › Build Tools › Gradle › Offline work of the project.
+    fn offline_setting(&self) -> bool {
+        self.backend
+            .host
+            .project(&self.backend.window)
+            .is_ok_and(|p| p.settings.effective().languages.java.gradle.offline)
+    }
+
+    /// Offline mode is the project's Offline work setting; the toggle this panel kept on its own before is folded
+    /// into it the first time it changes.
     pub fn set_offline(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.options.offline = on;
+        self.options.offline = false;
         self.save_options(cx);
+        if self.offline_setting() == on {
+            return;
+        }
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(
+                    &host,
+                    &w,
+                    Project,
+                    "languages.java.gradle.offline".into(),
+                    on.to_string(),
+                )
+                .map(drop)
+            })
+            .detach();
     }
 
     pub fn set_skip_tests(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -703,11 +730,11 @@ impl GradlePanel {
         match row.node {
             Node::Task { build, project, task } => {
                 let model = self.models.get(build)?;
-                Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options, has_test))
+                Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options(), has_test))
             }
             Node::Run { id } => {
                 let config = self.configs(cx).into_iter().find(|c| c.id == id)?;
-                Some(if options { with_options(config, self.options, has_test) } else { config })
+                Some(if options { with_options(config, self.options(), has_test) } else { config })
             }
             _ => None,
         }
@@ -732,7 +759,7 @@ impl GradlePanel {
         let Some(model) = self.models.get(b) else { return };
         let Some(project) = model.projects.get(p) else { return };
         let root = self.root.clone().unwrap_or_default();
-        let config = task_config(&root, model, project, &tasks, self.options, has_test_task(&self.models));
+        let config = task_config(&root, model, project, &tasks, self.options(), has_test_task(&self.models));
         let Some(ws) = self.workspace.upgrade() else { return };
         let run = ws.read(cx).run_bar().read(cx).run().clone();
         run.update(cx, |r, cx| r.start(config, cx));
@@ -796,7 +823,7 @@ impl GradlePanel {
             gradle_path: p.path.clone(),
             name: p.name.clone(),
             configurations: p.resolvable_configurations.clone().unwrap_or_default(),
-            offline: self.options.offline,
+            offline: self.options().offline,
             build_file: p.build_file.clone(),
         };
         let Some(ws) = self.workspace.upgrade() else { return };
@@ -1029,7 +1056,7 @@ impl Render for GradlePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let syncing = self.is_syncing();
-        let options = self.options;
+        let options = self.options();
         let has_run = self.selected.as_ref().is_some_and(|k| self.config_of(k, cx).is_some());
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool, enabled: bool| {
             div()
@@ -1167,7 +1194,7 @@ impl Render for GradlePanel {
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|this, _: &ReloadGradle, _, cx| this.reload(None, cx)))
             .on_action(cx.listener(|this, _: &ToggleGradleOffline, _, cx| {
-                let on = !this.options.offline;
+                let on = !this.options().offline;
                 this.set_offline(on, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleGradleSkipTests, _, cx| {
