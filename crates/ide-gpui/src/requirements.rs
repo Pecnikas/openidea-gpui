@@ -78,8 +78,8 @@ pub struct Requirements {
     by_path: BTreeMap<PathBuf, PythonRequirements>,
     /// Interpreters an install runs for.
     installing: HashSet<PathBuf>,
-    /// The banner was dismissed until the project is reopened.
-    pub ignored: bool,
+    /// The project whose banners were dismissed, until it is reopened; another project of the window shows its own.
+    ignored: Option<PathBuf>,
     _events: Subscription,
 }
 
@@ -98,7 +98,7 @@ impl Requirements {
             }
             _ => {}
         });
-        Self { backend, intel, by_path: BTreeMap::new(), installing: HashSet::new(), ignored: false, _events: events }
+        Self { backend, intel, by_path: BTreeMap::new(), installing: HashSet::new(), ignored: None, _events: events }
     }
 
     /// The last check of `path` while it found something.
@@ -108,7 +108,17 @@ impl Requirements {
 
     /// What the banner of `path` installs: nothing once dismissed or while its install runs.
     pub fn banner(&self, path: &Path) -> Option<&PythonRequirements> {
-        self.found(path).filter(|f| !self.ignored && !self.installing.contains(&f.python.to_path_buf()))
+        let ignored = self.ignored();
+        self.found(path).filter(|f| !ignored && !self.installing.contains(&f.python.to_path_buf()))
+    }
+
+    fn project(&self) -> Option<PathBuf> {
+        self.backend.host.project(&self.backend.window).ok().map(|p| p.root.clone())
+    }
+
+    /// Whether the banners of the open project were dismissed.
+    pub fn ignored(&self) -> bool {
+        self.ignored.is_some() && self.ignored == self.project()
     }
 
     pub fn installing(&self) -> bool {
@@ -116,7 +126,7 @@ impl Requirements {
     }
 
     pub fn ignore(&mut self, cx: &mut Context<Self>) {
-        self.ignored = true;
+        self.ignored = self.project();
         cx.notify();
     }
 

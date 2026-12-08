@@ -417,6 +417,8 @@ fn class_header(t: &str) -> Option<(&str, &str)> {
 
 fn is_main_guard(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("if") else { return false };
+    // Up to a trailing comment (`# pragma: no cover`), which the guard's quotes cannot hold.
+    let rest = rest.split('#').next().unwrap_or(rest);
     let rest: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
     rest == "__name__=='__main__':" || rest == "__name__==\"__main__\":"
 }
@@ -837,7 +839,9 @@ fn is_plain_python(command: &str) -> bool {
 
 /// An executable the host runs as an interpreter of its own (`python`, `python3`, `python3.12`).
 fn is_python_executable(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let lower = name.to_ascii_lowercase();
+    let name = if lower.ends_with(".exe") { &name[..name.len() - 4] } else { name };
     let version = name.strip_prefix("python3").or_else(|| (name == "python").then_some(""));
     version.is_some_and(|v| {
         v.is_empty() || v.strip_prefix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -856,11 +860,12 @@ pub fn interpreter_choice(params: &crate::runtypes::Params) -> String {
     if command.is_empty() || is_plain_python(command) {
         return String::new();
     }
-    if command.starts_with('/') && is_python_executable(command) {
-        command.to_owned()
-    } else {
-        CUSTOM_INTERPRETER.to_owned()
-    }
+    // An absolute path on this system or on Windows (`C:\\Python312\\python.exe`, a configuration made there).
+    let bytes = command.as_bytes();
+    let windows =
+        bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    let absolute = std::path::Path::new(command).is_absolute() || command.starts_with('/') || windows;
+    if absolute && is_python_executable(command) { command.to_owned() } else { CUSTOM_INTERPRETER.to_owned() }
 }
 
 /// `params` after choosing `choice`: Project default runs a plain `python3`, which the host swaps for the
@@ -955,9 +960,19 @@ pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSet
     if module == "flask"
         && let Some(run) = launch.args.iter().position(|a| a == "run")
     {
-        let off = ["--no-debugger"].into_iter().chain((!attach).then_some("--no-reload"));
-        let missing: Vec<String> = off.filter(|a| !launch.args.iter().any(|x| x == a)).map(str::to_owned).collect();
-        launch.args.splice(run + 1..run + 1, missing);
+        // The IDE's debugger replaces Flask's; its reloader runs the app in a child process debugpy follows only
+        // with subprocesses attached. A positive flag of the configuration would win over one put before it.
+        let mut off = vec!["--no-debugger"];
+        if !attach {
+            off.push("--no-reload");
+        }
+        let positive = |a: &str| a.strip_prefix("--no-").map(|rest| format!("--{rest}"));
+        let undone: Vec<String> = off.iter().filter_map(|a| positive(a)).collect();
+        let mut rest: Vec<String> = launch.args.split_off(run + 1);
+        rest.retain(|a| !undone.contains(a));
+        let missing: Vec<String> =
+            off.into_iter().filter(|a| !rest.iter().any(|x| x == a)).map(str::to_owned).collect();
+        launch.args.extend(missing.into_iter().chain(rest));
     } else if module == "uvicorn" && !attach {
         launch.args.retain(|a| a != "--reload");
     }
@@ -1171,6 +1186,9 @@ mod tests {
         assert_eq!(interpreter_choice(&params(&[])), "");
         assert_eq!(interpreter_choice(&params(&[("command", "/p/.venv/bin/python3.12")])), "/p/.venv/bin/python3.12");
         assert_eq!(interpreter_choice(&params(&[("command", ".venv/bin/python")])), CUSTOM_INTERPRETER);
+        let windows = r"C:\Python312\python.exe";
+        assert_eq!(interpreter_choice(&params(&[("command", windows)])), windows);
+        assert_eq!(interpreter_choice(&params(&[("command", r"C:\tools\uv.exe")])), CUSTOM_INTERPRETER);
         assert_eq!(interpreter_choice(&params(&[("command", "uv")])), CUSTOM_INTERPRETER);
         assert_eq!(interpreter_choice(&params(&[("command", "/opt/py"), ("interpreter", "/opt/py")])), "/opt/py");
         assert_eq!(interpreter_choice(&params(&[("command", "python3"), ("interpreter", "custom")])), "custom");
@@ -1237,6 +1255,9 @@ mod tests {
         let found = targets(&mixed);
         assert_eq!(target_config(&found[1], Path::new("/p/t.py"), "t.py", &mixed).unwrap().kind, "pytest");
 
+        let commented =
+            targets("def main():\n    pass\n\nif __name__ == '__main__':  # pragma: no cover\n    main()\n");
+        assert_eq!(commented.len(), 1, "the guard with a comment: {commented:?}");
         let main = targets("def main():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n");
         let c = target_config(&main[0], Path::new("/p/src/app.py"), "src/app.py", "").unwrap();
         assert_eq!((c.kind.as_str(), c.args[0].as_str(), c.is_test), ("python", "/p/src/app.py", false));
@@ -1470,6 +1491,9 @@ mod tests {
         let mut flask = debugpy(Some("flask"), &["run", "--no-debugger"]);
         apply_debugger_settings(&mut flask, &settings);
         assert_eq!(flask.args, ["run", "--no-debugger"], "the reloader stays and no flag is doubled");
+        let mut flask = debugpy(Some("flask"), &["run", "--reload", "--debugger", "--port", "5001"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["run", "--no-debugger", "--reload", "--port", "5001"], "Flask's debugger stays off");
         let mut uvicorn = debugpy(Some("uvicorn"), &["main:app", "--reload"]);
         apply_debugger_settings(&mut uvicorn, &settings);
         assert_eq!(uvicorn.args, ["main:app", "--reload"]);

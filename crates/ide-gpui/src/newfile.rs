@@ -96,13 +96,13 @@ pub const TEMPLATES: &[Template] = &[
         needs: Needs::Python,
         kinds: &[
             k("Module", "\"\"\"$NAME$ module.\"\"\"\n\n$END$\n"),
-            k("Class", "class $NAME$:\n    def __init__(self):\n        $END$\n"),
-            k("Test (pytest)", "def test_$NAME$():\n    $END$\n"),
+            k("Class", "class $NAME$:\n    def __init__(self):\n        pass$END$\n"),
+            k("Test (pytest)", "def test_$NAME$():\n    assert False$END$\n"),
             k(
                 "Test (unittest)",
-                "import unittest\n\n\nclass TestCase(unittest.TestCase):\n    def test_something(self):\n        $END$\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+                "import unittest\n\n\nclass TestCase(unittest.TestCase):\n    def test_something(self):\n        self.assertEqual(True, False)  # add assertion here$END$\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
             ),
-            k("Script", "def main():\n    $END$\n\n\nif __name__ == \"__main__\":\n    main()\n"),
+            k("Script", "def main():\n    pass$END$\n\n\nif __name__ == \"__main__\":\n    main()\n"),
         ],
     },
     Template {
@@ -658,6 +658,13 @@ mod tests {
         let text = render(unittest.body, &name, &file, "");
         assert!(text.contains("class TestCase(unittest.TestCase):\n    def test_something(self):"), "{text}");
         assert!(text.ends_with("unittest.main()\n"));
+        // Every kind is a module Python imports: no body is left empty where the caret goes.
+        for kind in python.kinds {
+            let text = render(kind.body, "orders", "orders.py", "");
+            let blank_body =
+                text.lines().zip(text.lines().skip(1)).any(|(a, b)| a.trim_end().ends_with(':') && b.trim().is_empty());
+            assert!(!blank_body, "{}: {text}", kind.label);
+        }
     }
 
     #[test]
