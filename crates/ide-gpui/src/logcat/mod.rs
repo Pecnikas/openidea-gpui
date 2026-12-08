@@ -730,7 +730,11 @@ impl LogcatPanel {
 
     /// Shows the lines that pass the filters again, after a filter changed.
     fn refilter(&mut self, cx: &mut Context<Self>) {
-        self.shown = self.lines.iter().filter(|r| self.passes(&r.line)).cloned().collect();
+        let shown: Vec<Row> = self.lines.iter().filter(|r| self.passes(&r.line)).cloned().collect();
+        if shown.iter().map(|r| r.id).eq(self.shown.iter().map(|r| r.id)) {
+            return;
+        }
+        self.shown = shown;
         self.list.reset(self.shown.len());
         if self.list.is_following_tail() {
             self.list.scroll_to_end();
