@@ -2,9 +2,9 @@
 //! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest,
 //! debug sessions through debugpy, the editor's code intelligence through basedpyright and Ruff, run
 //! configurations on the project interpreter, new environments made with venv and uv, the Python
-//! Packages tool window installing through pip and uv, and the Python Console.
+//! Packages tool window installing through pip and uv, the Python Console, stub markers and the type hierarchy.
 //!
-//! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests are ignored by default:
+//! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests that use them are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
 
 mod common;
@@ -1795,4 +1795,152 @@ fn execute_selection_runs_the_selected_lines_as_one_block_in_the_console(cx: &mu
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(end..end, cx))));
     rig.cx.simulate_keystrokes("alt-shift-e");
     console_shows(&mut rig, &console, ">>> print(g() * 10)\n20");
+}
+
+const STUB_MODULE: &str =
+    "def greet(name):\n    return \"hi \" + name\n\n\nclass Shape:\n    def area(self):\n        return 0\n";
+const STUB: &str = "def greet(name: str) -> str: ...\n\nclass Shape:\n    def area(self) -> float: ...\n";
+
+/// The stub markers of `view`: row, title, and where the marker leads.
+fn stub_marks(rig: &Rig, view: &Entity<ide_gpui::editor::DocView>) -> Vec<(u32, String, PathBuf, u32)> {
+    view.read_with(&rig.cx, |v, _| {
+        let mut out = Vec::new();
+        v.decor.marks.for_rows(0..usize::MAX, |m| {
+            if let ide_gpui::decor::MarkKind::Stub { path, at, title } = &m.kind {
+                out.push((m.row, title.clone(), path.file_name().map(PathBuf::from).unwrap_or_default(), at.line));
+            }
+        });
+        out
+    })
+}
+
+fn wait_marks(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, what: &str, count: usize) {
+    let executor = rig.cx.executor();
+    let v = view.clone();
+    rig.until(what, move |cx| {
+        executor.advance_clock(std::time::Duration::from_millis(100));
+        v.read_with(cx, |v, _| {
+            let mut n = 0;
+            v.decor
+                .marks
+                .for_rows(0..usize::MAX, |m| n += matches!(m.kind, ide_gpui::decor::MarkKind::Stub { .. }) as usize);
+            n == count
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_module_and_its_stub_mark_each_others_declarations_and_the_marker_opens_the_other_side(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[("pyproject.toml", b"[project]\nname = \"stubs\"\nversion = \"0\"\n"), ("m.py", STUB_MODULE.as_bytes())];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let module = open_focused(&mut rig, &root.join("m.py"));
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    rig.cx.run_until_parked();
+    assert!(stub_marks(&rig, &module).is_empty(), "no stub yet");
+
+    // The stub written next to the module marks the module's declarations.
+    std::fs::write(root.join("m.pyi"), STUB).unwrap();
+    wait_marks(&mut rig, &module, "the markers of the new stub", 3);
+    let marks = stub_marks(&rig, &module);
+    let p = PathBuf::from("m.pyi");
+    assert_eq!(
+        marks,
+        [
+            (0, "Stub of greet in m.pyi".to_owned(), p.clone(), 0),
+            (4, "Stub of Shape in m.pyi".to_owned(), p.clone(), 2),
+            (5, "Stub of Shape.area in m.pyi".to_owned(), p, 3),
+        ]
+    );
+
+    // The marker opens the stub at the declaration, and the stub marks the implementation.
+    rig.cx.update(|_, cx| module.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 4, 0, cx)));
+    let stub = root.join("m.pyi");
+    let (ws, want) = (rig.ws.clone(), stub.clone());
+    rig.until("the stub", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.until("the caret on Shape", {
+        let v = view.clone();
+        move |cx| v.read_with(cx, |v, cx| v.cursor(cx).line == 2)
+    });
+    wait_marks(&mut rig, &view, "the stub's markers", 3);
+    let p = PathBuf::from("m.py");
+    assert_eq!(
+        stub_marks(&rig, &view),
+        [
+            (0, "Implementation of greet in m.py".to_owned(), p.clone(), 0),
+            (2, "Implementation of Shape in m.py".to_owned(), p.clone(), 4),
+            (3, "Implementation of Shape.area in m.py".to_owned(), p, 5),
+        ]
+    );
+}
+
+const SHAPES: &str = "class Shape:\n    pass\n\n\nclass Polygon(Shape):\n    pass\n\n\nclass Square(Polygon):\n    def side(self):\n        return 1\n";
+const ROUND: &str = "from shapes import Shape\n\n\nclass Circle(Shape):\n    pass\n";
+
+#[gpui_kit::test]
+#[ignore = "needs basedpyright-langserver"]
+fn ctrl_h_in_python_lists_subtypes_and_supertypes_from_the_project_classes(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::Position;
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"types\"\nversion = \"0\"\n"),
+        ("shapes.py", SHAPES.as_bytes()),
+        ("round.py", ROUND.as_bytes()),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let view = open_focused(&mut rig, &root.join("shapes.py"));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = |rig: &mut Rig, row: u32, col: u32| {
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            s.set_cursor_position(Position::new(row, col), window, cx);
+        });
+        rig.cx.run_until_parked();
+    };
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    let rows = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.rows());
+
+    // On the base class: its subclasses in both files.
+    at(&mut rig, 0, 7);
+    rig.cx.simulate_keystrokes("ctrl-h");
+    let p = panel.clone();
+    rig.until("the subtypes of Shape", move |cx| p.read_with(cx, |p, _| p.rows().len() == 3));
+    let mut found = rows(&rig);
+    found[1..].sort();
+    assert_eq!(found, ["Shape", "Circle", "Polygon"]);
+
+    // Inside a method of the subclass: the enclosing class's supertypes, the whole chain.
+    at(&mut rig, 10, 8);
+    click(&mut rig, "hierarchy-up");
+    let p = panel.clone();
+    rig.until("the supertypes of Square", move |cx| {
+        p.read_with(cx, |p, _| p.rows().first().is_some_and(|r| r == "Square") && p.rows().len() == 3)
+    });
+    assert_eq!(rows(&rig), ["Square", "Polygon", "Shape"]);
+
+    // A leaf class has no subtypes; a row opens the class where it is declared.
+    click(&mut rig, "hierarchy-down");
+    let p = panel.clone();
+    rig.until("the subtypes of Square", move |cx| p.read_with(cx, |p, _| p.rows() == ["Square"]));
+    click(&mut rig, "hierarchy-up");
+    let p = panel.clone();
+    rig.until("the supertypes again", move |cx| p.read_with(cx, |p, _| p.rows().len() == 3));
+    at(&mut rig, 0, 0);
+    click(&mut rig, "hierarchy-row-Polygon");
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.cursor(cx).line), 4, "Polygon opens");
+}
+
+fn click(rig: &mut Rig, selector: &'static str) {
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center();
+    rig.cx.simulate_click(at, Modifiers::default());
+    rig.cx.run_until_parked();
 }
