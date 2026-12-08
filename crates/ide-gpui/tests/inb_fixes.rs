@@ -1,5 +1,5 @@
-//! Window-level fixes of the integration review: the Remote Host list follows the project, and Run Again repeats the
-//! request that is shown.
+//! The Remote Host list follows the project and ignores stale loads, Run Again repeats the request that is shown, and
+//! Upload acts on the notebook in front.
 
 mod common;
 
@@ -72,4 +72,33 @@ fn a_request_opened_from_the_history_cannot_be_run_again_as_another_one(cx: &mut
         view.read_with(cx, |v, _| v.exchange.as_ref().is_some_and(|e| e.request.method == "GET"))
     });
     assert!(view.read_with(&rig.cx, |v, _| v.source.is_none()), "no request to run again for a history entry");
+}
+
+#[gpui_kit::test]
+fn a_load_started_in_another_project_is_ignored(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.remote_host_panel());
+    let old = panel.read_with(&rig.cx, |p, _| p.generation());
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.choose(None, cx);
+            p.server = Some("a".into());
+            p.loaded("a", old, Ok(("/".into(), Vec::new())), cx);
+        })
+    });
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.root.clone()), None);
+}
+
+#[gpui_kit::test]
+fn upload_acts_on_the_notebook_in_front_not_the_tree_selection(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"a"), ("n.ipynb", br#"{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}"#)]);
+    let ws = rig.ws.clone();
+    let (a, nb) = (rig.project().join("a.txt"), rig.project().join("n.ipynb"));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(a, None, window, cx)));
+    let p = nb.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(p, None, window, cx)));
+    let p = nb.clone();
+    rig.until("the notebook", |cx| ws.read_with(cx, |w, cx| w.notebook(&p, cx).is_some()));
+    let targets = rig.cx.update(|window, cx| ws.read(cx).deploy_targets(&*window, cx));
+    assert_eq!(targets, vec![nb]);
 }

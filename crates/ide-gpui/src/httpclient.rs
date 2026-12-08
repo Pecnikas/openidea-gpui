@@ -75,11 +75,12 @@ pub struct ResponseView {
     pub running: bool,
     pub env: Option<String>,
     pub pane: Pane,
+    pub sends: u64,
 }
 
 impl ResponseView {
     pub fn new() -> Self {
-        Self { source: None, exchange: None, error: None, running: false, env: None, pane: Pane::Body }
+        Self { source: None, exchange: None, error: None, running: false, env: None, pane: Pane::Body, sends: 0 }
     }
 
     pub fn title(&self) -> String {

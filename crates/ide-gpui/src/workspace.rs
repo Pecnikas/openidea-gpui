@@ -1792,10 +1792,14 @@ impl Workspace {
     }
 
     /// The files Upload acts on: the Project view's selection while it has the focus, else the active editor's file.
-    fn deploy_targets(&self, window: &Window, cx: &App) -> Vec<PathBuf> {
+    pub fn deploy_targets(&self, window: &Window, cx: &App) -> Vec<PathBuf> {
         let tree = self.tree.read(cx);
         if tree.focus_handle(cx).contains_focused(window, cx) && !tree.selection().is_empty() {
             return tree.selection();
+        }
+        if let Some(key) = self.editors.read(cx).front_extra() {
+            let notebook = self.editors.read(cx).extra(&key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
+            return notebook.map(|n| vec![n.read(cx).path.clone()]).unwrap_or_default();
         }
         match self.active_editor(cx) {
             Some(view) => vec![view.read(cx).path.clone()],
@@ -2043,6 +2047,7 @@ impl Workspace {
     fn remote_host_load(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.deployment_settings();
         let panel = self.remote_host_panel();
+        let generation = panel.read(cx).generation();
         if server.is_empty() {
             panel.update(cx, |p, cx| p.set_settings(&settings, cx));
             return;
@@ -2065,7 +2070,7 @@ impl Workspace {
         );
         cx.spawn(async move |_, cx| {
             let result = task.await;
-            panel.update(cx, |p, cx| p.loaded(&server, result, cx));
+            panel.update(cx, |p, cx| p.loaded(&server, generation, result, cx));
         })
         .detach();
     }
@@ -4266,14 +4271,15 @@ impl Workspace {
         let env = self.http_env.clone();
         view.update(cx, |v, cx| {
             (v.source, v.running, v.error, v.env) = (Some(source.clone()), true, None, env.clone());
+            v.sends += 1;
             cx.notify();
         });
-        let shown = source.clone();
+        let sent = view.read(cx).sends;
         let task = crate::httpclient::send(&self.backend, source, env, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let title = view.update(cx, |v, cx| {
-                if v.source.as_ref() != Some(&shown) {
+                if v.sends != sent {
                     return None;
                 }
                 v.running = false;
@@ -4412,6 +4418,7 @@ impl Workspace {
                 let view = this.http_view(cx);
                 view.update(cx, |v, cx| {
                     (v.exchange, v.source, v.error, v.running) = (Some(exchange), None, None, false);
+                    v.sends += 1;
                     cx.notify();
                 });
             })
