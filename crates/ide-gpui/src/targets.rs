@@ -1204,8 +1204,8 @@ pub fn node_type_stripping(version: &str) -> Option<TsRuntime> {
     }
 }
 
-/// Node.js with type stripping first, then tsx and ts-node; with the Node version unknown yet, a runner the project
-/// has before the flag.
+/// Node.js with type stripping first, then tsx and ts-node, then `npx tsx`; a Node version that is unknown counts as one
+/// that cannot strip types.
 pub fn ts_runtime(
     node: Option<&str>,
     tsx: Option<std::path::PathBuf>,
@@ -1216,21 +1216,27 @@ pub fn ts_runtime(
     }
     match tsx.or(ts_node) {
         Some(runner) => TsRuntime::Runner(runner),
-        None if node.is_none() => TsRuntime::NodeFlag,
         None => TsRuntime::Npx,
     }
 }
 
 static NODE_VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
-/// Asks `node --version` once, on a thread of its own; [`script_config`] reads the answer when it is there.
+/// `node --version`, asked once.
+fn node_version() -> Option<&'static str> {
+    NODE_VERSION
+        .get_or_init(|| {
+            let out = std::process::Command::new("node").arg("--version").output().ok()?;
+            out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        })
+        .as_deref()
+}
+
+/// Asks `node --version` on a thread of its own, so that [`script_config`] finds the answer.
 pub fn warm_node_version() {
     if NODE_VERSION.get().is_none() {
         std::thread::spawn(|| {
-            NODE_VERSION.get_or_init(|| {
-                let out = std::process::Command::new("node").arg("--version").output().ok()?;
-                out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            });
+            node_version();
         });
     }
 }
@@ -1238,11 +1244,14 @@ pub fn warm_node_version() {
 /// Runs a TypeScript file from the folder of its nearest `package.json`, with the runtime of [`ts_runtime`].
 pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let dir = file.parent()?;
-    let package = file.ancestors().skip(1).find(|d| d.join("package.json").is_file()).unwrap_or(dir);
+    let depth = Path::new(rel).components().count();
+    let inside = |d: &&Path| file.ancestors().position(|a| a == *d).is_some_and(|i| i <= depth);
+    let package = file.ancestors().skip(1).take(depth).find(|d| d.join("package.json").is_file()).unwrap_or(dir);
     let arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
-    let bin = |name: &str| package.ancestors().map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file());
-    let node = NODE_VERSION.get().and_then(|v| v.as_deref());
-    let (command, args) = match ts_runtime(node, bin("tsx"), bin("ts-node")) {
+    let bin = |name: &str| {
+        package.ancestors().take_while(inside).map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file())
+    };
+    let (command, args) = match ts_runtime(node_version(), bin("tsx"), bin("ts-node")) {
         TsRuntime::Node => ("node".to_owned(), vec![arg]),
         TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
         TsRuntime::Runner(path) => (path.to_string_lossy().into_owned(), vec![arg]),
@@ -1645,7 +1654,22 @@ mod tests {
         assert_eq!(ts_runtime(Some("v20.0.0"), None, Some(ts_node.clone())), TsRuntime::Runner(ts_node));
         assert_eq!(ts_runtime(Some("v20.0.0"), None, None), TsRuntime::Npx);
         assert_eq!(ts_runtime(None, Some(tsx.clone()), None), TsRuntime::Runner(tsx));
-        assert_eq!(ts_runtime(None, None, None), TsRuntime::NodeFlag);
+        assert_eq!(ts_runtime(None, None, None), TsRuntime::Npx);
+    }
+
+    #[test]
+    fn a_script_runner_is_looked_up_inside_the_project_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::create_dir_all(dir.path().join("node_modules/.bin")).unwrap();
+        std::fs::write(dir.path().join("node_modules/.bin/tsx"), "").unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let file = project.join("src/a.ts");
+        std::fs::write(&file, "").unwrap();
+        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
+        assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(project.join("src")));
+        assert!(!c.command.starts_with(dir.path().to_str().unwrap()), "{}", c.command);
     }
 
     #[test]
