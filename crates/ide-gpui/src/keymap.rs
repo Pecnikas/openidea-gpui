@@ -12,8 +12,8 @@ use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
     ApplyQuickFix, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,
     GotoTypeDeclaration, NavBack, NavForward, NextProblem, ParameterInfo, PrevProblem, QuickDocumentation,
-    RefactorConstant, RefactorInline, RefactorMethod, RefactorMove, RefactorSafeDelete, RefactorSignature,
-    RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
+    RefactorConstant, RefactorField, RefactorInline, RefactorMethod, RefactorMove, RefactorParameter, RefactorSafeDelete,
+    RefactorSignature, RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
 };
 use crate::menus::*;
 use crate::quick::{
@@ -199,6 +199,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-v", RefactorVariable, ed),
         KeyBinding::new("cmd-alt-m", RefactorMethod, ed),
         KeyBinding::new("cmd-alt-c", RefactorConstant, ed),
+        // refactor.extractField, extractParameter
+        KeyBinding::new("cmd-alt-f", RefactorField, ed),
+        KeyBinding::new("cmd-alt-p", RefactorParameter, ed),
         KeyBinding::new("cmd-alt-n", RefactorInline, ed),
         KeyBinding::new("cmd-n", GenerateCode, ed),
         // code.overrideMethods, code.implementMethods
@@ -495,6 +498,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<RefactorVariable>("Refactor", "refactor.extractVariable", "Introduce Variable\u{2026}"),
         a::<RefactorMethod>("Refactor", "refactor.extractMethod", "Extract Method\u{2026}"),
         a::<RefactorConstant>("Refactor", "refactor.extractConstant", "Introduce Constant\u{2026}"),
+        a::<RefactorField>("Refactor", "refactor.extractField", "Introduce Field\u{2026}"),
+        a::<RefactorParameter>("Refactor", "refactor.extractParameter", "Introduce Parameter\u{2026}"),
         a::<RefactorInline>("Refactor", "refactor.inline", "Inline\u{2026}"),
         a::<RefactorSignature>("Refactor", "refactor.changeSignature", "Change Signature\u{2026}"),
         a::<RefactorSafeDelete>("Refactor", "refactor.safeDelete", "Safe Delete\u{2026}"),

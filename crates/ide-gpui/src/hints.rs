@@ -209,6 +209,8 @@ pub enum Only {
     Signature,
     Interface,
     TypeAlias,
+    Parameter,
+    Field,
 }
 
 static GENERATE_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -244,6 +246,13 @@ impl Only {
                     && (kind.contains("signature") || named(r"\bchange signature\b|\breorder (parameters|arguments)\b"))
             }
             Only::Interface => under("refactor") && named(r"^extract to interface$"),
+            Only::Parameter => {
+                under("refactor") && (kind.contains("parameter") || named(r"^(introduce|extract)( to)? parameter\b"))
+            }
+            Only::Field => {
+                under("refactor")
+                    && (kind.ends_with(".field") || named(r"^(introduce|extract)( to)? (field|property)\b"))
+            }
             Only::TypeAlias => under("refactor") && named(r"^extract to (type alias|typedef)$"),
             Only::Inline => under("refactor.inline") || (generic && title.starts_with("inline")),
             Only::Variable | Only::Constant | Only::Method => {
@@ -927,6 +936,11 @@ mod tests {
         assert!(!Interface.keeps(&action("Extract to type alias", "refactor.extract.type")));
         assert!(TypeAlias.keeps(&action("Extract to typedef", "refactor.extract.type")));
         assert!(!Signature.keeps(&action("Extract to function", "quickfix")));
+        assert!(Parameter.keeps(&action("Introduce Parameter", "refactor.introduce.parameter")));
+        assert!(Field.keeps(&action("Extract to field", "refactor.extract.field")));
+        assert!(Field.keeps(&action("Introduce property", "refactor")));
+        assert!(!Field.keeps(&action("Extract to local variable", "refactor.extract.variable")));
+        assert!(!Parameter.keeps(&action("Change signature", "refactor.rewrite")));
     }
 
     #[test]

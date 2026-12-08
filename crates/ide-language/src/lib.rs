@@ -22,9 +22,6 @@ pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, proje
 pub use plugin_point::PluginLanguages;
 pub use registry::{FileTypes, LanguageRegistry};
 pub use syntax::{
-    YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, shape_yaml_outline,
-};
-pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
     ExternalToken, FileReference, Literal, LiteralKind, MAX_CACHED_TREES, MAX_PARSE_BYTES, ParsedTree, SpellingKind,
     SpellingRegion, Syntax, SyntaxCache, SyntaxCacheStats, SyntaxHighlightKind, SyntaxHighlights, TreeError,
@@ -32,10 +29,16 @@ pub use syntax::{
     merge_visibility, set_external_syntax, shift_pos, shift_range,
 };
 pub use syntax::{
+    KotlinArg, KotlinCall, KotlinClass, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam,
+    NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_introduce_parameter, kotlin_introduce_property,
+    kotlin_literal_type,
+};
+pub use syntax::{
     MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,
     PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
     UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
 };
+pub use syntax::{YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, shape_yaml_outline};
 
 /// Parsed form of `languages/<id>.toml`. Backend-only; the UI gets [`LanguageInfo`].
 #[derive(Clone, Debug, Serialize, Deserialize)]

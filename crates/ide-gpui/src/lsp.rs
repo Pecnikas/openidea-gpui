@@ -54,6 +54,8 @@ actions!(
         RefactorMove,
         RefactorVariable,
         RefactorConstant,
+        RefactorParameter,
+        RefactorField,
         RefactorMethod,
         RefactorInline,
         RefactorSignature,

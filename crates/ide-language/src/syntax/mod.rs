@@ -8,6 +8,7 @@ mod folding;
 mod grammars;
 mod highlight;
 mod inheritance;
+mod kotlin_refactor;
 pub(crate) mod lines;
 mod literals;
 mod outline;
@@ -35,6 +36,11 @@ use grammars::{SPECS, Spec};
 pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
+pub use kotlin_refactor::{
+    KotlinArg, KotlinCall, KotlinClass, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam,
+    NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_introduce_parameter, kotlin_introduce_property,
+    kotlin_literal_type,
+};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};

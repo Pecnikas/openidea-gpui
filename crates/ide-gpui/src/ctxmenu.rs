@@ -8,7 +8,8 @@ use crate::editor::DocView;
 use crate::lsp::{
     ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RefactorField, RefactorParameter, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis,
+    RefactorTypeAlias, RefactorVariable,
     RenameSymbol,
 };
 use crate::menus::{GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow};
@@ -73,6 +74,8 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             edit("Move\u{2026}", Box::new(RefactorMove)),
             edit("Introduce Variable\u{2026}", Box::new(RefactorVariable)),
             edit("Introduce Constant\u{2026}", Box::new(RefactorConstant)),
+            edit("Introduce Field\u{2026}", Box::new(RefactorField)),
+            edit("Introduce Parameter\u{2026}", Box::new(RefactorParameter)),
             edit("Extract Method\u{2026}", Box::new(RefactorMethod)),
             edit("Extract Interface\u{2026}", Box::new(RefactorInterface)),
             edit("Extract Type Alias\u{2026}", Box::new(RefactorTypeAlias)),

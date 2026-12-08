@@ -18,7 +18,8 @@ use crate::lsp::{
     GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo,
     PrevProblem, Provider, QuickDocumentation,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RefactorField, RefactorParameter, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis,
+    RefactorTypeAlias, RefactorVariable,
     RenameSymbol, ShowUsages,
 };
 use crate::nav::{History, Place, Visit, Visits};
@@ -175,6 +176,7 @@ pub struct DocView {
     pub hier: Option<crate::pullup::Dialog>,
     pub sig: Option<crate::javadlg::SignatureCard>,
     pub iface: Option<crate::javadlg::InterfaceCard>,
+    pub intro: Option<crate::javadlg::IntroduceCard>,
     pub chooser: Option<crate::memberchooser::Chooser>,
     pub(crate) cpp: crate::cppcode::State,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
@@ -459,6 +461,7 @@ impl DocView {
             hier: None,
             cpp: Default::default(),
             sig: None,
+            intro: None,
             iface: None,
             chooser: None,
             note: if info.too_large {
@@ -1881,7 +1884,7 @@ impl DocView {
         self.block = None;
         self.edits += 1;
         // The cards hold a caret offset and the host's answer was computed on the text before this edit.
-        (self.hier, self.sig, self.iface) = (None, None, None);
+        (self.hier, self.sig, self.iface, self.intro) = (None, None, None, None);
         if self.chooser.as_ref().is_some_and(|c| !c.busy) {
             self.close_chooser(window, cx);
         }
@@ -3048,15 +3051,29 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &RefactorConstant, w, cx| this.actions_only(Only::Constant, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorMethod, w, cx| this.actions_only(Only::Method, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorInline, w, cx| this.actions_only(Only::Inline, w, cx)))
+            .on_action(cx.listener(|this, _: &RefactorParameter, w, cx| {
+                if this.language == "kotlin" {
+                    this.start_introduce(false, w, cx)
+                } else {
+                    this.actions_only(Only::Parameter, w, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RefactorField, w, cx| {
+                if this.language == "kotlin" {
+                    this.start_introduce(true, w, cx)
+                } else {
+                    this.actions_only(Only::Field, w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &RefactorSignature, w, cx| {
-                if this.language == "java" {
+                if matches!(this.language.as_str(), "java" | "kotlin") {
                     this.start_signature(w, cx)
                 } else {
                     this.actions_only(Only::Signature, w, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &RefactorInterface, w, cx| {
-                if this.language == "java" {
+                if matches!(this.language.as_str(), "java" | "kotlin") {
                     this.start_interface(w, cx)
                 } else {
                     this.actions_only(Only::Interface, w, cx)

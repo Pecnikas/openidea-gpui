@@ -49,6 +49,9 @@ impl LspManager {
         pos: Pos,
         cancel: CancellationToken,
     ) -> IdeResult<ExtractInterfaceInfo> {
+        if let Some(snap) = self.kotlin_snapshot(doc) {
+            return Self::kotlin_interface_info(&snap, pos);
+        }
         let (snap, t) = self.jdtls_target(doc, FEATURE).await?;
         let params = Self::signature_context(&snap, &t, pos);
         let status: Option<Status> =
@@ -72,6 +75,9 @@ impl LspManager {
         confirmation: Option<String>,
         cancel: CancellationToken,
     ) -> IdeResult<ServerRefactored> {
+        if let Some(snap) = self.kotlin_snapshot(doc) {
+            return Self::kotlin_extract_interface(&snap, pos, &members, &name);
+        }
         let (snap, t) = self.jdtls_target(doc, FEATURE).await?;
         let mut params = json!({
             "command": "extractInterface",

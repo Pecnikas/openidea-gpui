@@ -26,6 +26,7 @@ mod inspect;
 pub mod java_project;
 pub mod jdtls;
 mod kotlin_lsp;
+mod kotlin_refactor;
 mod launch;
 mod library_source;
 mod loading;
