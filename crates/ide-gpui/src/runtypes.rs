@@ -1456,6 +1456,7 @@ impl Type {
         if self.owns_cwd {
             config.cwd = line.cwd.map(Into::into);
         }
+        let had_backtrace = !p(&config.extras.params, "backtrace").is_empty();
         config.extras.params = params;
         if self.id == "junit" {
             config.is_test = true;
@@ -1464,9 +1465,10 @@ impl Type {
             let q = &config.extras.params;
             config.is_test = matches!(p(q, "command"), "test" | "nextest" | "bench");
             match p(q, "backtrace") {
-                "" => {
+                "" if had_backtrace => {
                     config.env.remove("RUST_BACKTRACE");
                 }
+                "" => {}
                 value => {
                     config.env.insert("RUST_BACKTRACE".into(), value.to_owned());
                 }
@@ -1666,10 +1668,15 @@ mod tests {
 
     #[test]
     fn cargo_backtrace_as_in_the_environment_drops_the_variable() {
+        let params = |b: &str| -> Params {
+            [("command", "run"), ("backtrace", b)].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
         let mut before = config("cargo", "cargo", &[]);
-        before.env.insert("RUST_BACKTRACE".into(), "1".into());
-        let q = [("command", "run"), ("backtrace", "")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        assert!(!CARGO.apply(before, q).env.contains_key("RUST_BACKTRACE"));
+        before.env.insert("RUST_BACKTRACE".into(), "short".into());
+        let kept = CARGO.apply(before.clone(), params(""));
+        assert_eq!(kept.env.get("RUST_BACKTRACE").map(String::as_str), Some("short"));
+        before.extras.params = params("1");
+        assert!(!CARGO.apply(before, params("")).env.contains_key("RUST_BACKTRACE"));
     }
 
     #[test]

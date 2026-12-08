@@ -281,11 +281,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_member_folder_behind_a_symlink_is_still_the_cwd() {
         let dir = std::env::temp_dir().join(format!("rebuild-link-{}", std::process::id()));
         let real = dir.join("real/app");
         std::fs::create_dir_all(&real).unwrap();
-        #[cfg(unix)]
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         let real = std::fs::canonicalize(&real).unwrap();
         let m = json!({

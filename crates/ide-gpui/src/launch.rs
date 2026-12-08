@@ -60,20 +60,26 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
 
 /// The cargo build flags of a `cargo nextest run` line and its positional test filters; nextest's own flags drop out.
 fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
-    const VALUE: [&str; 11] = [
+    const VALUE: [&str; 12] = [
         "-p", "--package", "--exclude", "--bin", "--test", "--example", "--bench", "--features", "-F", "--target",
-        "--manifest-path",
+        "--manifest-path", "--target-dir",
     ];
     const FLAG: [&str; 15] = [
         "--workspace", "--all", "--lib", "--bins", "--tests", "--examples", "--benches", "--all-targets",
         "--all-features", "--no-default-features", "--release", "-r", "--locked", "--offline", "--frozen",
     ];
-    const NEXTEST_FLAG: [&str; 4] = ["--no-fail-fast", "--fail-fast", "--no-capture", "--nocapture"];
+    const NEXTEST_FLAG: [&str; 12] = [
+        "--no-fail-fast", "--fail-fast", "--no-capture", "--nocapture", "-v", "--verbose", "--hide-progress-bar",
+        "--no-output-indent", "--ignore-default-filter", "--cargo-quiet", "--cargo-verbose", "--no-run",
+    ];
     let (mut cargo, mut filters) = (Vec::new(), Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let name = a.split_once('=').map_or(a.as_str(), |(n, _)| n);
-        if VALUE.contains(&name) {
+        if name == "--cargo-profile" {
+            cargo.push("--profile".to_owned());
+            cargo.extend(a.split_once('=').map(|(_, v)| v.to_owned()).or_else(|| it.next().cloned()));
+        } else if VALUE.contains(&name) {
             cargo.push(a.clone());
             if name == a {
                 cargo.extend(it.next().cloned());
@@ -83,7 +89,7 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
         } else if !a.starts_with('-') {
             filters.push(a.clone());
         } else if name == a && !NEXTEST_FLAG.contains(&name) {
-            // shortcut: an unknown nextest flag is taken to have a value; list value-less ones in NEXTEST_FLAG
+            // shortcut: an unknown nextest flag is taken to have a value; add value-less ones to NEXTEST_FLAG when a nextest release brings new boolean flags
             it.next();
         }
     }
@@ -872,6 +878,18 @@ mod tests {
         let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
         assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "-p", "app", "--release"] }));
         assert_eq!(l.args, ["foo"]);
+    }
+
+    #[test]
+    fn nextest_boolean_flags_keep_the_filter_and_cargo_profile_maps_to_profile() {
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "-v", "my_test"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run"] }), vec!["my_test".to_owned()]));
+        let args = ["nextest", "run", "--cargo-profile", "fast", "--target-dir", "out", "--cargo-profile=x"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"]["args"],
+            json!(["test", "--no-run", "--profile", "fast", "--target-dir", "out", "--profile", "x"])
+        );
     }
 
     #[test]
