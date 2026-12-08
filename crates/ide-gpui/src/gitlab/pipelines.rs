@@ -494,7 +494,7 @@ impl PipelinesPanel {
                     .flex()
                     .flex_col()
                     .child(div().text_color(p.fg_strong).child(format!("#{id} {}", status_label(&pl.status))))
-                    .child(div().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(detail)),
+                    .child(div().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(detail)),
             )
             .when(selected, |d| {
                 d.child(self.verb_buttons(Target::Pipeline(id), verbs, format!("gitlab-pipeline-{id}"), cx))
@@ -513,7 +513,7 @@ impl PipelinesPanel {
                     div()
                         .px(px(6.))
                         .pt(px(6.))
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(stage.clone())
                         .into_any_element(),
@@ -541,7 +541,7 @@ impl PipelinesPanel {
                     .child(crate::icons::icon_tinted(icon, px(14.), Some(color), cx))
                     .child(div().flex_1().min_w_0().truncate().child(job.name.clone()))
                     .when(job.allow_failure && job.status == "failed", |d| {
-                        d.child(div().text_size(metrics::FS_TINY).text_color(p.warning).child("allowed to fail"))
+                        d.child(div().text_size(metrics::fs_tiny()).text_color(p.warning).child("allowed to fail"))
                     })
                     .children(job.duration.map(|d| div().text_color(p.fg_muted).child(duration(d))))
                     .child(self.verb_buttons(Target::Job(id), verbs, format!("gitlab-job-{id}"), cx))
@@ -684,7 +684,7 @@ impl PipelinesPanel {
                     .track_scroll(&self.log_scroll)
                     .p(px(4.))
                     .font_family(theme::CODE_FONT)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                         if this.follow {
                             this.follow = false;
@@ -763,7 +763,7 @@ impl Render for PipelinesPanel {
                         div()
                             .debug_selector(|| "gitlab-pipelines-status".to_owned())
                             .px(px(6.))
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(if ok { p.fg_muted } else { p.danger })
                             .child(text)
                     }))

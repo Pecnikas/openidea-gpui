@@ -420,7 +420,7 @@ impl AccountsDialog {
                         div()
                             .debug_selector(move || format!("gitlab-account-detail-{i}"))
                             .truncate()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(detail_color)
                             .child(detail),
                     ),
@@ -493,7 +493,7 @@ impl AccountsDialog {
                     })
                     .children(rows),
             )
-            .children(link.map(|l| div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(l)))
+            .children(link.map(|l| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(l)))
             .child(
                 div()
                     .flex()
@@ -537,7 +537,7 @@ impl AccountsDialog {
             div().flex().flex_col().gap(px(8.)).child(row("Server URL", Input::new(&self.server).into_any_element()));
         if login {
             body = body.child(row("Application ID", Input::new(&self.app_id).into_any_element())).child(
-                div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!(
+                div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!(
                     "The OAuth application on the server must be non-confidential, have the api and read_user scopes and the redirect URI {}.",
                     ide_gitlab::oauth::redirect_uri(ide_gitlab::oauth::REDIRECT_PORT)
                 )),
@@ -547,7 +547,7 @@ impl AccountsDialog {
                 div()
                     .id("gitlab-token-page")
                     .debug_selector(|| "gitlab-token-page".to_owned())
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.link)
                     .cursor_pointer()
                     .child("Create a token with the api scope\u{2026}")
@@ -611,7 +611,7 @@ fn tag(text: &'static str, color: Hsla, _cx: &App) -> Div {
         .border_1()
         .border_color(color)
         .text_color(color)
-        .text_size(metrics::FS_TINY)
+        .text_size(metrics::fs_tiny())
         .child(text)
 }
 

@@ -328,7 +328,7 @@ impl Review {
                     .flex_row()
                     .gap(px(6.))
                     .child(div().text_color(p.fg_strong).font_weight(FontWeight::SEMIBOLD).child(who))
-                    .child(div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(when)),
+                    .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(when)),
             )
             .child(div().whitespace_normal().child(n.body.clone()))
             .children(suggestions.into_iter().enumerate().map(|(k, s)| {
@@ -436,7 +436,7 @@ impl Render for Review {
                 div()
                     .debug_selector(|| "gitlab-review-message".to_owned())
                     .px(px(8.))
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(m)
             }))
@@ -444,7 +444,7 @@ impl Render for Review {
                 d.child(
                     div()
                         .px(px(8.))
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(format!("{unplaced} threads are on lines of an older version of the diff")),
                 )
@@ -479,7 +479,7 @@ impl Render for Review {
                                     .mt(px(8.))
                                     .px(px(4.))
                                     .text_color(p.fg_muted)
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .child("General discussion")
                             }))
                             .children(general),

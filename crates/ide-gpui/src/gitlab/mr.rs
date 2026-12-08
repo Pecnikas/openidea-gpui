@@ -435,7 +435,7 @@ impl MrPanel {
                     .gap(px(4.))
                     .items_center()
                     .min_w_0()
-                    .child(div().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(line))
+                    .child(div().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(line))
                     .children(labels.into_iter().take(4).map(move |l| tag(l, p.info))),
             )
     }
@@ -547,7 +547,7 @@ impl MrPanel {
                             )
                             .child(tag(status_label(&mr.state), state_color(&mr.state, &p))),
                     )
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!(
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!(
                         "{} wants to merge {} into {}",
                         mr.author.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
                         mr.source_branch,
@@ -558,7 +558,7 @@ impl MrPanel {
                     .children(self.status.clone().map(|(ok, text)| {
                         div()
                             .debug_selector(|| "gitlab-mr-status".to_owned())
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(if ok { p.fg_muted } else { p.danger })
                             .child(text)
                     }))
@@ -807,7 +807,7 @@ pub(super) fn tag(text: impl Into<SharedString>, color: Hsla) -> Div {
         .border_1()
         .border_color(color)
         .text_color(color)
-        .text_size(metrics::FS_TINY)
+        .text_size(metrics::fs_tiny())
         .child(text.into())
 }
 

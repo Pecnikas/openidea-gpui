@@ -253,7 +253,7 @@ impl Render for SnippetDialog {
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg_strong).child("Create Snippet"))
                     .child(
                         div()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_muted)
                             .child(format!("{target} from {what}")),
                     )

@@ -379,7 +379,7 @@ impl Render for ShareDialog {
                     .child(row("Visibility", Select::new(&self.visibility).into_any_element()))
                     .child(row("Remote", Input::new(&self.remote).into_any_element()))
                     .child(row("Description", Input::new(&self.description).into_any_element()))
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(
                         "The current branch is pushed and tracks the new remote. A folder without Git gets a repository and an initial commit of its files.",
                     ))
                     .children(self.error.clone().map(|e| {
@@ -388,7 +388,7 @@ impl Render for ShareDialog {
                     .children((!self.progress.is_empty()).then(|| {
                         div()
                             .truncate()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_muted)
                             .child(self.progress.clone())
                     }))

@@ -434,7 +434,7 @@ impl CloneDialog {
                     .when(project.archived, |d| d.child(div().text_color(p.fg_muted).child("archived"))),
             )
             .when(!detail.is_empty(), |d| {
-                d.child(div().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(detail))
+                d.child(div().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(detail))
             })
     }
 }
@@ -548,7 +548,7 @@ impl Render for CloneDialog {
                             div()
                                 .debug_selector(|| "gitlab-clone-progress".to_owned())
                                 .truncate()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .child(self.progress.clone()),
                         )

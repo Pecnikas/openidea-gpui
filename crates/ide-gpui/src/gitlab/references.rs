@@ -90,7 +90,7 @@ impl Render for RefTooltip {
             .border_1()
             .border_color(p.tooltip_border)
             .rounded(metrics::TOOLTIP_RADIUS)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .children(detail.map(|d| div().opacity(0.8).child(d)))
     }
@@ -155,7 +155,7 @@ pub fn reference_row(id: &'static str, message: &str, gitlab: &Entity<GitLab>, c
             .flex()
             .flex_row()
             .gap(px(6.))
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .text_color(p.fg_muted)
             .child("References:")
             .child(div().debug_selector(move || format!("{id}-links")).min_w_0().truncate().child(linked_text(

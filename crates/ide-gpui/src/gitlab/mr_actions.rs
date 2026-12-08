@@ -193,7 +193,7 @@ impl MrPanel {
                 .when(mr.merge_when_pipeline_succeeds, |col| {
                     col.child(
                         div()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.info)
                             .child("Set to merge when the pipeline succeeds"),
                     )

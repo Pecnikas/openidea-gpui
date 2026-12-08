@@ -127,7 +127,7 @@ pub enum ToolId {
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 15] = [
+    pub const ALL: [ToolId; 17] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -451,6 +451,10 @@ impl Workspace {
                     let mut panel = crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
                     panel.follow_git(&git, cx);
                     panel
+                })
+                .into(),
+            ),
+            (
                 ToolId::Actions,
                 cx.new(|cx| crate::github::actions::ActionsPanel::new(git.clone(), backend.clone(), cx)).into(),
             ),
