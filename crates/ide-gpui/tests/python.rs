@@ -2036,3 +2036,90 @@ fn alt_enter_offers_the_docstring_stub_create_function_from_usage_and_type_hints
     rig.cx.run_until_parked();
     assert!(rig_text(&mut rig.cx, &view).contains("def main(tasks, limit=10):\n"));
 }
+
+/// A virtualenv made by `uv venv` at `dir` with `packages` installed by uv (from its cache or the index).
+fn uv_venv(dir: &Path, packages: &[&str]) -> PathBuf {
+    let ok = Command::new("uv").args(["venv", "-q"]).arg(dir).status().unwrap().success();
+    assert!(ok, "uv venv {}", dir.display());
+    let python = dir.join("bin/python");
+    let ok = Command::new("uv").args(["pip", "install", "-q", "--python"]).arg(&python).args(packages).status();
+    assert!(ok.unwrap().success(), "uv pip install {packages:?}");
+    python
+}
+
+const PLOT: &str = "import matplotlib.pyplot as plt\n\nplt.plot([1, 2, 3], [1, 4, 9])\nplt.show()\nplt.figure()\nplt.bar([\"a\", \"b\"], [3, 5])\nplt.show()\nprint(\"shown\")\n";
+
+#[gpui_kit::test]
+#[ignore = "needs uv and matplotlib (from uv's cache or PyPI)"]
+fn matplotlib_figures_of_a_run_and_the_console_land_in_the_plots_tool_window(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[("pyproject.toml", b"[project]\nname = \"plots\"\nversion = \"0\"\n"), ("plot.py", PLOT.as_bytes())];
+    let mut python = None;
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        python = Some(uv_venv(&project.join(".venv"), &["matplotlib"]));
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let root = rig.project().canonicalize().unwrap();
+    let plots = rig.ws.read_with(&rig.cx, |w, _| w.plots());
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("stripe-Plots").is_none(), "no stripe button before the first figure");
+
+    // A run's two plt.show() calls: two figures, the window up with the newest selected.
+    let mut config = python_test("python", &["plot.py"], &root);
+    config.is_test = false;
+    config.command = python.unwrap().to_string_lossy().into_owned();
+    let (code, text) = run_ended(&mut rig, config);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("shown"), "plt.show() returns at once: {text}");
+    let p = plots.clone();
+    rig.until("two figures", move |cx| p.read_with(cx, |p, _| p.plots.len() == 2));
+    let (listed, selected) = plots.read_with(&rig.cx, |p, _| (p.plots.clone(), p.selected.clone()));
+    assert_eq!(selected.as_ref(), listed.last(), "the newest figure is selected");
+    for figure in &listed {
+        let bytes = std::fs::read(figure).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"), "{} is a PNG", figure.display());
+    }
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("stripe-Plots").is_some(), "the right stripe shows the button");
+    assert!(rig.cx.debug_bounds("plots-thumbnail-1").is_some(), "the window is shown");
+
+    // A thumbnail selects its figure; Delete Plot removes it from the list and the disk.
+    click(&mut rig, "plots-thumbnail-0");
+    assert_eq!(plots.read_with(&rig.cx, |p, _| p.selected.clone()).as_ref(), listed.first());
+    click(&mut rig, "plots-delete");
+    assert_eq!(
+        plots.read_with(&rig.cx, |p, _| (p.plots.clone(), p.selected.clone())),
+        (vec![listed[1].clone()], Some(listed[1].clone()))
+    );
+    let gone = listed[0].clone();
+    rig.until("the deleted figure's file", move |_| !gone.exists());
+
+    // The Python Console's figures come the same way.
+    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    rig.cx.update(|window, _| window.refresh());
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    console_idle(&mut rig, &console, "the console");
+    console_enter(&mut rig, &console, "import matplotlib.pyplot as plt; plt.plot([3, 1]); plt.show()");
+    let p = plots.clone();
+    rig.until("the console's figure", move |cx| p.read_with(cx, |p, _| p.plots.len() == 2));
+
+    // From the keyboard: Down selects the next figure, Delete removes it.
+    click(&mut rig, "plots-thumbnail-0");
+    rig.cx.simulate_keystrokes("down");
+    let newest = plots.read_with(&rig.cx, |p, _| p.plots[1].clone());
+    assert_eq!(plots.read_with(&rig.cx, |p, _| p.selected.clone()), Some(newest.clone()));
+    rig.cx.simulate_keystrokes("delete");
+    assert_eq!(plots.read_with(&rig.cx, |p, _| p.plots.clone()), [listed[1].clone()]);
+
+    // Delete All Plots empties the window.
+    click(&mut rig, "plots-delete-all");
+    assert!(plots.read_with(&rig.cx, |p, _| p.plots.is_empty() && p.selected.is_none()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("plots-empty").is_some(), "the empty window explains itself");
+    let last = listed[1].clone();
+    rig.until("every figure's file", move |_| !last.exists() && !newest.exists());
+}

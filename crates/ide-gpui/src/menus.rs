@@ -113,6 +113,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project.is_some(), crate::pyconsole::ShowPythonConsole, |this, window, cx| {
         this.open_tool(ToolId::PythonConsole, window, cx)
     });
+    on!(true, crate::plots::ShowPlots, |this, window, cx| this.open_tool(ToolId::Plots, window, cx));
     on!(ws.active_editor(cx).is_some(), crate::pyconsole::ExecuteSelectionInPythonConsole, |this, _, cx| {
         crate::pyconsole::execute_selection(this, cx)
     });
@@ -232,6 +233,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("TODO", ViewTodo),
         MenuItem::action("Python Packages", crate::pypackages::ShowPythonPackages),
         MenuItem::action("Python Console", crate::pyconsole::ShowPythonConsole),
+        MenuItem::action("Plots", crate::plots::ShowPlots),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),

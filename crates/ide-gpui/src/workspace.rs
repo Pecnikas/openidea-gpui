@@ -121,11 +121,12 @@ pub enum ToolId {
     Todo,
     PythonPackages,
     PythonConsole,
+    Plots,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 15] = [
+    pub const ALL: [ToolId; 16] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -141,6 +142,7 @@ impl ToolId {
         ToolId::PythonConsole,
         ToolId::Git,
         ToolId::Hierarchy,
+        ToolId::Plots,
     ];
 
     pub fn label(self) -> &'static str {
@@ -155,6 +157,7 @@ impl ToolId {
             ToolId::Todo => "TODO",
             ToolId::PythonPackages => "Python Packages",
             ToolId::PythonConsole => "Python Console",
+            ToolId::Plots => "Plots",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -173,7 +176,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        self == ToolId::Hierarchy
+        matches!(self, ToolId::Hierarchy | ToolId::Plots)
     }
 
     /// The icon of the tool window's stripe button.
@@ -189,6 +192,7 @@ impl ToolId {
             ToolId::Todo => "toolwindow-todo",
             ToolId::PythonPackages => "package",
             ToolId::PythonConsole => "file-python",
+            ToolId::Plots => "image",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -219,7 +223,12 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::PythonPackages | ToolId::PythonConsole => None,
+            ToolId::Build
+            | ToolId::Hierarchy
+            | ToolId::Todo
+            | ToolId::PythonPackages
+            | ToolId::PythonConsole
+            | ToolId::Plots => None,
         }
     }
 }
@@ -402,6 +411,7 @@ impl Workspace {
                 })
                 .into(),
             ),
+            (ToolId::Plots, cx.new(|cx| crate::plots::PlotsPanel::new(backend.clone(), weak.clone(), cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -2070,6 +2080,10 @@ impl Workspace {
 
     pub fn python_console(&self) -> Entity<crate::pyconsole::ConsolePanel> {
         self.panel(ToolId::PythonConsole).downcast().expect("the Python console panel")
+    }
+
+    pub fn plots(&self) -> Entity<crate::plots::PlotsPanel> {
+        self.panel(ToolId::Plots).downcast().expect("the Plots panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {

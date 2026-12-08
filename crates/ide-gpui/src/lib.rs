@@ -57,6 +57,7 @@ pub mod quick;
 pub mod quickdoc;
 pub mod recovery;
 pub mod rename;
+pub mod plots;
 pub mod pyconsole;
 pub mod pyintent;
 pub mod pypackages;

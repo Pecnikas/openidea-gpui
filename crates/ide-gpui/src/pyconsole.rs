@@ -788,7 +788,13 @@ impl Focusable for ConsolePanel {
     }
 }
 
-fn icon_button(id: &'static str, name: &'static str, tip: &'static str, enabled: bool, cx: &App) -> Stateful<Div> {
+pub(crate) fn icon_button(
+    id: &'static str,
+    name: &'static str,
+    tip: &'static str,
+    enabled: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let p = *theme::palette(cx);
     div()
         .id(id)
