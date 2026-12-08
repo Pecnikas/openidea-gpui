@@ -133,6 +133,10 @@ pub struct Decor {
     pub rev: u64,
     dark: bool,
     gutter: GutterDecorationCollection,
+    /// The shown coverage suite's stripes, over the change bars; and the suite they come from.
+    coverage: GutterDecorationCollection,
+    coverage_of: Option<u64>,
+    coverage_states: Vec<crate::coverage::LineState>,
     ruler: OverviewRulerDecorationCollection,
     stripe: OverviewRulerDecorationCollection,
     typos: TextDecorationCollection,
@@ -168,6 +172,7 @@ enum Slot {
 impl Decor {
     pub fn new(state: &mut EditorState, cx: &mut Context<EditorState>) -> Self {
         let gutter = state.create_gutter_decorations_collection(Vec::new(), cx);
+        let coverage = state.create_gutter_decorations_collection(Vec::new(), cx);
         state.set_gutter_decorations_width(px(4.), cx);
         let lane = crate::lane::Lane::default();
         lane.install(state);
@@ -177,6 +182,9 @@ impl Decor {
             rev: 0,
             dark: false,
             gutter,
+            coverage,
+            coverage_of: None,
+            coverage_states: Vec::new(),
             ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             hunks: Vec::new(),
@@ -224,6 +232,15 @@ impl Decor {
         let ranges = self.gutter.get_ranges(cx);
         let deleted = self.hunks.iter().zip(ranges).filter(|(h, _)| h.kind == HunkKind::Deleted);
         deleted.map(|(_, r)| text.offset_to_point(r.start).row).collect()
+    }
+
+    /// The coverage stripes: their spans as they are now and what each shows.
+    pub fn coverage_stripes(&self, cx: &App) -> Vec<(Range<usize>, crate::coverage::LineState)> {
+        let ranges = self.coverage.get_ranges(cx);
+        if ranges.len() != self.coverage_states.len() {
+            return Vec::new();
+        }
+        ranges.into_iter().zip(self.coverage_states.iter().copied()).collect()
     }
 
     pub fn gutter_ranges(&self, cx: &App) -> Vec<Range<usize>> {
@@ -657,6 +674,42 @@ pub fn hunk_span(text: &gpui_kit::component::input::Rope, h: &LineHunk) -> Range
     let first = start.min(rows - 1);
     let last = (start + h.lines as usize - 1).min(rows - 1);
     text.line_start_offset(first)..(text.line_end_offset(last) + 1).min(text.len())
+}
+
+/// Shows `lines` of coverage suite `suite` as stripes (green covered, yellow partly, red not); none clears them.
+/// The stripes move with edits until the next suite.
+pub fn set_coverage(
+    view: &mut DocView,
+    shown: Option<(u64, Vec<ide_coverage::LineCoverage>)>,
+    cx: &mut Context<DocView>,
+) {
+    let suite = shown.as_ref().map(|s| s.0);
+    if view.decor.coverage_of == suite {
+        return;
+    }
+    view.decor.coverage_of = suite;
+    let p = *theme::palette(cx);
+    let text = view.state.read(cx).text().clone();
+    let rows = text.lines_len();
+    let lines: Vec<_> =
+        shown.map(|(_, lines)| lines).unwrap_or_default().into_iter().filter(|l| (l.line as usize) < rows).collect();
+    view.decor.coverage_states = lines.iter().map(crate::coverage::line_state).collect();
+    let stripes = lines
+        .iter()
+        .zip(&view.decor.coverage_states)
+        .map(|(l, state)| {
+            let row = l.line as usize;
+            let span = text.line_start_offset(row)..(text.line_end_offset(row) + 1).min(text.len());
+            let color = match state {
+                crate::coverage::LineState::Covered => p.gutter_added,
+                crate::coverage::LineState::Partial => p.warning,
+                crate::coverage::LineState::Uncovered => p.danger,
+            };
+            GutterDecoration::new(span).with_color(color)
+        })
+        .collect();
+    view.decor.coverage.set(stripes, cx);
+    cx.notify();
 }
 
 /// The bar colour the kit paints for a hunk. A deletion has no lines to colour: the kit would draw a block at

@@ -53,6 +53,14 @@ struct RunTab {
 /// Called when a before launch step or a launch is over: whether it succeeded.
 type Done = Box<dyn FnOnce(&mut Run, bool, &mut Context<Run>)>;
 
+/// How a run started with [`Run::start_then`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exit {
+    pub code: Option<i32>,
+    /// Stop was pressed.
+    pub stopped: bool,
+}
+
 /// What a start carries along: the configurations already launching (a cycle is refused) and who waits for the exit.
 #[derive(Default)]
 struct Job {
@@ -93,6 +101,8 @@ pub struct Run {
     find_open: bool,
     more_at: Option<Point<Pixels>>,
     _events: Subscription,
+    /// How the process whose waiter is being called ended.
+    last_exit: Option<Exit>,
 }
 
 impl EventEmitter<()> for Run {}
@@ -142,6 +152,7 @@ impl Run {
             templates: Vec::new(),
             soft_wrap: false,
             trace_at: None,
+            last_exit: None,
             window: Rc::new(Cell::new(None)),
             find: None,
             find_open: false,
@@ -498,6 +509,20 @@ impl Run {
     /// cannot do yet is refused with a message.
     pub fn start(&mut self, config: RunConfig, cx: &mut Context<Self>) {
         self.start_job(config, Job::default(), cx);
+    }
+
+    /// Starts `config` and calls `then` once its process ends, with how it ended (none: it never started).
+    pub fn start_then(
+        &mut self,
+        config: RunConfig,
+        then: impl FnOnce(&mut Run, Option<Exit>, &mut Context<Run>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let done: Done = Box::new(move |run, _, cx| {
+            let exit = run.last_exit.take();
+            then(run, exit, cx)
+        });
+        self.start_job(config, Job { done: Some(done), ..Job::default() }, cx);
     }
 
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
@@ -895,7 +920,7 @@ impl Run {
                 .detach();
             }
         }
-        let (id, serial) = (tab.config.id.clone(), tab.serial);
+        let (id, serial, stopped) = (tab.config.id.clone(), tab.serial, tab.stopping);
         if let Some(at) = self.restarting.iter().position(|c| c.id == id).filter(|_| !self.is_running(&id)) {
             let config = self.restarting.remove(at);
             self.launch(config, Job::default(), cx);
@@ -903,7 +928,9 @@ impl Run {
         for at in (0..self.after.len()).rev() {
             if self.after[at].0 == serial {
                 let (_, done) = self.after.remove(at);
+                self.last_exit = Some(Exit { code, stopped });
                 done(self, code == Some(0), cx);
+                self.last_exit = None;
             }
         }
         cx.emit(());
@@ -1905,6 +1932,20 @@ impl Render for RunBar {
                         })),
                     ),
                 Menu::More => frame
+                    .when_some(
+                        selected.clone().filter(crate::coverage::supports).filter(|_| go && !running),
+                        |d, config| {
+                            let text = format!("Run '{}' with Coverage", config.name);
+                            d.child(
+                                crate::titlebar::popup_row("run-coverage", Some("run-coverage"), text.into(), None, cx)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = None;
+                                        let config = config.clone();
+                                        this.workspace.update(cx, |w, cx| crate::coverage::run(w, config, cx)).ok();
+                                    })),
+                            )
+                        },
+                    )
                     .child(row("run-new", "New Configuration\u{2026}", true, cx).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.menu = None;

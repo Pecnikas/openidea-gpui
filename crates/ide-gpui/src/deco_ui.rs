@@ -345,7 +345,13 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
     let config = crate::targets::config(&target, &view.path, &rel.to_string_lossy())?;
     let p = *theme::palette(cx);
-    let item = |id: &'static str, label: String, debug: bool, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
+    #[derive(Clone, Copy)]
+    enum How {
+        Run,
+        Debug,
+        Coverage,
+    }
+    let item = |id: &'static str, label: String, how: How, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
         div()
             .id(id)
             .px_2()
@@ -357,10 +363,10 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.decor.run_menu = None;
                 let config = Box::new(config.clone());
-                cx.emit(if debug {
-                    crate::editor::DocEvent::Debug(config)
-                } else {
-                    crate::editor::DocEvent::Run(config)
+                cx.emit(match how {
+                    How::Run => crate::editor::DocEvent::Run(config),
+                    How::Debug => crate::editor::DocEvent::Debug(config),
+                    How::Coverage => crate::editor::DocEvent::Coverage(config),
                 });
                 cx.notify();
             }))
@@ -368,26 +374,33 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     let name = crate::targets::label(&target);
     let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
     let menu = div()
-            .id("run-menu")
-            .debug_selector(|| "run-menu".to_owned())
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(metrics::POPUP_RADIUS)
-            .border_1()
-            .border_color(p.border_popup)
-            .bg(p.popup)
-            .text_color(p.fg)
-            .text_size(metrics::FS_UI)
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.decor.run_menu = None;
-                cx.notify();
-            }))
-            .child(item("run-item", format!("Run '{name}'"), false, config.clone(), cx))
-            .child(item("debug-item", format!("Debug '{name}'"), true, config, cx));
-    Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(2).into_any_element())
+        .id("run-menu")
+        .debug_selector(|| "run-menu".to_owned())
+        .occlude()
+        .flex()
+        .flex_col()
+        .p_1()
+        .rounded(metrics::POPUP_RADIUS)
+        .border_1()
+        .border_color(p.border_popup)
+        .bg(p.popup)
+        .text_color(p.fg)
+        .text_size(metrics::FS_UI)
+        .shadow_md()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.decor.run_menu = None;
+            cx.notify();
+        }))
+        .child(item("run-item", format!("Run '{name}'"), How::Run, config.clone(), cx))
+        .child(item("debug-item", format!("Debug '{name}'"), How::Debug, config.clone(), cx))
+        .when(crate::coverage::supports(&config), |d| {
+            d.child(item("coverage-item", format!("Run '{name}' with Coverage"), How::Coverage, config, cx))
+        });
+    Some(
+        deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
+            .with_priority(2)
+            .into_any_element(),
+    )
 }
 
 fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {

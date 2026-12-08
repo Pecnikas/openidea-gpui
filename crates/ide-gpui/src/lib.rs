@@ -8,6 +8,7 @@ pub mod build;
 pub mod carets;
 pub mod catalog;
 pub mod commands;
+pub mod coverage;
 pub mod ctxmenu;
 pub mod ctxpop;
 pub mod daemons;

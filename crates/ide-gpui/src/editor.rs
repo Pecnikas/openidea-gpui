@@ -59,6 +59,8 @@ pub enum DocEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// Run with Coverage.
+    Coverage(Box<ide_run::RunConfig>),
     Saved,
     SaveFailed(String),
     Refactoring {
@@ -2655,6 +2657,7 @@ pub enum AreaEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    Coverage(Box<ide_run::RunConfig>),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3672,6 +3675,7 @@ impl EditorArea {
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
+            DocEvent::Coverage(config) => cx.emit(AreaEvent::Coverage(config.clone())),
             DocEvent::Refactoring { id, redo } => {
                 let (id, redo) = (*id, *redo);
                 for tab in self.tabs.clone() {

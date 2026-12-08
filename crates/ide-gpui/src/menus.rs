@@ -153,6 +153,19 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Build, cx);
         this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
     });
+    on!(configured, crate::coverage::RunWithCoverage, |this, _, cx| crate::coverage::run_selected(this, cx));
+    on!(project.is_some(), crate::coverage::ImportCoverageReport, |this, window, cx| {
+        this.show_tool(ToolId::Coverage, cx);
+        this.coverage().update(cx, |c, cx| c.pick_import(window, cx))
+    });
+    let shown = ws.coverage().read(cx);
+    on!(shown.active().is_some() && shown.visible(), crate::coverage::HideCoverage, |this, _, cx| {
+        this.coverage().update(cx, |c, cx| c.set_visible(false, cx))
+    });
+    on!(shown.active().is_some() && !shown.visible(), crate::coverage::ShowCoverage, |this, _, cx| {
+        this.show_tool(ToolId::Coverage, cx);
+        this.coverage().update(cx, |c, cx| c.set_visible(true, cx))
+    });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), NewConfiguration, |this, window, cx| {
         let bar = this.run_bar().clone();
@@ -264,12 +277,17 @@ pub fn menus() -> Vec<Menu> {
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_owned().into(), items, disabled: false };
     let mut run = vec![
         MenuItem::action("Run", RunSelected),
+        MenuItem::action("Run with Coverage", crate::coverage::RunWithCoverage),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
+        MenuItem::separator(),
+        MenuItem::action("Import Coverage Report\u{2026}", crate::coverage::ImportCoverageReport),
+        MenuItem::action("Show Coverage", crate::coverage::ShowCoverage),
+        MenuItem::action("Hide Coverage", crate::coverage::HideCoverage),
     ];
     let debug = debug_items();
     if !debug.is_empty() {

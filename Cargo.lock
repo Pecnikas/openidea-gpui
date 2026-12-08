@@ -6761,6 +6761,7 @@ dependencies = [
  "gpui-kit",
  "ide-build",
  "ide-core",
+ "ide-coverage",
  "ide-dap",
  "ide-github",
  "ide-gpui",

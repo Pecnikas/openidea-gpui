@@ -120,11 +120,12 @@ pub enum ToolId {
     Todo,
     Gradle,
     Inspection,
+    Coverage,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 15] = [
+    pub const ALL: [ToolId; 16] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -140,6 +141,7 @@ impl ToolId {
         ToolId::Git,
         ToolId::Hierarchy,
         ToolId::Gradle,
+        ToolId::Coverage,
     ];
 
     pub fn label(self) -> &'static str {
@@ -159,6 +161,7 @@ impl ToolId {
             ToolId::Build => "Build",
             ToolId::Gradle => "Gradle",
             ToolId::Inspection => "Inspection Results",
+            ToolId::Coverage => "Coverage",
         }
     }
 
@@ -172,7 +175,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        matches!(self, ToolId::Hierarchy | ToolId::Gradle)
+        matches!(self, ToolId::Hierarchy | ToolId::Gradle | ToolId::Coverage)
     }
 
     /// The icon of the tool window's stripe button.
@@ -193,6 +196,7 @@ impl ToolId {
             ToolId::Build => "toolwindow-build",
             ToolId::Gradle => "toolwindow-gradle",
             ToolId::Inspection => "toolwindow-inspection",
+            ToolId::Coverage => "toolwindow-coverage",
         }
     }
 
@@ -218,7 +222,12 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Gradle | ToolId::Inspection => None,
+            ToolId::Build
+            | ToolId::Hierarchy
+            | ToolId::Todo
+            | ToolId::Gradle
+            | ToolId::Inspection
+            | ToolId::Coverage => None,
         }
     }
 }
@@ -391,6 +400,10 @@ impl Workspace {
                 ToolId::Inspection,
                 cx.new(|cx| crate::inspect::InspectPanel::new(backend.clone(), editors.clone(), intel.clone(), cx))
                     .into(),
+            ),
+            (
+                ToolId::Coverage,
+                cx.new(|cx| crate::coverage::CoveragePanel::new(backend.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
@@ -576,6 +589,10 @@ impl Workspace {
                         this.show_tool(ToolId::Run, cx);
                         let config = (**config).clone();
                         cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+                    }
+                    AreaEvent::Coverage(config) => {
+                        let config = (**config).clone();
+                        crate::coverage::run(this, config, cx);
                     }
                     AreaEvent::Debug(config) => {
                         let debugger = this.debugger.clone();
@@ -1145,6 +1162,11 @@ impl Workspace {
         (self.left, self.bottom)
     }
 
+    /// The tool window on the right side.
+    pub fn open_right(&self) -> Option<ToolId> {
+        self.right
+    }
+
     /// The tool window in the lower half of the left side.
     pub fn open_left_low(&self) -> Option<ToolId> {
         self.left_low
@@ -1346,6 +1368,7 @@ impl Workspace {
                 return;
             }
             ToolId::Inspection => self.inspection().read(cx).focus_handle().clone(),
+            ToolId::Coverage => self.coverage().read(cx).focus_handle().clone(),
             _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
@@ -2082,6 +2105,10 @@ impl Workspace {
 
     pub fn todo(&self) -> Entity<crate::todo::TodoPanel> {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
+    }
+
+    pub fn coverage(&self) -> Entity<crate::coverage::CoveragePanel> {
+        self.panel(ToolId::Coverage).downcast().expect("the coverage panel")
     }
 
     pub fn inspection(&self) -> Entity<crate::inspect::InspectPanel> {
