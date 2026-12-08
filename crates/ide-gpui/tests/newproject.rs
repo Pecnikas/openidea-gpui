@@ -69,3 +69,25 @@ fn a_generator_creates_and_opens_the_project_and_missing_programs_are_listed(cx:
     assert!(want.is_dir());
     assert!(rig.ws.read_with(&rig.cx, |w, _| w.project().is_some_and(|p| p.trusted)), "a created project is trusted");
 }
+
+#[gpui_kit::test]
+fn the_welcome_screen_shows_the_new_project_dialog(cx: &mut TestAppContext) {
+    use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+    use ide_gpui::backend::{Backend, Dirs};
+    use ide_gpui::workspace::Workspace;
+    cx.executor().allow_parking();
+    let dir = tempfile::Builder::new().prefix("gpui-test-").tempdir().unwrap();
+    let base = dir.path().to_path_buf();
+    let (handle, ws) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        Backend::init(cx, Dirs::under(&base)).unwrap();
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Workspace::new(None, window, cx)))
+            .unwrap()
+    });
+    let mut rig = common::Rig { dir, ws, cx: VisualTestContext::from_window(handle, cx) };
+    click(&mut rig, "welcome-new-project".into());
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("np-gen-empty").is_some(), "the generator list is on screen");
+}

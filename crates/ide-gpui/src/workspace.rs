@@ -2085,7 +2085,8 @@ impl Workspace {
             crate::deploy::secret_key(&found),
             move |backend, cx| {
                 let (connection, path) = (connection.clone(), entry.path.clone());
-                backend.call(cx, move |host, _| async move { ops::deploy::remote_open(&host, connection, path).await })
+                backend
+                    .call_trusted(cx, move |host, _| async move { ops::deploy::remote_open(&host, connection, path).await })
             },
             window,
             cx,
@@ -3730,6 +3731,11 @@ impl Workspace {
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
                         this.reset_database(window, cx);
+                        let servers = this.deployment_settings();
+                        this.remote_host_panel().update(cx, |p, cx| {
+                            p.choose(None, cx);
+                            p.set_settings(&servers, cx);
+                        });
                         this.restore_session(&root, window, cx);
                         // As in IDEA, a Gradle project shows the Gradle stripe button.
                         if crate::backend::is_gradle(&root) {
@@ -4027,15 +4033,20 @@ impl Workspace {
     pub fn install_plugin(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(plugins) = self.backend.plugins() else { return };
         let preview = cx.background_spawn({
-            let (plugins, path) = (plugins.clone(), path.clone());
-            async move { plugins.preview_install(&path) }
+            let plugins = plugins.clone();
+            async move {
+                let dir = plugin_folder(&plugins, &path)?;
+                plugins.preview_install(&dir).map(|preview| (dir, preview))
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let preview = preview.await;
             this.update_in(cx, |this, window, cx| match preview {
                 Err(e) => this.notify(Level::Error, format!("Could not install the plugin: {}", e.message), cx),
-                Ok(preview) if !preview.needs_consent => this.finish_install(path, Default::default(), cx),
-                Ok(preview) => {
+                Ok((path, preview)) if !preview.needs_consent => {
+                    this.finish_install(path, granted_consent(&preview), cx)
+                }
+                Ok((path, preview)) => {
                     let me = cx.weak_entity();
                     let consent = crate::plugins::consent_for(&preview);
                     let prompt = Prompt {
@@ -4113,15 +4124,18 @@ impl Workspace {
                     end: lsp::pos_at(s.text(), r.end),
                 })
                 .collect();
-            ide_plugin::EditorContext { path: view.path.clone(), language: view.language.clone(), selections }
+            ide_host::plugins::PluginEditor {
+                path: view.path.to_string_lossy().into_owned(),
+                language: view.language.clone(),
+                selections,
+            }
         });
-        let invocation = ide_plugin::Invocation {
-            client: Some(self.backend.window.to_string()),
-            workspace_root: self.project.as_ref().map(|p| p.root.clone()),
-            editor,
-            ..Default::default()
-        };
-        let task = cx.background_spawn(async move { plugins.run_command(&plugin, &command, None, invocation) });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::plugins::commands::plugin_run_command(
+                &host, &plugins, &w, plugin, command, None, editor, None, None, None, None,
+            )
+            .await
+        });
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
                 this.update(cx, |this, cx| this.notify(Level::Error, e.message, cx)).ok();
@@ -4254,18 +4268,23 @@ impl Workspace {
             (v.source, v.running, v.error, v.env) = (Some(source.clone()), true, None, env.clone());
             cx.notify();
         });
+        let shown = source.clone();
         let task = crate::httpclient::send(&self.backend, source, env, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let title = view.update(cx, |v, cx| {
+                if v.source.as_ref() != Some(&shown) {
+                    return None;
+                }
                 v.running = false;
                 match result {
                     Ok(e) => (v.exchange, v.error) = (Some(e), None),
                     Err(e) => (v.exchange, v.error) = (None, Some(e.message)),
                 }
                 cx.notify();
-                v.title()
+                Some(v.title())
             });
+            let Some(title) = title else { return };
             this.update(cx, |this, cx| {
                 this.editors.update(cx, |a, cx| a.set_extra_title(crate::httpclient::TAB_KEY, title, cx))
             })
@@ -4392,7 +4411,7 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 let view = this.http_view(cx);
                 view.update(cx, |v, cx| {
-                    (v.exchange, v.error, v.running) = (Some(exchange), None, false);
+                    (v.exchange, v.source, v.error, v.running) = (Some(exchange), None, None, false);
                     cx.notify();
                 });
             })
@@ -4930,7 +4949,8 @@ impl Render for Workspace {
                     }
                 }))
                 .children(self.trust_dialog.clone())
-                .child(self.overlay.clone());
+                .child(self.overlay.clone())
+                .children(self.new_project.clone());
         };
         let banner =
             (!project.trusted && !project.banner_dismissed).then(|| {
@@ -5459,6 +5479,21 @@ impl Render for Workspace {
             .children(self.new_project.clone())
             .children(self.deploy_dialog.clone())
     }
+}
+
+/// The folder of the plugin the user picked: a folder, its `plugin.toml`, or a package file to unpack.
+fn plugin_folder(plugins: &ide_host::plugins::PluginHost, picked: &std::path::Path) -> ide_core::IdeResult<PathBuf> {
+    match picked {
+        p if p.file_name().is_some_and(|n| n == "plugin.toml") => Ok(p.parent().unwrap_or(p).to_path_buf()),
+        p if p.is_file() => plugins.unpack_package(p),
+        p => Ok(p.to_path_buf()),
+    }
+}
+
+/// An update that needs no question keeps what the installed version was granted.
+fn granted_consent(preview: &ide_host::plugins::InstallPreview) -> ide_host::plugins::Consent {
+    let optional = preview.capabilities.iter().filter(|c| c.optional && c.granted).map(|c| c.id.clone()).collect();
+    ide_host::plugins::Consent { optional, signer_change: false }
 }
 
 #[cfg(test)]
