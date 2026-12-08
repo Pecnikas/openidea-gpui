@@ -2071,3 +2071,22 @@ fn a_rejected_send_keeps_the_typed_message(cx: &mut TestAppContext) {
     let composer = panel.read_with(&rig.cx, |p, _| p.composer().clone());
     assert_eq!(composer.read_with(&rig.cx, |c, _| c.value().to_string()), "a long prompt");
 }
+
+#[gpui_kit::test]
+fn a_second_send_waits_for_the_first_to_settle(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Agent, window, cx)));
+    let panel = ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let composer = panel.read_with(&rig.cx, |p, _| p.composer().clone());
+    rig.cx.update(|window, cx| {
+        composer.update(cx, |c, cx| c.set_value("hello", window, cx));
+        panel.update(cx, |p, cx| {
+            p.provider = Some("scripted".into());
+            p.send(window, cx);
+            assert!(p.is_sending());
+        })
+    });
+    let probe = panel.clone();
+    rig.until("the call to settle", |cx| !probe.read_with(cx, |p, _| p.is_sending()));
+}

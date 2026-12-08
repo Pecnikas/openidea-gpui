@@ -215,7 +215,7 @@ pub fn consent_text(preview: &InstallPreview) -> String {
             let optional = match (c.optional, c.granted || c.risk == Risk::Low) {
                 (false, _) => "",
                 (true, true) => " (optional)",
-                (true, false) => " (optional, not granted: turn it on in the plugin's settings)",
+                (true, false) => " (optional, not granted)",
             };
             format!("\u{2022} {}{optional}: {}", c.id, c.description)
         }));
