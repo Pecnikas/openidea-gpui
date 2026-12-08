@@ -552,3 +552,36 @@ fn type_hierarchy_lists_the_implementing_classes_and_the_supertypes(cx: &mut Tes
     let (_, _, area) = ide_gpui::hints::method_in(shape_item, "area").expect("area() in Shape's body");
     assert_eq!(area, ide_core::Pos::new(1, 2));
 }
+
+/// Languages & Frameworks › TypeScript › TypeScript: a TypeScript lib folder restarts vtsls on it.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    // The TypeScript installed next to vtsls, a version other than the one it bundles.
+    let path = std::env::var_os("PATH").unwrap();
+    let bin = std::env::split_paths(&path).find(|d| d.join("vtsls").is_file()).unwrap();
+    let lib = bin.join("../lib/node_modules/typescript/lib");
+    let version = |dir: &Path| -> Option<String> {
+        let json: serde_json::Value = serde_json::from_str(&read(dir.join("package.json"))).ok()?;
+        json["version"].as_str().map(str::to_owned)
+    };
+    let bundled = version(&bin.join("../lib/node_modules/@vtsls/language-server/node_modules/typescript"));
+    let Some(wanted) = version(&lib.join("..")).filter(|v| Some(v) != bundled.as_ref()) else {
+        eprintln!("no second TypeScript next to vtsls: skipped");
+        return;
+    };
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let running = |rig: &mut Rig| {
+        ask(rig, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await }).ok()
+    };
+    wait_for(&mut rig, "the bundled TypeScript", 60, |rig| running(rig).is_some());
+    assert_ne!(running(&mut rig).as_deref(), Some(wanted.as_str()));
+    let value = serde_json::to_string(&lib.canonicalize().unwrap().to_string_lossy()).unwrap();
+    ask(&mut rig, move |host, w| async move {
+        let scope = ide_workspace::settings::SettingsScope::Project;
+        ide_host::ops::project::settings_set(&host, &w, scope, "languages.typescript.version".into(), value).map(|_| ())
+    })
+    .unwrap();
+    wait_for(&mut rig, "vtsls on the chosen TypeScript", 120, |rig| running(rig).as_deref() == Some(wanted.as_str()));
+}

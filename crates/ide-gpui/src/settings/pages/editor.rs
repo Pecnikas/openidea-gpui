@@ -75,6 +75,7 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             .section(Section::plain(vec![
                 Opt::toggle("editor.inlayHints", "Show inlay hints"),
                 Opt::toggle("editor.inlay.types", "Types"),
+                Opt::toggle("editor.inlay.jsTsTypes", "JavaScript and TypeScript: inferred types"),
                 Opt::toggle("editor.inlay.parameters", "Parameter names"),
                 Opt::toggle("editor.inlay.other", "Other hints"),
                 Opt::toggle("editor.inlay.closingLabels", "Closing labels"),

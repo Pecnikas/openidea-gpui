@@ -12,6 +12,7 @@ mod go;
 mod java;
 mod rust;
 mod tools;
+mod typescript;
 mod vcs;
 
 use super::{Draft, Registry};
@@ -48,6 +49,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(java::pages());
     builtins.extend(rust::pages());
     builtins.extend(go::pages());
+    builtins.extend(typescript::pages());
     builtins.extend(tools::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
