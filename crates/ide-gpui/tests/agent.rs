@@ -2022,3 +2022,33 @@ fn quitting_interrupts_a_task_that_has_a_session_schedule(cx: &mut TestAppContex
         })
     });
 }
+
+/// Editing an imported automation keeps what the form does not show: its run limit and end date.
+#[gpui_kit::test]
+fn editing_an_automation_keeps_its_limits(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    click(a.cx(), "agent-automations");
+    a.wait("the automations", |p| p.automations_page.is_some() && matches!(p.automation_snapshot, Some(Ok(_))));
+    click(a.cx(), "agent-automations-import");
+    a.wait("the import", |p| p.automations_page.as_ref().is_some_and(|g| g.import.is_some()));
+    let markdown = "---\nversion: 2\nname: \"Limited\"\nschedule:\n  kind: manual\ndisableConditions:\n  - kind: afterDate\n    date: \"2099-01-01T00:00:00Z\"\n  - kind: afterRuns\n    count: 3\n---\n\necho limited\n";
+    a.update(|p, window, cx| {
+        let text = p.automations_page.as_ref().unwrap().import.as_ref().unwrap().text.clone();
+        text.update(cx, |t, cx| t.set_value(markdown, window, cx));
+    });
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automations-import-run");
+    a.wait("the automation", |p| p.automation_snapshot.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.automations.len() == 1));
+    let imported = automations(&a).unwrap().automations[0].clone();
+    assert_eq!(imported.max_runs, Some(3));
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-automation-edit-{}", imported.id));
+    a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automation-form-save");
+    a.wait("the form closed", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_none()));
+    let saved = automations(&a).unwrap().automations[0].clone();
+    assert_eq!(saved.max_runs, Some(3));
+    assert_eq!(saved.disable_after_ms, imported.disable_after_ms);
+    assert!(saved.disable_after_ms.is_some());
+}

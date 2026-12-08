@@ -779,6 +779,12 @@ impl AgentPanel {
             }
         };
         let (workspace_kind, editing) = (form.workspace, form.editing.clone());
+        let existing = editing.as_deref().and_then(|id| self.automation(id)).cloned();
+        let kept = existing.as_ref();
+        let (base, auto_clean_worktree) = match kept.map(|a| &a.workspace) {
+            Some(AutomationWorkspace::Project { base, auto_clean_worktree, .. }) => (base.clone(), *auto_clean_worktree),
+            _ => (None, true),
+        };
         let input = SaveAutomationInput {
             id: editing.clone(),
             name: name.clone(),
@@ -787,15 +793,15 @@ impl AgentPanel {
             workspace: AutomationWorkspace::ChatOnly,
             continuity: form.continuity,
             provider: form.provider.clone().unwrap_or_default(),
-            config: Vec::new(),
+            config: kept.map(|a| a.config.clone()).unwrap_or_default(),
             permissions: form.permissions,
-            mcp_overrides: BTreeMap::new(),
-            skill_overrides: BTreeMap::new(),
-            memory_overrides: None,
+            mcp_overrides: kept.map(|a| a.mcp_overrides.clone()).unwrap_or_default(),
+            skill_overrides: kept.map(|a| a.skill_overrides.clone()).unwrap_or_default(),
+            memory_overrides: kept.and_then(|a| a.memory_overrides.clone()),
             trigger,
-            misfire_policy: None,
-            disable_after_ms: None,
-            max_runs: None,
+            misfire_policy: kept.and_then(|a| a.misfire_policy),
+            disable_after_ms: kept.and_then(|a| a.disable_after_ms),
+            max_runs: kept.and_then(|a| a.max_runs),
         };
         if let Some(form) = self.automation_form() {
             form.saving = true;
@@ -810,8 +816,8 @@ impl AgentPanel {
                 input.workspace = AutomationWorkspace::Project {
                     root: IpcPath(root),
                     isolation,
-                    base: None,
-                    auto_clean_worktree: true,
+                    base,
+                    auto_clean_worktree,
                 };
             }
             ops::agent::agent_automation_save(&host, &w, input).await
