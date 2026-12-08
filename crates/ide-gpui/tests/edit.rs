@@ -300,11 +300,11 @@ fn the_context_menu_lists_the_web_items_in_order_and_each_can_run(cx: &mut TestA
     open(&mut rig, "a.rs");
     let labels = |list: &[Entry]| list.iter().map(|e| e.label().unwrap_or("-")).collect::<Vec<_>>().join("|");
     assert_eq!(
-        labels(&entries(true, false)),
+        labels(&entries(true, false, false)),
         "Show Context Actions|-|Cut|Copy|Paste|Column Selection Mode|-|Find in Files\u{2026}|Find Usages|Go To|-|Folding|-|Rename\u{2026}|Refactor|Generate\u{2026}|-|Split Right|Local History|Git"
     );
     assert_eq!(
-        labels(&entries(false, false)),
+        labels(&entries(false, false, false)),
         "Show Context Actions|-|Paste|Column Selection Mode|-|Find Usages|Go To|-|Folding|-|Rename\u{2026}|Refactor|Generate\u{2026}|-|Split Right|Local History|Git"
     );
     fn leaves(list: Vec<Entry>, out: &mut Vec<Box<dyn gpui_kit::Action>>) {
@@ -317,7 +317,7 @@ fn the_context_menu_lists_the_web_items_in_order_and_each_can_run(cx: &mut TestA
         }
     }
     let mut all = Vec::new();
-    leaves(entries(true, false), &mut all);
+    leaves(entries(true, false, true), &mut all);
     rig.cx.run_until_parked();
     for action in all {
         let name = action.name();

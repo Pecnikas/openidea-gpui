@@ -37,6 +37,7 @@ const WS: &str = "Workspace";
 
 pub fn bind(cx: &mut App) {
     crate::exprfield::bind_keys(cx);
+    crate::pyconsole::bind_keys(cx);
     crate::indent::install_rules(cx);
     let (ws, ed) = (Some(WS), Some(EDITOR));
     cx.bind_keys([
@@ -71,6 +72,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
+        // python.console.executeSelection
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, ed),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),

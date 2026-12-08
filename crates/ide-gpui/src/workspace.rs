@@ -120,11 +120,12 @@ pub enum ToolId {
     Hierarchy,
     Todo,
     PythonPackages,
+    PythonConsole,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 14] = [
+    pub const ALL: [ToolId; 15] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -137,6 +138,7 @@ impl ToolId {
         ToolId::Problems,
         ToolId::Todo,
         ToolId::PythonPackages,
+        ToolId::PythonConsole,
         ToolId::Git,
         ToolId::Hierarchy,
     ];
@@ -152,6 +154,7 @@ impl ToolId {
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
             ToolId::PythonPackages => "Python Packages",
+            ToolId::PythonConsole => "Python Console",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -185,6 +188,7 @@ impl ToolId {
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
             ToolId::PythonPackages => "package",
+            ToolId::PythonConsole => "file-python",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -215,7 +219,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::PythonPackages => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::PythonPackages | ToolId::PythonConsole => None,
         }
     }
 }
@@ -388,6 +392,13 @@ impl Workspace {
                 cx.new(|cx| {
                     let (b, e, o) = (backend.clone(), editors.clone(), overlay.clone());
                     crate::pypackages::PackagesPanel::new(b, e, o, weak.clone(), window, cx)
+                })
+                .into(),
+            ),
+            (
+                ToolId::PythonConsole,
+                cx.new(|cx| {
+                    crate::pyconsole::ConsolePanel::new(backend.clone(), editors.clone(), weak.clone(), window, cx)
                 })
                 .into(),
             ),
@@ -2055,6 +2066,10 @@ impl Workspace {
 
     pub fn python_packages(&self) -> Entity<crate::pypackages::PackagesPanel> {
         self.panel(ToolId::PythonPackages).downcast().expect("the Python packages panel")
+    }
+
+    pub fn python_console(&self) -> Entity<crate::pyconsole::ConsolePanel> {
+        self.panel(ToolId::PythonConsole).downcast().expect("the Python console panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {

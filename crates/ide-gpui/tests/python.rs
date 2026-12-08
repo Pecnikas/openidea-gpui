@@ -1,14 +1,16 @@
 //! Python with the real tools: the project interpreter of the status bar against basedpyright, and
 //! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest,
 //! debug sessions through debugpy, the editor's code intelligence through basedpyright and Ruff, run
-//! configurations on the project interpreter, new environments made with venv and uv, and the Python
-//! Packages tool window installing through pip and uv.
+//! configurations on the project interpreter, new environments made with venv and uv, the Python
+//! Packages tool window installing through pip and uv, and the Python Console.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
 
 mod common;
 
+use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::debug::Debugger;
@@ -999,7 +1001,7 @@ fn python_form(rig: &mut Rig, name: &str, choice: impl Fn(&str) -> bool) -> ide_
     rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count: 1 });
     rig.cx.run_until_parked();
     let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
-    rig.cx.update(|window, cx| gpui_kit::component::WindowExt::close_dialog(window, cx));
+    rig.cx.update(gpui_kit::component::WindowExt::close_dialog);
     // Saved and read back, as the run list keeps it.
     let run = run(rig);
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.save(config.clone(), cx)));
@@ -1636,4 +1638,161 @@ fn python_packages_installs_through_uv_into_an_environment_without_pip(cx: &mut 
 
     package_job(&mut rig, &panel, Op::Uninstall, "tinypkg");
     assert_eq!(version_of(&rig, &panel, "tinypkg"), None);
+}
+
+fn console_idle(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, what: &str) {
+    let c = console.clone();
+    rig.until(what, move |cx| {
+        c.read_with(cx, |c, _| c.status == ide_gpui::pyconsole::Status::Idle && c.header.is_some())
+    });
+}
+
+fn console_shows(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, text: &'static str) {
+    let c = console.clone();
+    rig.until(text, move |cx| {
+        c.read_with(cx, |c, cx| c.output_text(cx).contains(text) && c.status == ide_gpui::pyconsole::Status::Idle)
+    });
+}
+
+/// Types `text` into the console's input and presses Enter.
+fn console_enter(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, text: &str) {
+    let focus = console.read_with(&rig.cx, gpui_kit::Focusable::focus_handle);
+    rig.cx.update(|window, cx| window.focus(&focus, cx));
+    if !text.is_empty() {
+        rig.cx.simulate_input(text);
+    }
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+}
+
+fn console_input(rig: &Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>) -> String {
+    console.read_with(&rig.cx, |c, cx| c.input.read(cx).text().to_string())
+}
+
+/// The foreground of the first output row that starts with `word`.
+fn console_color(rig: &Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, word: &str) -> Option<Color> {
+    use alacritty_terminal::grid::Dimensions as _;
+    console.read_with(&rig.cx, |c, cx| {
+        let view = c.output.read(cx);
+        let grid = view.grid();
+        (grid.topmost_line().0..=grid.bottommost_line().0)
+            .find(|&l| word.chars().enumerate().all(|(i, ch)| grid[Point::new(Line(l), Column(i))].c == ch))
+            .map(|l| grid[Point::new(Line(l), Column(0))].fg)
+    })
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn the_python_console_runs_statements_and_blocks_lists_variables_and_survives_a_traceback(cx: &mut TestAppContext) {
+    use ide_gpui::pyconsole::{Status, Variable};
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"repl\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), Some("fancylib"));
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    rig.cx.update(|window, _| window.refresh());
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    console_idle(&mut rig, &console, "the driver");
+    let header = console.read_with(&rig.cx, |c, _| c.header.clone().unwrap());
+    assert!(header.starts_with("Python 3."), "{header}");
+
+    console_enter(&mut rig, &console, "x = 40 + 2");
+    let c = console.clone();
+    let x = Variable { name: "x".into(), kind: "int".into(), value: "42".into() };
+    let want = x.clone();
+    rig.until("x in the variables", move |cx| c.read_with(cx, |c, _| c.variables.contains(&want)));
+    assert_eq!(console_input(&rig, &console), "", "the input empties");
+    console_enter(&mut rig, &console, "x");
+    console_shows(&mut rig, &console, ">>> x\n42");
+
+    // The project's interpreter runs it: the venv's own package imports.
+    console_enter(&mut rig, &console, "import fancylib; fancylib.greet()");
+    console_shows(&mut rig, &console, "'hi'");
+
+    console_enter(&mut rig, &console, "1/0");
+    console_shows(&mut rig, &console, "ZeroDivisionError: division by zero");
+    assert_eq!(console_color(&rig, &console, "ZeroDivisionError"), Some(Color::Named(NamedColor::Red)));
+    assert_eq!(console_color(&rig, &console, "42"), Some(Color::Named(NamedColor::Foreground)));
+    console_enter(&mut rig, &console, "x * 2");
+    console_shows(&mut rig, &console, "\n84");
+
+    // Enter inside a block adds an indented line; Enter on the blank line after it runs the block.
+    console_enter(&mut rig, &console, "def twice(n):");
+    assert_eq!(console_input(&rig, &console), "def twice(n):\n    ");
+    assert_eq!(console.read_with(&rig.cx, |c, _| c.status), Status::Idle, "nothing ran");
+    console_enter(&mut rig, &console, "return n * 2");
+    console_enter(&mut rig, &console, "");
+    console_shows(&mut rig, &console, ">>> def twice(n):\n...     return n * 2");
+    console_enter(&mut rig, &console, "twice(21)");
+    console_shows(&mut rig, &console, ">>> twice(21)\n42");
+    let names: Vec<String> = console.read_with(&rig.cx, |c, _| c.variables.iter().map(|v| v.name.clone()).collect());
+    assert_eq!(names, ["twice", "x"]);
+
+    // Up recalls the history, newest first.
+    rig.cx.simulate_keystrokes("up");
+    assert_eq!(console_input(&rig, &console), "twice(21)");
+    rig.cx.simulate_keystrokes("up");
+    assert_eq!(console_input(&rig, &console), "def twice(n):\n    return n * 2");
+
+    // Completion of a class's attributes after `Name().`, read without running the code.
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.input.update(cx, |s, cx| s.set_value("", window, cx))));
+    console_enter(&mut rig, &console, "class Tasks:\n    def add(self): pass\n    def all(self): pass\n");
+    console_idle(&mut rig, &console, "the class");
+    rig.cx.simulate_input("Tasks().a");
+    rig.cx.simulate_keystrokes("ctrl-space");
+    let c = console.clone();
+    rig.until("the completions", move |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+        c.read_with(cx, |c, _| !c.completions.is_empty())
+    });
+    let offered: Vec<String> =
+        console.read_with(&rig.cx, |c, _| c.completions.iter().map(|i| i.name.clone()).collect());
+    assert_eq!(offered, ["add", "all"]);
+    rig.cx.simulate_keystrokes("down enter");
+    assert_eq!(console_input(&rig, &console), "Tasks().all");
+
+    // Stop ends the process; Restart starts a fresh one with nothing defined.
+    console.update_in(&mut rig.cx, |c, _, cx| c.stop(cx));
+    assert_eq!(console.read_with(&rig.cx, |c, _| c.status), Status::Stopped);
+    console.update_in(&mut rig.cx, |c, _, cx| c.restart(cx));
+    console_idle(&mut rig, &console, "the restarted driver");
+    assert!(console.read_with(&rig.cx, |c, _| c.variables.is_empty()));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.input.update(cx, |s, cx| s.set_value("", window, cx))));
+    console_enter(&mut rig, &console, "'x' in dir()");
+    console_shows(&mut rig, &console, "False");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn execute_selection_runs_the_selected_lines_as_one_block_in_the_console(cx: &mut TestAppContext) {
+    let source = "a = 1\ndef g():\n    return a + 1\nprint(g() * 10)\n";
+    let files: &[(&str, &[u8])] =
+        &[("pyproject.toml", b"[project]\nname = \"sel\"\nversion = \"0\"\n"), ("main.py", source.as_bytes())];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), None);
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().join("main.py");
+    let view = open_focused(&mut rig, &file);
+    let end = source.find("print").unwrap();
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(0..end, cx))));
+    rig.cx.simulate_keystrokes("alt-shift-e");
+    rig.cx.run_until_parked();
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    // The console showed and started for it.
+    console_shows(&mut rig, &console, ">>> a = 1\n... def g():\n...     return a + 1");
+    let history = console.read_with(&rig.cx, |c, _| c.history.clone());
+    assert_eq!(history, ["a = 1\ndef g():\n    return a + 1\n"], "one block");
+    let names: Vec<String> = console.read_with(&rig.cx, |c, _| c.variables.iter().map(|v| v.name.clone()).collect());
+    assert_eq!(names, ["a", "g"]);
+    let focused = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
+    assert!(rig.cx.update(|window, _| focused.is_focused(window)), "the editor keeps the focus");
+
+    // No selection: the caret's line.
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(end..end, cx))));
+    rig.cx.simulate_keystrokes("alt-shift-e");
+    console_shows(&mut rig, &console, ">>> print(g() * 10)\n20");
 }
