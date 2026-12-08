@@ -47,6 +47,8 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
     .unwrap()
 });
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
+const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 const CMAKE_RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Whether a change of `path` can change the detected configurations.
@@ -155,6 +157,8 @@ pub struct Run {
     /// Bumped by each `schedule_reload`; only the last one of a burst reloads.
     reload_serial: u64,
     cmake_serial: u64,
+    /// When a CMake configure last ended: the files it wrote do not configure again.
+    configure_ended: Option<std::time::Instant>,
     /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
     configured: std::collections::HashSet<String>,
     /// The compilation database clangd reads (the active CMake profile's build directory).
@@ -205,7 +209,7 @@ impl Run {
                     this.schedule_reload(cx);
                 }
                 let dirs = this.cmake_build_dirs();
-                if !dirs.is_empty() && changed().any(|p| cmake::is_project_file(p, &dirs)) {
+                if !dirs.is_empty() && !this.configuring() && changed().any(|p| cmake::is_project_file(p, &dirs)) {
                     this.schedule_cmake_reload(cx);
                 }
             }
@@ -247,6 +251,7 @@ impl Run {
             more_at: None,
             reload_serial: 0,
             cmake_serial: 0,
+            configure_ended: None,
             configured: Default::default(),
             clangd_db: cmake::Database::default(),
             clangd_restarts: 0,
@@ -643,6 +648,14 @@ impl Run {
             self.configured.insert(cmake::configure_key(&root, &config));
             self.start_job(config, Job { quiet: true, ..Job::default() }, cx);
         }
+    }
+
+    /// A CMake configure runs or has just ended.
+    fn configuring(&self) -> bool {
+        let running = self.tabs.iter().any(|t| {
+            t.exit.is_none() && !cmake::configure_configs(std::slice::from_ref(&t.config)).is_empty()
+        });
+        running || self.configure_ended.is_some_and(|at| at.elapsed() < CONFIGURE_SETTLE)
     }
 
     fn cmake_build_dirs(&self) -> Vec<String> {
@@ -1491,6 +1504,9 @@ impl Run {
             return;
         };
         tab.exit = Some(code);
+        if !cmake::configure_configs(std::slice::from_ref(&tab.config)).is_empty() {
+            self.configure_ended = Some(std::time::Instant::now());
+        }
         if tab.sanitizers.0.lock().unwrap().finish() {
             cx.notify();
         }
