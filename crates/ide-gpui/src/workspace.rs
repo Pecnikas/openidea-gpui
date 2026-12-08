@@ -536,7 +536,7 @@ impl Workspace {
         let database = cx.new(|cx| crate::db::DatabasePanel::new(backend.clone(), cx));
         let remote_host = cx.new(|cx| crate::deploy::RemoteHostPanel::new(backend.clone(), cx));
         let cargo = cx.new(|cx| crate::cargo::CargoPanel::new(backend.clone(), window, cx));
-        let agent = cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), window, cx));
+        let agent = cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), overlay.clone(), window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Cargo, cargo.clone().into()),
             (ToolId::Project, tree.clone().into()),
@@ -642,6 +642,10 @@ impl Workspace {
                     });
                     this.open_file(path.clone(), pos, window, cx);
                 }
+                crate::agent::AgentPanelEvent::Attention { task, title, reason, shown } => {
+                    this.agent_attention(task.clone(), title, *reason, *shown, cx)
+                }
+                crate::agent::AgentPanelEvent::Counts => cx.notify(),
             }),
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
@@ -2454,6 +2458,44 @@ impl Workspace {
         self.quick.update(cx, |q, cx| q.show(mode, active, window, cx));
     }
 
+    /// Whether `tool`'s window is on screen.
+    pub fn tool_shown(&self, tool: ToolId) -> bool {
+        [self.left, self.left_low, self.right, self.bottom].contains(&Some(tool))
+    }
+
+    /// Opens agent task `task` in the Agent window.
+    pub fn open_agent_task(&mut self, task: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tool(ToolId::Agent, cx);
+        self.agent_panel().update(cx, |a, cx| a.select(Some(task), cx));
+        let focus = self.agent_panel().read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// A balloon for a task that finished, needs input or failed, unless the user is looking at it.
+    fn agent_attention(
+        &mut self,
+        task: String,
+        title: &str,
+        reason: ide_agent::AgentAttentionReason,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if shown && self.tool_shown(ToolId::Agent) {
+            return;
+        }
+        let level = match reason {
+            ide_agent::AgentAttentionReason::Failed => Level::Error,
+            ide_agent::AgentAttentionReason::Input => Level::Warning,
+            ide_agent::AgentAttentionReason::Finished => Level::Info,
+        };
+        let text = crate::agent::organize::attention_text(title, reason);
+        let ws = cx.entity().downgrade();
+        let open = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+            ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
+        });
+        self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+    }
+
     /// The tool windows shown on the left and at the bottom.
     pub fn open_tools(&self) -> (Option<ToolId>, Option<ToolId>) {
         (self.left, self.bottom)
@@ -4141,6 +4183,7 @@ impl Workspace {
     pub fn badge(&self, tool: ToolId, cx: &App) -> Option<String> {
         let n = match tool {
             ToolId::Problems => crate::problems::counts(self.intel.read(cx)).0,
+            ToolId::Agent => self.agent_panel().read(cx).badge_count(),
             ToolId::Commit => {
                 let git = self.git_bar.read(cx).git().read(cx);
                 if git.repo == crate::git::RepoState::Repo { git.changes.len() } else { 0 }

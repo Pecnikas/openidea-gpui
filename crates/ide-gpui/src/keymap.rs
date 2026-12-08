@@ -56,6 +56,14 @@ pub fn bind(cx: &mut App) {
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
+        // agents.newTask
+        KeyBinding::new("cmd-shift-i", crate::agent::NewTask, ws),
+        KeyBinding::new("up", crate::agent::TaskUp, Some("AgentTasks")),
+        KeyBinding::new("down", crate::agent::TaskDown, Some("AgentTasks")),
+        KeyBinding::new("enter", crate::agent::OpenTask, Some("AgentTasks")),
+        KeyBinding::new("f2", crate::agent::RenameTask, Some("AgentTasks")),
+        KeyBinding::new("delete", crate::agent::DeleteTask, Some("AgentTasks")),
+        KeyBinding::new("cmd-backspace", crate::agent::DeleteTask, Some("AgentTasks")),
         // agents.findInConversation
         KeyBinding::new("cmd-f", crate::agent::FindInConversation, Some("AgentTimeline")),
         // navigate.findAction

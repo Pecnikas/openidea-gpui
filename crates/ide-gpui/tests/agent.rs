@@ -9,7 +9,7 @@ mod common;
 #[path = "common/agent.rs"]
 mod rig;
 
-use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext, WindowOptions};
+use gpui_kit::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext, WindowOptions};
 use ide_agent::{AgentEntry, AgentStatus, AgentToolStatus};
 use ide_gpui::agent::AgentPanel;
 use ide_gpui::workspace::{ToolId, Workspace};
@@ -255,4 +255,123 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
     assert_eq!(a.read(|p, _| p.find.as_ref().unwrap().at), 0, "one match wraps to itself");
     a.cx().update(|window, cx| panel.update(cx, |p, cx| p.close_find(window, cx)));
     assert!(a.read(|p, _| p.find.is_none()));
+}
+
+fn listed(a: &mut AgentRig, task: &str) -> bool {
+    rig::shown(a.cx(), &format!("agent-task-{task}"))
+}
+
+fn title(a: &AgentRig, task: &str) -> Option<String> {
+    a.read(|p, _| p.task(task).map(|t| t.title.clone()))
+}
+
+/// #245: the task list filters, groups, and renames, forks, archives, unarchives and deletes tasks from a task's menu
+/// and the keyboard.
+#[gpui_kit::test]
+fn the_task_list_filters_groups_and_changes_tasks(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
+    let first = a.new_task("echo alpha");
+    let second = a.new_task("echo beta");
+    a.update(|p, _, cx| p.select(None, cx));
+    assert!(listed(&mut a, &first) && listed(&mut a, &second));
+    assert!(rig::shown(a.cx(), "agent-group-ready"));
+
+    // Search hides what doesn't match.
+    let search = a.read(|p, _| p.search.clone());
+    a.cx().update(|window, cx| search.update(cx, |s, cx| s.focus(window, cx)));
+    let second_title = title(&a, &second).unwrap();
+    a.cx().simulate_input(&second_title);
+    assert!(!listed(&mut a, &first), "{second_title} hides the other task");
+    assert!(listed(&mut a, &second));
+    a.cx().update(|window, cx| search.update(cx, |s, cx| s.set_value("", window, cx)));
+    assert!(listed(&mut a, &first));
+
+    // Rename from the menu.
+    rig::right_click(a.cx(), &format!("agent-task-{first}"));
+    click(a.cx(), "agent-task-menu-1");
+    a.answer(Some("Renamed task"), "Rename");
+    a.wait("the new title", |p| p.task(&first).is_some_and(|t| t.title == "Renamed task"));
+
+    // Fork: a new task with the conversation, shown.
+    rig::right_click(a.cx(), &format!("agent-task-{first}"));
+    click(a.cx(), "agent-task-menu-2");
+    a.wait("the fork", |p| p.tasks.len() == 3 && p.selected.as_deref().is_some_and(|s| s != first));
+    let fork = a.task().unwrap().id;
+    a.update(|p, _, cx| p.select(None, cx));
+
+    // Archive: the task moves to the folded Archived section; unarchive brings it back.
+    rig::right_click(a.cx(), &format!("agent-task-{second}"));
+    click(a.cx(), "agent-task-menu-4");
+    a.wait("archived", |p| p.task(&second).is_some_and(|t| t.status == AgentStatus::Archived));
+    assert!(!listed(&mut a, &second), "the Archived section starts folded");
+    click(a.cx(), "agent-group-archived");
+    assert!(listed(&mut a, &second));
+    rig::right_click(a.cx(), &format!("agent-task-{second}"));
+    click(a.cx(), "agent-task-menu-5");
+    a.wait("unarchived", |p| p.task(&second).is_some_and(|t| t.status != AgentStatus::Archived));
+
+    // The keyboard: Down walks the list, F2 renames, Delete asks and deletes.
+    click(a.cx(), &format!("agent-task-{fork}"));
+    a.update(|p, _, cx| p.select(None, cx));
+    let order = a.read(|p, cx| p.listed(cx));
+    let focus = a.read(|p, _| p.list_focus().clone());
+    a.cx().update(|window, cx| window.focus(&focus, cx));
+    a.cx().simulate_keystrokes("down");
+    assert_eq!(a.read(|p, _| p.cursor.clone()), order.get(order.iter().position(|t| *t == fork).unwrap() + 1).cloned());
+    let doomed = a.read(|p, _| p.cursor.clone()).unwrap();
+    a.cx().simulate_keystrokes("delete");
+    a.answer(None, "Delete");
+    a.wait("deleted", |p| p.task(&doomed).is_none());
+    assert!(!listed(&mut a, &doomed));
+    a.cx().update(|window, cx| window.focus(&focus, cx));
+    a.cx().simulate_keystrokes("up");
+    let renamed = a.read(|p, _| p.cursor.clone()).unwrap();
+    a.cx().simulate_keystrokes("f2");
+    a.answer(Some("By keyboard"), "Rename");
+    a.wait("the keyboard rename", |p| p.task(&renamed).is_some_and(|t| t.title == "By keyboard"));
+}
+
+/// #245: a turn that ends on a task nobody looks at raises a balloon and the badge; opening the task clears both. The
+/// new-task shortcut puts the focus in the composer.
+#[gpui_kit::test]
+fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
+    let task = a.new_task("echo shown");
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let balloons = |a: &AgentRig| {
+        overlay.read_with(&a.rig.cx, |o, _| o.balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>())
+    };
+    let badge = |a: &AgentRig| a.rig.ws.read_with(&a.rig.cx, |w, cx| w.badge(ToolId::Agent, cx));
+    assert!(balloons(&a).is_empty(), "a turn on the task on screen asks for nothing");
+    a.wait("the shown reply read", |p| p.task(&task).is_some_and(|t| !t.unread));
+    assert_eq!(badge(&a), None);
+
+    // A slow turn, then the list is shown instead: its end is news.
+    a.send("slow 5");
+    a.wait("running", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Running));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "status-agents"), "the status bar counts the running task");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.wait("the slow turn", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Ready));
+    let probe = overlay.clone();
+    until(a.cx(), "the balloon", |cx| probe.read_with(cx, |o, _| !o.balloons().is_empty()));
+    assert!(balloons(&a)[0].contains("finished"), "{:?}", balloons(&a));
+    assert_eq!(badge(&a), Some("1".into()));
+    assert!(rig::shown(a.cx(), &format!("agent-unread-{task}")));
+
+    // The balloon's Open shows the task, which reads it.
+    let id = overlay.read_with(&a.rig.cx, |o, _| o.balloons()[0].id);
+    let open = overlay.update(&mut a.rig.cx, |o, _| o.take_action(id, 0)).unwrap();
+    a.cx().update(|window, cx| open(window, cx));
+    a.wait("read", |p| p.selected.as_deref() == Some(&task) && p.task(&task).is_some_and(|t| !t.unread));
+    rig::refresh(a.cx());
+    assert_eq!(badge(&a), None);
+
+    // Cmd+Shift+I: a new task's composer, focused.
+    a.cx().simulate_keystrokes("cmd-shift-i");
+    assert_eq!(a.read(|p, _| p.selected.clone()), None);
+    let composer = a.read(|p, _| p.composer().clone());
+    assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
 }

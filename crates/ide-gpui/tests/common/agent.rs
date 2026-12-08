@@ -2,7 +2,7 @@
 //! picked for new tasks, and helpers to send, wait and click.
 
 use crate::common::{Rig, rig_prepared};
-use gpui_kit::{App, Context, Entity, Modifiers, TestAppContext, VisualTestContext, Window};
+use gpui_kit::{App, Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window};
 use ide_agent::{AgentEntry, AgentStatus, AgentTask, CustomAgentInput};
 use ide_gpui::agent::AgentPanel;
 use ide_gpui::workspace::ToolId;
@@ -99,6 +99,15 @@ pub fn shown(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
+pub fn right_click(cx: &mut VisualTestContext, selector: &str) {
+    refresh(cx);
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
 pub fn click(cx: &mut VisualTestContext, selector: &str) {
     click_with(cx, selector, Modifiers::default());
 }
@@ -184,7 +193,30 @@ impl AgentRig {
 
     pub fn wait(&mut self, what: &str, mut done: impl FnMut(&AgentPanel) -> bool) {
         let panel = self.panel.clone();
-        until(&mut self.rig.cx, what, |cx| panel.read_with(cx, |p, _| done(p)));
+        until(&mut self.rig.cx, what, |cx| {
+            panel.read_with(cx, |p, _| {
+                assert!(p.error.is_none(), "waiting for {what}: {:?}", p.error);
+                done(p)
+            })
+        });
+    }
+
+    /// Starts a new task with `text` from the task list and waits for its turn to end; its id.
+    pub fn new_task(&mut self, text: &str) -> String {
+        self.update(|p, _, cx| p.select(None, cx));
+        self.turn(text);
+        self.task().unwrap().id
+    }
+
+    /// The overlay's prompt is answered with `label` (and the text field set to `input`).
+    pub fn answer(&mut self, input: Option<&str>, label: &str) {
+        let overlay = self.rig.ws.read_with(&self.rig.cx, |w, _| w.overlay().clone());
+        if let Some(text) = input {
+            let field = overlay.read_with(&self.rig.cx, |o, _| o.input().cloned()).expect("a text field");
+            self.rig.cx.update(|window, cx| field.update(cx, |f, cx| f.set_value(text, window, cx)));
+        }
+        self.rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(label, window, cx)));
+        self.rig.cx.run_until_parked();
     }
 
     /// The messages the scripted agent received with `method`.

@@ -2,6 +2,8 @@
 //! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
 //! and the session's skills and memory.
 
+pub mod organize;
+mod tasklist;
 pub mod timeline;
 
 use crate::backend::Backend;
@@ -17,9 +19,9 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{
-    AgentEntry, AgentEvent, AgentImage, AgentMemoryCatalog, AgentMemoryOverrides, AgentPermissionOption, AgentPrompt,
-    AgentProvider, AgentSkillState, AgentStatus, AgentSubagentStatus, AgentTask, AgentToolStatus, Isolation,
-    NewAgentTask,
+    AgentAttentionReason, AgentEntry, AgentEvent, AgentImage, AgentMemoryCatalog, AgentMemoryOverrides,
+    AgentPermissionOption, AgentPrompt, AgentProvider, AgentSkillState, AgentStatus, AgentSubagentStatus, AgentTask,
+    AgentToolStatus, Isolation, NewAgentTask,
 };
 use ide_core::IpcPath;
 use ide_core::settings::{AgentMemoryMode, AgentSkillMode};
@@ -28,12 +30,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-actions!(agent, [ShowAgent, SendPrompt, FindInConversation]);
+actions!(
+    agent,
+    [ShowAgent, NewTask, SendPrompt, FindInConversation, TaskUp, TaskDown, OpenTask, RenameTask, DeleteTask]
+);
 
 /// What the panel asks the workspace to do.
 pub enum AgentPanelEvent {
     /// Open a file the conversation links to, at a 1-based line and column.
     OpenFile { path: PathBuf, line: Option<u32>, column: Option<u32> },
+    /// A task finished, needs input or failed; `shown` when it is the task on screen.
+    Attention { task: String, title: String, reason: AgentAttentionReason, shown: bool },
+    /// The badge count or the running / waiting tasks changed.
+    Counts,
 }
 
 /// Image types the composer attaches as images rather than as file references.
@@ -192,6 +201,22 @@ pub struct AgentPanel {
     links: UnboundedSender<String>,
     pub find: Option<Find>,
     _links: Task<()>,
+    overlay: Entity<crate::prompt::Overlay>,
+    /// The task list's filter.
+    pub search: Entity<InputState>,
+    pub show_archived: bool,
+    /// Tasks marked unread by hand (the backend only knows replies not seen yet).
+    pub marked_unread: HashSet<String>,
+    /// The task list's keyboard row.
+    pub cursor: Option<String>,
+    /// The task whose context menu is open, and where.
+    pub menu: Option<(String, Point<Pixels>)>,
+    list_focus: FocusHandle,
+    /// The shown task being marked read.
+    marking: Option<String>,
+    /// The badge count and (waiting, running) last reported.
+    counts: (usize, (usize, usize)),
+    _search: Subscription,
 }
 
 /// Find in the conversation: the query, the entries it matches, and the one shown.
@@ -205,7 +230,19 @@ pub struct Find {
 impl EventEmitter<AgentPanelEvent> for AgentPanel {}
 
 impl AgentPanel {
-    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Backend,
+        overlay: Entity<crate::prompt::Overlay>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search tasks"));
+        let search_changed = cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.cursor = None;
+                cx.notify();
+            }
+        });
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Ask the agent, or describe a task\u{2026}")
         });
@@ -244,6 +281,16 @@ impl AgentPanel {
             files_seen: HashMap::new(),
             links,
             find: None,
+            overlay,
+            search,
+            show_archived: false,
+            marked_unread: HashSet::new(),
+            cursor: None,
+            menu: None,
+            list_focus: cx.focus_handle(),
+            marking: None,
+            counts: (0, (0, 0)),
+            _search: search_changed,
             _links: cx.spawn(async move |this, cx| {
                 while let Some(url) = clicked.next().await {
                     if this.update(cx, |this, cx| this.open_link(&url, cx)).is_err() {
@@ -339,6 +386,9 @@ impl AgentPanel {
         match event {
             AgentEvent::Task { task } => {
                 let task = *task;
+                if !task.unread && self.marking.as_deref() == Some(&task.id) {
+                    self.marking = None;
+                }
                 match self.tasks.iter_mut().find(|t| t.id == task.id) {
                     Some(have) => *have = task,
                     None => self.tasks.push(task),
@@ -382,8 +432,15 @@ impl AgentPanel {
                 }
             }
             AgentEvent::Providers => self.load_providers(cx),
+            AgentEvent::Attention { task, reason, .. } => {
+                if let Some(title) = self.task(&task).map(|t| t.title.clone()) {
+                    let shown = self.selected.as_deref() == Some(&task);
+                    cx.emit(AgentPanelEvent::Attention { task, title, reason, shown });
+                }
+            }
             _ => {}
         }
+        self.update_counts(cx);
     }
 
     fn load_entries(&mut self, task: &str, cx: &mut Context<Self>) {
@@ -417,20 +474,35 @@ impl AgentPanel {
         if self.selected != task {
             self.find = None;
         }
+        self.menu = None;
         if let Some(id) = &task {
+            self.marked_unread.remove(id);
+            self.cursor = Some(id.clone());
             if !self.entries.contains_key(id) {
                 self.load_entries(id, cx);
-            }
-            if self.task(id).is_some_and(|t| t.unread) {
-                let id = id.clone();
-                self.backend
-                    .call(cx, move |host, w| async move { ops::agent::agent_mark_read(&host, &w, id).await })
-                    .detach();
             }
         }
         self.selected = task;
         self.rows.0 = None;
+        self.update_counts(cx);
         cx.notify();
+    }
+
+    /// A reply on the task on screen is seen: only a drawn panel calls this.
+    fn mark_shown_read(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.selected.as_deref().and_then(|id| self.task(id)) else { return };
+        if !task.unread {
+            if self.marking.as_deref() == Some(&task.id) {
+                self.marking = None;
+            }
+            return;
+        }
+        if self.marking.as_deref() == Some(&task.id) {
+            return;
+        }
+        let id = task.id.clone();
+        self.marking = Some(id.clone());
+        self.backend.call(cx, move |host, w| async move { ops::agent::agent_mark_read(&host, &w, id).await }).detach();
     }
 
     /// The folder the shown task works in, which its replies' relative paths are in.
@@ -891,50 +963,6 @@ impl AgentPanel {
         }
     }
 
-    fn task_row(&self, task: &AgentTask, cx: &mut Context<Self>) -> AnyElement {
-        let p = *theme::palette(cx);
-        let id = task.id.clone();
-        let selector = format!("agent-task-{}", task.id);
-        let status_color = match task.status {
-            AgentStatus::Failed | AgentStatus::Limited => p.danger,
-            AgentStatus::NeedsInput => p.warning,
-            AgentStatus::Running | AgentStatus::Starting => p.accent,
-            _ => p.fg_muted,
-        };
-        let provider =
-            self.providers.iter().find(|pr| pr.id == task.provider).map_or(task.provider.as_str(), |pr| &pr.name);
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector)
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .px_3()
-            .py_1p5()
-            .cursor_pointer()
-            .hover(|d| d.bg(p.hover))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(task.title.clone()))
-                    .when(task.unread, |d| d.child(div().size(px(6.)).rounded_full().bg(p.accent))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .text_size(metrics::fs_small())
-                    .child(div().text_color(status_color).child(status_label(task)))
-                    .child(div().text_color(p.fg_muted).child(provider.to_owned())),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
-            .into_any_element()
-    }
-
     /// Row `index` of the shown conversation, marked when a find matches it.
     fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(task) = self.selected.clone() else { return div().into_any_element() };
@@ -1332,6 +1360,7 @@ impl Focusable for AgentPanel {
 impl Render for AgentPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_rows(cx);
+        self.mark_shown_read(cx);
         let p = *theme::palette(cx);
         let selected = self.selected.as_deref().and_then(|id| self.task(id)).cloned();
         let provider_name = self
@@ -1419,25 +1448,7 @@ impl Render for AgentPanel {
                     })
                     .into_any_element()
             }
-            None => {
-                let rows: Vec<AnyElement> = self
-                    .tasks
-                    .clone()
-                    .iter()
-                    .filter(|t| t.status != AgentStatus::Archived)
-                    .map(|t| self.task_row(t, cx))
-                    .collect();
-                div()
-                    .id("agent-tasks")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .when(rows.is_empty(), |d| {
-                        d.child(div().p_3().text_color(p.fg_muted).child("No tasks yet. Describe one below to start."))
-                    })
-                    .children(rows)
-                    .into_any_element()
-            }
+            None => self.task_list(cx),
         };
         let picker = self.picker.map(|_| {
             div()

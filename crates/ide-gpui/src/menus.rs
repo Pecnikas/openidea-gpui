@@ -137,6 +137,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.open_tool(ToolId::JupyterVariables, window, cx)
     });
     on!(true, crate::agent::ShowAgent, |this, window, cx| this.open_tool(ToolId::Agent, window, cx));
+    on!(project == Some(true), crate::agent::NewTask, |this, window, cx| {
+        this.show_tool(ToolId::Agent, cx);
+        this.agent_panel().update(cx, |a, cx| a.new_task(window, cx))
+    });
     on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
     on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
         this.upload_to_default_server(window, cx)

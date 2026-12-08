@@ -1515,6 +1515,7 @@ impl Render for StatusBar {
             .child(crumb_row)
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| div().px(px(4.)).flex_none().text_color(p.warning).child("Restricted mode")))
+            .children(self.agents(cx))
             .children(self.mcp.clone().map(|state| {
                 let (label, tip) = match state {
                     Ok(port) => ("MCP".to_owned(), format!("MCP server: listening on port {port}. Click to stop it.")),
@@ -1542,6 +1543,51 @@ impl Render for StatusBar {
             .children(more)
             .children(shown)
             .child(bell)
+    }
+}
+
+impl StatusBar {
+    /// Agent tasks waiting for the user and running (`AgentsStatus.tsx`); a click opens the one that needs the user most.
+    fn agents(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let p = *theme::palette(cx);
+        let ws = self.workspace.upgrade()?;
+        let (waiting, running) = ws.read(cx).agent_panel().read(cx).activity();
+        if waiting == 0 && running == 0 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        if waiting > 0 {
+            parts.push(format!("{waiting} waiting"));
+        }
+        if running > 0 {
+            parts.push(format!("{running} running"));
+        }
+        Some(
+            div()
+                .id("status-agents")
+                .debug_selector(|| "status-agents".into())
+                .h(px(22.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .flex_none()
+                .rounded(metrics::control_radius())
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .when(waiting > 0, |d| d.text_color(p.warning))
+                .tooltip(theme::tooltip("Agent tasks. Click to open the one that needs you."))
+                .child(icons::icon("toolwindow-agents", px(13.), cx))
+                .child(parts.join(" \u{b7} "))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.workspace
+                        .update(cx, |w, cx| match w.agent_panel().read(cx).attention_target() {
+                            Some(task) => w.open_agent_task(task, window, cx),
+                            None => w.open_tool(ToolId::Agent, window, cx),
+                        })
+                        .ok();
+                })),
+        )
     }
 }
 

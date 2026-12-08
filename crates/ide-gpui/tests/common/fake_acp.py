@@ -108,7 +108,11 @@ def answer(message):
     if method == "initialize":
         result = {
             "protocolVersion": 1,
-            "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True, "embeddedContext": True}},
+            "agentCapabilities": {
+                "loadSession": True,
+                "promptCapabilities": {"image": True, "embeddedContext": True},
+                "sessionCapabilities": {"fork": {}},
+            },
             "agentInfo": {"name": NAME, "version": "1.2.3"},
             "authMethods": [],
         }
@@ -117,6 +121,8 @@ def answer(message):
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
         update("scripted-1", {"sessionUpdate": "available_commands_update", "availableCommands": COMMANDS})
         return
+    elif method == "session/fork":
+        result = {"sessionId": "scripted-fork", "configOptions": config_options()}
     elif method in ("session/load", "session/resume"):
         result = {"configOptions": config_options()}
     elif method == "session/set_config_option":
