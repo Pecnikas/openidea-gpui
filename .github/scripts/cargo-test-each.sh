@@ -30,16 +30,16 @@ run() { # <package> <target> <cargo target flags...>
     # --exact: a skip names one test, not every test that contains it.
     [ ${#skip[@]} -gt 0 ] && skip+=(--exact) && echo "skipped: ${skip[*]}"
   fi
-  local exes
-  if ! exes=$(cargo test --locked -p "$pkg" "$@" --no-run --message-format=json |
+  local out exes
+  if ! out=$(cargo test --locked -p "$pkg" "$@" --no-run --message-format=json |
     jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'); then
     failed+=("$pkg $* (build)")
     echo "::endgroup::"
     return
   fi
   cargo test --locked -p "$pkg" "$@" -- "${skip[@]}" "${args[@]}" || failed+=("$pkg $*")
-  # shellcheck disable=SC2086
-  [ -n "$exes" ] && rm -f $exes
+  mapfile -t exes <<< "$out"
+  [ -n "$out" ] && rm -f -- "${exes[@]}"
   echo "::endgroup::"
 }
 
