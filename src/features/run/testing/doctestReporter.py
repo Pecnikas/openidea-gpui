@@ -150,18 +150,25 @@ def main(argv):
         path, _, name = target.partition("::")
         file = os.path.relpath(path).replace(os.sep, "/")
         try:
-            module = _module(path)
+            if path.endswith(".py"):
+                module = _module(path)
+                found = doctest.DocTestFinder().find(module)
+                owner = module.__name__
+            else:
+                owner = os.path.basename(path)
+                with open(path, encoding="utf-8") as f:
+                    found = [doctest.DocTestParser().get_doctest(f.read(), {}, owner, path, 0)]
         except Exception:
             failed += 1
             _emit({"path": [file], "status": "failed", "error": traceback.format_exc().rstrip("\n")})
             continue
         runner = _Runner(file, optionflags=flags, verbose=verbose)
-        prefix = module.__name__ + ("." + name if name else "")
-        for test in sorted(doctest.DocTestFinder().find(module), key=lambda t: t.lineno or 0):
+        prefix = owner + ("." + name if name else "")
+        for test in sorted(found, key=lambda t: t.lineno or 0):
             if not test.examples or (name and test.name != prefix and not test.name.startswith(prefix + ".")):
                 continue
             runner.run(test)
-            runner.report(test, module.__name__)
+            runner.report(test, owner)
         result = runner.summarize(verbose=False)
         failed += result.failed
         print(f"{result.attempted} examples, {result.failed} failed")
