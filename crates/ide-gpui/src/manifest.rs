@@ -15,6 +15,8 @@ use std::time::Duration;
 pub const PRODUCER: &str = "dependency-versions";
 /// How long the text rests before it is checked.
 const DELAY: Duration = Duration::from_millis(500);
+/// The first wait before a failed check is asked again; each later one waits twice as long.
+const RETRY: Duration = Duration::from_secs(30);
 /// Larger manifests are not compared on every frame.
 const MAX_LEN: usize = 256 * 1024;
 
@@ -173,14 +175,25 @@ impl Check {
                 cx.update(|cx| intel.update(cx, |i, cx| i.publish(path.clone(), PRODUCER, Vec::new(), cx)));
             }
             cx.background_executor().timer(DELAY).await;
-            let ask = cx.update(|cx| {
-                provider.ask(&slot, text.len(), cx, move |host, w, id, doc| async move {
-                    let found = ide_host::ops::dependencies::dependency_versions(&host, &w, doc, None, id).await?;
-                    Ok(outdated(found))
-                })
-            });
-            // Offline registries and cancelled checks never interrupt editing.
-            let Ok(items) = ask.await else { return };
+            // Offline registries and cancelled checks never interrupt editing; a failed check is asked again a few
+            // times while the text stays the same (a new text starts a new check).
+            let mut retry = RETRY;
+            let items = loop {
+                let ask = cx.update(|cx| {
+                    provider.ask(&slot, text.len(), cx, move |host, w, id, doc| async move {
+                        let found = ide_host::ops::dependencies::dependency_versions(&host, &w, doc, None, id).await?;
+                        Ok(outdated(found))
+                    })
+                });
+                match ask.await {
+                    Ok(items) => break items,
+                    Err(_) if retry < RETRY * 8 => {
+                        cx.background_executor().timer(retry).await;
+                        retry *= 2;
+                    }
+                    Err(_) => return,
+                }
+            };
             cx.update(|cx| {
                 if *state.read(cx).text() != text {
                     return;
