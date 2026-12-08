@@ -1,7 +1,7 @@
 //! Run targets of a file for the gutter play icons, found with line patterns as the web version does (`features/run/targets.ts`).
 
 use ide_run::RunConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -297,6 +297,80 @@ fn php(text: &str) -> Vec<Target> {
     out
 }
 
+/// `#!/usr/bin/env ruby`, `#!/usr/bin/ruby -w` on the first line.
+fn ruby_shebang(text: &str) -> bool {
+    text.lines().next().is_some_and(|l| {
+        l.starts_with("#!")
+            && l.split(|c: char| c.is_whitespace() || c == '/').any(|w| w == "ruby" || w.starts_with("ruby3"))
+    })
+}
+
+/// How a Ruby target runs (web `targetConfig` with the detected `rake test` or Minitest configuration): through the
+/// project's `rake test` when its Rakefile has a test task, else `ruby -Ilib -Itest`, both through Bundler with a
+/// Gemfile. Minitest's `--name=` names one test exactly, a class or a module by a pattern.
+fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str, String, Vec<String>, bool, PathBuf)> {
+    let root = if Path::new(rel).is_absolute() {
+        let marked =
+            |d: &&Path| ["Gemfile", "Rakefile", "gems.rb", ".ruby-version"].iter().any(|m| d.join(m).is_file());
+        file.parent()?.ancestors().find(marked).or(file.parent())?
+    } else {
+        file.ancestors().nth(Path::new(rel).components().count())?
+    };
+    let rel = file.strip_prefix(root).ok()?.to_string_lossy().into_owned();
+    let bundle = root.join("Gemfile").is_file() || root.join("gems.rb").is_file();
+    let tool = |name: &str, args: Vec<String>| -> (String, Vec<String>) {
+        if bundle {
+            ("bundle".into(), ["exec".to_owned(), name.to_owned()].into_iter().chain(args).collect())
+        } else {
+            (name.into(), args)
+        }
+    };
+    if target.kind == Kind::Main {
+        let (command, args) = tool("ruby", vec![rel]);
+        return Some(("ruby", command, args, false, root.to_path_buf()));
+    }
+    let full = target.path.first()?;
+    let module = || {
+        let last = full.rsplit("::").next().unwrap_or(full);
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let declares = |word: &str| {
+            text.lines().any(|l| {
+                l.trim_start()
+                    .strip_prefix(word)
+                    .and_then(|r| {
+                        r.trim_start().strip_prefix(full.as_str()).or_else(|| r.trim_start().strip_prefix(last))
+                    })
+                    .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            })
+        };
+        declares("module ") && !declares("class ")
+    };
+    let pattern = match target.kind {
+        Kind::Test => format!("{full}#{}", target.path.get(1)?),
+        _ if module() => format!("/^{full}::/"),
+        _ => format!("/^{full}#/"),
+    };
+    let rake_test = ["Rakefile", "rakefile", "Rakefile.rb"].iter().any(|r| {
+        std::fs::read_to_string(root.join(r)).is_ok_and(|t| {
+            t.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with("Rake::TestTask.new")
+                    && (!l.contains(':') || l.contains("(:test)") || l.contains(":test)") || l.contains("(:test,"))
+            })
+        })
+    });
+    let under_test = rel.starts_with("test/") || rel.starts_with("test\\");
+    let (kind, (command, args)) = if rake_test && under_test {
+        ("rake", tool("rake", vec!["test".into(), format!("TEST={rel}"), format!("TESTOPTS=--name={pattern}")]))
+    } else {
+        let mut args: Vec<String> =
+            ["lib", "test"].iter().filter(|d| root.join(d).is_dir()).map(|d| format!("-I{d}")).collect();
+        args.extend([rel, format!("--name={pattern}")]);
+        ("ruby", tool("ruby", args))
+    };
+    Some((kind, command, args, true, root.to_path_buf()))
+}
+
 fn ruby(text: &str) -> Vec<Target> {
     struct Frame {
         indent: usize,
@@ -474,8 +548,12 @@ fn csharp(text: &str) -> Vec<Target> {
     out
 }
 
-/// Whether run icons are looked for in files like `path`.
+/// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
+/// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {
+    if path.extension().is_none() {
+        return path.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "bin" || d == "exe");
+    }
     matches!(
         path.extension().and_then(|e| e.to_str()),
         Some(
@@ -517,6 +595,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
                 || rel.contains("/test") =>
         {
             ruby(text)
+        }
+        Some("rb") | None if ruby_shebang(text) => {
+            vec![Target { row: 0, kind: Kind::Main, name: "main".into(), path: Vec::new() }]
         }
         Some("java") => jvm(text, false),
         Some("kt" | "kts") => jvm(text, true),
@@ -693,8 +774,9 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     }
     let dir = file.parent()?;
     let mut command_override = None::<String>;
+    let mut ruby_root = None::<PathBuf>;
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
-        match Path::new(rel).extension().and_then(|e| e.to_str())? {
+        match Path::new(rel).extension().map_or(Some(""), |e| e.to_str())? {
             "rs" => match target.kind {
                 Kind::Main => {
                     let mut args = vec!["run".to_owned()];
@@ -758,12 +840,11 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 }
                 ("php", "php", args, true, None)
             }
-            "rb" => {
-                let mut args = vec!["-Itest".to_owned(), rel.to_owned()];
-                if target.kind == Kind::Test {
-                    args.extend(["-n".into(), target.path[1].clone()]);
-                }
-                ("ruby", "ruby", args, true, None)
+            "rb" | "" => {
+                let (kind, command, args, test, root) = ruby_config(target, file, rel)?;
+                ruby_root = Some(root);
+                command_override = Some(command);
+                (kind, "ruby", args, test, None)
             }
             "java" | "kt" | "kts" => {
                 let root = file.ancestors().find(|d| {
@@ -839,11 +920,15 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
         kind: kind.into(),
         command: command_override.unwrap_or_else(|| command.into()),
         args,
-        cwd: cwd.map(Into::into),
+        cwd: ruby_root.or_else(|| cwd.map(Path::to_path_buf)).map(Into::into),
         env: Default::default(),
         detected: false,
         is_test: test,
-        debug_adapter: (kind == "go").then(|| "delve".to_owned()),
+        debug_adapter: match kind {
+            "go" => Some("delve".to_owned()),
+            "ruby" | "rake" | "rspec" => Some("rdbg".to_owned()),
+            _ => None,
+        },
         allow_parallel: false,
         extras: Default::default(),
     })
@@ -1040,4 +1125,77 @@ mod tests {
         let c = config(&found[2], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap();
         assert_ne!(c.id, config(&found[1], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap().id);
     }
+
+    #[test]
+    fn ruby_tests_run_through_rake_or_minitest_with_bundler_and_exact_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("test")).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let text = "require_relative \"test_helper\"\n\nmodule Outer\n  class LibraryTest < Minitest::Test\n    def test_by_author\n    end\n  end\nend\n";
+        let file = root.join("test/library_test.rb");
+        std::fs::write(&file, text).unwrap();
+        let found = find("test/library_test.rb", text);
+        let pick = |kind: Kind, name: &str| found.iter().find(|t| t.kind == kind && t.name == name).unwrap().clone();
+        let (test, class, module) = (
+            pick(Kind::Test, "Outer::LibraryTest#test_by_author"),
+            pick(Kind::Suite, "Outer::LibraryTest"),
+            pick(Kind::Suite, "Outer"),
+        );
+        let line = |t: &Target| {
+            let c = config(t, &file, "test/library_test.rb").unwrap();
+            assert!(c.is_test);
+            assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+            assert_eq!(c.cwd.as_ref().unwrap().0, root);
+            (c.kind, std::iter::once(c.command).chain(c.args).collect::<Vec<_>>().join(" "))
+        };
+        // No Gemfile, no Rakefile.
+        assert_eq!(
+            line(&test),
+            ("ruby".into(), "ruby -Ilib -Itest test/library_test.rb --name=Outer::LibraryTest#test_by_author".into())
+        );
+        assert_eq!(line(&class).1, "ruby -Ilib -Itest test/library_test.rb --name=/^Outer::LibraryTest#/");
+        assert_eq!(line(&module).1, "ruby -Ilib -Itest test/library_test.rb --name=/^Outer::/");
+        // Bundler.
+        std::fs::write(root.join("Gemfile"), "source \"https://rubygems.org\"\n").unwrap();
+        assert_eq!(
+            line(&test).1,
+            "bundle exec ruby -Ilib -Itest test/library_test.rb --name=Outer::LibraryTest#test_by_author"
+        );
+        // The project's `rake test`.
+        std::fs::write(root.join("Rakefile"), "require \"rake/testtask\"\nRake::TestTask.new(:test) do |t|\nend\n")
+            .unwrap();
+        assert_eq!(
+            line(&test),
+            (
+                "rake".into(),
+                "bundle exec rake test TEST=test/library_test.rb TESTOPTS=--name=Outer::LibraryTest#test_by_author"
+                    .into()
+            )
+        );
+        // A file the project does not contain finds its root from the Gemfile.
+        let c = config(&test, &file, file.to_str().unwrap()).unwrap();
+        assert_eq!(c.cwd.as_ref().unwrap().0, root);
+        assert!(c.args.contains(&"TEST=test/library_test.rb".to_owned()), "{:?}", c.args);
+    }
+
+    #[test]
+    fn a_ruby_script_with_a_shebang_runs_through_bundler() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("Gemfile"), "").unwrap();
+        let text = "#!/usr/bin/env ruby\n# frozen_string_literal: true\nputs 1\n";
+        assert!(has_language(Path::new("bin/shelf")) && !has_language(Path::new("Makefile")));
+        let found = find("bin/shelf", text);
+        assert_eq!(summary(&found), [(0, Kind::Main, String::new())]);
+        let c = config(&found[0], &root.join("bin/shelf"), "bin/shelf").unwrap();
+        assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("ruby", "bundle", false));
+        assert_eq!(c.args, ["exec", "ruby", "bin/shelf"]);
+        assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+        assert!(find("lib/a.rb", "class A\nend\n").is_empty());
+        assert!(find("bin/tool", "#!/bin/sh\necho\n").is_empty());
+        assert_eq!(find("tools/report.rb", "#!/usr/bin/ruby -w\n").len(), 1);
+    }
+
 }
