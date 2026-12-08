@@ -31,6 +31,7 @@ fn quick_open_asks_again_when_the_index_is_ready(cx: &mut TestAppContext) {
         pos: None,
         find: None,
         run: None,
+        pinned: false,
     }];
     rig.cx.update(|window, cx| quick.update(cx, |q, cx| q.pick("Pick".into(), list, window, cx)));
     rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(index_state(false))));
