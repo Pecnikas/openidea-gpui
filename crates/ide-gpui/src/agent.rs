@@ -489,6 +489,9 @@ impl AgentPanel {
 
     /// Follows the agent tasks of the window's project, and reads which agents can run.
     pub fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned.is_none() {
+            self.reset_project_state();
+        }
         let subscriber = match &self.pinned {
             Some(task) => format!("{}#{task}", self.backend.window),
             None => self.backend.window.to_string(),
@@ -547,6 +550,32 @@ impl AgentPanel {
             }
         }));
         self.load_providers(cx);
+    }
+
+    /// Forgets what belongs to the previous project when the window opens another folder.
+    fn reset_project_state(&mut self) {
+        self.tasks.clear();
+        self.selected = None;
+        self.cursor = None;
+        self.entries.clear();
+        self.loading.clear();
+        self.utf16_len.clear();
+        self.drafts.clear();
+        self.expanded.clear();
+        self.files_seen.clear();
+        self.marked_unread.clear();
+        self.branches = None;
+        self.base = None;
+        self.find = None;
+        self.changes = None;
+        self.menu = None;
+        self.message_menu = None;
+        self.context = None;
+        self.recovery_menu = None;
+        self.picker = None;
+        self.completion = None;
+        self.shell.clear();
+        self.rows = (None, 0);
     }
 
     pub fn load_providers(&mut self, cx: &mut Context<Self>) {
