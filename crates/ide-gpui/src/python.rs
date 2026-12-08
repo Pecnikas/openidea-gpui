@@ -67,8 +67,16 @@ pub struct Status {
     pub sdks: Vec<Sdk>,
 }
 
+/// What an interpreter is: its virtualenv (whose `python` links to the base binary), else the resolved binary.
+fn identity(python: &Path) -> Option<PathBuf> {
+    match ide_sdk::venv_of(python) {
+        Some(home) => home.canonicalize().ok(),
+        None => python.canonicalize().ok(),
+    }
+}
+
 fn same(a: &Path, b: &Path) -> bool {
-    a == b || a.canonicalize().ok().is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+    a == b || identity(a).is_some_and(|a| identity(b).is_some_and(|b| a == b))
 }
 
 fn home_relative(path: &Path) -> String {
@@ -1476,6 +1484,29 @@ mod tests {
         assert_eq!(s.label(&[]), "Python (web)");
         assert!(!Status { visible: false, ..Default::default() }.shown());
         assert!(Status { configured: "x".into(), ..Default::default() }.shown());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_virtualenv_is_not_the_interpreter_it_links_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base/bin/python3");
+        let venv = dir.path().join("venv/bin/python");
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(venv.parent().unwrap()).unwrap();
+        std::fs::write(&base, "").unwrap();
+        std::fs::write(dir.path().join("venv/pyvenv.cfg"), "").unwrap();
+        std::os::unix::fs::symlink(&base, &venv).unwrap();
+        let s = Status {
+            visible: true,
+            python: Some(venv.clone()),
+            sdks: vec![sdk(base.to_str().unwrap(), "Python 3.12", "system"), sdk(venv.to_str().unwrap(), "Python 3.12 (venv)", "venv")],
+            ..Default::default()
+        };
+        assert_eq!(s.choices(&[]).len(), 2);
+        assert_eq!(s.choices(&[base.to_string_lossy().into_owned()]).len(), 1);
+        let choices = s.choices(&[]);
+        assert!(s.is_current(&choices[1]) && !s.is_current(&choices[0]));
     }
 
     #[test]
