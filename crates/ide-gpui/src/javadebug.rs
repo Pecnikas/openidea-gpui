@@ -13,6 +13,33 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 pub const JAVA_ADAPTER: &str = "java-debug";
+
+/// Settings › Debugger › Stepping as java-debug's `stepFilters` launch argument (read by every
+/// Step Into of the session); a launch that sets its own filters keeps them.
+pub fn apply_step_filters(launch: &mut ide_dap::LaunchConfig, stepping: &ide_core::settings::SteppingSettings) {
+    let mut extra = match launch.extra_json.as_deref().map(serde_json::from_str::<serde_json::Value>) {
+        Some(Ok(serde_json::Value::Object(map))) => map,
+        _ => serde_json::Map::new(),
+    };
+    if extra.contains_key("stepFilters") {
+        return;
+    }
+    let classes: Vec<&str> = if stepping.skip_classes_enabled {
+        stepping.skip_classes.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect()
+    } else {
+        Vec::new()
+    };
+    extra.insert(
+        "stepFilters".into(),
+        serde_json::json!({
+            "skipClasses": classes,
+            "skipSynthetics": stepping.skip_synthetics,
+            "skipStaticInitializers": stepping.skip_static_initializers,
+            "skipConstructors": stepping.skip_constructors,
+        }),
+    );
+    launch.extra_json = Some(serde_json::Value::Object(extra).to_string());
+}
 pub const KOTLIN_ADAPTER: &str = "kotlin-debug-adapter";
 pub const JAVA_ANALYZER: &str = "java-analyzer";
 
@@ -370,6 +397,37 @@ pub async fn attach_launch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stepping_settings_become_java_debug_step_filters() {
+        let mut stepping = ide_core::settings::SteppingSettings::default();
+        stepping.skip_classes = vec!["com.acme.*".into(), " ".into()];
+        stepping.skip_constructors = true;
+        let java = || ide_dap::LaunchConfig {
+            name: String::new(),
+            adapter: JAVA_ADAPTER.into(),
+            request: "launch".into(),
+            program: None,
+            args: Vec::new(),
+            cwd: None,
+            env: Default::default(),
+            extra_json: None,
+        };
+        let mut launch = java();
+        crate::python::apply_debugger_settings(
+            &mut launch,
+            &ide_core::settings::DebuggerSettings { stepping: stepping.clone(), ..Default::default() },
+        );
+        let extra: serde_json::Value = serde_json::from_str(launch.extra_json.as_deref().unwrap()).unwrap();
+        assert_eq!(extra["stepFilters"]["skipClasses"], serde_json::json!(["com.acme.*"]));
+        assert_eq!(extra["stepFilters"]["skipConstructors"], true);
+
+        stepping.skip_classes_enabled = false;
+        let mut launch = java();
+        apply_step_filters(&mut launch, &stepping);
+        let extra: serde_json::Value = serde_json::from_str(launch.extra_json.as_deref().unwrap()).unwrap();
+        assert_eq!(extra["stepFilters"]["skipClasses"], serde_json::json!([]), "the class filter is off");
+    }
     use core::prelude::v1::test;
 
     fn config(kind: &str, args: &[&str]) -> RunConfig {

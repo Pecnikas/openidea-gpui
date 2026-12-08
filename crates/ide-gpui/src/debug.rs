@@ -1142,7 +1142,9 @@ impl Debugger {
     /// and takes them out of every other tab (and of all of them while the program runs).
     fn sync_values(&self, cx: &mut Context<Self>) {
         let Some(workspace) = &self.workspace else { return };
-        let stopped_at = self.location();
+        // Settings › Debugger › Data Views › Show values inline.
+        let shown = self.backend.effective().debugger.inline_values;
+        let stopped_at = self.location().filter(|_| shown);
         let scopes = self.current().map_or(&[][..], |s| s.scopes.as_slice());
         let locals: Vec<(String, String)> = scopes[..local_scopes(scopes)]
             .iter()
@@ -1696,7 +1698,7 @@ impl Debugger {
     /// formatters (`languages.rust.debugRawView`).
     pub fn rust_raw_view(&self, _: &App) -> Option<bool> {
         let rust = self.current()?.config.as_ref()?.kind == "cargo";
-        rust.then(|| ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust.debug_raw_view)
+        rust.then(|| self.backend.effective().languages.rust.debug_raw_view)
     }
 
     /// Show Raw Rust Values: stored for the project (later sessions start that way) and applied to this one at once,
@@ -1927,6 +1929,11 @@ impl Debugger {
             } else {
                 launch
             };
+            let mut launch = launch;
+            crate::python::apply_debugger_settings(
+                &mut launch,
+                &crate::backend::effective_settings(&host, &w).debugger,
+            );
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
             let adapter = launch.adapter.clone();
             match ops::debug::debug_start(&host, &w, launch).await {
@@ -2081,10 +2088,13 @@ impl Debugger {
                     launch = launch::launch_config(&config, &root).map_err(IdeError::unavailable)?;
                 }
             }
-            if config.kind == "cargo" && ops::project::settings_get(&host, &w).languages.rust.debug_raw_view {
+            if config.kind == "cargo" && crate::backend::effective_settings(&host, &w).languages.rust.debug_raw_view {
                 launch::raw_rust_values(&mut launch);
             }
-            crate::python::apply_debugger_settings(&mut launch, &ops::project::settings_get(&host, &w).debugger);
+            crate::python::apply_debugger_settings(
+                &mut launch,
+                &crate::backend::effective_settings(&host, &w).debugger,
+            );
             let adapter = launch.adapter.clone();
             // The session starts with exactly this window's list, even if a push is still on its way.
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
@@ -2313,6 +2323,11 @@ impl Debugger {
                     }
                     Err(e) => return Err(e),
                 };
+            let mut launch = launch;
+            crate::python::apply_debugger_settings(
+                &mut launch,
+                &crate::backend::effective_settings(&host, &w).debugger,
+            );
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
             Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module), None))
         });

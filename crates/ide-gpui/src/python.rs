@@ -936,10 +936,15 @@ pub async fn interpreter_options(
 /// Applies the debugger settings to a debugpy launch: Just My Code (`skipLibraryCode`), attaching to
 /// subprocesses and gevent. A Flask server runs without Werkzeug's in-browser debugger (it would catch
 /// exceptions first) and, without subprocess attach, without its reloader (whose child process serves
-/// the requests); uvicorn likewise drops `--reload`. Other adapters are left alone.
+/// the requests); uvicorn likewise drops `--reload`. java-debug takes the Stepping filters, js-debug
+/// skips Node's internals and `node_modules` with Do not step into library code. Other adapters are
+/// left alone.
 pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSettings) {
-    if launch.adapter != "debugpy" {
-        return;
+    match launch.adapter.as_str() {
+        crate::javadebug::JAVA_ADAPTER => return crate::javadebug::apply_step_filters(launch, &settings.stepping),
+        "js-debug" => return skip_library_files(launch, settings.skip_library_code),
+        "debugpy" => {}
+        _ => return,
     }
     let mut extra = match launch.extra_json.as_deref().map(serde_json::from_str::<serde_json::Value>) {
         Some(Ok(serde_json::Value::Object(map))) => map,
@@ -961,6 +966,19 @@ pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSet
     } else if module == "uvicorn" && !attach {
         launch.args.retain(|a| a != "--reload");
     }
+    launch.extra_json = Some(serde_json::Value::Object(extra).to_string());
+}
+
+/// js-debug's `skipFiles` with Node's internals and the installed packages, unless the launch names its own.
+fn skip_library_files(launch: &mut LaunchConfig, skip: bool) {
+    let mut extra = match launch.extra_json.as_deref().map(serde_json::from_str::<serde_json::Value>) {
+        Some(Ok(serde_json::Value::Object(map))) => map,
+        _ => serde_json::Map::new(),
+    };
+    if !skip || extra.contains_key("skipFiles") {
+        return;
+    }
+    extra.insert("skipFiles".into(), serde_json::json!(["<node_internals>/**", "**/node_modules/**"]));
     launch.extra_json = Some(serde_json::Value::Object(extra).to_string());
 }
 

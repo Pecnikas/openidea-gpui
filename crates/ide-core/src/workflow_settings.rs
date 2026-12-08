@@ -556,6 +556,8 @@ pub struct DebuggerSettings {
     pub value_tooltip_delay: u32,
     /// Stepping: do not step into library code (debugpy `justMyCode`, js-debug `skipFiles`).
     pub skip_library_code: bool,
+    /// Stepping: the Java filters (java-debug `stepFilters`).
+    pub stepping: SteppingSettings,
     /// JavaScript: debugging a dev server (`vite`, `next dev`) also opens its page in a browser session.
     pub debug_server_page: bool,
     /// Flutter: saving a Dart file of a running debug session hot reloads the app.
@@ -582,11 +584,39 @@ impl Default for DebuggerSettings {
             value_tooltip_on_selection: true,
             value_tooltip_delay: 700,
             skip_library_code: true,
+            stepping: SteppingSettings::default(),
             debug_server_page: false,
             flutter_hot_reload_on_save: true,
             hot_swap_after_compile: HotSwapPolicy::Ask,
             python: PythonDebuggerSettings::default(),
             cpp: CppDebuggerSettings::default(),
+        }
+    }
+}
+
+/// Debugger › Stepping for Java: what Step Into steps over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SteppingSettings {
+    /// Do not step into the classes of `skip_classes`.
+    pub skip_classes_enabled: bool,
+    /// Class name patterns (`java.*`, `org.junit.*`); `$JDK` and `$Libraries` as java-debug reads them.
+    pub skip_classes: Vec<String>,
+    pub skip_synthetics: bool,
+    pub skip_constructors: bool,
+    pub skip_static_initializers: bool,
+}
+
+impl Default for SteppingSettings {
+    fn default() -> Self {
+        let classes =
+            ["com.sun.*", "java.*", "javax.*", "jdk.internal.*", "junit.*", "kotlin.*", "org.junit.*", "sun.*"];
+        Self {
+            skip_classes_enabled: true,
+            skip_classes: classes.map(str::to_owned).to_vec(),
+            skip_synthetics: true,
+            skip_constructors: false,
+            skip_static_initializers: false,
         }
     }
 }
