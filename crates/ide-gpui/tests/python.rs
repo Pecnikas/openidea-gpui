@@ -1187,6 +1187,25 @@ fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newpyproject::NewPython
     dialog
 }
 
+#[gpui_kit::test]
+fn new_python_project_dialog_loads_its_offer_with_no_project_open(cx: &mut TestAppContext) {
+    use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+    use ide_gpui::backend::{Backend, Dirs};
+    use ide_gpui::workspace::Workspace;
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_path_buf();
+    let (handle, ws) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        Backend::init(cx, Dirs::under(&base)).unwrap();
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Workspace::new(None, window, cx)))
+            .unwrap()
+    });
+    let mut rig = Rig { dir, ws, cx: VisualTestContext::from_window(handle, cx) };
+    let dialog = new_project_dialog(&mut rig);
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error.clone()), None);
+}
+
 /// Names the project and its folder, creates it, and waits until it is the open project.
 fn create_project(
     rig: &mut Rig,

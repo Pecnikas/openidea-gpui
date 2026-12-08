@@ -106,7 +106,7 @@ impl NewPythonProjectDialog {
             InputState::new(window, cx).placeholder("Location").default_value(location.display().to_string())
         });
         let version = cx.new(|cx| InputState::new(window, cx).placeholder("Latest installed"));
-        let task = backend.call_trusted(cx, move |host, w| async move {
+        let task = backend.call(cx, move |host, w| async move {
             let offer = crate::venv::offer(&host, &w).await?;
             let free = ops::scaffold::scaffold_free_name(location, "untitled".into()).await?;
             Ok((offer, free))
@@ -246,7 +246,7 @@ impl NewPythonProjectDialog {
         self.error = None;
         self.log.clear();
         let (tx, mut rx) = unbounded::<String>();
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
+        let task = self.backend.call(cx, move |host, _| async move {
             let channel = Channel::new(move |event: ScaffoldEvent| {
                 let (ScaffoldEvent::Step { text } | ScaffoldEvent::Line { text }) = event;
                 tx.unbounded_send(text).ok();
