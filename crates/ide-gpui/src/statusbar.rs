@@ -67,6 +67,8 @@ pub enum Item {
     Schema,
     ReadOnly,
     Branch,
+    /// The Kotlin Multiplatform source set of the file (`commonMain`, `jvmTest`).
+    SourceSet,
     Interpreter,
     Ruby,
 }
@@ -86,16 +88,18 @@ impl Item {
             Item::Schema => 52,
             Item::ReadOnly => 55,
             Item::Branch => 60,
+            Item::SourceSet => 10,
             Item::Interpreter => 58,
             Item::Ruby => 57,
         }
     }
 
-    const ALL: [Item; 13] = [
+    const ALL: [Item; 14] = [
         Item::Memory,
         Item::Vim,
         Item::Servers,
         Item::Tasks,
+        Item::SourceSet,
         Item::Caret,
         Item::LineEnding,
         Item::Encoding,
@@ -120,6 +124,7 @@ impl Item {
             Item::Schema => "schema",
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
+            Item::SourceSet => "source-set",
             Item::Interpreter => "python-interpreter",
             Item::Ruby => "ruby-interpreter",
         }
@@ -666,6 +671,7 @@ impl StatusBar {
             Item::Memory => self.memory().map(|m| m.label()),
             Item::Vim => crate::vim::status(cx),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
+            Item::SourceSet => v.and_then(|v| crate::kmp::source_set(&v.path)).map(|(_, set)| set),
             Item::Interpreter => {
                 let python = self.python.read(cx);
                 python.status().map(|s| s.label(&python.hidden()))
@@ -989,6 +995,7 @@ impl StatusBar {
                     });
                 }
                 Item::ReadOnly => this.toggle_read_only(window, cx),
+                Item::SourceSet => {}
                 Item::Memory => this.collect_memory(cx),
                 Item::Vim => {}
                 Item::Encoding => {
@@ -1233,6 +1240,7 @@ impl StatusBar {
                     })
                     .into_any_element()
             }
+            Item::Caret | Item::ReadOnly | Item::Branch | Item::SourceSet => return None,
             Item::Interpreter => {
                 let python = self.python.read(cx);
                 let status = python.status()?.clone();

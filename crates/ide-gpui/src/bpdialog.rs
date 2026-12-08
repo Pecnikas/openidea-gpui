@@ -1,5 +1,6 @@
-//! The Breakpoints dialog (cmd-shift-F8): line breakpoints, function breakpoints (added here by name), watchpoints
-//! (added from Variables), then the exception filters of the live sessions.
+//! The Breakpoints dialog (cmd-shift-F8): line breakpoints, Java exception breakpoints on chosen classes, function
+//! breakpoints (added here by name), watchpoints (added from Variables), then the exception filters of the live
+//! sessions.
 
 use crate::backend::Backend;
 use crate::breakpoints::Breakpoints;
@@ -7,6 +8,7 @@ use crate::debug::Debugger;
 use crate::lsp::Intel;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,6 +26,10 @@ pub struct BreakpointsDialog {
     intel: Entity<Intel>,
     filters: Vec<SessionExceptionFilters>,
     edit: Rc<dyn Fn(PathBuf, u32, &mut Window, &mut App)>,
+    /// The Java exception breakpoint form: class, class filters, and the entry it edits.
+    pub class_input: Entity<InputState>,
+    pub filter_input: Entity<InputState>,
+    editing: Option<String>,
     /// The name of a function breakpoint to add (Enter adds it).
     function: Entity<InputState>,
     _observe: [Subscription; 3],
@@ -44,6 +50,10 @@ impl BreakpointsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let class_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Exception class, e.g. java.lang.NullPointerException"));
+        let filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Thrown in, e.g. com.acme.* -com.acme.test.*"));
         let function = cx.new(|cx| InputState::new(window, cx).placeholder("Function name, such as main"));
         let add = breakpoints.clone();
         let on_enter = cx.subscribe_in(&function, window, move |_, input, event: &InputEvent, window, cx| {
@@ -66,7 +76,56 @@ impl BreakpointsDialog {
             }
         })
         .detach();
-        Self { debugger, breakpoints, intel, filters: Vec::new(), edit: Rc::new(edit), function, _observe: observe }
+        Self {
+            debugger,
+            breakpoints,
+            intel,
+            filters: Vec::new(),
+            edit: Rc::new(edit),
+            class_input,
+            filter_input,
+            editing: None,
+            function,
+            _observe: observe,
+        }
+    }
+
+    /// Adds the form's breakpoint, or saves it into the entry being edited; the form empties.
+    pub fn submit_exception(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let class = self.class_input.read(cx).value().trim().to_owned();
+        if class.is_empty() {
+            return;
+        }
+        let filters = self.filter_input.read(cx).value().to_string();
+        match self.editing.take() {
+            Some(id) => self.breakpoints.update(cx, |b, cx| {
+                b.update_exception(
+                    &id,
+                    |e| {
+                        let (include, exclude) = crate::breakpoints::parse_class_filters(&filters);
+                        (e.class_name, e.class_filters, e.class_exclusion_filters) = (class, include, exclude);
+                    },
+                    cx,
+                )
+            }),
+            None => {
+                self.breakpoints.update(cx, |b, cx| b.add_exception(&class, &filters, cx));
+            }
+        }
+        for input in [&self.class_input, &self.filter_input] {
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Loads an entry into the form; submitting it saves there.
+    pub fn edit_exception(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.breakpoints.read(cx).exceptions().iter().find(|e| e.id == id).cloned() else { return };
+        let filters = crate::breakpoints::class_filters_text(&e);
+        self.class_input.update(cx, |i, cx| i.set_value(e.class_name.clone(), window, cx));
+        self.filter_input.update(cx, |i, cx| i.set_value(filters, window, cx));
+        self.editing = Some(e.id);
+        cx.notify();
     }
 
     pub fn filters(&self) -> &[SessionExceptionFilters] {
@@ -234,6 +293,69 @@ impl Render for BreakpointsDialog {
                     .into_any_element()
             })
             .collect();
+        let classes: Vec<AnyElement> = self
+            .breakpoints
+            .read(cx)
+            .exceptions()
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let id = e.id.clone();
+                let toggle =
+                    |key: &'static str, on: bool, which: fn(&mut ide_dap::ExceptionClassBreakpoint) -> &mut bool| {
+                        let (b, id) = (self.breakpoints.clone(), id.clone());
+                        Checkbox::new((key, i)).checked(on).on_click(move |_, _, cx| {
+                            b.update(cx, |b, cx| b.update_exception(&id, |e| *which(e) = !on, cx))
+                        })
+                    };
+                let filters = crate::breakpoints::class_filters_text(e);
+                let (edit_id, remove, remove_id) = (id.clone(), self.breakpoints.clone(), id.clone());
+                div()
+                    .id(("bpd-class", i))
+                    .debug_selector(move || format!("bpd-class-{i}"))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().debug_selector(move || format!("bpd-class-on-{i}")).child(toggle(
+                        "bpd-class-on",
+                        e.enabled,
+                        |e| &mut e.enabled,
+                    )))
+                    .child(div().truncate().child(e.class_name.clone()))
+                    .child(toggle("bpd-class-caught", e.caught, |e| &mut e.caught).label("Caught"))
+                    .child(toggle("bpd-class-uncaught", e.uncaught, |e| &mut e.uncaught).label("Uncaught"))
+                    .child(div().flex_1().truncate().text_color(theme.muted_foreground).child(filters))
+                    .child(
+                        div().id(("bpd-class-edit", i)).cursor_pointer().child("Edit").on_click(
+                            cx.listener(move |this, _, window, cx| this.edit_exception(&edit_id, window, cx)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id(("bpd-class-rm", i))
+                            .debug_selector(move || format!("bpd-class-rm-{i}"))
+                            .cursor_pointer()
+                            .child("\u{00d7}")
+                            .on_click(move |_, _, cx| remove.update(cx, |b, cx| b.remove_exception(&remove_id, cx))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let form = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().debug_selector(|| "bpd-class-input".into()).child(Input::new(&self.class_input)))
+            .child(div().flex_1().debug_selector(|| "bpd-class-filters".into()).child(Input::new(&self.filter_input)))
+            .child(
+                div().debug_selector(|| "bpd-class-add".into()).child(
+                    Button::new("bpd-class-add")
+                        .label(if self.editing.is_some() { "Save" } else { "Add" })
+                        .on_click(cx.listener(|this, _, window, cx| this.submit_exception(window, cx))),
+                ),
+            );
         div()
             .id("bpd-body")
             .flex()
@@ -245,6 +367,9 @@ impl Render for BreakpointsDialog {
             .child(heading("Line breakpoints", "bpd-lines"))
             .when(empty, |d| d.child(div().text_color(theme.muted_foreground).child("No breakpoints")))
             .children(lines)
+            .child(heading("Java exception breakpoints", "bpd-classes"))
+            .children(classes)
+            .child(form)
             .child(heading("Function breakpoints", "bpd-functions"))
             .children(functions)
             .child(div().debug_selector(|| "bpd-function-field".into()).child(Input::new(&self.function).small()))

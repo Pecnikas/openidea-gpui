@@ -37,6 +37,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+mod memory;
+pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};
+
 const RESTRICTED: &str = "Debugging is off in restricted mode. Trust the project to debug.";
 const MAX_CONSOLE: usize = 2000;
 const MAX_ROWS: usize = 400;
@@ -300,6 +303,10 @@ pub struct Debugger {
     /// The result tree of the Evaluate dialog.
     eval: Option<Node>,
     menu: Option<(Point<Pixels>, DbgMenu)>,
+    heap: Memory,
+    dump: Option<Dump>,
+    /// What tests say the active session can do, in place of asking the host.
+    test_caps: Option<DebugCapabilities>,
     /// The row of Variables last clicked: the Memory tab follows it.
     selected_var: Option<Vec<usize>>,
     pub memory: crate::memview::MemoryView,
@@ -412,6 +419,9 @@ impl Debugger {
             tab_request: None,
             eval: None,
             menu: None,
+            heap: Memory::default(),
+            dump: None,
+            test_caps: None,
             selected_var: None,
             memory: crate::memview::MemoryView { follow: true, ..Default::default() },
             disassembly: Default::default(),
@@ -644,6 +654,7 @@ impl Debugger {
                 self.active = Some(id);
                 self.show(cx);
                 self.fetch_stack(id, *thread_id, cx);
+                self.heap_on_stop(id, cx);
             }
             E::Continued { .. } => self.session_mut(id).clear_stop(),
             E::Output { category, output } => {
@@ -1313,7 +1324,16 @@ impl Debugger {
         self.report(task, cx);
     }
 
+    /// What the active session can do in place of what the host says, for tests of sessions without an adapter.
+    #[doc(hidden)]
+    pub fn set_test_caps(&mut self, caps: DebugCapabilities) {
+        self.test_caps = Some(caps);
+    }
+
     pub fn caps(&self) -> DebugCapabilities {
+        if let Some(caps) = self.test_caps.clone() {
+            return caps;
+        }
         self.active.and_then(|id| ops::debug::debug_capabilities(&self.backend.host, id).ok()).unwrap_or_default()
     }
 
@@ -1659,29 +1679,6 @@ impl Debugger {
                     this.select_frame(index, cx);
                 }
                 cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn thread_dump(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let task = self.backend.call_trusted(cx, move |host, window| async move {
-            ops::debug::debug_jvm_thread_dump(&host, &window, id).await
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                let text = match result {
-                    Ok(ide_dap::JvmThreadsResult::Ready { dump }) => dump.text,
-                    Ok(ide_dap::JvmThreadsResult::Unavailable { reason }) => {
-                        format!("Thread dump unavailable: {reason:?}")
-                    }
-                    Err(e) => e.message,
-                };
-                this.session_mut(id).say(Kind::Out, &format!("{text}\n"));
-                this.show_tab(DebugTab::Console, cx);
             })
             .ok();
         })
@@ -2691,6 +2688,8 @@ pub enum DebugTab {
     Console,
     Breakpoints,
     Memory,
+    Heap,
+    Dump,
     Disassembly,
 }
 
@@ -2710,6 +2709,11 @@ pub struct DebugPanel {
     console_scroll: ScrollHandle,
     console_len: usize,
     focus: FocusHandle,
+    memory_filter: Entity<InputState>,
+    memory_scroll: UniformListScrollHandle,
+    memory_focus: FocusHandle,
+    dump_scroll: ScrollHandle,
+    dump_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -2729,7 +2733,13 @@ impl DebugPanel {
         let memory_field =
             cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
         let goroutine_query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter goroutines"));
+        let memory_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter classes"));
         let subscriptions = vec![
+            cx.subscribe(&memory_filter, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&goroutine_query, |this, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let text = input.read(cx).value().to_string();
@@ -2780,6 +2790,11 @@ impl DebugPanel {
             tab: DebugTab::Threads,
             console_scroll: ScrollHandle::new(),
             console_len: 0,
+            memory_filter,
+            memory_scroll: UniformListScrollHandle::new(),
+            memory_focus: cx.focus_handle(),
+            dump_scroll: ScrollHandle::new(),
+            dump_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -3142,6 +3157,17 @@ impl Render for DebugPanel {
         if let Some(tab) = self.debugger.update(cx, |d, _| d.tab_request.take()) {
             self.tab = tab;
         }
+        let (has_heap, has_dump) = {
+            let d = self.debugger.read(cx);
+            (live && d.has_heap(), d.dump().is_some())
+        };
+        if (self.tab == DebugTab::Heap && !has_heap) || (self.tab == DebugTab::Dump && !has_dump) {
+            self.tab = DebugTab::Threads;
+        }
+        let heap_on = self.tab == DebugTab::Heap;
+        if self.debugger.read(cx).heap().visible != heap_on {
+            self.debugger.update(cx, |d, cx| d.set_heap_visible(heap_on, cx));
+        }
         let go = self.debugger.read(cx).is_go();
         if self.tab == DebugTab::Goroutines {
             if go {
@@ -3182,6 +3208,8 @@ impl Render for DebugPanel {
             (caps.disassemble || self.tab == DebugTab::Disassembly)
                 .then(|| tab("dbg-tab-disassembly", "Disassembly", DebugTab::Disassembly)),
             (self.tab == DebugTab::Breakpoints).then(|| tab("dbg-tab-bps", "Breakpoints", DebugTab::Breakpoints)),
+            has_heap.then(|| tab("dbg-tab-heap", "Heap", DebugTab::Heap)),
+            has_dump.then(|| tab("dbg-tab-dump", "Thread Dump", DebugTab::Dump)),
         ];
         let menu = self.debugger.read(cx).menu.clone().map(|(at, which)| {
             let d = self.debugger.read(cx);
@@ -3748,6 +3776,8 @@ impl Render for DebugPanel {
                     .children(list)
                     .into_any_element()
             }
+            DebugTab::Heap => self.heap_body(stopped, cx),
+            DebugTab::Dump => self.dump_body(cx),
         };
         div()
             .key_context("DebugPanel")

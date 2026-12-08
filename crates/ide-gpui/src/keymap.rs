@@ -180,6 +180,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-c", RefactorConstant, ed),
         KeyBinding::new("cmd-alt-n", RefactorInline, ed),
         KeyBinding::new("cmd-n", GenerateCode, ed),
+        // code.overrideMethods, code.implementMethods
+        KeyBinding::new("ctrl-o", crate::memberchooser::OverrideMethods, ed),
+        KeyBinding::new("ctrl-i", crate::memberchooser::ImplementMethods, ed),
         // refactor.changeSignature, safeDelete
         KeyBinding::new("cmd-f6", RefactorSignature, ed),
         // localHistory.recentChanges
@@ -189,7 +192,13 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-s", Save, ws),
         KeyBinding::new("cmd-shift-alt-o", OpenFolder, ws),
         KeyBinding::new("cmd-w", CloseTab, ws),
-        KeyBinding::new("cmd-shift-t", ReopenClosedTab, ws),
+        // navigate.gotoTest takes ⇧⌘T as in IntelliJ; editor.reopenClosedTab moves to ⌥⇧⌘T.
+        KeyBinding::new("cmd-shift-t", crate::gototest::GotoTest, ws),
+        KeyBinding::new("cmd-alt-shift-t", ReopenClosedTab, ws),
+        // analyze.inspectFile and Run Inspection by Name, as in IntelliJ
+        KeyBinding::new("alt-shift-i", crate::inspect::InspectCurrentFile, ws),
+        KeyBinding::new("cmd-alt-shift-i", crate::inspect::RunInspectionByName, ws),
+        KeyBinding::new("alt-enter", crate::inspect::InspectionQuickFixes, Some("InspectionResults")),
         KeyBinding::new("cmd-q", Quit, ws),
         // toolwindow.project, find, commit, run, debug, problems, git, terminal
         KeyBinding::new("cmd-1", ViewProject, ws),

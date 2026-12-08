@@ -946,10 +946,29 @@ pub async fn maven_dependency_completion(
     let result = host
         .blocking(move || {
             let snap = project.documents.snapshot(doc)?;
-            if snap.large || snap.read_only || !snap.path.file_name().is_some_and(|name| name == "pom.xml") {
+            let name = snap.path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if snap.large || snap.read_only {
                 return Ok(None);
             }
-            let Some(target) = ide_build::maven::completion::completion_target(&snap.text, offset) else {
+            let target = if name == "pom.xml" {
+                ide_build::maven::completion::completion_target(&snap.text, offset)
+            } else {
+                // Gradle scripts and version catalogs: the `group:artifact:version` string at the caret.
+                use ide_workspace::dependencies::gradle::{Part, completion_target};
+                completion_target(name, &snap.text, offset).map(|t| ide_build::maven::completion::PomCompletionTarget {
+                    from: t.from,
+                    to: t.to,
+                    typed: t.typed,
+                    kind: match t.part {
+                        Part::Group => PomCompletionKind::GroupId,
+                        Part::Artifact => PomCompletionKind::ArtifactId,
+                        Part::Version => PomCompletionKind::Version,
+                    },
+                    group: t.group,
+                    artifact: t.artifact,
+                })
+            };
+            let Some(target) = target else {
                 return Ok(None);
             };
             let settings = project.settings.effective();

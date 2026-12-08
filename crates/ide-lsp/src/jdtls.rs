@@ -28,6 +28,8 @@ pub(crate) mod exception_breakpoints;
 mod exception_type;
 mod extract_interface;
 mod formatter;
+mod generate;
+pub use generate::{GenerateInfo, GenerateMember, JavaGenerate, MemberKind};
 mod generated;
 pub(crate) use generated::is_processor_output;
 mod hierarchy;

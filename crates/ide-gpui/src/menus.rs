@@ -209,6 +209,28 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Build, cx);
         this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
     });
+    on!(configured, crate::coverage::RunWithCoverage, |this, _, cx| crate::coverage::run_selected(this, cx));
+    on!(configured, crate::profiler::RunWithProfiler, |this, _, cx| {
+        crate::profiler::run_selected(this, ide_profiler::ProfileMode::Cpu, cx)
+    });
+    on!(configured, crate::profiler::ProfileAllocations, |this, _, cx| {
+        crate::profiler::run_selected(this, ide_profiler::ProfileMode::Allocations, cx)
+    });
+    on!(project.is_some(), crate::profiler::OpenProfilerSnapshot, |this, window, cx| {
+        crate::profiler::pick_snapshot(this, window, cx)
+    });
+    on!(project.is_some(), crate::coverage::ImportCoverageReport, |this, window, cx| {
+        this.show_tool(ToolId::Coverage, cx);
+        this.coverage().update(cx, |c, cx| c.pick_import(window, cx))
+    });
+    let shown = ws.coverage().read(cx);
+    on!(shown.active().is_some() && shown.visible(), crate::coverage::HideCoverage, |this, _, cx| {
+        this.coverage().update(cx, |c, cx| c.set_visible(false, cx))
+    });
+    on!(shown.active().is_some() && !shown.visible(), crate::coverage::ShowCoverage, |this, _, cx| {
+        this.show_tool(ToolId::Coverage, cx);
+        this.coverage().update(cx, |c, cx| c.set_visible(true, cx))
+    });
     on!(project == Some(true), SwiftResolvePackages, |this, _, cx| {
         this.swift_package(crate::swift::PackageOperation::Resolve, None, cx)
     });
@@ -392,6 +414,8 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Run", ViewRun),
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
+        MenuItem::action("Show Bytecode", crate::bytecode::ShowBytecode),
+        MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
     ];
     items.extend(crate::modes::menu_items());
@@ -447,6 +471,9 @@ pub fn menus() -> Vec<Menu> {
     let mut run = vec![
         MenuItem::action("Run Anything\u{2026}", crate::runany::RunAnything),
         MenuItem::action("Run", RunSelected),
+        MenuItem::action("Run with Coverage", crate::coverage::RunWithCoverage),
+        MenuItem::action("Profile", crate::profiler::RunWithProfiler),
+        MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::Submenu(Menu {
@@ -462,6 +489,10 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
         MenuItem::separator(),
+        MenuItem::action("Import Coverage Report\u{2026}", crate::coverage::ImportCoverageReport),
+        MenuItem::action("Show Coverage", crate::coverage::ShowCoverage),
+        MenuItem::action("Hide Coverage", crate::coverage::HideCoverage),
+        MenuItem::action("Open Profiler Snapshot\u{2026}", crate::profiler::OpenProfilerSnapshot),
         MenuItem::action("Rust Test Runner\u{2026}", RustTestRunner),
     ];
     let debug = debug_items();
@@ -537,6 +568,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Go to Definition", GoToDefinition),
                 MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Test", crate::gototest::GotoTest),
+                MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
                 MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
                 MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
@@ -552,6 +585,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
                 MenuItem::action("Optimize Imports", OptimizeImports),
+                MenuItem::action("Code Cleanup", crate::inspect::CodeCleanup),
                 MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),
                 MenuItem::action("Remove Unused Imports", crate::actions::RemoveUnusedImports),
                 MenuItem::action("Add Missing Imports", crate::actions::AddMissingImports),
@@ -562,6 +596,10 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Insert Live Template\u{2026}", crate::templates::InsertLiveTemplate),
                 MenuItem::action("Surround With\u{2026}", crate::templates::SurroundWith),
                 MenuItem::action("Surround with Live Template\u{2026}", crate::templates::SurroundWithLiveTemplate),
+                MenuItem::separator(),
+                MenuItem::action("Override Methods\u{2026}", crate::memberchooser::OverrideMethods),
+                MenuItem::action("Implement Methods\u{2026}", crate::memberchooser::ImplementMethods),
+                MenuItem::action("Generate\u{2026}", crate::lsp::GenerateCode),
                 MenuItem::separator(),
                 MenuItem::action("Comment with Line Comment", CommentLine),
                 MenuItem::action("Comment with Block Comment", CommentBlock),
@@ -577,6 +615,9 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Add Selection for Next Occurrence", AddNextOccurrence),
                 MenuItem::action("Select All Occurrences", SelectAllOccurrences),
                 MenuItem::separator(),
+                MenuItem::action("Inspect Code\u{2026}", crate::inspect::InspectCode),
+                MenuItem::action("Inspect Current File", crate::inspect::InspectCurrentFile),
+                MenuItem::action("Run Inspection by Name\u{2026}", crate::inspect::RunInspectionByName),
                 MenuItem::action("Rust External Linter\u{2026}", RustExternalLinter),
             ],
         ),

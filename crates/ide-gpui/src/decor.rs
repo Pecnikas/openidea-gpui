@@ -63,6 +63,8 @@ pub struct Marks {
     run: RefCell<Vec<Mark>>,
     implemented: RefCell<Vec<Mark>>,
     overrides: RefCell<Vec<Mark>>,
+    /// Kotlin Multiplatform `expect` / `actual` pairs: a down arrow to the actuals, an up arrow to the expect.
+    paired: RefCell<Vec<Mark>>,
     stubs: RefCell<Vec<Mark>>,
     /// Where the stub markers' counterpart was looked for: a change there refreshes them.
     stub_candidates: RefCell<Vec<PathBuf>>,
@@ -99,6 +101,7 @@ impl Marks {
         Self::in_rows(&self.run, &rows, &mut f);
         Self::in_rows(&self.implemented, &rows, &mut f);
         Self::in_rows(&self.overrides, &rows, &mut f);
+        Self::in_rows(&self.paired, &rows, &mut f);
         Self::in_rows(&self.stubs, &rows, &mut f);
     }
 
@@ -106,7 +109,7 @@ impl Marks {
     pub fn most_per_row(&self) -> usize {
         self.most.get().unwrap_or_else(|| {
             let mut rows = std::collections::BTreeMap::<usize, usize>::new();
-            for list in [&self.run, &self.implemented, &self.overrides, &self.stubs] {
+            for list in [&self.run, &self.implemented, &self.overrides, &self.paired, &self.stubs] {
                 for m in list.borrow().iter() {
                     *rows.entry(m.row as usize).or_default() += 1;
                 }
@@ -126,7 +129,7 @@ impl Marks {
 
     fn shift(&self, e: RowEdit) {
         self.most.take();
-        for list in [&self.run, &self.implemented, &self.overrides, &self.stubs] {
+        for list in [&self.run, &self.implemented, &self.overrides, &self.paired, &self.stubs] {
             list.borrow_mut().retain_mut(|m| {
                 let (row, kept) = outline::map_row(m.row, e);
                 m.row = row;
@@ -142,6 +145,10 @@ pub struct Decor {
     /// The theme generation the colours were last applied for (`theme::generation`).
     themed: u32,
     gutter: GutterDecorationCollection,
+    /// The shown coverage suite's stripes, over the change bars; and the suite they come from.
+    coverage: GutterDecorationCollection,
+    coverage_of: Option<u64>,
+    coverage_states: Vec<crate::coverage::LineState>,
     ruler: OverviewRulerDecorationCollection,
     stripe: OverviewRulerDecorationCollection,
     typos: TextDecorationCollection,
@@ -169,7 +176,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 7],
+    tasks: [Option<Task<()>>; 8],
 }
 
 #[derive(Clone, Copy)]
@@ -180,12 +187,14 @@ enum Slot {
     Run,
     Implemented,
     Overrides,
+    Paired,
     Stubs,
 }
 
 impl Decor {
     pub fn new(state: &mut EditorState, cx: &mut Context<EditorState>) -> Self {
         let gutter = state.create_gutter_decorations_collection(Vec::new(), cx);
+        let coverage = state.create_gutter_decorations_collection(Vec::new(), cx);
         state.set_gutter_decorations_width(px(4.), cx);
         let lane = crate::lane::Lane::default();
         lane.install(state);
@@ -195,6 +204,9 @@ impl Decor {
             rev: 0,
             themed: 0,
             gutter,
+            coverage,
+            coverage_of: None,
+            coverage_states: Vec::new(),
             ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             hunks: Vec::new(),
@@ -248,6 +260,15 @@ impl Decor {
         let ranges = self.gutter.get_ranges(cx);
         let deleted = self.hunks.iter().zip(ranges).filter(|(h, _)| h.kind == HunkKind::Deleted);
         deleted.map(|(_, r)| text.offset_to_point(r.start).row).collect()
+    }
+
+    /// The coverage stripes: their spans as they are now and what each shows.
+    pub fn coverage_stripes(&self, cx: &App) -> Vec<(Range<usize>, crate::coverage::LineState)> {
+        let ranges = self.coverage.get_ranges(cx);
+        if ranges.len() != self.coverage_states.len() {
+            return Vec::new();
+        }
+        ranges.into_iter().zip(self.coverage_states.iter().copied()).collect()
     }
 
     pub fn gutter_ranges(&self, cx: &App) -> Vec<Range<usize>> {
@@ -313,6 +334,7 @@ where
 pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     changes(view, CHANGES_FIRST, cx);
     outline_later(view, Duration::ZERO, cx);
+    paired_later(view, cx);
     stubs_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
@@ -359,6 +381,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.run_menu = None;
     changes(view, CHANGES_AFTER_EDIT, cx);
     outline_later(view, OUTLINE_AFTER_EDIT, cx);
+    paired_later(view, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
 }
@@ -452,6 +475,46 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
         .map(|i| Pos::new(outline.node(i).at.0, outline.node(i).at.1))
         .take(100)
         .collect()
+}
+
+/// Kotlin Multiplatform: the `expect` declarations of a file in a source set point down to their `actual`s in the
+/// module's other source sets, and an `actual` points up to its `expect`, matched by package and name.
+fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
+    let path = view.path.clone();
+    if path.extension().is_none_or(|e| e != "kt") || crate::kmp::source_set(&path).is_none() {
+        return;
+    }
+    let task = fetch(
+        cx,
+        IMPLEMENTED_AFTER,
+        true,
+        |v, cx| v.state.read(cx).text().to_string(),
+        move |_, _, _, text| async move {
+            ide_host::ops::blocking(move || {
+                let mut marks = Vec::new();
+                for (here, there) in [("expect", "actual"), ("actual", "expect")] {
+                    if !text.contains(here) {
+                        continue;
+                    }
+                    for (row, places) in crate::kmp::counterparts(&path, &text, here, there) {
+                        let kind =
+                            if here == "expect" { MarkKind::Implemented(places) } else { MarkKind::Overrides(places) };
+                        marks.push(Mark { row, kind });
+                    }
+                }
+                Ok(marks)
+            })
+            .await
+        },
+        |v, found, cx| {
+            let mut marks: Vec<Mark> = found.unwrap_or_default();
+            marks.sort_by_key(|m| m.row);
+            v.decor.marks.most.take();
+            *v.decor.marks.paired.borrow_mut() = marks;
+            v.state.update(cx, |_, cx| cx.notify());
+        },
+    );
+    view.decor.put(Slot::Paired, task);
 }
 
 fn implemented_later(view: &mut DocView, cx: &mut Context<DocView>) {
@@ -694,6 +757,42 @@ pub fn hunk_span(text: &gpui_kit::component::input::Rope, h: &LineHunk) -> Range
     let first = start.min(rows - 1);
     let last = (start + h.lines as usize - 1).min(rows - 1);
     text.line_start_offset(first)..(text.line_end_offset(last) + 1).min(text.len())
+}
+
+/// Shows `lines` of coverage suite `suite` as stripes (green covered, yellow partly, red not); none clears them.
+/// The stripes move with edits until the next suite.
+pub fn set_coverage(
+    view: &mut DocView,
+    shown: Option<(u64, Vec<ide_coverage::LineCoverage>)>,
+    cx: &mut Context<DocView>,
+) {
+    let suite = shown.as_ref().map(|s| s.0);
+    if view.decor.coverage_of == suite {
+        return;
+    }
+    view.decor.coverage_of = suite;
+    let p = *theme::palette(cx);
+    let text = view.state.read(cx).text().clone();
+    let rows = text.lines_len();
+    let lines: Vec<_> =
+        shown.map(|(_, lines)| lines).unwrap_or_default().into_iter().filter(|l| (l.line as usize) < rows).collect();
+    view.decor.coverage_states = lines.iter().map(crate::coverage::line_state).collect();
+    let stripes = lines
+        .iter()
+        .zip(&view.decor.coverage_states)
+        .map(|(l, state)| {
+            let row = l.line as usize;
+            let span = text.line_start_offset(row)..(text.line_end_offset(row) + 1).min(text.len());
+            let color = match state {
+                crate::coverage::LineState::Covered => p.gutter_added,
+                crate::coverage::LineState::Partial => p.warning,
+                crate::coverage::LineState::Uncovered => p.danger,
+            };
+            GutterDecoration::new(span).with_color(color)
+        })
+        .collect();
+    view.decor.coverage.set(stripes, cx);
+    cx.notify();
 }
 
 /// The bar colour the kit paints for a hunk. A deletion has no lines to colour: the kit would draw a block at

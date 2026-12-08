@@ -51,6 +51,30 @@ pub struct Item {
     pub pos: Option<Pos>,
     /// An item that moves these locations to the Find window instead of opening one: title and places.
     pub find: Option<(String, Vec<(PathBuf, ide_core::Range)>)>,
+    /// An item that runs this instead of opening `path`, as Create New Test… in the Go to Test chooser.
+    pub run: Option<ItemRun>,
+}
+
+/// What a chooser item does when picked.
+#[derive(Clone)]
+pub struct ItemRun(pub std::sync::Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>);
+
+impl ItemRun {
+    pub fn new(f: impl Fn(&mut Window, &mut App) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for ItemRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ItemRun")
+    }
+}
+
+impl PartialEq for ItemRun {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// `name:12` is the file `name` at line 12.
@@ -195,7 +219,7 @@ impl QuickOpen {
         if self.mode != Mode::List || !cx.default_global::<PreviewOn>().0 {
             return;
         }
-        let Some(item) = self.items.get(self.selected).filter(|i| i.find.is_none()) else { return };
+        let Some(item) = self.items.get(self.selected).filter(|i| i.find.is_none() && i.run.is_none()) else { return };
         let Some(pos) = item.pos else { return };
         let (path, line) = (item.path.clone(), pos.line as usize);
         let open = self.open_text.as_ref().and_then(|f| f(&path, cx));
@@ -295,7 +319,9 @@ impl QuickOpen {
                 .all
                 .iter()
                 .map(|(i, _)| i)
-                .filter(|i| i.find.is_some() || i.label.to_lowercase().contains(&q) || file(i).contains(&q))
+                .filter(|i| {
+                    i.find.is_some() || i.run.is_some() || i.label.to_lowercase().contains(&q) || file(i).contains(&q)
+                })
                 .cloned()
                 .collect();
             self.load_preview(cx);
@@ -341,7 +367,7 @@ impl QuickOpen {
                             };
                             let label =
                                 path.file_name().map_or_else(|| rel.clone(), |n| n.to_string_lossy().into_owned());
-                            Item { label, detail: rel, path, pos, find: None }
+                            Item { label, detail: rel, path, pos, find: None, run: None }
                         })
                         .collect::<Vec<_>>())
                 });
@@ -359,6 +385,7 @@ impl QuickOpen {
                             path: m.path.to_path_buf(),
                             pos: Some(m.range.start),
                             find: None,
+                            run: None,
                         })
                         .collect::<Vec<_>>())
                 });
@@ -436,7 +463,11 @@ impl QuickOpen {
         };
         let Some((path, pos)) = target else { return };
         let find = self.items.get(index).and_then(|i| i.find.clone()).filter(|_| self.mode != Mode::Line);
+        let run = self.items.get(index).and_then(|i| i.run.clone()).filter(|_| self.mode != Mode::Line);
         self.close(window, cx);
+        if let Some(run) = run {
+            return (run.0)(window, cx);
+        }
         if let Some((title, places)) = find {
             return self.intel.update(cx, |i, cx| i.references(title, places, cx));
         }

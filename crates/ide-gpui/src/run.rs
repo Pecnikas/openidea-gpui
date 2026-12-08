@@ -30,7 +30,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeEvent, Pos, RunId};
 use ide_host::ops::{self, Channel};
-use ide_run::import::split_args;
+pub use ide_run::import::split_args;
 use ide_run::{OutputChunk, RunConfig};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -52,6 +52,14 @@ struct RunTab {
 
 /// Called when a before launch step or a launch is over: whether it succeeded.
 type Done = Box<dyn FnOnce(&mut Run, bool, &mut Context<Run>)>;
+
+/// How a run started with [`Run::start_then`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exit {
+    pub code: Option<i32>,
+    /// Stop was pressed.
+    pub stopped: bool,
+}
 
 /// What a start carries along: the configurations already launching (a cycle is refused) and who waits for the exit.
 #[derive(Default)]
@@ -105,6 +113,8 @@ pub struct Run {
     find_open: bool,
     more_at: Option<Point<Pixels>>,
     _events: Subscription,
+    /// How the process whose waiter is being called ended.
+    last_exit: Option<Exit>,
 }
 
 impl EventEmitter<()> for Run {}
@@ -161,6 +171,7 @@ impl Run {
             templates: Vec::new(),
             soft_wrap: false,
             trace_at: None,
+            last_exit: None,
             window: Rc::new(Cell::new(None)),
             find: None,
             find_open: false,
@@ -569,14 +580,18 @@ impl Run {
         self.start_job(config, Job::default(), cx);
     }
 
-    /// Starts `config`; `done` is called with whether it ended well once it is over.
+    /// Starts `config` and calls `then` once its process ends, with how it ended (none: it never started).
     pub fn start_then(
         &mut self,
         config: RunConfig,
-        done: impl FnOnce(&mut Run, bool, &mut Context<Run>) + 'static,
+        then: impl FnOnce(&mut Run, Option<Exit>, &mut Context<Run>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.start_job(config, Job { done: Some(Box::new(done)), ..Job::default() }, cx);
+        let done: Done = Box::new(move |run, _, cx| {
+            let exit = run.last_exit.take();
+            then(run, exit, cx)
+        });
+        self.start_job(config, Job { done: Some(done), ..Job::default() }, cx);
     }
 
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
@@ -890,8 +905,8 @@ impl Run {
                     open_link(link, &this.workspace, this.window.get(), &this.backend, cwd.clone(), cx);
                 }
                 TestEvt::RerunFailed => {
-                    let failed = panel.read(cx).failed();
-                    if let Some(config) = testtree::rerun_failed(&rerun_of, &failed) {
+                    let (failed, kotest) = (panel.read(cx).failed(), panel.read(cx).kotest());
+                    if let Some(config) = testtree::rerun_failed_in(&rerun_of, &failed, &kotest) {
                         let nextest = crate::targets::nextest(&this.backend.host, &this.backend.window);
                         this.start(crate::targets::with_rust_test_runner(config, nextest), cx);
                     }
@@ -1088,7 +1103,7 @@ impl Run {
                 .detach();
             }
         }
-        let (id, serial) = (tab.config.id.clone(), tab.serial);
+        let (id, serial, stopped) = (tab.config.id.clone(), tab.serial, tab.stopping);
         if let Some(at) = self.restarting.iter().position(|(c, _)| c.id == id).filter(|_| !self.is_running(&id)) {
             let (config, job) = self.restarting.remove(at);
             self.launch(config, job, cx);
@@ -1096,7 +1111,9 @@ impl Run {
         for at in (0..self.after.len()).rev() {
             if self.after[at].0 == serial {
                 let (_, done) = self.after.remove(at);
+                self.last_exit = Some(Exit { code, stopped });
                 done(self, code == Some(0), cx);
+                self.last_exit = None;
             }
         }
         cx.emit(());
@@ -1717,6 +1734,16 @@ impl RunBar {
     /// Opens the editor dialog on the selected configuration, or on a blank one.
     pub fn edit(&mut self, blank: bool, window: &mut Window, cx: &mut Context<Self>) {
         let base = if blank { None } else { self.run.read(cx).selected_config().cloned() };
+        self.edit_base(base, window, cx);
+    }
+
+    /// The Run/Debug Configurations dialog with `config` (new or saved) in the form, as the Gradle and test trees'
+    /// Modify Run Configuration opens it.
+    pub fn edit_with(&mut self, config: RunConfig, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_base(Some(config), window, cx);
+    }
+
+    fn edit_base(&mut self, base: Option<RunConfig>, window: &mut Window, cx: &mut Context<Self>) {
         let templates = self.run.read(cx).templates.clone();
         let all = self.run.read(cx).configs().to_vec();
         let bar = cx.entity();
@@ -2095,6 +2122,38 @@ impl Render for RunBar {
                         })),
                     ),
                 Menu::More => frame
+                    .when_some(
+                        selected.clone().filter(crate::coverage::supports).filter(|_| go && !running),
+                        |d, config| {
+                            let text = format!("Run '{}' with Coverage", config.name);
+                            d.child(
+                                crate::titlebar::popup_row("run-coverage", Some("run-coverage"), text.into(), None, cx)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = None;
+                                        let config = config.clone();
+                                        this.workspace.update(cx, |w, cx| crate::coverage::run(w, config, cx)).ok();
+                                    })),
+                            )
+                        },
+                    )
+                    .when_some(
+                        selected.clone().filter(crate::profiler::supports).filter(|_| go && !running),
+                        |d, config| {
+                            let text = format!("Profile '{}'", config.name);
+                            d.child(
+                                crate::titlebar::popup_row("run-profile", Some("profile"), text.into(), None, cx)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = None;
+                                        let config = config.clone();
+                                        this.workspace
+                                            .update(cx, |w, cx| {
+                                                crate::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx)
+                                            })
+                                            .ok();
+                                    })),
+                            )
+                        },
+                    )
                     .child(row("run-new", "New Configuration\u{2026}", true, cx).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.menu = None;
@@ -2138,7 +2197,7 @@ impl Render for RunBar {
     }
 }
 
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 17] = [
     "shell",
     "program",
     "cargo",
@@ -2151,6 +2210,7 @@ const KINDS: [&str; 16] = [
     "jar-application",
     "gradle",
     "maven",
+    "junit",
     "ruby",
     "rake",
     "rspec",

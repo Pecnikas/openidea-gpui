@@ -31,7 +31,7 @@ fn every_area_has_a_menu() {
     assert!(
         ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"].iter().all(|n| items("Edit").contains(&n.to_string()))
     );
-    assert_eq!(items("View").len(), 34);
+    assert_eq!(items("View").len(), 39);
     assert!(items("Navigate").iter().any(|n| n.starts_with("Go to Definition")));
     assert!(items("Code").iter().any(|n| n.starts_with("Rename")));
 }

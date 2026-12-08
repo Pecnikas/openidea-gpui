@@ -60,6 +60,10 @@ pub enum DocEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// Run with Coverage.
+    Coverage(Box<ide_run::RunConfig>),
+    /// Run with Profiler.
+    Profile(Box<ide_run::RunConfig>),
     /// The play icon of the request on this line of an `.http` file.
     HttpRequest(u32),
     Saved,
@@ -171,12 +175,15 @@ pub struct DocView {
     pub hier: Option<crate::pullup::Dialog>,
     pub sig: Option<crate::javadlg::SignatureCard>,
     pub iface: Option<crate::javadlg::InterfaceCard>,
+    pub chooser: Option<crate::memberchooser::Chooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
     pub gone: bool,
     sync: DocSync,
     pub(crate) provider: Option<Rc<Provider>>,
+    /// Newer versions of the dependencies of a Gradle script or version catalog.
+    pub updates: crate::depupdates::Updates,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
@@ -325,9 +332,13 @@ impl DocView {
             Provider::new(cx.weak_entity(), info.id, python, backend.clone(), intel.clone(), debugger.clone())
         });
         if let Some(provider) = &provider {
+            let weak = cx.weak_entity();
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, state);
+                if crate::depupdates::applies(&info.path) {
+                    crate::depupdates::Fix::install(weak, state);
+                }
             });
         }
         let requirements = (provider.is_some() && crate::requirements::is_manifest(&info.path)).then_some(requirements);
@@ -447,6 +458,7 @@ impl DocView {
             hier: None,
             sig: None,
             iface: None,
+            chooser: None,
             note: if info.too_large {
                 Some("The file is too large: editing and code insight are disabled.")
             } else if info.read_only {
@@ -464,6 +476,7 @@ impl DocView {
             gone: false,
             sync: DocSync::new(&info.text, info.version),
             provider,
+            updates: Default::default(),
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -529,6 +542,8 @@ impl DocView {
         };
         this.refresh_diags(cx);
         decor::open(&mut this, cx);
+        crate::depupdates::schedule(&mut this, true, cx);
+        this.ktlint_check(cx);
         this.check_requirements(cx);
         this
     }
@@ -681,6 +696,7 @@ impl DocView {
         let items = self.intel.read(cx).diagnostics_for(&self.path);
         // The host analysed the text it held; with edits still on their way the columns can be a few off until it reports again.
         self.diags = lsp::diags_in(self.state.read(cx).text(), &items);
+        self.diags.extend(crate::depupdates::diags(&self.updates));
         (self.touched, self.shifted_from) = (None, None);
         self.inspections = deco_ui::inspection_counts(&self.diags);
         let inset = deco_ui::corner_inset(self.inspections);
@@ -1084,6 +1100,7 @@ impl DocView {
                         path: items[0].path.clone(),
                         pos: items[0].pos,
                         find: Some((format!("Usages of {word}"), places)),
+                        run: None,
                     };
                     intel.update(cx, |i, cx| i.pick_items(&title, std::iter::once(find).chain(items).collect(), cx));
                 }
@@ -1135,6 +1152,7 @@ impl DocView {
                             path: t.path.clone(),
                             pos: pos(t),
                             find: None,
+                            run: None,
                         }
                     })
                     .collect();
@@ -1338,6 +1356,9 @@ impl DocView {
     }
 
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::ktlint::applies(&self.path) {
+            return self.ktlint_format(window, cx);
+        }
         let range = {
             let s = self.state.read(cx);
             let r = s.selected_range();
@@ -1361,14 +1382,7 @@ impl DocView {
                 apply_format(&host, &w, path, edits, version).await?;
                 Ok(lines)
             },
-            |this, lines, _, cx| {
-                let text = match lines {
-                    0 => "No lines changed: content is already properly formatted".to_owned(),
-                    1 => "Formatted 1 line".to_owned(),
-                    n => format!("Formatted {n} lines"),
-                };
-                this.say(Level::Info, text, cx);
-            },
+            |this, lines, _, cx| this.say(Level::Info, formatted_message(lines), cx),
             window,
             cx,
         );
@@ -1550,6 +1564,31 @@ impl DocView {
 
     pub fn text(&self, cx: &App) -> String {
         self.state.read(cx).text().to_string()
+    }
+
+    /// Adds `text` at the end of the buffer as one undoable edit, as Create New Test… adds a Rust test module.
+    pub fn append_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let end = self.state.read(cx).text().len();
+        self.replace_text(end..end, text, window, cx);
+    }
+
+    /// Replaces the byte `range` with `text` as one undoable edit, as typing would.
+    pub fn replace_text(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(vec![Replace { start: range.start, end: range.end, text }], window, cx);
+    }
+
+    /// Diagnostics again after a producer of the editor's own changed (dependency updates), keeping what the edits
+    /// since the host's last report made stale.
+    pub(crate) fn refresh_extra_diags(&mut self, cx: &mut Context<Self>) {
+        let kept = (self.touched, self.shifted_from);
+        self.refresh_diags(cx);
+        (self.touched, self.shifted_from) = kept;
     }
 
     /// The file and the lines (0-based, inclusive) the selection covers; a caret alone covers its line.
@@ -1773,6 +1812,7 @@ impl DocView {
 
     fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
         crate::importpaste::edited(self, cx);
+        crate::depupdates::schedule(self, false, cx);
         let mut last = None;
         let mut pasted_cr = false;
         let breakpoints = self.breakpoints.clone();
@@ -1783,6 +1823,9 @@ impl DocView {
         self.edits += 1;
         // The cards hold a caret offset and the host's answer was computed on the text before this edit.
         (self.hier, self.sig, self.iface) = (None, None, None);
+        if self.chooser.as_ref().is_some_and(|c| !c.busy) {
+            self.close_chooser(window, cx);
+        }
         let by_char = self.state.update(cx, |s, _| s.take_committed_by_char());
         let accepted =
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
@@ -2520,6 +2563,7 @@ impl DocView {
                     Ok(()) => {
                         (self.conflict, self.gone) = (None, false);
                         self.base = self.save_base.take().or(self.base);
+                        self.ktlint_check(cx);
                         self.check_requirements(cx);
                         if self.path.file_name().is_some_and(|n| n == "go.mod") && self.edits != self.edits_at_save {
                             self.tidy_due = true;
@@ -2921,6 +2965,20 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))
+            .on_action(cx.listener(|this, _: &crate::memberchooser::OverrideMethods, w, cx| {
+                if this.language == "java" {
+                    this.start_generate(ide_lsp::jdtls::JavaGenerate::Override, w, cx)
+                } else {
+                    this.actions_only(Only::Generate, w, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::memberchooser::ImplementMethods, w, cx| {
+                if this.language == "java" {
+                    this.start_generate(ide_lsp::jdtls::JavaGenerate::Implement, w, cx)
+                } else {
+                    this.actions_only(Only::Generate, w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &RefactorThis, w, cx| this.actions_only(Only::Refactor, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorMove, w, cx| this.actions_only(Only::Move, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorVariable, w, cx| this.actions_only(Only::Variable, w, cx)))
@@ -3057,6 +3115,7 @@ impl Render for DocView {
                         .children(macro_popup)
                         .children(self.hierarchy_view(cx))
                         .children(self.java_card_view(cx))
+                        .children(self.chooser_view(cx))
                         .children(deco_ui::overlays(self, cx))
                         .children(crate::ctxmenu::menu_view(self, window, cx))
                         .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
@@ -3065,6 +3124,15 @@ impl Render for DocView {
             )
             .children(rename_hint)
             .children(crumbs)
+    }
+}
+
+/// What Reformat Code says after changing `lines` lines.
+pub fn formatted_message(lines: usize) -> String {
+    match lines {
+        0 => "No lines changed: content is already properly formatted".to_owned(),
+        1 => "Formatted 1 line".to_owned(),
+        n => format!("Formatted {n} lines"),
     }
 }
 
@@ -3214,6 +3282,8 @@ pub enum AreaEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    Coverage(Box<ide_run::RunConfig>),
+    Profile(Box<ide_run::RunConfig>),
     /// Send request `index` of `text`, the buffer of the `.http` file `path`.
     Http {
         path: PathBuf,
@@ -3310,6 +3380,15 @@ impl Group {
 /// A tab that is not a file: `key` names it, so opening the same key again shows the tab it has.
 #[derive(Clone)]
 pub struct ExtraTab {
+    pub key: String,
+    pub title: SharedString,
+    pub icon: &'static str,
+    pub view: AnyView,
+}
+
+/// An editor tab that is not a file: `key` names what it shows, so opening it again brings the same tab forward.
+#[derive(Clone)]
+pub struct ViewTab {
     pub key: String,
     pub title: SharedString,
     pub icon: &'static str,
@@ -3593,6 +3672,9 @@ impl EditorArea {
     /// view when another group shows the same file in its first view.
     pub fn active(&self) -> Option<&Entity<DocView>> {
         let g = self.cur();
+        if g.extra_front.is_some() {
+            return None;
+        }
         if g.diff_front && let Some(doc) = &g.diff_doc {
             return Some(doc);
         }
@@ -3940,6 +4022,7 @@ impl EditorArea {
                     path: v.place.path.clone(),
                     pos: Some(Pos::new(v.place.line, v.place.col)),
                     find: None,
+                    run: None,
                 }
             })
             .collect();
@@ -4353,6 +4436,8 @@ impl EditorArea {
                 }
             }
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
+            DocEvent::Coverage(config) => cx.emit(AreaEvent::Coverage(config.clone())),
+            DocEvent::Profile(config) => cx.emit(AreaEvent::Profile(config.clone())),
             DocEvent::Refactoring { id, redo } => {
                 let (id, redo) = (*id, *redo);
                 for tab in self.tabs.clone() {
@@ -4924,7 +5009,7 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
+            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{2325}\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
             Row::Sep,
             Row::item(REVEAL, "Reveal in Finder"),
         ]);
@@ -5684,6 +5769,44 @@ impl Render for EditorArea {
             .on_action(cx.listener(|this, _: &crate::lsp::RecentLocations, _, cx| this.recent_locations(cx)))
             .child(self.render_node(&layout, &live, cx))
             .children(menu)
+    }
+}
+
+impl EditorArea {
+    /// Shows `tab` in front: the tab with its key wherever it is (its view replaced by the new one), else a new tab in the
+    /// focused group.
+    pub fn open_view(&mut self, tab: ViewTab, cx: &mut Context<Self>) {
+        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view };
+        let (gi, i) = match self.find_extra(&extra.key) {
+            Some((gi, i)) => {
+                self.groups[gi].extras[i] = extra;
+                (gi, i)
+            }
+            None => {
+                let gi = self.at(self.focus).unwrap_or(0);
+                self.groups[gi].extras.push(extra);
+                (gi, self.groups[gi].extras.len() - 1)
+            }
+        };
+        let g = &mut self.groups[gi];
+        (g.extra_front, g.diff_front) = (Some(i), false);
+        self.focus = g.id;
+        self.changed(cx);
+    }
+
+    /// The view tabs of every group, in visual order of the groups.
+    pub fn view_tabs(&self) -> Vec<ViewTab> {
+        let tab = |e: &ExtraTab| ViewTab { key: e.key.clone(), title: e.title.clone(), icon: e.icon, view: e.view.clone() };
+        self.groups.iter().flat_map(|g| g.extras.iter().map(tab)).collect()
+    }
+
+    /// The key of the view tab shown in front of the focused group.
+    pub fn front_view(&self) -> Option<String> {
+        self.front_extra()
+    }
+
+    pub fn close_view(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.close_extra(key, cx)
     }
 }
 

@@ -313,6 +313,9 @@ impl CodeActionProvider for Fixes {
         };
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
+        // Java's Generate entries open the member chooser instead of jdtls' generate-everything actions.
+        let native = only == Some(Only::Generate)
+            && self.provider.view().upgrade().is_some_and(|v| v.read(cx).language == "java");
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
             let found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
             let suppress = match ide_host::ops::doc::doc_snapshot(&host, &w, doc).await {
@@ -334,7 +337,7 @@ impl CodeActionProvider for Fixes {
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
-                actions.retain(|a| only.keeps(a));
+                actions.retain(|a| only.keeps(a) && !(native && crate::memberchooser::replaced(&a.title)));
             }
             *cache.borrow_mut() = actions.clone();
             let local = updates.iter().map(|u| lsp_types::CodeAction {
@@ -354,16 +357,14 @@ impl CodeActionProvider for Fixes {
                 })
                 .collect();
             *derives_cache.borrow_mut() = derives;
-            Ok(local
-                .into_iter()
-                .chain(actions.iter().map(|a| lsp_types::CodeAction {
-                    title: a.title.clone(),
-                    kind: a.kind.clone().map(lsp_types::CodeActionKind::from),
-                    is_preferred: Some(a.is_preferred),
-                    ..Default::default()
-                }))
-                .chain(derived)
-                .collect())
+            let listed = actions.iter().map(|a| lsp_types::CodeAction {
+                title: a.title.clone(),
+                kind: a.kind.clone().map(lsp_types::CodeActionKind::from),
+                is_preferred: Some(a.is_preferred),
+                ..Default::default()
+            });
+            let first = if native { crate::memberchooser::generate_entries() } else { Vec::new() };
+            Ok(first.into_iter().chain(local).chain(listed).chain(derived).collect())
         })
     }
 
@@ -375,6 +376,14 @@ impl CodeActionProvider for Fixes {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        if let Some(what) = crate::memberchooser::entry(&action) {
+            // The kit calls this inside `state.update`: the chooser opens once that is over.
+            let view = self.provider.view();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| v.start_generate(what, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
         let update = self.updates.borrow().iter().find(|u| crate::manifest::title(u) == action.title).cloned();
         if let Some(update) = update {
             // The kit calls this inside `state.update`: the edit waits until that is over.
@@ -393,20 +402,35 @@ impl CodeActionProvider for Fixes {
         let wanted = self.cache.borrow().iter().find(|a| a.title == action.title).cloned();
         let Some(wanted) = wanted else { return Task::ready(Ok(())) };
         let (provider, slot) = (self.provider.clone(), self.slot.clone());
+        // An extraction's new name is renamed in place once the server's edit is in, as IDEA does.
+        let naming = [Only::Variable, Only::Constant, Only::Method].into_iter().any(|o| o.keeps(&wanted));
+        let view = self.provider.view();
         let suppressed = crate::golint::suppressing(&wanted);
         // The kit calls this inside `state.update`, so the state is read only once the task runs.
         cx.spawn(async move |cx| {
-            let ask = cx.update(|cx| {
-                let len = state.read(cx).text().len();
-                provider.ask(&slot, len, cx, move |host, w, _, doc| async move {
+            let (ask, before) = cx.update(|cx| {
+                let text = state.read(cx).text();
+                let (len, before) = (text.len(), naming.then(|| text.to_string()));
+                let ask = provider.ask(&slot, len, cx, move |host, w, _, doc| async move {
                     ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
-                })
+                });
+                (ask, before)
             });
             ask.await?;
             // The `//nolint` comment silences the issue: it leaves Problems and the editor until the next run.
             if let Some((path, items)) = suppressed.map(|(path, d)| crate::golint::forget(&path, &d)) {
                 cx.update(|cx| provider.publish(path, crate::golint::SOURCE, items, cx));
             }
+            let Some(before) = before else { return Ok(()) };
+            // The edit reaches the editor through the host's sync, possibly in more than one step.
+            for _ in 0..75 {
+                if cx.update(|cx| state.read(cx).text().to_string() != before) {
+                    break;
+                }
+                cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+            view.update(cx, |v, cx| crate::introduce::rename_introduced(v, &before, cx)).ok();
             Ok(())
         })
     }
@@ -798,6 +822,7 @@ pub fn usage_items(found: &[ide_core::Location]) -> Vec<crate::quick::Item> {
                 path,
                 pos: Some(l.range.start),
                 find: None,
+                run: None,
             }
         })
         .collect()

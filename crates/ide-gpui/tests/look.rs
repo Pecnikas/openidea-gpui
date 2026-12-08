@@ -165,10 +165,10 @@ fn the_stripe_starts_with_six_tools_and_the_rest_waits_under_more_tool_windows(c
     rig.cx.simulate_click(more.center(), gpui_kit::Modifiers::default());
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("stripe-more-menu-3").is_some(), "Bookmarks waits there until used");
-    assert!(rig.cx.debug_bounds("stripe-more-menu-12").is_some(), "so do Merge Requests");
-    assert!(rig.cx.debug_bounds("stripe-more-menu-13").is_some(), "and Pipelines");
-    assert!(rig.cx.debug_bounds("stripe-more-menu-14").is_some(), "and Hierarchy");
-    assert!(rig.cx.debug_bounds("stripe-more-menu-15").is_some(), "and Cargo, outside a Cargo project");
+    assert!(rig.cx.debug_bounds("stripe-more-menu-16").is_some(), "so do Merge Requests");
+    assert!(rig.cx.debug_bounds("stripe-more-menu-17").is_some(), "and Pipelines");
+    assert!(rig.cx.debug_bounds("stripe-more-menu-18").is_some(), "and Hierarchy");
+    assert!(rig.cx.debug_bounds("stripe-more-menu-25").is_some(), "and Cargo, outside a Cargo project");
     let run = rig.cx.debug_bounds("stripe-more-menu-6").expect("Run in the menu");
     rig.cx.simulate_click(run.center(), gpui_kit::Modifiers::default());
     rig.cx.run_until_parked();

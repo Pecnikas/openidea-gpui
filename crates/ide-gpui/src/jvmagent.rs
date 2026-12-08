@@ -34,7 +34,7 @@ fn is_maven_test_goal(a: &str) -> bool {
     matches!(a, "test" | "verify" | "integration-test" | "surefire:test" | "failsafe:integration-test")
 }
 
-fn is_gradle_jvm_task(a: &str) -> bool {
+pub fn is_gradle_jvm_task(a: &str) -> bool {
     matches!(a.rsplit(':').next(), Some("test" | "bootRun" | "run" | "integrationTest" | "check"))
 }
 

@@ -120,6 +120,9 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Gradle,
+    Inspection,
+    Coverage,
     Database,
     Services,
     RemoteHost,
@@ -138,7 +141,7 @@ pub enum ToolId {
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 27] = [
+    pub const ALL: [ToolId; 30] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -150,6 +153,7 @@ impl ToolId {
         ToolId::Debug,
         ToolId::Problems,
         ToolId::Todo,
+        ToolId::Inspection,
         ToolId::Services,
         ToolId::PythonPackages,
         ToolId::PythonConsole,
@@ -158,6 +162,8 @@ impl ToolId {
         ToolId::Pipelines,
         ToolId::Logcat,
         ToolId::Hierarchy,
+        ToolId::Gradle,
+        ToolId::Coverage,
         ToolId::Database,
         ToolId::RemoteHost,
         ToolId::JupyterVariables,
@@ -190,6 +196,9 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Gradle => "Gradle",
+            ToolId::Inspection => "Inspection Results",
+            ToolId::Coverage => "Coverage",
             ToolId::Database => "Database",
             ToolId::RemoteHost => "Remote Host",
             ToolId::Services => "Services",
@@ -210,7 +219,17 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        matches!(self, ToolId::Hierarchy | ToolId::Database | ToolId::RemoteHost | ToolId::Agent | ToolId::Cargo | ToolId::Plots)
+        matches!(
+            self,
+            ToolId::Hierarchy
+                | ToolId::Gradle
+                | ToolId::Coverage
+                | ToolId::Database
+                | ToolId::RemoteHost
+                | ToolId::Agent
+                | ToolId::Cargo
+                | ToolId::Plots
+        )
     }
 
     /// The icon of the tool window's stripe button.
@@ -236,6 +255,9 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Gradle => "toolwindow-gradle",
+            ToolId::Inspection => "toolwindow-inspection",
+            ToolId::Coverage => "toolwindow-coverage",
             ToolId::Database => "toolwindow-database",
             ToolId::RemoteHost => "toolwindow-remote-host",
             ToolId::Services => "toolwindow-services",
@@ -284,6 +306,9 @@ impl ToolId {
             | ToolId::RemoteHost
             | ToolId::JupyterVariables
             | ToolId::Agent
+            | ToolId::Gradle
+            | ToolId::Inspection
+            | ToolId::Coverage
             | ToolId::Logcat => None,
         }
     }
@@ -323,6 +348,7 @@ pub struct Workspace {
     tree: Entity<Tree>,
     editors: Entity<EditorArea>,
     build: Entity<crate::build::BuildPanel>,
+    gradle: Entity<crate::gradle::GradlePanel>,
     term: Entity<TermPanel>,
     overlay: Entity<Overlay>,
     run_bar: Entity<RunBar>,
@@ -451,6 +477,7 @@ impl Workspace {
         let run = cx.new(|cx| Run::new(weak.clone(), backend.clone(), cx));
         let term = cx.new(|cx| TermPanel::new(weak.clone(), backend.clone(), cx));
         let build = cx.new(|cx| crate::build::BuildPanel::new(weak.clone(), backend.clone(), cx));
+        let gradle = cx.new(|cx| crate::gradle::GradlePanel::new(weak.clone(), backend.clone(), cx));
         let run_bar = cx.new(|cx| RunBar::new(run.clone(), weak.clone(), debugger.clone(), window, cx));
         let quick = cx.new(|cx| QuickOpen::new(backend.clone(), intel.clone(), window, cx));
         quick.update(cx, |q, _| {
@@ -540,6 +567,15 @@ impl Workspace {
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
             (
+                ToolId::Inspection,
+                cx.new(|cx| crate::inspect::InspectPanel::new(backend.clone(), editors.clone(), intel.clone(), cx))
+                    .into(),
+            ),
+            (
+                ToolId::Coverage,
+                cx.new(|cx| crate::coverage::CoveragePanel::new(backend.clone(), editors.clone(), cx)).into(),
+            ),
+            (
                 ToolId::PythonPackages,
                 cx.new(|cx| {
                     let (b, e, o) = (backend.clone(), editors.clone(), overlay.clone());
@@ -588,6 +624,7 @@ impl Workspace {
             (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
+            (ToolId::Gradle, gradle.clone().into()),
             (ToolId::Run, run.clone().into()),
             (
                 ToolId::Debug,
@@ -855,6 +892,14 @@ impl Workspace {
                         let config = (**config).clone();
                         cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
                     }
+                    AreaEvent::Coverage(config) => {
+                        let config = (**config).clone();
+                        crate::coverage::run(this, config, cx);
+                    }
+                    AreaEvent::Profile(config) => {
+                        let config = (**config).clone();
+                        crate::profiler::run(this, config, ide_profiler::ProfileMode::Cpu, cx);
+                    }
                     AreaEvent::Debug(config) => {
                         let debugger = this.debugger.clone();
                         let config = (**config).clone();
@@ -897,6 +942,7 @@ impl Workspace {
             overlay,
             run_bar,
             build,
+            gradle,
             term,
             side_split: cx.new(|_| ResizableState::default()),
             low_split: cx.new(|_| ResizableState::default()),
@@ -1043,6 +1089,26 @@ impl Workspace {
 
     pub fn build(&self) -> &Entity<crate::build::BuildPanel> {
         &self.build
+    }
+
+    pub fn gradle(&self) -> &Entity<crate::gradle::GradlePanel> {
+        &self.gradle
+    }
+
+    /// The Dependency Analyzer of a Gradle project, in an editor tab (one per project).
+    pub fn open_dependency_analyzer(
+        &mut self,
+        target: crate::depanalyzer::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.project().map(|p| p.root.clone()) else { return };
+        let key = target.key();
+        let title: SharedString = format!("Dependencies: {}", target.name).into();
+        let (weak, backend) = (cx.entity().downgrade(), self.backend.clone());
+        let view = cx.new(|cx| crate::depanalyzer::DepAnalyzer::new(weak, backend, root, target, window, cx));
+        let tab = crate::editor::ViewTab { key, title, icon: "build-dependencies", view: view.into() };
+        self.editors.update(cx, |a, cx| a.open_view(tab, cx));
     }
 
     pub fn editors(&self) -> &Entity<EditorArea> {
@@ -2383,6 +2449,11 @@ impl Workspace {
         (self.left, self.bottom)
     }
 
+    /// The tool window on the right side.
+    pub fn open_right(&self) -> Option<ToolId> {
+        self.right
+    }
+
     /// The tool window in the lower half of the left side.
     pub fn open_left_low(&self) -> Option<ToolId> {
         self.left_low
@@ -2701,6 +2772,8 @@ impl Workspace {
                 self.search_panel.update(cx, |p, cx| p.focus_query(cx));
                 return;
             }
+            ToolId::Inspection => self.inspection().read(cx).focus_handle().clone(),
+            ToolId::Coverage => self.coverage().read(cx).focus_handle().clone(),
             ToolId::Logcat => self.logcat().read(cx).focus_handle().clone(),
             _ => self.focus.clone(),
         };
@@ -3314,6 +3387,11 @@ impl Workspace {
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
                         this.restore_session(&root, window, cx);
+                        // As in IDEA, a Gradle project shows the Gradle stripe button.
+                        if crate::backend::is_gradle(&root) {
+                            this.pinned.insert(ToolId::Gradle);
+                        }
+                        this.gradle.update(cx, |g, cx| g.project_opened(root.clone(), cx));
                         this.session_root = Some(root);
                         for file in file.into_iter().chain(std::mem::take(&mut this.pending)) {
                             this.open_file(file, None, window, cx);
@@ -3403,6 +3481,8 @@ impl Workspace {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
                         p.trusted = true;
                     }
+                    // The build model is read for a trusted project only.
+                    this.gradle.update(cx, |g, cx| g.trusted(cx));
                     cx.notify();
                 }
                 Err(e) => this.notify(Level::Error, format!("Cannot trust the project: {}", e.message), cx),
@@ -4244,6 +4324,14 @@ impl Workspace {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
     }
 
+    pub fn coverage(&self) -> Entity<crate::coverage::CoveragePanel> {
+        self.panel(ToolId::Coverage).downcast().expect("the coverage panel")
+    }
+
+    pub fn inspection(&self) -> Entity<crate::inspect::InspectPanel> {
+        self.panel(ToolId::Inspection).downcast().expect("the inspection panel")
+    }
+
     pub fn python_packages(&self) -> Entity<crate::pypackages::PackagesPanel> {
         self.panel(ToolId::PythonPackages).downcast().expect("the Python packages panel")
     }
@@ -4331,6 +4419,27 @@ impl Render for Workspace {
                     this.editors.update(cx, |a, cx| a.close_active(window, cx))
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::inspect::InspectCode, window, cx| {
+                crate::inspect::choose_scope(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::inspect::InspectCurrentFile, window, cx| {
+                crate::inspect::inspect_current_file(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::inspect::RunInspectionByName, window, cx| {
+                crate::inspect::choose_by_name(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::bytecode::ShowBytecode, window, cx| {
+                crate::bytecode::show(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::inspect::CodeCleanup, window, cx| {
+                crate::inspect::cleanup_current(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::gototest::GotoTest, window, cx| {
+                crate::gototest::run(this, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::gototest::CreateTest, window, cx| {
+                crate::gototest::run(this, true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
                 this.editors.update(cx, |a, cx| a.reopen_closed(window, cx))
             }))

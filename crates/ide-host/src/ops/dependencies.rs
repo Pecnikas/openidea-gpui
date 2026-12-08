@@ -4,7 +4,7 @@ use ide_command::command;
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, RequestId};
 use ide_workspace::dependencies::{
     CargoCompletion, CargoCompletionItem, DependencyVersionSource, DependencyVersions, PythonRequirements,
-    UnsatisfiedRequirement, cargo, go, maven, npm, pypi, python,
+    UnsatisfiedRequirement, cargo, go, gradle, maven, npm, pypi, python,
 };
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -274,6 +274,25 @@ pub async fn dependency_versions(
             }
             if !public_registries {
                 return Ok(Vec::new());
+            }
+            let name = snap.path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if gradle::is_gradle_file(name) {
+                // Gradle scripts and version catalogs: Maven Central's versions of each plain coordinate.
+                let mut out = Vec::new();
+                for dependency in gradle::dependencies(name, &snap.text) {
+                    if offset.is_some_and(|pos| pos < dependency.from || pos > dependency.to) {
+                        continue;
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(IdeError::cancelled());
+                    }
+                    let Ok(versions) = cache.versions(&MavenCentralVersions, &dependency.package, &cancel) else {
+                        continue;
+                    };
+                    let update = gradle::update(&dependency.requirement, &versions);
+                    out.push(DependencyVersions { dependency, versions, update });
+                }
+                return Ok(out);
             }
             if snap.path.file_name().is_some_and(|name| name == "package.json") {
                 let Some(dependency) = offset.and_then(|offset| npm::dependency_at(&snap.text, offset)) else {

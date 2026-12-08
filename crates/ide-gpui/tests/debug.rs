@@ -1126,6 +1126,54 @@ fn the_breakpoints_dialog_lists_line_breakpoints_and_hints_at_exception_breakpoi
 }
 
 #[gpui_kit::test]
+fn java_exception_breakpoints_are_added_with_class_filters_toggled_kept_and_removed(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    write_project(&rig);
+    let bps = breakpoints(&mut rig);
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+    let heading = at(&mut rig, "bpd-classes");
+    assert!(heading.origin.y < at(&mut rig, "bpd-exceptions").origin.y, "above the adapter's filters");
+
+    let input = at(&mut rig, "bpd-class-input").center();
+    rig.cx.simulate_click(input, Modifiers::default());
+    rig.cx.simulate_input("java.lang.NullPointerException");
+    let filters = at(&mut rig, "bpd-class-filters").center();
+    rig.cx.simulate_click(filters, Modifiers::default());
+    rig.cx.simulate_input("com.acme.* -com.acme.gen.*");
+    let add = at(&mut rig, "bpd-class-add").center();
+    rig.cx.simulate_click(add, Modifiers::default());
+    rig.cx.run_until_parked();
+    let list = bps.read_with(&rig.cx, |b, _| b.exceptions().to_vec());
+    assert_eq!(list.len(), 1, "{list:?}");
+    let e = &list[0];
+    assert_eq!(e.class_name, "java.lang.NullPointerException");
+    assert_eq!(
+        (e.class_filters.clone(), e.class_exclusion_filters.clone()),
+        (vec!["com.acme.*".to_owned()], vec!["com.acme.gen.*".to_owned()])
+    );
+    assert!(e.enabled && e.caught && e.uncaught);
+    assert!(rig.cx.debug_bounds("bpd-class-0").is_some(), "listed");
+
+    // Disabled from the list, and kept for the project.
+    let on = at(&mut rig, "bpd-class-on-0").center();
+    rig.cx.simulate_click(on, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(!bps.read_with(&rig.cx, |b, _| b.exceptions()[0].enabled));
+    let store = rig.project().parent().unwrap().join("config/exception-breakpoints.json");
+    let saved = std::fs::read_to_string(&store).unwrap();
+    assert!(saved.contains("java.lang.NullPointerException") && saved.contains("\"enabled\": false"), "{saved}");
+
+    let remove = at(&mut rig, "bpd-class-rm-0").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(bps.read_with(&rig.cx, |b, _| b.exceptions().is_empty()));
+    assert!(rig.cx.debug_bounds("bpd-class-0").is_none());
+}
+
+#[gpui_kit::test]
 fn a_live_adapter_offers_exception_filters_and_accepts_a_choice(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
         println!("SKIPPED: lldb-dap is not installed on this machine");
