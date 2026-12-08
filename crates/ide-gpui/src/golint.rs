@@ -35,12 +35,12 @@ pub fn args(report: &Path) -> Vec<String> {
 pub fn run_dirs(root: &Path) -> Vec<PathBuf> {
     let is_module = |d: &PathBuf| d.join("go.mod").is_file();
     let used = std::fs::read_to_string(root.join("go.work")).map(|t| ide_core::go::work_modules(&t));
-    let mut dirs: Vec<PathBuf> = used.unwrap_or_default().into_iter().map(|d| root.join(d)).filter(is_module).collect();
-    for d in &mut dirs {
-        if d.components().next_back() == Some(std::path::Component::CurDir) {
-            d.pop();
-        }
-    }
+    let mut dirs: Vec<PathBuf> = used
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| root.join(d).components().collect::<PathBuf>())
+        .filter(is_module)
+        .collect();
     if dirs.is_empty() && is_module(&root.to_path_buf()) {
         return vec![root.to_path_buf()];
     }
@@ -134,21 +134,21 @@ pub fn parse(
 }
 
 /// Runs golangci-lint on the Go modules of `root` and reads their issues, with the failures of single modules
-/// (an error only when every module failed). Blocking.
-pub fn run(root: &Path) -> ide_core::IdeResult<(BTreeMap<PathBuf, Vec<Diagnostic>>, Vec<String>)> {
-    merge(run_dirs(root).iter().map(|dir| run_in(dir)).collect())
+/// (module folder and message; an error only when every module failed). Blocking.
+pub fn run(root: &Path) -> ide_core::IdeResult<(BTreeMap<PathBuf, Vec<Diagnostic>>, Vec<(PathBuf, String)>)> {
+    merge(run_dirs(root).into_iter().map(|dir| (run_in(&dir), dir)).collect())
 }
 
 fn merge(
-    results: Vec<ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>>,
-) -> ide_core::IdeResult<(BTreeMap<PathBuf, Vec<Diagnostic>>, Vec<String>)> {
+    results: Vec<(ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>, PathBuf)>,
+) -> ide_core::IdeResult<(BTreeMap<PathBuf, Vec<Diagnostic>>, Vec<(PathBuf, String)>)> {
     let (mut all, mut failed, mut first) = (BTreeMap::new(), Vec::new(), None);
     let total = results.len();
-    for result in results {
+    for (result, dir) in results {
         match result {
             Ok(issues) => all.extend(issues),
             Err(e) => {
-                failed.push(e.message.clone());
+                failed.push((dir.clone(), format!("{}: {}", dir.display(), e.message)));
                 first.get_or_insert(e);
             }
         }
@@ -176,9 +176,20 @@ fn private_dir() -> std::io::Result<PathBuf> {
     }
 }
 
+/// A private folder removed when dropped, on every way out of a run.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
 fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>> {
-    let folder = private_dir().map_err(|e| ide_core::IdeError::unavailable(format!("Cannot run golangci-lint: {e}")))?;
-    let report = folder.join("report.json");
+    let folder = Folder(
+        private_dir().map_err(|e| ide_core::IdeError::unavailable(format!("Cannot run golangci-lint: {e}")))?,
+    );
+    let report = folder.0.join("report.json");
     let out = ide_core::process::prepare(std::process::Command::new("golangci-lint").current_dir(dir))
         .args(args(&report))
         .output()
@@ -190,7 +201,6 @@ fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>
         })?;
     // 0: no issues, 1: issues found; anything else is a failure (bad config, a package that doesn't build).
     let json = std::fs::read_to_string(&report);
-    std::fs::remove_dir_all(&folder).ok();
     if !matches!(out.status.code(), Some(0 | 1)) {
         let text = String::from_utf8_lossy(&out.stderr);
         let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it stopped with an error");
@@ -202,10 +212,21 @@ fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>
 }
 
 /// Keeps the issues of a run for the quick fixes; the files whose issues the previous run had, for clearing.
-pub fn remember(issues: &BTreeMap<PathBuf, Vec<Diagnostic>>) -> Vec<PathBuf> {
+/// Files below a `failed` folder keep their previous issues: that module was not linted.
+pub fn remember(issues: &BTreeMap<PathBuf, Vec<Diagnostic>>, failed: &[PathBuf]) -> Vec<PathBuf> {
     let mut last = ISSUES.lock().unwrap_or_else(|e| e.into_inner());
-    let gone = last.keys().filter(|p| !issues.contains_key(*p)).cloned().collect();
-    *last = issues.clone();
+    let kept = |p: &PathBuf| failed.iter().any(|d| p.starts_with(d));
+    let mut next = issues.clone();
+    let mut gone = Vec::new();
+    for (path, old) in last.iter() {
+        if issues.contains_key(path) {
+        } else if kept(path) {
+            next.insert(path.clone(), old.clone());
+        } else {
+            gone.push(path.clone());
+        }
+    }
+    *last = next;
     gone
 }
 
@@ -344,6 +365,7 @@ mod tests {
         assert_eq!(run_dirs(root), [root.join("cli")], "go.work wins over a root go.mod");
         std::fs::write(root.join("go.work"), "go 1.22\n\nuse (\n\t.\n\t./api\n)\n").unwrap();
         assert_eq!(run_dirs(root), [root.to_path_buf(), root.join("api")], "root and a nested module");
+        assert_eq!(run_dirs(root)[0].to_str(), root.to_str(), "no trailing dot");
         std::fs::remove_file(root.join("go.work")).unwrap();
         assert_eq!(run_dirs(root), [root]);
     }
@@ -352,11 +374,14 @@ mod tests {
     fn a_failing_module_keeps_the_issues_of_the_others() {
         let issues = |f: &str| BTreeMap::from([(PathBuf::from(f), Vec::new())]);
         let fail = || Err(ide_core::IdeError::invalid("golangci-lint failed: boom"));
-        let (all, failed) = merge(vec![Ok(issues("/a.go")), fail(), Ok(issues("/b.go"))]).unwrap();
+        let at = |r, d: &str| (r, PathBuf::from(d));
+        let (all, failed) = merge(vec![at(Ok(issues("/a/a.go")), "/a"), at(fail(), "/f"), at(Ok(issues("/b/b.go")), "/b")])
+            .unwrap();
         assert_eq!((all.len(), failed.len()), (2, 1));
-        assert!(failed[0].contains("boom"));
-        assert!(merge(vec![fail(), fail()]).is_err());
-        assert!(merge(vec![Ok(issues("/a.go"))]).unwrap().1.is_empty());
+        assert_eq!(failed[0].0, Path::new("/f"));
+        assert!(failed[0].1.contains("/f") && failed[0].1.contains("boom"));
+        assert!(merge(vec![at(fail(), "/f"), at(fail(), "/g")]).is_err());
+        assert!(merge(vec![at(Ok(issues("/a/a.go")), "/a")]).unwrap().1.is_empty());
     }
 
     #[test]
@@ -372,6 +397,14 @@ mod tests {
         }
         std::fs::remove_dir(a).unwrap();
         std::fs::remove_dir(b).unwrap();
+    }
+
+    #[test]
+    fn the_report_folder_goes_when_the_run_ends_early() {
+        let folder = Folder(private_dir().unwrap());
+        let path = folder.0.clone();
+        drop(folder);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -395,16 +428,18 @@ mod tests {
         let path = Path::new("/sup/main.go");
         let text = "package main\n\terrors.New(\"x\")\n";
         let issues = parse(JSON, Path::new("/sup"), |_| Some(text.into())).unwrap();
-        remember(&issues);
+        remember(&issues, &[]);
         let at = Range::new(Pos::new(1, 3), Pos::new(1, 3));
         let actions = suppress_actions(path, text, at, Some(4));
         assert_eq!(actions.len(), 1);
+        assert!(remember(&BTreeMap::new(), &[PathBuf::from("/sup")]).is_empty(), "a failed module keeps its issues");
+        assert_eq!(suppress_actions(path, text, at, None).len(), 1);
         assert_eq!(actions[0].title, "Suppress 'errcheck' for this line with //nolint");
         assert!(suppress_actions(path, text, Range::new(Pos::new(0, 0), Pos::new(0, 0)), None).is_empty());
         assert_eq!(suppressing(&actions[0]).map(|(p, _)| p), Some(path.to_path_buf()));
         let (_, left) = forget(path, &actions[0].diagnostics[0]);
         assert!(left.is_empty());
         assert!(suppress_actions(path, text, at, None).is_empty());
-        assert_eq!(remember(&BTreeMap::new()), [PathBuf::from("/sup/main.go"), PathBuf::from("/sup/sub/a.go")]);
+        assert_eq!(remember(&BTreeMap::new(), &[]), [PathBuf::from("/sup/main.go"), PathBuf::from("/sup/sub/a.go")]);
     }
 }

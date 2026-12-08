@@ -2335,9 +2335,11 @@ impl Workspace {
             this.update(cx, |this, cx| match result {
                 Ok((issues, failed)) => {
                     if !failed.is_empty() {
-                        this.notify(Level::Error, failed.join("; "), cx);
+                        let text: Vec<_> = failed.iter().map(|(_, m)| m.as_str()).collect();
+                        this.notify(Level::Error, text.join("; "), cx);
                     }
-                    let gone = crate::golint::remember(&issues);
+                    let dirs: Vec<_> = failed.into_iter().map(|(d, _)| d).collect();
+                    let gone = crate::golint::remember(&issues, &dirs);
                     let count: usize = issues.values().map(Vec::len).sum();
                     events.update(cx, |_, cx| {
                         let empty = gone.into_iter().map(|p| (p, Vec::new()));
@@ -2349,7 +2351,7 @@ impl Workspace {
                     if count > 0 {
                         this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
-                    } else if failed.is_empty() {
+                    } else if dirs.is_empty() {
                         this.notify(Level::Info, "golangci-lint found no issues", cx);
                     }
                 }
