@@ -14,11 +14,11 @@ use crate::hints::{self, Hints, Only};
 use crate::icons;
 use crate::lens::{self, Lens};
 use crate::lsp::{
-    self, ApplyQuickFix, Diag, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoSuperMethod,
-    GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo, PrevProblem, Provider, QuickDocumentation,
-    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
-    RenameSymbol, ShowUsages,
+    self, ApplyQuickFix, Diag, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
+    GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo, PrevProblem, Provider,
+    QuickDocumentation, RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove,
+    RefactorPullUp, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias,
+    RefactorVariable, RenameSymbol, ShowUsages,
 };
 use crate::nav::{History, Place, Visit, Visits};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
@@ -152,6 +152,8 @@ pub struct DocView {
     pub library: Option<Library>,
     /// A Python manifest: what its requirements check found (`requirements.rs`).
     pub requirements: Option<Entity<crate::requirements::Requirements>>,
+    /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
+    pub bundle: Option<Entity<crate::bundler::Bundle>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     edits: u64,
     /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
@@ -361,6 +363,8 @@ impl DocView {
             )
         });
         let events = backend.events.clone();
+        let bundle = crate::bundler::is_gemfile(&info.path)
+            .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
         let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -394,6 +398,12 @@ impl DocView {
             );
             subscriptions.push(cx.observe(r, |_, _, cx| cx.notify()));
         }
+        if let Some(b) = &bundle {
+            subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
+            subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
+                crate::bundler::BundleEvent::Failed(text) => this.say(Level::Error, text.clone(), cx),
+            }));
+        }
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
@@ -409,6 +419,7 @@ impl DocView {
             read_only: info.read_only || info.too_large,
             library: None,
             requirements,
+            bundle,
             edits: 0,
             edits_at_save: 0,
             tidy_due: false,
@@ -571,6 +582,27 @@ impl DocView {
 
     pub(crate) fn provider(&self) -> Option<Rc<Provider>> {
         self.provider.clone()
+    }
+
+    /// The version Gemfile.lock resolved, after each `gem` line of a Gemfile.
+    fn show_locked_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(check) = self.bundle.as_ref().and_then(|b| b.read(cx).check().cloned()) else { return };
+        let state = self.state.clone();
+        let text = state.read(cx).text().clone();
+        let values: Vec<gpui_kit::component::input::InlayHint> =
+            crate::bundler::line_versions(&text.to_string(), &check.locked)
+                .into_iter()
+                .filter(|(row, _)| (*row as usize) < text.lines_len())
+                .map(|(row, version)| gpui_kit::component::input::InlayHint {
+                    offset: text.line_end_offset(row as usize),
+                    label: format!(" {version}").into(),
+                })
+                .collect();
+        self.hints_mut().set_values(values, &state, cx);
+    }
+
+    pub fn hints(&self) -> &Hints {
+        &self.hints
     }
 
     pub fn hints_mut(&mut self) -> &mut Hints {
@@ -1052,6 +1084,37 @@ impl DocView {
             window,
             cx,
         );
+    }
+
+    /// Navigate › Related Symbol: the files Rails relates to this one (`rails.rs`); a list when there are several.
+    pub fn goto_related(&mut self, cx: &mut Context<Self>) {
+        let (text, offset) = {
+            let s = self.state.read(cx);
+            (s.text().to_string(), s.cursor())
+        };
+        let found = crate::rails::targets(&self.path, &text, offset);
+        let pos = |t: &crate::rails::Target| t.line.map(|line| Pos { line, col: 0 });
+        match found.as_slice() {
+            [] => self.say(Level::Info, "No related symbols found".into(), cx),
+            [one] => self.intel.update(cx, |i, cx| i.open(one.path.clone(), pos(one), cx)),
+            _ => {
+                let root = self.path.ancestors().find(|d| d.join("app").is_dir()).map(Path::to_path_buf);
+                let items = found
+                    .iter()
+                    .map(|t| {
+                        let shown = root.as_ref().and_then(|r| t.path.strip_prefix(r).ok()).unwrap_or(&t.path);
+                        crate::quick::Item {
+                            label: t.label.clone().unwrap_or_else(|| shown.display().to_string()),
+                            detail: t.group.label().to_owned(),
+                            path: t.path.clone(),
+                            pos: pos(t),
+                            find: None,
+                        }
+                    })
+                    .collect();
+                self.intel.update(cx, |i, cx| i.pick_items("Related Symbol", items, cx));
+            }
+        }
     }
 
     fn goto_kind(
@@ -2425,6 +2488,9 @@ impl DocView {
                             self.tidy_due = true;
                         }
                         self.edits_at_save = self.edits;
+                        if let Some(b) = &self.bundle {
+                            b.update(cx, |b, cx| b.recheck(cx));
+                        }
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
@@ -2762,6 +2828,7 @@ impl Render for DocView {
             .flex()
             .flex_col()
             .when(self.language == "python", |d| d.key_context("PythonEditor"))
+            .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
@@ -2778,6 +2845,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
+            .on_action(cx.listener(|this, _: &GotoRelated, _, cx| this.goto_related(cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
             .on_action(
@@ -2916,6 +2984,7 @@ impl Render for DocView {
             .children(note)
             .children(self.requirements.clone().and_then(|r| crate::requirements::banner(&r, &self.path, cx)))
             .children(gone)
+            .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)

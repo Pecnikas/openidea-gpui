@@ -1,7 +1,7 @@
 //! Run targets of a file for the gutter play icons, found with line patterns as the web version does (`features/run/targets.ts`).
 
 use ide_run::RunConfig;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -280,6 +280,298 @@ fn php(text: &str) -> Vec<Target> {
     out
 }
 
+/// The value of a Ruby string literal or the name of a constant, the way RSpec turns a `describe` argument into a
+/// description; `None` for anything else (a hash, a variable, an interpolation).
+fn rspec_arg(arg: &str) -> Option<String> {
+    let arg = arg.trim();
+    if let Some(q) = arg.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        let body = arg[1..].strip_suffix(q)?;
+        if q == '"' && body.contains("#{") {
+            return None;
+        }
+        let mut out = String::new();
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            match (c, q) {
+                ('\\', _) => out.extend(chars.next()),
+                _ => out.push(c),
+            }
+        }
+        return Some(out);
+    }
+    let constant = arg.starts_with(|c: char| c.is_ascii_uppercase())
+        && arg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':');
+    constant.then(|| arg.to_owned())
+}
+
+/// The arguments of a call up to its block (`do` or `{`), split at the commas outside strings and brackets.
+fn call_args(rest: &str) -> Vec<String> {
+    let (mut args, mut current, mut depth, mut quote) = (Vec::new(), String::new(), 0i32, None::<char>);
+    let mut chars = rest.trim_start().strip_prefix('(').map_or(rest.trim_start(), |r| r).chars().peekable();
+    let mut escaped = false;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            current.push(c);
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, c) if c == q => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                current.push(c);
+            }
+            '(' | '[' => {
+                depth += 1;
+                current.push(c);
+            }
+            ')' | ']' if depth == 0 => break,
+            ')' | ']' => {
+                depth -= 1;
+                current.push(c);
+            }
+            '{' if depth == 0 => break,
+            ',' if depth == 0 => args.push(std::mem::take(&mut current)),
+            '#' if depth == 0 => break,
+            c => current.push(c),
+        }
+        if depth == 0
+            && (current.ends_with(" do") || current == "do")
+            && chars.peek().is_none_or(|c| c.is_whitespace() || *c == '|')
+        {
+            current.truncate(current.len() - 2);
+            break;
+        }
+    }
+    args.push(current);
+    args.into_iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect()
+}
+
+/// RSpec example groups (`describe`, `context`, `feature`) and examples (`it`, `specify`, `example`, `scenario`, and
+/// their `x`/`f` forms), named as RSpec names them in its results.
+fn rspec(text: &str) -> Vec<Target> {
+    const GROUPS: [&str; 10] = [
+        "describe",
+        "context",
+        "feature",
+        "example_group",
+        "xdescribe",
+        "xcontext",
+        "xfeature",
+        "fdescribe",
+        "fcontext",
+        "ffeature",
+    ];
+    const EXAMPLES: [&str; 11] = [
+        "it",
+        "specify",
+        "example",
+        "scenario",
+        "xit",
+        "xspecify",
+        "xexample",
+        "xscenario",
+        "fit",
+        "fspecify",
+        "fexample",
+    ];
+    let mut groups: Vec<(usize, String)> = Vec::new();
+    let mut out = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = indent_of(line);
+        while groups.last().is_some_and(|g| g.0 >= indent) {
+            groups.pop();
+        }
+        let t = t.strip_prefix("RSpec.").or_else(|| t.strip_prefix("::RSpec.")).unwrap_or(t);
+        let word: String = t.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let rest = &t[word.len()..];
+        if !(rest.is_empty() || rest.starts_with([' ', '(', '{'])) {
+            continue;
+        }
+        let block = rest.contains(" do") || rest.trim_end().ends_with("do") || rest.contains('{');
+        if GROUPS.contains(&word.as_str()) && block {
+            let parts: Vec<String> = call_args(rest).iter().map_while(|a| rspec_arg(a)).collect();
+            if groups.is_empty() && parts.is_empty() {
+                continue;
+            }
+            groups.push((indent, parts.join(" ")));
+            let path: Vec<String> = groups.iter().map(|g| g.1.clone()).collect();
+            out.push(Target {
+                row: row as u32,
+                kind: Kind::Suite,
+                name: crate::testtree::rspec_description(&path),
+                path,
+            });
+        } else if EXAMPLES.contains(&word.as_str()) && block && !groups.is_empty() {
+            let description = call_args(rest).first().and_then(|a| rspec_arg(a));
+            let mut path: Vec<String> = groups.iter().map(|g| g.1.clone()).collect();
+            // An example without a description is named by RSpec after it has run: the line identifies it.
+            path.push(description.unwrap_or_else(|| format!("example at line {}", row + 1)));
+            out.push(Target {
+                row: row as u32,
+                kind: Kind::Test,
+                name: crate::testtree::rspec_description(&path),
+                path,
+            });
+        }
+    }
+    out
+}
+
+/// A Rakefile or `.rake` file.
+fn is_rake_file(rel: &str) -> bool {
+    let name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    matches!(name, "Rakefile" | "rakefile" | "Rakefile.rb") || name.ends_with(".rake")
+}
+
+/// The tasks a Rakefile or `.rake` file declares, qualified by their `namespace` blocks (as `ide-run`'s
+/// detection names them): `task :name`, `task name: deps`, `task "name"`, and the tasks of `Rake::TestTask`
+/// and `RSpec::Core::RakeTask`. The path is `["rake", task]`.
+fn rake(text: &str) -> Vec<Target> {
+    fn name_of(rest: &str) -> Option<String> {
+        let rest = rest.trim_start().trim_start_matches('(').trim_start();
+        let name: String = if let Some(r) = rest.strip_prefix(':') {
+            r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+        } else if let Some(r) = rest.strip_prefix(['"', '\'']) {
+            r.split(['"', '\'']).next()?.to_owned()
+        } else {
+            let n: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !rest[n.len()..].starts_with(':') {
+                return None;
+            }
+            n
+        };
+        (!name.is_empty()).then_some(name)
+    }
+    let mut namespaces: Vec<(usize, String)> = Vec::new();
+    let mut out: Vec<Target> = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = indent_of(line);
+        while namespaces.last().is_some_and(|(i, _)| *i >= indent) {
+            namespaces.pop();
+        }
+        if let Some(ns) = t.strip_prefix("namespace").and_then(name_of) {
+            namespaces.push((indent, ns));
+            continue;
+        }
+        let task = if let Some(rest) = t.strip_prefix("task ").or_else(|| t.strip_prefix("task(")) {
+            name_of(rest)
+        } else if let Some((_, rest)) =
+            t.split_once("Rake::TestTask.new").or_else(|| t.split_once("RSpec::Core::RakeTask.new"))
+        {
+            Some(name_of(rest).unwrap_or_else(|| if t.contains("RSpec") { "spec".into() } else { "test".into() }))
+        } else {
+            None
+        };
+        let Some(task) = task else { continue };
+        let full = namespaces.iter().map(|(_, n)| n.as_str()).chain([task.as_str()]).collect::<Vec<_>>().join(":");
+        if !out.iter().any(|t| t.name == full) {
+            out.push(Target { row: row as u32, kind: Kind::Main, name: full.clone(), path: vec!["rake".into(), full] });
+        }
+    }
+    out
+}
+
+fn is_rake_target(t: &Target) -> bool {
+    t.kind == Kind::Main && t.path.first().is_some_and(|p| p == "rake")
+}
+
+/// `#!/usr/bin/env ruby`, `#!/usr/bin/ruby -w` on the first line.
+fn ruby_shebang(text: &str) -> bool {
+    text.lines().next().is_some_and(|l| {
+        l.starts_with("#!")
+            && l.split(|c: char| c.is_whitespace() || c == '/').any(|w| w == "ruby" || w.starts_with("ruby3"))
+    })
+}
+
+/// How a Ruby target runs (web `targetConfig` with the detected `rake test` or Minitest configuration): through the
+/// project's `rake test` when its Rakefile has a test task, else `ruby -Ilib -Itest`, both through Bundler with a
+/// Gemfile. Minitest's `--name=` names one test exactly, a class or a module by a pattern.
+fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str, String, Vec<String>, bool, PathBuf)> {
+    let root = if Path::new(rel).is_absolute() {
+        let marked =
+            |d: &&Path| ["Gemfile", "Rakefile", "gems.rb", ".ruby-version"].iter().any(|m| d.join(m).is_file());
+        file.parent()?.ancestors().find(marked).or(file.parent())?
+    } else {
+        file.ancestors().nth(Path::new(rel).components().count())?
+    };
+    let rel = file.strip_prefix(root).ok()?.to_string_lossy().into_owned();
+    let bundle = root.join("Gemfile").is_file() || root.join("gems.rb").is_file();
+    let tool = |name: &str, args: Vec<String>| -> (String, Vec<String>) {
+        if bundle {
+            ("bundle".into(), ["exec".to_owned(), name.to_owned()].into_iter().chain(args).collect())
+        } else {
+            (name.into(), args)
+        }
+    };
+    if is_rake_target(target) {
+        let task = target.path.get(1)?.clone();
+        let test = ["test", "spec"].iter().any(|t| task == *t || task.ends_with(&format!(":{t}")));
+        let (command, args) = tool("rake", vec![task]);
+        return Some(("rake", command, args, test, root.to_path_buf()));
+    }
+    if target.kind == Kind::Main {
+        let (command, args) = tool("ruby", vec![rel]);
+        return Some(("ruby", command, args, false, root.to_path_buf()));
+    }
+    if rel.ends_with("_spec.rb") {
+        let (command, args) = tool("rspec", vec![format!("{rel}:{}", target.row + 1)]);
+        return Some(("rspec", command, args, true, root.to_path_buf()));
+    }
+    let full = target.path.first()?;
+    let module = || {
+        let last = full.rsplit("::").next().unwrap_or(full);
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let declares = |word: &str| {
+            text.lines().any(|l| {
+                l.trim_start()
+                    .strip_prefix(word)
+                    .and_then(|r| {
+                        r.trim_start().strip_prefix(full.as_str()).or_else(|| r.trim_start().strip_prefix(last))
+                    })
+                    .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            })
+        };
+        declares("module ") && !declares("class ")
+    };
+    let pattern = match target.kind {
+        Kind::Test => format!("{full}#{}", target.path.get(1)?),
+        _ if module() => format!("/^{full}::/"),
+        _ => format!("/^{full}#/"),
+    };
+    let rake_test = ["Rakefile", "rakefile", "Rakefile.rb"].iter().any(|r| {
+        std::fs::read_to_string(root.join(r)).is_ok_and(|t| {
+            t.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with("Rake::TestTask.new")
+                    && (!l.contains(':') || l.contains("(:test)") || l.contains(":test)") || l.contains("(:test,"))
+            })
+        })
+    });
+    let under_test = rel.starts_with("test/") || rel.starts_with("test\\");
+    let (kind, (command, args)) = if rake_test && under_test {
+        ("rake", tool("rake", vec!["test".into(), format!("TEST={rel}"), format!("TESTOPTS=--name={pattern}")]))
+    } else {
+        let mut args: Vec<String> =
+            ["lib", "test"].iter().filter(|d| root.join(d).is_dir()).map(|d| format!("-I{d}")).collect();
+        args.extend([rel, format!("--name={pattern}")]);
+        ("ruby", tool("ruby", args))
+    };
+    Some((kind, command, args, true, root.to_path_buf()))
+}
+
 fn ruby(text: &str) -> Vec<Target> {
     struct Frame {
         indent: usize,
@@ -457,8 +749,15 @@ fn csharp(text: &str) -> Vec<Target> {
     out
 }
 
-/// Whether run icons are looked for in files like `path`.
+/// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
+/// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {
+    if is_rake_file(&path.to_string_lossy()) {
+        return true;
+    }
+    if path.extension().is_none() {
+        return path.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "bin" || d == "exe");
+    }
     matches!(
         path.extension().and_then(|e| e.to_str()),
         Some(
@@ -487,12 +786,16 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if text.len() > MAX_SCAN {
         return Vec::new();
     }
+    if is_rake_file(rel) {
+        return rake(text);
+    }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
         Some("go") => go(text, rel),
         Some("py") => crate::python::targets(text),
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) => js(text),
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
+        Some("rb") if rel.ends_with("_spec.rb") => rspec(text),
         Some("rb")
             if rel.ends_with("_test.rb")
                 || rel.contains("test_")
@@ -500,6 +803,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
                 || rel.contains("/test") =>
         {
             ruby(text)
+        }
+        Some("rb") | None if ruby_shebang(text) => {
+            vec![Target { row: 0, kind: Kind::Main, name: "main".into(), path: Vec::new() }]
         }
         Some("java") => jvm(text, false),
         Some("kt" | "kts") => jvm(text, true),
@@ -510,7 +816,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
 
 pub fn label(t: &Target) -> String {
     match t.kind {
-        Kind::Main if is_script(t) => t.name.clone(),
+        Kind::Main if is_script(t) || is_rake_target(t) => t.name.clone(),
         Kind::Main => "main".into(),
         Kind::Generate => "go generate".into(),
         _ => t.name.clone(),
@@ -518,6 +824,9 @@ pub fn label(t: &Target) -> String {
 }
 
 pub fn title(t: &Target) -> String {
+    if is_rake_target(t) {
+        return format!("Run 'rake {}'", t.name);
+    }
     match t.kind {
         Kind::Main if is_script(t) => format!("Run '{}'", t.name),
         Kind::Main => "Run 'main'".into(),
@@ -676,8 +985,9 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     }
     let dir = file.parent()?;
     let mut command_override = None::<String>;
+    let mut ruby_root = None::<PathBuf>;
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
-        match Path::new(rel).extension().and_then(|e| e.to_str())? {
+        match Path::new(rel).extension().map_or(Some(""), |e| e.to_str())? {
             "rs" => match target.kind {
                 Kind::Main => {
                     let mut args = vec!["run".to_owned()];
@@ -729,12 +1039,11 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 }
                 ("php", "php", args, true, None)
             }
-            "rb" => {
-                let mut args = vec!["-Itest".to_owned(), rel.to_owned()];
-                if target.kind == Kind::Test {
-                    args.extend(["-n".into(), target.path[1].clone()]);
-                }
-                ("ruby", "ruby", args, true, None)
+            "rb" | "" | "rake" => {
+                let (kind, command, args, test, root) = ruby_config(target, file, rel)?;
+                ruby_root = Some(root);
+                command_override = Some(command);
+                (kind, "ruby", args, test, None)
             }
             "java" | "kt" | "kts" => {
                 let root = file.ancestors().find(|d| {
@@ -810,11 +1119,15 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
         kind: kind.into(),
         command: command_override.unwrap_or_else(|| command.into()),
         args,
-        cwd: cwd.map(Into::into),
+        cwd: ruby_root.or_else(|| cwd.map(Path::to_path_buf)).map(Into::into),
         env: Default::default(),
         detected: false,
         is_test: test,
-        debug_adapter: (kind == "go").then(|| "delve".to_owned()),
+        debug_adapter: match kind {
+            "go" => Some("delve".to_owned()),
+            "ruby" | "rake" | "rspec" => Some("rdbg".to_owned()),
+            _ => None,
+        },
         allow_parallel: false,
         extras: Default::default(),
     })
@@ -1013,5 +1326,166 @@ mod tests {
         assert_eq!((found[2].row, args(&found[2])), (8, vec!["test".into(), "-run".into(), "^TestSum$/^two_items$".into()]));
         let c = config(&found[2], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap();
         assert_ne!(c.id, config(&found[1], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap().id);
+    }
+
+    #[test]
+    fn ruby_tests_run_through_rake_or_minitest_with_bundler_and_exact_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("test")).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let text = "require_relative \"test_helper\"\n\nmodule Outer\n  class LibraryTest < Minitest::Test\n    def test_by_author\n    end\n  end\nend\n";
+        let file = root.join("test/library_test.rb");
+        std::fs::write(&file, text).unwrap();
+        let found = find("test/library_test.rb", text);
+        let pick = |kind: Kind, name: &str| found.iter().find(|t| t.kind == kind && t.name == name).unwrap().clone();
+        let (test, class, module) = (
+            pick(Kind::Test, "Outer::LibraryTest#test_by_author"),
+            pick(Kind::Suite, "Outer::LibraryTest"),
+            pick(Kind::Suite, "Outer"),
+        );
+        let line = |t: &Target| {
+            let c = config(t, &file, "test/library_test.rb").unwrap();
+            assert!(c.is_test);
+            assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+            assert_eq!(c.cwd.as_ref().unwrap().0, root);
+            (c.kind, std::iter::once(c.command).chain(c.args).collect::<Vec<_>>().join(" "))
+        };
+        // No Gemfile, no Rakefile.
+        assert_eq!(
+            line(&test),
+            ("ruby".into(), "ruby -Ilib -Itest test/library_test.rb --name=Outer::LibraryTest#test_by_author".into())
+        );
+        assert_eq!(line(&class).1, "ruby -Ilib -Itest test/library_test.rb --name=/^Outer::LibraryTest#/");
+        assert_eq!(line(&module).1, "ruby -Ilib -Itest test/library_test.rb --name=/^Outer::/");
+        // Bundler.
+        std::fs::write(root.join("Gemfile"), "source \"https://rubygems.org\"\n").unwrap();
+        assert_eq!(
+            line(&test).1,
+            "bundle exec ruby -Ilib -Itest test/library_test.rb --name=Outer::LibraryTest#test_by_author"
+        );
+        // The project's `rake test`.
+        std::fs::write(root.join("Rakefile"), "require \"rake/testtask\"\nRake::TestTask.new(:test) do |t|\nend\n")
+            .unwrap();
+        assert_eq!(
+            line(&test),
+            (
+                "rake".into(),
+                "bundle exec rake test TEST=test/library_test.rb TESTOPTS=--name=Outer::LibraryTest#test_by_author"
+                    .into()
+            )
+        );
+        // A file the project does not contain finds its root from the Gemfile.
+        let c = config(&test, &file, file.to_str().unwrap()).unwrap();
+        assert_eq!(c.cwd.as_ref().unwrap().0, root);
+        assert!(c.args.contains(&"TEST=test/library_test.rb".to_owned()), "{:?}", c.args);
+    }
+
+    #[test]
+    fn a_ruby_script_with_a_shebang_runs_through_bundler() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("Gemfile"), "").unwrap();
+        let text = "#!/usr/bin/env ruby\n# frozen_string_literal: true\nputs 1\n";
+        assert!(has_language(Path::new("bin/shelf")) && !has_language(Path::new("Makefile")));
+        let found = find("bin/shelf", text);
+        assert_eq!(summary(&found), [(0, Kind::Main, String::new())]);
+        let c = config(&found[0], &root.join("bin/shelf"), "bin/shelf").unwrap();
+        assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("ruby", "bundle", false));
+        assert_eq!(c.args, ["exec", "ruby", "bin/shelf"]);
+        assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+        assert!(find("lib/a.rb", "class A\nend\n").is_empty());
+        assert!(find("bin/tool", "#!/bin/sh\necho\n").is_empty());
+        assert_eq!(find("tools/report.rb", "#!/usr/bin/ruby -w\n").len(), 1);
+    }
+
+    #[test]
+    fn rake_tasks_run_by_their_full_names_through_bundler() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("lib/tasks")).unwrap();
+        std::fs::write(root.join("Gemfile"), "").unwrap();
+        std::fs::write(root.join("Rakefile"), "").unwrap();
+        let rakefile = "require \"rake/testtask\"\n\nRake::TestTask.new(:test) do |t|\n  t.libs << \"test\"\nend\n\n# task :commented\ndesc \"Print the report\"\ntask :report do\n  ruby \"bin/shelf\"\nend\n\ntask default: :test\n";
+        assert!(has_language(Path::new("Rakefile")) && has_language(Path::new("lib/tasks/db.rake")));
+        let found = find("Rakefile", rakefile);
+        let names: Vec<(u32, &str)> = found.iter().map(|t| (t.row, t.name.as_str())).collect();
+        assert_eq!(names, [(2, "test"), (8, "report"), (12, "default")]);
+        assert_eq!((label(&found[1]), title(&found[1])), ("report".to_owned(), "Run 'rake report'".to_owned()));
+        let c = config(&found[1], &root.join("Rakefile"), "Rakefile").unwrap();
+        assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("rake", "bundle", false));
+        assert_eq!(c.args, ["exec", "rake", "report"]);
+        assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+        assert!(config(&found[0], &root.join("Rakefile"), "Rakefile").unwrap().is_test);
+
+        let db = "namespace :db do\n  desc \"Seed\"\n  task seed: :environment do\n    puts 1\n  end\n\n  namespace \"cache\" do\n    task(:clear)\n  end\nend\n\ntask \"stats\"\n";
+        let found = find("lib/tasks/db.rake", db);
+        let names: Vec<(u32, &str)> = found.iter().map(|t| (t.row, t.name.as_str())).collect();
+        assert_eq!(names, [(2, "db:seed"), (7, "db:cache:clear"), (11, "stats")]);
+        let file = root.join("lib/tasks/db.rake");
+        let c = config(&found[1], &file, &file.to_string_lossy()).unwrap();
+        assert_eq!(c.args, ["exec", "rake", "db:cache:clear"]);
+        assert_eq!(c.cwd.map(|c| c.to_path_buf()), Some(root.to_path_buf()), "from the project, found by its markers");
+    }
+
+    #[test]
+    fn rspec_groups_and_examples_are_named_as_rspec_names_them() {
+        let text = r##"# frozen_string_literal: true
+
+require "spec_helper"
+
+RSpec.describe Shelf::Book do
+  subject(:book) { described_class.new("  Dune ", "Frank Herbert", 1965) }
+
+  it "strips the title" do
+    expect(book.title).to eq("Dune")
+  end
+
+  describe "#classic?" do
+    it 'is true after fifty years' do
+    end
+
+    it("is false for a new book") { expect(1).to eq(1) }
+  end
+
+  context "when \"quoted\"", :slow do
+    xit "is pending" do
+    end
+    it { is_expected.to be_a(Shelf::Book) }
+  end
+
+  describe Shelf::Library, "with books" do
+    specify "counts" do
+    end
+  end
+end
+"##;
+        let found = find("spec/book_spec.rb", text);
+        let got: Vec<(u32, Kind, String)> = found.iter().map(|t| (t.row, t.kind, t.name.clone())).collect();
+        assert_eq!(
+            got,
+            [
+                (4, Kind::Suite, "Shelf::Book".into()),
+                (7, Kind::Test, "Shelf::Book strips the title".into()),
+                (11, Kind::Suite, "Shelf::Book#classic?".into()),
+                (12, Kind::Test, "Shelf::Book#classic? is true after fifty years".into()),
+                (15, Kind::Test, "Shelf::Book#classic? is false for a new book".into()),
+                (18, Kind::Suite, "Shelf::Book when \"quoted\"".into()),
+                (19, Kind::Test, "Shelf::Book when \"quoted\" is pending".into()),
+                (21, Kind::Test, "Shelf::Book when \"quoted\" example at line 22".into()),
+                (24, Kind::Suite, "Shelf::Book Shelf::Library with books".into()),
+                (25, Kind::Test, "Shelf::Book Shelf::Library with books counts".into()),
+            ]
+        );
+        assert_eq!(found[3].path, ["Shelf::Book", "#classic?", "is true after fifty years"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("spec")).unwrap();
+        std::fs::write(dir.path().join("Gemfile"), "").unwrap();
+        let c = config(&found[3], &dir.path().join("spec/book_spec.rb"), "spec/book_spec.rb").unwrap();
+        assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("rspec", "bundle", true));
+        assert_eq!(c.args, ["exec", "rspec", "spec/book_spec.rb:13"]);
+        assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
     }
 }

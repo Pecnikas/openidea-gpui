@@ -518,6 +518,15 @@ async fn start_inner(
         );
         ide_sdk::go::apply_to_run(&mut config, &settings.languages.go.build_tags);
     }
+    // A gutter target or a new configuration runs on the project Ruby chosen now (its `bin` on PATH).
+    if matches!(config.kind.as_str(), "ruby" | "rake" | "rspec") {
+        ide_sdk::apply::apply_to_run_configs_in(
+            std::slice::from_mut(&mut config),
+            root,
+            fallback.as_deref(),
+            &settings,
+        );
+    }
     let run_dir = project.root.join(config.cwd.as_deref().unwrap_or(Path::new("")));
     add_java_agents(&mut config, &on_output, Some(&run_dir));
     if config.kind == "gradle"

@@ -6,9 +6,10 @@ use crate::actions::{FoldAll, ToggleColumnMode, UnfoldAll};
 use crate::ctxpop::{self, Row};
 use crate::editor::DocView;
 use crate::lsp::{
-    FindReferences, GenerateCode, GotoImplementation, GotoSuperMethod, GotoTypeDeclaration, RefactorConstant,
-    RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp, RefactorPushDown,
-    RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
+    FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration,
+    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
+    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RenameSymbol,
 };
 use crate::menus::{GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow};
 use crate::search::FindInFiles;
@@ -52,6 +53,7 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             item("Implementation(s)", Box::new(GotoImplementation)),
             item("Type Declaration", Box::new(GotoTypeDeclaration)),
             item("Super Method", Box::new(GotoSuperMethod)),
+            item("Related Symbol\u{2026}", Box::new(GotoRelated)),
         ],
     ));
     v.push(Entry::Sep);
@@ -226,6 +228,14 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let python = view.language == "python";
             let mut list = entries(selection, view.read_only, python);
             list.extend(file_entries(&view.path));
+            if view.language == "ruby" {
+                list.push(Entry::Sep);
+                list.push(Entry::Item(
+                    "Execute Selection in IRB Console",
+                    Box::new(crate::irb::ExecuteSelectionInIrbConsole),
+                    false,
+                ));
+            }
             (at, rows(list, window, &focus, &mut actions), "editor-menu")
         }
         Menu::Imports(at) => {

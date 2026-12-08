@@ -1,7 +1,8 @@
 //! The test results tree of a run. The web version has no host events for tests: each framework parser turns output
 //! lines into events (`src/features/run/testing/*.ts`) and `TestResults` folds them into a tree. This is the same
 //! model, fed from the host thread that delivers the output, plus the tool window part ([`TestPanel`]).
-//! Parsed here: `cargo test` (libtest) and `cargo nextest`, `go test` (plain), pytest, Gradle and Maven, Jest and Vitest.
+//! Parsed here: `cargo test` (libtest) and `cargo nextest`, `go test` (plain), pytest, Gradle and Maven, Jest and Vitest,
+//! and Ruby (the host's Minitest reporter, Minitest's verbose output).
 
 use crate::icons;
 use crate::links::FileTarget;
@@ -370,6 +371,7 @@ pub enum Framework {
     Js,
     /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::python::RecordsParser`).
     Records,
+    Ruby,
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -392,6 +394,7 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "gradle" | "maven" => return Some(Framework::Jvm),
         "unittest" | "doctest" => return Some(Framework::Records),
         "python" if crate::python::reports_records(config) => return Some(Framework::Records),
+        "ruby" | "rake" | "rspec" => return Some(Framework::Ruby),
         "python" if !cmd.contains("manage.py test") => return Some(Framework::Pytest),
         _ => {}
     }
@@ -411,10 +414,13 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 }
 
 /// `go test` prints a line per test only with `-v`; without it a passing package is the only node in the tree.
+/// Minitest likewise (`TESTOPTS=-v` through Rake): the verbose lines are what a run without the host's reporter
+/// (a terminal, an old Minitest) is read from.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     match framework_of(&config) {
         Some(Framework::Pytest) => return crate::python::pytest_verbose(config),
         Some(Framework::Records) => return crate::python::with_reporter(config),
+        Some(Framework::Ruby) if config.is_test && !is_rspec(&config) => return ruby_verbose(config),
         _ => {}
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
@@ -432,6 +438,8 @@ pub fn recognised(config: &RunConfig) -> bool {
             let cmd = std::iter::once(config.command.as_str()).chain(config.args.iter().map(String::as_str));
             cmd.into_iter().any(|a| matches!(a, "test" | "nextest" | "t"))
         }
+        // A Ruby script or `rake build` has no tests.
+        Some(Framework::Ruby) => config.is_test,
         other => other.is_some(),
     }
 }
@@ -456,6 +464,7 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
         Some(Framework::Js) => Box::<JsParser>::default(),
         Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
+        Some(Framework::Ruby) => Box::<RubyParser>::default(),
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -1113,6 +1122,276 @@ impl LineParser for JsParser {
     }
 }
 
+// --- Ruby: the host's reporter records, Minitest's verbose output ---
+
+/// Starts a record of the host's Minitest reporter (`ide-run/src/ruby_reporter`); a JSON object follows on the line.
+pub const RECORD_MARK: &str = "@@OPENIDEA@@";
+
+static RB_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+) = ([\d.]+ s) = ([.FES])$").unwrap());
+static RB_STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+) = (.*)$").unwrap());
+static RB_LATE_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\d.]+ s) = ([.FES])$").unwrap());
+static RB_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\d+\) (Failure|Error|Skipped):$").unwrap());
+static RB_SECTION_TEST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+?)#(\S+?)(?: \[(.+?):(\d+)\])?:$").unwrap());
+static RB_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+(\S+?):(\d+):in ").unwrap());
+static RB_SUMMARY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+) runs, \d+ assertions, (\d+) failures, (\d+) errors, (\d+) skips").unwrap());
+static RB_FINISHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Finished in ([\d.]+s)").unwrap());
+static RB_TEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(test|\w*_\d+)").unwrap());
+/// Gems and the standard library never locate a failure.
+static RB_LIBRARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[/\\](?:gems|rubygems|lib[/\\]ruby)[/\\]").unwrap());
+
+fn rb_status(mark: &str) -> Status {
+    match mark {
+        "." => Status::Passed,
+        "S" => Status::Skipped,
+        _ => Status::Failed,
+    }
+}
+
+/// `TESTOPTS=-v` / a trailing `-v` unless the run chose its verbosity (web `rubyVerbose`).
+fn ruby_verbose(mut config: RunConfig) -> RunConfig {
+    static VERBOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\s)(-v|--verbose)(\s|$)").unwrap());
+    if config.kind == "rake" {
+        match config.args.iter().position(|a| a.starts_with("TESTOPTS=")) {
+            None => config.args.push("TESTOPTS=-v".into()),
+            Some(at) if !VERBOSE.is_match(&config.args[at]["TESTOPTS=".len()..]) => config.args[at].push_str(" -v"),
+            Some(_) => {}
+        }
+    } else if !config.args.iter().any(|a| a == "-v" || a == "--verbose") {
+        config.args.push("-v".into());
+    }
+    config
+}
+
+/// One reporter record (`minitest_reporter.rb`): `t` is start, result or summary.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Record {
+    t: String,
+    c: Option<String>,
+    n: Option<String>,
+    /// The test's path when it is not `[class, name]` (RSpec's example groups and example).
+    p: Option<Vec<String>>,
+    s: Option<String>,
+    /// Seconds.
+    d: Option<f64>,
+    f: Option<String>,
+    l: Option<u32>,
+    /// Where a failed test failed.
+    af: Option<String>,
+    al: Option<u32>,
+    m: Option<String>,
+    runs: Option<u32>,
+    failures: Option<u32>,
+    errors: Option<u32>,
+    skips: Option<u32>,
+    passed: Option<u32>,
+}
+
+fn seconds_ms(d: Option<f64>) -> Option<f64> {
+    d.map(|d| (d * 1_000_000.).round() / 1000.)
+}
+
+fn from_record(json: &str) -> Vec<Event> {
+    let Ok(r) = serde_json::from_str::<Record>(json) else { return Vec::new() };
+    if r.t == "summary" {
+        let failed = r.failures.unwrap_or(0) + r.errors.unwrap_or(0);
+        let skipped = r.skips.unwrap_or(0);
+        let passed = r.passed.unwrap_or_else(|| r.runs.unwrap_or(0).saturating_sub(failed + skipped));
+        return vec![Event::Summary { passed, failed, skipped, ms: seconds_ms(r.d) }];
+    }
+    let path = match (r.p, r.c, r.n) {
+        (Some(p), ..) if !p.is_empty() => p,
+        (None, Some(c), Some(n)) => vec![c, n],
+        _ => return Vec::new(),
+    };
+    let mut events = Vec::new();
+    // A node keeps its first location: the test's own line is sent with its result, unless it failed somewhere.
+    let (file, line) = match (r.t.as_str(), r.s.as_deref()) {
+        ("start", _) => {
+            events.push(result(path.clone(), Status::Running, None));
+            (None, None)
+        }
+        ("result", Some(s)) => {
+            let status = match s {
+                "passed" => Status::Passed,
+                "skipped" | "pending" => Status::Skipped,
+                _ => Status::Failed,
+            };
+            events.push(result(path.clone(), status, seconds_ms(r.d)));
+            let message = r.m.unwrap_or_default();
+            events.extend(message.lines().map(|l| Event::Output { path: path.clone(), line: l.to_owned() }));
+            if status == Status::Failed && r.af.is_some() { (r.af, r.al) } else { (r.f, r.l) }
+        }
+        // An RSpec example group: its line.
+        ("group", _) => (r.f, r.l),
+        _ => (None, None),
+    };
+    if let (Some(f), Some(l)) = (file, line) {
+        events.push(Event::Location { path, target: target(&f, &l.to_string(), None, false) });
+    }
+    events
+}
+
+/// The console side of the reporter: a record ends with its own newline, so what the line held before the marker
+/// (Minitest's progress dot) is all the console shows of it. Output arrives in chunks, which may split a record.
+#[derive(Default)]
+pub struct RecordFilter {
+    /// Inside a record: drop everything up to its newline.
+    skipping: bool,
+    /// The end of the last chunk, which may be the start of a marker.
+    held: String,
+}
+
+impl RecordFilter {
+    pub fn filter(&mut self, text: &str) -> String {
+        let mut rest = std::mem::take(&mut self.held);
+        rest.push_str(text);
+        let mut out = String::new();
+        let mut s = rest.as_str();
+        loop {
+            if self.skipping {
+                match s.find('\n') {
+                    Some(at) => {
+                        self.skipping = false;
+                        s = &s[at + 1..];
+                    }
+                    None => return out,
+                }
+            }
+            match s.find(RECORD_MARK) {
+                Some(at) => {
+                    out.push_str(&s[..at]);
+                    self.skipping = true;
+                    s = &s[at + RECORD_MARK.len()..];
+                }
+                None => {
+                    // Keep back a tail that could be the start of a marker the next chunk completes.
+                    let keep = (1..RECORD_MARK.len())
+                        .rev()
+                        .find(|&n| {
+                            s.len() >= n
+                                && s.is_char_boundary(s.len() - n)
+                                && RECORD_MARK.starts_with(&s[s.len() - n..])
+                        })
+                        .unwrap_or(0);
+                    out.push_str(&s[..s.len() - keep]);
+                    self.held = s[s.len() - keep..].to_owned();
+                    return out;
+                }
+            }
+        }
+    }
+
+    /// What is held back when the output ends.
+    pub fn flush(&mut self) -> String {
+        if self.skipping { String::new() } else { std::mem::take(&mut self.held) }
+    }
+}
+
+#[derive(Default)]
+struct RbSection {
+    path: Option<Vec<String>>,
+    located: bool,
+    expect_test: bool,
+}
+
+/// Ruby test runs (web `rubyParser`): the host reporter's records when there are any, else Minitest's `-v` lines.
+#[derive(Default)]
+pub struct RubyParser {
+    records: bool,
+    /// A test whose result line has not been printed yet: its own output came first.
+    pending: Option<Vec<String>>,
+    section: Option<RbSection>,
+    finished: Option<f64>,
+}
+
+impl LineParser for RubyParser {
+    fn feed(&mut self, line: &str) -> Vec<Event> {
+        if let Some(at) = line.find(RECORD_MARK) {
+            self.records = true;
+            return from_record(&line[at + RECORD_MARK.len()..]);
+        }
+        let mut events = Vec::new();
+        if self.records {
+            return events;
+        }
+        if let Some(m) = RB_SUMMARY.captures(line) {
+            self.section = None;
+            let n = |i: usize| m[i].parse::<u32>().unwrap_or(0);
+            let (runs, failures, errors, skips) = (n(1), n(2), n(3), n(4));
+            let failed = failures + errors;
+            let passed = runs.saturating_sub(failed + skips);
+            events.push(Event::Summary { passed, failed, skipped: skips, ms: self.finished });
+            return events;
+        }
+        if let Some(m) = RB_FINISHED.captures(line) {
+            self.finished = duration_ms(&m[1]);
+            self.pending = None;
+            return events;
+        }
+        if RB_SECTION.is_match(line) {
+            self.section = Some(RbSection { expect_test: true, ..RbSection::default() });
+            return events;
+        }
+        if let Some(section) = &mut self.section {
+            if section.expect_test {
+                section.expect_test = false;
+                if let Some(t) = RB_SECTION_TEST.captures(line) {
+                    let path = vec![t[1].to_owned(), t[2].to_owned()];
+                    events.push(Event::Output { path: path.clone(), line: line.to_owned() });
+                    if let (Some(f), Some(l)) = (t.get(3), t.get(4)) {
+                        section.located = true;
+                        events.push(Event::Location {
+                            path: path.clone(),
+                            target: target(f.as_str(), l.as_str(), None, false),
+                        });
+                    }
+                    section.path = Some(path);
+                    return events;
+                }
+            }
+            if let Some(path) = section.path.clone() {
+                events.push(Event::Output { path: path.clone(), line: line.to_owned() });
+                // An error names no `[file:line]` in its header: its first frame outside the libraries is the place.
+                if let Some(frame) = RB_FRAME.captures(line).filter(|f| !section.located && !RB_LIBRARY.is_match(&f[1]))
+                {
+                    section.located = true;
+                    events.push(Event::Location { path, target: target(&frame[1], &frame[2], None, false) });
+                }
+            }
+            return events;
+        }
+        if let Some(m) = RB_RESULT.captures(line) {
+            let ms = duration_ms(&m[3]);
+            events.push(result(vec![m[1].to_owned(), m[2].to_owned()], rb_status(&m[4]), ms));
+            self.pending = None;
+            return events;
+        }
+        if let Some(path) = self.pending.take() {
+            if let Some(m) = RB_LATE_RESULT.captures(line) {
+                events.push(result(path, rb_status(&m[2]), duration_ms(&m[1])));
+                return events;
+            }
+            self.pending = Some(path);
+        }
+        if let Some(m) = RB_STARTED.captures(line).filter(|m| RB_TEST_NAME.is_match(&m[2])) {
+            let path = vec![m[1].to_owned(), m[2].to_owned()];
+            events.push(result(path.clone(), Status::Running, None));
+            if !m[3].is_empty() {
+                events.push(Event::Output { path: path.clone(), line: m[3].to_owned() });
+            }
+            self.pending = Some(path);
+            return events;
+        }
+        if let Some(path) = &self.pending {
+            events.push(Event::Output { path: path.clone(), line: line.to_owned() });
+        }
+        events
+    }
+}
+
 // --- rerun failed ---
 
 fn drop_flag(args: &[String], flags: &[&str]) -> Vec<String> {
@@ -1167,8 +1446,89 @@ pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunCon
         Framework::Jvm => jvm_args(config, &failed)?,
         Framework::Js => js_args(config, &failed)?,
         Framework::Records => crate::python::rerun_args(&config.args, &failed)?,
+        Framework::Ruby => ruby_args(config, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
+}
+
+/// RSpec's full description of an example from its path: a part starting with `#`, `.` or `::` follows the one
+/// before it without a space (`Shelf::Book#classic? is true`), as RSpec builds it.
+pub fn rspec_description(path: &[String]) -> String {
+    let mut out = String::new();
+    for part in path {
+        if !out.is_empty() && !(part.starts_with('#') || part.starts_with('.') || part.starts_with("::")) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// RSpec reruns its failed examples by their full descriptions (`-e`, which matches a part of one); the run's own
+/// example and line filters go, the files and folders stay. `rake spec` takes them in `SPEC_OPTS`, through a shell.
+fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    let names = unique(failed.iter().map(|p| rspec_description(p)));
+    if names.is_empty() {
+        return None;
+    }
+    if config.kind == "rake" {
+        let mut args: Vec<String> = config.args.iter().filter(|a| !a.starts_with("SPEC_OPTS=")).cloned().collect();
+        let opts = names.iter().map(|n| format!("-e {}", shell_quote(n))).collect::<Vec<_>>().join(" ");
+        args.push(format!("SPEC_OPTS={opts}"));
+        return Some(args);
+    }
+    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb(:\d+)+$|\.rb\[[\d:,]+\]$").unwrap());
+    let mut args = drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]);
+    args.retain(|a| !LOCATION.is_match(a));
+    args.extend(names.into_iter().flat_map(|n| ["-e".to_owned(), n]));
+    Some(args)
+}
+
+fn is_rspec(config: &RunConfig) -> bool {
+    config.kind == "rspec" || (config.kind == "rake" && config.args.iter().any(|a| a == "spec" || a.ends_with(":spec")))
+}
+
+/// Minitest's `--name=` (one argument: rake's loader would `require` the value of `-n x`), through `TESTOPTS=` for Rake.
+fn ruby_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    if is_rspec(config) {
+        return rspec_args(config, failed);
+    }
+    let tests = unique(failed.iter().filter(|p| p.len() == 2).map(|p| escape_regex(&format!("{}#{}", p[0], p[1]))));
+    // One test is named exactly (`Class#test_x`), unless its name needs escaping.
+    if tests.is_empty() {
+        return None;
+    }
+    // Rake's TestTask runs Ruby through a shell, which would read `|`, `(` and `$` of a pattern.
+    let name = match (tests.as_slice(), config.kind == "rake") {
+        ([one], _) if !one.contains('\\') => format!("--name={one}"),
+        (_, true) => format!("--name='/^({})$/'", tests.join("|")),
+        _ => format!("--name=/^({})$/", tests.join("|")),
+    };
+    let is_name = |a: &str| a.starts_with("--name=") || a.starts_with("-n");
+    let mut args: Vec<String> = Vec::new();
+    let mut it = config.args.iter();
+    while let Some(a) = it.next() {
+        if a == "-n" || a == "--name" {
+            it.next();
+        } else if !is_name(a) {
+            args.push(a.clone());
+        }
+    }
+    if config.kind == "rake" {
+        let opts = args.iter().position(|a| a.starts_with("TESTOPTS="));
+        let kept = opts.map(|i| {
+            args.remove(i)["TESTOPTS=".len()..].split_whitespace().filter(|o| !is_name(o)).collect::<Vec<_>>().join(" ")
+        });
+        let opts = kept.filter(|k| !k.is_empty()).map_or(name.clone(), |k| format!("{k} {name}"));
+        args.push(format!("TESTOPTS={opts}"));
+    } else {
+        args.push(name);
+    }
+    Some(args)
 }
 
 fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
@@ -2066,5 +2426,215 @@ mod tests {
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));
         assert_eq!(f("", "make", &["test"]), None);
+    }
+
+    const MINITEST_RECORDS: &str = r##"Run options: --seed 1
+
+# Running:
+
+@@OPENIDEA@@{"t":"start","c":"Outer::MixedTest","n":"test_pass","f":"/p/test/mixed_test.rb","l":5}
+.@@OPENIDEA@@{"t":"result","c":"Outer::MixedTest","n":"test_pass","s":"passed","d":1.0765999945760996e-05,"f":"/p/test/mixed_test.rb","l":5,"m":""}
+@@OPENIDEA@@{"t":"start","c":"Outer::MixedTest","n":"test_fail","f":"/p/test/mixed_test.rb","l":9}
+F@@OPENIDEA@@{"t":"result","c":"Outer::MixedTest","n":"test_fail","s":"failed","d":3.638099997260724e-05,"f":"/p/test/mixed_test.rb","l":9,"m":"Expected: 4\n  Actual: 3","af":"/p/test/mixed_test.rb","al":10}
+@@OPENIDEA@@{"t":"start","c":"Outer::MixedTest","n":"test_skip","f":"/p/test/mixed_test.rb","l":17}
+S@@OPENIDEA@@{"t":"result","c":"Outer::MixedTest","n":"test_skip","s":"skipped","d":6.413999926735414e-06,"f":"/p/test/mixed_test.rb","l":17,"m":"later","af":"/p/test/mixed_test.rb","al":18}
+@@OPENIDEA@@{"t":"start","c":"Outer::MixedTest","n":"test_error","f":"/p/test/mixed_test.rb","l":13}
+E@@OPENIDEA@@{"t":"result","c":"Outer::MixedTest","n":"test_error","s":"failed","d":3.39670000357728e-05,"f":"/p/test/mixed_test.rb","l":13,"m":"RuntimeError: boom\n    test/mixed_test.rb:14:in `test_error'","af":"/p/test/mixed_test.rb","al":14}
+@@OPENIDEA@@{"t":"start","c":"Outer::MixedTest","n":"test_prints","f":"/p/test/mixed_test.rb","l":21}
+hello from test
+.@@OPENIDEA@@{"t":"result","c":"Outer::MixedTest","n":"test_prints","s":"passed","d":6.783000003451889e-06,"f":"/p/test/mixed_test.rb","l":21,"m":""}
+
+
+Finished in 0.003778s, 1323.6061 runs/s, 794.1636 assertions/s.
+
+  1) Failure:
+Outer::MixedTest#test_fail [test/mixed_test.rb:10]:
+Expected: 4
+  Actual: 3
+
+5 runs, 3 assertions, 1 failures, 1 errors, 1 skips
+@@OPENIDEA@@{"t":"summary","runs":5,"failures":1,"errors":1,"skips":1,"d":0.0019943469999361696}
+"##;
+
+    const MINITEST_VERBOSE: &str = "Run options: -v --seed 1
+
+# Running:
+
+Outer::MixedTest#test_pass = 0.00 s = .
+Outer::MixedTest#test_fail = 0.00 s = F
+Outer::MixedTest#test_skip = 0.00 s = S
+Outer::MixedTest#test_error = 0.00 s = E
+Outer::MixedTest#test_prints = hello from test
+0.00 s = .
+
+Finished in 0.006555s, 762.7835 runs/s, 457.6701 assertions/s.
+
+  1) Failure:
+Outer::MixedTest#test_fail [test/mixed_test.rb:10]:
+Expected: 4
+  Actual: 3
+
+  2) Skipped:
+Outer::MixedTest#test_skip [test/mixed_test.rb:18]:
+later
+
+  3) Error:
+Outer::MixedTest#test_error:
+RuntimeError: boom
+    /usr/lib/ruby/3.3.0/minitest/test.rb:94:in `block in run'
+    test/mixed_test.rb:14:in `test_error'
+
+5 runs, 3 assertions, 1 failures, 1 errors, 1 skips
+";
+
+    fn location(r: &Results, path: &[&str]) -> Option<(String, Option<u32>)> {
+        let target = r.get(at(r, path)?)?.location.clone()?;
+        Some((target.path, target.line))
+    }
+
+    fn ruby_tree_is_checked(r: &Results, file: &str) {
+        let t = |n: &'static str| ["Outer::MixedTest", n];
+        assert_eq!(own(r, &t("test_pass")), Some(Status::Passed));
+        assert_eq!(own(r, &t("test_fail")), Some(Status::Failed));
+        assert_eq!(own(r, &t("test_error")), Some(Status::Failed));
+        assert_eq!(own(r, &t("test_skip")), Some(Status::Skipped));
+        assert_eq!(own(r, &t("test_prints")), Some(Status::Passed));
+        assert_eq!(location(r, &t("test_fail")), Some((file.to_owned(), Some(10))), "the failed assertion");
+        assert_eq!(location(r, &t("test_error")), Some((file.to_owned(), Some(14))), "the error's frame in the test");
+        let fail = r.get(at(r, &t("test_fail")).unwrap()).unwrap();
+        assert!(fail.output.iter().any(|l| l.contains("Expected: 4")), "{:?}", fail.output);
+        assert_eq!(r.summary.map(|s| (s.0, s.1, s.2)), Some((2, 2, 1)));
+    }
+
+    #[test]
+    fn minitest_reporter_records_become_the_tree_with_failure_locations() {
+        let c = cfg("rake", "bundle", &["exec", "rake", "test"]);
+        assert!(recognised(&c));
+        let r = parse(&c, MINITEST_RECORDS);
+        ruby_tree_is_checked(&r, "/p/test/mixed_test.rb");
+        assert_eq!(location(&r, &["Outer::MixedTest", "test_pass"]), Some(("/p/test/mixed_test.rb".into(), Some(5))));
+        // The failure sections that follow the records add nothing.
+        assert_eq!(r.get(at(&r, &["Outer::MixedTest", "test_fail"]).unwrap()).unwrap().output.len(), 2);
+    }
+
+    #[test]
+    fn minitest_verbose_output_alone_gives_the_same_tree() {
+        let r = parse(&cfg("ruby", "ruby", &["-Itest", "test/mixed_test.rb", "-v"]), MINITEST_VERBOSE);
+        ruby_tree_is_checked(&r, "test/mixed_test.rb");
+        let prints = r.get(at(&r, &["Outer::MixedTest", "test_prints"]).unwrap()).unwrap();
+        assert_eq!(prints.output, ["hello from test"]);
+    }
+
+    #[test]
+    fn a_ruby_script_is_no_test_run() {
+        let mut script = cfg("ruby", "ruby", &["bin/tool"]);
+        script.is_test = false;
+        assert!(!recognised(&script));
+        assert_eq!(with_reporting(script.clone()).args, script.args);
+    }
+
+    #[test]
+    fn reporter_records_never_reach_the_console_even_split_across_chunks() {
+        let mut whole = RecordFilter::default();
+        assert_eq!(whole.filter(MINITEST_RECORDS).matches(RECORD_MARK).count(), 0);
+        for size in [1, 3, 7, 13, 64] {
+            let mut f = RecordFilter::default();
+            let mut out = String::new();
+            let chars: Vec<char> = MINITEST_RECORDS.chars().collect();
+            for chunk in chars.chunks(size) {
+                out.push_str(&f.filter(&chunk.iter().collect::<String>()));
+            }
+            out.push_str(&f.flush());
+            assert!(!out.contains("OPENIDEA") && !out.contains("\"t\":"), "{size}: {out}");
+            assert!(out.contains("\n.\n") || out.contains(".\nF"), "the progress marks stay: {out}");
+            assert!(out.contains("hello from test\n") && out.contains("5 runs, 3 assertions"), "{out}");
+        }
+        let mut f = RecordFilter::default();
+        assert_eq!(f.filter("price @@ 3"), "price @@ 3");
+        assert_eq!(f.filter("total @@OPEN"), "total ");
+        assert_eq!(f.flush(), "@@OPEN");
+    }
+
+    #[test]
+    fn minitest_runs_get_verbose_output_unless_they_chose() {
+        let args = |c: RunConfig| with_reporting(c).args;
+        assert_eq!(args(cfg("rake", "rake", &["test"])), ["test", "TESTOPTS=-v"]);
+        assert_eq!(
+            args(cfg("rake", "rake", &["test", "TESTOPTS=--name=A#test_x"])),
+            ["test", "TESTOPTS=--name=A#test_x -v"]
+        );
+        assert_eq!(args(cfg("rake", "rake", &["test", "TESTOPTS=--verbose"])), ["test", "TESTOPTS=--verbose"]);
+        assert_eq!(args(cfg("ruby", "ruby", &["-Itest", "t.rb"])), ["-Itest", "t.rb", "-v"]);
+        assert_eq!(args(cfg("rspec", "rspec", &[])), Vec::<String>::new());
+    }
+
+    #[test]
+    fn rerun_failed_minitest_tests_by_name() {
+        let r = parse(&cfg("rake", "rake", &["test"]), MINITEST_RECORDS);
+        let rake = cfg("rake", "bundle", &["exec", "rake", "test", "TESTOPTS=-v --name=Old#test_y"]);
+        assert_eq!(
+            rerun_args(&rake, &r),
+            [
+                "exec",
+                "rake",
+                "test",
+                "TESTOPTS=-v --name='/^(Outer::MixedTest#test_fail|Outer::MixedTest#test_error)$/'"
+            ]
+        );
+        let runner = cfg("ruby", "ruby", &["-Ilib", "-Itest", "-e", "RUNNER", "test", "-v"]);
+        assert_eq!(
+            rerun_args(&runner, &r).last().unwrap(),
+            "--name=/^(Outer::MixedTest#test_fail|Outer::MixedTest#test_error)$/"
+        );
+        let one = rerun_failed(&cfg("rake", "rake", &["test"]), &[vec!["A::BTest".into(), "test_x".into()]]).unwrap();
+        assert_eq!(one.args, ["test", "TESTOPTS=--name=A::BTest#test_x"]);
+    }
+
+    const RSPEC_RECORDS: &str = r##"@@OPENIDEA@@{"t":"group","p":["Shelf::Book"],"f":"/p/spec/book_spec.rb","l":5}
+@@OPENIDEA@@{"t":"start","p":["Shelf::Book","strips the title"],"f":"/p/spec/book_spec.rb","l":8}
+.@@OPENIDEA@@{"t":"result","p":["Shelf::Book","strips the title"],"s":"passed","d":0.000391046,"m":"","f":"/p/spec/book_spec.rb","l":8}
+@@OPENIDEA@@{"t":"group","p":["Shelf::Book","#classic?"],"f":"/p/spec/book_spec.rb","l":12}
+@@OPENIDEA@@{"t":"start","p":["Shelf::Book","#classic?","is true after fifty years"],"f":"/p/spec/book_spec.rb","l":13}
+.@@OPENIDEA@@{"t":"result","p":["Shelf::Book","#classic?","is true after fifty years"],"s":"passed","d":0.000228483,"m":"","f":"/p/spec/book_spec.rb","l":13}
+@@OPENIDEA@@{"t":"group","p":["Shelf::Book","when OPENIDEA_FAIL is set"],"f":"/p/spec/book_spec.rb","l":22}
+@@OPENIDEA@@{"t":"start","p":["Shelf::Book","when OPENIDEA_FAIL is set","fails on purpose"],"f":"/p/spec/book_spec.rb","l":23}
+F@@OPENIDEA@@{"t":"result","p":["Shelf::Book","when OPENIDEA_FAIL is set","fails on purpose"],"s":"failed","d":0.004815414,"m":"expected: \"Dune\"\n     got: \"Dune by Frank Herbert (1965)\"\n\n(compared using ==)\n","f":"/p/spec/book_spec.rb","l":23,"af":"/p/spec/book_spec.rb","al":25}
+*@@OPENIDEA@@{"t":"result","p":["Shelf::Book","later"],"s":"skipped","d":0.0001,"m":"Temporarily skipped with xit","f":"/p/spec/book_spec.rb","l":30}
+
+Finished in 0.00801 seconds (files took 0.05938 seconds to load)
+4 examples, 1 failure, 1 pending
+@@OPENIDEA@@{"t":"summary","runs":4,"passed":2,"failures":1,"errors":0,"skips":1,"d":0.008007272}
+"##;
+
+    #[test]
+    fn rspec_records_become_nested_groups_and_reruns_use_full_descriptions() {
+        let c = cfg("rspec", "bundle", &["exec", "rspec"]);
+        assert!(recognised(&c));
+        assert_eq!(with_reporting(c.clone()).args, c.args, "RSpec runs keep their own format");
+        let r = parse(&c, RSPEC_RECORDS);
+        assert_eq!(own(&r, &["Shelf::Book", "strips the title"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["Shelf::Book", "#classic?", "is true after fifty years"]), Some(Status::Passed));
+        let failed = ["Shelf::Book", "when OPENIDEA_FAIL is set", "fails on purpose"];
+        assert_eq!(own(&r, &failed), Some(Status::Failed));
+        assert_eq!(own(&r, &["Shelf::Book", "later"]), Some(Status::Skipped));
+        assert_eq!(location(&r, &failed), Some(("/p/spec/book_spec.rb".into(), Some(25))));
+        assert_eq!(location(&r, &["Shelf::Book", "#classic?"]), Some(("/p/spec/book_spec.rb".into(), Some(12))));
+        assert_eq!(r.get(at(&r, &["Shelf::Book"]).unwrap()).unwrap().children.len(), 4);
+        assert_eq!(r.summary.map(|s| (s.0, s.1, s.2)), Some((2, 1, 1)));
+
+        assert_eq!(
+            rspec_description(&failed.map(String::from)),
+            "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"
+        );
+        assert_eq!(rspec_description(&["A".into(), "#b".into(), ".c".into(), "::D".into(), "e".into()]), "A#b.c::D e");
+        let narrowed = cfg("rspec", "rspec", &["--format", "d", "spec/book_spec.rb:13", "spec/models", "-e", "old"]);
+        assert_eq!(
+            rerun_args(&narrowed, &r),
+            ["--format", "d", "spec/models", "-e", "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"]
+        );
+        let rake = cfg("rake", "rake", &["spec"]);
+        let it = vec!["Shelf::Book".to_owned(), "it's done".to_owned()];
+        assert_eq!(rerun_failed(&rake, &[it]).unwrap().args, ["spec", "SPEC_OPTS=-e 'Shelf::Book it'\\''s done'"]);
+        assert_eq!(with_reporting(rake).args, ["spec"]);
     }
 }

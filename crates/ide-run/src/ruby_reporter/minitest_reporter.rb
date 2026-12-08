@@ -4,6 +4,7 @@
 # One record per line on stdout, which the IDE strips from the console again:
 #   @@OPENIDEA@@{"t":"start","c":"MyTest","n":"test_x","f":"/abs/test.rb","l":12}
 #   @@OPENIDEA@@{"t":"result","c":"MyTest","n":"test_x","s":"passed","d":0.001,"f":...,"l":...,"m":"failure text"}
+#   (a failed or skipped test adds "af"/"al": the file and line of the failed assertion, the error or the skip)
 #   @@OPENIDEA@@{"t":"summary","runs":7,"failures":1,"errors":1,"skips":1,"d":0.4}
 require "json"
 
@@ -37,7 +38,8 @@ module Minitest
       end
       loc = result.source_location
       emit(t: "result", c: result.klass.to_s, n: result.name.to_s, s: status, d: result.time,
-           f: loc && absolute(loc[0]), l: loc && loc[1], m: result.failures.map(&:message).join("\n"))
+           f: loc && absolute(loc[0]), l: loc && loc[1], m: result.failures.map(&:message).join("\n"),
+           **failed_at(result))
     end
 
     def report
@@ -51,6 +53,15 @@ module Minitest
     def where(klass, name)
       f, l = klass.instance_method(name).source_location
       { f: absolute(f), l: l }
+    rescue StandardError
+      {}
+    end
+
+    # Where the first failure happened (`Assertion#location`: "test/a_test.rb:12").
+    def failed_at(result)
+      at = result.failures.first&.location.to_s
+      file, line = at.match(/\A(.+):(\d+)\z/)&.captures
+      file ? { af: absolute(file), al: line.to_i } : {}
     rescue StandardError
       {}
     end

@@ -42,6 +42,7 @@ actions!(
         RecentLocations,
         ShowUsages,
         GotoSuperMethod,
+        GotoRelated,
         NextProblem,
         PrevProblem,
         ApplyQuickFix,
@@ -1096,6 +1097,30 @@ impl Provider {
             target_selection_range: start,
         })
     }
+
+    /// Go to Declaration by Rails conventions (`rails.rs`), which ruby-lsp does not know: a callback's method
+    /// symbol, a route's controller action. The target and the byte range of the name it was asked on.
+    fn rails_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<(Location, Range<usize>)> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if path.extension().is_none_or(|e| e != "rb") {
+            return None;
+        }
+        let source = text.to_string();
+        let routes = crate::rails::is_routes(&path).is_some();
+        let reference = crate::rails::reference_at(&source, offset, routes)?;
+        let origin = match &reference {
+            crate::rails::Reference::Method { from, to, .. } | crate::rails::Reference::Action { from, to, .. } => {
+                *from..*to
+            }
+        };
+        let (target, line, _) = crate::rails::declaration(&path, &source, &reference)?;
+        let col = std::fs::read_to_string(&target)
+            .ok()
+            .and_then(|t| t.lines().nth(line as usize).map(|l| (l.len() - l.trim_start().len()) as u32))
+            .unwrap_or(0);
+        let at = Pos { line, col };
+        Some((Location { path: target.into(), range: ide_core::Range { start: at, end: at }, uri: None }, origin))
+    }
 }
 
 impl DefinitionProvider for Provider {
@@ -1106,6 +1131,21 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
+        if let Some((location, origin)) = self.rails_definition(text, offset, cx)
+            && let Some(target_uri) = uri_of(&location.path)
+        {
+            let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
+            let range = lsp_types::Range::new(to_lsp(location.range.start), to_lsp(location.range.end));
+            let origin =
+                lsp_types::Range::new(text.offset_to_position(origin.start), text.offset_to_position(origin.end));
+            *self.definitions.borrow_mut() = vec![location];
+            return Task::ready(Ok(vec![lsp_types::LocationLink {
+                origin_selection_range: Some(origin),
+                target_uri,
+                target_range: range,
+                target_selection_range: range,
+            }]));
+        }
         let (text, pos) = (text.clone(), pos_at(text, offset));
         let python = self.python;
         if let Some(link) = self.go_mod_folder(&text, offset, cx) {
