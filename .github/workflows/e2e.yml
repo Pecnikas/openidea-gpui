@@ -6,6 +6,8 @@ name: Real-server e2e
 # Not run here: ide-gpui's gradle_*_e2e and ide-host's gradle_toolchain_e2e, which need the gshop
 # project and a prepared app data folder (GPUI_CHECK_DATA) that are not in the repository.
 on:
+  push:
+    branches: [ci-release] # TEMP: verification run, removed before review
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
