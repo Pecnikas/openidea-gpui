@@ -15,15 +15,15 @@ mod mutate;
 mod panel;
 mod patch;
 mod rebaseplan;
-mod revtree;
 mod remotes;
-mod share;
-mod worktrees;
+mod revtree;
 mod rewrite;
+mod share;
 mod shelf;
 mod stash;
 mod submodules;
 mod sync;
+mod worktrees;
 
 pub use branchmenu::rows as branch_menu_rows;
 pub use checks::{Check, Sender as ChecksSender};
@@ -33,17 +33,17 @@ pub use history::{HistoryRow, HistoryTab};
 pub use log::LogPanel;
 pub use merge::{ConflictsDialog, How};
 pub use panel::{ExtraAction, GitBar};
-pub use worktrees::{
-    NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
-};
 pub use patch::{ApplyPatchDialog, open_apply_patch};
 pub use rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};
-pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
 pub use revtree::RevisionBrowser;
+pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use shelf::ShelfPanel;
 pub use stash::StashPanel;
 pub use sync::{Mode as SyncMode, SyncDialog};
+pub use worktrees::{
+    NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
+};
 
 use crate::backend::{Backend, BackendEvent};
 use crate::prompt::{Choice, Level, Prompt};
@@ -77,7 +77,17 @@ pub enum GitEvent {
     MergeMessage(String),
     TextFilterCleared,
     /// A push finished; what the forges offer after one (Create Merge Request) hangs on it.
-    Pushed,
+    Pushed(PushTarget),
+    /// The remotes are not what they were (Manage Remotes, or `git remote` outside the IDE): which GitLab or
+    /// GitHub project they name may have changed.
+    RemotesChanged,
+}
+
+/// Where a push went: the remote (empty when the push named none) and the branch on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushTarget {
+    pub remote: String,
+    pub branch: String,
 }
 
 impl EventEmitter<GitEvent> for Git {}
@@ -694,8 +704,13 @@ impl Git {
         let set_upstream = self.info.as_ref().is_some_and(|i| i.upstream.is_none());
         let op = RemoteOp::Push { force_with_lease: false, set_upstream, tags: None, force: false, no_verify: false };
         let ahead = self.info.as_ref().map_or(0, |i| i.ahead as usize);
-        let to = self.info.as_ref().and_then(|i| i.upstream.clone()).unwrap_or_else(|| "the remote".into());
-        self.pushed(op, push_notice(ahead, &to), cx);
+        let upstream = self.info.as_ref().and_then(|i| i.upstream.clone());
+        let pushed = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+            Some((remote, branch)) => PushTarget { remote: remote.to_owned(), branch: branch.to_owned() },
+            None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
+        };
+        let to = upstream.unwrap_or_else(|| "the remote".into());
+        self.pushed(op, push_notice(ahead, &to), pushed, cx);
     }
 
     /// What the Push dialog shows: where the branch goes and the commits that go with it.
@@ -727,7 +742,12 @@ impl Git {
     pub fn outgoing(&self, remote: String, target: String, cx: &App) -> Task<IdeResult<Vec<Commit>>> {
         self.backend.call(cx, move |host, w| async move {
             let log = |range: String| {
-                vcs::vcs_log(&host, &w, None, LogQuery { range: Some(range), skip: 0, limit: 200, ..Default::default() })
+                vcs::vcs_log(
+                    &host,
+                    &w,
+                    None,
+                    LogQuery { range: Some(range), skip: 0, limit: 200, ..Default::default() },
+                )
             };
             match log(format!("{remote}/{target}..HEAD")).await {
                 Ok(commits) => Ok(commits),
@@ -739,11 +759,13 @@ impl Git {
     pub fn push_with(&mut self, plan: PushPlan, options: PushOptions, cx: &mut Context<Self>) {
         let tags = options.tags;
         let remote = options.remote.filter(|r| *r != plan.remote);
-        let target = if remote.is_some() { options.target.or_else(|| Some(plan.target.clone())) } else { options.target };
-        let (count, to) = (
-            plan.commits.len(),
-            format!("{}/{}", remote.as_deref().unwrap_or(&plan.remote), target.as_deref().unwrap_or(&plan.target)),
-        );
+        let target =
+            if remote.is_some() { options.target.or_else(|| Some(plan.target.clone())) } else { options.target };
+        let pushed = PushTarget {
+            remote: remote.clone().unwrap_or_else(|| plan.remote.clone()),
+            branch: target.clone().unwrap_or_else(|| plan.target.clone()),
+        };
+        let (count, to) = (plan.commits.len(), format!("{}/{}", pushed.remote, pushed.branch));
         let op = match target {
             None => RemoteOp::Push {
                 force_with_lease: options.force_with_lease,
@@ -767,7 +789,7 @@ impl Git {
                 inspected: None,
             },
         };
-        self.pushed(op, push_notice(count, &to), cx);
+        self.pushed(op, push_notice(count, &to), pushed, cx);
     }
 
     fn notify_update(&self, count: usize, rebase: bool, cx: &mut Context<Self>) {
@@ -793,10 +815,10 @@ impl Git {
         }
     }
 
-    fn pushed(&mut self, op: RemoteOp, notice: String, cx: &mut Context<Self>) {
+    fn pushed(&mut self, op: RemoteOp, notice: String, target: PushTarget, cx: &mut Context<Self>) {
         self.remote_tracked("Pushing\u{2026}", op, false, cx, move |this, _, cx| {
             this.done(notice, cx);
-            cx.emit(GitEvent::Pushed);
+            cx.emit(GitEvent::Pushed(target));
         });
     }
 

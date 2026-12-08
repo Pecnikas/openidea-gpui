@@ -271,9 +271,15 @@ impl CloneDialog {
         cx.notify();
     }
 
+    /// `parent/<project path>`, when the server's project path is one plain folder name; any
+    /// other path (absolute, `..`, nested) is never joined, so the default stays in `parent`.
     fn default_directory(&self) -> PathBuf {
         let name = self.selected().map(|p| p.path.clone()).unwrap_or_default();
-        self.parent.join(name)
+        let mut parts = std::path::Path::new(&name).components();
+        match (parts.next(), parts.next()) {
+            (Some(std::path::Component::Normal(name)), None) => self.parent.join(name),
+            _ => self.parent.clone(),
+        }
     }
 
     pub fn select(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
