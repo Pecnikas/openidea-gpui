@@ -114,3 +114,30 @@ fn reset_to_default_restores_the_original_key(cx: &mut TestAppContext) {
     apply(&mut rig, &draft);
     assert_eq!(keys_for(&mut rig, &GoToLine), ["Meta+L"]);
 }
+
+#[gpui_kit::test]
+fn the_save_all_row_is_bound_to_save_all(cx: &mut TestAppContext) {
+    let (mut rig, _draft, _view) = setup(cx);
+    assert_eq!(keys_for(&mut rig, &ide_gpui::workspace::SaveAll), ["Meta+S"]);
+}
+
+#[gpui_kit::test]
+fn the_selected_custom_keymap_supplies_and_receives_the_overrides(cx: &mut TestAppContext) {
+    let (mut rig, draft, view) = setup(cx);
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            let scope = ide_gpui::settings::PageScope::Global;
+            d.set("keymap", serde_json::json!("custom.mine"), scope, cx);
+            let mine = serde_json::json!({"custom.mine": {"name": "Mine", "parent": "intellij-macos",
+                "overrides": {"navigate.gotoLine": ["Ctrl+Alt+L"]}}});
+            d.set("customKeymaps", mine, scope, cx);
+        })
+    });
+    apply(&mut rig, &draft);
+    assert_eq!(keys_for(&mut rig, &GoToLine), ["Ctrl+Alt+L"]);
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.assign("navigate.gotoLine", "Ctrl+Alt+K".into(), window, cx)));
+    apply(&mut rig, &draft);
+    assert_eq!(keys_for(&mut rig, &GoToLine), ["Ctrl+Alt+L", "Ctrl+Alt+K"]);
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(!text.contains("keymapOverrides") && text.contains("Ctrl+Alt+K"), "{text}");
+}

@@ -24,7 +24,7 @@ use crate::search::{FindInFiles, ResultDown, ResultOpen, ResultUp};
 use crate::tree;
 use crate::workspace::{
     CloseNotifications, CloseTab, NextSplitter, NextTab, OpenFolder, PrevSplitter, PrevTab, Quit, ReopenClosedTab,
-    Save, SplitRight,
+    SaveAll, SplitRight,
 };
 use gpui_kit::component::input::{
     GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ToggleCodeActions,
@@ -210,7 +210,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-shift-c", RecentChanges, ws),
         KeyBinding::new("cmd-delete", RefactorSafeDelete, ed),
         // file.save, file.openProject, editor.closeTab
-        KeyBinding::new("cmd-s", Save, ws),
+        KeyBinding::new("cmd-s", SaveAll, ws),
         KeyBinding::new("cmd-shift-alt-o", OpenFolder, ws),
         KeyBinding::new("cmd-w", CloseTab, ws),
         // navigate.gotoTest takes ⇧⌘T as in IntelliJ; editor.reopenClosedTab moves to ⌥⇧⌘T.
@@ -401,7 +401,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
     use crate::bookmarks as bm;
     vec![
         a::<crate::settings::OpenSettings>("File", "file.settings", "Settings\u{2026}"),
-        a::<Save>("File", "file.save", "Save All"),
+        a::<SaveAll>("File", "file.save", "Save All"),
         a::<OpenFolder>("File", "file.openProject", "Open\u{2026}"),
         a::<CloseTab>("File", "editor.closeTab", "Close Tab"),
         a::<ReopenClosedTab>("File", "editor.reopenClosedTab", "Reopen Closed Tab"),

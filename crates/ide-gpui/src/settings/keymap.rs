@@ -37,7 +37,12 @@ pub fn set_defaults(defaults: &[KeyBinding], cx: &mut App) {
 
 /// The overrides the settings hold now.
 fn saved_overrides(cx: &App) -> Overrides {
-    crate::backend::Backend::settings(cx).map(|s| s.keymap_overrides).unwrap_or_default()
+    crate::backend::Backend::settings(cx)
+        .map(|s| match s.custom_keymaps.get(&s.keymap) {
+            Some(custom) => custom.overrides.clone(),
+            None => s.keymap_overrides,
+        })
+        .unwrap_or_default()
 }
 
 /// Brings the live key bindings in line with the saved overrides (after Apply or a hand edit).
@@ -304,7 +309,19 @@ impl KeymapView {
 
     /// The overrides the dialog holds now (applied or not).
     pub fn overrides(&self, cx: &App) -> Overrides {
-        parse(&self.draft.read(cx).get(KEY, PageScope::Global))
+        let draft = self.draft.read(cx);
+        match self.custom(cx) {
+            Some((_, custom)) => parse(&custom["overrides"]),
+            None => parse(&draft.get(KEY, PageScope::Global)),
+        }
+    }
+
+    /// The user keymap the settings select, with its id: its overrides replace `keymapOverrides`.
+    fn custom(&self, cx: &App) -> Option<(String, Json)> {
+        let draft = self.draft.read(cx);
+        let id = draft.get("keymap", PageScope::Global).as_str()?.to_owned();
+        let custom = draft.get("customKeymaps", PageScope::Global).get(&id)?.clone();
+        Some((id, custom))
     }
 
     fn entry(&self, id: &str) -> Option<&KeymapAction> {
@@ -322,7 +339,14 @@ impl KeymapView {
 
     fn store(&self, overrides: Overrides, cx: &mut Context<Self>) {
         let value = serde_json::to_value(overrides).unwrap_or_default();
-        self.draft.update(cx, |d, cx| d.set(KEY, value, PageScope::Global, cx));
+        if let Some((id, mut custom)) = self.custom(cx) {
+            custom["overrides"] = value;
+            let mut all = self.draft.read(cx).get("customKeymaps", PageScope::Global);
+            all[&id] = custom;
+            self.draft.update(cx, |d, cx| d.set("customKeymaps", all, PageScope::Global, cx));
+        } else {
+            self.draft.update(cx, |d, cx| d.set(KEY, value, PageScope::Global, cx));
+        }
     }
 
     /// Starts recording a shortcut for `id`.
