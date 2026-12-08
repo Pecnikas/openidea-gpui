@@ -14,9 +14,9 @@ pub fn token_at(text: &str, caret: usize) -> Option<(char, usize, &str)> {
     (matches!(sigil, '/' | '@') && !rest.contains('@')).then_some((sigil, start, rest))
 }
 
-/// The shell command of a `!command` message.
+/// The shell command of a `!command` message, which must start with the `!` itself.
 pub fn shell_command(text: &str) -> Option<&str> {
-    let command = text.trim().strip_prefix('!')?.trim();
+    let command = text.strip_prefix('!')?.trim();
     (!command.is_empty()).then_some(command)
 }
 
@@ -85,7 +85,8 @@ mod tests {
         assert_eq!(token_at("mail a@b", 8), None, "inside a word");
         assert_eq!(token_at("@src/ma", 7), Some(('@', 0, "src/ma")));
         assert_eq!(token_at("\u{e9}t\u{e9} @x", 8), Some(('@', 6, "x")), "byte offsets");
-        assert_eq!(shell_command("  !echo hi "), Some("echo hi"));
+        assert_eq!(shell_command("!echo hi "), Some("echo hi"));
+        assert_eq!(shell_command(" !echo hi"), None);
         assert_eq!(shell_command("!"), None);
     }
 

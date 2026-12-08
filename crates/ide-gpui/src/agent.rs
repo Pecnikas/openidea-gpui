@@ -920,7 +920,8 @@ impl AgentPanel {
         if self.pinned.is_some() && self.selected_task().is_none() {
             return;
         }
-        let text = self.composer.read(cx).value().trim().to_owned();
+        let raw = self.composer.read(cx).value().to_string();
+        let text = raw.trim().to_owned();
         if text.is_empty() && self.files.is_empty() && self.images.is_empty() {
             return;
         }
@@ -929,7 +930,10 @@ impl AgentPanel {
         if !text.is_empty() && self.sent.last() != Some(&text) {
             self.sent.push(text.clone());
         }
-        if let Some(command) = composer::shell_command(&text) {
+        if self.files.is_empty()
+            && self.images.is_empty()
+            && let Some(command) = composer::shell_command(&raw)
+        {
             self.error = None;
             self.run_shell(command.to_owned(), cx);
             self.composer.update(cx, |c, cx| c.set_value("", window, cx));
