@@ -625,6 +625,7 @@ impl Workspace {
                 cx.new(|cx| DebugPanel::new(weak.clone(), debugger.clone(), breakpoints.clone(), window, cx)).into(),
             ),
         ];
+        let rubies = status_bar.read(cx).rubies().clone();
         let subscriptions = vec![
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
@@ -638,6 +639,12 @@ impl Workspace {
                 crate::db::DatabaseEvent::OpenConsole(source) => this.open_db_console(source.clone(), window, cx),
                 crate::db::DatabaseEvent::OpenTable(source, schema, table) => {
                     this.open_db_table(source.clone(), schema.clone(), table.clone(), window, cx)
+                }
+            }),
+            // A change of the project Ruby starts a new IRB on it.
+            cx.subscribe(&rubies, |this, _, event: &crate::rubies::RubiesEvent, cx| {
+                if let crate::rubies::RubiesEvent::Selected(_) = event {
+                    crate::irb::restart_if_running(this, cx);
                 }
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
