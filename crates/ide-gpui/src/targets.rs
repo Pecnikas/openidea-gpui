@@ -1268,17 +1268,30 @@ pub fn title(t: &Target) -> String {
     }
 }
 
-/// A TypeScript file that is not a test or a declaration file runs as a script (`Run 'index.ts'`).
+/// A TypeScript file that is not a test or a declaration file runs as a script (`Run 'index.ts'`). A `.tsx` file
+/// counts by its name here; [`script_in`] also asks that it has no JSX.
 pub fn script(rel: &str) -> Option<Target> {
     let name = Path::new(rel).file_name()?.to_str()?;
     let ext = Path::new(rel).extension()?.to_str()?;
     let declaration = [".d.ts", ".d.mts", ".d.cts"].iter().any(|d| name.ends_with(d));
-    (matches!(ext, "ts" | "mts" | "cts") && !declaration && !js_is_test_file(rel)).then(|| Target {
+    (matches!(ext, "ts" | "mts" | "cts" | "tsx") && !declaration && !js_is_test_file(rel)).then(|| Target {
         row: 0,
         kind: Kind::Main,
         name: name.to_owned(),
         path: Vec::new(),
     })
+}
+
+/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX.
+pub fn script_in(rel: &str, text: &str) -> Option<Target> {
+    script(rel).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
+}
+
+/// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
+/// Type arguments (`Array<T>`) and comparisons have none of these.
+pub fn has_jsx(text: &str) -> bool {
+    static JSX: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"</[A-Za-z>]|/>|<>").unwrap());
+    text.lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| JSX.is_match(l))
 }
 
 fn is_script(t: &Target) -> bool {
@@ -1359,7 +1372,9 @@ pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
     let bin = |name: &str| {
         package.ancestors().take_while(inside).map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file())
     };
-    let (command, args) = match ts_runtime(NODE_VERSION.get().and_then(|v| v.as_deref()), bin("tsx"), bin("ts-node")) {
+    // Node's type stripping does not take `.tsx` files.
+    let node = NODE_VERSION.get().and_then(|v| v.as_deref()).filter(|_| !rel.ends_with(".tsx"));
+    let (command, args) = match ts_runtime(node, bin("tsx"), bin("ts-node")) {
         TsRuntime::Node => ("node".to_owned(), vec![arg]),
         TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
         TsRuntime::Runner(path) => (path.to_string_lossy().into_owned(), vec![arg]),
@@ -1639,7 +1654,6 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 let text = text.map_or_else(|| std::fs::read_to_string(file).unwrap_or_default(), str::to_owned);
                 return crate::python::target_config(target, file, rel, &text);
             }
-            "ts" | "mts" | "cts" if is_script(target) => return script_config(target, file, rel),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
                 let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
                 let mut args = vec![if vitest { "vitest" } else { "jest" }.to_owned()];
@@ -1650,6 +1664,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 }
                 ("node", "npx", args, true, None)
             }
+            "ts" | "mts" | "cts" | "tsx" if is_script(target) => return script_config(target, file, rel),
             "php" => {
                 let mut args = vec!["vendor/bin/phpunit".to_owned(), rel.to_owned()];
                 if target.kind == Kind::Test {
@@ -1776,7 +1791,7 @@ mod tests {
         let t = script("src/index.ts").unwrap();
         assert_eq!((t.kind, t.name.as_str(), title(&t).as_str()), (Kind::Main, "index.ts", "Run 'index.ts'"));
         assert!(script("src/a.mts").is_some() && script("src/a.cts").is_some());
-        for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.tsx", "src/a.js", "src/a.rs"] {
+        for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.test.tsx", "src/a.js", "src/a.rs"] {
             assert!(script(no).is_none(), "{no}");
         }
         let main = Target { row: 1, kind: Kind::Main, name: "main".into(), path: Vec::new() };
@@ -1801,6 +1816,32 @@ mod tests {
         assert_eq!(ts_runtime(Some("v20.0.0"), None, None), TsRuntime::Npx);
         assert_eq!(ts_runtime(None, Some(tsx.clone()), None), TsRuntime::Runner(tsx));
         assert_eq!(ts_runtime(None, None, None), TsRuntime::Npx);
+    }
+
+    #[test]
+    fn a_tsx_file_runs_as_a_script_only_without_jsx_and_never_with_node_stripping() {
+        assert!(has_jsx("export const A = () => <div>{1}</div>;"));
+        assert!(has_jsx("return <Card title=\"x\" />;"));
+        assert!(has_jsx("return <>{a}</>;"));
+        assert!(!has_jsx("const xs: Array<number> = [];\nif (a < b && c > d) {}\n// </div>\n"));
+        assert_eq!(script_in("src/cli.tsx", "console.log(1 as number);\n").map(|t| t.name), Some("cli.tsx".into()));
+        assert!(script_in("src/App.tsx", "export const A = () => <div />;\n").is_none());
+        assert!(script_in("src/a.test.tsx", "console.log(1);\n").is_none());
+        assert!(script_in("src/a.d.ts", "").is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let file = dir.path().join("src/cli.tsx");
+        std::fs::write(&file, "").unwrap();
+        let target = script("src/cli.tsx").unwrap();
+        let c = config(&target, &file, "src/cli.tsx").unwrap();
+        assert_eq!((c.command.as_str(), c.args.clone()), ("npx", vec!["tsx".to_owned(), "src/cli.tsx".into()]));
+        let tsx = dir.path().join("node_modules/.bin/tsx");
+        std::fs::create_dir_all(tsx.parent().unwrap()).unwrap();
+        std::fs::write(&tsx, "").unwrap();
+        let c = config(&target, &file, "src/cli.tsx").unwrap();
+        assert_eq!((c.command, c.debug_adapter.as_deref()), (tsx.to_string_lossy().into_owned(), Some("js-debug")));
     }
 
     #[test]

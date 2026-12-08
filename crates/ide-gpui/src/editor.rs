@@ -1404,6 +1404,44 @@ impl DocView {
         );
     }
 
+    /// What Run Context Configuration runs here: the test or suite on the caret's line, else the file's `main` or first
+    /// suite, else the file itself when it runs as a script (a TypeScript file).
+    pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
+        if !crate::targets::has_language(&self.path) {
+            return None;
+        }
+        let rel = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
+        let rel = rel.to_string_lossy();
+        let state = self.state.read(cx);
+        let text = state.text().to_string();
+        let found = crate::targets::find(&rel, &text);
+        let row = state.cursor_position().line;
+        let kinds = [crate::targets::Kind::Test, crate::targets::Kind::Suite];
+        let found_at = |kind| found.iter().find(|t| t.kind == kind);
+        let target = found
+            .iter()
+            .find(|t| t.row == row && kinds.contains(&t.kind))
+            .or_else(|| found_at(crate::targets::Kind::Main))
+            .or_else(|| found_at(crate::targets::Kind::Suite))
+            .cloned()
+            .or_else(|| crate::targets::script_in(&rel, &text));
+        if target.as_ref().is_some_and(|t| crate::targets::script(&t.name).is_some()) {
+            crate::targets::warm_node_version();
+        }
+        target
+    }
+
+    /// Run or Debug [`Self::context_target`] as its play icon would.
+    pub fn run_context(&mut self, debug: bool, cx: &mut Context<Self>) {
+        let Some(target) = self.context_target(cx) else { return };
+        let Some(config) = crate::decor::target_config(self, target.row, &target, cx) else { return };
+        if debug && !crate::targets::can_debug(&target, &config) {
+            return;
+        }
+        let config = Box::new(config);
+        cx.emit(if debug { DocEvent::Debug(config) } else { DocEvent::Run(config) });
+    }
+
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let range = {
             let s = self.state.read(cx);
@@ -2996,6 +3034,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::RunContext, _, cx| this.run_context(false, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::DebugContext, _, cx| this.run_context(true, cx)))
             .on_action(
                 cx.listener(|this, _: &crate::templates::InsertLiveTemplate, w, cx| this.insert_live_template(w, cx)),
             )

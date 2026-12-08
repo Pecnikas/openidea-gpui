@@ -78,3 +78,53 @@ fn run_index_ts_of_the_fixture() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Run 'index.ts' and Debug 'index.ts' in the editor's context menu, and Run/Debug Context Configuration run the file as
+/// a script from its package folder; a TSX component has no such entries.
+#[gpui_kit::test]
+fn the_editor_menu_runs_and_debugs_a_ts_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(
+        cx,
+        &[
+            ("package.json", b"{}"),
+            ("src/index.ts", b"console.log('Total');\n"),
+            ("src/App.tsx", b"export const App = () => <div />;\n"),
+        ],
+    );
+    let view = open(&mut rig, "src/index.ts");
+    let name = view.read_with(&rig.cx, |v, cx| v.context_target(cx).map(|t| ide_gpui::targets::label(&t)));
+    assert_eq!(name.as_deref(), Some("index.ts"));
+    let labels = |name: &str| {
+        let list = ide_gpui::ctxmenu::with_run_items(ide_gpui::ctxmenu::entries(false, false, false), name);
+        list.iter().filter_map(|e| e.label().map(str::to_owned)).collect::<Vec<_>>()
+    };
+    let list = labels("index.ts");
+    let at = list.iter().position(|l| l == "Run 'index.ts'").expect("Run 'index.ts'");
+    assert_eq!(list[at + 1], "Debug 'index.ts'");
+    assert_eq!(list[at + 2], "Split Right");
+
+    let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let s = started.clone();
+    rig.cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, e: &ide_gpui::editor::DocEvent, _| match e {
+            ide_gpui::editor::DocEvent::Run(c) => s.borrow_mut().push(("run", c.kind.clone(), c.args.clone())),
+            ide_gpui::editor::DocEvent::Debug(c) => s.borrow_mut().push(("debug", c.kind.clone(), c.args.clone())),
+            _ => {}
+        })
+        .detach()
+    });
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes("ctrl-shift-r");
+    rig.cx.simulate_keystrokes("ctrl-shift-d");
+    rig.cx.run_until_parked();
+    let started = started.borrow().clone();
+    assert_eq!(
+        started.iter().map(|(how, kind, _)| (*how, kind.as_str())).collect::<Vec<_>>(),
+        [("run", "node"), ("debug", "node")]
+    );
+    assert!(started[0].2.last().is_some_and(|a| a == "src/index.ts"), "{started:?}");
+
+    let app = open(&mut rig, "src/App.tsx");
+    assert!(app.read_with(&rig.cx, |v, cx| v.context_target(cx)).is_none());
+}

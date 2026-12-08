@@ -989,9 +989,10 @@ mod tests {
 
     #[test]
     fn the_editor_menu_offers_execute_selection_in_python_files_only() {
-        let last = |python| crate::ctxmenu::entries(false, false, python).last().and_then(|e| e.label());
-        assert_eq!(last(true), Some("Execute Selection in Python Console"));
-        assert_ne!(last(false), Some("Execute Selection in Python Console"));
+        let last =
+            |python| crate::ctxmenu::entries(false, false, python).last().and_then(|e| e.label().map(str::to_owned));
+        assert_eq!(last(true), Some("Execute Selection in Python Console".into()));
+        assert_ne!(last(false), Some("Execute Selection in Python Console".into()));
     }
 
     #[test]
