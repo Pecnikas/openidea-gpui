@@ -994,6 +994,10 @@ pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSet
     if module == "flask"
         && let Some(run) = launch.args.iter().position(|a| a == "run")
     {
+        // Flask takes the last of `--debugger` / `--no-debugger` (`--reload` / `--no-reload`).
+        let on = |a: &String| a == "--debugger" || (!attach && a == "--reload");
+        let kept: Vec<String> = launch.args.drain(run + 1..).filter(|a| !on(a)).collect();
+        launch.args.extend(kept);
         let off = ["--no-debugger"].into_iter().chain((!attach).then_some("--no-reload"));
         let missing: Vec<String> = off.filter(|a| !launch.args.iter().any(|x| x == a)).map(str::to_owned).collect();
         launch.args.splice(run + 1..run + 1, missing);
@@ -1580,7 +1584,14 @@ mod tests {
         apply_debugger_settings(&mut uvicorn, &settings);
         assert_eq!(uvicorn.args, ["main:app"]);
 
+        let mut flask = debugpy(Some("flask"), &["run", "--reload", "--debugger", "--port", "5001"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["run", "--no-debugger", "--no-reload", "--port", "5001"], "the IDE's choice wins");
+
         settings.python.attach_subprocess = true;
+        let mut flask = debugpy(Some("flask"), &["run", "--reload", "--debugger"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["run", "--no-debugger", "--reload"]);
         let mut flask = debugpy(Some("flask"), &["run", "--no-debugger"]);
         apply_debugger_settings(&mut flask, &settings);
         assert_eq!(flask.args, ["run", "--no-debugger"], "the reloader stays and no flag is doubled");
