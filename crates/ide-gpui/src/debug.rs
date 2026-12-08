@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 mod memory;
-pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, stack_line};
+pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};
 
 const RESTRICTED: &str = "Debugging is off in restricted mode. Trust the project to debug.";
 const MAX_CONSOLE: usize = 2000;

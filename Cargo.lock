@@ -6770,6 +6770,7 @@ dependencies = [
  "ide-jvm-inspect",
  "ide-language",
  "ide-lsp",
+ "ide-profiler",
  "ide-run",
  "ide-sdk",
  "ide-search",

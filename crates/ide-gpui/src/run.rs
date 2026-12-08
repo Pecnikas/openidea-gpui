@@ -1946,6 +1946,24 @@ impl Render for RunBar {
                             )
                         },
                     )
+                    .when_some(
+                        selected.clone().filter(crate::profiler::supports).filter(|_| go && !running),
+                        |d, config| {
+                            let text = format!("Profile '{}'", config.name);
+                            d.child(
+                                crate::titlebar::popup_row("run-profile", Some("profile"), text.into(), None, cx)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = None;
+                                        let config = config.clone();
+                                        this.workspace
+                                            .update(cx, |w, cx| {
+                                                crate::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx)
+                                            })
+                                            .ok();
+                                    })),
+                            )
+                        },
+                    )
                     .child(row("run-new", "New Configuration\u{2026}", true, cx).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.menu = None;

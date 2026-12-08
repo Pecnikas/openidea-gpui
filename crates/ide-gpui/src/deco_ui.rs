@@ -350,6 +350,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         Run,
         Debug,
         Coverage,
+        Profile,
     }
     let item = |id: &'static str, label: String, how: How, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
         div()
@@ -367,6 +368,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                     How::Run => crate::editor::DocEvent::Run(config),
                     How::Debug => crate::editor::DocEvent::Debug(config),
                     How::Coverage => crate::editor::DocEvent::Coverage(config),
+                    How::Profile => crate::editor::DocEvent::Profile(config),
                 });
                 cx.notify();
             }))
@@ -394,7 +396,10 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         .child(item("run-item", format!("Run '{name}'"), How::Run, config.clone(), cx))
         .child(item("debug-item", format!("Debug '{name}'"), How::Debug, config.clone(), cx))
         .when(crate::coverage::supports(&config), |d| {
-            d.child(item("coverage-item", format!("Run '{name}' with Coverage"), How::Coverage, config, cx))
+            d.child(item("coverage-item", format!("Run '{name}' with Coverage"), How::Coverage, config.clone(), cx))
+        })
+        .when(crate::profiler::supports(&config), |d| {
+            d.child(item("profile-item", format!("Profile '{name}'"), How::Profile, config, cx))
         });
     Some(
         deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))

@@ -154,6 +154,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
     });
     on!(configured, crate::coverage::RunWithCoverage, |this, _, cx| crate::coverage::run_selected(this, cx));
+    on!(configured, crate::profiler::RunWithProfiler, |this, _, cx| {
+        crate::profiler::run_selected(this, ide_profiler::ProfileMode::Cpu, cx)
+    });
+    on!(configured, crate::profiler::ProfileAllocations, |this, _, cx| {
+        crate::profiler::run_selected(this, ide_profiler::ProfileMode::Allocations, cx)
+    });
+    on!(project.is_some(), crate::profiler::OpenProfilerSnapshot, |this, window, cx| {
+        crate::profiler::pick_snapshot(this, window, cx)
+    });
     on!(project.is_some(), crate::coverage::ImportCoverageReport, |this, window, cx| {
         this.show_tool(ToolId::Coverage, cx);
         this.coverage().update(cx, |c, cx| c.pick_import(window, cx))
@@ -280,6 +289,8 @@ pub fn menus() -> Vec<Menu> {
     let mut run = vec![
         MenuItem::action("Run", RunSelected),
         MenuItem::action("Run with Coverage", crate::coverage::RunWithCoverage),
+        MenuItem::action("Profile", crate::profiler::RunWithProfiler),
+        MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::separator(),
@@ -290,6 +301,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Import Coverage Report\u{2026}", crate::coverage::ImportCoverageReport),
         MenuItem::action("Show Coverage", crate::coverage::ShowCoverage),
         MenuItem::action("Hide Coverage", crate::coverage::HideCoverage),
+        MenuItem::action("Open Profiler Snapshot\u{2026}", crate::profiler::OpenProfilerSnapshot),
     ];
     let debug = debug_items();
     if !debug.is_empty() {

@@ -62,6 +62,7 @@ pub mod outline;
 pub mod problems;
 pub mod findbar;
 pub mod todo;
+pub mod profiler;
 pub mod prompt;
 pub mod pullup;
 pub mod quick;

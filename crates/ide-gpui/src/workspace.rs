@@ -594,6 +594,10 @@ impl Workspace {
                         let config = (**config).clone();
                         crate::coverage::run(this, config, cx);
                     }
+                    AreaEvent::Profile(config) => {
+                        let config = (**config).clone();
+                        crate::profiler::run(this, config, ide_profiler::ProfileMode::Cpu, cx);
+                    }
                     AreaEvent::Debug(config) => {
                         let debugger = this.debugger.clone();
                         let config = (**config).clone();

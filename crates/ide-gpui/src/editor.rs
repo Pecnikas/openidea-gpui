@@ -61,6 +61,8 @@ pub enum DocEvent {
     Debug(Box<ide_run::RunConfig>),
     /// Run with Coverage.
     Coverage(Box<ide_run::RunConfig>),
+    /// Run with Profiler.
+    Profile(Box<ide_run::RunConfig>),
     Saved,
     SaveFailed(String),
     Refactoring {
@@ -2685,6 +2687,7 @@ pub enum AreaEvent {
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
     Coverage(Box<ide_run::RunConfig>),
+    Profile(Box<ide_run::RunConfig>),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3703,6 +3706,7 @@ impl EditorArea {
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
             DocEvent::Coverage(config) => cx.emit(AreaEvent::Coverage(config.clone())),
+            DocEvent::Profile(config) => cx.emit(AreaEvent::Profile(config.clone())),
             DocEvent::Refactoring { id, redo } => {
                 let (id, redo) = (*id, *redo);
                 for tab in self.tabs.clone() {

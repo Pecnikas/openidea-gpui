@@ -20,6 +20,7 @@ futures.workspace = true
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
 ide-core.workspace = true
 ide-coverage.workspace = true
+ide-profiler.workspace = true
 ide-dap.workspace = true
 ide-jvm-inspect.workspace = true
 ide-github.workspace = true
