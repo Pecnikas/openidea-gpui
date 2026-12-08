@@ -254,6 +254,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("toolwindow-git", "expui/toolwindows/vcs"),
     ("toolwindow-gradle", "expui/toolwindows/gradle"),
     ("toolwindow-hierarchy", "expui/toolwindows/hierarchy"),
+    ("toolwindow-inspection", "expui/toolwindows/inspection"),
     ("toolwindow-notifications", "expui/toolwindows/notifications"),
     ("toolwindow-problems", "expui/toolwindows/problems"),
     ("toolwindow-project", "expui/toolwindows/project"),

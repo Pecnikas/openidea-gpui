@@ -169,6 +169,10 @@ pub fn bind(cx: &mut App) {
         // navigate.gotoTest takes ⇧⌘T as in IntelliJ; editor.reopenClosedTab moves to ⌥⇧⌘T.
         KeyBinding::new("cmd-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("cmd-alt-shift-t", ReopenClosedTab, ws),
+        // analyze.inspectFile and Run Inspection by Name, as in IntelliJ
+        KeyBinding::new("alt-shift-i", crate::inspect::InspectCurrentFile, ws),
+        KeyBinding::new("cmd-alt-shift-i", crate::inspect::RunInspectionByName, ws),
+        KeyBinding::new("alt-enter", crate::inspect::InspectionQuickFixes, Some("InspectionResults")),
         KeyBinding::new("cmd-q", Quit, ws),
         // toolwindow.project, find, commit, run, debug, problems, git, terminal
         KeyBinding::new("cmd-1", ViewProject, ws),

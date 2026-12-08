@@ -119,11 +119,12 @@ pub enum ToolId {
     Hierarchy,
     Todo,
     Gradle,
+    Inspection,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 14] = [
+    pub const ALL: [ToolId; 15] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -135,6 +136,7 @@ impl ToolId {
         ToolId::Debug,
         ToolId::Problems,
         ToolId::Todo,
+        ToolId::Inspection,
         ToolId::Git,
         ToolId::Hierarchy,
         ToolId::Gradle,
@@ -156,6 +158,7 @@ impl ToolId {
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
             ToolId::Gradle => "Gradle",
+            ToolId::Inspection => "Inspection Results",
         }
     }
 
@@ -189,6 +192,7 @@ impl ToolId {
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
             ToolId::Gradle => "toolwindow-gradle",
+            ToolId::Inspection => "toolwindow-inspection",
         }
     }
 
@@ -214,7 +218,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Gradle => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Gradle | ToolId::Inspection => None,
         }
     }
 }
@@ -383,6 +387,11 @@ impl Workspace {
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::Inspection,
+                cx.new(|cx| crate::inspect::InspectPanel::new(backend.clone(), editors.clone(), intel.clone(), cx))
+                    .into(),
+            ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -1336,6 +1345,7 @@ impl Workspace {
                 self.search_panel.update(cx, |p, cx| p.focus_query(cx));
                 return;
             }
+            ToolId::Inspection => self.inspection().read(cx).focus_handle().clone(),
             _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
@@ -2074,6 +2084,10 @@ impl Workspace {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
     }
 
+    pub fn inspection(&self) -> Entity<crate::inspect::InspectPanel> {
+        self.panel(ToolId::Inspection).downcast().expect("the inspection panel")
+    }
+
     pub fn problems(&self) -> Entity<ProblemsPanel> {
         self.panel(ToolId::Problems).downcast().expect("the problems panel")
     }
@@ -2122,6 +2136,18 @@ impl Render for Workspace {
                     this.editors.update(cx, |a, cx| a.close_active(window, cx))
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::inspect::InspectCode, window, cx| {
+                crate::inspect::choose_scope(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::inspect::InspectCurrentFile, window, cx| {
+                crate::inspect::inspect_current_file(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::inspect::RunInspectionByName, window, cx| {
+                crate::inspect::choose_by_name(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::inspect::CodeCleanup, window, cx| {
+                crate::inspect::cleanup_current(this, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::gototest::GotoTest, window, cx| {
                 crate::gototest::run(this, false, window, cx)
             }))
