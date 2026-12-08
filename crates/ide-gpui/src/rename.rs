@@ -118,9 +118,14 @@ fn begin(
         view.rename_dialog(old, window, cx);
         return;
     }
-    let all = text.to_string();
-    let old = all[primary.clone()].to_owned();
     let spans = spans.iter().map(offsets).collect();
+    begin_spans(view, primary, spans, cx);
+}
+
+/// Starts renaming the name at `primary` in place; `spans` are its other occurrences in the file.
+pub fn begin_spans(view: &mut DocView, primary: Range<usize>, spans: Vec<Range<usize>>, cx: &mut Context<DocView>) {
+    let all = view.state.read(cx).text().to_string();
+    let Some(old) = all.get(primary.clone()).map(str::to_owned) else { return };
     let others = linked_spans(spans, &primary, &all, &old);
     view.state.update(cx, |s, cx| {
         s.set_selected_range(primary.clone(), cx);

@@ -337,15 +337,31 @@ impl CodeActionProvider for Fixes {
         let wanted = self.cache.borrow().iter().find(|a| a.title == action.title).cloned();
         let Some(wanted) = wanted else { return Task::ready(Ok(())) };
         let (provider, slot) = (self.provider.clone(), self.slot.clone());
+        // An extraction's new name is renamed in place once the server's edit is in, as IDEA does.
+        let naming = [Only::Variable, Only::Constant, Only::Method].into_iter().any(|o| o.keeps(&wanted));
+        let view = self.provider.view();
         // The kit calls this inside `state.update`, so the state is read only once the task runs.
         cx.spawn(async move |cx| {
-            let ask = cx.update(|cx| {
-                let len = state.read(cx).text().len();
-                provider.ask(&slot, len, cx, move |host, w, _, doc| async move {
+            let (ask, before) = cx.update(|cx| {
+                let text = state.read(cx).text();
+                let (len, before) = (text.len(), naming.then(|| text.to_string()));
+                let ask = provider.ask(&slot, len, cx, move |host, w, _, doc| async move {
                     ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
-                })
+                });
+                (ask, before)
             });
-            ask.await
+            ask.await?;
+            let Some(before) = before else { return Ok(()) };
+            // The edit reaches the editor through the host's sync, possibly in more than one step.
+            for _ in 0..75 {
+                if cx.update(|cx| state.read(cx).text().to_string() != before) {
+                    break;
+                }
+                cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+            view.update(cx, |v, cx| crate::introduce::rename_introduced(v, &before, cx)).ok();
+            Ok(())
         })
     }
 }

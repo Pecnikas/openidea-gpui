@@ -40,6 +40,7 @@ pub mod hints;
 pub mod icons;
 pub mod importpaste;
 pub mod indent;
+pub mod introduce;
 pub mod inspect;
 pub mod javadebug;
 pub mod javadlg;
