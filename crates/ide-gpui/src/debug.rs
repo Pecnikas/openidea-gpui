@@ -117,6 +117,9 @@ pub struct Node {
     pub open: bool,
     /// Where the value is stored (DAP `memoryReference`): the Memory tab reads there.
     pub memory: Option<String>,
+    /// The adapter's name of a variable listed under another one (a map entry's `key` and `value`): requests about
+    /// it name this.
+    pub variable: Option<String>,
 }
 
 impl Node {
@@ -129,11 +132,34 @@ impl Node {
             children: None,
             open: false,
             memory: v.memory_reference,
+            variable: None,
         }
     }
 
     fn text(name: &str, value: String) -> Self {
-        Self { name: name.to_owned(), value, type_name: None, reference: 0, children: None, open: false, memory: None }
+        Self {
+            name: name.to_owned(),
+            value,
+            type_name: None,
+            reference: 0,
+            children: None,
+            open: false,
+            memory: None,
+            variable: None,
+        }
+    }
+
+    /// The name the adapter knows the variable by.
+    fn adapter_name(&self) -> &str {
+        self.variable.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
+fn label_entry(children: &mut [Node]) {
+    if let [key, value] = children {
+        key.variable = Some(std::mem::replace(&mut key.name, "key".into()));
+        value.variable = Some(std::mem::replace(&mut value.name, "value".into()));
     }
 }
 
@@ -959,10 +985,8 @@ impl Debugger {
                             Ok(vars) => vars.into_iter().map(Node::from).collect(),
                             Err(e) => vec![Node::text("error", e.message)],
                         };
-                        // A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
-                        if entry && children.len() == 2 {
-                            children[0].name = "key".into();
-                            children[1].name = "value".into();
+                        if entry {
+                            label_entry(&mut children);
                         }
                         node.children = Some(children);
                     }
@@ -1453,7 +1477,7 @@ impl Debugger {
         let Some(container) = node_at(&mut s.scopes, &path[..path.len() - 1]).map(|n| n.reference) else { return };
         let names: Vec<String> =
             (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
-        let Some(name) = names.last().cloned() else { return };
+        let Some(name) = node_at(&mut s.scopes, &path).map(|n| n.adapter_name().to_owned()) else { return };
         let label = watch_label(&names);
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             ops::debug::debug_data_breakpoint_info(&host, id, container, name, frame).await
@@ -4029,7 +4053,10 @@ mod tests {
         assert_eq!((level, text.as_str()), (Level::Error, "Hot Swap failed: add method not implemented"));
     }
 
-    use super::{DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, local_scopes, menu_rows, node_at};
+    use super::{
+        DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, label_entry, local_scopes, menu_rows,
+        node_at,
+    };
     use crate::ctxpop::Row;
     use ide_dap::DebugCapabilities;
 
@@ -4089,6 +4116,14 @@ mod tests {
             s.say(Kind::Out, &format!("{i}\n"));
         }
         assert_eq!((s.console.len(), s.console[0].text.as_str()), (MAX_CONSOLE, "10"));
+    }
+
+    #[test]
+    fn a_map_entry_s_fields_keep_their_adapter_names() {
+        let mut children = vec![Node::text("0", "\"a\"".into()), Node::text("1", "1".into())];
+        label_entry(&mut children);
+        let shown: Vec<_> = children.iter().map(|n| (n.name.as_str(), n.adapter_name())).collect();
+        assert_eq!(shown, [("key", "0"), ("value", "1")]);
     }
 
     #[test]
