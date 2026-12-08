@@ -3179,7 +3179,7 @@ impl Render for DebugPanel {
             (caps.disassemble || self.tab == DebugTab::Disassembly)
                 .then(|| tab("dbg-tab-disassembly", "Disassembly", DebugTab::Disassembly)),
             (self.tab == DebugTab::Breakpoints).then(|| tab("dbg-tab-bps", "Breakpoints", DebugTab::Breakpoints)),
-            has_heap.then(|| tab("dbg-tab-memory", "Memory", DebugTab::Heap)),
+            has_heap.then(|| tab("dbg-tab-heap", "Heap", DebugTab::Heap)),
             has_dump.then(|| tab("dbg-tab-dump", "Thread Dump", DebugTab::Dump)),
         ];
         let menu = self.debugger.read(cx).menu.clone().map(|(at, which)| {

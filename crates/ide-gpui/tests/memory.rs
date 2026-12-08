@@ -1,4 +1,4 @@
-//! The Debug window of a JVM session: the Memory tab (classes, filter, keyboard, instances and their fields) on the
+//! The Debug window of a JVM session: the Heap tab (classes, filter, keyboard, instances and their fields) on the
 //! host's answers, and the Thread Dump tab on a real JVM's `Thread.print` (`javac` and `java` from the PATH).
 #![cfg(unix)]
 
@@ -75,7 +75,7 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
     std::fs::write(&file, "class Main {}\n").unwrap();
     let dbg = jvm_session(&mut rig, &file);
 
-    click(&mut rig, "dbg-tab-memory");
+    click(&mut rig, "dbg-tab-heap");
     // Showing the tab loads the classes; the host has no such session.
     rig.until("the first load", |cx| dbg.read_with(cx, |d, _| !d.heap_loading()));
     let note = dbg.read_with(&rig.cx, |d, _| d.heap().note(true)).unwrap_or_default();

@@ -941,6 +941,8 @@ impl CompletionProvider for Provider {
         let coordinates = self
             .view
             .upgrade()
+            // Insert Live Template asks from inside the editor's own update, which a read of the view would panic in.
+            .filter(|_| !only_templates)
             .and_then(|v| v.read(cx).path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .filter(|n| ide_workspace::dependencies::gradle::is_gradle_file(n))
             .map(|_| text.to_string());
