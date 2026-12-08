@@ -68,10 +68,9 @@ impl Git {
             return Task::ready(Err((IdeError::invalid("No project is open"), None)));
         };
         let init = !matches!(self.repo, super::RepoState::Repo) && form.files.is_none();
-        let has_remote = self.remotes.iter().find(|r| r.name == form.remote.trim()).map(|r| r.url.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let mut created = form.resume.clone();
-            let result = share_steps(&host, &w, root, init, has_remote, forge, &form, &mut created).await;
+            let result = share_steps(&host, &w, root, init, forge, &form, &mut created).await;
             Ok(result.map_err(|e| (e, created)))
         });
         cx.spawn(async move |this, cx| {
@@ -82,43 +81,67 @@ impl Git {
     }
 
     /// Checks the name, creates the local repository when there is none and lists the files the initial commit
-    /// would hold (none when the branch has a commit already), without committing anything.
-    pub fn share_files(&mut self, forge: Arc<dyn Forge>, form: ShareForm, cx: &mut Context<Self>) -> Task<IdeResult<Vec<String>>> {
-        let Some(root) = self.key.clone() else { return Task::ready(Err(IdeError::invalid("No project is open"))) };
+    /// would hold (none when the branch has a commit already), without committing anything. Whether this call made
+    /// the `.git` folder comes back with the files.
+    pub fn share_files(
+        &mut self,
+        forge: Arc<dyn Forge>,
+        form: ShareForm,
+        cx: &mut Context<Self>,
+    ) -> Task<(bool, IdeResult<Vec<String>>)> {
+        let Some(root) = self.key.clone() else {
+            return Task::ready((false, Err(IdeError::invalid("No project is open"))));
+        };
         let init = !matches!(self.repo, super::RepoState::Repo);
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let full = form.full_name();
-            let account = form.account.clone();
-            let exists = ide_host::ops::blocking(move || forge.repo_exists(&account, &full)).await?;
-            if exists {
-                return Err(IdeError::invalid(format!("Repository {} already exists", form.full_name())));
-            }
-            if init {
-                vcs::vcs_init(&host, &w, root.clone()).await?;
-            }
-            check_root(&host, &w, &root).await?;
-            let branch = vcs::vcs_branch_info(&host, &w, None).await?;
-            branch.head.ok_or_else(|| IdeError::invalid("Check out a branch first"))?;
-            if branch.head_commit.is_some() {
-                return Ok(Vec::new());
-            }
-            let files: Vec<String> = ide_host::ops::vcs::vcs_status(&host, &w)
-                .await?
-                .into_iter()
-                .filter(|f| f.unstaged == Some(ChangeKind::Untracked) || f.staged == Some(ChangeKind::Added))
-                .map(|f| f.path.0.display().to_string())
-                .collect();
-            if files.is_empty() {
-                return Err(IdeError::invalid("The project has no files to commit"));
-            }
-            Ok(files)
+            let mut made = false;
+            let result = list_files(&host, &w, root, init, forge, &form, &mut made).await;
+            Ok((made, result))
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = task.await.unwrap_or_else(|e| (false, Err(e)));
             this.update(cx, |this, cx| this.refresh(cx)).ok();
             result
         })
     }
+}
+
+async fn list_files(
+    host: &ide_host::Host,
+    w: &str,
+    root: PathBuf,
+    init: bool,
+    forge: Arc<dyn Forge>,
+    form: &ShareForm,
+    made: &mut bool,
+) -> IdeResult<Vec<String>> {
+    let full = form.full_name();
+    let account = form.account.clone();
+    let exists = ide_host::ops::blocking(move || forge.repo_exists(&account, &full)).await?;
+    if exists {
+        return Err(IdeError::invalid(format!("Repository {} already exists", form.full_name())));
+    }
+    if init {
+        let existed = root.join(".git").exists();
+        vcs::vcs_init(host, w, root.clone()).await?;
+        *made = !existed;
+    }
+    check_root(host, w, &root).await?;
+    let branch = vcs::vcs_branch_info(host, w, None).await?;
+    branch.head.ok_or_else(|| IdeError::invalid("Check out a branch first"))?;
+    if branch.head_commit.is_some() {
+        return Ok(Vec::new());
+    }
+    let files: Vec<String> = ide_host::ops::vcs::vcs_status(host, w)
+        .await?
+        .into_iter()
+        .filter(|f| f.unstaged == Some(ChangeKind::Untracked) || f.staged == Some(ChangeKind::Added))
+        .map(|f| f.path.0.display().to_string())
+        .collect();
+    if files.is_empty() {
+        return Err(IdeError::invalid("The project has no files to commit"));
+    }
+    Ok(files)
 }
 
 async fn check_root(host: &ide_host::Host, w: &str, root: &std::path::Path) -> IdeResult<()> {
@@ -140,7 +163,6 @@ async fn share_steps(
     w: &str,
     root: PathBuf,
     init: bool,
-    has_remote: Option<String>,
     forge: Arc<dyn Forge>,
     form: &ShareForm,
     created: &mut Option<RemoteRepo>,
@@ -195,7 +217,8 @@ async fn share_steps(
         }
     };
     let remote = form.remote.trim().to_owned();
-    match has_remote {
+    let existing = vcs::vcs_config_get(host, w, None, format!("remote.{remote}.url")).await.ok().flatten();
+    match existing {
         None => {
             vcs::vcs_edit_remote(host, w, None, RemoteEdit::Add { name: remote.clone(), url: repo.clone_url.clone() })
                 .await?;
@@ -469,14 +492,15 @@ impl ShareDialog {
                 || git.info.as_ref().is_some_and(|i| i.head_commit.is_none()));
         (self.sharing, self.error) = (true, None);
         if initial {
-            if !matches!(git.repo, super::RepoState::Repo) {
-                self.init_root = git.key.clone();
-            }
+            let root = git.key.clone();
             let task = self.git.update(cx, |g, cx| g.share_files(self.forge.clone(), form, cx));
             self.task = Some(cx.spawn_in(window, async move |this, cx| {
-                let result = task.await;
+                let (made, result) = task.await;
                 this.update_in(cx, |this, _, cx| {
                     this.sharing = false;
+                    if made {
+                        this.init_root = root;
+                    }
                     match result {
                         Ok(files) if !files.is_empty() => this.files = Some(files),
                         Ok(_) => {}

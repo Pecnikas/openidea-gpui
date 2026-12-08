@@ -372,3 +372,22 @@ fn share_refuses_files_staged_after_the_list(cx: &mut TestAppContext) {
     let error = dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)).unwrap();
     assert!(error.contains("changed since"), "{error}");
 }
+
+#[gpui_kit::test]
+fn cancelling_share_keeps_an_existing_repository_whose_state_was_not_read_yet(cx: &mut TestAppContext) {
+    let (mut rig, _gh) = many_files_repo(cx, |dir| {
+        git_cli(dir, &["init", "-q", "-b", "main"]);
+        git_cli(dir, &["add", "-A"]);
+        git_cli(dir, &["commit", "-qm", "history"]);
+    });
+    let dialog = open_dialog_for_share(&mut rig);
+    let git = git_model(&rig);
+    rig.cx.update(|_, cx| git.update(cx, |g, _| g.repo = ide_gpui::git::RepoState::Unknown));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
+    let probe = dialog.clone();
+    rig.until("the step", |cx| probe.read_with(cx, |d, _| !d.sharing()));
+    drop(dialog);
+    rig.cx.update(|window, cx| window.close_dialog(cx));
+    rig.cx.run_until_parked();
+    assert_eq!(git_cli(&rig.project(), &["log", "--format=%s"]).trim(), "history");
+}
