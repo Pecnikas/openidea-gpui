@@ -344,3 +344,15 @@ fn opening_another_project_resets_the_pull_request_panel(cx: &mut TestAppContext
         assert!(p.repo().is_none(), "the repository of the old project is forgotten");
     });
 }
+
+#[gpui_kit::test]
+fn merge_goes_to_the_repository_the_pull_request_was_read_from(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    open_seven(&mut rig, &panel);
+    gh.edit(|s| s["repo"] = json!("other/app"));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.check(cx)));
+    idle(&mut rig, &panel, "the check", |p| p.repo().is_some_and(|r| r.name_with_owner == "other/app"));
+    click(&mut rig, "gh-pr-merge-squash");
+    idle(&mut rig, &panel, "the merge", |p| p.details().is_some_and(|d| d.summary.state == PrState::Merged));
+    assert_eq!(gh.read()["merges"], json!([{"number": 7, "method": "squash"}]));
+}

@@ -139,6 +139,9 @@ pub struct PullRequestsPanel {
     comments_error: Option<String>,
     creating: Option<CreateForm>,
     seq: u64,
+    check_seq: u64,
+    /// The repository the shown pull request was read from.
+    shown_repo: Option<String>,
     started: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -181,6 +184,8 @@ impl PullRequestsPanel {
             comments_error: None,
             creating: None,
             seq: 0,
+            check_seq: 0,
+            shown_repo: None,
             started: false,
             _subscriptions: subscriptions,
         }
@@ -254,11 +259,16 @@ impl PullRequestsPanel {
     pub fn check(&mut self, cx: &mut Context<Self>) {
         self.started = true;
         self.checking = true;
+        self.check_seq += 1;
+        let check_seq = self.check_seq;
         let task =
             self.backend.call_trusted(cx, |host, w| async move { ops::github::gh_availability(&host, &w, None).await });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                if this.check_seq != check_seq {
+                    return;
+                }
                 this.checking = false;
                 this.availability = Some(result.unwrap_or_else(|e| GhAvailability::Error { message: e.message }));
                 if this.repo().is_some() {
@@ -343,6 +353,8 @@ impl PullRequestsPanel {
     /// Forgets everything read for the previous project; the next showing checks gh and the repository again.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.seq += 1;
+        self.check_seq += 1;
+        self.shown_repo = None;
         let started = self.started;
         self.started = false;
         (self.availability, self.checking, self.loading, self.details_loading) = (None, false, false, false);
@@ -360,6 +372,7 @@ impl PullRequestsPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(number) = self.selected else { return };
         self.details_loading = true;
+        let repo = self.repo().map(|r| r.name_with_owner.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let details = ops::github::gh_pr_view(&host, &w, None, number).await?;
             let comments = ops::github::gh_pr_review_comments(&host, &w, None, number).await;
@@ -375,6 +388,7 @@ impl PullRequestsPanel {
                 match result {
                     Ok((details, comments)) => {
                         this.details = Some(details);
+                        this.shown_repo = repo;
                         match comments {
                             Ok(comments) => {
                                 this.comments = comments;
@@ -398,7 +412,7 @@ impl PullRequestsPanel {
     fn hand_threads(&mut self, cx: &mut Context<Self>) {
         let threads = self.threads();
         self.diffs.retain(|(_, _, d)| d.upgrade().is_some());
-        let repo = self.repo().map(|r| r.name_with_owner.clone()).unwrap_or_default();
+        let repo = self.shown_repo.clone().unwrap_or_default();
         for tab in self.diffs.iter().filter(|(r, n, _)| *r == repo && Some(*n) == self.selected).filter_map(|(_, _, d)| d.upgrade()) {
             tab.update(cx, |t, cx| t.set_review_threads(threads.clone(), cx));
         }
@@ -463,7 +477,7 @@ impl PullRequestsPanel {
 
     /// Merges the shown pull request with `method` (`PUT pulls/{n}/merge`).
     pub fn merge(&mut self, method: MergeMethod, cx: &mut Context<Self>) {
-        let (Some(number), Some(repo)) = (self.selected, self.repo().map(|r| r.name_with_owner.clone())) else {
+        let (Some(number), Some(repo)) = (self.selected, self.shown_repo.clone()) else {
             return;
         };
         let body = serde_json::json!({ "merge_method": method.api() }).to_string();
@@ -510,7 +524,7 @@ impl PullRequestsPanel {
     /// threads; the other changed files are a step away.
     pub fn open_diff(&mut self, path: &str, cx: &mut Context<Self>) {
         let (Some(number), Some(details), Some(repo)) =
-            (self.selected, self.details.as_ref(), self.repo().map(|r| r.name_with_owner.clone()))
+            (self.selected, self.details.as_ref(), self.shown_repo.clone())
         else {
             return;
         };
@@ -533,7 +547,7 @@ impl PullRequestsPanel {
                 let post = this.poster(number, revs.head.clone(), cx);
                 let threads = this.threads();
                 tab.update(cx, |t, cx| t.set_review(threads, post, cx));
-                let repo = this.repo().map(|r| r.name_with_owner.clone()).unwrap_or_default();
+                let repo = this.shown_repo.clone().unwrap_or_default();
                 this.diffs.push((repo, number, tab.downgrade()));
             },
             move |host, w| async move {
@@ -559,7 +573,7 @@ impl PullRequestsPanel {
     /// Posts a reply or a new line comment of pull request `number`, then reads the comments again.
     fn poster(&self, number: u32, head: String, cx: &Context<Self>) -> Poster {
         let (backend, me) = (self.backend.clone(), cx.entity().downgrade());
-        let repo = self.repo().map(|r| r.name_with_owner.clone()).unwrap_or_default();
+        let repo = self.shown_repo.clone().unwrap_or_default();
         Rc::new(move |post: ReviewPost, cx: &mut App| {
             let (endpoint, body) = match post {
                 ReviewPost::Reply { to, body } => {
