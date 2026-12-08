@@ -373,8 +373,19 @@ impl DiffTab {
         sides: (String, String),
         cx: &mut Context<Self>,
     ) -> Self {
-        let revs = Some(("Shelf".to_owned(), "Shelved".to_owned()));
-        Self::build(git, workspace, vec![ChainFile { path, old: None }], 0, revs, false, Some(sides), cx)
+        Self::texts(git, workspace, path, sides, ("Shelf".to_owned(), "Shelved".to_owned()), cx)
+    }
+
+    /// Two texts of `path` that no revision holds, read-only, with the names of their sides.
+    pub fn texts(
+        git: Entity<Git>,
+        workspace: WeakEntity<Workspace>,
+        path: PathBuf,
+        sides: (String, String),
+        names: (String, String),
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(git, workspace, vec![ChainFile { path, old: None }], 0, Some(names), false, Some(sides), cx)
     }
 
     /// Two files on disk (Compare Directories): the texts read when it opened, read-only.

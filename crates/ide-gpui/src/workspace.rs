@@ -2309,6 +2309,19 @@ impl Workspace {
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
+    /// Opens a read-only diff of two texts of `path`, with the names of their sides, as a tab of the focused group.
+    pub fn open_texts_diff(
+        &mut self,
+        path: PathBuf,
+        sides: (String, String),
+        names: (String, String),
+        cx: &mut Context<Self>,
+    ) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::texts(git, weak, path, sides, names, cx));
+        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
     /// Opens the diff viewer of `chain[at]` between revisions `from` and `to`; the tab steps through the chain.
     pub fn open_revs_diff(
         &mut self,
