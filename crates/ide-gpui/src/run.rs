@@ -2249,6 +2249,29 @@ impl RunBar {
         self.edit_base(base, window, cx);
     }
 
+    /// Run > Open Core Dump: the Run/Debug Configurations dialog with a new Core Dump configuration, whose Debug opens
+    /// the dump.
+    pub fn open_core_dump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ty) = runtypes::type_for("core-dump") else { return };
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let blank = RunConfig {
+            id: format!("user:{stamp:x}"),
+            name: "Core Dump".into(),
+            kind: "core-dump".into(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let config = ty.apply(blank, ty.new_params());
+        self.edit_base(Some(config), window, cx);
+    }
+
     /// The Run/Debug Configurations dialog with `config` (new or saved) in the form, as the Gradle and test trees'
     /// Modify Run Configuration opens it.
     pub fn edit_with(&mut self, config: RunConfig, window: &mut Window, cx: &mut Context<Self>) {
@@ -2796,7 +2819,7 @@ fn reports_label(tab: Option<&RunTab>, cx: &App) -> &'static str {
     if memcheck { "Memcheck" } else { "Sanitizers" }
 }
 
-const KINDS: [&str; 17] = [
+const KINDS: [&str; 19] = [
     "shell",
     "program",
     "cargo",
@@ -2813,6 +2836,8 @@ const KINDS: [&str; 17] = [
     "ruby",
     "rake",
     "rspec",
+    "remote-debug",
+    "core-dump",
     "compound",
 ];
 

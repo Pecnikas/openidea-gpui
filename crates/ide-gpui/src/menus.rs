@@ -41,6 +41,7 @@ actions!(
         ResetCMakeCache,
         GenerateCompilationDatabase,
         RunWithValgrindMemcheck,
+        OpenCoreDump,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -276,6 +277,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(native, RunWithValgrindMemcheck, |this, _, cx| {
         this.show_tool(ToolId::Run, cx);
         this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.run_with_valgrind(cx));
+    });
+    on!(project == Some(true), OpenCoreDump, |this, window, cx| {
+        let bar = this.run_bar().clone();
+        window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.open_core_dump(window, cx)))
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
@@ -535,6 +540,7 @@ pub fn menus() -> Vec<Menu> {
             disabled: false,
         }),
         MenuItem::action("Generate Compilation Database", GenerateCompilationDatabase),
+        MenuItem::action("Open Core Dump\u{2026}", OpenCoreDump),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),

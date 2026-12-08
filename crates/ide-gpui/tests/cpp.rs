@@ -1924,3 +1924,169 @@ fn run_with_valgrind_memcheck_lists_a_definite_leak_whose_frame_opens_the_malloc
     let (ws, m) = (rig.ws.clone(), main.clone());
     until(&mut rig, "the malloc line", move |cx| caret_in(&ws, cx) == Some((m.clone(), 5)));
 }
+
+const CRASH_C: &str = "#include <stdio.h>
+static int divide(int a, int b) {
+    int *p = 0;
+    if (b == 0) *p = a;
+    return a / b;
+}
+int main(void) {
+    int value = 42;
+    printf(\"%d\\n\", divide(value, 0));
+    return 0;
+}
+";
+
+/// A typed configuration of `kind` with `params`, as the Run/Debug Configurations form saves it.
+fn typed(kind: &str, params: &[(&str, &str)]) -> RunConfig {
+    let ty = ide_gpui::runtypes::type_for(kind).unwrap();
+    let mut q = ty.new_params();
+    q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    let blank = RunConfig {
+        id: format!("user:{kind}"),
+        name: kind.into(),
+        kind: kind.into(),
+        command: String::new(),
+        args: Vec::new(),
+        cwd: None,
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    ty.apply(blank, q)
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a C compiler, gdb (to write the dump) and lldb-dap"]
+fn a_core_dump_opens_stopped_at_the_crash_with_its_locals(cx: &mut TestAppContext) {
+    use ide_gpui::debug::Debugger;
+    let mut rig = cmake_project(cx, &[("crash.c", CRASH_C.as_bytes())]);
+    let dir = rig.project().canonicalize().unwrap();
+    let built =
+        std::process::Command::new("cc").args(["-g", "-O0", "-o", "crash", "crash.c"]).current_dir(&dir).status();
+    assert!(built.unwrap().success());
+    // GDB writes the dump whatever the machine's core_pattern says.
+    let dumped = std::process::Command::new("gdb")
+        .args(["-batch", "-ex", "run", "-ex", "generate-core-file crash.core", "./crash"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(dir.join("crash.core").is_file(), "{}", String::from_utf8_lossy(&dumped.stdout));
+
+    let config = typed("core-dump", &[("coreFile", "crash.core"), ("program", "crash")]);
+    let dbg: Entity<Debugger> = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the crash", move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_stopped() && d.variable_rows().iter().any(|v| v.1 == "b")
+        })
+    });
+    let (location, frames, vars) = dbg.read_with(&rig.cx, |d, _| (d.location(), d.frames(), d.variable_rows()));
+    assert_eq!(location, Some((dir.join("crash.c"), 3)), "the faulting line of divide");
+    assert!(frames[0].0.contains("divide") && frames.iter().any(|f| f.0.contains("main")), "{frames:?}");
+    let value = |name: &str| vars.iter().find(|v| v.1 == name).map(|v| v.2.clone());
+    assert_eq!((value("a").as_deref(), value("b").as_deref()), (Some("42"), Some("0")), "{vars:?}");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the end", move |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+const REMOTE_C: &str = "#include <stdio.h>
+int work(int n) {
+    int total = 0;
+    for (int i = 0; i < n; i++) total += i;
+    return total;
+}
+int main(void) {
+    printf(\"%d\\n\", work(10));
+    return 0;
+}
+";
+
+/// Remote Debug of a program a gdbserver (`server`: its command before the address) runs, with `debugger`.
+fn remote_debug(cx: &mut TestAppContext, server: &[&str], debugger: &str) {
+    use ide_gpui::debug::Debugger;
+    let mut rig = cmake_project(cx, &[("remote.c", REMOTE_C.as_bytes())]);
+    let dir = rig.project().canonicalize().unwrap();
+    let built =
+        std::process::Command::new("cc").args(["-g", "-O0", "-o", "remote", "remote.c"]).current_dir(&dir).status();
+    assert!(built.unwrap().success());
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut gdbserver = std::process::Command::new(server[0])
+        .args(&server[1..])
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("./remote")
+        .current_dir(&dir)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(10), "the server listens");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The probe connection ended lldb-server's wait; gdbserver keeps listening. Start lldb-server again.
+    if server[0].contains("lldb-server") {
+        gdbserver.kill().ok();
+        gdbserver.wait().ok();
+        gdbserver = std::process::Command::new(server[0])
+            .args(&server[1..])
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("./remote")
+            .current_dir(&dir)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    let source = dir.join("remote.c");
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&source, 3, cx)));
+    let target = format!("127.0.0.1:{port}");
+    let config = typed("remote-debug", &[("debugger", debugger), ("target", &target), ("program", "remote")]);
+    assert_eq!(config.debug_adapter.as_deref(), Some(debugger));
+    let dbg: Entity<Debugger> = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    // GDB stops once it has connected; LLDB goes on to the breakpoint.
+    let at_breakpoint = |d: &Debugger| d.location().is_some_and(|l| l.1 == 3);
+    let d = dbg.clone();
+    until(&mut rig, "the connection", move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_stopped() && !d.frames().is_empty()
+        })
+    });
+    if !dbg.read_with(&rig.cx, |d, _| at_breakpoint(d)) {
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    }
+    let d = dbg.clone();
+    until(&mut rig, "the breakpoint in work", move |cx| {
+        d.read_with(cx, |d, _| d.is_stopped() && at_breakpoint(d) && d.variable_rows().iter().any(|v| v.1 == "total"))
+    });
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.location()), Some((source.clone(), 3)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the end", move |cx| d.read_with(cx, |d, _| !d.is_live()));
+    gdbserver.kill().ok();
+    gdbserver.wait().ok();
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a C compiler, gdbserver and gdb 14 or later"]
+fn remote_debug_with_gdb_stops_at_a_breakpoint_of_the_program_gdbserver_runs(cx: &mut TestAppContext) {
+    remote_debug(cx, &["gdbserver"], "gdb");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a C compiler, lldb-server and lldb-dap"]
+fn remote_debug_with_lldb_stops_at_a_breakpoint_of_the_program_lldb_server_runs(cx: &mut TestAppContext) {
+    let server = ["lldb-server", "lldb-server-20"]
+        .into_iter()
+        .find(|s| ide_dap::adapter::resolve_binary(s, Path::new("/")).is_some());
+    remote_debug(cx, &[server.expect("lldb-server"), "gdbserver"], "lldb-dap");
+}

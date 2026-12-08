@@ -1295,6 +1295,57 @@ static CMAKE_APPLICATION: Type = Type {
 /// A Meson executable, as a CMake Application: built by the before launch step the detection added.
 static MESON_APPLICATION: Type = Type { id: "meson-application", label: "Meson Application", ..CMAKE_APPLICATION };
 
+const NATIVE_DEBUGGERS: &[(&str, &str)] = &[("gdb", "GDB"), ("lldb-dap", "LLDB")];
+
+/// `remote=local` pairs, one per comma or line: where the program's sources are here.
+pub fn path_mappings(text: &str) -> Vec<(String, String)> {
+    text.split([',', '\n'])
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(remote, local)| (remote.trim().to_owned(), local.trim().to_owned()))
+        .filter(|(remote, local)| !remote.is_empty() && !local.is_empty())
+        .collect()
+}
+
+/// CLion's Remote Debug: GDB (`target remote`) or LLDB (`gdb-remote`) connects to the gdbserver or lldb-server at
+/// `target`, with the program's symbols from `program`. Run lets the remote program go on to its end.
+static REMOTE_DEBUG: Type = Type {
+    id: "remote-debug",
+    label: "Remote Debug",
+    owns_cwd: false,
+    defaults: &[("debugger", "gdb")],
+    fields: &[
+        sel("debugger", "Debugger", NATIVE_DEBUGGERS),
+        req("target", "Target (host:port)"),
+        req("program", "Symbol file"),
+        only(f("pathMappings", "Path mappings (remote=local, \u{2026})"), |q| p(q, "debugger") == "lldb-dap"),
+    ],
+    line: |q| {
+        let (target, program) = (p(q, "target").trim().to_owned(), p(q, "program").trim().to_owned());
+        let (debugger, run, connect) = match p(q, "debugger") {
+            "lldb-dap" => ("lldb", ["--batch", "-o"], format!("gdb-remote {target}")),
+            _ => ("gdb", ["-batch", "-ex"], format!("target remote {target}")),
+        };
+        let args = [run[0], run[1], &connect, run[1], "continue", &program];
+        line(debugger, args.iter().map(|a| (*a).to_owned()).collect())
+    },
+    from: |_| None,
+};
+
+/// A core dump with the executable that wrote it: Debug opens it in LLDB (GDB's debug adapter cannot open one), Run
+/// prints its backtrace.
+static CORE_DUMP: Type = Type {
+    id: "core-dump",
+    label: "Core Dump",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[req("coreFile", "Core dump"), req("program", "Executable")],
+    line: |q| {
+        let (core, program) = (p(q, "coreFile").trim().to_owned(), p(q, "program").trim().to_owned());
+        line("gdb", vec!["-batch".into(), "-ex".into(), "bt".into(), program, core])
+    },
+    from: |_| None,
+};
+
 static MAKE: Type = Type {
     id: "make",
     label: "Makefile",
@@ -1320,7 +1371,7 @@ static MAKE: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 21] = [
+pub static TYPES: [&Type; 23] = [
     &SHELL,
     &PROGRAM,
     &CARGO,
@@ -1342,6 +1393,8 @@ pub static TYPES: [&Type; 21] = [
     &CMAKE_APPLICATION,
     &MESON_APPLICATION,
     &MAKE,
+    &REMOTE_DEBUG,
+    &CORE_DUMP,
 ];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
@@ -1421,6 +1474,12 @@ impl Type {
             let q = &config.extras.params;
             let stop = vec![adb(), "shell".into(), "am".into(), "force-stop".into(), p(q, "package").trim().to_owned()];
             config.extras.stop_command = Some(join_args(&stop));
+        }
+        if self.id == "remote-debug" {
+            config.debug_adapter = Some(p(&config.extras.params, "debugger").to_owned()).filter(|d| !d.is_empty());
+        }
+        if self.id == "core-dump" {
+            config.debug_adapter = Some("lldb-dap".into());
         }
         if self.id == "go" {
             let q = &mut config.extras.params;
