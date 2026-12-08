@@ -91,7 +91,7 @@ pub struct Run {
     serial: usize,
     /// Exits that arrived before `run_start` returned the id.
     early: Vec<(RunId, Option<i32>)>,
-    restarting: Vec<RunConfig>,
+    restarting: Vec<(RunConfig, Job)>,
     /// Waiting for the exit of the tab with this serial.
     after: Vec<(usize, Done)>,
     key: Option<(PathBuf, bool)>,
@@ -375,13 +375,13 @@ impl Run {
                 self.stop(i, cx);
             }
         }
-        self.restart(config, cx);
+        self.restart(config, Job::default(), cx);
     }
 
     /// Stops the running instances of the selected configuration and starts it again, without asking.
     pub fn rerun_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_config().cloned() {
-            Some(config) => self.restart(config, cx),
+            Some(config) => self.restart(config, Job::default(), cx),
             None => self.run_selected(cx),
         }
     }
@@ -751,8 +751,14 @@ impl Run {
                 .call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).run.confirm_rerun) });
             cx.spawn(async move |this, cx| {
                 let confirm = confirm.await.unwrap_or(true);
-                this.update(cx, |this, cx| if confirm { this.ask_rerun(config, cx) } else { this.restart(config, cx) })
-                    .ok();
+                this.update(cx, |this, cx| {
+                    if confirm {
+                        this.ask_rerun(config, job, cx)
+                    } else {
+                        this.restart(config, job, cx)
+                    }
+                })
+                .ok();
             })
             .detach();
             return;
@@ -760,10 +766,10 @@ impl Run {
         self.launch(config, job, cx);
     }
 
-    fn ask_rerun(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+    fn ask_rerun(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
         let (Some(handle), Ok(overlay)) = (self.window.get(), self.workspace.read_with(cx, |w, _| w.overlay().clone()))
         else {
-            return self.restart(config, cx);
+            return self.restart(config, job, cx);
         };
         let run = cx.entity();
         let prompt = Prompt {
@@ -771,7 +777,8 @@ impl Run {
             body: "Stop it and run it again?".into(),
             input: None,
             choices: vec![
-                Choice::new("Stop and Rerun", move |_, _, cx| run.update(cx, |r, cx| r.restart(config, cx))).primary(),
+                Choice::new("Stop and Rerun", move |_, _, cx| run.update(cx, |r, cx| r.restart(config, job, cx)))
+                    .primary(),
                 Choice::cancel(),
             ],
         };
@@ -782,16 +789,17 @@ impl Run {
     }
 
     /// Stops the running instances and starts again once they are gone (they may hold a port or a lock).
-    fn restart(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+    /// `job` rides along so a debug run keeps its port watch across the stop.
+    fn restart(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
         for i in 0..self.tabs.len() {
             if self.tabs[i].config.id == config.id {
                 self.stop(i, cx);
             }
         }
         if self.is_running(&config.id) {
-            self.restarting.push(config);
+            self.restarting.push((config, job));
         } else {
-            self.launch(config, Job::default(), cx);
+            self.launch(config, job, cx);
         }
     }
 
@@ -1019,9 +1027,9 @@ impl Run {
             }
         }
         let (id, serial) = (tab.config.id.clone(), tab.serial);
-        if let Some(at) = self.restarting.iter().position(|c| c.id == id).filter(|_| !self.is_running(&id)) {
-            let config = self.restarting.remove(at);
-            self.launch(config, Job::default(), cx);
+        if let Some(at) = self.restarting.iter().position(|(c, _)| c.id == id).filter(|_| !self.is_running(&id)) {
+            let (config, job) = self.restarting.remove(at);
+            self.launch(config, job, cx);
         }
         for at in (0..self.after.len()).rev() {
             if self.after[at].0 == serial {
