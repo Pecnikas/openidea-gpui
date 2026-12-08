@@ -98,6 +98,8 @@ mod cmd {
     /// `GO_MODULE + i`: the `i`-th command of `golang::ModOp::for_file`.
     pub const GO_MODULE: usize = 45;
     pub const GO_WORK_ADD: usize = 50;
+    pub const COMPARE_DIRS: usize = 51;
+    pub const COMPARE_WITH: usize = 52;
     pub const LOCAL_HISTORY: usize = 38;
     pub const PUT_LABEL: usize = 39;
     pub const NEW_PACKAGE: usize = 100;
@@ -228,6 +230,8 @@ pub enum TreeEvent {
     /// Where other files use a file: shown in the Find window.
     Usages(String, Vec<(PathBuf, ide_core::Range)>),
     Git(GitCommand, Vec<PathBuf>),
+    /// Compare Directories: the left folder and the right one.
+    CompareDirectories(PathBuf, PathBuf),
     Terminal(PathBuf),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
@@ -663,6 +667,14 @@ impl Tree {
         self.multi.clear();
         self.anchor = Some(path.clone());
         self.selected = Some(path);
+        cx.notify();
+    }
+
+    /// Selects `paths` together, as Cmd-click does; the last one leads.
+    pub fn select_many(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.selected = paths.last().cloned();
+        self.anchor = self.selected.clone();
+        self.multi = paths.into_iter().collect();
         cx.notify();
     }
 
@@ -1648,6 +1660,7 @@ impl Tree {
         let sel = self.selection();
         let single = sel.len() == 1;
         let file = single && self.rows.iter().any(|r| Some(&r.path) == sel.first() && !r.dir);
+        let dirs = sel.iter().filter(|p| self.rows.iter().any(|r| r.path == **p && r.dir)).count();
         let inside = self.root.is_some();
         let bookmarked = self.bookmarks.as_ref().is_some_and(|b| {
             let b = b.read(cx);
@@ -1730,6 +1743,8 @@ impl Tree {
                 ],
             }
             .when(inside),
+            MenuRow::item(COMPARE_DIRS, "Compare Directories").when(dirs == 2 && sel.len() == 2),
+            MenuRow::item(COMPARE_WITH, "Compare With\u{2026}").when(dirs == 1 && single),
             MenuRow::Sub {
                 label: "Local History".into(),
                 rows: vec![MenuRow::item(LOCAL_HISTORY, "Show History"), MenuRow::item(PUT_LABEL, "Put Label\u{2026}")],
@@ -1915,6 +1930,28 @@ impl Tree {
                         break;
                     }
                 }
+            }
+            COMPARE_DIRS => {
+                if let [left, right] = paths.as_slice() {
+                    cx.emit(TreeEvent::CompareDirectories(left.clone(), right.clone()));
+                }
+            }
+            COMPARE_WITH => {
+                let Some(left) = paths.into_iter().next() else { return };
+                let chosen = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some("Compare".into()),
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(paths))) = chosen.await
+                        && let Some(right) = paths.into_iter().next()
+                    {
+                        this.update(cx, |_, cx| cx.emit(TreeEvent::CompareDirectories(left, right))).ok();
+                    }
+                })
+                .detach();
             }
             BESIDE => {
                 if let Some(path) = paths.into_iter().next() {

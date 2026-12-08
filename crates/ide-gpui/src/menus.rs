@@ -23,6 +23,8 @@ actions!(
         ViewGit,
         ViewProblems,
         ViewTodo,
+        ViewGitHubActions,
+        ViewPullRequests,
         ViewStructure,
         ViewBookmarks,
         ViewTerminal,
@@ -44,6 +46,13 @@ actions!(
         GitShowHistoryForSelection,
         GitCommitAndPush,
         GitBranches,
+        GitManageRemotes,
+        GitHubAccounts,
+        GetFromVcs,
+        GitShareGitHub,
+        GitCreatePatch,
+        GitApplyPatch,
+        GitApplyPatchClipboard,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
@@ -116,6 +125,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewGit, |this, window, cx| this.open_tool(ToolId::Git, window, cx));
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
+    on!(true, ViewGitHubActions, |this, window, cx| this.open_tool(ToolId::Actions, window, cx));
+    on!(true, ViewPullRequests, |this, window, cx| this.open_tool(ToolId::PullRequests, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -179,6 +190,47 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
     on!(in_repo, GitPull, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_update(window, cx)));
     on!(in_repo, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
+    on!(in_repo, GitManageRemotes, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_remotes(git, window, cx);
+        });
+    });
+    on!(true, GetFromVcs, |this, window, cx| {
+        this.get_from_vcs(window, cx);
+    });
+    on!(project.is_some(), GitShareGitHub, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_share(git, std::sync::Arc::new(crate::forge::GitHub), window, cx);
+        });
+    });
+    on!(in_repo, GitCreatePatch, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| git.update(cx, |g, cx| g.ask_changes_patch(Vec::new(), window, cx)));
+    });
+    on!(in_repo, GitApplyPatch, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_apply_patch(git, None, window, cx);
+        });
+    });
+    on!(in_repo, GitApplyPatchClipboard, |this, window, cx| {
+        let git = this.git(cx);
+        let text = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.trim().is_empty());
+        match text {
+            Some(text) => window.defer(cx, move |window, cx| {
+                crate::git::open_apply_patch(git, Some(text), window, cx);
+            }),
+            None => this.notify(crate::prompt::Level::Warning, "The clipboard has no patch", cx),
+        }
+    });
+    on!(true, GitHubAccounts, |this, window, cx| {
+        let backend = this.backend().clone();
+        window.defer(cx, move |window, cx| {
+            crate::github::open_accounts(backend, window, cx);
+        });
+    });
     on!(project.is_some() && !in_repo, GitInit, |this, _, cx| this.git(cx).update(cx, |g, cx| g.init_repository(cx)));
     on!(in_repo, GitCommit, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
@@ -265,6 +317,8 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Git", ViewGit),
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
+        MenuItem::action("GitHub Actions", ViewGitHubActions),
+        MenuItem::action("Pull Requests", ViewPullRequests),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),
@@ -350,6 +404,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
+                MenuItem::action("Get from Version Control\u{2026}", GetFromVcs),
                 MenuItem::separator(),
                 MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
                 MenuItem::separator(),
@@ -454,6 +509,15 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Push", GitPush),
                 MenuItem::action("Refresh", GitRefresh),
                 MenuItem::separator(),
+                MenuItem::action("Create Patch from Local Changes\u{2026}", GitCreatePatch),
+                MenuItem::action("Apply Patch\u{2026}", GitApplyPatch),
+                MenuItem::action("Apply Patch from Clipboard\u{2026}", GitApplyPatchClipboard),
+                MenuItem::separator(),
+                MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
+                MenuItem::action("GitHub Accounts\u{2026}", GitHubAccounts),
+                MenuItem::action("Share Project on GitHub\u{2026}", GitShareGitHub),
+                MenuItem::action("Pull Requests", ViewPullRequests),
+                MenuItem::action("GitHub Actions", ViewGitHubActions),
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),

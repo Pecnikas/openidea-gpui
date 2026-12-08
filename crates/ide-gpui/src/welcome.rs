@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 pub enum WelcomeEvent {
     Browse,
+    /// Clone Repository: Get from Version Control.
+    Clone,
     Open(PathBuf),
 }
 
@@ -89,10 +91,21 @@ impl Render for Welcome {
                     ),
             )
             .child(
-                Button::new("open-folder")
-                    .primary()
-                    .label("Open\u{2026}")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        Button::new("open-folder")
+                            .primary()
+                            .label("Open\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                    )
+                    .child(
+                        Button::new("clone-repository")
+                            .label("Clone Repository\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Clone))),
+                    ),
             )
             .child(
                 div()
