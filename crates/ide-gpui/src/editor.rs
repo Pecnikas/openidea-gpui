@@ -2678,12 +2678,35 @@ struct Group {
     diff_front: bool,
     /// The second view of the file the diff shows side by side: while the diff is in front it is the active editor.
     diff_doc: Option<Entity<DocView>>,
+    /// Tabs that show a view of their own (Dependency Analyzer, a profiler snapshot), after the file tabs; `view_front`
+    /// is the one shown in place of the active file tab.
+    views: Vec<ViewTab>,
+    view_front: Option<usize>,
 }
 
 impl Group {
     fn new(id: usize) -> Self {
-        Self { id, tabs: Vec::new(), active: 0, scroll: ScrollHandle::new(), diff: None, diff_front: false, diff_doc: None }
+        Self {
+            id,
+            tabs: Vec::new(),
+            active: 0,
+            scroll: ScrollHandle::new(),
+            diff: None,
+            diff_front: false,
+            diff_doc: None,
+            views: Vec::new(),
+            view_front: None,
+        }
     }
+}
+
+/// An editor tab that is not a file: `key` names what it shows, so opening it again brings the same tab forward.
+#[derive(Clone)]
+pub struct ViewTab {
+    pub key: String,
+    pub title: SharedString,
+    pub icon: &'static str,
+    pub view: AnyView,
 }
 
 /// What a session restore still waits for: the opens in flight and the order the tabs had.
@@ -2924,6 +2947,7 @@ impl EditorArea {
                 }
                 g.active = g.tabs.iter().position(|t| *t == view).unwrap_or(0);
                 g.diff_front = false;
+                g.view_front = None;
             }
             view.update(cx, |v, cx| v.request_focus(cx));
             return self.changed(cx);
@@ -2952,6 +2976,9 @@ impl EditorArea {
     /// view when another group shows the same file in its first view.
     pub fn active(&self) -> Option<&Entity<DocView>> {
         let g = self.cur();
+        if g.view_front.is_some() {
+            return None;
+        }
         if g.diff_front && let Some(doc) = &g.diff_doc {
             return Some(doc);
         }
@@ -3092,12 +3119,72 @@ impl EditorArea {
     pub fn open_diff(&mut self, tab: Entity<DiffTab>, cx: &mut Context<Self>) {
         let g = self.cur_mut();
         (g.diff, g.diff_front, g.diff_doc) = (Some(tab), true, None);
+        g.view_front = None;
+        self.changed(cx);
+    }
+
+    /// Shows `tab` in front: the tab with its key wherever it is (its view replaced by the new one), else a new tab in the
+    /// focused group.
+    pub fn open_view(&mut self, tab: ViewTab, cx: &mut Context<Self>) {
+        let found = self
+            .groups
+            .iter()
+            .enumerate()
+            .find_map(|(gi, g)| g.views.iter().position(|v| v.key == tab.key).map(|i| (gi, i)));
+        let (gi, i) = match found {
+            Some((gi, i)) => {
+                self.groups[gi].views[i] = tab;
+                (gi, i)
+            }
+            None => {
+                let gi = self.at(self.focus).unwrap_or(0);
+                self.groups[gi].views.push(tab);
+                (gi, self.groups[gi].views.len() - 1)
+            }
+        };
+        let g = &mut self.groups[gi];
+        (g.view_front, g.diff_front) = (Some(i), false);
+        self.focus = g.id;
+        self.changed(cx);
+    }
+
+    /// The view tabs of every group, in visual order of the groups.
+    pub fn view_tabs(&self) -> Vec<ViewTab> {
+        self.groups.iter().flat_map(|g| g.views.iter().cloned()).collect()
+    }
+
+    /// The key of the view tab shown in front of the focused group.
+    pub fn front_view(&self) -> Option<String> {
+        let g = self.groups.get(self.at(self.focus)?)?;
+        g.view_front.and_then(|i| g.views.get(i)).map(|v| v.key.clone())
+    }
+
+    pub fn close_view(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some((gi, i)) = self
+            .groups
+            .iter()
+            .enumerate()
+            .find_map(|(gi, g)| g.views.iter().position(|v| v.key == key).map(|i| (gi, i)))
+        else {
+            return;
+        };
+        let g = &mut self.groups[gi];
+        g.views.remove(i);
+        g.view_front = match g.view_front {
+            Some(f) if f == i => None,
+            Some(f) if f > i => Some(f - 1),
+            other => other,
+        };
+        let gid = g.id;
+        if g.tabs.is_empty() && g.diff.is_none() && g.views.is_empty() {
+            self.drop_group(gid);
+        }
         self.changed(cx);
     }
 
     /// Whether tab `i` of group `gi` is the one on screen: a diff tab in front hides the active file tab.
     fn shows(&self, gi: usize, i: usize) -> bool {
-        self.groups[gi].active == i && !self.groups[gi].diff_front
+        self.groups[gi].active == i && !self.groups[gi].diff_front && self.groups[gi].view_front.is_none()
     }
 
     pub fn tab_is_shown(&self, i: usize) -> bool {
@@ -3195,6 +3282,7 @@ impl EditorArea {
             }
             self.cur_mut().active = index;
             self.cur_mut().diff_front = false;
+            self.cur_mut().view_front = None;
             self.reveal = true;
             self.cur().tabs[index].clone().update(cx, |v, cx| v.request_focus(cx));
             self.changed(cx);
@@ -3268,6 +3356,7 @@ impl EditorArea {
             let group = &mut self.groups[gi];
             group.active = i;
             group.diff_front = false;
+            group.view_front = None;
             self.focus = target;
             self.reveal = true;
             view.update(cx, |v, cx| v.request_focus(cx));
@@ -3505,7 +3594,12 @@ impl EditorArea {
         }
         let focus = self.restoring.focus.take();
         self.restoring = Restoring::default();
-        for id in self.groups.iter().filter(|g| g.tabs.is_empty() && g.diff.is_none()).map(|g| g.id).collect::<Vec<_>>()
+        for id in self
+            .groups
+            .iter()
+            .filter(|g| g.tabs.is_empty() && g.diff.is_none() && g.views.is_empty())
+            .map(|g| g.id)
+            .collect::<Vec<_>>()
         {
             self.drop_group(id);
         }
@@ -3721,7 +3815,7 @@ impl EditorArea {
         let Some(t) = g.tabs.iter().position(|x| x == view) else { return };
         g.tabs.remove(t);
         g.active = g.active.saturating_sub(usize::from(t <= g.active && g.active > 0));
-        if g.tabs.is_empty() && g.diff.is_none() {
+        if g.tabs.is_empty() && g.diff.is_none() && g.views.is_empty() {
             self.drop_group(gid);
         }
     }
@@ -4519,6 +4613,56 @@ impl EditorArea {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(gi) = this.at(id) {
                             this.groups[gi].diff_front = true;
+                            this.groups[gi].view_front = None;
+                            this.focus = id;
+                            this.changed(cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
+        for (k, tab) in self.groups[gi].views.clone().into_iter().enumerate() {
+            let front = self.groups[gi].view_front == Some(k);
+            let key = tab.key.clone();
+            let close_key = tab.key.clone();
+            let selector = tab.key.clone();
+            tabs.push(
+                div()
+                    .id(SharedString::from(format!("view-tab-{key}")))
+                    .debug_selector(move || format!("view-tab-{selector}"))
+                    .flex_none()
+                    .h(metrics::tab())
+                    .px(px(10.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(metrics::TAB_RADIUS)
+                    .cursor_pointer()
+                    .when(front, |d| d.bg(p.tab_selected))
+                    .when(!front, |d| d.hover(|d| d.bg(p.tab_hover)))
+                    .child(icons::icon(tab.icon, metrics::ICON, cx))
+                    .child(tab.title.clone())
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("view-tab-close-{key}")))
+                            .size(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(metrics::control_radius())
+                            .hover(|d| d.bg(p.toolbar_hover))
+                            .child(icons::icon("close", px(12.), cx))
+                            .tooltip(theme::tooltip("Close"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_view(&close_key, cx)
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(gi) = this.at(id) {
+                            this.groups[gi].view_front = Some(k);
+                            this.groups[gi].diff_front = false;
                             this.focus = id;
                             this.changed(cx);
                         }
@@ -4613,7 +4757,9 @@ impl EditorArea {
             })
             .unwrap_or_default();
         let diff_body = self.groups[gi].diff.clone().filter(|_| self.groups[gi].diff_front);
+        let view_body = self.groups[gi].view_front.and_then(|k| self.groups[gi].views.get(k)).map(|t| t.view.clone());
         let body = match views.get(self.groups[gi].active) {
+            _ if view_body.is_some() => div().size_full().child(view_body.unwrap()).into_any_element(),
             _ if diff_body.is_some() => div().size_full().child(diff_body.unwrap()).into_any_element(),
             Some(view) if live => {
                 let shown = self.mirrors.get(&(id, view.entity_id())).unwrap_or(view).clone();

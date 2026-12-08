@@ -14,6 +14,7 @@ pub mod dbgdata;
 pub mod debug;
 pub mod deco_ui;
 pub mod decor;
+pub mod depanalyzer;
 pub mod difftab;
 pub mod docsync;
 pub mod editor;

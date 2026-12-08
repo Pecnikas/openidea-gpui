@@ -722,6 +722,22 @@ impl Workspace {
         &self.gradle
     }
 
+    /// The Dependency Analyzer of a Gradle project, in an editor tab (one per project).
+    pub fn open_dependency_analyzer(
+        &mut self,
+        target: crate::depanalyzer::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.project().map(|p| p.root.clone()) else { return };
+        let key = target.key();
+        let title: SharedString = format!("Dependencies: {}", target.name).into();
+        let (weak, backend) = (cx.entity().downgrade(), self.backend.clone());
+        let view = cx.new(|cx| crate::depanalyzer::DepAnalyzer::new(weak, backend, root, target, window, cx));
+        let tab = crate::editor::ViewTab { key, title, icon: "build-dependencies", view: view.into() };
+        self.editors.update(cx, |a, cx| a.open_view(tab, cx));
+    }
+
     pub fn editors(&self) -> &Entity<EditorArea> {
         &self.editors
     }

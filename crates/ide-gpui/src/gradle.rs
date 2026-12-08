@@ -459,6 +459,7 @@ const MENU_EDIT: usize = 1;
 const MENU_OPEN: usize = 2;
 const MENU_RELOAD: usize = 3;
 const MENU_UNLINK: usize = 4;
+const MENU_ANALYZE: usize = 5;
 
 impl GradlePanel {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
@@ -761,6 +762,42 @@ impl GradlePanel {
         bar.update(cx, |b, cx| b.edit_with(config, window, cx));
     }
 
+    /// Analyze Dependencies of the selected project, or of the first build's root project.
+    pub fn analyze(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (build, project) = self
+            .selected_project(cx)
+            .or_else(|| self.models.first().and_then(root_project).map(|p| (0, p)))
+            .unwrap_or((0, 0));
+        self.analyze_project(build, project, window, cx);
+    }
+
+    /// Analyze Dependencies of the project at `gradle_path` (`:app`) of any linked build.
+    pub fn analyze_path(&mut self, gradle_path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self
+            .models
+            .iter()
+            .enumerate()
+            .find_map(|(b, m)| m.projects.iter().position(|p| p.path == gradle_path).map(|p| (b, p)));
+        if let Some((build, project)) = found {
+            self.analyze_project(build, project, window, cx);
+        }
+    }
+
+    fn analyze_project(&mut self, build: usize, project: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(model) = self.models.get(build) else { return };
+        let Some(p) = model.projects.get(project) else { return };
+        let target = crate::depanalyzer::Target {
+            build_dir: model.dir.clone(),
+            gradle_path: p.path.clone(),
+            name: p.name.clone(),
+            configurations: p.resolvable_configurations.clone().unwrap_or_default(),
+            offline: self.options.offline,
+            build_file: p.build_file.clone(),
+        };
+        let Some(ws) = self.workspace.upgrade() else { return };
+        ws.update(cx, |w, cx| w.open_dependency_analyzer(target, window, cx));
+    }
+
     fn open_build_file(&mut self, build: usize, project: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.build_file(build, project) else { return };
         if let Some(ws) = self.workspace.upgrade() {
@@ -832,6 +869,7 @@ impl GradlePanel {
                 self.reload(dir, cx)
             }
             (MENU_UNLINK, Some(Node::Project { build, .. })) => self.unlink(build, cx),
+            (MENU_ANALYZE, Some(Node::Project { build, project })) => self.analyze_project(build, project, window, cx),
             _ => {}
         }
         cx.notify();
@@ -846,11 +884,10 @@ impl GradlePanel {
             }
             Node::Project { build, project } => {
                 let is_root = self.models.get(build).and_then(root_project) == Some(project);
-                let mut rows = vec![R::item(MENU_OPEN, "Open Gradle Config")];
+                let mut rows =
+                    vec![R::item(MENU_OPEN, "Open Gradle Config"), R::item(MENU_ANALYZE, "Analyze Dependencies")];
                 if is_root {
                     rows.push(R::item(MENU_RELOAD, "Reload Gradle Project"));
-                }
-                if is_root {
                     rows.push(R::Sep);
                     rows.push(R::item(MENU_UNLINK, "Unlink Gradle Project"));
                 }
@@ -1042,6 +1079,10 @@ impl Render for GradlePanel {
             .child(
                 button("gradle-skip-tests", "skip-tests", "Toggle 'Skip Tests' Mode", options.skip_tests, true)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_skip_tests(!options.skip_tests, cx))),
+            )
+            .child(
+                button("gradle-analyze", "build-dependencies", "Analyze Dependencies", false, !self.models.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.analyze(window, cx))),
             )
             .child(sep())
             .child(
