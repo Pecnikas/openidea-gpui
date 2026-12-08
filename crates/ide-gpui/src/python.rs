@@ -1084,11 +1084,14 @@ pub async fn references(
     pos: ide_core::Pos,
     include_declaration: bool,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
-    let fixture = ops::nav::nav_pytest_fixture_usages(host, window, doc, pos, ide_core::RequestId::next()).await;
-    if let Ok(Some(found)) = fixture {
-        let declaration = include_declaration.then_some(found.definition);
-        let locations = declaration.into_iter().chain(found.usages).collect();
-        return Ok(ide_lsp::types::References { locations, ..Default::default() });
+    match ops::nav::nav_pytest_fixture_usages(host, window, doc, pos, id).await {
+        Ok(Some(found)) => {
+            let declaration = include_declaration.then_some(found.definition);
+            let locations = declaration.into_iter().chain(found.usages).collect();
+            return Ok(ide_lsp::types::References { locations, ..Default::default() });
+        }
+        Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Err(e),
+        _ => {}
     }
     crate::hints::references(host, window, id, doc, pos, include_declaration).await
 }
@@ -1454,6 +1457,42 @@ mod tests {
         let mut saved = pytest_config("/opt/b/bin/python", &["app.py"]);
         saved.detected = true;
         assert_eq!(with_project_interpreter(&host, "w", saved.clone()).await, saved);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_find_usages_cancels_its_fixture_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("proj");
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        let conftest = "import pytest\n\n\n@pytest.fixture\ndef tasks():\n    return []\n";
+        std::fs::write(root.join("tests/conftest.py"), conftest).unwrap();
+        std::fs::write(root.join("tests/test_a.py"), "def test_a(tasks):\n    assert tasks == []\n").unwrap();
+        let host = std::sync::Arc::new(ide_host::Host::new(ide_host::HostConfig {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            local_data_dir: dir.path().join("data"),
+            languages: std::sync::Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
+            syntax: Default::default(),
+            sink_for: Box::new(|_| std::sync::Arc::new(ide_core::NullSink)),
+            owner: |w| w,
+            runtime: tokio::runtime::Handle::current(),
+            project_environment: false,
+        }));
+        host.trust.decide(&root, true, false).unwrap();
+        ops::project::open(&host, "w", &root).await.unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !ops::nav::index_status(&host, "w").is_ok_and(|s| !s.indexing && s.files > 0) {
+            assert!(std::time::Instant::now() < deadline, "indexing timed out");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let doc = ops::doc::doc_open(&host, "w", root.join("tests/conftest.py")).await.unwrap().id;
+        let at = ide_core::Pos { line: 4, col: 4 };
+        let found = references(&host, "w", ide_core::RequestId::next(), doc, at, true).await.unwrap();
+        assert_eq!(found.locations.len(), 2, "the definition and test_a's parameter");
+        let id = ide_core::RequestId::next();
+        host.cancel_request(id);
+        let cancelled = references(&host, "w", id, doc, at, true).await;
+        assert!(cancelled.is_err_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled), "the scan stops");
     }
 
     #[test]
