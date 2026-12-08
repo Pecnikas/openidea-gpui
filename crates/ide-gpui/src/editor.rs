@@ -131,6 +131,9 @@ fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
     }
 }
 
+/// The language servers that run tsserver for TypeScript and JavaScript files.
+pub const TYPESCRIPT_SERVERS: [&str; 2] = ["vtsls", "typescript-language-server"];
+
 pub struct DocView {
     pub blame: Entity<crate::blame::Blame>,
     pub path: PathBuf,
@@ -277,7 +280,7 @@ impl DocView {
                 .searchable(false)
                 .default_value(info.text.clone());
             if !plain {
-                state = state.language(language.clone());
+                state = state.language(crate::syntax::grammar_of(&backend.host, &language));
             }
             state
         });
@@ -992,6 +995,80 @@ impl DocView {
         );
     }
 
+    /// Whether a TypeScript server (vtsls) serves this file: the TypeScript commands apply.
+    pub fn is_typescript(&self) -> bool {
+        matches!(self.language.as_str(), "typescript" | "typescriptreact" | "javascript" | "javascriptreact")
+    }
+
+    /// Go to Source Definition: the JavaScript implementation of a symbol instead of its `.d.ts`.
+    fn source_definition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_typescript() {
+            return;
+        }
+        let intel = self.intel.clone();
+        self.ask(
+            move |host, w, request, doc, pos| async move {
+                ide_host::ops::lsp::lsp_source_definition(&host, &w, request, doc, pos).await
+            },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No source definition found".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
+                _ => intel.update(cx, |i, cx| i.pick("Source definitions", hints::goto_items(&found), cx)),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The `tsconfig.json` of this file or the TS Server log: vtsls shows it with `window/showDocument`.
+    pub fn open_typescript_file(
+        &mut self,
+        what: ide_lsp::types::TypeScriptFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_typescript() {
+            return;
+        }
+        self.ask(
+            move |host, w, _, doc, _| async move {
+                ide_host::ops::lsp::lsp_open_typescript_file(&host, &w, doc, what).await
+            },
+            |_, (), _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// Restarts the TypeScript servers (vtsls, typescript-language-server) that serve this file.
+    pub fn restart_typescript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_typescript() {
+            return;
+        }
+        self.ask(
+            |host, w, _, doc, _| async move {
+                let serving = ide_host::ops::lsp::lsp_document_servers(&host, &w, doc)?;
+                let servers = ide_host::ops::lsp::lsp_servers(&host, &w)?;
+                let typescript: Vec<_> = servers
+                    .into_iter()
+                    .filter(|s| serving.contains(&s.id) && TYPESCRIPT_SERVERS.contains(&s.name.as_str()))
+                    .map(|s| s.id)
+                    .collect();
+                for id in &typescript {
+                    ide_host::ops::lsp::lsp_restart(&host, &w, *id).await?;
+                }
+                Ok(typescript.len())
+            },
+            |this, restarted, _, cx| {
+                if restarted == 0 {
+                    this.say(Level::Info, "No TypeScript server serves this file".into(), cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Enter and Tab finish a rename in place, Escape and undo cancel it; other keys are not touched.
     fn rename_key(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.rename.is_none() {
@@ -1493,6 +1570,7 @@ impl DocView {
         let by_char = self.state.update(cx, |s, _| s.take_committed_by_char());
         let accepted =
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
+        let mut late = None;
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -1536,6 +1614,8 @@ impl DocView {
                 }
                 if !taken.edits.is_empty() {
                     self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                } else if let Some(index) = taken.unresolved {
+                    late = Some((index, edit.start_byte));
                 }
             }
             pasted_cr |= insert.contains('\r');
@@ -1557,6 +1637,9 @@ impl DocView {
                 dedent = Some((span, indent));
             }
             last = Some(after);
+        }
+        if let Some((index, before)) = late {
+            self.late_edits(index, before, window, cx);
         }
         if let Some((span, indent)) = dedent
             && self.state.read(cx).selected_range().len() == 0
@@ -1986,6 +2069,28 @@ impl DocView {
 
     /// The imports a completion brings along: edits above the inserted text, applied as ordinary typing.
     /// shortcut: an edit at or after the insertion is dropped; servers put imports above it.
+    /// A completion accepted before its resolve answered (vtsls sends auto-imports only there): its edits are asked
+    /// for now and added above the inserted text when they come.
+    fn late_edits(&mut self, index: usize, before: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else { return };
+        let len = self.state.read(cx).text().len();
+        let Some(task) = provider.resolve_accepted(index, len, cx) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(edits) = task.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                if edits.is_empty() {
+                    return;
+                }
+                let text = this.state.read(cx).text().clone();
+                let inside = this.call_inside;
+                this.add_edits(edits, before, &text, window, cx);
+                this.call_inside = inside;
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn add_edits(
         &mut self,
         mut edits: Vec<ide_core::TextEdit>,
@@ -2493,6 +2598,20 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &GotoTypeDeclaration, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::TypeDefinition, "Type declarations", window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::lsp::GotoSourceDefinition, window, cx| {
+                    this.source_definition(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::lsp::GotoProjectConfig, window, cx| {
+                this.open_typescript_file(ide_lsp::types::TypeScriptFile::ProjectConfig, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::OpenTsServerLog, window, cx| {
+                this.open_typescript_file(ide_lsp::types::TypeScriptFile::ServerLog, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::RestartTypeScriptService, window, cx| {
+                this.restart_typescript(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))

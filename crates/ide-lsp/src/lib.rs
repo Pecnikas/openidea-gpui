@@ -3268,6 +3268,19 @@ impl LspManager {
         Ok(locs.iter().filter_map(|l| conv.location(l)).collect())
     }
 
+    /// The version of the TypeScript that vtsls runs for `doc` (tsserver's `status`).
+    pub async fn typescript_version(&self, doc: DocId) -> IdeResult<String> {
+        let (_, result) = self
+            .vtsls_command(
+                doc,
+                "typescript.tsserverRequest",
+                |_, _| Some(json!(["status", {}, { "expectsResult": true }])),
+                None,
+            )
+            .await?;
+        typescript_status_version(&result).ok_or_else(|| IdeError::internal("tsserver did not report its version"))
+    }
+
     /// Opens the `tsconfig.json` / `jsconfig.json` of `doc`'s project, or the TS Server log:
     /// vtsls answers with `window/showDocument` (or a message when there is none).
     pub async fn open_typescript_file(&self, doc: DocId, what: TypeScriptFile) -> IdeResult<()> {
@@ -5230,6 +5243,12 @@ fn no_hierarchy_target() -> IdeError {
     IdeError::not_found("No symbol to show the hierarchy of at the caret")
 }
 
+/// The version in tsserver's answer to `status`, as vtsls passes it on (the response, or only its body).
+fn typescript_status_version(result: &Value) -> Option<String> {
+    let body = result.get("body").unwrap_or(result);
+    body.get("version").and_then(Value::as_str).map(str::to_owned)
+}
+
 #[cfg(test)]
 mod send_check {
     use super::*;
@@ -5434,5 +5453,19 @@ mod kotlin_mention_tests {
         let open = std::collections::HashMap::from([(file.clone(), Arc::new(DocText::new("// x\nfun a() = taxFor()\n")))]);
         let found = kotlin_mentions(dir.path(), "taxFor", &open);
         assert_eq!(found, vec![(file, 1, 10, 6)]);
+    }
+}
+
+#[cfg(test)]
+mod typescript_status_tests {
+    use super::typescript_status_version;
+    use serde_json::json;
+
+    #[test]
+    fn the_version_of_a_status_answer() {
+        let full = json!({ "success": true, "body": { "version": "6.0.3" } });
+        assert_eq!(typescript_status_version(&full).as_deref(), Some("6.0.3"));
+        assert_eq!(typescript_status_version(&json!({ "version": "5.9.2" })).as_deref(), Some("5.9.2"));
+        assert_eq!(typescript_status_version(&json!({ "success": false })), None);
     }
 }
