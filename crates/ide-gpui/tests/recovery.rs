@@ -260,6 +260,24 @@ fn a_gone_file_is_restored_into_a_tab_that_says_it_no_longer_exists(
 }
 
 #[gpui_kit::test]
+fn a_gone_file_that_returns_on_disk_asks_instead_of_offering_save(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = gone(first, second, dir.path());
+    let view = gone_view(&b);
+    let doc = view.read_with(&b.cx, |v, _| v.doc);
+    let path = b.project.join("a.txt");
+    std::fs::write(&path, "generated\n").unwrap();
+    let events = b.ws.read_with(&b.cx, |w, _| w.backend().events.clone());
+    let conflict = ide_core::IdeEvent::DocDiskConflict { doc, path: path.display().to_string(), deleted: false };
+    b.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(conflict))));
+    b.until("the conflict", |r| r.conflict() == Some(false));
+    assert!(view.read_with(&b.cx, |v, _| !v.gone), "the missing-file Save bar must not overwrite the returned file");
+}
+
+#[gpui_kit::test]
 fn save_as_on_a_gone_file_writes_the_text_and_moves_the_tab(first: &mut TestAppContext, second: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut b = gone(first, second, dir.path());
@@ -275,6 +293,25 @@ fn save_as_on_a_gone_file_writes_the_text_and_moves_the_tab(first: &mut TestAppC
     assert!(!b.dirty());
     assert!(!b.project.join("a.txt").exists());
     b.until("the recovery file to go", |r| r.files().is_empty());
+}
+
+#[gpui_kit::test]
+fn text_typed_while_save_as_writes_keeps_the_tab_and_its_text(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = gone(first, second, dir.path());
+    let view = gone_view(&b);
+    let target = b.project.join("moved/c.txt");
+    let state = view.read_with(&b.cx, |v, _| v.state.clone());
+    b.cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.write_as(target.clone(), cx));
+        state.update(cx, |s, cx| s.insert("Z".to_owned(), window, cx));
+    });
+    b.until("the destination", |_| target.exists());
+    b.cx.run_until_parked();
+    assert_eq!(b.tabs(), 1);
+    assert!(view.read_with(&b.cx, |v, _| v.path == b.project.join("a.txt")));
+    assert!(b.text().contains('Z'));
+    assert!(b.dirty());
 }
 
 #[gpui_kit::test]

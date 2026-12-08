@@ -1744,22 +1744,24 @@ impl DocView {
         .detach();
     }
 
-    /// Writes the text, with this document's encoding, to `path`.
+    /// Writes the text, as saving this document would, to `path`.
     pub fn write_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let (text, encoding, bom) = (self.text(cx), self.encoding.clone(), self.has_bom);
-        let task = cx.background_spawn({
-            let path = path.clone();
-            async move {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(ide_core::IdeError::from)?;
-                }
-                ide_vfs::save_text(&path, &text, &encoding, bom)
+        let (text, doc) = (self.text(cx), self.doc);
+        let task = self.backend.call(cx, {
+            let (path, text) = (path.clone(), text.clone());
+            move |host, w| async move {
+                let project = host.project(&w)?;
+                host.blocking(move || project.documents.save_copy(doc, &path, &text)).await
             }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |_, cx| match result {
-                Ok(_) => cx.emit(DocEvent::SavedAs(path)),
+            this.update(cx, |this, cx| match result {
+                Ok(()) if this.text(cx) == text => cx.emit(DocEvent::SavedAs(path)),
+                Ok(()) => cx.emit(DocEvent::SaveFailed(format!(
+                    "{}: written, but the text changed meanwhile; Save As again to keep the new edits",
+                    path.display()
+                ))),
                 Err(e) => cx.emit(DocEvent::SaveFailed(format!("{}: {}", path.display(), e.message))),
             })
             .ok();
@@ -2582,6 +2584,7 @@ impl DocView {
             }
             BackendEvent::Ide(IdeEvent::DocDiskConflict { doc, deleted, .. }) if *doc == self.doc => {
                 self.conflict = Some(*deleted);
+                self.gone &= *deleted;
             }
             BackendEvent::Ide(IdeEvent::DocEncoding { doc, encoding, line_ending, has_bom }) if *doc == self.doc => {
                 self.has_bom = *has_bom;
