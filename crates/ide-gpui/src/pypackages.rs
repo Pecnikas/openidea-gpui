@@ -313,6 +313,8 @@ impl PackagesPanel {
         self.generation += 1;
         let generation = self.generation;
         self.resolved = false;
+        // pip.conf or the environment may have changed: decide again before any name goes to the index.
+        self.custom_index = None;
         self.container = self.setting().trim().starts_with("target:");
         cx.notify();
         if self.container {
@@ -359,8 +361,6 @@ impl PackagesPanel {
                     (this.packages, this.newer) = (None, None);
                     this.selected = None;
                 }
-                // pip.conf or the environment may have changed under the same interpreter.
-                this.custom_index = None;
                 this.index(cx);
                 this.list(cx);
             })

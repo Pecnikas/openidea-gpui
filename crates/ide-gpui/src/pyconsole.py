@@ -15,7 +15,7 @@ _OI_LIMIT = 200
 
 
 def _oi_kind(value):
-    if isinstance(value, type):
+    if issubclass(type(value), type):
         return "class"
     if isinstance(value, _oi_types.ModuleType):
         return "module"
@@ -44,18 +44,18 @@ def _oi_lookup(chain):
             except AttributeError:
                 return None
         # A class called gives an instance of it: its attributes are the class's.
-        if call and not isinstance(value, type):
+        if call and not issubclass(type(value), type):
             return None
     return value
 
 
 def _oi_names(value):
     """The attribute names of `value` from the class dicts and the instance dict; `dir()` would call its `__dir__`."""
-    cls = value if isinstance(value, type) else type(value)
+    cls = value if issubclass(type(value), type) else type(value)
     names = set()
     for base in cls.__mro__:
         names.update(base.__dict__)
-    if not isinstance(value, type):
+    if not issubclass(type(value), type):
         try:
             names.update(object.__getattribute__(value, "__dict__"))
         except AttributeError:

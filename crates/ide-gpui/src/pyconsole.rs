@@ -1040,7 +1040,7 @@ mod tests {
     #[test]
     fn completion_lists_attributes_without_running_the_objects_code() {
         let code = format!(
-            "{PRELUDE}\nclass A:\n    y = 1\n    def __dir__(self):\n        print('side effect')\n        return ['x']\nnamespace = {{'a': A()}}\nprint(_oi_complete('a.y'))"
+            "{PRELUDE}\nclass A:\n    y = 1\n    def __dir__(self):\n        print('side effect')\n        return ['x']\n    @property\n    def __class__(self):\n        print('side effect')\n        return A\nnamespace = {{'a': A()}}\nprint(_oi_complete('a.y'))"
         );
         let out = std::process::Command::new("python3").args(["-c", &code]).output().unwrap();
         let out = String::from_utf8_lossy(&out.stdout);
