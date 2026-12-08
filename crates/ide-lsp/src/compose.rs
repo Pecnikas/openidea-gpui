@@ -1,8 +1,10 @@
-//! Docker Compose content detection and `yaml-language-server` schema association
-//! for open YAML documents whose filename does not already match `*compose*.y(a)ml`.
+//! Docker Compose, Kubernetes and OpenAPI content detection and `yaml-language-server` schema
+//! association for open YAML documents whose filename does not already map them
+//! (`*compose*.y(a)ml`, `openapi.yaml`), and Helm values files with their chart's schema.
 
 use ide_language::{COMPOSE_SCHEMA_URL, LanguageServerConfig};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub const SERVER: &str = "yaml-language-server";
@@ -122,11 +124,6 @@ pub fn is_named_compose_file(path: &Path) -> bool {
     is_head(stem) || stem.match_indices('.').any(|(i, _)| i + 1 < stem.len() && is_head(&stem[..i]))
 }
 
-/// Whether `path` is a YAML file whose name does not match a Compose glob, but whose content is Compose.
-pub fn is_content_detected_compose_file(path: &Path, text: &str) -> bool {
-    !is_named_compose_file(path) && is_compose_content(text)
-}
-
 /// Whether `text` looks like a Docker Compose YAML configuration.
 pub fn is_compose_content(text: &str) -> bool {
     let mut has_services = false;
@@ -189,10 +186,117 @@ pub fn is_compose_content(text: &str) -> bool {
     has_services && (has_compose_top || has_service_prop)
 }
 
-/// Appends open content-detected Compose files to `yaml-language-server`'s
-/// `yaml.schemas[COMPOSE_SCHEMA_URL]` unless excluded by user settings.
-pub fn configure_yaml_compose_schemas(cfg: &mut LanguageServerConfig, compose_files: &[PathBuf]) {
-    if cfg.name != SERVER || compose_files.is_empty() {
+/// `yaml-language-server`'s `yaml.schemas` key for its built-in Kubernetes schema.
+pub const KUBERNETES: &str = "kubernetes";
+
+/// Kinds whose files SchemaStore maps by name and the Kubernetes schema does not describe.
+const NOT_KUBERNETES_KINDS: &[&str] = &["Kustomization", "Component"];
+
+/// Whether a document of `text` has `apiVersion` and `kind` at its top level, as every
+/// Kubernetes object (and custom resource) does. Documents are split at `---`.
+pub fn is_kubernetes_content(text: &str) -> bool {
+    let (mut api_version, mut kind) = (false, None::<String>);
+    for raw in text.lines().take(2000) {
+        let line = raw.trim_end_matches('\r');
+        if line.starts_with("---") || line.starts_with("...") {
+            if api_version && kind.as_deref().is_some_and(|k| !NOT_KUBERNETES_KINDS.contains(&k)) {
+                return true;
+            }
+            (api_version, kind) = (false, None);
+            continue;
+        }
+        if line.starts_with([' ', '\t', '#']) {
+            continue;
+        }
+        let Some(key) = parse_key(line) else { continue };
+        match key {
+            "openapi" | "swagger" | "AWSTemplateFormatVersion" | "services" | "jobs" => return false,
+            "apiVersion" => api_version = true,
+            "kind" => {
+                let value = line[line.find(':').unwrap_or(0) + 1..].split('#').next().unwrap_or("").trim();
+                kind = Some(value.trim_matches(['"', '\'']).to_owned());
+            }
+            _ => {}
+        }
+    }
+    api_version && kind.as_deref().is_some_and(|k| !k.is_empty() && !NOT_KUBERNETES_KINDS.contains(&k))
+}
+
+/// SchemaStore's OpenAPI 3.x schema (3.0, 3.1 and 3.2 by the `openapi` version).
+pub const OPENAPI_SCHEMA_URL: &str = "https://www.schemastore.org/openapi-3.X.json";
+/// The Swagger 2.0 schema SchemaStore's catalog maps to `swagger.json`.
+pub const SWAGGER_SCHEMA_URL: &str = "https://spec.openapis.org/oas/2.0/schema/2017-08-27";
+
+/// The OpenAPI or Swagger schema of a spec, by its top-level `openapi: 3.x` or
+/// `swagger: "2.0"`; none for one SchemaStore maps by name (`openapi.yaml`, `*.openapi.yml`).
+fn openapi_schema(path: &Path, text: &str) -> Option<&'static str> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let named = ["openapi.yaml", "openapi.yml"].contains(&name.as_str())
+        || name.ends_with(".openapi.yaml")
+        || name.ends_with(".openapi.yml");
+    let mut started = false;
+    for line in text.lines() {
+        // The first document only.
+        if line.trim_end() == "---" {
+            if started {
+                break;
+            }
+            continue;
+        }
+        started |= !line.trim().is_empty() && !line.starts_with('#');
+        let value = |key: &str| {
+            let rest = line.strip_prefix(key)?.strip_prefix(':')?;
+            let rest = rest.split(" #").next().unwrap_or_default().trim();
+            Some(rest.trim_matches(['"', '\'']).to_owned())
+        };
+        if let Some(version) = value("openapi") {
+            return (version.starts_with("3.") && !named).then_some(OPENAPI_SCHEMA_URL);
+        }
+        if let Some(version) = value("swagger") {
+            return (version == "2.0").then_some(SWAGGER_SCHEMA_URL);
+        }
+    }
+    None
+}
+
+/// The chart's `values.schema.json` for a Helm values file (`values.yaml`, `values-*.yaml`)
+/// next to one, as a `file://` URI.
+fn helm_values_schema(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".yaml").or_else(|| name.strip_suffix(".yml"))?;
+    if stem != "values" && !stem.starts_with("values-") {
+        return None;
+    }
+    let schema = path.parent()?.join("values.schema.json");
+    schema.is_file().then(|| crate::uri::path_to_uri_string(&schema))
+}
+
+/// The `yaml.schemas` key a YAML document is associated with by its content or its chart, when
+/// its name does not do that already: the Compose, Kubernetes, OpenAPI or Swagger schema, or a
+/// Helm chart's `values.schema.json`.
+pub fn detected_schema(path: &Path, text: &str) -> Option<Cow<'static, str>> {
+    if is_named_compose_file(path) {
+        return None;
+    }
+    if let Some(schema) = helm_values_schema(path) {
+        return Some(Cow::Owned(schema));
+    }
+    if let Some(spec) = openapi_schema(path, text) {
+        return Some(Cow::Borrowed(spec));
+    }
+    if is_compose_content(text) {
+        Some(Cow::Borrowed(COMPOSE_SCHEMA_URL))
+    } else if is_kubernetes_content(text) {
+        Some(Cow::Borrowed(KUBERNETES))
+    } else {
+        None
+    }
+}
+
+/// Appends each open content-detected file to `yaml-language-server`'s `yaml.schemas[schema]`
+/// unless excluded there by user settings (`!path`).
+pub fn configure_detected_schemas<S: AsRef<str>>(cfg: &mut LanguageServerConfig, files: &[(S, PathBuf)]) {
+    if cfg.name != SERVER || files.is_empty() {
         return;
     }
     let mut settings = cfg.settings.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
@@ -204,12 +308,12 @@ pub fn configure_yaml_compose_schemas(cfg: &mut LanguageServerConfig, compose_fi
         .as_object_mut()
         .and_then(|yaml| yaml.entry("schemas").or_insert_with(|| json!({})).as_object_mut());
     if let Some(schemas) = schemas {
-        let entry = schemas.entry(COMPOSE_SCHEMA_URL).or_insert_with(|| json!([]));
-        if let Value::String(single) = entry {
-            *entry = json!([single.clone()]);
-        }
-        if let Some(list) = entry.as_array_mut() {
-            for path in compose_files {
+        for (schema, path) in files {
+            let entry = schemas.entry(schema.as_ref()).or_insert_with(|| json!([]));
+            if let Value::String(single) = entry {
+                *entry = json!([single.clone()]);
+            }
+            if let Some(list) = entry.as_array_mut() {
                 let p = path.to_string_lossy().replace('\\', "/");
                 let negated = format!("!{p}");
                 if list.iter().any(|v| v.as_str() == Some(&p) || v.as_str() == Some(&negated)) {
@@ -226,6 +330,41 @@ pub fn configure_yaml_compose_schemas(cfg: &mut LanguageServerConfig, compose_fi
 mod tests {
     use super::*;
     use ide_language::LanguageRegistry;
+
+    fn detected(path: &Path, text: &str) -> Option<&'static str> {
+        detected_schema(path, text).map(|schema| &*Box::leak(schema.into_owned().into_boxed_str()))
+    }
+
+    #[test]
+    fn helm_values_files_use_their_charts_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let chart = dir.path().join("web");
+        std::fs::create_dir_all(&chart).unwrap();
+        let values = chart.join("values.yaml");
+        assert_eq!(detected(&values, "replicaCount: 1\n"), None, "no schema next to it");
+        std::fs::write(chart.join("values.schema.json"), "{}").unwrap();
+        let uri = crate::uri::path_to_uri_string(&chart.join("values.schema.json"));
+        assert!(uri.starts_with("file://"), "{uri}");
+        for name in ["values.yaml", "values.yml", "values-prod.yaml"] {
+            assert_eq!(detected(&chart.join(name), "a: 1\n"), Some(uri.as_str()), "{name}");
+        }
+        for name in ["Chart.yaml", "values.schema.yaml", "my-values.yaml"] {
+            assert_eq!(detected(&chart.join(name), "a: 1\n"), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn openapi_and_swagger_specs_by_their_version_key() {
+        let spec = |name: &str, text: &str| detected(Path::new(name), text);
+        assert_eq!(spec("/w/petstore.yaml", "openapi: 3.0.3\ninfo: {}\n"), Some(OPENAPI_SCHEMA_URL));
+        assert_eq!(spec("/w/api.yml", "# API\nopenapi: \"3.1.0\"\n"), Some(OPENAPI_SCHEMA_URL));
+        assert_eq!(spec("/w/legacy.yaml", "---\nswagger: '2.0'\n"), Some(SWAGGER_SCHEMA_URL));
+        assert_eq!(spec("/w/two.yaml", "a: 1\n---\nopenapi: 3.0.0\n"), None, "the first document only");
+        assert_eq!(spec("/w/openapi.yaml", "openapi: 3.0.3\n"), None, "SchemaStore maps it by name");
+        assert_eq!(spec("/w/pets.openapi.yml", "openapi: 3.0.3\n"), None);
+        assert_eq!(spec("/w/old.yaml", "openapi: 2.0\n"), None);
+        assert_eq!(spec("/w/x.yaml", "info:\n  openapi: 3.0.0\n"), None, "only a top-level key");
+    }
 
     #[test]
     fn detects_compose_content_and_ignores_other_manifests() {
@@ -245,18 +384,52 @@ mod tests {
         {
             assert!(!is_named_compose_file(Path::new(unnamed)), "{unnamed}");
         }
-        assert!(is_content_detected_compose_file(
-            Path::new("/work/docker-compose-dev.yml"),
-            "services:\n  db:\n    image: postgres:16\n"
+        assert_eq!(
+            detected(Path::new("/work/docker-compose-dev.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            Some(COMPOSE_SCHEMA_URL)
+        );
+        assert_eq!(detected(Path::new("/work/docker-compose.yml"), "services:\n  db:\n    image: postgres:16\n"), None);
+        assert_eq!(
+            detected(Path::new("/work/custom-stack.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            Some(COMPOSE_SCHEMA_URL)
+        );
+    }
+
+    #[test]
+    fn detects_kubernetes_objects_in_any_document() {
+        let deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n";
+        assert!(is_kubernetes_content(deployment));
+        assert!(is_kubernetes_content(&format!("# app\n---\n{deployment}---\napiVersion: v1\nkind: Service\n")));
+        assert!(is_kubernetes_content("kind: \"ConfigMap\" # comment\napiVersion: v1\n"));
+        assert!(is_kubernetes_content(
+            "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n---\napiVersion: v1\nkind: Pod\n"
         ));
-        assert!(!is_content_detected_compose_file(
-            Path::new("/work/docker-compose.yml"),
-            "services:\n  db:\n    image: postgres:16\n"
-        ));
-        assert!(is_content_detected_compose_file(
-            Path::new("/work/custom-stack.yml"),
-            "services:\n  db:\n    image: postgres:16\n"
-        ));
+        assert!(!is_kubernetes_content("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"));
+        assert!(!is_kubernetes_content("apiVersion: v2\nname: chart\nversion: 0.1.0\n"), "Chart.yaml has no kind");
+        assert!(!is_kubernetes_content("metadata:\n  apiVersion: v1\n  kind: Pod\n"), "nested keys are not top level");
+        assert!(!is_kubernetes_content("openapi: 3.0.0\napiVersion: v1\nkind: Pod\n"));
+        assert_eq!(detected(Path::new("/w/k8s/web.yaml"), deployment), Some(KUBERNETES));
+        assert_eq!(
+            detected(Path::new("/w/stack.yml"), "services:\n  db:\n    image: postgres:16\n"),
+            Some(COMPOSE_SCHEMA_URL)
+        );
+        assert_eq!(detected(Path::new("/w/compose.yaml"), "services:\n  db:\n    image: x\n"), None);
+        assert_eq!(detected(Path::new("/w/config.yaml"), "a: 1\n"), None);
+    }
+
+    #[test]
+    fn detected_kubernetes_files_join_the_kubernetes_key() {
+        let reg = LanguageRegistry::load(None).unwrap();
+        let yaml = reg.get(&ide_core::LanguageId::new("yaml")).unwrap();
+        let mut cfg = yaml.language_servers[0].clone();
+        cfg.settings.as_mut().unwrap()["yaml"]["schemas"][KUBERNETES] = json!("!/w/skip.yaml");
+        configure_detected_schemas(
+            &mut cfg,
+            &[(KUBERNETES, PathBuf::from("/w/web.yaml")), (KUBERNETES, PathBuf::from("/w/skip.yaml"))],
+        );
+        let schemas = &cfg.settings.as_ref().unwrap()["yaml"]["schemas"];
+        assert_eq!(schemas[KUBERNETES], json!(["!/w/skip.yaml", "/w/web.yaml"]));
+        assert!(schemas[COMPOSE_SCHEMA_URL].as_array().unwrap().iter().all(|v| v != "/w/web.yaml"));
     }
 
     #[test]
@@ -271,7 +444,7 @@ mod tests {
             .unwrap()
             .push(json!("!/work/excluded.yml"));
 
-        configure_yaml_compose_schemas(&mut cfg, &[a, b]);
+        configure_detected_schemas(&mut cfg, &[(COMPOSE_SCHEMA_URL, a), (COMPOSE_SCHEMA_URL, b)]);
         let list = cfg.settings.as_ref().unwrap()["yaml"]["schemas"][COMPOSE_SCHEMA_URL]
             .as_array()
             .unwrap()

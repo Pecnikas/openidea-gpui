@@ -227,8 +227,12 @@ async fn watch_settings(core: Arc<Core>, label: Arc<str>, tx: UnboundedSender<Ta
         if after == last {
             continue;
         }
+        let servers = servers_follow(&last, &after);
         last = after;
         if let Some(p) = project {
+            if servers {
+                p.lsp.reconfigure_soon();
+            }
             let documents = p.clone();
             tokio::task::spawn_blocking(move || documents.documents.reload_properties());
         }
@@ -238,6 +242,14 @@ async fn watch_settings(core: Arc<Core>, label: Arc<str>, tx: UnboundedSender<Ta
         tx.unbounded_send((label.clone(), BackendEvent::Ide(IdeEvent::SettingsChanged { key: "settings.toml".into() })))
             .ok();
     }
+}
+
+/// Whether a hand edit changed what the language servers are sent as settings: JSON Schema mappings,
+/// Compose file overrides and per-server settings (`ide_host::ops::project::settings_set` does the same).
+pub fn servers_follow(before: &ide_core::settings::Settings, after: &ide_core::settings::Settings) -> bool {
+    before.json_schemas != after.json_schemas
+        || before.files.compose_file_overrides != after.files.compose_file_overrides
+        || before.language_servers != after.language_servers
 }
 
 /// A settings file that is missing is fine (defaults); an empty or unparsable one is not.

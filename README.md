@@ -57,9 +57,10 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Integrations](https://github.com/Pecnikas/openidea-gpui/milestone/7) | [#127](https://github.com/Pecnikas/openidea-gpui/issues/127) | agents, MCP, databases, Docker, remote development, HTTP client and more |
 | [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | Vim mode, themes, presentation modes |
 | [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
+| [YAML](https://github.com/Pecnikas/openidea-gpui/milestone/13) | [#201](https://github.com/Pecnikas/openidea-gpui/issues/201) | SchemaStore schemas, anchors, Structure, CI jobs, Compose, OpenAPI, Helm, schema picker |
 | [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | vtsls code intelligence, TSX, tsc project errors, run/debug/test of `.ts` files, Vitest and Jest |
 
-I only plan language work for Kotlin, Rust, Go and TypeScript. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+I only plan language work for Kotlin, Rust, Go, TypeScript and YAML. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
 ## Install
 
@@ -122,6 +123,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
 - Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.
+- YAML files of a project inside a folder whose name starts with a dot (`~/.dotfiles/ci`) get no SchemaStore schema by their name: yaml-language-server's patterns skip such folders. Pick the schema in the status bar's schema widget; the choice is kept in the project settings.
 
 ## Relationship to upstream
 

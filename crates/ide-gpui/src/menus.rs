@@ -103,7 +103,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             JoinLines,
             ToggleCase,
             StartNewLine,
-            PasteFromHistory
+            PasteFromHistory,
+            CopyReference
         );
     }
     let project = ws.project().map(|p| p.trusted);
@@ -319,6 +320,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Cut", Cut),
                 MenuItem::action("Copy", Copy),
+                MenuItem::action("Copy Reference", CopyReference),
                 MenuItem::action("Paste", Paste),
                 MenuItem::action("Paste from History\u{2026}", PasteFromHistory),
                 MenuItem::action("Select All", SelectAll),
