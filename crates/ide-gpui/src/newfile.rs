@@ -18,6 +18,7 @@ pub enum Needs {
     Cargo,
     Python,
     Go,
+    Cpp,
 }
 
 pub struct Kind {
@@ -116,6 +117,21 @@ pub const TEMPLATES: &[Template] = &[
         ],
     },
     Template {
+        name: "C/C++ File",
+        extension: "cpp",
+        style: Style::AsIs,
+        needs: Needs::Cpp,
+        kinds: &[
+            Kind { label: "C++ Class", body: "#pragma once\n\nclass $NAME$ {\n$END$\n};\n", extension: Some("h") },
+            k("C++ Source File", "$END$\n"),
+            k("C++ Source File with Header", "#include \"$NAME$.h\"\n\n$END$\n"),
+            Kind { label: "C Source File", body: "$END$\n", extension: Some("c") },
+            Kind { label: "C Source File with Header", body: "#include \"$NAME$.h\"\n\n$END$\n", extension: Some("c") },
+            Kind { label: "Header File", body: "#pragma once\n\n$END$\n", extension: Some("h") },
+            Kind { label: "Header File with Source", body: "#pragma once\n\n$END$\n", extension: Some("h") },
+        ],
+    },
+    Template {
         name: "TypeScript File",
         extension: "ts",
         style: Style::AsIs,
@@ -203,8 +219,71 @@ pub fn offered(dir: &Path, project: &Path, jvm: bool, python: bool) -> Vec<usize
         Needs::Cargo => marks(&["Cargo.toml"]),
         Needs::Python => python || marks(&["pyproject.toml", "setup.py", "requirements.txt"]),
         Needs::Go => marks(&["go.mod"]),
+        Needs::Cpp => marks(&CPP_PROJECT_FILES),
     };
     (0..TEMPLATES.len()).filter(|i| have(TEMPLATES[*i].needs)).collect()
+}
+
+/// The files that make a folder a C/C++ project, as CLion opens it.
+const CPP_PROJECT_FILES: [&str; 6] =
+    ["CMakeLists.txt", "meson.build", "Makefile", "makefile", "GNUmakefile", "compile_commands.json"];
+
+/// The other file of a C/C++ pair, by kind (`C++ Class` writes `Name.h` and `Name.cpp`): its extension and body.
+const COMPANIONS: [(&str, &str, &str); 4] = [
+    ("C++ Class", "cpp", "#include \"$NAME$.h\"\n"),
+    ("C++ Source File with Header", "h", "#pragma once\n"),
+    ("C Source File with Header", "h", "#pragma once\n"),
+    ("Header File with Source", "cpp", "#include \"$NAME$.h\"\n"),
+];
+
+/// `#pragma once` at the top of a header becomes an include guard (`POINT_H`, as CLion names it) when `guard`.
+pub fn header_guard(text: &str, file: &str, guard: bool) -> String {
+    let Some(rest) = text.strip_prefix("#pragma once\n").filter(|_| guard) else { return text.to_owned() };
+    let macro_name: String =
+        file.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    let body = rest.trim_end_matches('\n');
+    format!("#ifndef {macro_name}\n#define {macro_name}\n{body}\n\n#endif //{macro_name}\n")
+}
+
+/// Whether the project's headers use include guards rather than `#pragma once`: the headers of `dir` and of
+/// the folders above it up to `project`, then of the project's `include` and `src`, until a few are read.
+pub fn uses_include_guards(dir: &Path, project: &Path) -> bool {
+    let folders = dir.ancestors().take_while(|d| d.starts_with(project)).map(Path::to_path_buf);
+    let folders = folders.chain([project.join("include"), project.join("src")]);
+    let (mut guards, mut pragmas, mut read) = (0, 0, 0);
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let header =
+                path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "h" | "hh" | "hpp" | "hxx"));
+            if !header || read >= 20 {
+                continue;
+            }
+            read += 1;
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let code: Vec<&str> =
+                text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).take(2).collect();
+            match code.as_slice() {
+                [first, ..] if first.starts_with("#pragma once") => pragmas += 1,
+                [first, second] if first.starts_with("#ifndef") && second.starts_with("#define") => guards += 1,
+                _ => {}
+            }
+        }
+    }
+    guards > pragmas
+}
+
+/// The files a C/C++ kind writes: the one named `file` with `text`, and the other file of its pair, if it has one;
+/// headers get an include guard when `guard`.
+pub fn with_companion(kind: &Kind, name: &str, file: &str, text: String, guard: bool) -> Vec<(String, String)> {
+    let mut files = vec![(file.to_owned(), header_guard(&text, file, guard))];
+    if let Some((_, extension, body)) = COMPANIONS.iter().find(|(label, ..)| *label == kind.label) {
+        let other = format!("{name}.{extension}");
+        let text = render(body, name, &other, "");
+        files.push((other.clone(), header_guard(&text, &other, guard)));
+    }
+    files
 }
 
 fn words(name: &str) -> Vec<String> {
@@ -515,6 +594,50 @@ mod tests {
         assert_eq!(fill_context("$PROJECT_NAME$", "demo"), "demo");
         assert_eq!(civil(0), (1970, 1, 1));
         assert_eq!(civil(20_454), (2026, 1, 1));
+    }
+
+    fn cpp(label: &str) -> (&'static Template, &'static Kind) {
+        let t = TEMPLATES.iter().find(|t| t.name == "C/C++ File").unwrap();
+        (t, t.kinds.iter().find(|k| k.label == label).unwrap())
+    }
+
+    #[test]
+    fn a_cpp_class_writes_its_header_and_a_source_that_includes_it() {
+        let (t, k) = cpp("C++ Class");
+        let (folders, name, file) = plan(t, k, "geo/Point").unwrap();
+        assert_eq!((folders, name.as_str(), file.as_str()), (vec!["geo".to_owned()], "Point", "Point.h"));
+        let text = render(k.body, &name, &file, "");
+        assert_eq!(
+            with_companion(k, &name, &file, text.clone(), false),
+            [
+                ("Point.h".to_owned(), "#pragma once\n\nclass Point {\n\n};\n".to_owned()),
+                ("Point.cpp".to_owned(), "#include \"Point.h\"\n".to_owned()),
+            ]
+        );
+        assert_eq!(
+            with_companion(k, &name, &file, text, true)[0].1,
+            "#ifndef POINT_H\n#define POINT_H\n\nclass Point {\n\n};\n\n#endif //POINT_H\n"
+        );
+        let (_, c) = cpp("C Source File with Header");
+        let files = with_companion(c, "util", "util.c", render(c.body, "util", "util.c", ""), false);
+        assert_eq!(files[1], ("util.h".to_owned(), "#pragma once\n".to_owned()));
+        assert_eq!(with_companion(cpp("C++ Source File").1, "a", "a.cpp", String::new(), false).len(), 1);
+    }
+
+    #[test]
+    fn headers_get_guards_when_the_project_uses_them_and_cpp_files_are_offered_in_cmake_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.h"), "// a\n#ifndef A_H\n#define A_H\n#endif\n").unwrap();
+        assert!(uses_include_guards(&root.join("src"), root));
+        std::fs::write(root.join("src/b.h"), "#pragma once\n").unwrap();
+        std::fs::write(root.join("src/c.hpp"), "#pragma once\n").unwrap();
+        assert!(!uses_include_guards(&root.join("src"), root));
+        let cpp = TEMPLATES.iter().position(|t| t.name == "C/C++ File").unwrap();
+        assert!(!offered(&root.join("src"), root, false, false).contains(&cpp));
+        std::fs::write(root.join("CMakeLists.txt"), "").unwrap();
+        assert!(offered(&root.join("src"), root, false, false).contains(&cpp));
     }
 
     fn kotlin() -> (&'static Template, &'static Kind) {

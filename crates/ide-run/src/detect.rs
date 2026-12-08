@@ -5,6 +5,7 @@
 
 pub(crate) mod cmake;
 mod dotnet;
+pub(crate) mod meson;
 mod swiftpm;
 pub(crate) mod xcode;
 mod xcode_test;
@@ -111,6 +112,23 @@ fn detect_with_cmake_settings(
                     if matches!(task.kind.as_str(), "run" | "build") && !task.target.is_empty() {
                         task.target = scope.id(&task.target);
                     }
+                }
+                crate::scope::rebase(config, &dir, Some(root));
+            }
+        }
+    }
+    for dir in
+        ide_core::project_roots::discover_matching(root, ide_core::project_roots::SEARCH_DEPTH, true, meson::is_project)
+    {
+        let start = out.len();
+        meson::detect(&dir, &mut out);
+        if dir != root {
+            let scope = Scope::new(root, &dir);
+            for config in &mut out[start..] {
+                config.id = scope.id(&config.id);
+                config.name = scope.name(&config.name);
+                for task in &mut config.extras.before_launch {
+                    task.target = scope.id(&task.target);
                 }
                 crate::scope::rebase(config, &dir, Some(root));
             }

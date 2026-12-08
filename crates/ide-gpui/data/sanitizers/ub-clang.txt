@@ -1,0 +1,9 @@
+ub.cpp:3:34: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+    #0 0x559d9eafc71d in add(int, int) /home/dev/demo/ub.cpp:3:34
+    #1 0x559d9eafc75a in main /home/dev/demo/ub.cpp:5:13
+    #2 0x7fe18b22a1c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #3 0x7fe18b22a28a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #4 0x559d9ead13e4 in _start (/home/dev/demo/ub-clang+0x53e4) (BuildId: fc8eecad01687c7b5357e0245af00ec3cc7ffeb4)
+
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior ub.cpp:3:34 
+-2147483648

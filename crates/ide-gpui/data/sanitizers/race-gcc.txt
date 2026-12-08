@@ -1,0 +1,35 @@
+==================
+WARNING: ThreadSanitizer: data race (pid=28650)
+  Read of size 4 at 0x55f59b0d501c by thread T2:
+    #0 bump() /home/dev/demo/race.cpp:3 (race-gcc+0x1359) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #1 void std::__invoke_impl<void, void (*)()>(std::__invoke_other, void (*&&)()) /usr/include/c++/13/bits/invoke.h:61 (race-gcc+0x2134) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #2 std::__invoke_result<void (*)()>::type std::__invoke<void (*)()>(void (*&&)()) /usr/include/c++/13/bits/invoke.h:96 (race-gcc+0x2089) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #3 void std::thread::_Invoker<std::tuple<void (*)()> >::_M_invoke<0ul>(std::_Index_tuple<0ul>) /usr/include/c++/13/bits/std_thread.h:292 (race-gcc+0x1fde) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #4 std::thread::_Invoker<std::tuple<void (*)()> >::operator()() /usr/include/c++/13/bits/std_thread.h:299 (race-gcc+0x1f80) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #5 std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (*)()> > >::_M_run() /usr/include/c++/13/bits/std_thread.h:244 (race-gcc+0x1f32) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #6 <null> <null> (libstdc++.so.6+0xecdb3) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+
+  Previous write of size 4 at 0x55f59b0d501c by thread T1:
+    #0 bump() /home/dev/demo/race.cpp:3 (race-gcc+0x1371) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #1 void std::__invoke_impl<void, void (*)()>(std::__invoke_other, void (*&&)()) /usr/include/c++/13/bits/invoke.h:61 (race-gcc+0x2134) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #2 std::__invoke_result<void (*)()>::type std::__invoke<void (*)()>(void (*&&)()) /usr/include/c++/13/bits/invoke.h:96 (race-gcc+0x2089) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #3 void std::thread::_Invoker<std::tuple<void (*)()> >::_M_invoke<0ul>(std::_Index_tuple<0ul>) /usr/include/c++/13/bits/std_thread.h:292 (race-gcc+0x1fde) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #4 std::thread::_Invoker<std::tuple<void (*)()> >::operator()() /usr/include/c++/13/bits/std_thread.h:299 (race-gcc+0x1f80) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #5 std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (*)()> > >::_M_run() /usr/include/c++/13/bits/std_thread.h:244 (race-gcc+0x1f32) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+    #6 <null> <null> (libstdc++.so.6+0xecdb3) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+
+  Location is global 'counter' of size 4 at 0x55f59b0d501c (race-gcc+0x501c)
+
+  Thread T2 (tid=28653, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xeceb0) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+    #2 main /home/dev/demo/race.cpp:4 (race-gcc+0x13e4) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+
+  Thread T1 (tid=28652, finished) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac1a) (BuildId: 2a13a7710e361d06f7babbea53065ca2be93f738)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xeceb0) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+    #2 main /home/dev/demo/race.cpp:4 (race-gcc+0x13ce) (BuildId: 052880fc6c3a205c5675a44806c958f3aae01829)
+
+SUMMARY: ThreadSanitizer: data race /home/dev/demo/race.cpp:3 in bump()
+==================
+ThreadSanitizer: reported 1 warnings

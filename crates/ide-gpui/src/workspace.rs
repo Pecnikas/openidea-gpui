@@ -481,6 +481,7 @@ impl Workspace {
         tree.update(cx, |t, _| t.set_bookmarks(bookmarks.clone()));
         let welcome = cx.new(|cx| Welcome::new(backend.clone(), cx));
         let run = cx.new(|cx| Run::new(weak.clone(), backend.clone(), cx));
+        tree.update(cx, |t, _| t.set_runs(&run));
         let term = cx.new(|cx| TermPanel::new(weak.clone(), backend.clone(), cx));
         let build = cx.new(|cx| crate::build::BuildPanel::new(weak.clone(), backend.clone(), cx));
         let gradle = cx.new(|cx| crate::gradle::GradlePanel::new(weak.clone(), backend.clone(), cx));
@@ -804,6 +805,10 @@ impl Workspace {
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
+                if let Some(view) = editors.read(cx).active().cloned() {
+                    let run = this.run_bar.read(cx).run().clone();
+                    view.update(cx, |v, cx| crate::decor::adopt_runs(v, &run, cx));
+                }
                 let path = editors.read(cx).active().map(|v| v.read(cx).path.clone());
                 this.mark_recent(path.clone(), cx);
                 this.tree.update(cx, |t, cx| t.follow(path, window, cx));
@@ -1147,6 +1152,12 @@ impl Workspace {
         let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
         let selected = run.selected_config().map(|c| c.id.clone());
         (trusted && selected.is_some(), selected.is_some(), selected.is_some_and(|id| run.is_running(&id)))
+    }
+
+    /// The CMake build of the selected run configuration (a target's), which Build Project runs (web: `run.cmakeBuild`).
+    pub fn selected_cmake_build(&self, cx: &App) -> Option<String> {
+        let run = self.run_bar.read(cx).run().read(cx);
+        crate::cmake::build_id(run.selected_config(), run.configs())
     }
 
     pub fn in_repo(&self, cx: &App) -> bool {
@@ -2956,7 +2967,8 @@ impl Workspace {
                     .when(!building, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
                             this.show_tool(ToolId::Build, cx);
-                            this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+                            let cmake = this.selected_cmake_build(cx);
+                            this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cmake, cx));
                         }))
                     })
                     .into_any_element()

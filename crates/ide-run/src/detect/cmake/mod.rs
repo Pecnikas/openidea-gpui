@@ -437,7 +437,7 @@ pub fn test_framework(root: &Path, sources: &[String]) -> Option<&'static str> {
     None
 }
 
-/// Ordered configure/build commands for a CMake build configuration. Executables and CTest
+/// Ordered configure/build commands for a CMake (or Meson) build configuration. Executables and CTest
 /// are never executed by Build; only their explicit build prerequisites are accepted.
 pub fn build_configs(configs: &[RunConfig], id: &str) -> crate::IdeResult<Vec<RunConfig>> {
     fn visit(
@@ -453,8 +453,9 @@ pub fn build_configs(configs: &[RunConfig], id: &str) -> crate::IdeResult<Vec<Ru
             .iter()
             .find(|c| c.id == id)
             .ok_or_else(|| ide_core::IdeError::not_found(format!("Configuration '{id}' no longer exists")))?;
-        if !is_configure(config) && !(config.kind == "cmake" && config.args.first().is_some_and(|a| a == "--build")) {
-            return Err(ide_core::IdeError::invalid("Not a CMake configure or build configuration"));
+        let cmake_build = config.kind == "cmake" && config.args.first().is_some_and(|a| a == "--build");
+        if !is_configure(config) && !cmake_build && !super::meson::is_build(config) {
+            return Err(ide_core::IdeError::invalid("Not a CMake or Meson configure or build configuration"));
         }
         chain.push(id.into());
         for task in &config.extras.before_launch {

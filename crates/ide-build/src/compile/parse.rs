@@ -10,6 +10,32 @@ use ide_core::Severity;
 pub(crate) use ide_core::output_encoding::strip_ansi;
 use serde_json::Value;
 
+/// A folder a build tool says it enters or leaves: `make: Entering directory '/p/sub'` (with
+/// `-w`, or a recursive make), `make[1]: Leaving directory '/p/sub'`, ninja's
+/// ``ninja: Entering directory `build'``.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DirectoryChange<'a> {
+    Enter(&'a str),
+    Leave,
+}
+
+pub(crate) fn directory_change(line: &str) -> Option<DirectoryChange<'_>> {
+    let line = line.trim();
+    let (tool, rest) = line.split_once(": ")?;
+    let tool = tool.split_once('[').map_or(tool, |(name, _)| name);
+    let tool = tool.rsplit(['/', '\\']).next().unwrap_or(tool);
+    if !matches!(tool, "make" | "gmake" | "mingw32-make" | "ninja") {
+        return None;
+    }
+    fn quoted(rest: &str) -> Option<&str> {
+        rest.strip_prefix(['\'', '`'])?.strip_suffix('\'')
+    }
+    if let Some(dir) = rest.strip_prefix("Entering directory ") {
+        return quoted(dir).map(DirectoryChange::Enter);
+    }
+    rest.strip_prefix("Leaving directory ").and_then(quoted).map(|_| DirectoryChange::Leave)
+}
+
 /// Output dialect of a build step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
@@ -543,6 +569,17 @@ impl OutputParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn make_and_ninja_name_the_directories_they_enter() {
+        let enter = |dir| Some(DirectoryChange::Enter(dir));
+        assert_eq!(directory_change("make: Entering directory '/p/sub'"), enter("/p/sub"));
+        assert_eq!(directory_change("make[2]: Entering directory `/p/a b'"), enter("/p/a b"));
+        assert_eq!(directory_change("ninja: Entering directory `build'"), enter("build"));
+        assert_eq!(directory_change("/usr/bin/make[1]: Leaving directory '/p/sub'"), Some(DirectoryChange::Leave));
+        assert_eq!(directory_change("cc: Entering directory '/p'"), None);
+        assert_eq!(directory_change("src/a.c:1:2: error: Entering directory 'x'"), None);
+    }
 
     fn parse(format: Format, text: &str) -> Vec<RawMessage> {
         let mut p = OutputParser::new(format);

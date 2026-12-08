@@ -438,6 +438,7 @@ pub enum Framework {
     Records,
     Ruby,
     Swift,
+    Cpp(crate::cpptests::CppFramework),
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -454,6 +455,11 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         .join(" ");
     if crate::swifttest::is_test_run(config) {
         return Some(Framework::Swift);
+    }
+    let runner = config.extras.test_runner.as_deref().and_then(crate::cpptests::CppFramework::from_runner);
+    let ctest = std::path::Path::new(&config.command).file_stem().is_some_and(|s| s == "ctest");
+    if let Some(f) = runner.or(ctest.then_some(crate::cpptests::CppFramework::Ctest)) {
+        return Some(Framework::Cpp(f));
     }
     match config.kind.as_str() {
         "cargo" => return Some(Framework::Cargo),
@@ -488,7 +494,7 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 
 /// `go test` prints a line per test only with `-v`; without it a passing package is the only node in the tree.
 /// Minitest likewise (`TESTOPTS=-v` through Rake): the verbose lines are what a run without the host's reporter
-/// (a terminal, an old Minitest) is read from.
+/// (a terminal, an old Minitest) is read from. Catch2 reports through its TeamCity reporter and doctest with durations.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     match framework_of(&config) {
         Some(Framework::Pytest) => return crate::python::pytest_verbose(config),
@@ -498,6 +504,10 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     }
     if framework_of(&config) == Some(Framework::Swift) {
         return crate::swifttest::with_event_stream(config);
+    }
+    if let Some(Framework::Cpp(f)) = framework_of(&config) {
+        config.args = crate::cpptests::reporting_args(f, &config.args);
+        return config;
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
     let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
@@ -583,6 +593,7 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Swift) => {
             Box::new(crate::swifttest::TestParser::new(config.cwd.as_ref().map(|c| c.0.to_path_buf())))
         }
+        Some(Framework::Cpp(f)) => crate::cpptests::parser(f),
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -1586,6 +1597,7 @@ pub fn rerun_failed_in(
         Framework::Records => crate::python::rerun_args(&config.args, &failed)?,
         Framework::Ruby => ruby_args(config, &failed)?,
         Framework::Swift => crate::swifttest::rerun_args(&config.args, &failed)?,
+        Framework::Cpp(f) => crate::cpptests::rerun_args(f, &config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
 }

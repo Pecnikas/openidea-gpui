@@ -997,6 +997,8 @@ struct Syn {
     regex: u32,
     tag: u32,
     hint: u32,
+    /// Unused symbols and inactive preprocessor branches (`--fg-unused`).
+    unused: u32,
 }
 
 fn scheme(id: &str, red_green: bool) -> Syn {
@@ -1018,6 +1020,7 @@ fn scheme(id: &str, red_green: bool) -> Syn {
             regex: 0x6ad8e6,
             tag: 0xecd39a,
             hint: 0xccced3,
+            unused: 0x8b8e95,
         },
         "solarized-light" | "solarized-dark" => {
             let (fg, comment) = if dark { (0x839496, 0x586e75) } else { (0x657b83, 0x93a1a1) };
@@ -1037,6 +1040,7 @@ fn scheme(id: &str, red_green: bool) -> Syn {
                 regex: CYAN,
                 tag: BLUE,
                 hint: fg,
+                unused: comment,
             }
         }
         _ => {
@@ -1057,6 +1061,7 @@ fn scheme(id: &str, red_green: bool) -> Syn {
                 regex: p(0x42c3d4, 0x264eff),
                 tag: p(0xd5b778, 0x0033b3),
                 hint: p(0x868a91, 0x73767c),
+                unused: p(0x6f737a, 0x8c8c8c),
             }
         }
     };
@@ -1089,6 +1094,7 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
         "boolean": number,
         "comment": comment,
         "comment.doc": if solarized { italic(h(s.doc)) } else { style(h(s.doc)) },
+        "comment.inactive": style(h(s.unused)),
         "constant": property,
         "constructor": ty,
         "embedded": plain,

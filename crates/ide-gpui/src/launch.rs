@@ -148,6 +148,17 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let mut extra = Map::new();
     if adapter == "lldb-dap" {
         extra.insert("env".into(), json!(env_strings(rc)));
+        let param = |name: &str| rc.extras.params.get(name).filter(|v| !v.is_empty());
+        // The debugger of the CMake profile's toolchain: the host runs it.
+        if let Some(debugger) = param("debugger") {
+            extra.insert(ide_dap::native::ADAPTER_COMMAND.into(), json!(debugger));
+        }
+        // A symlinked checkout: the binary names the canonical sources, the editor the ones it opened.
+        if let (Some(from), Some(to)) = (param("cmakeSourceRoot"), param("cmakeCanonicalSourceRoot"))
+            && from != to
+        {
+            extra.insert("sourceMap".into(), json!([[from, to]]));
+        }
     }
     if let Some(spm) = swiftpm {
         extra.insert("swiftpm".into(), spm);
@@ -565,6 +576,51 @@ fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, 
     Some(Ok(out))
 }
 
+/// A Remote Debug configuration attaches GDB or LLDB to the gdbserver or lldb-server at its target; a Core Dump one
+/// opens its dump in LLDB with the executable that wrote it.
+fn native_remote_or_core(rc: &RunConfig, adapter: &str, root: &str) -> Option<Result<LaunchConfig, String>> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
+    let mut out = base(rc, adapter, &cwd);
+    out.request = "attach".into();
+    let program = join(&cwd, get("program"));
+    out.program = Some(program.clone());
+    let extra = match rc.kind.as_str() {
+        "remote-debug" => {
+            let target = get("target");
+            let address = target.rsplit_once(':').and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)));
+            let Some((host, port)) = address.filter(|_| !get("program").is_empty()) else {
+                return Some(Err(format!("\"{}\" needs its target as host:port and its symbol file.", rc.name)));
+            };
+            match adapter {
+                "gdb" => json!({ "program": program, "target": target }),
+                _ => {
+                    let host = if host.is_empty() { "localhost" } else { host };
+                    let mut extra = json!({ "program": program, "gdb-remote-port": port, "gdb-remote-hostname": host });
+                    let mappings = crate::runtypes::path_mappings(get("pathMappings"));
+                    if !mappings.is_empty() {
+                        extra["sourceMap"] = json!(mappings.iter().map(|(r, l)| [r, l]).collect::<Vec<_>>());
+                    }
+                    extra
+                }
+            }
+        }
+        "core-dump" => {
+            if get("program").is_empty() || get("coreFile").is_empty() {
+                return Some(Err(format!("\"{}\" needs the core dump and the executable that wrote it.", rc.name)));
+            }
+            if adapter != "lldb-dap" {
+                return Some(Err("GDB's debug adapter cannot open a core dump: debug it with lldb-dap.".into()));
+            }
+            json!({ "program": program, "coreFile": join(&cwd, get("coreFile")) })
+        }
+        _ => return None,
+    };
+    out.extra_json = Some(extra.to_string());
+    Some(Ok(out))
+}
+
 /// The launch configuration that debugs `rc`, or the message to show when it cannot be. `root` is the project root.
 pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String> {
     let Some(adapter) = rc.debug_adapter.as_deref() else {
@@ -578,6 +634,11 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     }
     if adapter == "delve"
         && let Some(launch) = go_remote_or_core(rc, root)
+    {
+        return launch;
+    }
+    if matches!(adapter, "gdb" | "lldb-dap" | "codelldb")
+        && let Some(launch) = native_remote_or_core(rc, adapter, root)
     {
         return launch;
     }
@@ -782,6 +843,24 @@ mod tests {
         assert!(l.extra_json.is_none());
         config.debug_adapter = Some("lldb-dap".into());
         assert_eq!(extra(&launch(&config)), json!({ "env": ["K=v"] }));
+    }
+
+    #[test]
+    fn a_cmake_target_passes_its_toolchains_debugger_and_maps_a_symlinked_source_root() {
+        let mut config = rc("cmake-application", "/p/build/app", &[], Some("lldb-dap"));
+        let params = &mut config.extras.params;
+        params.insert("debugger".into(), "/opt/gcc/bin/gdb".into());
+        params.insert("cmakeSourceRoot".into(), "/home/me/link".into());
+        params.insert("cmakeCanonicalSourceRoot".into(), "/data/src".into());
+        assert_eq!(
+            extra(&launch(&config)),
+            json!({ "env": [], "__adapterCommand": "/opt/gcc/bin/gdb", "sourceMap": [["/home/me/link", "/data/src"]] })
+        );
+        // The same root, or no profile debugger: nothing is added.
+        let params = &mut config.extras.params;
+        params.insert("cmakeCanonicalSourceRoot".into(), "/home/me/link".into());
+        params.insert("debugger".into(), String::new());
+        assert_eq!(extra(&launch(&config)), json!({ "env": [] }));
     }
 
     #[test]
@@ -1004,5 +1083,50 @@ mod tests {
         let blank = go(&[("goKind", "core")]);
         let missing: Vec<&str> = ty.missing(&blank.extras.params).iter().map(|f| f.key).collect();
         assert_eq!(missing, ["binary", "coreFile"]);
+    }
+
+    #[test]
+    fn remote_debug_attaches_to_its_server_and_a_core_dump_opens_in_lldb() {
+        let remote = |debugger: &str, target: &str, mappings: &str| {
+            let ty = crate::runtypes::type_for("remote-debug").unwrap();
+            let mut q = ty.new_params();
+            let pairs =
+                [("debugger", debugger), ("target", target), ("program", "build/app"), ("pathMappings", mappings)];
+            q.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            ty.apply(rc("remote-debug", "", &[], None), q)
+        };
+        let gdb = remote("gdb", "10.0.0.5:2345", "");
+        assert_eq!((gdb.command.as_str(), gdb.debug_adapter.as_deref()), ("gdb", Some("gdb")));
+        assert_eq!(gdb.args, ["-batch", "-ex", "target remote 10.0.0.5:2345", "-ex", "continue", "build/app"]);
+        let l = launch(&gdb);
+        assert_eq!((l.request.as_str(), l.adapter.as_str()), ("attach", "gdb"));
+        assert_eq!(extra(&l), json!({ "program": "/p/build/app", "target": "10.0.0.5:2345" }));
+        let lldb = remote("lldb-dap", ":2345", "/src=/home/me/src");
+        assert_eq!(lldb.command, "lldb");
+        assert_eq!(
+            extra(&launch(&lldb)),
+            json!({
+                "program": "/p/build/app",
+                "gdb-remote-port": 2345,
+                "gdb-remote-hostname": "localhost",
+                "sourceMap": [["/src", "/home/me/src"]],
+            })
+        );
+        assert!(launch_config(&remote("gdb", "nowhere", ""), "/p").unwrap_err().contains("host:port"));
+
+        let ty = crate::runtypes::type_for("core-dump").unwrap();
+        let mut q = ty.new_params();
+        q.extend([("coreFile".to_owned(), "/tmp/core".to_owned()), ("program".to_owned(), "build/app".to_owned())]);
+        let core = ty.apply(rc("core-dump", "", &[], None), q);
+        assert_eq!(
+            (core.command.as_str(), core.args.as_slice()),
+            ("gdb", &["-batch", "-ex", "bt", "build/app", "/tmp/core"].map(String::from)[..])
+        );
+        let l = launch(&core);
+        assert_eq!((l.request.as_str(), l.adapter.as_str()), ("attach", "lldb-dap"));
+        assert_eq!(extra(&l), json!({ "program": "/p/build/app", "coreFile": "/tmp/core" }));
+        let mut under_gdb = core.clone();
+        under_gdb.debug_adapter = Some("gdb".into());
+        assert!(launch_config(&under_gdb, "/p").unwrap_err().contains("lldb-dap"));
     }
 }
