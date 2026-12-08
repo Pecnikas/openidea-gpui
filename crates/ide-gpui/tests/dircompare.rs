@@ -95,6 +95,10 @@ fn two_folders_list_their_differences_and_copy_to_the_right(cx: &mut TestAppCont
     // Copy to Right: the right file takes the left content, and the row goes away.
     let at = rig.cx.debug_bounds("dircompare-to-right").unwrap().center();
     rig.cx.simulate_click(at, Default::default());
+    rig.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(right.join("b.txt")).unwrap(), "one\nnew\nthree\n", "nothing before the answer");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Replace", window, cx)));
     let probe = dialog.clone();
     rig.until("the copy", |cx| probe.read_with(cx, |d, _| !d.is_busy() && d.rows().len() == 2));
     assert_eq!(std::fs::read_to_string(right.join("b.txt")).unwrap(), "one\nold\nthree\n");
@@ -133,4 +137,51 @@ fn keys_move_the_selection_and_enter_shows_a_one_sided_file(cx: &mut TestAppCont
     rig.cx.simulate_keystrokes("escape");
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("dircompare-tree").is_none(), "Escape closes the dialog");
+}
+
+#[gpui_kit::test]
+fn the_preview_shows_the_file_on_disk_that_copy_writes(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, FILES);
+    rig.trust();
+    let dir = rig.project();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = dir.join("left/b.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("z z");
+    rig.cx.run_until_parked();
+    let dialog = rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.compare_directories(dir.join("left"), dir.join("right"), window, cx))
+    });
+    let probe = dialog.clone();
+    rig.until("the comparison", |cx| probe.read_with(cx, |d, _| !d.is_busy() && !d.rows().is_empty()));
+    dialog.update(&mut rig.cx, |d, cx| d.open_diff(0, cx));
+    let probe = dialog.clone();
+    rig.until("the diff", |cx| probe.read_with(cx, |d, cx| d.diff().is_some_and(|t| t.read(cx).sides().is_some())));
+    dialog.read_with(&rig.cx, |d, cx| {
+        assert_eq!(d.diff().unwrap().read(cx).sides().unwrap().0, "one\nold\nthree\n");
+    });
+}
+
+#[gpui_kit::test]
+fn copy_over_a_different_file_asks_before_replacing_it(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, FILES);
+    rig.trust();
+    let (left, right) = (rig.project().join("left"), rig.project().join("right"));
+    let dialog =
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.compare_directories(left.clone(), right.clone(), window, cx)));
+    let probe = dialog.clone();
+    rig.until("the comparison", |cx| probe.read_with(cx, |d, _| !d.is_busy() && !d.rows().is_empty()));
+    dialog.update(&mut rig.cx, |d, cx| d.select(0, cx));
+    let at = rig.cx.debug_bounds("dircompare-to-right").unwrap().center();
+    rig.cx.simulate_click(at, Default::default());
+    rig.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(right.join("b.txt")).unwrap(), "one\nnew\nthree\n", "nothing before the answer");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Replace", window, cx)));
+    let probe = dialog.clone();
+    rig.until("the copy", |cx| probe.read_with(cx, |d, _| !d.is_busy() && d.rows().len() == 2));
+    assert_eq!(std::fs::read_to_string(right.join("b.txt")).unwrap(), "one\nold\nthree\n");
 }
