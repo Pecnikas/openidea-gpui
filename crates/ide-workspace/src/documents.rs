@@ -674,13 +674,17 @@ impl Documents {
         let ui_mode = (self.detect_ui_mode)(path, &language);
         let mut doc = Document::new("");
         doc.set_line_ending(defaults.line_ending);
-        let (mut encoding, mut has_bom) =
-            (defaults.encoding.clone(), defaults.encoding == "utf-8" && defaults.utf8_bom);
+        let configured = defaults.configured_encoding_for(&absolute(path));
+        let chosen = matches!(configured.source, EncodingSource::File | EncodingSource::Folder);
+        let encoding = if chosen { configured.label.to_owned() } else { defaults.encoding.clone() };
+        let (mut encoding, mut has_bom) = (encoding.clone(), encoding == "utf-8" && defaults.utf8_bom);
         if let Some(ec) = &editorconfig {
             if let Some(le) = ec.end_of_line {
                 doc.set_line_ending(le);
             }
-            if let Some((enc, bom)) = ec.encoding() {
+            if let Some((enc, bom)) = ec.encoding()
+                && configured.source != EncodingSource::File
+            {
                 (encoding, has_bom) = (enc.to_owned(), bom);
             }
         }
@@ -1182,12 +1186,36 @@ impl Documents {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let text = st.doc.text_for_save();
+        Self::write_text(st, target, &st.doc.text_for_save())
+    }
+
+    fn write_text(st: &DocState, target: &Path, text: &str) -> IdeResult<f64> {
         if st.native_to_ascii {
-            ide_vfs::save_properties_text(target, &text)
+            ide_vfs::save_properties_text(target, text)
         } else {
-            ide_vfs::save_text(target, &text, &st.encoding, st.has_bom)
+            ide_vfs::save_text(target, text, &st.encoding, st.has_bom)
         }
+    }
+
+    /// Writes `text` to `target` the way saving `doc` would (line ending, encoding, properties escapes) and
+    /// leaves the document as it is. Refuses a target that is open as another document.
+    pub fn save_copy(&self, doc: DocId, target: &Path, text: &str) -> IdeResult<()> {
+        let _operation = self.operations.lock();
+        if is_untitled(target) {
+            return Err(IdeError::invalid("cannot save over an untitled buffer"));
+        }
+        let target = absolute(target);
+        if Self::lookup(&self.registry.lock(), &target).is_some_and(|other| other != doc) {
+            return Err(IdeError::invalid(format!("{} is already open", target.display())));
+        }
+        self.with_doc(doc, |st| {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut copy = Document::new(text);
+            copy.set_line_ending(st.doc.line_ending());
+            Self::write_text(st, &target, &copy.text_for_save()).map(drop)
+        })
     }
 
     /// Save As for an untitled buffer: writes it to `target` (creating missing

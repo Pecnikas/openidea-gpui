@@ -2271,6 +2271,31 @@ fn a_deleted_file_is_reported_as_a_disk_conflict_until_saved() {
 }
 
 #[test]
+fn a_missing_file_opens_in_the_encoding_mapped_for_it() {
+    let f = fixture();
+    encoding_mappings(&f, &[("a.txt", "windows-1252"), ("src", "iso-8859-15")]);
+    assert_eq!(f.docs.open_missing(&in_root(&f, "a.txt")).unwrap().encoding, "windows-1252");
+    assert_eq!(f.docs.open_missing(&in_root(&f, "src/b.txt")).unwrap().encoding, "iso-8859-15");
+    assert_eq!(f.docs.open_missing(&in_root(&f, "c.txt")).unwrap().encoding, "utf-8");
+}
+
+#[test]
+fn save_copy_writes_like_save_and_refuses_a_target_open_elsewhere() {
+    let f = fixture();
+    let mut defaults = f.docs.file_defaults();
+    defaults.line_ending = LineEnding::CrLf;
+    f.docs.set_file_defaults(defaults);
+    let (a, b) = (in_root(&f, "a.txt"), in_root(&f, "b.txt"));
+    let id = f.docs.open_missing(&a).unwrap().id;
+    f.docs.open_missing(&b).unwrap();
+    let target = in_root(&f, "out/d.txt");
+    f.docs.save_copy(id, &target, "x\ny\n").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"x\r\ny\r\n");
+    assert!(f.docs.save_copy(id, &b, "t").is_err());
+    assert!(!b.exists());
+}
+
+#[test]
 fn a_missing_file_opens_empty_in_conflict_and_only_an_explicit_save_writes_it() {
     let f = fixture();
     let path = f.root.join("gone/lib.rs");

@@ -5,6 +5,7 @@
 //! arguments and waits for the answer that they were taken.
 
 use std::io::{Read as _, Write as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,8 @@ const HELLO: &[u8] = b"openidea-gpui open 1\n";
 const TAKEN: &[u8] = b"ok\n";
 /// How long a second launch waits for a first one that is still starting to listen.
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+/// `sun_path` holds 104 bytes on macOS (108 on Linux), the NUL included.
+const SUN_PATH_LIMIT: usize = 100;
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
 pub enum Claim {
@@ -39,7 +42,29 @@ pub struct Primary {
 fn paths(dir: &Path) -> (PathBuf, PathBuf) {
     let exe = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).unwrap_or_default();
     let key = format!("{:08x}", crate::recovery::hash(&exe.to_string_lossy()) as u32);
-    (dir.join(format!("instance-{key}.lock")), dir.join(format!("instance-{key}.sock")))
+    let sock = format!("instance-{key}.sock");
+    let socket = dir.join(&sock);
+    if socket.as_os_str().len() < SUN_PATH_LIMIT {
+        return (dir.join(format!("instance-{key}.lock")), socket);
+    }
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute());
+    let base = base.unwrap_or_else(std::env::temp_dir);
+    (dir.join(format!("instance-{key}.lock")), base.join(format!("openidea-gpui-{uid}")).join(sock))
+}
+
+/// Creates `dir` private to this user, or accepts an existing one only if it is a real directory of ours that
+/// no one else can enter: a socket in a directory another user controls could be taken over.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let meta = std::fs::symlink_metadata(dir)?;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    if meta.is_dir() && meta.uid() == unsafe { libc::getuid() } && meta.mode() & 0o077 == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("not a private directory of this user"))
+    }
 }
 
 /// Takes the lock of `dir` or hands `args` to the process that holds it.
@@ -47,9 +72,9 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
     if std::env::var_os(ENV_NEW_INSTANCE).is_some() {
         return Claim::Alone;
     }
+    let made = std::fs::create_dir_all(dir);
     let (lock, socket) = paths(dir);
-    let file = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock));
+    let file = made.and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock));
     let file = match file {
         Ok(file) => file,
         Err(e) => {
@@ -57,6 +82,10 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
             return Claim::Alone;
         }
     };
+    if let Some(e) = socket.parent().filter(|p| p != &dir).and_then(|p| private_dir(p).err()) {
+        tracing::warn!("single instance: {}: {e}", socket.display());
+        return Claim::Alone;
+    }
     match file.try_lock() {
         Ok(()) => {
             std::fs::remove_file(&socket).ok();
@@ -164,6 +193,32 @@ mod tests {
         assert_eq!(decode(&encode(&args)), Some(args));
         assert_eq!(decode(&encode(&[])), Some(vec![]));
         assert_eq!(decode(b"something else\n/a\0"), None);
+    }
+
+    #[test]
+    fn a_long_data_folder_still_gets_a_socket_that_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a".repeat(120));
+        let first = primary(claim(&long, &[]));
+        assert!(first.socket().as_os_str().len() < 104);
+        let (tx, rx) = std::sync::mpsc::channel();
+        first.serve(move |args| tx.send(args).unwrap());
+        assert!(matches!(claim(&long, &[PathBuf::from("/p")]), Claim::Forwarded));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![PathBuf::from("/p")]);
+    }
+
+    #[test]
+    fn a_directory_others_can_enter_is_not_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(private_dir(&shared).is_err());
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(private_dir(&shared).is_ok());
+        std::os::unix::fs::symlink(&shared, dir.path().join("link")).unwrap();
+        assert!(private_dir(&dir.path().join("link")).is_err());
     }
 
     #[test]
