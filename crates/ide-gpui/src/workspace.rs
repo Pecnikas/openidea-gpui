@@ -2358,6 +2358,7 @@ impl Workspace {
     /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
     pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let project = root.clone();
         let task = self.backend.call_trusted(cx, move |_, _| async move {
             tokio::task::spawn_blocking(move || crate::golint::run(&root))
                 .await
@@ -2373,7 +2374,7 @@ impl Workspace {
                         this.notify(Level::Error, text.join("; "), cx);
                     }
                     let dirs: Vec<_> = failed.into_iter().map(|(d, _)| d).collect();
-                    let gone = crate::golint::remember(&issues, &dirs);
+                    let gone = crate::golint::remember(&project, &issues, &dirs);
                     let count: usize = issues.values().map(Vec::len).sum();
                     events.update(cx, |_, cx| {
                         let empty = gone.into_iter().map(|p| (p, Vec::new()));
