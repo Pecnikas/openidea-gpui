@@ -636,7 +636,7 @@ impl StatusBar {
                             .children(
                                 t.message
                                     .clone()
-                                    .map(|m| div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(m)),
+                                    .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
                             .child(
                                 div()
@@ -690,7 +690,7 @@ pub fn text_width(window: &Window, text: &str) -> f32 {
         underline: None,
         strikethrough: None,
     };
-    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::FS_UI, &[run], None).width)
+    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::fs_ui(), &[run], None).width)
 }
 
 fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
@@ -821,7 +821,7 @@ impl Render for StatusBar {
             .h(metrics::statusbar())
             .px(px(10.))
             .gap(px(4.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_muted)
             .child(crumb_row)
             .child(div().flex_1().min_w_0())

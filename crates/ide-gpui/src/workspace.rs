@@ -1365,8 +1365,9 @@ impl Workspace {
         match event {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
-                if let Some(a) = Backend::appearance(cx) {
-                    let setting = theme::Setting::from(&a);
+                crate::settings::keymap::sync(cx);
+                if let Some(all) = Backend::settings(cx) {
+                    let setting = theme::Setting::from_settings(&all);
                     if setting != *cx.global::<theme::Setting>() {
                         let compact = setting.compact_mode != theme::compact();
                         theme::set_setting(setting, cx.window_appearance() == WindowAppearance::Dark, cx);
@@ -1986,7 +1987,7 @@ impl Workspace {
             .justify_between()
             .pl(px(12.))
             .pr(px(8.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_strong)
             .on_mouse_down(
                 MouseButton::Left,
@@ -2069,7 +2070,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(p.frame)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
@@ -2598,7 +2599,7 @@ impl Render for Workspace {
                     ))
                     .children(right_strip),
             )
-            .child(self.status_bar.clone())
+            .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)

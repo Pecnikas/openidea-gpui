@@ -1089,6 +1089,9 @@ pub struct Intel {
     tally: BTreeMap<PathBuf, (usize, usize)>,
     servers: BTreeMap<u32, Server>,
     warnings: Vec<String>,
+    /// The inspection profile in effect (Settings › Editor › Inspections).
+    profile: crate::inspections::Profile,
+    backend: Option<Backend>,
 }
 
 fn tally_of(list: &[ide_core::Diagnostic]) -> (usize, usize) {
@@ -1108,7 +1111,34 @@ impl Intel {
     /// The store of one window, fed by that window's events.
     pub fn new(backend: &Backend, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&backend.events, |this, _, event: &BackendEvent, cx| this.on_backend(event, cx)).detach();
-        Self::default()
+        let mut this = Self { backend: Some(backend.clone()), ..Self::default() };
+        this.profile = this.read_profile();
+        this
+    }
+
+    fn read_profile(&self) -> crate::inspections::Profile {
+        let Some(backend) = &self.backend else { return Default::default() };
+        let settings = match backend.host.project(&backend.window) {
+            Ok(project) => project.settings.effective(),
+            Err(_) => backend.host.global_settings.effective(),
+        };
+        crate::inspections::profile_of(&settings)
+    }
+
+    /// The settings changed: a new profile shows every file's problems again.
+    fn reload_profile(&mut self, cx: &mut Context<Self>) {
+        let profile = self.read_profile();
+        if profile == self.profile {
+            return;
+        }
+        self.profile = profile;
+        let paths: Vec<PathBuf> = self.diagnostics.keys().cloned().collect();
+        for path in paths {
+            let tally = tally_of(&self.diagnostics_for(&path));
+            self.tally.insert(path.clone(), tally);
+            cx.emit(IntelEvent::Diagnostics(path));
+        }
+        cx.notify();
     }
 
     fn on_backend(&mut self, event: &BackendEvent, cx: &mut Context<Self>) {
@@ -1153,6 +1183,7 @@ impl Intel {
                 self.warnings.push(format!("{name}: {message}"));
                 cx.emit(IntelEvent::Changed);
             }
+            IdeEvent::SettingsChanged { .. } => return self.reload_profile(cx),
             _ => return,
         }
         cx.notify();
@@ -1160,12 +1191,38 @@ impl Intel {
 
     pub fn diagnostics_for(&self, path: &Path) -> Vec<ide_core::Diagnostic> {
         let mut seen = std::collections::HashSet::new();
-        let all = self.diagnostics.get(path).into_iter().flat_map(|by| by.values().flatten());
-        all.filter(|d| seen.insert((d.range, d.severity, d.message.as_str()))).cloned().collect()
+        let shown: Vec<ide_core::Diagnostic> = self
+            .diagnostics
+            .get(path)
+            .into_iter()
+            .flat_map(|by| by.iter())
+            .flat_map(|(source, items)| self.shown(source, items))
+            .collect();
+        shown.into_iter().filter(|d| seen.insert((d.range, d.severity, d.message.clone()))).collect()
+    }
+
+    /// `items` reported under `source` as the inspection profile shows them.
+    fn shown(&self, source: &str, items: &[ide_core::Diagnostic]) -> Vec<ide_core::Diagnostic> {
+        if self.profile.is_empty() && crate::inspections::BUILTINS.iter().all(|b| b.producer != source) {
+            return items.to_vec();
+        }
+        let mut out = Vec::with_capacity(items.len());
+        let mut start = 0;
+        // A source can carry several servers' diagnostics; each server is its own inspection.
+        while start < items.len() {
+            let producer = items[start].server.as_deref().unwrap_or(source);
+            let end = items[start..]
+                .iter()
+                .position(|d| d.server.as_deref().unwrap_or(source) != producer)
+                .map_or(items.len(), |n| start + n);
+            out.extend(crate::inspections::apply(&self.profile, producer, &items[start..end]));
+            start = end;
+        }
+        out
     }
 
     pub fn has_errors(&self, path: &Path) -> bool {
-        self.diagnostics.get(path).is_some_and(|by| by.values().flatten().any(|d| d.severity == Severity::Error))
+        self.tally.get(path).is_some_and(|t| t.0 > 0)
     }
 
     /// Every file with problems, in path order.

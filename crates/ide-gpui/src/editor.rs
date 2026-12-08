@@ -179,6 +179,13 @@ pub struct DocView {
     pub margin_column: u32,
     pub indent: crate::indent::Indent,
     format_indent: crate::indent::Indent,
+    /// What the indent is worked out from besides the settings: the language's convention, the
+    /// file's EditorConfig and the indent detected in its text when it opened.
+    format_inputs: (
+        Option<(usize, bool)>,
+        Option<ide_workspace::editorconfig::EditorConfigProps>,
+        Option<crate::indent::Detected>,
+    ),
     pub find: crate::find::Find,
     refactor: Option<Refactor>,
     host_undo: bool,
@@ -277,13 +284,8 @@ impl DocView {
         crate::viewopts::reapply(&state, &info.path, plain, &settings, window, cx);
         let features = theme::code_features(settings.editor.ligatures);
         let known = crate::indent::convention(&backend.host, &language);
-        let indent = crate::indent::effective(
-            &settings,
-            &language,
-            known,
-            info.editorconfig.as_ref(),
-            crate::indent::detect(&info.text),
-        );
+        let detected = crate::indent::detect(&info.text);
+        let indent = crate::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), detected);
         let format_indent = crate::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), None);
         state.update(cx, |state, cx| {
             state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
@@ -399,6 +401,7 @@ impl DocView {
             margin_column: Backend::hard_wrap_at(cx, &language_id),
             indent,
             format_indent,
+            format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
             host_undo: false,
@@ -556,6 +559,11 @@ impl DocView {
 
     pub fn sync_failure(&self) -> Option<&str> {
         self.sync.failure()
+    }
+
+    /// The indent Reformat Code asks the formatter for: the Code Style settings of the language.
+    pub fn format_indent(&self) -> crate::indent::Indent {
+        self.format_indent
     }
 
     pub fn diagnostics_shown(&self, cx: &App) -> usize {
@@ -1067,7 +1075,8 @@ impl DocView {
         self.ask(
             move |host, w, _, doc, _| async move {
                 let options = ide_lsp::types::FormatOptions {
-                    tab_size: format.tab_size as u32,
+                    // With spaces the server's tab size is the indent: Code Style's Indent, when it differs.
+                    tab_size: if format.insert_spaces { format.width() } else { format.tab_size } as u32,
                     insert_spaces: format.insert_spaces,
                     on_save: false,
                     tool: None,
@@ -2004,6 +2013,14 @@ impl DocView {
         if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
             let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
             self.features = theme::code_features(settings.editor.ligatures);
+            let (known, editorconfig, detected) = &self.format_inputs;
+            self.format_indent =
+                crate::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), None);
+            let indent = crate::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), *detected);
+            self.state.update(cx, |state, cx| {
+                state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
+            });
+            self.margin_column = Backend::hard_wrap_at(cx, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
             cx.notify();
         }
@@ -4708,7 +4725,7 @@ impl EditorArea {
                     .p(px(16.))
                     .overflow_y_scroll()
                     .debug_selector(|| "empty-editor".into())
-                    .text_size(metrics::FS_UI + px(3.))
+                    .text_size(metrics::fs_ui() + px(3.))
                     .line_height(relative(1.8))
                     .text_color(p.fg_muted)
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
@@ -4716,7 +4733,13 @@ impl EditorArea {
                             this.open(path.clone(), None, window, cx);
                         }
                     }))
-                    .child(div().flex_basis(relative(0.375)).flex_shrink_1().min_h_0().mb(-((metrics::FS_UI + px(3.)) * 1.5)))
+                    .child(
+                        div()
+                            .flex_basis(relative(0.375))
+                            .flex_shrink_1()
+                            .min_h_0()
+                            .mb(-((metrics::fs_ui() + px(3.)) * 1.5)),
+                    )
                     .child(div().flex().flex_col().flex_none().children(EMPTY_HINTS.iter().enumerate().filter_map(
                         |(i, (label, action))| {
                             if i == 1 && !hidden {

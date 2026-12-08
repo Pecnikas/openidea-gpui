@@ -746,7 +746,7 @@ impl Render for BookmarksPanel {
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                     .child(lead)
                     .child(div().flex_1().min_w_0().truncate().child(label))
-                    .child(div().flex_none().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(note))
+                    .child(div().flex_none().text_color(p.fg_muted).text_size(metrics::fs_small()).child(note))
                     .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                         this.selected = Some(i);
                         this.selected_list = None;
@@ -816,7 +816,7 @@ impl Render for BookmarksPanel {
                                 .flex_none()
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(p.fg_muted)
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .child("default"),
                         )
                     })
@@ -979,7 +979,7 @@ impl Render for BookmarksPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(
                 div()
                     .h(px(28.))
