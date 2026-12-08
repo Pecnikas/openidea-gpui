@@ -147,6 +147,14 @@ impl Requirements {
         cx.notify();
     }
 
+    /// Another project opened in the window: its banners show again and the last project's checks are forgotten.
+    pub fn project_changed(&mut self, cx: &mut Context<Self>) {
+        self.ignored = false;
+        self.by_path.clear();
+        self.checks = Checks::default();
+        cx.notify();
+    }
+
     /// Checks the manifest open in `provider`'s document, whose text is `text`, and publishes the warnings.
     pub fn check(&mut self, path: PathBuf, provider: &Rc<Provider>, text: String, cx: &mut Context<Self>) {
         let (slot, generation) = self.checks.begin(&path);

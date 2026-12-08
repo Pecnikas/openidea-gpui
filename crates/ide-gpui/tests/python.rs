@@ -2263,3 +2263,23 @@ fn matplotlib_figures_of_a_run_and_the_console_land_in_the_plots_tool_window(cx:
     let last = listed[1].clone();
     rig.until("every figure's file", move |_| !last.exists() && !newest.exists());
 }
+
+#[gpui_kit::test]
+fn another_project_in_the_window_shows_neither_the_last_ones_plots_nor_its_ignored_banner(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("main.py", b"print(1)\n")]);
+    let plots = rig.ws.read_with(&rig.cx, |w, _| w.plots());
+    let figure = rig.project().join(".cache/plots/1-1-0.png");
+    rig.cx.update(|_, cx| plots.update(cx, |p, cx| p.add(figure.clone(), cx)));
+    let requirements = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).requirements().clone());
+    rig.cx.update(|_, cx| requirements.update(cx, |r, cx| r.ignore(cx)));
+    let other = rig.dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.load_project(other.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the other project", |cx| {
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other")))
+    });
+    rig.cx.run_until_parked();
+    plots.read_with(&rig.cx, |p, _| assert!(p.plots.is_empty() && p.selected.is_none(), "{:?}", p.plots));
+    assert!(!requirements.read_with(&rig.cx, |r, _| r.ignored), "Ignore applied to the last project only");
+}
