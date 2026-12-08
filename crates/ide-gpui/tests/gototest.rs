@@ -1,5 +1,5 @@
-//! Navigate › Test (⇧⌘T) and Create Test: Kotlin class to its test and back, Go Create Test, the Rust test module, and
-//! Reopen Closed Tab on its new key.
+//! Navigate › Test (⇧⌘T) and Create Test: Kotlin class to its test and back, Go Create Test, the Rust test module,
+//! Python and Ruby both ways with their Create Test, and Reopen Closed Tab on its new key.
 
 mod common;
 
@@ -139,4 +139,61 @@ fn reopen_closed_tab_moves_to_its_own_key(cx: &mut TestAppContext) {
     let b = rig.project().join("b.txt");
     wait_active(&mut rig, &b);
     assert_eq!(active(&rig), Some(b));
+}
+
+const MODELS: &[u8] = b"class TaskList:\n    def add(self, title):\n        return title\n\n    def pending(self):\n        return []\n\n\ndef helper():\n    pass\n";
+const TEST_MODELS: &[u8] =
+    b"from tasks.models import TaskList\n\n\ndef test_add():\n    assert TaskList().add(\"a\") == \"a\"\n";
+
+/// Python: the module's only test opens without a chooser and the key goes back; Create Test adds the chosen
+/// methods to the existing test file, importing their class once.
+#[gpui_kit::test]
+fn python_goes_to_its_test_and_back_and_create_test_extends_the_test_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(
+        cx,
+        &[
+            ("pyproject.toml", b"[project]\nname = \"tasks\"\n\n[tool.pytest.ini_options]\n"),
+            ("src/tasks/__init__.py", b""),
+            ("src/tasks/models.py", MODELS),
+            ("tests/test_models.py", TEST_MODELS),
+        ],
+    );
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open(&mut rig, "src/tasks/models.py");
+
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let test = rig.project().join("tests/test_models.py");
+    wait_active(&mut rig, &test);
+
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let subject = rig.project().join("src/tasks/models.py");
+    wait_active(&mut rig, &subject);
+
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the Create Test dialog", |cx| {
+        ws.read_with(cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>().is_some())
+    });
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>());
+    let dialog = dialog.expect("the Create Test dialog");
+    let labels: Vec<String> = dialog.read_with(&rig.cx, |d, _| d.members.iter().map(|m| m.label()).collect());
+    assert_eq!(labels, ["TaskList.add", "TaskList.pending", "helper"]);
+    rig.cx.update(|_, cx| {
+        dialog.update(cx, |d, cx| {
+            d.toggle(1, cx);
+            d.toggle(2, cx);
+            d.submit(cx);
+        })
+    });
+    wait_active(&mut rig, &test);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let v = view.clone();
+    rig.until("the new tests", |cx| v.read_with(cx, |v, cx| v.text(cx).contains("def test_helper")));
+    let text = rig.cx.update(|_, cx| view.read(cx).text(cx));
+    assert!(text.starts_with("from tasks.models import TaskList, helper\n"), "{text}");
+    assert!(text.contains("def test_add():\n"), "the test there stays: {text}");
+    assert!(text.contains("class TestTaskList:\n    def test_pending(self):\n"), "{text}");
+    assert!(text.contains("\ndef test_helper():\n"), "{text}");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>().is_none()));
 }
