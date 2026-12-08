@@ -1,0 +1,14 @@
+--------- beginning of main
+12-08 10:14:02.311   412   412 I ActivityManager: Start proc 4242:com.example.app/u0a190 for pre-top-activity {com.example.app/com.example.app.MainActivity}
+12-08 10:14:02.402  4242  4242 D CompatibilityChangeReporter: Compat change id reported: 171979766; UID 10190; state: ENABLED
+12-08 10:14:02.517  4242  4242 W ziparchive: Unable to open '/data/app/~~x1/com.example.app-1/base.dm': No such file or directory
+12-08 10:14:02.611  4242  4242 V GraphicsEnvironment: ANGLE Developer option for 'com.example.app' set to: 'default'
+12-08 10:14:02.734  4242  4242 I MainActivity: onCreate: savedInstanceState=null
+12-08 10:14:02.901  4242  4271 D OpenGLRenderer: RenderThread::requireGlContext()
+12-08 10:14:03.120   412   441 I ActivityTaskManager: Displayed com.example.app/.MainActivity for user 0: +812ms
+12-08 10:14:05.002  4242  4242 E MainActivity: load failed: java.io.IOException: timeout
+--------- beginning of crash
+12-08 10:14:05.010  4242  4242 E AndroidRuntime: FATAL EXCEPTION: main
+12-08 10:14:05.010  4242  4242 E AndroidRuntime: Process: com.example.app, PID: 4242
+12-08 10:14:05.010  4242  4242 E AndroidRuntime: java.lang.IllegalStateException: boom
+12-08 10:14:05.011  4242  4242 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 4242 (example.app), pid 4242 (example.app)

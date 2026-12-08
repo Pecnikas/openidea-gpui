@@ -276,6 +276,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("toolwindow-git", "expui/toolwindows/vcs"),
     ("toolwindow-hierarchy", "expui/toolwindows/hierarchy"),
     ("toolwindow-jupyter", "expui/fileTypes/jupyter"),
+    ("toolwindow-logcat", "openidea/fileTypes/log"),
     ("toolwindow-notifications", "expui/toolwindows/notifications"),
     ("toolwindow-problems", "expui/toolwindows/problems"),
     ("toolwindow-project", "expui/toolwindows/project"),

@@ -71,6 +71,8 @@ pub fn prepare(root: &Path, config: &RunConfig, out: &Path) -> CoveragePrepared 
         "cargo" => cargo(config, &dir, out),
         "go" if first == "test" => go(config, &dir, out),
         "go" => unsupported("Go coverage is collected by `go test`; run a test configuration with coverage."),
+        "swift" if first == "test" => swift(config, &dir),
+        "swift" => unsupported("Swift coverage is collected by `swift test`; run a test configuration with coverage."),
         "mvn" | "mvnw" => maven(config, &dir),
         "gradle" | "gradlew" => gradle(config, &dir, out),
         "npm" | "pnpm" | "yarn" | "bun" => npm(root, config, &dir, out),
@@ -387,6 +389,86 @@ fn python(config: &RunConfig, dir: &Path, out: &Path, py: wrap::PythonCommand) -
     ready("coverage.py", &config, command, args, report)
 }
 
+/// The options of a `swift` command line that pick the package and its build, with their values.
+fn swift_build_options(args: &[String]) -> Vec<String> {
+    const WITH_VALUE: &[&str] = &["-c", "--configuration", "--scratch-path", "--build-path", "--package-path"];
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if WITH_VALUE.contains(&arg.as_str()) {
+            out.push(arg.clone());
+            out.extend(it.next().cloned());
+        } else if WITH_VALUE.iter().any(|o| o.starts_with("--") && arg.starts_with(&format!("{o}="))) {
+            out.push(arg.clone());
+        }
+    }
+    out
+}
+
+/// `swift <args>`'s standard output in `dir`, when it succeeds; its error output otherwise.
+fn swift_output(config: &RunConfig, dir: &Path, args: &[String]) -> Result<String, String> {
+    let mut cmd = std::process::Command::new(&config.command);
+    cmd.args(args).current_dir(dir).envs(&config.env);
+    match ide_core::process::prepare(&mut cmd).output() {
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()),
+        Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The folders of the package's test targets (`swift package describe`), `Tests` when it cannot tell.
+fn swift_test_dirs(config: &RunConfig, dir: &Path, options: &[String]) -> Vec<std::path::PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Package {
+        path: std::path::PathBuf,
+        targets: Vec<Target>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Target {
+        #[serde(rename = "type")]
+        kind: String,
+        path: std::path::PathBuf,
+    }
+    // `swift package` takes the package options before its subcommand.
+    let mut args = vec![s("package")];
+    args.extend(options.iter().cloned());
+    args.extend([s("describe"), s("--type"), s("json")]);
+    let described = swift_output(config, dir, &args).ok().and_then(|t| serde_json::from_str::<Package>(&t).ok());
+    match described {
+        Some(p) => p.targets.into_iter().filter(|t| t.kind == "test").map(|t| p.path.join(t.path)).collect(),
+        None => vec![dir.join("Tests")],
+    }
+}
+
+/// `swift test --enable-code-coverage`; SwiftPM exports the data as llvm-cov JSON where
+/// `swift test --show-codecov-path` says.
+fn swift(config: &RunConfig, dir: &Path) -> CoveragePrepared {
+    let options = swift_build_options(&config.args[1..]);
+    let mut show = vec![s("test")];
+    show.extend(options.iter().cloned());
+    show.push(s("--show-codecov-path"));
+    let report = match swift_output(config, dir, &show) {
+        Ok(path) if !path.is_empty() => std::path::PathBuf::from(path),
+        Ok(_) => return unsupported("swift test did not name its coverage file."),
+        Err(e) => return unsupported(format!("Cannot find where swift test writes coverage: {e}")),
+    };
+    // A failed build leaves the previous run's export behind.
+    let _ = std::fs::remove_file(&report);
+    let exclude = swift_test_dirs(config, dir, &options).into_iter().map(Into::into).collect();
+    let mut args = vec![s("test")];
+    if !config.args.iter().any(|a| a == "--enable-code-coverage") {
+        args.push(s("--enable-code-coverage"));
+    }
+    args.extend(config.args[1..].iter().filter(|a| *a != "--disable-code-coverage").cloned());
+    let report = CoverageReportSpec::LlvmCov {
+        runner: s("swift test"),
+        path: report.into(),
+        root: dir.to_path_buf().into(),
+        exclude,
+    };
+    ready("swift test", config, config.command.clone(), args, report)
+}
+
 /// `xcodebuild test` with coverage on, into a result bundle of its own (`xcode::prepare_test`
 /// adds it at launch).
 fn xcode(root: &Path, config: &RunConfig, out: &Path) -> CoveragePrepared {
@@ -428,6 +510,20 @@ mod tests {
             CoveragePrepared::Ready { launch, report, .. } => (launch, report),
             other => panic!("not ready: {other:?}"),
         }
+    }
+
+    #[test]
+    fn swift_runs_only_tests_and_keeps_the_build_options() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            prepare(dir.path(), &cfg("swiftpm", "swift", &["run", "Checkout"]), dir.path()),
+            CoveragePrepared::Unsupported { .. }
+        ));
+        let args: Vec<String> = ["--filter", "A", "-c", "release", "--scratch-path=/s", "--parallel"]
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        assert_eq!(swift_build_options(&args), ["-c", "release", "--scratch-path=/s"]);
     }
 
     #[test]
