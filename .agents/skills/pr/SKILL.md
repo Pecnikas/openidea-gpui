@@ -70,8 +70,8 @@ How to capture:
 
 ## 4. UX consistency
 
-For any change users can see, review it against `DESIGN.md`, `PRODUCT.md` and
-`docs/en/contribute/guidelines/ui.mdx` before taking the "after" screenshots:
+For any change users can see, review it against `DESIGN.md` and `PRODUCT.md`
+before taking the "after" screenshots:
 
 - Colours and metrics from the theme (`crates/ide-gpui/src/theme.rs`); icons from the bundled icon set; no emoji.
 - Built from the existing `gpui-kit` components; it looks like its neighbours

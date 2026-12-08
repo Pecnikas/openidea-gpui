@@ -20,8 +20,7 @@ const READY_IMPORT_WAIT: Duration = Duration::from_secs(20);
 /// A ready kotlin-lsp answers well within this; only a longer wait shows a task.
 const TASK_DELAY: Duration = Duration::from_millis(500);
 
-// Catalogued as written (`{detail}` replaced at runtime): the text catalog test counts these
-// literals as the use of its entries.
+// Titles as written; `{detail}` is replaced at runtime.
 const TASK_TITLE: &str = "Waiting for kotlin-lsp to import the project";
 const NOTICE_TITLE: &str = "Debugging Kotlin with kotlin-debug-adapter";
 const NOT_CONFIGURED: &str = "kotlin-lsp is not the Kotlin language server of this project.";
