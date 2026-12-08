@@ -33,7 +33,7 @@ pub async fn android_logcat(
 ) -> IdeResult<()> {
     let cancel = state.begin_request(request);
     let result = blocking(move || {
-        ide_android::logcat(&serial, clear, &cancel, &mut |batch| {
+        ide_android::logcat(&serial, clear, false, &cancel, &mut |batch| {
             let _ = on_lines.send(batch);
         })
     })
