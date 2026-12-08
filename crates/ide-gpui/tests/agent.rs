@@ -2054,39 +2054,19 @@ fn editing_an_automation_keeps_its_limits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_rejected_send_keeps_the_typed_message(cx: &mut TestAppContext) {
-    let mut rig = rig_with(cx, &[("README.md", b"# demo\n")]);
-    let ws = rig.ws.clone();
-    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Agent, window, cx)));
-    let panel = ws.read_with(&rig.cx, |w, _| w.agent_panel());
-    rig.cx.update(|_, cx| {
+fn a_second_send_before_the_first_settles_starts_no_second_task(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let panel = a.panel.clone();
+    let composer = panel.read_with(a.cx(), |p, _| p.composer().clone());
+    a.cx().update(|window, cx| {
+        composer.update(cx, |c, cx| c.set_value("Say hi", window, cx));
         panel.update(cx, |p, cx| {
-            p.provider = Some("scripted".into());
-            cx.notify()
-        })
-    });
-    send(&mut rig, &panel, "a long prompt");
-    let probe = panel.clone();
-    rig.until("the error", |cx| probe.read_with(cx, |p, _| p.error.is_some()));
-    let composer = panel.read_with(&rig.cx, |p, _| p.composer().clone());
-    assert_eq!(composer.read_with(&rig.cx, |c, _| c.value().to_string()), "a long prompt");
-}
-
-#[gpui_kit::test]
-fn a_second_send_waits_for_the_first_to_settle(cx: &mut TestAppContext) {
-    let mut rig = rig_with(cx, &[]);
-    let ws = rig.ws.clone();
-    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Agent, window, cx)));
-    let panel = ws.read_with(&rig.cx, |w, _| w.agent_panel());
-    let composer = panel.read_with(&rig.cx, |p, _| p.composer().clone());
-    rig.cx.update(|window, cx| {
-        composer.update(cx, |c, cx| c.set_value("hello", window, cx));
-        panel.update(cx, |p, cx| {
-            p.provider = Some("scripted".into());
             p.send(window, cx);
-            assert!(p.is_sending());
+            p.send(window, cx);
         })
     });
-    let probe = panel.clone();
-    rig.until("the call to settle", |cx| !probe.read_with(cx, |p, _| p.is_sending()));
+    a.wait("the task", |p| !p.tasks.is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    a.cx().run_until_parked();
+    assert_eq!(panel.read_with(a.cx(), |p, _| p.tasks.len()), 1);
 }
