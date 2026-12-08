@@ -1121,6 +1121,37 @@ pub fn native_config(target: &Target, file: &Path, rel: &str, line: &str, config
     Some(config)
 }
 
+/// The configuration that runs the `main` of a C or C++ file no CMake target builds (web: `compiled`): the file is
+/// compiled on its own into the run cache by a before launch step, so Debug launches the same binary.
+pub fn single_file_config(file: &Path, rel: &str) -> Option<RunConfig> {
+    let c = file.extension().and_then(|e| e.to_str()) == Some("c");
+    let tools: &[&str] = if c { &["clang", "gcc", "cc"] } else { &["clang++", "g++", "c++"] };
+    let search = ide_core::tool_path::search_path();
+    let compiler =
+        tools.iter().copied().find(|t| ide_core::process::find_executable(t, &search).is_some()).unwrap_or(tools[2]);
+    let params = [
+        ("file", file.to_string_lossy().into_owned()),
+        ("compiler", compiler.to_owned()),
+        ("flags", if c { "" } else { "-std=c++17" }.to_owned()),
+    ];
+    let config = RunConfig {
+        id: format!("context:file:{rel}"),
+        name: file.file_name()?.to_string_lossy().into_owned(),
+        kind: "cc".into(),
+        command: String::new(),
+        args: Vec::new(),
+        cwd: Some(file.parent()?.to_path_buf().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: Some("lldb-dap".into()),
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    let ty = crate::runtypes::type_for("cc")?;
+    Some(ty.apply(config, params.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()))
+}
+
 /// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
 /// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {

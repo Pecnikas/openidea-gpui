@@ -783,12 +783,15 @@ fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_gre
         ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!(config, app);
+    // A file no target builds runs alone.
     let view = open_focused(&mut rig, &root.join("other.cpp"));
-    for _ in 0..20 {
-        rig.cx.executor().advance_clock(Duration::from_millis(100));
-        rig.cx.run_until_parked();
-    }
-    assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.nth(2, 0).is_none()), "other.cpp is in no target");
+    wait_icon(&mut rig, &view, 2);
+    let config = rig.cx.read(|cx| {
+        let v = view.read(cx);
+        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
+        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+    });
+    assert_eq!((config.kind.as_str(), config.name.as_str()), ("cc", "other.cpp"));
 }
 
 const DEBUG_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)
@@ -1200,4 +1203,50 @@ fn caret_in(
         let s = v.state.read(cx);
         Some((v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1))
     })
+}
+
+const HELLO_C: &[u8] = b"#include <stdio.h>
+
+int main(void) {
+    int answer = 42;
+    printf(\"hello from c %d\\n\", answer);
+    return 0;
+}
+";
+
+#[gpui_kit::test]
+#[ignore = "needs a C compiler and lldb-dap (or gdb)"]
+fn a_lone_c_file_runs_from_its_play_icon_and_debugs_with_a_breakpoint(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("hello.c", HELLO_C)]);
+    let file = rig.project().canonicalize().unwrap().join("hello.c");
+    let view = open_focused(&mut rig, &file);
+    wait_icon(&mut rig, &view, 2);
+    let config = rig.cx.read(|cx| {
+        let v = view.read(cx);
+        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
+        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+    });
+    assert_eq!((config.kind.as_str(), config.name.as_str()), ("cc", "hello.c"));
+    assert_eq!(config.command, ide_gpui::runtypes::cc_output(&file.to_string_lossy()));
+    let _ = std::fs::remove_file(&config.command);
+
+    let tab = run_to_end(&mut rig, config.clone());
+    let text = run_text(&rig, tab);
+    assert!(text.contains("hello from c 42"), "{text}");
+    assert_eq!(run(&rig).read_with(&rig.cx, |r, _| r.exit_code(tab)), Some(Some(0)), "{text}");
+
+    // Debug compiles the same binary and stops at the breakpoint on the printf.
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, 4, cx)));
+    let dbg = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the breakpoint", move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.location().is_some_and(|l| l.1 == 4)
+        })
+    });
+    assert!(dbg.read_with(&rig.cx, |d, _| d.location().unwrap().0.ends_with("hello.c")));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
 }

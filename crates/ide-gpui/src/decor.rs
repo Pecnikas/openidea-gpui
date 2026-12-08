@@ -417,23 +417,23 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     view.decor.put(Slot::Run, task);
 }
 
-/// The play icons of the scanned targets: a C / C++ one needs the CMake target that runs it.
+/// The play icons of the scanned targets: a C / C++ test needs the CMake target that runs it; a `main` no target
+/// builds runs its file alone.
 fn show_targets(marks: &Marks, path: &std::path::Path, run: Option<&crate::run::Run>) {
     let configs = run.map(|r| r.configs()).unwrap_or_default();
     let native = targets::is_native(path);
-    let owned = |kind| !native || targets::native_owner(kind, path, configs).is_some();
-    let (main, test) = (owned(targets::Kind::Main), owned(targets::Kind::Test));
+    let test = !native || targets::native_owner(targets::Kind::Test, path, configs).is_some();
     marks.most.take();
     *marks.run.borrow_mut() = marks
         .found
         .borrow()
         .iter()
-        .filter(|t| if t.kind == targets::Kind::Test { test } else { main })
+        .filter(|t| t.kind != targets::Kind::Test || test)
         .map(|t| Mark { row: t.row, kind: MarkKind::Run(t.clone()) })
         .collect();
 }
 
-/// The configuration a play icon runs; `None` when nothing runs it (a C / C++ file outside the CMake targets).
+/// The configuration a play icon runs; `None` when nothing runs it (a C / C++ test outside the CMake targets).
 pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
     let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
     let rel = rel.to_string_lossy();
@@ -444,7 +444,9 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     let text = view.state.read(cx).text();
     let row = row as usize;
     let line = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string();
-    targets::native_config(target, &view.path, &rel, &line, run.read(cx).configs())
+    targets::native_config(target, &view.path, &rel, &line, run.read(cx).configs()).or_else(|| {
+        (target.kind == targets::Kind::Main).then(|| targets::single_file_config(&view.path, &rel)).flatten()
+    })
 }
 
 fn set_states(marks: &Marks, run: &crate::run::Run, cx: &App) {

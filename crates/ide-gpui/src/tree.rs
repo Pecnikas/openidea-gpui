@@ -1902,7 +1902,11 @@ impl Tree {
                     Some(t) if crate::targets::is_native(path) => {
                         let run = self.runs.as_ref().and_then(|r| r.upgrade());
                         let configs = run.as_ref().map(|r| r.read(cx).configs()).unwrap_or_default();
-                        self.native = crate::targets::native_config(t, path, &rel, "", configs);
+                        self.native = crate::targets::native_config(t, path, &rel, "", configs).or_else(|| {
+                            (t.kind == crate::targets::Kind::Main)
+                                .then(|| crate::targets::single_file_config(path, &rel))
+                                .flatten()
+                        });
                         self.native.as_ref().map(|_| t.clone())
                     }
                     pick => pick.cloned().or(script),

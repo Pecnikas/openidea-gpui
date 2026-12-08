@@ -1236,9 +1236,108 @@ pub fn android_display(q: &Params) -> String {
     )
 }
 
-pub static TYPES: [&Type; 17] = [
-    &SHELL, &PROGRAM, &CARGO, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN, &JUNIT, &RUBY,
-    &RAKE, &RSPEC, &ANDROID,
+/// The binary a C/C++ Single File configuration compiles `file` into, in the run cache (web: `compiled`).
+pub fn cc_output(file: &str) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+    let stem = std::path::Path::new(file).file_stem().map_or("main".into(), |s| s.to_string_lossy());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    file.hash(&mut hasher);
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let name = format!("{stem}-{:08x}{ext}", hasher.finish() as u32);
+    ide_sdk::locate::compile_dir().join(name).to_string_lossy().into_owned()
+}
+
+/// The shell line that compiles a C/C++ Single File configuration: its before launch step.
+pub fn cc_build_line(q: &Params) -> String {
+    let file = p(q, "file").trim();
+    let compiler = match p(q, "compiler").trim() {
+        "" if file.ends_with(".c") => "cc",
+        "" => "c++",
+        compiler => compiler,
+    };
+    let dir = ide_sdk::locate::compile_dir().to_string_lossy().into_owned();
+    let words = [
+        vec![compiler.to_owned(), "-g".to_owned()],
+        words(q, "flags"),
+        vec!["-o".to_owned(), cc_output(file), file.to_owned()],
+    ]
+    .concat();
+    format!("mkdir -p {} && {}", join_args(&[dir]), join_args(&words))
+}
+
+static CC: Type = Type {
+    id: "cc",
+    label: "C/C++ Single File",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[
+        req("file", "Source file"),
+        f("compiler", "Compiler"),
+        f("flags", "Compiler flags"),
+        f("programArgs", "Program arguments"),
+    ],
+    line: |q| line(cc_output(p(q, "file").trim()), words(q, "programArgs")),
+    // Only the IDE makes these, always with their params.
+    from: |_| None,
+};
+
+/// CLion's CMake Application: the target's binary, built by the before launch step the detection added.
+static CMAKE_APPLICATION: Type = Type {
+    id: "cmake-application",
+    label: "CMake Application",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[req("executable", "Executable"), f("programArgs", "Program arguments")],
+    line: |q| line(p(q, "executable").trim(), words(q, "programArgs")),
+    from: |c| Some(params(&[("executable", c.command.clone()), ("programArgs", join_args(&c.args))])),
+};
+
+static MAKE: Type = Type {
+    id: "make",
+    label: "Makefile",
+    owns_cwd: true,
+    defaults: &[],
+    fields: &[f("target", "Target"), f("makefileDir", "Makefile directory"), f("arguments", "Arguments")],
+    line: |q| {
+        let args = [words(q, "arguments"), words(q, "target")].concat();
+        let dir = p(q, "makefileDir").trim();
+        Line { command: "make".into(), args, cwd: (!dir.is_empty()).then(|| dir.to_owned()) }
+    },
+    from: |c| {
+        if c.command != "make" {
+            return None;
+        }
+        let target = c.args.last().filter(|a| !a.starts_with('-') && !a.contains('='));
+        let rest = &c.args[..c.args.len() - usize::from(target.is_some())];
+        Some(params(&[
+            ("target", target.cloned().unwrap_or_default()),
+            ("makefileDir", dir(c)),
+            ("arguments", join_args(rest)),
+        ]))
+    },
+};
+
+pub static TYPES: [&Type; 20] = [
+    &SHELL,
+    &PROGRAM,
+    &CARGO,
+    &NPM,
+    &NODE,
+    &PYTHON,
+    &PYTEST,
+    &GO,
+    &APPLICATION,
+    &JAR,
+    &GRADLE,
+    &MAVEN,
+    &JUNIT,
+    &RUBY,
+    &RAKE,
+    &RSPEC,
+    &ANDROID,
+    &CC,
+    &CMAKE_APPLICATION,
+    &MAKE,
 ];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
@@ -1254,6 +1353,14 @@ impl Type {
     /// type reproduces exactly what runs today; `None` when the command line is edited as a command.
     pub fn form_params(&self, config: &RunConfig) -> Option<Params> {
         let own = &config.extras.params;
+        // A CMake target's params are the detection's own (its sources): the form's come from its command line.
+        if self.id == "cmake-application" {
+            let mut merged = own.clone();
+            for (key, value) in (self.from)(config)? {
+                merged.entry(key).or_insert(value);
+            }
+            return Some(merged);
+        }
         if !own.is_empty() && (self.id != "go" || own.contains_key("goKind")) {
             return Some(own.clone());
         }
@@ -1269,6 +1376,15 @@ impl Type {
     /// `config` with `params` and the command line they produce.
     pub fn apply(&self, mut config: RunConfig, params: Params) -> RunConfig {
         let line = (self.line)(&params);
+        if self.id == "cc" {
+            // The compile step follows the file, compiler and flags.
+            let old = cc_build_line(&config.extras.params);
+            let steps = &mut config.extras.before_launch;
+            steps.retain(|t| !(t.kind == "command" && t.target == old));
+            let build =
+                ide_run::BeforeLaunchTask { kind: "command".into(), target: cc_build_line(&params), project_dir: None };
+            steps.insert(0, build);
+        }
         let new_main = (self.id == "application").then(|| main_class(&line.args).cloned());
         if let Some(main) = new_main {
             config.extras.module = match p(&params, "module") {
@@ -1367,6 +1483,63 @@ mod tests {
         let q = JUNIT.new_params();
         assert_eq!(JUNIT.missing(&q).iter().map(|f| f.key).collect::<Vec<_>>(), ["className"]);
         assert!(JUNIT.apply(config("junit", "", &[]), q).is_test);
+    }
+
+    #[test]
+    fn the_cpp_forms_read_a_detected_configuration_and_write_its_command_line_back() {
+        // CMake Application: the detection's params and before launch build stay.
+        let mut app = config("cmake-application", "/p/build/app", &["--fast", "a b"]);
+        app.extras.params.insert("cmakeSources".into(), "/p/main.cpp".into());
+        app.extras.before_launch.push(ide_run::BeforeLaunchTask {
+            kind: "build".into(),
+            target: "cmake:target:app:build".into(),
+            project_dir: None,
+        });
+        let q = CMAKE_APPLICATION.form_params(&app).unwrap();
+        assert_eq!(
+            (p(&q, "executable"), p(&q, "programArgs"), p(&q, "cmakeSources")),
+            ("/p/build/app", "--fast \"a b\"", "/p/main.cpp")
+        );
+        let same = CMAKE_APPLICATION.apply(app.clone(), q.clone());
+        assert_eq!((&same.command, &same.args), (&app.command, &app.args));
+        assert_eq!(same.extras.before_launch, app.extras.before_launch);
+        assert_eq!(same.extras.params.get("cmakeSources"), app.extras.params.get("cmakeSources"));
+        let mut edited = q;
+        edited.insert("programArgs".into(), "--slow".into());
+        let edited = CMAKE_APPLICATION.apply(app.clone(), edited);
+        assert_eq!((edited.args.clone(), edited.extras.before_launch.len()), (vec!["--slow".to_owned()], 1));
+
+        // Make: target, directory and arguments.
+        let mut make = config("make", "make", &["-j4", "test"]);
+        make.cwd = Some(std::path::PathBuf::from("/p/sub").into());
+        let q = MAKE.form_params(&make).unwrap();
+        assert_eq!((p(&q, "target"), p(&q, "makefileDir"), p(&q, "arguments")), ("test", "/p/sub", "-j4"));
+        let again = MAKE.apply(make.clone(), q);
+        assert_eq!((&again.command, &again.args, &again.cwd), (&make.command, &make.args, &make.cwd));
+
+        // C/C++ Single File: the binary runs, a before launch step compiles it, and follows the flags.
+        let file = "/p/hello.c";
+        let q: Params = [("file", file), ("compiler", "gcc"), ("flags", "-O1")]
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        let cc = CC.apply(config("cc", "", &[]), q.clone());
+        assert_eq!(cc.command, cc_output(file));
+        assert!(cc.command.ends_with(&format!("hello-{}", cc.command.rsplit('-').next().unwrap())));
+        let step = &cc.extras.before_launch[0];
+        assert_eq!(step.kind, "command");
+        assert!(
+            step.target.starts_with("mkdir -p ")
+                && step.target.ends_with(&format!("gcc -g -O1 -o {} /p/hello.c", cc.command)),
+            "{}",
+            step.target
+        );
+        assert_eq!(CC.form_params(&cc).unwrap(), q);
+        let mut faster = q;
+        faster.insert("flags".into(), "-O2".into());
+        let cc = CC.apply(cc, faster);
+        assert_eq!(cc.extras.before_launch.len(), 1, "the compile step was replaced");
+        assert!(cc.extras.before_launch[0].target.contains("-O2"));
     }
 
     #[test]
