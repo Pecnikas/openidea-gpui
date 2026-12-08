@@ -1006,7 +1006,8 @@ impl Run {
         }
         job.chain.push(config.id.clone());
         let editors = self.workspace.read_with(cx, |w, _| w.editors().clone()).ok();
-        let Some(editors) = editors.filter(|e| !e.read(cx).dirty(cx).is_empty()) else {
+        // A background configure does not save the user's files.
+        let Some(editors) = editors.filter(|e| !job.quiet && !e.read(cx).dirty(cx).is_empty()) else {
             return self.steps(config, 0, job, cx);
         };
         let run = cx.entity();
