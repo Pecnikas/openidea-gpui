@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for the SDK's emulator, installed as <sdk>/emulator/emulator next to the fake adb's files.
+# `-list-avds` prints `avds.txt`. `-avd <name>` comes online as emulator-5556 (the fake adb's `devices` lists it
+# from `devices-started.txt`) and keeps running until killed; with `avd-<name>.exit` it prints that and fails.
+dir=$(dirname "$0")/..
+echo "emulator $*" >> "$dir/calls"
+case "$1" in
+  -list-avds)
+    cat "$dir/avds.txt"
+    ;;
+  -avd)
+    if [ -f "$dir/avd-$2.exit" ]; then
+      cat "$dir/avd-$2.exit"
+      exit 1
+    fi
+    echo $$ > "$dir/emulator.pid"
+    echo "emulator-5556          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:9" > "$dir/devices-started.txt"
+    # Runs until killed, or until the tests are over.
+    while kill -0 "$PPID" 2>/dev/null; do sleep 1; done
+    ;;
+  *)
+    echo "fake emulator: unexpected arguments: $*" >&2
+    exit 1
+    ;;
+esac

@@ -127,11 +127,12 @@ pub enum ToolId {
     Pipelines,
     Actions,
     PullRequests,
+    Logcat,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 20] = [
+    pub const ALL: [ToolId; 21] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -148,6 +149,7 @@ impl ToolId {
         ToolId::Git,
         ToolId::MergeRequests,
         ToolId::Pipelines,
+        ToolId::Logcat,
         ToolId::Hierarchy,
         ToolId::Plots,
         ToolId::Actions,
@@ -176,6 +178,7 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Logcat => "Logcat",
         }
     }
 
@@ -215,6 +218,7 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Logcat => "toolwindow-logcat",
         }
     }
 
@@ -249,7 +253,8 @@ impl ToolId {
             | ToolId::Pipelines
             | ToolId::MergeRequests
             | ToolId::Actions
-            | ToolId::PullRequests => None,
+            | ToolId::PullRequests
+            | ToolId::Logcat => None,
         }
     }
 }
@@ -504,6 +509,7 @@ impl Workspace {
                 })
                 .into(),
             ),
+            (ToolId::Logcat, cx.new(|cx| crate::logcat::LogcatPanel::new(window, cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -590,6 +596,7 @@ impl Workspace {
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
+                TreeEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
             }),
             cx.subscribe(&gitlab_share, |this, _, event: &crate::gitlab::share::Shared, cx| {
                 let url = event.0.clone();
@@ -736,6 +743,7 @@ impl Workspace {
                         let config = (**config).clone();
                         cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                     }
+                    AreaEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
                     AreaEvent::Diff(path) => this.open_diff(path.clone(), cx),
                     AreaEvent::StageHunk(path, start, lines) => {
                         let (path, start, lines) = (path.clone(), *start, *lines);
@@ -1779,6 +1787,7 @@ impl Workspace {
                 self.search_panel.update(cx, |p, cx| p.focus_query(cx));
                 return;
             }
+            ToolId::Logcat => self.logcat().read(cx).focus_handle().clone(),
             _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
@@ -1827,6 +1836,42 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Resolve or Update Swift Packages: `swift package resolve|update` in a Run tab, in the folder of
+    /// `path`, else of the active editor's `Package.swift`, else of the project's. When it ends, the run
+    /// configurations and External Libraries are read again.
+    pub fn swift_package(
+        &mut self,
+        operation: crate::swift::PackageOperation,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self.project.as_ref().map(|p| p.root.clone());
+        let path = path.or_else(|| self.editors.read(cx).active().map(|d| d.read(cx).path.clone()));
+        let config = crate::swift::package_manifest(path.as_deref(), root.as_deref())
+            .and_then(|manifest| crate::swift::package_command(operation, &manifest));
+        let Some(config) = config else {
+            return self.notify(
+                Level::Warning,
+                "No Package.swift found. Open a Package.swift, or a project with one in its root folder.",
+                cx,
+            );
+        };
+        self.show_tool(ToolId::Run, cx);
+        let (run, tree) = (self.run_bar.read(cx).run().clone(), self.tree.clone());
+        cx.defer(move |cx| {
+            run.update(cx, |r, cx| {
+                r.start_then(
+                    config,
+                    move |r, _, cx| {
+                        r.reload(cx);
+                        tree.update(cx, |t, cx| t.reload_libraries(cx));
+                    },
+                    cx,
+                )
+            })
+        });
+    }
+
     pub fn notify(&mut self, level: Level, text: impl Into<String>, cx: &mut Context<Self>) {
         let text = text.into();
         self.tool_prompts.update(cx, |t, cx| t.notify(level, text, cx));
@@ -1854,11 +1899,6 @@ impl Workspace {
                     }
                 }
             }
-            // A language server shows a file (vtsls' project configuration and server log) or a web page.
-            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, .. }) => match path {
-                Some(path) => self.open_file(path.to_path_buf(), selection.map(|s| s.start), window, cx),
-                None => cx.open_url(uri),
-            },
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
@@ -1877,8 +1917,43 @@ impl Workspace {
                 };
                 self.notify(level, text, cx);
             }
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, take_focus }) => {
+                let path = path.clone().map(|p| p.into_path_buf());
+                self.show_document(uri, path, *selection, *take_focus, window, cx);
+            }
             _ => {}
         }
+    }
+
+    /// A language server's `window/showDocument` (sourcekit-lsp's Expand Macro): the file opens with the
+    /// selection selected, read-only when it is outside the project; a web address opens in the browser.
+    /// Without `take_focus` the focus stays where it is.
+    fn show_document(
+        &mut self,
+        uri: &str,
+        path: Option<PathBuf>,
+        selection: Option<ide_core::Range>,
+        take_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = path else { return cx.open_url(uri) };
+        let outside = self.project.as_ref().is_none_or(|p| !path.starts_with(&p.root));
+        let before = window.focused(cx);
+        self.open_file(path.clone(), None, window, cx);
+        self.when_synced(path, window, cx, move |view, window, cx| {
+            view.update(cx, |v, cx| {
+                if let Some(range) = selection {
+                    v.select_range(range, cx);
+                }
+                if outside {
+                    v.set_read_only(true, cx);
+                }
+            });
+            if let Some(focus) = before.as_ref().filter(|_| !take_focus) {
+                window.focus(focus, cx);
+            }
+        });
     }
 
     /// Runs `then` once no tab holds unsaved work, asking what to do with it first.
@@ -2297,6 +2372,7 @@ impl Workspace {
                         });
                         this.tree.update(cx, |t, cx| t.set_root(Some(root.clone()), window, cx));
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
+                        this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
                         this.restore_session(&root, window, cx);
                         this.session_root = Some(root);
@@ -2609,6 +2685,10 @@ impl Workspace {
 
     pub fn pull_requests(&self) -> Entity<crate::github::pulls::PullRequestsPanel> {
         self.panel(ToolId::PullRequests).downcast().expect("the Pull Requests panel")
+    }
+
+    pub fn logcat(&self) -> Entity<crate::logcat::LogcatPanel> {
+        self.panel(ToolId::Logcat).downcast().expect("the logcat panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {

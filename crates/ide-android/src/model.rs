@@ -144,6 +144,35 @@ pub fn parse_devices(output: &str) -> Vec<AndroidDevice> {
     devices
 }
 
+/// Parses `ps -A -o PID,NAME` (or the old toolbox `ps`, whose columns are `USER PID PPID … NAME`) into pid → process name.
+/// The header names the columns, so both shapes are read by looking for `PID` and `NAME` in it.
+pub fn parse_processes(output: &str) -> Vec<(i32, String)> {
+    let mut lines = output.lines().filter(|l| !l.trim().is_empty());
+    let Some(header) = lines.next() else { return Vec::new() };
+    let columns: Vec<&str> = header.split_whitespace().collect();
+    let Some(pid_at) = columns.iter().position(|c| *c == "PID") else { return Vec::new() };
+    // `NAME` is the last column; old `ps` has none in the header but still ends with the name.
+    let named = columns.last().is_some_and(|c| *c == "NAME" || *c == "CMD" || *c == "ARGS");
+    lines
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let pid = fields.get(pid_at)?.parse().ok()?;
+            let name = if named || fields.len() > columns.len() { fields.last()? } else { return None };
+            Some((pid, (*name).to_owned()))
+        })
+        .collect()
+}
+
+/// Parses `emulator -list-avds`: one AVD name a line, without the emulator's own notices.
+pub fn parse_avds(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains(' ') && !l.starts_with("INFO") && !l.starts_with("WARNING"))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Parses one `logcat -v threadtime` line:
 ///
 /// ```text
@@ -266,6 +295,28 @@ emulator-5554          offline transport_id:2
         let line = parse_line("--------- beginning of main");
         assert_eq!(line.level, LogcatLevel::Unknown);
         assert_eq!(line.message, "--------- beginning of main");
+    }
+
+    #[test]
+    fn reads_the_process_table_of_new_and_old_devices() {
+        let new = "PID NAME\n    1 init\n 4242 com.example.app\n 4250 com.example.app:remote\n";
+        assert_eq!(
+            parse_processes(new),
+            [(1, "init".to_owned()), (4242, "com.example.app".into()), (4250, "com.example.app:remote".into())]
+        );
+        let old = "USER     PID   PPID  VSIZE  RSS     WCHAN    PC         NAME\n\
+root      1     0     8904   788   ffffffff 00000000 S /init\n\
+u0_a52    1203  120   1001   2001  ffffffff 00000000 S com.example.app\n";
+        assert_eq!(parse_processes(old), [(1, "/init".to_owned()), (1203, "com.example.app".into())]);
+        assert!(parse_processes("").is_empty());
+        assert!(parse_processes("/system/bin/sh: ps: not found\n").is_empty());
+    }
+
+    #[test]
+    fn reads_the_avd_list() {
+        let out =
+            "INFO    | Storing crashdata in: /tmp/android-x/emu-crash-35.1.20.db\nPixel_9_API_35\nSmall_Phone\n\n";
+        assert_eq!(parse_avds(out), ["Pixel_9_API_35", "Small_Phone"]);
     }
 
     #[test]

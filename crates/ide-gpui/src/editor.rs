@@ -1580,6 +1580,17 @@ impl DocView {
         cx.notify();
     }
 
+    /// Selects `range` (host positions); the caret is at its end.
+    pub fn select_range(&mut self, range: ide_core::Range, cx: &mut Context<Self>) {
+        let text = self.state.read(cx).text().clone();
+        let (start, end) = (lsp::offset_of(&text, range.start), lsp::offset_of(&text, range.end));
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(start.min(end)..start.max(end), cx);
+            reveal_caret(state, cx);
+        });
+        cx.notify();
+    }
+
     pub fn goto(&mut self, pos: Pos, window: &mut Window, cx: &mut Context<Self>) {
         let position = lsp::char_pos(self.state.read(cx).text(), pos);
         self.state.update(cx, |state, cx| {
@@ -3169,6 +3180,8 @@ pub enum AreaEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// Resolve or Update Swift Packages on this `Package.swift`.
+    SwiftPackage(crate::swift::PackageOperation, PathBuf),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3272,6 +3285,8 @@ mod cmd {
     pub const REOPEN: usize = 23;
     pub const REVEAL: usize = 24;
     pub const COPY_REFERENCE: usize = 25;
+    pub const SWIFT_RESOLVE: usize = 26;
+    pub const SWIFT_UPDATE: usize = 27;
     /// Rows of the File Color submenu: `COLOR + index`, then `CLEAR_COLOR`.
     pub const COLOR: usize = 30;
     pub const CLEAR_COLOR: usize = 37;
@@ -4676,6 +4691,13 @@ impl EditorArea {
         if !view.read(cx).is_dirty() {
             rows.push(Row::item(NEW_WINDOW, "Open in New Window"));
         }
+        if view.read(cx).path.file_name().is_some_and(|n| n == "Package.swift") {
+            rows.extend([
+                Row::Sep,
+                Row::item(SWIFT_RESOLVE, crate::swift::PackageOperation::Resolve.title()),
+                Row::item(SWIFT_UPDATE, crate::swift::PackageOperation::Update.title()),
+            ]);
+        }
         rows.extend([
             Row::Sep,
             Row::item(REOPEN, "Reopen Closed Tab").hint("\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
@@ -4756,6 +4778,8 @@ impl EditorArea {
             }
             REOPEN => self.reopen_closed(window, cx),
             REVEAL => cx.reveal_path(&path),
+            SWIFT_RESOLVE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Resolve, path)),
+            SWIFT_UPDATE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Update, path)),
             n @ COLOR..=CLEAR_COLOR => {
                 self.set_file_color(&path, crate::filecolor::NAMES.get(n - COLOR).map(|c| c.0), cx)
             }
@@ -5376,5 +5400,26 @@ impl Render for EditorArea {
             .on_action(cx.listener(|this, _: &crate::lsp::RecentLocations, _, cx| this.recent_locations(cx)))
             .child(self.render_node(&layout, &live, cx))
             .children(menu)
+    }
+}
+
+#[cfg(test)]
+mod cmd_ids {
+    #[test]
+    fn are_unique() {
+        let src = include_str!("editor.rs");
+        let body = &src[src.find("mod cmd {").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let mut seen = std::collections::HashMap::new();
+        for line in body.lines().filter_map(|l| l.trim().strip_prefix("pub const ")) {
+            let (name, value) = line.split_once(": usize = ").unwrap();
+            if name == "KINDS" {
+                continue;
+            }
+            let value = value.trim_end_matches(';').to_string();
+            if let Some(other) = seen.insert(value.clone(), name.to_string()) {
+                panic!("{other} and {name} share command id {value}");
+            }
+        }
     }
 }

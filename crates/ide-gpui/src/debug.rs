@@ -1482,6 +1482,15 @@ impl Debugger {
 
     /// Debugs `config`, or the configuration the Run picker shows.
     pub fn start_with(&mut self, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
+        self.start_config(config, false, cx)
+    }
+
+    /// Debugs `config` whose before launch steps have just run; the session keeps them for a rerun.
+    pub fn start_after_steps(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        self.start_config(Some(config), true, cx)
+    }
+
+    fn start_config(&mut self, config: Option<ide_run::RunConfig>, steps_done: bool, cx: &mut Context<Self>) {
         if self.starting {
             return;
         }
@@ -1498,6 +1507,30 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
+        let config = crate::swift::for_debug(config);
+        if !steps_done && !config.extras.before_launch.is_empty() {
+            if config.debug_adapter.is_none() && !crate::jvmagent::debuggable(&config) {
+                return self.fail(
+                    format!(
+                        "\"{}\" has no debugger. Debugging is not supported yet for this kind of configuration.",
+                        config.name
+                    ),
+                    cx,
+                );
+            }
+            // A program that is still running would be rebuilt over: its session stops before the steps run.
+            let stale: Vec<DebugSessionId> = self
+                .sessions
+                .iter()
+                .filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id))
+                .map(|s| s.id)
+                .collect();
+            for id in stale {
+                self.stop_session(id, cx);
+            }
+            // The steps run first (a build, another configuration); the session starts when they succeed.
+            return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
+        }
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
         }

@@ -25,6 +25,7 @@ actions!(
         ViewTodo,
         ViewGitHubActions,
         ViewPullRequests,
+        ViewLogcat,
         ViewStructure,
         ViewBookmarks,
         ViewTerminal,
@@ -33,6 +34,8 @@ actions!(
         RunSelected,
         StopSelected,
         BuildProject,
+        SwiftResolvePackages,
+        SwiftUpdatePackages,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -141,6 +144,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::irb::ExecuteSelectionInIrbConsole, |this, _, cx| {
         crate::irb::execute_selection(this, cx)
     });
+    on!(true, ViewLogcat, |this, window, cx| this.open_tool(ToolId::Logcat, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -190,6 +194,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), BuildProject, |this, _, cx| {
         this.show_tool(ToolId::Build, cx);
         this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+    });
+    on!(project == Some(true), SwiftResolvePackages, |this, _, cx| {
+        this.swift_package(crate::swift::PackageOperation::Resolve, None, cx)
+    });
+    on!(project == Some(true), SwiftUpdatePackages, |this, _, cx| {
+        this.swift_package(crate::swift::PackageOperation::Update, None, cx)
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), NewConfiguration, |this, window, cx| {
@@ -351,6 +361,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Plots", crate::plots::ShowPlots),
         MenuItem::action("GitHub Actions", ViewGitHubActions),
         MenuItem::action("Pull Requests", ViewPullRequests),
+        MenuItem::action("Logcat", ViewLogcat),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),
@@ -412,6 +423,14 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Run", RunSelected),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
+        MenuItem::Submenu(Menu {
+            name: "Swift Packages".into(),
+            items: vec![
+                MenuItem::action(crate::swift::PackageOperation::Resolve.title(), SwiftResolvePackages),
+                MenuItem::action(crate::swift::PackageOperation::Update.title(), SwiftUpdatePackages),
+            ],
+            disabled: false,
+        }),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),

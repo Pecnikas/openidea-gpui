@@ -60,6 +60,7 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
 | [YAML](https://github.com/Pecnikas/openidea-gpui/milestone/13) | [#201](https://github.com/Pecnikas/openidea-gpui/issues/201) | SchemaStore schemas, anchors, Structure, CI jobs, Compose, OpenAPI, Helm, schema picker |
 | [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | vtsls code intelligence, TSX, tsc project errors, run/debug/test of `.ts` files, Vitest and Jest |
+| [Swift](https://github.com/Pecnikas/openidea-gpui/milestone/18) | [#287](https://github.com/Pecnikas/openidea-gpui/issues/287) | Swift packages: sourcekit-lsp, build, run, test and debug, dependencies, coverage; Xcode projects on macOS |
 
 I only plan language work for Kotlin, Rust, Go, Python, TypeScript and YAML. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
