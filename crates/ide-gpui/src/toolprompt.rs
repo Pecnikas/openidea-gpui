@@ -10,6 +10,7 @@ use gpui_kit::*;
 use ide_core::event::ServerStatus;
 use ide_core::{IdeEvent, RequestId, TaskId};
 use ide_host::ops;
+use ide_run::RunConfig;
 use ide_tools::{InstallEvent, ToolInfo, ToolKind, ToolStatus};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -345,6 +346,74 @@ impl ToolPrompts {
         })
         .detach();
     }
+}
+
+/// What a button of an install offer does.
+pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a tool prompt does once the tool is installed.
+type Then = Rc<dyn Fn(&mut crate::workspace::Workspace, &mut Context<crate::workspace::Workspace>)>;
+
+/// The Run configuration of an install command a coverage or profiler plan names.
+pub fn install_config(tool: &str, command: String, args: Vec<String>, cwd: Option<ide_core::IpcPath>) -> RunConfig {
+    RunConfig {
+        id: format!("install-{tool}"),
+        name: format!("Install {tool}"),
+        kind: "shell".into(),
+        command,
+        args,
+        cwd,
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    }
+}
+
+/// Whether an install that ended with `exit` lets the run that needed it go on.
+pub fn installed(exit: Option<&crate::run::Exit>) -> bool {
+    exit.is_some_and(|e| !e.stopped && e.code == Some(0))
+}
+
+/// The balloon for a tool a run needs: Install runs `install` in the Run tool window and, once it succeeded, `then`
+/// starts the run again; Open Download Page opens `homepage`.
+pub fn offer_install_then(
+    w: &mut crate::workspace::Workspace,
+    text: String,
+    install: Option<RunConfig>,
+    homepage: Option<String>,
+    then: Then,
+    cx: &mut Context<crate::workspace::Workspace>,
+) {
+    let mut actions: Vec<(&'static str, Handler)> = Vec::new();
+    if let Some(config) = install {
+        let run = w.run_bar().read(cx).run().clone();
+        let weak = cx.entity().downgrade();
+        actions.push((
+            "Install",
+            Rc::new(move |_, cx| {
+                let (weak, then, config) = (weak.clone(), then.clone(), config.clone());
+                weak.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Run, cx)).ok();
+                run.update(cx, |r, cx| {
+                    r.start_then(
+                        config,
+                        move |_, exit, cx| {
+                            if installed(exit.as_ref()) {
+                                weak.update(cx, |w, cx| then(w, cx)).ok();
+                            }
+                        },
+                        cx,
+                    )
+                })
+            }),
+        ));
+    }
+    if let Some(url) = homepage {
+        actions.push(("Open Download Page", Rc::new(move |_, cx| cx.open_url(&url))));
+    }
+    w.overlay().update(cx, |o, cx| o.offer(Level::Warning, text, actions, cx));
 }
 
 #[cfg(test)]
