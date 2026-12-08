@@ -38,6 +38,8 @@ const BOOT_POLL: Duration = Duration::from_secs(2);
 const BOOT_WAIT: Duration = Duration::from_secs(300);
 /// Picker row ids of the AVDs start here, after the devices and simulators.
 const AVD_ROW: usize = 1 << 20;
+/// How long quitting waits for `adb logcat` to be killed: the app's own exit would leave it running.
+const QUIT_WAIT: Duration = Duration::from_millis(150);
 
 /// The levels the filter offers as a minimum, least severe first.
 pub const LEVELS: [LogcatLevel; 6] = [
@@ -147,6 +149,8 @@ pub fn level_color(level: LogcatLevel, p: &theme::Palette) -> Hsla {
 /// The running `adb logcat`: dropping it cancels the stream, which kills the process.
 struct Stream {
     cancel: CancellationToken,
+    /// Hangs up when the stream's thread is done, its process killed.
+    done: std::sync::mpsc::Receiver<()>,
     _task: Task<()>,
 }
 
@@ -234,6 +238,14 @@ impl LogcatPanel {
             }
             _ => {}
         })];
+        cx.on_app_quit(|this, _| {
+            if let Some(stream) = this.stream.take() {
+                stream.cancel.cancel();
+                let _ = stream.done.recv_timeout(QUIT_WAIT);
+            }
+            async {}
+        })
+        .detach();
         let data = Backend::data_dir(cx);
         let history = crate::session::ui_load(&data, HISTORY_KEY).unwrap_or_default();
         let wrap = crate::session::ui_load(&data, WRAP_KEY).unwrap_or(true);
@@ -623,6 +635,7 @@ impl LogcatPanel {
         let cancel = CancellationToken::new();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
         let (who, stop) = (serial, cancel.clone());
+        let (finished, done) = std::sync::mpsc::channel::<()>();
         // `adb logcat` runs until cancelled: a thread of its own, not one of the shared background workers.
         std::thread::Builder::new()
             .name("logcat".into())
@@ -636,6 +649,7 @@ impl LogcatPanel {
                     None => ide_android::logcat(&who, false, &stop, &mut send),
                 };
                 let _ = tx.unbounded_send(Event::End(result.map_err(|e| e.message)));
+                drop(finished);
             })
             .ok();
         self.status = Status::Running;
@@ -662,7 +676,7 @@ impl LogcatPanel {
                 }
             }
         });
-        self.stream = Some(Stream { cancel, _task: task });
+        self.stream = Some(Stream { cancel, done, _task: task });
     }
 
     /// Applies a stream batch. While paused the lines wait instead, so resuming shows what happened meanwhile.

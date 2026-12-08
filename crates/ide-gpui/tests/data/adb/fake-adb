@@ -1,6 +1,6 @@
 #!/bin/sh
 # A stand-in for adb in the tests: answers from the recorded output next to it and logs every call to `calls`.
-# `logcat` prints `logcat-<serial>.txt`, then keeps running like a real stream until it is killed;
+# `logcat` prints `logcat-<serial>.txt`, then keeps running like a real stream until it is killed (or the tests end);
 # with `logcat-<serial>.exit` it prints that file to stderr and fails instead. `shell ps` prints `ps-<serial>.txt`.
 # `devices` adds what `devices-started.txt` holds: the emulator the fake emulator started.
 dir=$(dirname "$0")
@@ -20,7 +20,8 @@ case "$1" in
       cat "$dir/logcat-$serial.exit" >&2
       exit 1
     fi
-    exec sleep 600
+    # Runs until killed, or until the tests are over.
+    while kill -0 "$PPID" 2>/dev/null; do sleep 1; done
     ;;
   shell)
     case "$*" in

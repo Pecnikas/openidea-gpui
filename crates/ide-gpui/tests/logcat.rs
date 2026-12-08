@@ -156,6 +156,18 @@ fn another_device_or_closing_the_window_stops_adb_logcat(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn quitting_the_app_stops_adb_logcat(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = open(&mut rig);
+    let pid = stream_pid(&mut rig, "0a1b2c3d");
+    assert!(alive(pid));
+    TestAppContext::update(&rig.cx, |cx| cx.shutdown());
+    gone(pid);
+    drop(panel);
+}
+
+#[gpui_kit::test]
 fn a_stream_that_fails_says_why(cx: &mut TestAppContext) {
     let _guard = lock();
     std::fs::write(fake().join("logcat-emulator-5554.exit"), "error: device offline\n").unwrap();

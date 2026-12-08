@@ -15,7 +15,8 @@ case "$1" in
     fi
     echo $$ > "$dir/emulator.pid"
     echo "emulator-5556          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:9" > "$dir/devices-started.txt"
-    exec sleep 600
+    # Runs until killed, or until the tests are over.
+    while kill -0 "$PPID" 2>/dev/null; do sleep 1; done
     ;;
   *)
     echo "fake emulator: unexpected arguments: $*" >&2
