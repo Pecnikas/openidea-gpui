@@ -243,8 +243,24 @@ fn debugpy_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
             args.remove(0);
         }
     }
+    if tool.is_none() {
+        let mut flags = 0;
+        while let Some(flag) = args.get(flags).filter(|a| a.starts_with('-') && *a != "-m" && *a != "-c") {
+            flags += if matches!(flag.as_str(), "-X" | "-W") { 2 } else { 1 };
+        }
+        let flags = flags.min(args.len());
+        if flags > 0 {
+            extra.insert("pythonArgs".into(), json!(args.drain(..flags).collect::<Vec<_>>()));
+        }
+        if args.first().is_some_and(|a| a == "-c") && args.len() > 1 {
+            extra.insert("code".into(), json!(args[1]));
+            args.drain(..2);
+        }
+    }
     if let Some(tool) = tool {
         extra.insert("module".into(), json!(if tool == "django-admin" { "django" } else { &tool }));
+        out.args = args;
+    } else if extra.contains_key("code") {
         out.args = args;
     } else if args.first().is_some_and(|a| a == "-m") && args.len() > 1 {
         extra.insert("module".into(), json!(args[1]));
@@ -793,6 +809,20 @@ mod tests {
 
         let global = launch(&rc("pytest", "pytest", &[], Some("debugpy")));
         assert_eq!(extra(&global)["python"], json!(system_python()));
+    }
+
+    #[test]
+    fn debugpy_passes_interpreter_options_and_inline_code_apart_from_the_script() {
+        let options = launch(&rc("python", "python3", &["-X", "dev", "-u", "app.py", "-v"], Some("debugpy")));
+        assert_eq!((options.program.as_deref(), options.args.as_slice()), (Some("/p/app.py"), &["-v".to_owned()][..]));
+        assert_eq!(extra(&options)["pythonArgs"], json!(["-X", "dev", "-u"]));
+
+        let inline = launch(&rc("python", "python3", &["-c", "import app; app.main()", "x"], Some("debugpy")));
+        assert_eq!((inline.program.as_deref(), inline.args.as_slice()), (None, &["x".to_owned()][..]));
+        assert_eq!(extra(&inline)["code"], json!("import app; app.main()"));
+
+        let module = launch(&rc("python", "python3", &["-u", "-m", "app", "-v"], Some("debugpy")));
+        assert_eq!((&extra(&module)["module"], &extra(&module)["pythonArgs"]), (&json!("app"), &json!(["-u"])));
     }
 
     #[test]
