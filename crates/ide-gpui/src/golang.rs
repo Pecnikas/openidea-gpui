@@ -177,7 +177,9 @@ pub fn go_mod_target(text: &str, row: usize, col: usize, path: &Path, cache: &Pa
     let (directive, rest, _) = *entries.iter().find(|(.., i)| *i == row)?;
     let line = text.lines().nth(row)?;
     // The word under the caret, as the text of the line has it.
-    let start = line[..col.min(line.len())].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let start = line[..col.min(line.len())]
+        .rfind(char::is_whitespace)
+        .map_or(0, |i| i + line[i..].chars().next().map_or(1, char::len_utf8));
     let end = line[start..].find(char::is_whitespace).map_or(line.len(), |i| start + i);
     let word = &line[start..end];
     match directive {
@@ -304,6 +306,13 @@ mod tests {
         assert_eq!(at(12, "example.com"), Some(PathBuf::from("/w/lib")));
         assert_eq!(at(15, "example.com/other"), Some(PathBuf::from("/c/example.com/other@v0.2.0")));
         assert_eq!(at(0, "demo"), None);
+    }
+
+    #[test]
+    fn go_mod_lookup_survives_multibyte_whitespace() {
+        let text = "module demo\n\nrequire example.com/lib v1.0.0 // owner:\u{a0}Alice\n";
+        let col = text.lines().nth(2).unwrap().find("Alice").unwrap() + 1;
+        assert_eq!(go_mod_target(text, 2, col, Path::new("/w/go.mod"), Path::new("/c")), None);
     }
 
     #[test]
