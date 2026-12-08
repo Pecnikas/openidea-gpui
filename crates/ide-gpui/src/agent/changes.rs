@@ -223,11 +223,15 @@ impl AgentPanel {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
-    /// Copies the selected files (all without a selection) of a worktree task into the project's checkout.
+    /// Copies the selected files (all listed ones without a selection) of a worktree task into the project's checkout.
     pub fn accept_changes(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.changes.as_ref() else { return };
         let task = state.task.clone();
-        let paths = self.chosen_changes();
+        let listed: Vec<String> = state.files.iter().map(|f| f.rel_path.clone()).collect();
+        if listed.is_empty() {
+            return;
+        }
+        let paths = Some(self.chosen_changes().unwrap_or(listed));
         let call = self.backend.call_trusted(cx, move |host, w| async move {
             ops::agent::agent_accept_changes(&host, &w, task, paths).await
         });
