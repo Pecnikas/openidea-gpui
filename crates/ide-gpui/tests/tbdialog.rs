@@ -87,3 +87,22 @@ fn entries_can_be_removed_and_added_back(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("customize-toolbar").is_none());
 }
+
+#[gpui_kit::test]
+fn the_keyboard_selects_moves_removes_and_adds_entries(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    open_dialog(&mut rig);
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.toolbar_dialog()).expect("the dialog");
+    let left = |rig: &Rig| dialog.read_with(&rig.cx, |d, _| d.layout().left.clone());
+    rig.cx.simulate_keystrokes("alt-down");
+    assert_eq!(left(&rig), [toolbar::VCS, toolbar::PROJECT]);
+    rig.cx.simulate_keystrokes("up alt-down");
+    assert_eq!(left(&rig), [toolbar::PROJECT, toolbar::VCS]);
+    rig.cx.simulate_keystrokes("delete");
+    assert_eq!(left(&rig), [toolbar::PROJECT]);
+    rig.cx.simulate_keystrokes("cmd-n escape");
+    assert!(rig.cx.debug_bounds("customize-toolbar").is_some(), "Escape closes the list, not the dialog");
+    assert_eq!(left(&rig).len(), 1);
+    rig.cx.simulate_keystrokes("cmd-n enter");
+    assert_eq!(left(&rig).len(), 2);
+}
