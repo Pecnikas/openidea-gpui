@@ -443,6 +443,68 @@ fn rspec(text: &str) -> Vec<Target> {
     out
 }
 
+/// A Rakefile or `.rake` file.
+fn is_rake_file(rel: &str) -> bool {
+    let name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    matches!(name, "Rakefile" | "rakefile" | "Rakefile.rb") || name.ends_with(".rake")
+}
+
+/// The tasks a Rakefile or `.rake` file declares, qualified by their `namespace` blocks (as `ide-run`'s
+/// detection names them): `task :name`, `task name: deps`, `task "name"`, and the tasks of `Rake::TestTask`
+/// and `RSpec::Core::RakeTask`. The path is `["rake", task]`.
+fn rake(text: &str) -> Vec<Target> {
+    fn name_of(rest: &str) -> Option<String> {
+        let rest = rest.trim_start().trim_start_matches('(').trim_start();
+        let name: String = if let Some(r) = rest.strip_prefix(':') {
+            r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+        } else if let Some(r) = rest.strip_prefix(['"', '\'']) {
+            r.split(['"', '\'']).next()?.to_owned()
+        } else {
+            let n: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !rest[n.len()..].starts_with(':') {
+                return None;
+            }
+            n
+        };
+        (!name.is_empty()).then_some(name)
+    }
+    let mut namespaces: Vec<(usize, String)> = Vec::new();
+    let mut out: Vec<Target> = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = indent_of(line);
+        while namespaces.last().is_some_and(|(i, _)| *i >= indent) {
+            namespaces.pop();
+        }
+        if let Some(ns) = t.strip_prefix("namespace").and_then(name_of) {
+            namespaces.push((indent, ns));
+            continue;
+        }
+        let task = if let Some(rest) = t.strip_prefix("task ").or_else(|| t.strip_prefix("task(")) {
+            name_of(rest)
+        } else if let Some((_, rest)) =
+            t.split_once("Rake::TestTask.new").or_else(|| t.split_once("RSpec::Core::RakeTask.new"))
+        {
+            Some(name_of(rest).unwrap_or_else(|| if t.contains("RSpec") { "spec".into() } else { "test".into() }))
+        } else {
+            None
+        };
+        let Some(task) = task else { continue };
+        let full = namespaces.iter().map(|(_, n)| n.as_str()).chain([task.as_str()]).collect::<Vec<_>>().join(":");
+        if !out.iter().any(|t| t.name == full) {
+            out.push(Target { row: row as u32, kind: Kind::Main, name: full.clone(), path: vec!["rake".into(), full] });
+        }
+    }
+    out
+}
+
+fn is_rake_target(t: &Target) -> bool {
+    t.kind == Kind::Main && t.path.first().is_some_and(|p| p == "rake")
+}
+
 /// `#!/usr/bin/env ruby`, `#!/usr/bin/ruby -w` on the first line.
 fn ruby_shebang(text: &str) -> bool {
     text.lines().next().is_some_and(|l| {
@@ -471,6 +533,12 @@ fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str,
             (name.into(), args)
         }
     };
+    if is_rake_target(target) {
+        let task = target.path.get(1)?.clone();
+        let test = ["test", "spec"].iter().any(|t| task == *t || task.ends_with(&format!(":{t}")));
+        let (command, args) = tool("rake", vec![task]);
+        return Some(("rake", command, args, test, root.to_path_buf()));
+    }
     if target.kind == Kind::Main {
         let (command, args) = tool("ruby", vec![rel]);
         return Some(("ruby", command, args, false, root.to_path_buf()));
@@ -701,6 +769,9 @@ fn csharp(text: &str) -> Vec<Target> {
 /// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
 /// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {
+    if is_rake_file(&path.to_string_lossy()) {
+        return true;
+    }
     if path.extension().is_none() {
         return path.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "bin" || d == "exe");
     }
@@ -732,6 +803,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if text.len() > MAX_SCAN {
         return Vec::new();
     }
+    if is_rake_file(rel) {
+        return rake(text);
+    }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
         Some("go") => go(text, rel),
@@ -759,7 +833,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
 
 pub fn label(t: &Target) -> String {
     match t.kind {
-        Kind::Main if is_script(t) => t.name.clone(),
+        Kind::Main if is_script(t) || is_rake_target(t) => t.name.clone(),
         Kind::Main => "main".into(),
         Kind::Generate => "go generate".into(),
         _ => t.name.clone(),
@@ -767,6 +841,9 @@ pub fn label(t: &Target) -> String {
 }
 
 pub fn title(t: &Target) -> String {
+    if is_rake_target(t) {
+        return format!("Run 'rake {}'", t.name);
+    }
     match t.kind {
         Kind::Main if is_script(t) => format!("Run '{}'", t.name),
         Kind::Main => "Run 'main'".into(),
@@ -991,7 +1068,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 }
                 ("php", "php", args, true, None)
             }
-            "rb" | "" => {
+            "rb" | "" | "rake" => {
                 let (kind, command, args, test, root) = ruby_config(target, file, rel)?;
                 ruby_root = Some(root);
                 command_override = Some(command);
@@ -1347,6 +1424,35 @@ mod tests {
         assert!(find("lib/a.rb", "class A\nend\n").is_empty());
         assert!(find("bin/tool", "#!/bin/sh\necho\n").is_empty());
         assert_eq!(find("tools/report.rb", "#!/usr/bin/ruby -w\n").len(), 1);
+    }
+
+    #[test]
+    fn rake_tasks_run_by_their_full_names_through_bundler() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("lib/tasks")).unwrap();
+        std::fs::write(root.join("Gemfile"), "").unwrap();
+        std::fs::write(root.join("Rakefile"), "").unwrap();
+        let rakefile = "require \"rake/testtask\"\n\nRake::TestTask.new(:test) do |t|\n  t.libs << \"test\"\nend\n\n# task :commented\ndesc \"Print the report\"\ntask :report do\n  ruby \"bin/shelf\"\nend\n\ntask default: :test\n";
+        assert!(has_language(Path::new("Rakefile")) && has_language(Path::new("lib/tasks/db.rake")));
+        let found = find("Rakefile", rakefile);
+        let names: Vec<(u32, &str)> = found.iter().map(|t| (t.row, t.name.as_str())).collect();
+        assert_eq!(names, [(2, "test"), (8, "report"), (12, "default")]);
+        assert_eq!((label(&found[1]), title(&found[1])), ("report".to_owned(), "Run 'rake report'".to_owned()));
+        let c = config(&found[1], &root.join("Rakefile"), "Rakefile").unwrap();
+        assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("rake", "bundle", false));
+        assert_eq!(c.args, ["exec", "rake", "report"]);
+        assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+        assert!(config(&found[0], &root.join("Rakefile"), "Rakefile").unwrap().is_test);
+
+        let db = "namespace :db do\n  desc \"Seed\"\n  task seed: :environment do\n    puts 1\n  end\n\n  namespace \"cache\" do\n    task(:clear)\n  end\nend\n\ntask \"stats\"\n";
+        let found = find("lib/tasks/db.rake", db);
+        let names: Vec<(u32, &str)> = found.iter().map(|t| (t.row, t.name.as_str())).collect();
+        assert_eq!(names, [(2, "db:seed"), (7, "db:cache:clear"), (11, "stats")]);
+        let file = root.join("lib/tasks/db.rake");
+        let c = config(&found[1], &file, &file.to_string_lossy()).unwrap();
+        assert_eq!(c.args, ["exec", "rake", "db:cache:clear"]);
+        assert_eq!(c.cwd.map(|c| c.to_path_buf()), Some(root.to_path_buf()), "from the project, found by its markers");
     }
 
     #[test]

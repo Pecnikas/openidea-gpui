@@ -1543,6 +1543,28 @@ pub(crate) fn rake_tasks(src: &str) -> Vec<String> {
     tasks
 }
 
+/// The `.rake` files Rake loads besides the Rakefile: `rakelib/*.rake` (Rake's default) and
+/// `lib/tasks/**/*.rake` (a Rails application's), in name order.
+fn rake_files(root: &Path) -> Vec<PathBuf> {
+    fn under(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                if deep {
+                    under(&path, deep, out);
+                }
+            } else if path.extension().is_some_and(|x| x == "rake") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    under(&root.join("rakelib"), false, &mut out);
+    under(&root.join("lib/tasks"), true, &mut out);
+    out
+}
+
 /// `bundle exec <tool>` when the project has a Gemfile, else the bare tool.
 fn ruby_tool(root: &Path, tool: &str) -> (String, Vec<String>) {
     if root.join("Gemfile").is_file() {
@@ -1604,7 +1626,15 @@ fn detect_ruby(root: &Path, out: &mut Vec<RunConfig>) {
     if let Some(rakefile) = first_existing(root, &["Rakefile", "rakefile", "Rakefile.rb"])
         && let Some(src) = read(&rakefile)
     {
-        for task in rake_tasks(&src) {
+        let mut tasks = rake_tasks(&src);
+        for file in rake_files(root) {
+            for task in read(&file).map(|s| rake_tasks(&s)).unwrap_or_default() {
+                if !tasks.contains(&task) {
+                    tasks.push(task);
+                }
+            }
+        }
+        for task in tasks {
             let mut c =
                 ruby_config(format!("rake:{task}"), format!("rake {task}"), "rake", ruby_tool(root, "rake"), &[&task]);
             if task == "test" || task == "spec" || task.ends_with(":test") || task.ends_with(":spec") {

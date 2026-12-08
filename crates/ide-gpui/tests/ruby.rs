@@ -160,6 +160,51 @@ fn an_rspec_run_nests_groups_and_reruns_the_failed_example_by_its_full_descripti
     rig.until("the skipped example", move |cx| p.read_with(cx, |p, _| p.counts().skipped == 1));
     assert!(panel.read_with(&rig.cx, |p, _| p.failed().is_empty() && p.state_of(&names(&failing)).is_none()));
 }
+
+/// Runs the gutter configuration of the target named `name` in `rel` and returns it with the console text.
+fn run_target(rig: &mut Rig, rel: &str, name: &str) -> (ide_run::RunConfig, String) {
+    let file = rig.project().join(rel);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let found = targets::find(rel, &text);
+    let target = found.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no target {name} in {found:?}"));
+    let mut config = targets::config(target, &file, rel).unwrap();
+    config.env.insert("OPENIDEA_FAIL".into(), "1".into());
+    let out = run_ended(rig, config.clone()).1;
+    (config, out)
+}
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle with rake, minitest and rspec"]
+fn gutter_targets_run_one_test_one_class_one_example_and_a_script_through_bundler(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+
+    let (config, out) = run_target(&mut rig, "test/library_test.rb", "LibraryTest#test_by_author");
+    assert_eq!(config.args[..3], ["exec", "rake", "test"], "{:?}", config.args);
+    assert!(out.contains("1 runs, 1 assertions, 0 failures"), "one test, not the class: {out}");
+    assert!(!out.contains(RECORD_MARK), "{out}");
+
+    let (_, out) = run_target(&mut rig, "test/library_test.rb", "LibraryTest");
+    assert!(out.contains("4 runs") && out.contains("1 failures"), "the whole class: {out}");
+
+    let (config, out) = run_target(&mut rig, "spec/book_spec.rb", "Shelf::Book#classic?");
+    assert_eq!(config.args, ["exec", "rspec", "spec/book_spec.rb:12"]);
+    assert!(out.contains("2 examples, 0 failures"), "{out}");
+
+    let (config, out) = run_target(&mut rig, "bin/shelf", "main");
+    assert_eq!(
+        (config.command.as_str(), config.args.as_slice()),
+        ("bundle", &["exec", "ruby", "bin/shelf"].map(String::from)[..])
+    );
+    assert!(out.contains("Dune by Frank Herbert") && out.contains("1 classic(s)"), "{out}");
+
+    let (config, out) = run_target(&mut rig, "Rakefile", "report");
+    assert_eq!(
+        (config.kind.as_str(), config.args.as_slice()),
+        ("rake", &["exec", "rake", "report"].map(String::from)[..])
+    );
+    assert!(out.contains("Dune by Frank Herbert"), "the Rake task prints the report: {out}");
+}
+
 fn debugger(rig: &Rig) -> Entity<Debugger> {
     rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone())
 }
