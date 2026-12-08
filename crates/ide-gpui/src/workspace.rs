@@ -25,6 +25,7 @@ use crate::theme::{self, metrics};
 use crate::tree::{FileCommand, Tree, TreeEvent};
 use crate::welcome::{Welcome, WelcomeEvent};
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -122,11 +123,15 @@ pub enum ToolId {
     PythonPackages,
     PythonConsole,
     Plots,
+    MergeRequests,
+    Pipelines,
+    Actions,
+    PullRequests,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 16] = [
+    pub const ALL: [ToolId; 20] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -141,8 +146,12 @@ impl ToolId {
         ToolId::PythonPackages,
         ToolId::PythonConsole,
         ToolId::Git,
+        ToolId::MergeRequests,
+        ToolId::Pipelines,
         ToolId::Hierarchy,
         ToolId::Plots,
+        ToolId::Actions,
+        ToolId::PullRequests,
     ];
 
     pub fn label(self) -> &'static str {
@@ -158,6 +167,10 @@ impl ToolId {
             ToolId::PythonPackages => "Python Packages",
             ToolId::PythonConsole => "Python Console",
             ToolId::Plots => "Plots",
+            ToolId::Pipelines => "Pipelines",
+            ToolId::MergeRequests => "Merge Requests",
+            ToolId::Actions => "GitHub Actions",
+            ToolId::PullRequests => "Pull Requests",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -172,7 +185,7 @@ impl ToolId {
     }
 
     pub fn is_left(self) -> bool {
-        matches!(self, ToolId::Project | ToolId::Commit | ToolId::Structure | ToolId::Bookmarks)
+        matches!(self, ToolId::Project | ToolId::Commit | ToolId::PullRequests | ToolId::Structure | ToolId::Bookmarks)
     }
 
     pub fn is_right(self) -> bool {
@@ -193,6 +206,10 @@ impl ToolId {
             ToolId::PythonPackages => "package",
             ToolId::PythonConsole => "file-python",
             ToolId::Plots => "image",
+            ToolId::Pipelines => "toolwindow-services",
+            ToolId::MergeRequests => "branch",
+            ToolId::Actions => "github",
+            ToolId::PullRequests => "toolwindow-pull-requests",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -228,7 +245,11 @@ impl ToolId {
             | ToolId::Todo
             | ToolId::PythonPackages
             | ToolId::PythonConsole
-            | ToolId::Plots => None,
+            | ToolId::Plots
+            | ToolId::Pipelines
+            | ToolId::MergeRequests
+            | ToolId::Actions
+            | ToolId::PullRequests => None,
         }
     }
 }
@@ -281,6 +302,12 @@ pub struct Workspace {
     double_shift: crate::everywhere::DoubleShift,
     git_bar: Entity<GitBar>,
     sync_dialog: Entity<SyncDialog>,
+    gitlab: Entity<crate::gitlab::GitLab>,
+    gitlab_accounts: Entity<crate::gitlab::accounts::AccountsDialog>,
+    gitlab_clone: Entity<crate::gitlab::clone::CloneDialog>,
+    gitlab_share: Entity<crate::gitlab::share::ShareDialog>,
+    gitlab_create_mr: Entity<crate::gitlab::create_mr::CreateMrDialog>,
+    gitlab_snippet: Entity<crate::gitlab::snippet::SnippetDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -296,8 +323,9 @@ pub struct Workspace {
     pinned: std::collections::HashSet<ToolId>,
     more: Option<Point<Pixels>>,
     stripe_menu: Option<(ToolId, Point<Pixels>)>,
-    gear: Option<Point<Pixels>>,
-    toolbar_menu: Option<Point<Pixels>>,
+    pub(crate) gear: Option<Point<Pixels>>,
+    pub(crate) toolbar_menu: Option<Point<Pixels>>,
+    pub(crate) toolbar_dialog: Option<WeakEntity<crate::tbdialog::ToolbarDialog>>,
     /// View > Recent Changes: where the list stands and its entries (newest first).
     recent: Option<(Point<Pixels>, Vec<ide_workspace::HistoryEntry>)>,
     recent_marked: Option<PathBuf>,
@@ -311,6 +339,12 @@ pub struct Workspace {
     session_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
+    pub(crate) view_mode: crate::modes::Mode,
+    pub(crate) presentation_zoom: Option<i32>,
+    pub(crate) assistant_on: bool,
+    pub(crate) assistant_seconds: u32,
+    pub(crate) presented: Option<(crate::modes::Presented, Task<()>)>,
+    pub(crate) presented_count: u64,
 }
 
 impl Workspace {
@@ -359,9 +393,34 @@ impl Workspace {
         let git = cx.new(|cx| Git::new(weak.clone(), backend.clone(), cx));
         let sync_dialog = cx.new(|cx| SyncDialog::new(git.clone(), window, cx));
         let conflicts = cx.new(|cx| ConflictsDialog::new(git.clone(), cx));
+        let gitlab = cx.new(|cx| crate::gitlab::GitLab::new(backend.clone(), cx));
+        let gitlab_accounts =
+            cx.new(|cx| crate::gitlab::accounts::AccountsDialog::new(gitlab.clone(), overlay.clone(), window, cx));
+        let gitlab_clone = cx.new(|cx| crate::gitlab::clone::CloneDialog::new(gitlab.clone(), window, cx));
+        let gitlab_share = cx.new(|cx| crate::gitlab::share::ShareDialog::new(gitlab.clone(), window, cx));
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
+        let gitlab_create_mr =
+            cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
+        let gitlab_snippet =
+            cx.new(|cx| crate::gitlab::snippet::SnippetDialog::new(gitlab.clone(), overlay.clone(), window, cx));
+        for bar in [&git_bar, &status_branch] {
+            let badge = cx.new(|cx| crate::gitlab::commit_status::PipelineBadge::new(gitlab.clone(), git.clone(), cx));
+            bar.update(cx, |b, cx| b.set_badge(badge.into(), cx));
+            let (linked, ws) = (gitlab.clone(), weak.clone());
+            bar.update(cx, |b, _| {
+                b.add_action(crate::git::ExtraAction {
+                    id: "git-act-gitlab-mr",
+                    icon: "branch",
+                    label: "Create Merge Request\u{2026}",
+                    shown: std::rc::Rc::new(move |cx| linked.read(cx).link.is_some()),
+                    run: std::rc::Rc::new(move |window, cx| {
+                        ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                    }),
+                })
+            });
+        }
         let status_bar = cx.new(|cx| {
             crate::statusbar::StatusBar::new(
                 weak.clone(),
@@ -391,7 +450,15 @@ impl Workspace {
                 cx.new(|_| crate::hierarchy::HierarchyPanel::new(editors.clone(), backend.clone())).into(),
             ),
             (ToolId::Commit, cx.new(|cx| CommitPanel::new(git.clone(), weak.clone(), window, cx)).into()),
-            (ToolId::Git, cx.new(|cx| LogPanel::new(git.clone(), weak.clone(), window, cx)).into()),
+            (
+                ToolId::Git,
+                cx.new(|cx| {
+                    let mut log = LogPanel::new(git.clone(), weak.clone(), window, cx);
+                    log.set_gitlab(gitlab.clone(), cx);
+                    log
+                })
+                .into(),
+            ),
             (
                 ToolId::Problems,
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
@@ -406,6 +473,19 @@ impl Workspace {
                 .into(),
             ),
             (
+                ToolId::MergeRequests,
+                cx.new(|cx| crate::gitlab::mr::MrPanel::new(gitlab.clone(), git.clone(), window, cx)).into(),
+            ),
+            (
+                ToolId::Pipelines,
+                cx.new(|cx| {
+                    let mut panel = crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
+                    panel.follow_git(&git, cx);
+                    panel
+                })
+                .into(),
+            ),
+            (
                 ToolId::PythonConsole,
                 cx.new(|cx| {
                     crate::pyconsole::ConsolePanel::new(backend.clone(), editors.clone(), weak.clone(), window, cx)
@@ -413,6 +493,17 @@ impl Workspace {
                 .into(),
             ),
             (ToolId::Plots, cx.new(|cx| crate::plots::PlotsPanel::new(backend.clone(), weak.clone(), cx)).into()),
+            (
+                ToolId::Actions,
+                cx.new(|cx| crate::github::actions::ActionsPanel::new(git.clone(), backend.clone(), cx)).into(),
+            ),
+            (
+                ToolId::PullRequests,
+                cx.new(|cx| {
+                    crate::github::pulls::PullRequestsPanel::new(git.clone(), backend.clone(), weak.clone(), window, cx)
+                })
+                .into(),
+            ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -471,6 +562,13 @@ impl Workspace {
                         })
                     })
                 }
+                TreeEvent::CompareDirectories(left, right) => {
+                    let (left, right) = (left.clone(), right.clone());
+                    let ws = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        ws.update(cx, |w, cx| w.compare_directories(left, right, window, cx)).ok();
+                    });
+                }
                 TreeEvent::Terminal(dir) => {
                     this.show_tool(ToolId::Terminal, cx);
                     let (dir, term) = (dir.clone(), this.term.clone());
@@ -478,21 +576,48 @@ impl Workspace {
                         term.update(cx, |t, cx| t.new_tab_in(None, Some(dir), window, cx))
                     });
                 }
-                TreeEvent::Run(config) => {
-                    let run = this.run_bar.read(cx).run().clone();
-                    this.show_tool(ToolId::Run, cx);
-                    let config = (**config).clone();
-                    cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
-                }
+                TreeEvent::Run(config) => this.run_config((**config).clone(), cx),
+                TreeEvent::GoModule(op, path) => this.go_module(*op, path.clone(), window, cx),
                 TreeEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
             }),
+            cx.subscribe(&gitlab_share, |this, _, event: &crate::gitlab::share::Shared, cx| {
+                let url = event.0.clone();
+                let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&url));
+                this.overlay.update(cx, |o, cx| {
+                    o.notify_with(crate::prompt::Level::Info, "Project shared on GitLab", vec![("Open in Browser", open)], cx)
+                });
+                this.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
+            }),
+            cx.subscribe_in(
+                &gitlab_create_mr,
+                window,
+                |this, _, event: &crate::gitlab::create_mr::Created, window, cx| {
+                    let iid = event.0;
+                    this.open_tool(ToolId::MergeRequests, window, cx);
+                    this.merge_requests().update(cx, |p, cx| {
+                        p.reload(cx);
+                        p.select(iid, cx);
+                    });
+                },
+            ),
+            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| {
+                if matches!(event, crate::git::GitEvent::Pushed) {
+                    this.offer_merge_request(cx);
+                }
+            }),
+            cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
+                this.open_cloned(event.0.clone(), window, cx)
+            }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
                 WelcomeEvent::NewPythonProject => this.new_python_project(window, cx),
+                WelcomeEvent::Clone => {
+                    this.get_from_vcs(window, cx);
+                }
                 WelcomeEvent::Open(path) => this.open_project(path.clone(), None, window, cx),
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
@@ -525,7 +650,7 @@ impl Workspace {
                     this.save_session(cx);
                 }
             }),
-            cx.observe_keystrokes(|this, _, _, _| this.double_shift.key()),
+            cx.observe_keystrokes(|this, ev, _, _| this.double_shift.key(&ev.keystroke.key)),
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
@@ -555,6 +680,7 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&intel, window, |this, _, event: &IntelEvent, window, cx| match event {
+                IntelEvent::Open(path, _) if path.is_dir() => this.open_folder(path.clone(), window, cx),
                 IntelEvent::Open(path, pos) => this.open_file(path.clone(), *pos, window, cx),
                 IntelEvent::Show(tool) => this.show_tool(*tool, cx),
                 IntelEvent::QuickFixes(path, pos) => {
@@ -620,6 +746,7 @@ impl Workspace {
                 this.focus.focus(window, cx);
             }),
         ];
+        let assistant = Backend::appearance(cx).map(|a| a.presentation_assistant).unwrap_or_default();
         let mut this = Self {
             focus: cx.focus_handle(),
             backend,
@@ -651,6 +778,12 @@ impl Workspace {
             double_shift: Default::default(),
             git_bar,
             sync_dialog,
+            gitlab,
+            gitlab_accounts,
+            gitlab_clone: gitlab_clone.clone(),
+            gitlab_share,
+            gitlab_create_mr,
+            gitlab_snippet,
             conflicts,
             project_widget,
             status_bar,
@@ -666,6 +799,7 @@ impl Workspace {
             stripe_menu: None,
             gear: None,
             toolbar_menu: None,
+            toolbar_dialog: None,
             recent: None,
             recent_marked: None,
             maximized: None,
@@ -677,7 +811,20 @@ impl Workspace {
             session_task: None,
             _subscriptions: subscriptions,
             gfx: crate::gfx::Quiet::default(),
+            view_mode: crate::modes::Mode::Normal,
+            presentation_zoom: None,
+            assistant_on: assistant.enabled,
+            assistant_seconds: assistant.duration_seconds,
+            presented: None,
+            presented_count: 0,
         };
+        crate::modes::set_assistant(assistant.enabled);
+        crate::vim::install(cx);
+        this._subscriptions.push(cx.observe_keystrokes(|this, event, _, cx| {
+            let Some(action) = event.action.as_ref() else { return };
+            let keystroke = crate::ctxmenu::keystroke_label(&event.keystroke);
+            this.present(action.as_ref(), Some(keystroke), cx);
+        }));
         window.focus(&this.focus, cx);
         let weak = cx.entity().downgrade();
         window
@@ -797,6 +944,126 @@ impl Workspace {
         &self.sync_dialog
     }
 
+    pub fn gitlab(&self) -> &Entity<crate::gitlab::GitLab> {
+        &self.gitlab
+    }
+
+    pub fn gitlab_accounts(&self) -> &Entity<crate::gitlab::accounts::AccountsDialog> {
+        &self.gitlab_accounts
+    }
+
+    pub fn gitlab_clone(&self) -> &Entity<crate::gitlab::clone::CloneDialog> {
+        &self.gitlab_clone
+    }
+
+    /// Git › GitLab › Clone…: new clones go next to the most recent project.
+    pub fn show_gitlab_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let recent = self.backend.recent.list_live();
+        let parent = recent
+            .first()
+            .and_then(|r| r.path.parent().map(Path::to_path_buf))
+            .or_else(|| self.backend.host.home_dir())
+            .unwrap_or_default();
+        self.gitlab_clone.update(cx, |d, cx| d.open(parent, window, cx));
+    }
+
+    pub fn merge_requests(&self) -> Entity<crate::gitlab::mr::MrPanel> {
+        self.panel(ToolId::MergeRequests).downcast().expect("the merge requests panel")
+    }
+
+    pub fn pipelines(&self) -> Entity<crate::gitlab::pipelines::PipelinesPanel> {
+        self.panel(ToolId::Pipelines).downcast().expect("the pipelines panel")
+    }
+
+    pub fn gitlab_share(&self) -> &Entity<crate::gitlab::share::ShareDialog> {
+        &self.gitlab_share
+    }
+
+    /// Git › GitLab › Share Project on GitLab…: the project's folder name is the suggested name.
+    pub fn show_gitlab_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.project.as_ref().map(|p| p.name.clone()) else { return };
+        self.gitlab_share.update(cx, |d, cx| d.open(name, window, cx));
+    }
+
+    pub fn gitlab_create_mr(&self) -> &Entity<crate::gitlab::create_mr::CreateMrDialog> {
+        &self.gitlab_create_mr
+    }
+
+    /// Git › GitLab › Create Merge Request…: from the current branch.
+    pub fn show_create_merge_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        self.gitlab_create_mr.update(cx, |d, cx| d.open(branch, window, cx));
+    }
+
+    pub fn gitlab_snippet(&self) -> &Entity<crate::gitlab::snippet::SnippetDialog> {
+        &self.gitlab_snippet
+    }
+
+    /// Git › GitLab › Create Snippet…: the active editor's selection (whole lines), or its whole file.
+    pub fn show_gitlab_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else {
+            self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Open a file to make a snippet of it", cx));
+            return;
+        };
+        let (name, text, selected) = {
+            let view = view.read(cx);
+            let state = view.state.read(cx);
+            let name = view.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (name, state.text().to_string(), state.selected_range())
+        };
+        let source = crate::gitlab::snippet::Source::new(name, &text, selected);
+        self.gitlab_snippet.update(cx, |d, cx| d.open(source, window, cx));
+    }
+
+    /// After a push of a branch with no open merge request (and not the default branch), offers one.
+    fn offer_merge_request(&mut self, cx: &mut Context<Self>) {
+        let gitlab = self.gitlab.clone();
+        if gitlab.read(cx).link.is_none() {
+            return;
+        }
+        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        let query = ide_gitlab::MrQuery {
+            source_branch: Some(branch.clone()),
+            limit: 1,
+            ..Default::default()
+        };
+        let pushed = branch.clone();
+        let task = gitlab.read(cx).with_project(cx, move |client, link| async move {
+            let project = client.project(&link.project).await?;
+            if project.default_branch.as_deref() == Some(pushed.as_str()) {
+                return Ok(false);
+            }
+            Ok(client.merge_requests(&link.project, &query).await?.is_empty())
+        });
+        cx.spawn(async move |this, cx| {
+            if !matches!(task.await, Ok(true)) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                let ws = cx.entity().downgrade();
+                let create = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                });
+                let text = format!("Pushed {branch}. Create a merge request for it on GitLab?");
+                this.overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A cloned folder opens in this window when it has no project, else in a new one.
+    fn open_cloned(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.is_none() {
+            self.open_project(root, None, window, cx);
+        } else {
+            // After this update: opening a window reads every workspace, this one included.
+            cx.defer(move |cx| {
+                Workspace::open_target(root, cx);
+            });
+        }
+    }
+
     pub fn log_panel(&self) -> Entity<LogPanel> {
         self.panel(ToolId::Git).downcast().expect("the log panel")
     }
@@ -872,6 +1139,18 @@ impl Workspace {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
+    /// Compare Directories of `left` and `right`.
+    pub fn compare_directories(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::dircompare::DirCompareDialog> {
+        let (backend, git) = (self.backend.clone(), self.git(cx));
+        crate::dircompare::open_dir_compare(backend, git, cx.weak_entity(), left, right, window, cx)
     }
 
     /// Opens `path` as a tab without showing it, so the diff viewer can edit its document.
@@ -962,6 +1241,89 @@ impl Workspace {
     }
 
     /// View > Recent Changes: the project's latest Local History events; choosing one opens its history.
+    /// Runs `config` in the Run window, as the play icons do.
+    pub fn run_config(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        let run = self.run_bar.read(cx).run().clone();
+        self.show_tool(ToolId::Run, cx);
+        cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+    }
+
+    /// Go Generate File / Package on the active editor's file.
+    pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
+        let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+            self.run_config(config, cx);
+        }
+    }
+
+    /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
+    pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let task = self.backend.call_trusted(cx, move |_, _| async move {
+            tokio::task::spawn_blocking(move || crate::golint::run(&root))
+                .await
+                .map_err(|e| ide_core::IdeError::unavailable(e.to_string()))?
+        });
+        let events = self.backend.events.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(issues) => {
+                    let gone = crate::golint::remember(&issues);
+                    let count: usize = issues.values().map(Vec::len).sum();
+                    events.update(cx, |_, cx| {
+                        let empty = gone.into_iter().map(|p| (p, Vec::new()));
+                        for (path, items) in empty.chain(issues) {
+                            let source = crate::golint::SOURCE.to_owned();
+                            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }));
+                        }
+                    });
+                    if count == 0 {
+                        this.notify(Level::Info, "golangci-lint found no issues", cx);
+                    } else {
+                        this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
+                        this.show_tool(ToolId::Problems, cx);
+                    }
+                }
+                Err(e) => this.notify(Level::Error, e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
+    pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if op != crate::golang::ModOp::Use {
+            if op == crate::golang::ModOp::Tidy {
+                for view in self.editors.read(cx).tabs().to_vec() {
+                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
+                }
+            }
+            if let Some(config) = crate::golang::module_command(op, &path, None) {
+                self.run_config(config, cx);
+            }
+            return;
+        }
+        let ws = cx.entity();
+        let prompt = crate::prompt::Prompt {
+            title: "Add Directory to Go Workspace".into(),
+            body: "Module directory: relative to go.work, or an absolute folder that holds a go.mod.".into(),
+            input: Some("./".into()),
+            choices: vec![
+                crate::prompt::Choice::new("Add", move |answer, _, cx| {
+                    let config = answer.and_then(|d| crate::golang::module_command(op, &path, Some(&d)));
+                    if let Some(config) = config {
+                        ws.update(cx, |w, cx| w.run_config(config, cx));
+                    }
+                })
+                .primary(),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
     pub fn show_recent_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
         let list = self.git(cx).read(cx).read_history(root.clone(), cx);
@@ -1035,8 +1397,37 @@ impl Workspace {
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
+    /// Opens a pull request's review diff like [`Self::open_revs_diff`]; the caller hands the tab its threads.
+    pub fn open_review_diff(
+        &mut self,
+        chain: Vec<ChainFile>,
+        at: usize,
+        from: String,
+        to: String,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::difftab::DiffTab> {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::between(git, weak, chain, at, from, to, cx));
+        self.editors.update(cx, |a, cx| a.open_diff(tab.clone(), cx));
+        tab
+    }
+
     pub fn open_file(&mut self, path: PathBuf, pos: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
         self.editors.update(cx, |area, cx| area.open(path, pos, window, cx));
+    }
+
+    /// A folder a navigation ended in (a `go.mod` replace target): shown open in the Project tree; one outside the
+    /// project (the module cache) opens its `go.mod`.
+    pub fn open_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.project.as_ref().map(|p| p.root.clone());
+        if root.as_ref().is_some_and(|r| dir.starts_with(r)) {
+            self.show_tool(ToolId::Project, cx);
+            self.tree.update(cx, |t, cx| t.open_folder(&dir, window, cx));
+        } else if dir.join("go.mod").is_file() {
+            self.open_file(dir.join("go.mod"), None, window, cx);
+        } else {
+            self.notify(Level::Info, format!("{} is outside the project", dir.display()), cx);
+        }
     }
 
     /// Opens `path`, then runs the editor command on it once the host holds its text.
@@ -1239,18 +1630,47 @@ impl Workspace {
             .call(cx, move |host, w| async move {
                 use ide_host::ops::project::settings_set;
                 use ide_workspace::SettingsScope::Global;
-                settings_set(&host, &w, Global, "appearance.theme".into(), id)?;
-                settings_set(&host, &w, Global, "appearance.syncWithOs".into(), "false".into()).map(drop)
+                // The theme last: once it is stored, so is the rest.
+                settings_set(&host, &w, Global, "appearance.syncWithOs".into(), "false".into())?;
+                settings_set(&host, &w, Global, "appearance.theme".into(), id).map(drop)
             })
             .detach();
         self.gear = None;
         cx.notify();
     }
 
+    /// Appearance › "Adjust colors for red-green vision deficiency": flips `appearance.redGreenVision` and stores it.
+    pub fn toggle_red_green(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut setting = cx.global::<theme::Setting>().clone();
+        setting.red_green = !setting.red_green;
+        let on = setting.red_green.to_string();
+        theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_host::ops::project::settings_set;
+                use ide_workspace::SettingsScope::Global;
+                settings_set(&host, &w, Global, "appearance.redGreenVision".into(), on).map(drop)
+            })
+            .detach();
+        self.gear = None;
+        cx.refresh_windows();
+    }
+
     /// Customize Main Toolbar: shows or hides the widget `id` (`None` restores the default toolbar) and stores `appearance.mainToolbar`.
     fn customize_toolbar(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = cx.global::<theme::Setting>().main_toolbar.clone();
+        self.set_main_toolbar(id.map(|id| toolbar::toggle(saved.as_ref(), id)), window, cx);
+    }
+
+    /// Saves the title bar layout (`appearance.mainToolbar`); `None` is the default one.
+    pub fn set_main_toolbar(
+        &mut self,
+        layout: Option<ide_core::settings::MainToolbarSettings>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut setting = cx.global::<theme::Setting>().clone();
-        setting.main_toolbar = id.map(|id| toolbar::toggle(setting.main_toolbar.as_ref(), id));
+        setting.main_toolbar = layout;
         let json = serde_json::to_string(&setting.main_toolbar).unwrap_or_else(|_| "null".into());
         theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
         self.backend
@@ -1275,11 +1695,15 @@ impl Workspace {
             .map(|(i, (id, label, _))| Row::item(base + i, *label).active(toolbar::shown(&layout, id)))
             .collect();
         rows.push(Row::Sep);
+        rows.push(Row::item(base + 101, "Customize Toolbar\u{2026}"));
         rows.push(Row::item(base + 100, "Reset to Default"));
         rows
     }
 
     fn pick_toolbar(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if id == 101 {
+            return self.customize_main_toolbar(window, cx);
+        }
         let widget = (id < 100).then(|| toolbar::WIDGETS[id % 10].0);
         self.customize_toolbar(widget, window, cx);
     }
@@ -1338,6 +1762,8 @@ impl Workspace {
         let focus = match tool {
             ToolId::Project => self.tree.read(cx).focus_handle(cx),
             ToolId::Commit => self.commit_panel().read(cx).focus_handle(cx),
+            ToolId::Actions => self.actions().read(cx).focus_handle(cx),
+            ToolId::PullRequests => self.pull_requests().read(cx).focus_handle(cx),
             ToolId::Terminal => match self.term.read(cx).active_view() {
                 Some(view) => view.read(cx).focus_handle(cx),
                 None => self.focus.clone(),
@@ -1403,8 +1829,9 @@ impl Workspace {
         match event {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
-                if let Some(a) = Backend::appearance(cx) {
-                    let setting = theme::Setting::from(&a);
+                crate::settings::keymap::sync(cx);
+                if let Some(all) = Backend::settings(cx) {
+                    let setting = theme::Setting::from_settings(&all);
                     if setting != *cx.global::<theme::Setting>() {
                         let compact = setting.compact_mode != theme::compact();
                         theme::set_setting(setting, cx.window_appearance() == WindowAppearance::Dark, cx);
@@ -1420,6 +1847,11 @@ impl Workspace {
                     }
                 }
             }
+            // A language server shows a file (vtsls' project configuration and server log) or a web page.
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, .. }) => match path {
+                Some(path) => self.open_file(path.to_path_buf(), selection.map(|s| s.start), window, cx),
+                None => cx.open_url(uri),
+            },
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
@@ -1554,6 +1986,12 @@ impl Workspace {
     }
 
     /// The windows that are open, oldest first.
+    /// The workspace of `window`.
+    pub fn of_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
+        let handle = window.window_handle();
+        Workspace::live(cx).into_iter().find(|(h, _)| *h == handle).and_then(|(_, ws)| ws.upgrade())
+    }
+
     pub fn open_windows(cx: &App) -> Vec<WeakEntity<Workspace>> {
         Workspace::live(cx).into_iter().map(|(_, ws)| ws).collect()
     }
@@ -1785,6 +2223,18 @@ impl Workspace {
                         ),
                 )
         });
+    }
+
+    /// File › Get from Version Control…: clones a repository and opens it here.
+    pub fn get_from_vcs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::clone::CloneDialog> {
+        let dialog = crate::clone::open_clone(self.backend.clone(), crate::forge::all(), window, cx);
+        cx.subscribe_in(&dialog, window, |this, _, event: &crate::clone::CloneEvent, window, cx| {
+            let crate::clone::CloneEvent::Cloned(path) = event;
+            window.close_dialog(cx);
+            this.open_project(path.clone(), None, window, cx);
+        })
+        .detach();
+        dialog
     }
 
     fn browse_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2081,7 +2531,7 @@ impl Workspace {
             .justify_between()
             .pl(px(12.))
             .pr(px(8.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_strong)
             .on_mouse_down(
                 MouseButton::Left,
@@ -2146,6 +2596,14 @@ impl Workspace {
         self.panel(ToolId::Plots).downcast().expect("the Plots panel")
     }
 
+    pub fn actions(&self) -> Entity<crate::github::actions::ActionsPanel> {
+        self.panel(ToolId::Actions).downcast().expect("the GitHub Actions panel")
+    }
+
+    pub fn pull_requests(&self) -> Entity<crate::github::pulls::PullRequestsPanel> {
+        self.panel(ToolId::PullRequests).downcast().expect("the Pull Requests panel")
+    }
+
     pub fn problems(&self) -> Entity<ProblemsPanel> {
         self.panel(ToolId::Problems).downcast().expect("the problems panel")
     }
@@ -2164,6 +2622,7 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.gfx.drawn(window, cx);
+        crate::look::close_splash(window, cx);
         let hidden = *self.slot(ToolId::Project) != Some(ToolId::Project);
         self.editors.update(cx, |a, _| a.project_hidden = hidden);
         let p = *theme::palette(cx);
@@ -2176,7 +2635,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(p.frame)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
@@ -2282,7 +2741,7 @@ impl Render for Workspace {
         let root = crate::menus::attach(root, self, cx);
         let Some(project) = &self.project else {
             return root
-                .child(crate::titlebar::bar(window, cx))
+                .child(crate::titlebar::bar(window, None, cx))
                 .child(div().flex_1().min_h_0().child(self.welcome.clone()))
                 .child(self.overlay.clone());
         };
@@ -2350,7 +2809,8 @@ impl Render for Workspace {
                         })),
                 );
         }
-        let title = crate::titlebar::bar(window, cx).child(row);
+        let name = project.root.file_name().map(|n| n.to_string_lossy().into_owned());
+        let title = crate::titlebar::bar(window, name.as_deref(), cx).child(row);
         let strip = |buttons: Vec<_>| div().flex().flex_col().gap(px(10.)).children(buttons);
         let shown = |t: &ToolId| {
             self.pinned.contains(t) || [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t))
@@ -2478,24 +2938,52 @@ impl Render for Workspace {
         });
         let gear_menu = self.gear.map(|at| {
             let current = cx.global::<theme::Setting>().clone();
-            let shown = if current.is_dark(false) { "dark" } else { "light" };
-            let themes = vec![
-                crate::ctxpop::Row::item(0, "Islands Light").active(shown == "light"),
-                crate::ctxpop::Row::item(1, "Islands Dark").active(shown == "dark"),
-            ];
+            let shown = current.theme_id(window.appearance() == WindowAppearance::Dark);
+            let mut themes: Vec<_> = theme::BUILTIN_THEMES
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label, _))| crate::ctxpop::Row::item(i, *label).active(shown == *id))
+                .collect();
+            themes.push(crate::ctxpop::Row::Sep);
+            themes.push(
+                crate::ctxpop::Row::item(theme::BUILTIN_THEMES.len(), "Red-Green Vision").active(current.red_green),
+            );
             let (pick, close) = (me.clone(), me.clone());
             crate::ctxpop::menu(
                 "gear-menu",
                 at,
                 &[
                     crate::ctxpop::Row::Sub { label: "Theme".into(), rows: themes },
-                    crate::ctxpop::Row::Sub { label: "Customize Main Toolbar".into(), rows: Self::toolbar_rows(10, cx) },
+                    crate::ctxpop::Row::Sub {
+                        label: "Customize Main Toolbar".into(),
+                        rows: Self::toolbar_rows(10, cx),
+                    },
+                    crate::ctxpop::Row::Sub {
+                        label: "Background Image".into(),
+                        rows: vec![
+                            crate::ctxpop::Row::item(8, "Set Background Image\u{2026}"),
+                            crate::ctxpop::Row::item(9, "Remove Background Image")
+                                .when(!current.background.path.is_empty()),
+                        ],
+                    },
                 ],
                 move |id| {
                     let ws = pick.clone();
                     Box::new(move |_, window, cx| {
-                        ws.update(cx, |w, cx| {
-                            if id < 2 { w.choose_theme(["light", "dark"][id], window, cx) } else { w.pick_toolbar(id - 10, window, cx) }
+                        ws.update(cx, |w, cx| match id {
+                            _ if id < theme::BUILTIN_THEMES.len() => {
+                                w.choose_theme(theme::BUILTIN_THEMES[id].0, window, cx)
+                            }
+                            8 => {
+                                w.gear = None;
+                                w.choose_background_image(window, cx)
+                            }
+                            9 => {
+                                w.gear = None;
+                                w.set_background_image(None, window, cx)
+                            }
+                            _ if id < 10 => w.toggle_red_green(window, cx),
+                            _ => w.pick_toolbar(id - 10, window, cx),
                         })
                     })
                 },
@@ -2671,6 +3159,43 @@ impl Render for Workspace {
                 cx.notify();
             }
         }
+        if self.view_mode.hides_chrome() {
+            // The layout state is left alone, so leaving the mode brings back what it hid.
+            let columns = ide_host::ops::project::settings_get_global(&self.backend.host)
+                .editor
+                .appearance
+                .distraction_free_width;
+            let column = crate::modes::column_width(columns);
+            return root
+                .child(crate::titlebar::bar(window, name.as_deref(), cx))
+                .child(
+                    div()
+                        .debug_selector(|| "distraction-free".into())
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_row()
+                        .justify_center()
+                        .pb(metrics::island_gap())
+                        .child(
+                            div()
+                                .debug_selector(|| "distraction-free-column".into())
+                                .h_full()
+                                .w(column)
+                                .max_w_full()
+                                .overflow_hidden()
+                                .rounded(metrics::island_radius())
+                                .bg(p.island)
+                                .child(self.editors.clone()),
+                        ),
+                )
+                .children(crate::look::background(cx.global::<theme::Setting>()))
+                .child(self.quick.clone())
+                .child(self.everywhere.clone())
+                .child(self.find_popup.clone())
+                .children(self.assistant_popup(cx))
+                .child(self.overlay.clone());
+        }
         root.child(title)
             .children(banner)
             .child(
@@ -2708,7 +3233,8 @@ impl Render for Workspace {
                     ))
                     .children(right_strip),
             )
-            .child(self.status_bar.clone())
+            .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
+            .children(crate::look::background(cx.global::<theme::Setting>()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)
@@ -2720,7 +3246,13 @@ impl Render for Workspace {
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
+            .child(self.gitlab_accounts.clone())
+            .child(self.gitlab_clone.clone())
+            .child(self.gitlab_share.clone())
+            .child(self.gitlab_create_mr.clone())
+            .child(self.gitlab_snippet.clone())
             .child(self.conflicts.clone())
+            .children(self.assistant_popup(cx))
             .child(self.overlay.clone())
     }
 }

@@ -1,0 +1,18 @@
+[
+ {
+  "id": "a3956cf466caf0a5e076de2d166e1bd4925951c1",
+  "short_id": "a3956cf4",
+  "title": "Add regression tests for canceled job final trace and update handling",
+  "author_name": "User A",
+  "authored_date": "2026-12-07T21:29:11.000+05:30",
+  "message": "Add regression tests for canceled job final trace and update handling\n\nAdd TestFinalUpdateSkipsUpdateJobWhenCanceledTraceAborted and TestUpdateJob_CanceledDoesNotSleepOn429 to verify canceled jobs skip redundant UpdateJob calls after PatchAbort/PatchNotFound and do not sleep on 429 responses.\n\nSigned-off-by: Hardik Kaurani <user1@gmail.com>\n"
+ },
+ {
+  "id": "fa8c196633938488d811bdbd363c7ed23f3188a6",
+  "short_id": "fa8c1966",
+  "title": "Avoid long rate-limit sleeps and redundant updates for canceled jobs",
+  "author_name": "User A",
+  "authored_date": "2026-12-07T21:29:11.000+05:30",
+  "message": "Avoid long rate-limit sleeps and redundant updates for canceled jobs\n\nSkip the final UpdateJob call in finalUpdate when a canceled job's final PatchTrace already returned PatchAbort or PatchNotFound, and disable rate-limit 429 retries in UpdateJob when FailureReason is JobCanceled. Previously, a canceled job could sleep up to ~60 minutes per attempt on 429 and still issue PUT /jobs/:id after PATCH /trace returned 403, holding its concurrency slot for hours.\n\nCloses https://gitlab.com/gitlab-org/gitlab-runner/-/issues/40231\n\nSigned-off-by: Hardik Kaurani <user1@gmail.com>\n"
+ }
+]

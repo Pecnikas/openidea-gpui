@@ -1,0 +1,431 @@
+//! TypeScript in the native app against a real vtsls on `fixtures/ts-app`.
+//! Runs on request (`-- --ignored`) with `vtsls` on PATH (`npm i -g @vtsls/language-server typescript`, the versions in
+//! `.github/tool-versions.env`); without it the tests return.
+
+mod common;
+
+use common::{Rig, rig_prepared};
+use gpui_kit::{Entity, TestAppContext};
+use ide_gpui::editor::DocView;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+fn has_vtsls() -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("vtsls").is_file()))
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A trusted project holding a copy of `fixtures/ts-app`; `None` without vtsls.
+fn ts_app(cx: &mut TestAppContext) -> Option<Rig> {
+    if !has_vtsls() {
+        eprintln!("vtsls is not on PATH: skipped");
+        return None;
+    }
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
+    let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    Some(rig)
+}
+
+fn open(rig: &mut Rig, rel: &str) -> Entity<DocView> {
+    let file = rig.project().join(rel);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    let rel = rel.to_owned();
+    rig.until("the tab", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with(&rel)))
+    });
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+}
+
+/// Waits until vtsls answers a hover in `view` at `pos`: the project is loaded.
+fn ready(rig: &mut Rig, view: &Entity<DocView>, pos: ide_core::Pos) {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let sink = answer.clone();
+        rig.cx.update(|_, cx| {
+            let task = backend.call_trusted(cx, move |host, w| async move {
+                ide_host::ops::lsp::lsp_hover(&host, &w, ide_core::RequestId::next(), doc, pos).await
+            });
+            cx.spawn(async move |_| *sink.borrow_mut() = Some(task.await)).detach();
+        });
+        rig.until("a hover answer", |_| answer.borrow().is_some());
+        if matches!(answer.borrow_mut().take().unwrap(), Ok(Some(_))) {
+            return;
+        }
+        assert!(Instant::now() < end, "vtsls never answered a hover");
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+fn wait_for(rig: &mut Rig, what: &str, secs: u64, mut done: impl FnMut(&mut Rig) -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !done(rig) {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn read(path: PathBuf) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// `src/index.ts` open once its project is loaded: until then vtsls' syntax server answers alone, from the one file
+/// (a definition is the import), so this waits for the semantic error the fixture has (`unusedHelper` is never read).
+fn index_ready(cx: &mut TestAppContext) -> Option<(Rig, Entity<DocView>)> {
+    let mut rig = ts_app(cx)?;
+    let view = open(&mut rig, "src/index.ts");
+    ready(&mut rig, &view, ide_core::Pos::new(1, 10));
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    wait_for(&mut rig, "the project to load", 120, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("unusedHelper")))
+    });
+    Some((rig, view))
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn renaming_a_file_in_the_tree_updates_its_imports(cx: &mut TestAppContext) {
+    let Some((mut rig, _)) = index_ready(cx) else { return };
+    open(&mut rig, "src/money.ts");
+    let from = rig.project().join("src/money.ts");
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| {
+            t.select(from.clone(), cx);
+            t.rename_selected(window, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| {
+        let overlay = rig.ws.read(cx).overlay().clone();
+        let input = overlay.read(cx).input().cloned().expect("the name field");
+        input.update(cx, |s, cx| s.set_value("price.ts", window, cx));
+        overlay.update(cx, |o, cx| o.choose("Rename", window, cx));
+    });
+    let index = rig.project().join("src/index.ts");
+    wait_for(&mut rig, "the import of the renamed file", 60, |_| read(index.clone()).contains("from \"./price.ts\""));
+    let to = rig.project().join("src/price.ts");
+    wait_for(&mut rig, "the moved file", 30, |_| to.is_file() && !from.exists());
+    assert!(!read(rig.project().join("src/index.ts")).contains("./money.ts"));
+    for file in ["src/index.ts", "src/cart.ts", "tests/cart.test.ts"] {
+        let text = read(rig.project().join(file));
+        assert!(text.contains("price.ts\"") && !text.contains("money.ts"), "{file}:\n{text}");
+    }
+    let ws = rig.ws.clone();
+    rig.until("the renamed tab", move |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().iter().any(|v| v.read(cx).path.ends_with("src/price.ts")))
+    });
+}
+
+fn text(rig: &Rig, view: &Entity<DocView>) -> String {
+    view.read_with(&rig.cx, |v, cx| v.text(cx))
+}
+
+/// Puts the caret at the end of the line holding `needle` and types a new line with `typed` (caret at its end).
+fn type_line_after(rig: &mut Rig, view: &Entity<DocView>, needle: &str, typed: &str) {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = text(rig, view).find(needle).expect(needle) + needle.len();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at, cx);
+        s.insert(format!("\n{typed}"), window, cx);
+    });
+    rig.cx.run_until_parked();
+}
+
+fn caret_on(rig: &mut Rig, view: &Entity<DocView>, needle: &str, nth: usize) {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = text(rig, view).match_indices(needle).nth(nth).expect(needle).0 + 1;
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at, cx);
+    });
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn accepting_a_completion_from_another_module_adds_its_import(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    type_line_after(&mut rig, &view, "const total = cart.total();", "  addMo");
+    rig.cx.simulate_keystrokes("n");
+    let end = Instant::now() + Duration::from_secs(60);
+    let at = loop {
+        rig.cx.executor().advance_clock(Duration::from_millis(50));
+        rig.cx.run_until_parked();
+        let found = state.read_with(&rig.cx, |s, _| {
+            let menu = s.completion_menu_state();
+            menu.open.then(|| menu.items.iter().position(|i| i.label == "addMoney")).flatten()
+        });
+        if let Some(at) = found {
+            break at;
+        }
+        assert!(Instant::now() < end, "vtsls never offered addMoney");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let view2 = view.clone();
+    // The late resolve of the item waits on the test clock for the host to have the accepted text.
+    wait_for(&mut rig, "the import", 30, move |rig| {
+        rig.cx.executor().advance_clock(Duration::from_millis(50));
+        let t = text(rig, &view2);
+        t.contains("  addMoney")
+            && t.lines().any(|l| l.starts_with("import") && l.contains("addMoney") && l.contains("./money.ts"))
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn the_import_quick_fix_adds_the_missing_import(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    type_line_after(&mut rig, &view, "const total = cart.total();", "  console.log(addMoney(total, total));");
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    wait_for(&mut rig, "the unresolved name", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("addMoney")))
+    });
+    caret_on(&mut rig, &view, "addMoney(total", 0);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.simulate_keystrokes("alt-enter");
+    let mut at = None;
+    wait_for(&mut rig, "the import fix", 30, |rig| {
+        at = state.read_with(&rig.cx, |s, _| {
+            let menu = s.code_action_menu_state();
+            menu.open.then(|| menu.items.iter().position(|i| i.action.title.contains("./money.ts"))).flatten()
+        });
+        at.is_some()
+    });
+    for _ in 0..at.unwrap() {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let view2 = view.clone();
+    wait_for(&mut rig, "the import", 30, move |rig| {
+        text(rig, &view2).contains("import { addMoney, cents, formatMoney } from \"./money.ts\";")
+    });
+    wait_for(&mut rig, "the problem to go", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| !i.diagnostics_for(&path).iter().any(|d| d.message.contains("addMoney")))
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn optimize_imports_removes_an_unused_import(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    type_line_after(
+        &mut rig,
+        &view,
+        "import { cents, formatMoney } from \"./money.ts\";",
+        "import { readFileSync } from \"node:fs\";",
+    );
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    wait_for(&mut rig, "the unused import", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("readFileSync")))
+    });
+    rig.cx.simulate_keystrokes("ctrl-alt-o");
+    let view2 = view.clone();
+    wait_for(&mut rig, "the unused import to go", 30, move |rig| !text(rig, &view2).contains("readFileSync"));
+    assert!(text(&rig, &view).contains("import { cents, formatMoney } from \"./money.ts\";"));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn go_to_definition_opens_the_other_module(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    caret_on(&mut rig, &view, "formatMoney(total)", 0);
+    rig.cx.simulate_keystrokes("cmd-b");
+    let ws = rig.ws.clone();
+    rig.until("money.ts", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("src/money.ts")))
+    });
+    let money = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let (caret, body) = money.read_with(&rig.cx, |v, cx| (v.state.read(cx).selected_range().start, v.text(cx)));
+    let line = body[..caret].lines().count().max(1) - 1;
+    assert!(body.lines().nth(line).unwrap_or_default().contains("export function formatMoney"), "caret on line {line}");
+}
+
+/// Advances the test clock while waiting: the editor's debounced requests (hints, usages, rename) run on it.
+fn wait_ticking(rig: &mut Rig, what: &str, secs: u64, mut done: impl FnMut(&mut Rig) -> bool) {
+    wait_for(rig, what, secs, |rig| {
+        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        done(rig)
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn find_usages_lists_the_uses_in_other_files(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    caret_on(&mut rig, &view, "formatMoney(total)", 0);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    rig.cx.simulate_keystrokes("alt-f7");
+    let files = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.groups().iter().map(|g| g.rel.clone()).collect::<Vec<_>>());
+    wait_ticking(&mut rig, "the usages", 60, |rig| files(rig).iter().any(|f| f.ends_with("tests/cart.test.ts")));
+    assert!(files(&rig).iter().any(|f| f.ends_with("src/index.ts")), "{:?}", files(&rig));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn rename_changes_the_symbol_in_every_file(cx: &mut TestAppContext) {
+    let Some((mut rig, _)) = index_ready(cx) else { return };
+    let money = open(&mut rig, "src/money.ts");
+    caret_on(&mut rig, &money, "addMoney(a", 0);
+    rig.cx.simulate_keystrokes("shift-f6");
+    wait_ticking(&mut rig, "the rename", 30, |rig| money.read_with(&rig.cx, |v, _| v.rename_active()));
+    rig.cx.simulate_input("sumMoney");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("enter");
+    let cart = rig.project().join("src/cart.ts");
+    let open_cart = |rig: &Rig| {
+        rig.ws.read_with(&rig.cx, |w, cx| {
+            w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == cart).map(|v| v.read(cx).text(cx))
+        })
+    };
+    wait_ticking(&mut rig, "the renamed use in cart.ts", 60, |rig| {
+        open_cart(rig).unwrap_or_else(|| read(rig.project().join("src/cart.ts"))).contains("sumMoney(sum")
+    });
+    assert!(text(&rig, &money).contains("export function sumMoney(a: Cents"));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn inlay_hints_name_the_parameters(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let labels = |rig: &Rig| {
+        state.read_with(&rig.cx, |s, _| s.inlay_hints().iter().map(|h| h.label.to_string()).collect::<Vec<_>>())
+    };
+    wait_ticking(&mut rig, "the parameter hints", 60, |rig| labels(rig).iter().any(|l| l.contains("value")));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn the_errors_of_the_file_are_in_problems(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Problems, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_tab(ide_gpui::problems::Tab::Project, cx)));
+    let listed = panel.read_with(&rig.cx, |p, cx| p.arranged(cx));
+    let (_, items) = listed.iter().find(|(f, _)| *f == path).expect("src/index.ts in Problems");
+    assert!(items.iter().any(|(d, _)| d.message.contains("unusedHelper")), "{items:?}");
+}
+
+fn active_path(rig: &Rig) -> Option<PathBuf> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).map(|v| v.read(cx).path.clone()))
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn go_to_source_definition_opens_the_javascript_of_a_package(cx: &mut TestAppContext) {
+    let Some(mut rig) = ts_app(cx) else { return };
+    let pkg = rig.project().join("node_modules/greeter");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"greeter","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(pkg.join("index.d.ts"), "export declare function greet(name: string): string;\n").unwrap();
+    std::fs::write(pkg.join("index.js"), "export function greet(name) {\n  return `hi ${name}`;\n}\n").unwrap();
+    std::fs::write(
+        rig.project().join("src/greet.ts"),
+        "import { greet } from \"greeter\";\n\nconsole.log(greet(\"a\"));\n",
+    )
+    .unwrap();
+    let view = open(&mut rig, "src/greet.ts");
+    ready(&mut rig, &view, ide_core::Pos::new(0, 10));
+    caret_on(&mut rig, &view, "greet(\"a\")", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoSourceDefinition);
+    wait_for(&mut rig, "index.js", 60, |rig| {
+        active_path(rig).is_some_and(|p| p.ends_with("node_modules/greeter/index.js"))
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn typescript_project_configuration_opens_the_tsconfig(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    caret_on(&mut rig, &view, "formatMoney(total)", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoProjectConfig);
+    wait_for(&mut rig, "tsconfig.json", 60, |rig| active_path(rig).is_some_and(|p| p.ends_with("tsconfig.json")));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    type_line_after(
+        &mut rig,
+        &view,
+        "import { cents, formatMoney } from \"./money.ts\";",
+        "import { Cart as Unused } from \"./cart.ts\";",
+    );
+    type_line_after(&mut rig, &view, "const total = cart.total();", "  console.log(addMoney(total, total));");
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    wait_for(&mut rig, "the unresolved name", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("addMoney")))
+    });
+    caret_on(&mut rig, &view, "const total", 0);
+    rig.cx.dispatch_action(ide_gpui::actions::AddMissingImports);
+    let v = view.clone();
+    wait_for(&mut rig, "the added import", 30, move |rig| {
+        text(rig, &v).contains("import { addMoney, cents, formatMoney } from \"./money.ts\";")
+    });
+    rig.cx.dispatch_action(ide_gpui::actions::RemoveUnusedImports);
+    let v = view.clone();
+    wait_for(&mut rig, "the unused import to go", 30, move |rig| !text(rig, &v).contains("Unused"));
+    assert!(text(&rig, &view).contains("import { Cart, type Product } from \"./cart.ts\";"));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn the_servers_popup_names_the_typescript_version_and_restart_brings_the_service_back(cx: &mut TestAppContext) {
+    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    rig.cx.update(|_, cx| bar.update(cx, |b, cx| b.toggle(ide_gpui::statusbar::Item::Servers, cx)));
+    wait_for(&mut rig, "the TypeScript version", 30, |rig| {
+        bar.read_with(&rig.cx, |b, _| {
+            b.typescript_version().is_some_and(|v| v.split('.').take(2).all(|n| n.parse::<u32>().is_ok()))
+        })
+    });
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let pid = || {
+        backend
+            .host
+            .project(&backend.window)
+            .ok()
+            .and_then(|p| p.lsp.servers().into_iter().find(|s| s.name == "vtsls").and_then(|s| s.pid))
+    };
+    let before = pid().expect("vtsls runs");
+    caret_on(&mut rig, &view, "formatMoney(total)", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::RestartTypeScriptService);
+    wait_for(&mut rig, "a new vtsls", 60, |_| pid().is_some_and(|p| p != before));
+    ready(&mut rig, &view, ide_core::Pos::new(1, 10));
+}

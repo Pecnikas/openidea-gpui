@@ -3282,7 +3282,7 @@ fn go_constraints_change_only_protocol_settings() {
     configure_server(&mut defaults, tmp.path(), tmp.path(), &settings);
     assert_eq!(
         defaults.settings,
-        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false}))
+        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false, "staticcheck":false}))
     );
     defaults.settings = original.settings.clone();
     assert_eq!(defaults, original);
@@ -3294,7 +3294,7 @@ fn go_constraints_change_only_protocol_settings() {
         configured.settings.take(),
         Some(json!({
             "analyses":{"unusedparams":true}, "buildFlags":["-tags=integration"], "env":{"GOOS":"linux"},
-            "gofumpt":false
+            "gofumpt":false, "staticcheck":false
         }))
     );
     configured.settings = original.settings.clone();
@@ -3314,7 +3314,25 @@ fn go_empty_constraints_preserve_explicit_server_defaults() {
             .unwrap(),
     );
     configure_server(&mut cfg, tmp.path(), tmp.path(), &Settings::default());
-    assert_eq!(cfg.settings, Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true})));
+    assert_eq!(
+        cfg.settings,
+        Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true, "staticcheck":false}))
+    );
+}
+
+#[test]
+fn go_staticcheck_and_analyses_reach_gopls_over_the_language_definition() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut settings = Settings::default();
+    settings.languages.go.staticcheck = true;
+    settings.languages.go.analyses = [("unusedresult".to_owned(), false), ("shadow".to_owned(), true)].into();
+    let mut cfg = server("gopls");
+    cfg.settings = Some(json!({"analyses":{"unusedparams":true, "shadow":false}}));
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &settings);
+    let got = cfg.settings.unwrap();
+    assert_eq!(got["staticcheck"], json!(true));
+    assert_eq!(got["analyses"], json!({"unusedparams":true, "shadow":true, "unusedresult":false}));
 }
 
 #[test]

@@ -328,7 +328,7 @@ impl Render for NewProjectDialog {
                 div()
                     .debug_selector(|| "newproject-target".into())
                     .pl(px(134.))
-                    .text_size(theme::metrics::FS_SMALL)
+                    .text_size(theme::metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(format!("Project folder: {}", target.display())),
             )
@@ -362,7 +362,7 @@ impl Render for NewProjectDialog {
                     div()
                         .flex()
                         .flex_col()
-                        .text_size(theme::metrics::FS_SMALL)
+                        .text_size(theme::metrics::fs_small())
                         .text_color(p.fg_muted)
                         .children(self.log.iter().map(|line| div().child(line.clone()))),
                 )

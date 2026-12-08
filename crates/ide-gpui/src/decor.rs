@@ -139,7 +139,8 @@ impl Marks {
 pub struct Decor {
     /// Counts the edits of the text; an answer for an older count is dropped.
     pub rev: u64,
-    dark: bool,
+    /// The theme generation the colours were last applied for (`theme::generation`).
+    themed: u32,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
     stripe: OverviewRulerDecorationCollection,
@@ -154,7 +155,16 @@ pub struct Decor {
     occurrences: RangeDecorationCollection,
     brackets: RangeDecorationCollection,
     bold: TextDecorationCollection,
-    seen: Option<(Range<usize>, u64, bool)>,
+    /// Rainbow bracket colours and method separators (`rainbow.rs`).
+    pub(crate) rainbow: TextDecorationCollection,
+    pub(crate) separators: RangeDecorationCollection,
+    pub(crate) rainbow_seen: Option<(u64, u32, u64, crate::rainbow::Look)>,
+    /// The block caret of Vim's Normal mode and where it was drawn.
+    pub(crate) vim_block: RangeDecorationCollection,
+    pub(crate) vim_seen: Option<Option<Range<usize>>>,
+    /// Counts the outlines received.
+    pub(crate) outline_rev: u64,
+    seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
     pub indent: (u8, bool),
@@ -183,7 +193,7 @@ impl Decor {
             lane,
             typos: state.create_decorations_collection(Vec::new(), cx),
             rev: 0,
-            dark: false,
+            themed: 0,
             gutter,
             ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
@@ -194,6 +204,12 @@ impl Decor {
             occurrences: state.create_range_decorations_collection(Vec::new(), cx),
             brackets: state.create_range_decorations_collection(Vec::new(), cx),
             bold: state.create_decorations_collection(Vec::new(), cx),
+            rainbow: state.create_decorations_collection(Vec::new(), cx),
+            separators: state.create_range_decorations_collection(Vec::new(), cx),
+            rainbow_seen: None,
+            vim_block: state.create_range_decorations_collection(Vec::new(), cx),
+            vim_seen: None,
+            outline_rev: 0,
             seen: None,
             marks: Rc::default(),
             outline: Outline::default(),
@@ -405,6 +421,7 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
         |v, items, cx| {
             let Some(items) = items else { return };
             v.decor.outline = Outline::new(&items);
+            v.decor.outline_rev += 1;
             let head = {
                 let text = v.state.read(cx).text();
                 text.slice(0..text.len().min(16_384)).to_string()
@@ -921,14 +938,14 @@ fn occurrences(view: &mut DocView, cx: &mut Context<DocView>) {
 
 /// Called each frame the editor renders: acts only when the selection, the text or the theme changed.
 pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
-    let dark = theme::is_dark(cx);
-    let key = (view.state.read(cx).selected_range(), view.decor.rev, dark);
+    let generation = theme::generation();
+    let key = (view.state.read(cx).selected_range(), view.decor.rev, generation);
     if view.decor.seen.as_ref() == Some(&key) {
         return;
     }
-    let themed = view.decor.dark != dark;
+    let themed = view.decor.themed != generation;
     view.decor.seen = Some(key);
-    view.decor.dark = dark;
+    view.decor.themed = generation;
     brackets(view, cx);
     occurrences(view, cx);
     if themed {

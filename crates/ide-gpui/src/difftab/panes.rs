@@ -78,7 +78,11 @@ impl DiffTab {
 
     /// Whether the right side is the file on disk, so it can be typed into.
     pub fn editable(&self) -> bool {
-        self.revs.is_none() && self.history.is_none() && self.staging != super::Staging::Staged && self.path.is_file()
+        self.revs.is_none()
+            && self.history.is_none()
+            && self.staging != super::Staging::Staged
+            && self.path.is_file()
+            && !super::is_image(&self.path)
     }
 
     pub(super) fn stop_editing(&mut self, cx: &mut Context<Self>) {

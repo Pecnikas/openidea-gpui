@@ -357,7 +357,7 @@ impl Render for VenvDialog {
                     div()
                         .flex()
                         .flex_col()
-                        .text_size(theme::metrics::FS_SMALL)
+                        .text_size(theme::metrics::fs_small())
                         .text_color(p.fg_muted)
                         .children(self.log.iter().map(|line| div().child(line.clone()))),
                 )

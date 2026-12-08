@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+flate2.workspace = true
 ide-core.workspace = true
 ide-jvm-attach.workspace = true
 ide-run.workspace = true

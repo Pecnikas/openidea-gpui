@@ -309,6 +309,11 @@ impl Run {
         self.tabs.get(tab).and_then(|t| t.exit)
     }
 
+    /// How many processes this window launched (each tab's run and every restart count).
+    pub fn launches(&self) -> usize {
+        self.serial
+    }
+
     pub fn run_id(&self, tab: usize) -> Option<RunId> {
         self.tabs.get(tab).and_then(|t| t.id.get())
     }
@@ -803,6 +808,12 @@ impl Run {
             this.update(cx, |this, cx| match result {
                 Ok(info) => {
                     id.set(Some(info.id));
+                    // Stop was asked while it started (Rerun, or its tab was closed). An interrupt this early can
+                    // reach the process before it is ready for it, so the second stop, which kills, follows.
+                    if this.tabs.iter().find(|t| t.serial == serial).is_none_or(|t| t.stopping) {
+                        this.send_stop(info.id, cx);
+                        this.send_stop(info.id, cx);
+                    }
                     if let Some(i) = this.early.iter().position(|(run, _)| *run == info.id) {
                         let (run, code) = this.early.remove(i);
                         this.exited(run, code, cx);
@@ -927,12 +938,18 @@ impl Run {
         cx.notify();
     }
 
+    /// A process still starting is stopped once the host gives its id.
     pub fn stop(&mut self, tab: usize, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.get(tab).filter(|t| t.exit.is_none()).and_then(|t| t.id.get()) {
-            self.tabs[tab].stopping = true;
-            self.backend.call(cx, move |host, w| async move { ops::run::run_stop(&host, &w, id) }).detach();
-            cx.notify();
+        let Some(t) = self.tabs.get_mut(tab).filter(|t| t.exit.is_none()) else { return };
+        t.stopping = true;
+        if let Some(id) = t.id.get() {
+            self.send_stop(id, cx);
         }
+        cx.notify();
+    }
+
+    fn send_stop(&self, id: RunId, cx: &mut Context<Self>) {
+        self.backend.call(cx, move |host, w| async move { ops::run::run_stop(&host, &w, id) }).detach();
     }
 
     pub fn stop_selected(&mut self, cx: &mut Context<Self>) {
@@ -2667,7 +2684,7 @@ impl Render for ConfigForm {
                     .debug_selector(move || format!("cfg-error-{key}"))
                     .pl(px(138.))
                     .text_color(danger)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(m.clone())
             })
         };
@@ -2844,7 +2861,7 @@ impl Render for ConfigForm {
                         .debug_selector(|| "cfg-preview".into())
                         .pl(px(138.))
                         .text_color(muted)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .child(format!("Command line: {preview}")),
                 )
             })

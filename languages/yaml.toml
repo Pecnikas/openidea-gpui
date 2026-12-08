@@ -15,6 +15,36 @@ command = "yaml-language-server"
 args = ["--stdio"]
 install-hint = "npm i -g yaml-language-server"
 
+[language-servers.settings.yaml]
+# GitLab CI's `!reference` and the AWS CloudFormation short forms, which the server reports as
+# unresolved tags otherwise.
+customTags = [
+  "!reference sequence",
+  "!And sequence",
+  "!Base64 scalar",
+  "!Base64 mapping",
+  "!Cidr sequence",
+  "!Condition scalar",
+  "!Equals sequence",
+  "!FindInMap sequence",
+  "!GetAZs scalar",
+  "!GetAZs mapping",
+  "!GetAtt scalar",
+  "!GetAtt sequence",
+  "!If sequence",
+  "!ImportValue scalar",
+  "!ImportValue mapping",
+  "!Join sequence",
+  "!Not sequence",
+  "!Or sequence",
+  "!Ref scalar",
+  "!Select sequence",
+  "!Split sequence",
+  "!Sub scalar",
+  "!Sub sequence",
+  "!Transform mapping",
+]
+
 [language-servers.settings.yaml.schemas]
 "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json" = [
   "compose.yml",

@@ -13,6 +13,7 @@ use ide_host::ops::vcs::commands::{self as vcs, GitOperation, PatchSource};
 use ide_vcs::{BranchInfo, Commit, LogQuery, RebaseAction, RebaseEntry};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// The commits a rewrite touches, oldest first, and the commit before them (`None` = from the root).
 #[derive(Clone, Debug)]
@@ -60,7 +61,7 @@ pub fn squash_plan(range: &Range, ids: &HashSet<String>, message: &str) -> Vec<R
     plan
 }
 
-fn autosquash_target(subject: &str) -> Option<&str> {
+pub(super) fn autosquash_target(subject: &str) -> Option<&str> {
     ["fixup! ", "squash! ", "amend! "].iter().find_map(|p| subject.strip_prefix(p)).filter(|t| !t.is_empty())
 }
 
@@ -117,19 +118,20 @@ pub fn tag_problem(name: &str, existing: &[String]) -> Option<String> {
 enum Verb {
     Drop,
     Squash,
+    Interactive,
 }
 
 #[derive(Clone)]
-struct Prepared {
-    range: Range,
+pub(super) struct Prepared {
+    pub(super) range: Range,
     ids: HashSet<String>,
     branch: Option<String>,
     tip: String,
     /// The upstream the range was already pushed to.
     pushed: Option<String>,
     confirm_drop: bool,
-    /// Full messages of the selected commits, oldest first.
-    messages: Vec<String>,
+    /// Full messages of the selected commits (every commit of the range for a plan), oldest first.
+    pub(super) messages: Vec<String>,
 }
 
 struct Refusal {
@@ -194,6 +196,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         (Verb::Drop, 1) => "Cannot drop commit",
         (Verb::Drop, _) => "Cannot drop commits",
         (Verb::Squash, _) => "Cannot squash commits",
+        (Verb::Interactive, _) => "Cannot rebase",
     };
     let refuse = |body: &str| Ok(Err(Refusal { title, body: body.to_owned() }));
     let info = vcs::vcs_branch_info(host, w, None).await?;
@@ -213,6 +216,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
     if !ids.iter().all(|id| in_range.contains(id)) {
         return refuse("All selected commits must be on the current branch");
     }
+    let ids = if verb == Verb::Interactive { range.commits.iter().map(|c| c.id.clone()).collect() } else { ids };
     if verb == Verb::Drop && range.base.is_none() && range.commits.iter().all(|c| ids.contains(&c.id)) {
         return refuse(if ids.len() == 1 {
             "It is the only commit of the branch"
@@ -277,6 +281,11 @@ impl Git {
         }
     }
 
+    /// Interactively Rebase from Here: the plan dialog for `id` and the commits above it.
+    pub fn interactive_rebase(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.rewrite(vec![id], Verb::Interactive, window, cx);
+    }
+
     fn rewrite(&mut self, ids: Vec<String>, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selection(&ids);
         if self.busy.is_some() || selected.is_empty() {
@@ -297,7 +306,12 @@ impl Git {
 
     fn confirm_published(&mut self, prep: Prepared, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let Some(upstream) = prep.pushed.clone() else { return self.confirm_verb(prep, verb, window, cx) };
-        let (what, git) = (if verb == Verb::Drop { "Drop" } else { "Squash" }, cx.entity());
+        let what = match verb {
+            Verb::Drop => "Drop",
+            Verb::Squash => "Squash",
+            Verb::Interactive => "Rebase",
+        };
+        let git = cx.entity();
         let prompt = Prompt {
             title: what.to_owned(),
             body: format!(
@@ -318,6 +332,9 @@ impl Git {
     fn confirm_verb(&mut self, prep: Prepared, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let git = cx.entity();
         match verb {
+            Verb::Interactive => window.defer(cx, move |window, cx| {
+                super::rebaseplan::open_rebase_plan(git, prep, window, cx);
+            }),
             Verb::Drop if !prep.confirm_drop => self.run_rewrite(prep, verb, None, cx),
             Verb::Drop => {
                 let count = prep.ids.len();
@@ -390,7 +407,23 @@ impl Git {
                 "Squashing\u{2026}",
                 format!("Squashed {} commits", prep.ids.len()),
             ),
+            Verb::Interactive => return,
         };
+        self.start_plan(prep, plan, label, notice, cx);
+    }
+
+    /// Runs the rebase `plan` once the branch is still where `prep` found it; Undo goes back.
+    pub(super) fn start_plan(
+        &mut self,
+        prep: Prepared,
+        plan: Vec<RebaseEntry>,
+        label: &str,
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
         let base = prep.range.base.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             recheck(&host, &w, &prep).await?;
@@ -431,75 +464,31 @@ impl Git {
     pub fn ask_patch(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selection(&ids);
         let (Some(first), Some(root)) = (selected.first(), self.key.clone()) else { return };
-        let name: String = first
-            .summary
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c } else { '_' })
-            .collect::<String>()
-            .trim_matches('_')
-            .chars()
-            .take(60)
-            .collect();
-        let file = root.join(format!("{}.patch", if name.is_empty() { "changes" } else { &name }));
-        let (to_file, to_clip) = (cx.entity(), cx.entity());
-        let (ids_file, ids_clip) = (ids.clone(), ids);
-        let prompt = Prompt {
-            title: "Create Patch".into(),
-            body: if selected.len() == 1 {
-                format!("{} {}\nSave to file:", first.short_id, first.summary)
-            } else {
-                format!("{} commits\nSave to file:", selected.len())
-            },
-            input: Some(file.to_string_lossy().into_owned()),
-            choices: vec![
-                Choice::new("Create", move |path, _, cx| {
-                    let path = PathBuf::from(path.unwrap_or_default().trim());
-                    to_file.update(cx, |g, cx| g.create_patch(ids_file, Some(path), cx));
-                })
-                .primary(),
-                Choice::new("Copy to Clipboard", move |_, _, cx| {
-                    to_clip.update(cx, |g, cx| g.create_patch(ids_clip, None, cx));
-                }),
-                Choice::cancel(),
-            ],
+        let file = root.join(super::patch::patch_file_name(&first.summary));
+        let body = if selected.len() == 1 {
+            format!("{} {}", first.short_id, first.summary)
+        } else {
+            format!("{} commits", selected.len())
         };
-        self.ask(prompt, window, cx);
+        let make: super::patch::MakePatch = Rc::new(move |g, file, cx| g.create_patch(ids.clone(), file, cx));
+        self.ask_patch_target(body, file, make, window, cx);
     }
 
     /// The patch of the commits, oldest first, written to `file` or put on the clipboard.
     pub fn create_patch(&mut self, ids: Vec<String>, file: Option<PathBuf>, cx: &mut Context<Self>) {
         let mut commits = self.selection(&ids);
         commits.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
-        if self.busy.is_some() || commits.is_empty() || file.as_ref().is_some_and(|f| f.as_os_str().is_empty()) {
+        if commits.is_empty() {
             return;
         }
-        let ids: Vec<String> = commits.into_iter().map(|c| c.id).collect();
-        let target = file.clone();
-        let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let patch =
-                vcs::vcs_create_patch(&host, &w, None, PatchSource::Commits { commits: ids, reverse: false }, None)
-                    .await?;
-            if patch.is_empty() {
-                return Err(IdeError::invalid("There are no changes to put in a patch"));
-            }
-            if let Some(path) = target {
-                vcs::vcs_write_patch(&host, &w, path, patch.clone(), None).await?;
-            }
-            Ok(patch)
-        });
-        self.exec("Creating the patch\u{2026}", task, cx, move |this, patch, cx| match file {
-            Some(path) => this.done(
-                format!(
-                    "Patch saved to {}",
-                    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-                ),
-                cx,
-            ),
-            None => {
-                cx.write_to_clipboard(ClipboardItem::new_string(patch));
-                this.done("Patch copied to the clipboard".into(), cx);
-            }
-        });
+        let commits: Vec<String> = commits.into_iter().map(|c| c.id).collect();
+        self.save_patch(
+            file,
+            move |host, w| async move {
+                vcs::vcs_create_patch(&host, &w, None, PatchSource::Commits { commits, reverse: false }, None).await
+            },
+            cx,
+        );
     }
 
     pub fn ask_new_tag(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {

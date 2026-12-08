@@ -15,12 +15,14 @@ path = "src/main.rs"
 
 [dependencies]
 alacritty_terminal = "0.26"
+base64.workspace = true
 dirs.workspace = true
 futures.workspace = true
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
 ide-core.workspace = true
 ide-dap.workspace = true
 ide-github.workspace = true
+ide-gitlab.workspace = true
 ide-host.workspace = true
 ide-index.workspace = true
 ide-language.workspace = true
@@ -39,6 +41,8 @@ ide-vcs.workspace = true
 ide-vfs.workspace = true
 ide-workspace.workspace = true
 ide-build.workspace = true
+# The size of a picture in the image diff, from its header.
+imagesize = "0.15"
 lsp-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -58,6 +62,8 @@ test-support = []
 ide-gpui = { path = ".", features = ["test-support"] }
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
 tempfile.workspace = true
+ide-gitlab = { workspace = true, features = ["mock"] }
+ide-ssh = { workspace = true, features = ["testing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

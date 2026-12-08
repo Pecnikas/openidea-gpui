@@ -278,6 +278,24 @@ static NODE: Type = Type {
     },
 };
 
+/// `-tags=a,b` from the form's build tags (spaces or commas between them), or nothing.
+fn go_tags(params: &Params) -> Vec<String> {
+    let tags: Vec<&str> =
+        p(params, "buildTags").split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect();
+    if tags.is_empty() { vec![] } else { vec![format!("-tags={}", tags.join(","))] }
+}
+
+/// The Go kinds that build the program (not Go Remote or Go Core Dump).
+fn builds(params: &Params) -> bool {
+    !matches!(p(params, "goKind"), "remote" | "core")
+}
+
+/// `host:port` of a Go Remote configuration's Delve server.
+pub fn go_remote_address(params: &Params) -> String {
+    let host = p(params, "host").trim();
+    format!("{}:{}", if host.is_empty() { "localhost" } else { host }, p(params, "port").trim())
+}
+
 static GO: Type = Type {
     id: "go",
     label: "Go",
@@ -288,21 +306,43 @@ static GO: Type = Type {
         ("target", "."),
         ("runAfterBuild", "true"),
         ("useTags", "true"),
+        ("host", "localhost"),
+        ("port", "2345"),
     ],
     fields: &[
-        sel("goKind", "Go configuration", &[("build", "Go Build"), ("test", "Go Test")]),
-        sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]),
-        req("target", "Target"),
-        only(f("outputDir", "Output directory"), |q| p(q, "goKind") != "test"),
-        only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") != "test"),
+        sel(
+            "goKind",
+            "Go configuration",
+            &[
+                ("build", "Go Build"),
+                ("run", "Go Run"),
+                ("test", "Go Test"),
+                ("remote", "Go Remote"),
+                ("core", "Go Core Dump"),
+            ],
+        ),
+        only(req("host", "Host"), |q| p(q, "goKind") == "remote"),
+        only(req("port", "Port"), |q| p(q, "goKind") == "remote"),
+        only(req("binary", "Executable"), |q| p(q, "goKind") == "core"),
+        only(req("coreFile", "Core dump"), |q| p(q, "goKind") == "core"),
+        only(sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]), builds),
+        only(req("target", "Target"), builds),
+        only(f("outputDir", "Output directory"), |q| p(q, "goKind") == "build"),
+        only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") == "build"),
+        only(f("workDir", "Working directory"), |q| {
+            p(q, "goKind") == "run" || (p(q, "goKind") == "build" && p(q, "runAfterBuild") == "true")
+        }),
         only(f("pattern", "Pattern"), |q| p(q, "goKind") == "test"),
-        f("toolArgs", "Go tool arguments"),
-        check("useTags", "Use all custom build tags"),
-        f("programArgs", "Program arguments"),
+        only(f("buildTags", "Build tags"), builds),
+        only(f("goos", "GOOS"), builds),
+        only(f("goarch", "GOARCH"), builds),
+        only(f("toolArgs", "Go tool arguments"), builds),
+        only(check("useTags", "Use all custom build tags"), builds),
+        only(f("programArgs", "Program arguments"), builds),
         f("module", "Module"),
     ],
     line: |q| {
-        let tool = words(q, "toolArgs");
+        let tool = [go_tags(q), words(q, "toolArgs")].concat();
         let target = if p(q, "target").trim().is_empty() { "." } else { p(q, "target").trim() };
         let targets: Vec<String> = if p(q, "scope") == "file" {
             target.split('|').map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect()
@@ -310,17 +350,28 @@ static GO: Type = Type {
             vec![target.to_owned()]
         };
         let command = if p(q, "executable").is_empty() { "go" } else { p(q, "executable") };
-        let args = if p(q, "goKind") == "test" {
-            let pattern =
-                if p(q, "pattern").is_empty() { vec![] } else { vec!["-run".to_owned(), p(q, "pattern").to_owned()] };
-            let program = if p(q, "programArgs").trim().is_empty() {
-                vec![]
-            } else {
-                [vec!["-args".to_owned()], words(q, "programArgs")].concat()
-            };
-            [vec!["test".to_owned()], tool, pattern, targets, program].concat()
-        } else {
-            [vec!["build".to_owned()], tool, targets].concat()
+        // Debug-only kinds: run, they open Delve's own client on the server or the dump.
+        match p(q, "goKind") {
+            "remote" => return line("dlv", vec!["connect".into(), go_remote_address(q)]),
+            "core" => return line("dlv", vec!["core".into(), p(q, "binary").into(), p(q, "coreFile").into()]),
+            _ => {}
+        }
+        let args = match p(q, "goKind") {
+            "test" => {
+                let pattern = if p(q, "pattern").is_empty() {
+                    vec![]
+                } else {
+                    vec!["-run".to_owned(), p(q, "pattern").to_owned()]
+                };
+                let program = if p(q, "programArgs").trim().is_empty() {
+                    vec![]
+                } else {
+                    [vec!["-args".to_owned()], words(q, "programArgs")].concat()
+                };
+                [vec!["test".to_owned()], tool, pattern, targets, program].concat()
+            }
+            "run" => [vec!["run".to_owned()], tool, targets, words(q, "programArgs")].concat(),
+            _ => [vec!["build".to_owned()], tool, targets].concat(),
         };
         line(command, args)
     },
@@ -664,6 +715,9 @@ impl Type {
             let q = &mut config.extras.params;
             q.insert("programArgv".into(), serde_json::to_string(&split_args(p(q, "programArgs"))).unwrap_or_default());
             config.is_test = p(&config.extras.params, "goKind") == "test";
+            if config.debug_adapter.is_none() {
+                config.debug_adapter = Some("delve".into());
+            }
         }
         config
     }
@@ -723,6 +777,11 @@ mod tests {
             .1,
             ["test", "-run", "TestX", "./...", "-args", "-v"]
         );
+        assert_eq!(
+            line(&GO, &[("goKind", "run"), ("scope", "file"), ("target", "main.go"), ("buildTags", "debug, extra"), ("programArgs", "-port 1")]).1,
+            ["run", "-tags=debug,extra", "main.go", "-port", "1"]
+        );
+        assert_eq!(line(&GO, &[("goKind", "build"), ("target", "./cmd"), ("buildTags", "  ")]).1, ["build", "./cmd"]);
         assert_eq!(
             line(&PYTHON, &[("mode", "module"), ("module", "http.server"), ("command", "python3"), ("args", "8000")]).1,
             ["-m", "http.server", "8000"]

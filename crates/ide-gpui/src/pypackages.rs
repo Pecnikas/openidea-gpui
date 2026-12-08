@@ -755,7 +755,7 @@ fn chip(id: String, label: String, on: bool, cx: &App) -> Stateful<Div> {
 
 fn note(text: impl Into<SharedString>, cx: &App) -> Div {
     let p = *theme::palette(cx);
-    div().px_2().py_1().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(text.into())
+    div().px_2().py_1().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text.into())
 }
 
 impl PackagesPanel {
@@ -795,7 +795,7 @@ impl PackagesPanel {
             div()
                 .px_2()
                 .pt_1()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.fg_muted)
                 .child(label)
@@ -1088,7 +1088,7 @@ impl PackagesPanel {
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_y_scroll()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .child(found.description.clone()),
                         );
                     }
@@ -1128,7 +1128,7 @@ impl PackagesPanel {
                     .max_h(px(160.))
                     .overflow_y_scroll()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .children(self.log.iter().map(|l| div().child(l.clone()))),
             );
         }
@@ -1144,7 +1144,7 @@ impl Render for PackagesPanel {
             cx.spawn(async move |this, cx| this.update(cx, |this, cx| this.resolve(cx)).ok().unwrap_or_default())
                 .detach();
         }
-        let base = div().id("python-packages").size_full().text_size(metrics::FS_UI);
+        let base = div().id("python-packages").size_full().text_size(metrics::fs_ui());
         if self.resolved && !self.container && self.python.is_none() {
             let p = *theme::palette(cx);
             return base

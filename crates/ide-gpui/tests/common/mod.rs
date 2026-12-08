@@ -6,6 +6,8 @@ use ide_gpui::workspace::Workspace;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+pub mod gh;
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub ws: Entity<Workspace>,
@@ -78,7 +80,8 @@ pub fn rig_prepared(
 ) -> Rig {
     ide_gpui::signals::restore_defaults();
     cx.executor().allow_parking();
-    let dir = tempfile::tempdir().unwrap();
+    // Not under a `.tmpXYZ` folder: yaml-language-server's file globs skip dot segments.
+    let dir = tempfile::Builder::new().prefix("gpui-test-").tempdir().unwrap();
     if fake {
         let languages = dir.path().join("config/languages");
         std::fs::create_dir_all(&languages).unwrap();

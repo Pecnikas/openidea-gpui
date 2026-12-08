@@ -875,7 +875,7 @@ impl Render for ConsolePanel {
                 .detach();
         }
         let p = *theme::palette(cx);
-        let base = div().id("python-console").size_full().text_size(metrics::FS_UI);
+        let base = div().id("python-console").size_full().text_size(metrics::fs_ui());
         if self.no_interpreter && self.status == Status::Stopped {
             return base
                 .flex()

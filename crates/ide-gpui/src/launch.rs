@@ -364,10 +364,76 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
     }
-    if adapter == "delve" && rc.extras.params.contains_key("goKind") {
-        return unsupported("Go configurations with their own build form");
+    let p = &rc.extras.params;
+    if adapter == "delve"
+        && p.get("goKind").is_some_and(|k| k == "test")
+        && p.get("scope").is_some_and(|s| s == "file")
+    {
+        return unsupported("a single Go test file (debug its package, or a test from the gutter)");
     }
     None
+}
+
+/// A Go configuration of the form as the command line Delve builds: a build becomes `run` with its program
+/// arguments, in the module folder (or the chosen directory); the build tags stay among the tool flags.
+fn go_form_plain(rc: &RunConfig, root: &str) -> RunConfig {
+    let p = &rc.extras.params;
+    let get = |k: &str| p.get(k).map_or("", String::as_str);
+    let mut plain = rc.clone();
+    let mut cwd = join(root, if get("module").is_empty() { "." } else { get("module") });
+    if get("scope") == "directory" {
+        cwd = join(&cwd, get("target"));
+        if let Some(arg) = plain.args.iter_mut().skip(1).find(|a| a.as_str() == get("target")) {
+            *arg = ".".into();
+        }
+    }
+    if get("goKind") == "build" {
+        if let Some(op) = plain.args.first_mut() {
+            *op = "run".into();
+        }
+        let program: Vec<String> = serde_json::from_str(get("programArgv")).unwrap_or_default();
+        if !program.is_empty() {
+            plain.args.push("--".into());
+            plain.args.extend(program);
+        }
+    }
+    if !get("executable").is_empty() {
+        plain.command = get("executable").to_owned();
+    }
+    plain.cwd = Some(std::path::PathBuf::from(cwd).into());
+    plain.extras.params.retain(|k, _| k == "useTags");
+    plain
+}
+
+/// A Go Remote configuration attaches to the Delve server at its address; a Go Core Dump one opens its dump with the
+/// executable that wrote it.
+fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, String>> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
+    let mut out = base(rc, "delve", &cwd);
+    match get("goKind") {
+        "remote" => {
+            if get("port").parse::<u16>().is_err() {
+                return Some(Err(format!("\"{}\" has no valid port of the Delve server.", rc.name)));
+            }
+            out.request = "attach".into();
+            let address = crate::runtypes::go_remote_address(q);
+            out.extra_json = Some(json!({ "mode": "remote", "debugServer": address }).to_string());
+        }
+        "core" => {
+            if get("binary").is_empty() || get("coreFile").is_empty() {
+                return Some(Err(format!("\"{}\" needs the executable and its core dump.", rc.name)));
+            }
+            let program = join(&cwd, get("binary"));
+            let core = join(&cwd, get("coreFile"));
+            out.program = Some(program.clone());
+            out.extra_json =
+                Some(json!({ "mode": "core", "program": program, "coreFilePath": core }).to_string());
+        }
+        _ => return None,
+    }
+    Some(Ok(out))
 }
 
 /// The launch configuration that debugs `rc`, or the message to show when it cannot be. `root` is the project root.
@@ -381,6 +447,18 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     if let Some(reason) = unsupported_reason(rc, adapter) {
         return Err(reason);
     }
+    if adapter == "delve"
+        && let Some(launch) = go_remote_or_core(rc, root)
+    {
+        return launch;
+    }
+    let plain;
+    let rc = if adapter == "delve" && rc.extras.params.contains_key("goKind") {
+        plain = go_form_plain(rc, root);
+        &plain
+    } else {
+        rc
+    };
     let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
     Ok(match adapter {
         "codelldb" | "lldb-dap" | "gdb" if rc.kind == "cargo" => cargo_launch(rc, &cwd, adapter),
@@ -611,5 +689,64 @@ mod tests {
             (&["x".to_owned()][..], &json!(["-race", "-tags", "a b"]))
         );
         assert_eq!(extra(&flags)["buildFlags"], json!("-race -tags 'a b'"));
+    }
+
+    #[test]
+    fn delve_debugs_a_go_form_configuration_with_its_tags_env_and_program_arguments() {
+        let mut build = rc("go", "go", &["build", "-tags=extra", "."], Some("delve"));
+        build.env.insert("X".into(), "1".into());
+        build.extras.params = [
+            ("goKind", "build"),
+            ("scope", "package"),
+            ("target", "."),
+            ("module", "app"),
+            ("programArgv", r#"["--port","1"]"#),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let l = launch(&build);
+        assert_eq!((l.program.as_deref(), cwd(&l).as_str()), (Some("/p/app"), "/p/app"));
+        assert_eq!(l.args, ["--port", "1"]);
+        assert_eq!(l.env.get("X").map(String::as_str), Some("1"));
+        assert_eq!((&extra(&l)["mode"], &extra(&l)["__goToolArgs"]), (&json!("debug"), &json!(["-tags=extra"])));
+
+        let mut test = rc("go", "go", &["test", "-run", "^TestA$", "./calc"], Some("delve"));
+        test.extras.params =
+            [("goKind", "test"), ("scope", "directory"), ("target", "./calc")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let t = launch(&test);
+        assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
+        test.extras.params.insert("scope".into(), "file".into());
+        assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+    }
+
+    #[test]
+    fn a_go_remote_configuration_attaches_and_a_core_dump_one_opens_its_dump() {
+        let ty = crate::runtypes::type_for("go").unwrap();
+        let go = |params: &[(&str, &str)]| {
+            let mut q = ty.new_params();
+            q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            ty.apply(rc("go", "go", &[], None), q)
+        };
+        let remote = go(&[("goKind", "remote"), ("host", "10.0.0.5"), ("port", "40000")]);
+        assert_eq!(remote.command, "dlv");
+        assert_eq!(remote.args, ["connect", "10.0.0.5:40000"]);
+        assert_eq!(remote.debug_adapter.as_deref(), Some("delve"));
+        let l = launch(&remote);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("attach", None));
+        assert_eq!(extra(&l), json!({"mode": "remote", "debugServer": "10.0.0.5:40000"}));
+        let no_port = go(&[("goKind", "remote"), ("port", "")]);
+        assert!(launch_config(&no_port, "/p").unwrap_err().contains("port"));
+
+        let core = go(&[("goKind", "core"), ("binary", "bin/app"), ("coreFile", "/tmp/core.1")]);
+        assert_eq!(core.args, ["core", "bin/app", "/tmp/core.1"]);
+        let l = launch(&core);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("launch", Some("/p/bin/app")));
+        assert_eq!(extra(&l), json!({"mode": "core", "program": "/p/bin/app", "coreFilePath": "/tmp/core.1"}));
+        let missing: Vec<&str> = ty.missing(&core.extras.params).iter().map(|f| f.key).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        let blank = go(&[("goKind", "core")]);
+        let missing: Vec<&str> = ty.missing(&blank.extras.params).iter().map(|f| f.key).collect();
+        assert_eq!(missing, ["binary", "coreFile"]);
     }
 }
