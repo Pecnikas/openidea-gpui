@@ -2907,6 +2907,7 @@ impl Render for DocView {
             .map(|d| crate::actions::attach(d, cx))
             .child(
                 div().flex_1().min_h_0().flex().flex_row().children(crate::blame::Blame::strip(&self.blame, cx)).child(
+                    div()
                         .flex_1()
                         .min_w_0()
                         .h_full()

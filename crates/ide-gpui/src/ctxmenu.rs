@@ -229,6 +229,7 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                 ));
             }
             (at, rows(list, window, &focus, &mut actions), "editor-menu")
+        }
         Menu::Imports(at) => {
             let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();
             (at, list, "imports-menu")
