@@ -13,6 +13,7 @@ use ide_dap::LaunchConfig;
 use ide_host::ops;
 use ide_run::RunConfig;
 use ide_sdk::{Sdk, SdkKind};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -402,6 +403,12 @@ struct Class {
     test: bool,
 }
 
+/// Whether a class with `bases` is a unittest `TestCase`: a base ending in `TestCase`, or one of the
+/// classes of the file already known to be one (`unittest`).
+fn is_test_case(bases: &str, unittest: &HashSet<String>) -> bool {
+    bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase") || unittest.contains(w))
+}
+
 /// A class header: its name and the text of its bases.
 fn class_header(t: &str) -> Option<(&str, &str)> {
     let rest = t.strip_prefix("class")?;
@@ -426,6 +433,7 @@ fn is_main_guard(line: &str) -> bool {
 pub fn targets(text: &str) -> Vec<Target> {
     let mut out = Vec::new();
     let mut classes: Vec<Class> = Vec::new();
+    let mut unittest_classes = HashSet::new();
     for (row, line) in text.lines().enumerate() {
         let t = line.trim_start();
         if t.is_empty() || t.starts_with('#') {
@@ -439,7 +447,10 @@ pub fn targets(text: &str) -> Vec<Target> {
         let inside_tests = classes.iter().all(|c| c.test);
         if let Some((name, bases)) = class_header(t) {
             // pytest collects `Test*` classes; unittest (and Django) any `TestCase` subclass.
-            let unittest = bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase"));
+            let unittest = is_test_case(bases, &unittest_classes);
+            if unittest {
+                unittest_classes.insert(name.to_owned());
+            }
             let test = (name.starts_with("Test") || unittest) && inside_tests;
             classes.push(Class { indent, name: name.into(), test });
             if test {
@@ -472,6 +483,7 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
         if target.kind == Kind::Suite { &target.path[..] } else { &target.path[..target.path.len().saturating_sub(1)] };
     let Some(last) = classes.last() else { return false };
     let mut stack: Vec<Class> = Vec::new();
+    let mut unittest_classes = HashSet::new();
     for line in text.lines() {
         let t = line.trim_start();
         if t.is_empty() || t.starts_with('#') {
@@ -482,7 +494,10 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
             stack.pop();
         }
         if let Some((name, bases)) = class_header(t) {
-            let unittest = bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase"));
+            let unittest = is_test_case(bases, &unittest_classes);
+            if unittest {
+                unittest_classes.insert(name.to_owned());
+            }
             stack.push(Class { indent, name: name.into(), test: true });
             if name == last && stack.iter().map(|c| c.name.as_str()).eq(classes.iter().map(String::as_str)) {
                 return unittest;
@@ -1265,6 +1280,22 @@ mod tests {
         let pytest = with_test_runner(c, "pytest");
         let back = with_test_runner(pytest, "unittest");
         assert_eq!(back.args, ["-m", "unittest", "test_stock.StockTest.test_take"]);
+    }
+
+    #[test]
+    fn a_unittest_class_through_a_project_base_keeps_its_targets() {
+        let text = "import unittest\n\nclass Base(unittest.TestCase):\n    pass\n\nclass Orders(Base):\n    def test_total(self):\n        pass\n";
+        let found = targets(text);
+        assert_eq!(
+            summary(&found),
+            [
+                (2, Kind::Suite, "Base".into()),
+                (5, Kind::Suite, "Orders".into()),
+                (6, Kind::Test, "Orders::test_total".into())
+            ]
+        );
+        let c = target_config(&found[2], Path::new("/p/test_orders.py"), "test_orders.py", text).unwrap();
+        assert_eq!(c.args, ["-m", "unittest", "test_orders.Orders.test_total"]);
     }
 
     fn pytest_config(command: &str, args: &[&str]) -> RunConfig {
