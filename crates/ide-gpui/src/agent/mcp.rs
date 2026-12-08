@@ -165,6 +165,28 @@ pub fn endpoint(server: &McpServer) -> String {
     }
 }
 
+/// Everything a server would run or send, for the approval prompt.
+pub fn definition_text(server: &McpServer) -> String {
+    let pairs = |label: &str, items: &[McpKeyValue]| {
+        items.iter().map(|kv| format!("\n{label} {}={}", kv.name, kv.value)).collect::<String>()
+    };
+    let mut text = format!("\u{201c}{}\u{201d} comes from this project's files and has not been approved.\n", server.name);
+    match server.transport {
+        McpTransport::Stdio => {
+            text += &format!("\nCommand: {}", server.command.as_deref().unwrap_or_default());
+            for arg in &server.args {
+                text += &format!("\nArg: {arg}");
+            }
+            text += &pairs("Env:", &server.env);
+        }
+        t => {
+            text += &format!("\n{}: {}", transport_label(t), server.url.as_deref().unwrap_or_default());
+            text += &pairs("Header:", &server.headers);
+        }
+    }
+    text
+}
+
 pub fn transport_label(t: McpTransport) -> &'static str {
     match t {
         McpTransport::Stdio => "STDIO",
@@ -472,6 +494,23 @@ impl AgentPanel {
             .backend
             .call(cx, move |host, w| async move { ops::agent::agent_mcp_set_enabled(&host, &w, id, enabled) });
         self.mcp_change(call, |_, _| None, cx);
+    }
+
+    /// Asks with the whole definition, then approves and enables a Project server a repository brought along.
+    pub fn mcp_approve(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = self.mcp_servers().iter().find(|s| s.id == id).cloned() else { return };
+        let body = definition_text(&server);
+        let panel = cx.entity();
+        let run = move |_: Option<String>, _: &mut Window, cx: &mut App| {
+            panel.update(cx, |this, cx| this.mcp_set_enabled(&server.id, true, cx))
+        };
+        let prompt = Prompt {
+            title: "Approve Project MCP Server".into(),
+            body,
+            input: None,
+            choices: vec![Choice::new("Approve and Enable", run).danger().primary(), Choice::cancel()],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     /// Asks, then deletes a server from its settings file.
@@ -1099,6 +1138,7 @@ impl AgentPanel {
         if srv.plugin_id.is_none() {
             let id = srv.id.clone();
             let on = srv.enabled && !srv.unapproved;
+            let unapproved = srv.unapproved;
             let selector = format!("agent-mcp-toggle-{}", srv.id);
             actions.push(
                 Button::new(SharedString::from(selector.clone()))
@@ -1108,7 +1148,13 @@ impl AgentPanel {
                     .when(!srv.unapproved, |b| b.ghost())
                     .label(if on { "Disable" } else { "Enable" })
                     .when(srv.unapproved, |b| b.tooltip("Approve this Project server and turn it on"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.mcp_set_enabled(&id, !on, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if unapproved {
+                            this.mcp_approve(&id, window, cx)
+                        } else {
+                            this.mcp_set_enabled(&id, !on, cx)
+                        }
+                    }))
                     .into_any_element(),
             );
             let (id, selector) = (srv.id.clone(), format!("agent-mcp-test-{}", srv.id));
@@ -1657,6 +1703,16 @@ mod tests {
             plugin_id: None,
             plugin_name: None,
         }
+    }
+
+    #[test]
+    fn approval_text_lists_command_args_and_env() {
+        let mut srv = server("db", McpScope::Workspace);
+        srv.args = vec!["x.js".into()];
+        srv.env = vec![McpKeyValue { name: "NODE_OPTIONS".into(), value: "--require ./x.js".into() }];
+        let text = definition_text(&srv);
+        assert!(text.contains("Command: run") && text.contains("Arg: x.js"));
+        assert!(text.contains("Env: NODE_OPTIONS=--require ./x.js"));
     }
 
     #[test]
