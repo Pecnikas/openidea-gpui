@@ -5,6 +5,7 @@
 //! into the same view, stderr in red. Starting needs a trusted project.
 
 use crate::backend::{Backend, BackendEvent};
+use crate::cmake;
 use crate::debug::Debugger;
 use crate::envdialog::EnvEditor;
 use crate::findbar::{Closed, FindBar};
@@ -45,6 +46,7 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
     .unwrap()
 });
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+const CMAKE_RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Whether a change of `path` can change the detected configurations.
 pub fn is_config_file(path: &Path) -> bool {
@@ -87,6 +89,8 @@ struct Job {
     /// The steps end in a debug session of the configuration, not a run.
     debug: bool,
     started: Option<Started>,
+    /// Started by the IDE itself (a CMake project's first configure): its tab does not take over the tool window.
+    quiet: bool,
 }
 
 impl Job {
@@ -144,6 +148,9 @@ pub struct Run {
     more_at: Option<Point<Pixels>>,
     /// Bumped by each `schedule_reload`; only the last one of a burst reloads.
     reload_serial: u64,
+    cmake_serial: u64,
+    /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
+    configured: std::collections::HashSet<String>,
     _events: Subscription,
     /// How the process whose waiter is being called ended.
     last_exit: Option<Exit>,
@@ -173,10 +180,15 @@ impl Run {
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
             // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
-            BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
-                if created.iter().chain(modified).chain(removed).any(|p| is_config_file(p)) =>
-            {
-                this.schedule_reload(cx)
+            BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
+                let changed = || created.iter().chain(modified).chain(removed);
+                if changed().any(|p| is_config_file(p)) {
+                    this.schedule_reload(cx);
+                }
+                let dirs = this.cmake_build_dirs();
+                if !dirs.is_empty() && changed().any(|p| cmake::is_project_file(p, &dirs)) {
+                    this.schedule_cmake_reload(cx);
+                }
             }
             _ => {}
         });
@@ -215,6 +227,8 @@ impl Run {
             find_open: false,
             more_at: None,
             reload_serial: 0,
+            cmake_serial: 0,
+            configured: Default::default(),
             _events: events,
         }
     }
@@ -509,12 +523,100 @@ impl Run {
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
                         this.configs = configs;
+                        this.configure_cmake_projects(cx);
                     }
                     Err(e) => this.message = Some(e.message),
                 }
                 this.load_templates(cx);
                 cx.emit(());
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// CLion loads a CMake project by itself: each configure whose build directory CMake never described runs once
+    /// in the background (web: `reloadCMakeProjects`), and its targets show up when it is done. A failed configure
+    /// is not repeated until its command changes.
+    fn configure_cmake_projects(&mut self, cx: &mut Context<Self>) {
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        let pending: Vec<RunConfig> = self
+            .configs
+            .iter()
+            .filter(|c| c.extras.params.get(cmake::NEEDS_CONFIGURE).is_some_and(|v| v == "true"))
+            .filter(|c| self.configured.insert(cmake::configure_key(&root, c)))
+            .cloned()
+            .collect();
+        for config in pending {
+            self.start_job(config, Job { quiet: true, ..Job::default() }, cx);
+        }
+    }
+
+    fn cmake_build_dirs(&self) -> Vec<String> {
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        cmake::configure_configs(&self.configs).into_iter().map(|c| cmake::build_directory(c, &root)).collect()
+    }
+
+    /// An edit of a `CMakeLists.txt` configures the project again in the background, once for a burst of saves,
+    /// as CLion reloads a CMake project on its changes.
+    fn schedule_cmake_reload(&mut self, cx: &mut Context<Self>) {
+        self.cmake_serial += 1;
+        let serial = self.cmake_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CMAKE_RELOAD_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.cmake_serial != serial || !this.trusted(cx) {
+                    return;
+                }
+                let configures: Vec<RunConfig> = cmake::configure_configs(&this.configs)
+                    .into_iter()
+                    .filter(|c| !this.is_running(&c.id))
+                    .cloned()
+                    .collect();
+                for config in configures {
+                    this.start_job(config, Job { quiet: true, ..Job::default() }, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether the project has CMake projects to reload (the configure configurations of the active profile).
+    pub fn has_cmake(&self) -> bool {
+        !cmake::configure_configs(&self.configs).is_empty()
+    }
+
+    /// Build › CMake › Reload CMake Project, and Reset Cache and Reload Project with `reset` (web: `reloadCMakeProject`):
+    /// configures each CMake project again, which refreshes its targets and `compile_commands.json`. A reset first
+    /// deletes `CMakeCache.txt` and `CMakeFiles` and keeps the build type the cache held.
+    pub fn reload_cmake(&mut self, reset: bool, cx: &mut Context<Self>) {
+        let configures: Vec<RunConfig> = cmake::configure_configs(&self.configs).into_iter().cloned().collect();
+        if configures.is_empty() {
+            return self.tell("There is no CMake project to reload.".into(), cx);
+        }
+        if !reset {
+            return configures.into_iter().for_each(|c| self.start(c, cx));
+        }
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        let dirs: Vec<String> = configures.iter().map(|c| cmake::build_directory(c, &root)).collect();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let mut types = Vec::new();
+            for dir in dirs {
+                types.push(ops::build::cmake_reset_cache(&host, &w, dir).await?);
+            }
+            Ok(types)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(types) => {
+                    for (config, build_type) in configures.into_iter().zip(types) {
+                        this.start(cmake::with_build_type(config, &build_type), cx);
+                    }
+                }
+                Err(e) => this.tell(format!("Cannot reset the CMake cache: {}", e.message), cx),
             })
             .ok();
         })
@@ -995,14 +1097,19 @@ impl Run {
         };
         // A finished run of the same configuration is replaced; a running one is left alone.
         let reuse = self.tabs.iter().position(|t| t.config.id == config.id && t.exit.is_some());
+        let keep_active = job.quiet && !self.tabs.is_empty();
         match reuse {
             Some(i) => {
                 self.tabs[i] = tab;
-                self.active = i;
+                if !keep_active {
+                    self.active = i;
+                }
             }
             None => {
                 self.tabs.push(tab);
-                self.active = self.tabs.len() - 1;
+                if !keep_active {
+                    self.active = self.tabs.len() - 1;
+                }
             }
         }
         let output = sink.clone();
@@ -1180,6 +1287,10 @@ impl Run {
             }
         }
         let (id, serial, stopped) = (tab.config.id.clone(), tab.serial, tab.stopping);
+        // A configure (or a CMake build that configured) changes the targets.
+        if tab.config.kind == "cmake" {
+            self.schedule_reload(cx);
+        }
         if let Some(at) = self.restarting.iter().position(|(c, _)| c.id == id).filter(|_| !self.is_running(&id)) {
             let (config, job) = self.restarting.remove(at);
             self.launch(config, job, cx);

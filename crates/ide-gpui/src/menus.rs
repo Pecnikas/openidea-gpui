@@ -36,6 +36,8 @@ actions!(
         BuildProject,
         SwiftResolvePackages,
         SwiftUpdatePackages,
+        ReloadCMakeProject,
+        ResetCMakeCache,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -244,6 +246,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(project == Some(true), SwiftUpdatePackages, |this, _, cx| {
         this.swift_package(crate::swift::PackageOperation::Update, None, cx)
+    });
+    let cmake = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_cmake();
+    on!(cmake, ReloadCMakeProject, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(false, cx));
+    });
+    on!(cmake, ResetCMakeCache, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(true, cx));
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
@@ -492,6 +503,14 @@ pub fn menus() -> Vec<Menu> {
             ],
             disabled: false,
         }),
+        MenuItem::Submenu(Menu {
+            name: "CMake".into(),
+            items: vec![
+                MenuItem::action("Reload CMake Project", ReloadCMakeProject),
+                MenuItem::action("Reset Cache and Reload Project", ResetCMakeCache),
+            ],
+            disabled: false,
+        }),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
@@ -668,7 +687,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
                 MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
                 MenuItem::separator(),
-                MenuItem::submenu(Menu {
+                MenuItem::Submenu(Menu {
                     name: "Deployment".into(),
                     items: vec![
                         MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),
