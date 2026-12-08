@@ -11,7 +11,7 @@ use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, RequestId, Severity, TaskId};
 use ide_host::ops::{self, Channel};
 use ide_workspace::dependencies::PythonRequirements;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -78,9 +78,28 @@ pub struct Requirements {
     by_path: BTreeMap<PathBuf, PythonRequirements>,
     /// Interpreters an install runs for.
     installing: HashSet<PathBuf>,
+    /// The latest check of each manifest.
+    checks: Checks,
     /// The banner was dismissed until the project is reopened.
     pub ignored: bool,
     _events: Subscription,
+}
+
+/// The latest check of each manifest: a newer one cancels the older on the host, and a reply that still
+/// arrives from the older one is stale (it may report on another interpreter).
+#[derive(Default)]
+struct Checks(HashMap<PathBuf, (crate::lsp::Slot, u64)>);
+
+impl Checks {
+    fn begin(&mut self, path: &Path) -> (crate::lsp::Slot, u64) {
+        let (slot, generation) = self.0.entry(path.to_path_buf()).or_default();
+        *generation += 1;
+        (slot.clone(), *generation)
+    }
+
+    fn is_latest(&self, path: &Path, generation: u64) -> bool {
+        self.0.get(path).is_some_and(|(_, g)| *g == generation)
+    }
 }
 
 impl EventEmitter<RequirementsEvent> for Requirements {}
@@ -98,7 +117,15 @@ impl Requirements {
             }
             _ => {}
         });
-        Self { backend, intel, by_path: BTreeMap::new(), installing: HashSet::new(), ignored: false, _events: events }
+        Self {
+            backend,
+            intel,
+            by_path: BTreeMap::new(),
+            installing: HashSet::new(),
+            checks: Checks::default(),
+            ignored: false,
+            _events: events,
+        }
     }
 
     /// The last check of `path` while it found something.
@@ -122,7 +149,7 @@ impl Requirements {
 
     /// Checks the manifest open in `provider`'s document, whose text is `text`, and publishes the warnings.
     pub fn check(&mut self, path: PathBuf, provider: &Rc<Provider>, text: String, cx: &mut Context<Self>) {
-        let slot = crate::lsp::Slot::default();
+        let (slot, generation) = self.checks.begin(&path);
         let len = text.len();
         let ask = provider.ask(&slot, len, cx, move |host, w, request, doc| async move {
             ops::dependencies::python_requirements(&host, &w, doc, request).await
@@ -133,7 +160,12 @@ impl Requirements {
                 Ok(found) => found.filter(|f| !f.unsatisfied.is_empty()),
                 Err(e) => return tracing::debug!("python requirements of {}: {e}", path.display()),
             };
-            this.update(cx, |this, cx| this.set(path, found, &text, cx)).ok();
+            this.update(cx, |this, cx| {
+                if this.checks.is_latest(&path, generation) {
+                    this.set(path, found, &text, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
@@ -349,6 +381,16 @@ pub fn banner(
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn only_the_latest_check_of_a_manifest_reports() {
+        let (a, b) = (Path::new("/p/requirements.txt"), Path::new("/p/pyproject.toml"));
+        let mut checks = Checks::default();
+        let (_, first) = checks.begin(a);
+        let (_, second) = checks.begin(a);
+        let (_, other) = checks.begin(b);
+        assert!(!checks.is_latest(a, first) && checks.is_latest(a, second) && checks.is_latest(b, other));
+    }
 
     #[test]
     fn manifests_and_utf16_positions() {
