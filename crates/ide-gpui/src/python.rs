@@ -647,7 +647,9 @@ const DOCTEST_VAR: &str = "OPENIDEA_DOCTEST_REPORTER";
 /// Index of `-m module` in `args`, or of the reporter's `-c <bootstrap>` that took its place.
 fn module_at(args: &[String], module: &str) -> Option<usize> {
     let var = if module == "unittest" { UNITTEST_VAR } else { DOCTEST_VAR };
-    args.windows(2).position(|w| (w[0] == "-m" && w[1] == module) || (w[0] == "-c" && w[1].contains(var)))
+    // What follows the script is the script's own arguments.
+    let end = args.iter().position(|a| a.ends_with(".py")).unwrap_or(args.len());
+    args[..end].windows(2).position(|w| (w[0] == "-m" && w[1] == module) || (w[0] == "-c" && w[1].contains(var)))
 }
 
 /// Whether the run is `python -m unittest` or `python -m doctest`, which report through the IDE's reporters.
@@ -1293,6 +1295,13 @@ mod tests {
         let d = with_reporter(pytest_config("python3", &["-m", "doctest", "-v", "calc.py"]));
         assert!(d.args[1].contains(DOCTEST_VAR) && d.env.contains_key(DOCTEST_VAR));
         assert!(!reports_records(&pytest_config("python3", &["-m", "pytest"])));
+    }
+
+    #[test]
+    fn a_script_s_own_module_options_are_not_rewritten() {
+        let script = pytest_config("python3", &["tools.py", "-m", "unittest"]);
+        assert!(!reports_records(&script));
+        assert_eq!(with_reporter(script.clone()), script);
     }
 
     #[test]
