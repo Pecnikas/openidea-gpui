@@ -937,3 +937,100 @@ fn the_toolchains_gdb_debugs_a_cmake_target_and_evaluates_in_the_watch_context(c
     let gdb = ide_dap::adapter::resolve_binary("gdb", Path::new("/")).expect("gdb");
     debug_a_cmake_target(cx, Some(&gdb.to_string_lossy()));
 }
+
+const PROFILES: &[u8] = b"[cmake]
+activeProfile = \"Debug\"
+
+[[cmake.profiles]]
+name = \"Debug\"
+buildType = \"Debug\"
+buildDir = \"cmake-build-debug\"
+
+[[cmake.profiles]]
+name = \"Release\"
+buildType = \"Release\"
+buildDir = \"cmake-build-release\"
+";
+const PROFILES_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)
+project(demo CXX)
+add_executable(app main.cpp)
+target_compile_definitions(app PRIVATE APP_FLAG=1)
+";
+/// Which compilation database clangd reads shows in its diagnostics.
+const PROFILES_MAIN: &[u8] = b"#ifndef APP_FLAG
+#error no database
+#endif
+#ifdef NDEBUG
+#error release database
+#endif
+
+int main() {
+    int value = \"x\";
+    return value;
+}
+";
+
+/// The command line of this window's clangd.
+fn clangd_command(rig: &mut Rig) -> String {
+    let servers = ask(rig, |host, w| async move { ide_host::ops::lsp::lsp_servers(&host, &w) }).unwrap();
+    let pid = servers.iter().find(|s| s.name == "clangd").and_then(|s| s.pid);
+    let line = pid.and_then(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).ok()).unwrap_or_default();
+    String::from_utf8_lossy(&line).replace('\0', " ")
+}
+
+#[gpui_kit::test]
+#[ignore = "needs clangd, cmake and a C++ compiler"]
+fn the_cmake_profile_switcher_moves_the_build_directory_and_clangd_follows_it(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[(".openidea/settings.toml", PROFILES), ("CMakeLists.txt", PROFILES_CMAKE), ("main.cpp", PROFILES_MAIN)];
+    let mut rig = cmake_project(cx, files);
+    let root = rig.project().canonicalize().unwrap();
+    let main = root.join("main.cpp");
+    // clangd starts before the first configure has written a compilation database.
+    open_focused(&mut rig, &main);
+    let app = wait_config(&mut rig, "cmake-application", "app");
+    assert!(app.command.contains("/cmake-build-debug/"), "{}", app.command);
+    let run = run(&rig);
+    assert_eq!(run.read_with(&rig.cx, |r, _| r.cmake_profile().map(str::to_owned)).as_deref(), Some("Debug"));
+
+    // Once configured, clangd reads the profile's database without the project being reopened.
+    let file = main.clone();
+    let ws = rig.ws.clone();
+    let asked = Instant::now();
+    until(&mut rig, "clangd on the Debug database", move |cx| {
+        let messages: Vec<String> = ws.read_with(cx, |w, cx| {
+            w.intel().read(cx).diagnostics_for(&file).iter().map(|d| d.message.clone()).collect()
+        });
+        assert!(asked.elapsed() < Duration::from_secs(60), "{messages:?}");
+        messages.iter().any(|m| m.contains("Cannot initialize")) && !messages.iter().any(|m| m.contains("database"))
+    });
+    let command = clangd_command(&mut rig);
+    assert!(
+        command.contains(&format!("--compile-commands-dir={}", root.join("cmake-build-debug").display())),
+        "{command}"
+    );
+
+    // The switcher lists both profiles; Release moves the targets to its directory and clangd to its database.
+    click(&mut rig, "cmake-profile");
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
+    let b = bar.clone();
+    until(&mut rig, "the profiles", move |cx| b.read_with(cx, |b, _| b.profile_names().is_some()));
+    let names = bar.read_with(&rig.cx, |b, _| b.profile_names().unwrap().to_vec());
+    assert_eq!(names, ["Debug", "Release"]);
+    click(&mut rig, "cmake-profile-1");
+    let r = run.clone();
+    until(&mut rig, "the Release targets", move |cx| {
+        r.read_with(cx, |r, _| {
+            r.configs().iter().any(|c| c.name == "app" && c.command.contains("/cmake-build-release/"))
+        })
+    });
+    assert_eq!(run.read_with(&rig.cx, |r, _| r.cmake_profile().map(str::to_owned)).as_deref(), Some("Release"));
+    let settings = std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains("activeProfile = \"Release\""), "{settings}");
+    // clangd capitalises the `#error` text.
+    wait_diagnostic(&mut rig, &main, "Release database");
+    let command = clangd_command(&mut rig);
+    let release = root.join("cmake-build-release");
+    assert!(command.contains(&format!("--compile-commands-dir={}", release.display())), "{command}");
+    assert!(run.read_with(&rig.cx, |r, _| r.clangd_restarts()) >= 1);
+}

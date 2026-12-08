@@ -151,6 +151,10 @@ pub struct Run {
     cmake_serial: u64,
     /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
     configured: std::collections::HashSet<String>,
+    /// The compilation database clangd reads (the active CMake profile's build directory).
+    clangd_db: cmake::Database,
+    /// How many times this window's clangd was started again for another database.
+    clangd_restarts: usize,
     _events: Subscription,
     /// How the process whose waiter is being called ended.
     last_exit: Option<Exit>,
@@ -229,6 +233,8 @@ impl Run {
             reload_serial: 0,
             cmake_serial: 0,
             configured: Default::default(),
+            clangd_db: cmake::Database::default(),
+            clangd_restarts: 0,
             _events: events,
         }
     }
@@ -480,6 +486,7 @@ impl Run {
         let project_changed = self.key.as_ref().map(|k| &k.0) != key.as_ref().map(|k| &k.0);
         self.key = key;
         if project_changed {
+            self.clangd_db = cmake::Database::default();
             self.configs.clear();
             self.templates.clear();
             self.selected = None;
@@ -522,6 +529,11 @@ impl Run {
                         }
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
+                        let database = cmake::Database::of(&configs);
+                        if this.clangd_db.restarts_clangd(&database) {
+                            this.restart_clangd(cx);
+                        }
+                        this.clangd_db = database;
                         this.configs = configs;
                         this.configure_cmake_projects(cx);
                     }
@@ -577,6 +589,46 @@ impl Run {
                 for config in configures {
                     this.start_job(config, Job { quiet: true, ..Job::default() }, cx);
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// clangd reads the active CMake profile's `compile_commands.json` (`--compile-commands-dir`, given when it starts):
+    /// another profile, or the first configure of the active one, starts this window's clangd again.
+    fn restart_clangd(&mut self, cx: &mut Context<Self>) {
+        self.clangd_restarts += 1;
+        let task = self.backend.call_trusted(cx, |host, w| async move {
+            for server in ops::lsp::lsp_servers(&host, &w)?.into_iter().filter(|s| s.name == "clangd") {
+                ops::lsp::lsp_restart(&host, &w, server.id).await.ok();
+            }
+            Ok(())
+        });
+        cx.spawn(async move |_, _| task.await.ok()).detach();
+    }
+
+    pub fn clangd_restarts(&self) -> usize {
+        self.clangd_restarts
+    }
+
+    /// The CMake profile the configurations come from, when the project has profiles or presets.
+    pub fn cmake_profile(&self) -> Option<&str> {
+        cmake::active_profile(&self.configs)
+    }
+
+    /// Makes `name` the active CMake profile (CLion's profile switcher): the configurations are detected again from it.
+    pub fn select_cmake_profile(&mut self, name: String, cx: &mut Context<Self>) {
+        let value = serde_json::Value::String(name).to_string();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let scope = ide_workspace::settings::SettingsScope::Project;
+            ops::project::settings_set(&host, &w, scope, "cmake.activeProfile".into(), value).map(drop)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.reload(cx),
+                Err(e) => this.tell(format!("Cannot change the CMake profile: {}", e.message), cx),
             })
             .ok();
         })
@@ -1817,6 +1869,8 @@ impl Render for Run {
 pub enum Menu {
     Chooser,
     More,
+    /// CLion's CMake profile switcher.
+    Profiles,
 }
 
 /// The icon of a configuration kind in the chooser (`configIcon` of the web version).
@@ -1873,6 +1927,8 @@ pub struct RunBar {
     debugger: Entity<Debugger>,
     form: Option<Entity<ConfigForm>>,
     menu: Option<Menu>,
+    /// The enabled CMake profiles, read when their menu opens; the error when they cannot be read.
+    profiles: Option<Result<Vec<String>, String>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1885,7 +1941,7 @@ impl RunBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![cx.observe(&run, |_, _, cx| cx.notify())];
-        Self { run, workspace, debugger, form: None, menu: None, _subscriptions: subscriptions }
+        Self { run, workspace, debugger, form: None, menu: None, profiles: None, _subscriptions: subscriptions }
     }
 
     pub fn menu_open(&self) -> bool {
@@ -1894,7 +1950,35 @@ impl RunBar {
 
     pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
+        if self.menu == Some(Menu::Profiles) {
+            self.load_profiles(cx);
+        }
         cx.notify();
+    }
+
+    /// Lists the enabled profiles afresh (saved ones, then presets), as the web chooser does when it opens.
+    fn load_profiles(&mut self, cx: &mut Context<Self>) {
+        self.profiles = None;
+        let backend = self.workspace.read_with(cx, |w, _| w.backend().clone());
+        let Ok(backend) = backend else { return };
+        let task = backend.call(cx, |host, w| async move { ops::build::cmake_profiles(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.profiles = Some(
+                    result
+                        .map(|list| list.profiles.into_iter().filter(|p| p.enabled).map(|p| p.name).collect())
+                        .map_err(|e| e.message),
+                );
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn profile_names(&self) -> Option<&[String]> {
+        self.profiles.as_ref().and_then(|p| p.as_ref().ok()).map(Vec::as_slice)
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -2183,7 +2267,30 @@ impl Render for RunBar {
         let has_any = !run.configs().is_empty();
         let configs: Vec<(String, String)> = run.configs().iter().map(|c| (c.id.clone(), c.name.clone())).collect();
         let name = selected.as_ref().map(|c| c.name.clone());
+        let profile = run.cmake_profile().map(str::to_owned);
         let enabled = |on: bool, d: Stateful<Div>| if on { d } else { d.opacity(0.4).cursor_default() };
+        // CLion's CMake profile switcher, in projects whose configurations come from a profile.
+        let profiles = profile.clone().map(|active| {
+            div()
+                .id("cmake-profile")
+                .debug_selector(|| "cmake-profile".into())
+                .h(metrics::toolbar_widget())
+                .max_w(px(160.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .rounded(metrics::toolbar_button_radius())
+                .cursor_pointer()
+                .when(self.menu == Some(Menu::Profiles), |d| d.bg(p.toolbar_hover))
+                .hover(|d| d.bg(p.toolbar_hover))
+                .child(icons::icon("settings", px(16.), cx))
+                .child(div().truncate().child(active))
+                .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
+                .tooltip(theme::tooltip("CMake Profile"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Profiles, cx)))
+        });
         let chooser = div()
             .id("run-chooser")
             .debug_selector(|| "run-chooser".into())
@@ -2297,7 +2404,7 @@ impl Render for RunBar {
             .icon_button("run-more", "more", "More Actions".into(), None, cx)
             .debug_selector(|| "run-more".into())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::More, cx)));
-        let popup = self.menu.map(|menu| {
+        let mut popup = self.menu.map(|menu| {
             let frame = crate::titlebar::popup_frame("run-popup", false, px(260.), cx)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                 .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, _, cx| this.close_menu(cx)));
@@ -2335,6 +2442,54 @@ impl Render for RunBar {
                             this.edit(false, window, cx)
                         })),
                     ),
+                Menu::Profiles => {
+                    let active = profile.clone().unwrap_or_default();
+                    let header = div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("CMake Profile");
+                    let names = match &self.profiles {
+                        Some(Ok(names)) => names.clone(),
+                        _ => Vec::new(),
+                    };
+                    let note = match &self.profiles {
+                        None => Some("Loading\u{2026}".to_owned()),
+                        Some(Err(problem)) => Some(problem.clone()),
+                        Some(Ok(_)) => None,
+                    };
+                    frame
+                        .child(header)
+                        .children(names.into_iter().enumerate().map(|(i, name)| {
+                            let checked = name == active;
+                            let chosen = name.clone();
+                            crate::titlebar::popup_row(("cmake-profile-row", i), None, name, None, cx)
+                                .debug_selector(move || format!("cmake-profile-{i}"))
+                                .child(
+                                    div()
+                                        .size(metrics::ICON)
+                                        .flex_none()
+                                        .when(checked, |d| d.child(icons::icon("check", metrics::ICON, cx))),
+                                )
+                                .when(checked, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.menu = None;
+                                    let name = chosen.clone();
+                                    this.run.update(cx, |r, cx| r.select_cmake_profile(name, cx));
+                                    cx.notify();
+                                }))
+                        }))
+                        .children(note.map(|n| div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(n)))
+                        .child(crate::titlebar::popup_rule(cx))
+                        .child(row("cmake-reload", "Reload CMake Project", true, cx).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.menu = None;
+                                this.run.update(cx, |r, cx| r.reload_cmake(false, cx));
+                            },
+                        )))
+                        .child(row("cmake-reset", "Reset Cache and Reload Project", true, cx).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.menu = None;
+                                this.run.update(cx, |r, cx| r.reload_cmake(true, cx));
+                            },
+                        )))
+                }
                 Menu::More => frame
                     .when_some(
                         selected.clone().filter(crate::coverage::supports).filter(|_| go && !running),
@@ -2395,13 +2550,21 @@ impl Render for RunBar {
             };
             deferred(frame)
         });
+        // Each menu opens under its own button.
+        let (mut profile_popup, mut chooser_popup) = (None, None);
+        match self.menu {
+            Some(Menu::Profiles) => profile_popup = popup.take(),
+            Some(Menu::Chooser) => chooser_popup = popup.take(),
+            _ => {}
+        }
         div()
             .relative()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(2.))
-            .child(chooser)
+            .children(profiles.map(|d| div().relative().child(d).children(profile_popup)))
+            .child(div().relative().child(chooser).children(chooser_popup))
             .children(resume_button)
             .child(run_button)
             .child(debug_button)

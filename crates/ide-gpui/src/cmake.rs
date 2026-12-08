@@ -76,6 +76,42 @@ pub fn with_build_type(mut config: RunConfig, build_type: &str) -> RunConfig {
     config
 }
 
+/// The CMake profile the detected configurations come from (only the active one is detected; web:
+/// `activeCMakeProfile`). `None` without profiles or presets.
+pub fn active_profile(configs: &[RunConfig]) -> Option<&str> {
+    configs.iter().find_map(|c| c.extras.params.get("cmakeProfile")).map(String::as_str)
+}
+
+fn active_configure(configs: &[RunConfig]) -> Option<&RunConfig> {
+    configure_configs(configs).into_iter().find(|c| c.extras.params.contains_key("cmakeProfile"))
+}
+
+/// What clangd's compilation database follows: the active profile's build directory, and whether it still needs its
+/// first configure (web: `clangdDatabase.ts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Database {
+    pub dir: Option<String>,
+    pub unconfigured: bool,
+}
+
+impl Database {
+    pub fn of(configs: &[RunConfig]) -> Self {
+        let configure = active_configure(configs);
+        Self {
+            dir: configure.and_then(|c| c.extras.params.get("buildDir")).cloned(),
+            unconfigured: configure.and_then(|c| c.extras.params.get(NEEDS_CONFIGURE)).is_some_and(|v| v == "true"),
+        }
+    }
+
+    /// Whether clangd must start again to read the database of `now`: another profile was chosen, or the active one
+    /// was configured for the first time (clangd started without it). The first load is what clangd started with.
+    pub fn restarts_clangd(&self, now: &Database) -> bool {
+        let switched = self.dir.is_some() && now.dir.is_some() && now.dir != self.dir;
+        let configured = now.dir.is_some() && now.dir == self.dir && self.unconfigured && !now.unconfigured;
+        switched || configured
+    }
+}
+
 /// Whether a change of `path` changes a CMake project: a `CMakeLists.txt`, a presets file, or a `.cmake` script
 /// outside the build directories (`build_dirs`, absolute) and CMake's own `CMakeFiles`.
 pub fn is_project_file(path: &std::path::Path, build_dirs: &[String]) -> bool {
@@ -198,5 +234,42 @@ mod tests {
         b.args.push("-G".into());
         assert_ne!(configure_key("/p", &a), configure_key("/p", &b));
         assert_eq!(configure_key("/p", &a), configure_key("/p", &a.clone()));
+    }
+
+    fn profile(name: &str, dir: &str, configured: bool) -> Vec<RunConfig> {
+        let mut configure = cmake("cmake:profile:configure", &["-S", ".", "-B", dir], Some(dir));
+        let mut app = cmake("cmake:profile:target:app", &[], None);
+        app.kind = "cmake-application".into();
+        for c in [&mut configure, &mut app] {
+            c.extras.params.insert("cmakeProfile".into(), name.into());
+        }
+        if !configured {
+            configure.extras.params.insert(NEEDS_CONFIGURE.into(), "true".into());
+        }
+        vec![app, configure]
+    }
+
+    #[test]
+    fn the_active_profile_and_its_build_directory_come_from_the_detected_configurations() {
+        let configs = profile("Release", "cmake-build-release", true);
+        assert_eq!(active_profile(&configs), Some("Release"));
+        let db = Database::of(&configs);
+        assert_eq!((db.dir.as_deref(), db.unconfigured), (Some("cmake-build-release"), false));
+        // Without profiles (a plain `build/`), clangd finds the database by itself: nothing to follow.
+        let plain = [cmake("cmake:configure", &["-S", ".", "-B", "build"], Some("build"))];
+        assert_eq!((active_profile(&plain), Database::of(&plain)), (None, Database::default()));
+    }
+
+    #[test]
+    fn clangd_restarts_on_a_switch_and_after_the_first_configure_only() {
+        let debug = Database::of(&profile("Debug", "cmake-build-debug", true));
+        let release = Database::of(&profile("Release", "cmake-build-release", true));
+        let unconfigured = Database::of(&profile("Debug", "cmake-build-debug", false));
+        assert!(debug.restarts_clangd(&release), "another profile");
+        assert!(unconfigured.restarts_clangd(&debug), "configured for the first time");
+        assert!(!debug.restarts_clangd(&debug.clone()), "a reload of the same");
+        assert!(!Database::default().restarts_clangd(&debug), "the first load is what clangd started with");
+        assert!(!debug.restarts_clangd(&Database::default()), "no profile any more");
+        assert!(!unconfigured.restarts_clangd(&unconfigured.clone()), "still not configured");
     }
 }
