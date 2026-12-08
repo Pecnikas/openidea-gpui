@@ -805,6 +805,56 @@ fn go_build_runs_with_separate_arguments_environment_and_working_directory() {
 }
 
 #[test]
+fn go_run_kind_passes_env_tags_and_working_directory_and_goos_builds_for_another_system() {
+    let h = harness();
+    let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {
+        eprintln!("skipped: no Go toolchain");
+        return;
+    };
+    let module = h.root.path().join("app");
+    std::fs::create_dir_all(module.join("data")).unwrap();
+    std::fs::write(module.join("go.mod"), "module example.com/app\ngo 1.22\n").unwrap();
+    std::fs::write(module.join("main.go"), "package main\nimport (\"fmt\"; \"os\")\nfunc main(){cwd,_:=os.Getwd();fmt.Printf(\"X=%s tag=%s cwd=%s args=%q\\n\",os.Getenv(\"X\"),tag,cwd,os.Args[1:])}\n").unwrap();
+    std::fs::write(module.join("tag_on.go"), "//go:build extra\n\npackage main\nconst tag = \"on\"\n").unwrap();
+    std::fs::write(module.join("tag_off.go"), "//go:build !extra\n\npackage main\nconst tag = \"off\"\n").unwrap();
+    let mut c = cfg("go-run-kind", &go.to_string_lossy(), &["run", "-tags=extra", ".", "--flag"]);
+    c.kind = "go".into();
+    c.env.insert("X".into(), "1".into());
+    c.extras.params = BTreeMap::from([
+        ("goKind".into(), "run".into()),
+        ("scope".into(), "package".into()),
+        ("target".into(), ".".into()),
+        ("module".into(), "app".into()),
+        ("workDir".into(), "app/data".into()),
+        ("buildTags".into(), "extra".into()),
+    ]);
+    let (id, out) = start(&h, &c);
+    assert_eq!(wait_exit(&h, id, Duration::from_secs(120)), Some(0), "{}", text(&out, stderr));
+    let output = text(&out, stdout);
+    assert!(output.contains("X=1 tag=on"), "{output}");
+    assert!(output.contains(&format!("cwd={}", dunce::canonicalize(module.join("data")).unwrap().display())), "{output}");
+    assert!(output.contains(r#"args=["--flag"]"#), "{output}");
+
+    let mut build = cfg("go-cross", &go.to_string_lossy(), &["build", "."]);
+    build.kind = "go".into();
+    build.extras.params = BTreeMap::from([
+        ("goKind".into(), "build".into()),
+        ("scope".into(), "package".into()),
+        ("target".into(), ".".into()),
+        ("module".into(), "app".into()),
+        ("runAfterBuild".into(), "false".into()),
+        ("outputDir".into(), "out".into()),
+        ("goos".into(), "windows".into()),
+        ("goarch".into(), "amd64".into()),
+    ]);
+    let (id, out) = start(&h, &build);
+    assert_eq!(wait_exit(&h, id, Duration::from_secs(120)), Some(0), "{}", text(&out, stderr));
+    let exe = h.root.path().join("out").join("app.exe");
+    let head = std::fs::read(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+    assert_eq!(&head[..2], b"MZ", "a Windows (PE) binary");
+}
+
+#[test]
 fn go_build_only_supports_multiple_packages_and_explicit_output() {
     let h = harness();
     let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {

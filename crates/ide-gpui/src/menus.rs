@@ -204,6 +204,23 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             this.open_local_history(path, cx);
         }
     });
+    on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::File, cx)
+    });
+    on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
+    on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::Package, cx)
+    });
+    macro_rules! go_module {
+        ($($action:ident $op:ident),*) => {$(
+            on!(project == Some(true), crate::golang::$action, |this, window, cx| {
+                if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
+                    this.go_module(crate::golang::ModOp::$op, path, window, cx)
+                }
+            });
+        )*};
+    }
+    go_module!(GoModTidy Tidy, GoModDownload Download, GoModVendor Vendor, GoWorkSync Sync, GoWorkUse Use);
     on!(true, RecentChanges, |this, window, cx| this.show_recent_changes(window, cx));
     on!(true, crate::viewopts::IncreaseFontSize, |this, _, cx| this.zoom_editors(1, cx));
     on!(true, crate::viewopts::DecreaseFontSize, |this, _, cx| this.zoom_editors(-1, cx));
@@ -362,6 +379,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
                 MenuItem::action("Optimize Imports", OptimizeImports),
+                MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),
                 MenuItem::action("Remove Unused Imports", crate::actions::RemoveUnusedImports),
                 MenuItem::action("Add Missing Imports", crate::actions::AddMissingImports),
                 MenuItem::action("Fix All Problems in File", crate::actions::FixAllProblems),

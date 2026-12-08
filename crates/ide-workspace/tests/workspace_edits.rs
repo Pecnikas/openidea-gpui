@@ -547,6 +547,32 @@ fn ordered_resource_operations_and_binary_deletion_are_undoable() {
 }
 
 #[test]
+fn a_versioned_edit_of_a_file_the_same_edit_creates_applies() {
+    // gopls' Add test for: create `x_test.go`, then a TextDocumentEdit of it with the version of a closed file.
+    let tmp = tempfile::tempdir().unwrap();
+    let created = tmp.path().join("main_test.go");
+    let docs = documents();
+    let insert = FileEdit::Edit {
+        path: created.clone().into(),
+        version: Some(0),
+        edits: vec![TextEdit { range: Range::new(Pos::new(0, 0), Pos::new(0, 0)), new_text: "package main\n".into() }],
+    };
+    let change = WorkspaceEdit {
+        files: vec![FileEdit::Create { path: created.clone().into(), overwrite: false }, insert.clone()],
+        ..Default::default()
+    };
+    docs.apply_workspace_edit(&change).unwrap();
+    assert_eq!(std::fs::read_to_string(&created).unwrap(), "package main\n");
+    // A versioned edit of a closed file the edit doesn't create is still refused.
+    let other = tmp.path().join("other.go");
+    std::fs::write(&other, "x").unwrap();
+    let FileEdit::Edit { edits, version, .. } = insert else { unreachable!() };
+    let stale =
+        WorkspaceEdit { files: vec![FileEdit::Edit { path: other.into(), edits, version }], ..Default::default() };
+    assert!(docs.apply_workspace_edit(&stale).is_err());
+}
+
+#[test]
 fn nonrecursive_directory_delete_is_rejected_before_any_write() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a.txt");

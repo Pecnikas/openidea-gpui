@@ -93,6 +93,11 @@ mod cmd {
     pub const BOOKMARK: usize = 40;
     pub const COMPACT: usize = 41;
     pub const PREVIEW_TAB: usize = 42;
+    pub const GO_GENERATE_FILE: usize = 43;
+    pub const GO_GENERATE_PACKAGE: usize = 44;
+    /// `GO_MODULE + i`: the `i`-th command of `golang::ModOp::for_file`.
+    pub const GO_MODULE: usize = 45;
+    pub const GO_WORK_ADD: usize = 50;
     pub const LOCAL_HISTORY: usize = 38;
     pub const PUT_LABEL: usize = 39;
     pub const NEW_PACKAGE: usize = 100;
@@ -226,6 +231,8 @@ pub enum TreeEvent {
     Terminal(PathBuf),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// A `go mod` / `go work` command on this `go.mod` or `go.work`.
+    GoModule(crate::golang::ModOp, PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -545,6 +552,16 @@ impl Tree {
                 this.load_extras(cx);
             }
             if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
+                // `go work use` and `go mod tidy`: the module folders and libraries are read again.
+                let go = created.iter().chain(modified).chain(removed).any(|p| {
+                    p.file_name().is_some_and(|n| n == "go.work" || n == "go.mod" || n == "go.sum")
+                });
+                if go {
+                    this.load_extras(cx);
+                    if this.libs.is_some() {
+                        this.load_libs(cx);
+                    }
+                }
                 let changed: HashSet<PathBuf> = created
                     .iter()
                     .chain(modified)
@@ -1192,6 +1209,16 @@ impl Tree {
         cx.notify();
     }
 
+    /// Shows the folder `dir` selected and open.
+    pub fn open_folder(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_opened(dir, window, cx);
+        if self.expanded.insert(dir.to_path_buf()) && !self.children.contains_key(dir) {
+            self.load(dir.to_path_buf(), window, cx);
+        }
+        self.select(dir.to_path_buf(), cx);
+        self.rebuild();
+    }
+
     /// With "Always Select Opened File" on, the tree follows the editor.
     pub fn follow(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.autoscroll && path != self.followed {
@@ -1709,6 +1736,32 @@ impl Tree {
             }
             .when(single),
         ];
+        let go_ops = sel.first().filter(|_| file).map_or(&[][..], |p| crate::golang::ModOp::for_file(p));
+        let go_work_add = single && !file && self.go_work_candidate(sel.first());
+        if !go_ops.is_empty() || go_work_add {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            let mut go: Vec<MenuRow> =
+                go_ops.iter().enumerate().map(|(i, op)| MenuRow::item(GO_MODULE + i, op.title())).collect();
+            if go_work_add {
+                go.push(MenuRow::item(GO_WORK_ADD, "Add to Go Workspace"));
+            }
+            go.push(MenuRow::Sep);
+            rows.splice(at..at, go);
+        }
+        let go_file = file && sel.first().is_some_and(|p| p.extension().is_some_and(|e| e == "go"));
+        if go_file {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(
+                at..at,
+                [
+                    MenuRow::item(GO_GENERATE_FILE, "Go Generate File"),
+                    MenuRow::item(GO_GENERATE_PACKAGE, "Go Generate Package"),
+                    MenuRow::Sep,
+                ],
+            );
+        }
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
             let title = crate::targets::title(target);
             let at =
@@ -1744,6 +1797,15 @@ impl Tree {
             MenuRow::item(SORT_TYPE, "Sort by Type").hint(mark(self.sort == Sort::Type)),
             MenuRow::item(SORT_MODIFIED, "Sort by Modification Time").hint(mark(self.sort == Sort::Modified)),
         ]
+    }
+
+    /// A folder with a `go.mod` inside the project's `go.work` folder that the workspace does not use yet.
+    fn go_work_candidate(&self, dir: Option<&PathBuf>) -> bool {
+        let (Some(root), Some(dir)) = (self.root.as_ref(), dir) else { return false };
+        let Ok(work) = std::fs::read_to_string(root.join("go.work")) else { return false };
+        dir.starts_with(root)
+            && dir.join("go.mod").is_file()
+            && !crate::modules::go_work_uses(&work).iter().any(|u| crate::modules::join_clean(root, u) == *dir)
     }
 
     fn open_menu(&mut self, menu: Pop, cx: &mut Context<Self>) {
@@ -1902,6 +1964,29 @@ impl Tree {
                     Some(config) if command == RUN => cx.emit(TreeEvent::Run(Box::new(config))),
                     Some(config) => cx.emit(TreeEvent::Debug(Box::new(config))),
                     None => self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Nothing to run in this file", cx)),
+                }
+            }
+            id if (GO_MODULE..GO_MODULE + 5).contains(&id) => {
+                let op = paths.first().and_then(|p| crate::golang::ModOp::for_file(p).get(id - GO_MODULE).copied());
+                if let (Some(op), Some(path)) = (op, paths.first()) {
+                    cx.emit(TreeEvent::GoModule(op, path.clone()));
+                }
+            }
+            GO_WORK_ADD => {
+                let work = self.root.as_ref().map(|r| r.join("go.work"));
+                let config = work.zip(paths.first()).and_then(|(work, dir)| {
+                    let rel = dir.strip_prefix(work.parent()?).ok()?.to_string_lossy().into_owned();
+                    crate::golang::module_command(crate::golang::ModOp::Use, &work, Some(&format!("./{rel}")))
+                });
+                if let Some(config) = config {
+                    cx.emit(TreeEvent::Run(Box::new(config)));
+                }
+            }
+            GO_GENERATE_FILE | GO_GENERATE_PACKAGE => {
+                let scope =
+                    if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
+                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
+                    cx.emit(TreeEvent::Run(Box::new(config)));
                 }
             }
             BOOKMARK => self.toggle_bookmark(cx),

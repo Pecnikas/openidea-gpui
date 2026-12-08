@@ -10202,6 +10202,10 @@ export type GoSettings = {
 	gopath?: string,
 	/**  Format with gofumpt, a stricter gofmt (gopls `gofumpt`). */
 	gofumpt?: boolean,
+	/**  Run staticcheck's analyzers in gopls (gopls `staticcheck`). */
+	staticcheck?: boolean,
+	/**  gopls analyzers turned on or off by name, e.g. `unusedresult = false`; the others keep gopls' default. */
+	analyses?: { [key in string]: boolean },
 	buildTags?: GoBuildTags,
 	modules?: GoModules,
 };
