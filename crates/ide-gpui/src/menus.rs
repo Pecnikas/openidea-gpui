@@ -606,6 +606,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Test", crate::gototest::GotoTest),
                 MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
+                MenuItem::action("Switch Header/Source", crate::lsp::SwitchHeaderSource),
                 MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
                 MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
                 MenuItem::action("Related Symbol\u{2026}", crate::lsp::GotoRelated),

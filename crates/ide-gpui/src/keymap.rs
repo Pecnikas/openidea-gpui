@@ -152,11 +152,12 @@ pub fn bind(cx: &mut App) {
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
-        // navigate.superMethod
+        // navigate.superMethod, navigate.relatedSymbol, navigate.headerSource
         KeyBinding::new("cmd-u", GotoSuperMethod, ws),
         // navigate.related (IntelliJ: Ctrl+Cmd+Up on macOS, Ctrl+Alt+Home elsewhere)
         KeyBinding::new("ctrl-cmd-up", GotoRelated, ws),
         KeyBinding::new("ctrl-alt-home", GotoRelated, ws),
+        KeyBinding::new("f10", crate::lsp::SwitchHeaderSource, ed),
         // code.reformat, code.optimizeImports
         KeyBinding::new("cmd-alt-l", FormatDocument, ws),
         KeyBinding::new("ctrl-alt-o", OptimizeImports, ws),

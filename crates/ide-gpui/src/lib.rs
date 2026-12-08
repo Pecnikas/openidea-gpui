@@ -53,6 +53,7 @@ pub mod gotargets;
 pub mod gitlab;
 pub mod github;
 pub mod groups;
+pub mod headersource;
 pub mod helm;
 pub mod hierarchy;
 pub mod hints;

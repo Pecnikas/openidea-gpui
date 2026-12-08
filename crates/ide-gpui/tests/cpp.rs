@@ -468,3 +468,88 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
         })
     });
 }
+
+/// F10 in the active editor, until `want` is the active file.
+fn switch_to(rig: &mut Rig, want: &Path) {
+    let (ws, want) = (rig.ws.clone(), want.to_path_buf());
+    ask_until(rig, "the counterpart", ide_gpui::lsp::SwitchHeaderSource, move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs clangd, cmake and a C++ compiler"]
+fn switch_header_source_asks_clangd(cx: &mut TestAppContext) {
+    let (mut rig, root) = fixture_project(cx);
+    let (header, shapes) = (root.join("include/shapes/shapes.h"), root.join("src/shapes.cpp"));
+    wait_config(&mut rig, "cmake-application", "app");
+    // In another folder: clangd's answer.
+    let view = open_focused(&mut rig, &shapes);
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let mut answer = None;
+    for _ in 0..100 {
+        answer = ask(&mut rig, move |host, w| async move {
+            ide_host::ops::lsp::lsp_switch_source_header(&host, &w, ide_core::RequestId::next(), doc).await
+        })
+        .ok()
+        .flatten();
+        if answer.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(answer.map(PathBuf::from), Some(header.clone()), "clangd pairs them");
+    rig.cx.simulate_keystrokes("f10");
+    let (ws, h) = (rig.ws.clone(), header.clone());
+    until(&mut rig, "the header", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == h))
+    });
+    switch_to(&mut rig, &shapes);
+}
+
+#[gpui_kit::test]
+fn without_clangd_switch_header_source_and_related_symbol_find_files_of_the_same_name(cx: &mut TestAppContext) {
+    use ide_gpui::lsp::IntelEvent;
+    let files: &[(&str, &[u8])] = &[
+        (".openidea/settings.toml", b"[languageServers.clangd]\nenabled = false\n"),
+        ("src/lib.cpp", b"#include \"lib.h\"\n\nint answer() { return 42; }\n"),
+        ("include/lib.h", b"#pragma once\n\nint answer();\n"),
+        ("legacy/lib.hpp", b"#pragma once\n"),
+        ("src/main.rs", b"fn main() {}\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let (source, header) = (root.join("src/lib.cpp"), root.join("include/lib.h"));
+    open_focused(&mut rig, &source);
+    switch_to(&mut rig, &header);
+    switch_to(&mut rig, &source);
+
+    // Related Symbol lists both headers of that name.
+    let picked = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let sink = picked.clone();
+    let _listen = rig.cx.update(|_, cx| {
+        cx.subscribe(&intel, move |_, e: &IntelEvent, _| {
+            if let IntelEvent::Pick(title, items) = e {
+                *sink.borrow_mut() = Some((title.clone(), items.iter().map(|i| i.1.clone()).collect::<Vec<_>>()));
+            }
+        })
+    });
+    let p = picked.clone();
+    ask_until(&mut rig, "the related files", ide_gpui::lsp::GotoRelated, move |_| p.borrow().is_some());
+    let (title, mut paths) = picked.borrow().clone().unwrap();
+    paths.sort();
+    assert_eq!(title, "Related Symbol");
+    assert_eq!(paths, vec![header.clone(), root.join("legacy/lib.hpp")]);
+
+    // Not a C-family file: nothing to switch to.
+    open_focused(&mut rig, &root.join("src/main.rs"));
+    rig.cx.dispatch_action(ide_gpui::lsp::SwitchHeaderSource);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    until(&mut rig, "the message", move |cx| {
+        o.read_with(cx, |o, _| o.log().iter().any(|n| n.text == "No header or source file found"))
+    });
+}

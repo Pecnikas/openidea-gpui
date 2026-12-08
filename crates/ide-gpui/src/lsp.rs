@@ -43,6 +43,7 @@ actions!(
         ShowUsages,
         GotoSuperMethod,
         GotoRelated,
+        SwitchHeaderSource,
         NextProblem,
         PrevProblem,
         ApplyQuickFix,

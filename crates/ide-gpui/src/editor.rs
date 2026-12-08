@@ -1129,8 +1129,12 @@ impl DocView {
         );
     }
 
-    /// Navigate › Related Symbol: the files Rails relates to this one (`rails.rs`); a list when there are several.
-    pub fn goto_related(&mut self, cx: &mut Context<Self>) {
+    /// Navigate › Related Symbol: a C-family file's headers or sources; else the files Rails relates to this one
+    /// (`rails.rs`). A list when there are several.
+    pub fn goto_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::headersource::applies(&self.path) {
+            return self.related_symbol(window, cx);
+        }
         let (text, offset) = {
             let s = self.state.read(cx);
             (s.text().to_string(), s.cursor())
@@ -1159,6 +1163,47 @@ impl DocView {
                 self.intel.update(cx, |i, cx| i.pick_items("Related Symbol", items, cx));
             }
         }
+    }
+
+    /// Navigate › Switch Header/Source: clangd's counterpart of a C-family file, else a file of the same name.
+    fn switch_header_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        if !crate::headersource::applies(&path) {
+            return self.say(Level::Error, crate::headersource::NOT_FOUND.into(), cx);
+        }
+        let intel = self.intel.clone();
+        self.ask(
+            move |host, w, request, doc, _| crate::headersource::switch(host, w, request, doc, path),
+            move |this, found, _, cx| match found {
+                Some(path) => intel.update(cx, |i, cx| i.open(path, None, cx)),
+                None => this.say(Level::Error, crate::headersource::NOT_FOUND.into(), cx),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Navigate › Related Symbol: for a C-family file, its headers or sources, nearest first.
+    fn related_symbol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let group = crate::headersource::counterpart_names(&path).map_or("", |(_, group)| group);
+        let intel = self.intel.clone();
+        self.ask(
+            move |host, w, _, _, _| async move { Ok(crate::headersource::counterparts(&host, &w, &path).await) },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No related symbols".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.clone(), None, cx)),
+                _ => {
+                    let items = found
+                        .iter()
+                        .map(|p| (format!("{group}: {}", p.display()), p.clone(), Pos::new(0, 0)))
+                        .collect();
+                    intel.update(cx, |i, cx| i.pick("Related Symbol", items, cx))
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     fn goto_kind(
@@ -2930,7 +2975,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
-            .on_action(cx.listener(|this, _: &GotoRelated, _, cx| this.goto_related(cx)))
+            .on_action(cx.listener(|this, _: &GotoRelated, window, cx| this.goto_related(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
             .on_action(
