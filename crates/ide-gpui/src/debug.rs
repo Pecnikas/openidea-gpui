@@ -64,6 +64,7 @@ actions!(
         ToggleBreakpoint,
         ToggleFieldWatchpoint,
         StartDebug,
+        AttachToProcess,
         StepOver,
         StepInto,
         StepOut,
@@ -298,6 +299,8 @@ pub struct Debugger {
     pub disassembly: crate::memview::DisassemblyView,
     /// The tab the Debug window shows: Memory and Disassembly are read again at each stop only while shown.
     shown_tab: DebugTab,
+    /// Names of the programs attached to (Attach to Process), the last first.
+    attach_history: Vec<String>,
     _events: Subscription,
 }
 
@@ -404,6 +407,7 @@ impl Debugger {
             memory: crate::memview::MemoryView { follow: true, ..Default::default() },
             disassembly: Default::default(),
             shown_tab: DebugTab::Threads,
+            attach_history: Vec::new(),
             _events: events,
         }
     }
@@ -1741,6 +1745,49 @@ impl Debugger {
         }
     }
 
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
+    /// Programs attached to before, the last first: Attach to Process lists their processes at the top.
+    pub fn attach_history(&self) -> &[String] {
+        &self.attach_history
+    }
+
+    /// Attaches the debugger of a process Attach to Process listed; the editor's breakpoints go with it.
+    pub fn attach_process(&mut self, process: ide_dap::attach::AttachableProcess, cx: &mut Context<Self>) {
+        if self.starting {
+            return;
+        }
+        let root =
+            self.workspace.as_ref().and_then(|w| w.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok());
+        self.message = None;
+        self.missing = None;
+        self.attach_history.retain(|n| *n != process.name);
+        self.attach_history.insert(0, process.name.clone());
+        self.attach_history.truncate(8);
+        self.starting = true;
+        self.show(cx);
+        let launch = crate::attachdlg::launch(&process, root.flatten().as_deref());
+        let files = self.breakpoints.read(cx).for_host();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let adapter = launch.adapter.clone();
+            ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
+            match ops::debug::debug_start(&host, &w, launch).await {
+                Ok(id) => Ok(Started::Session(id, None, None)),
+                Err(e) => match missing_tool(&host, &w, &adapter).await {
+                    Some(info) => Ok(Started::Missing(Box::new(info))),
+                    None => Err(e),
+                },
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.started(result, None, cx)).ok();
+        })
+        .detach();
+    }
+
     /// Debugs the configuration the Run picker shows.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.start_with(None, cx)
@@ -1854,7 +1901,7 @@ impl Debugger {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.started(result, launched, cx)).ok();
+            this.update(cx, |this, cx| this.started(result, Some(launched), cx)).ok();
         })
         .detach();
         cx.notify();
@@ -1948,7 +1995,8 @@ impl Debugger {
         .detach();
     }
 
-    fn started(&mut self, result: IdeResult<Started>, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+    /// `config`: what Rerun starts again; an attach has none.
+    fn started(&mut self, result: IdeResult<Started>, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
         match result {
             Ok(Started::Session(id, module, codelldb)) => {
                 self.starting = false;
@@ -1956,7 +2004,7 @@ impl Debugger {
                     self.missing = Some(Missing::lldb_dap_instead(&info));
                 }
                 let session = self.session_mut(id);
-                session.config = Some(config);
+                session.config = config;
                 session.module = module;
                 self.active = Some(id);
                 self.finished = None;
@@ -2009,7 +2057,7 @@ impl Debugger {
             let (launch, pinned) = match task.await {
                 Ok(prepared) => prepared,
                 Err(e) => {
-                    this.update(cx, |this, cx| this.started(Err(e), config.clone(), cx)).ok();
+                    this.update(cx, |this, cx| this.started(Err(e), Some(config.clone()), cx)).ok();
                     return;
                 }
             };
@@ -2026,7 +2074,7 @@ impl Debugger {
             }
             if seen.is_empty() {
                 let none = IdeError::unavailable("the run ended without starting a JVM that waits for a debugger");
-                this.update(cx, |this, cx| this.started(Err(none), config.clone(), cx)).ok();
+                this.update(cx, |this, cx| this.started(Err(none), Some(config.clone()), cx)).ok();
             }
         })
         .detach();
@@ -2054,7 +2102,7 @@ impl Debugger {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.started(result, launched, cx)).ok();
+            this.update(cx, |this, cx| this.started(result, Some(launched), cx)).ok();
         })
         .detach();
     }
@@ -2201,6 +2249,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     }
     on!(editor, ToggleBreakpoint, |d, cx| d.toggle_at_cursor(cx));
     on!(editor, ToggleFieldWatchpoint, |d, cx| d.toggle_field_watchpoint(cx));
+    if ws.project().is_some() {
+        let debugger = debugger.clone();
+        root = root.on_action(cx.listener(move |_, _: &AttachToProcess, window, cx| {
+            let debugger = debugger.clone();
+            window.defer(cx, move |window, cx| {
+                crate::attachdlg::open(debugger, window, cx);
+            });
+        }));
+    }
     on!(can_run, StartDebug, |d, cx| d.start(cx));
     on!(stopped, StepOver, |d, cx| d.step(StepKind::Over, cx));
     on!(stopped, StepInto, |d, cx| d.step(StepKind::Into, cx));

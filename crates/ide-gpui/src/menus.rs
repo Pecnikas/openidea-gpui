@@ -247,11 +247,12 @@ fn tools() -> Vec<MenuItem> {
 /// Items of the Debug menu; the debugger fills it.
 pub fn debug_items() -> Vec<MenuItem> {
     use crate::debug::{
-        PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut, StepOver, StopDebug,
-        ToggleBreakpoint, ToggleFieldWatchpoint, ViewBreakpoints,
+        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut, StepOver,
+        StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ViewBreakpoints,
     };
     vec![
         MenuItem::action("Debug", StartDebug),
+        MenuItem::action("Attach to Process\u{2026}", AttachToProcess),
         MenuItem::action("Resume", Resume),
         MenuItem::action("Pause", PauseDebug),
         MenuItem::action("Step Over", StepOver),

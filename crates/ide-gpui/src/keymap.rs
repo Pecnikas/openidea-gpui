@@ -5,8 +5,8 @@
 
 use crate::actions::*;
 use crate::debug::{
-    EvaluateDialog, RerunDebug, Resume, RunToCursor, ShowExecutionPoint, StartDebug, StepInto, StepOut, StepOver,
-    StopDebug, ToggleBreakpoint, ViewBreakpoints,
+    AttachToProcess, EvaluateDialog, RerunDebug, Resume, RunToCursor, ShowExecutionPoint, StartDebug, StepInto, StepOut,
+    StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
@@ -232,6 +232,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-f8", ViewBreakpoints, ws),
         KeyBinding::new("alt-f10", ShowExecutionPoint, ws),
         KeyBinding::new("alt-f8", EvaluateDialog, ws),
+        KeyBinding::new("alt-shift-f5", AttachToProcess, ws),
         // vcs.update, vcs.push, vcs.commit
         KeyBinding::new("cmd-t", GitPull, ws),
         KeyBinding::new("cmd-shift-k", GitPush, ws),

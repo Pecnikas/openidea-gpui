@@ -1560,3 +1560,154 @@ fn the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_i
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
 }
+
+const SERVE: &str = "fn tick(i: u64) -> u64 {
+    i.wrapping_mul(3) % 1000
+}
+
+fn main() {
+    let mut i = 0;
+    loop {
+        i = tick(i + 1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+";
+
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+/// Waits, polling the process list, until the rows of the Attach to Process `dialog` satisfy `done`.
+fn attach_rows(
+    rig: &mut Rig,
+    dialog: &Entity<ide_gpui::attachdlg::AttachDialog>,
+    what: &str,
+    done: impl Fn(&[ide_dap::attach::AttachableProcess]) -> bool,
+) -> Vec<ide_dap::attach::AttachableProcess> {
+    let d = dialog.clone();
+    rig.until(what, |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        d.read_with(cx, |d, cx| done(&d.rows(cx)))
+    });
+    dialog.read_with(&rig.cx, |d, cx| d.rows(cx))
+}
+
+fn attach_and_stop(rig: &mut Rig, pid: u32, name: &str, file: &Path, line: u32, function: &str) {
+    let bps = breakpoints(rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(file, line, cx)));
+    let dbg = debugger(rig);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let all = attach_rows(rig, &dialog, "the process listed", |rows| rows.iter().any(|p| p.pid == pid));
+    rig.cx.simulate_input(name);
+    let typed = dialog.read_with(&rig.cx, |d, cx| d.query(cx));
+    assert_eq!(typed, name, "typed into the filter");
+    let rows = attach_rows(rig, &dialog, "the filter", |rows| rows.iter().all(|p| p.name.contains(name)));
+    let named: Vec<_> = rows.iter().map(|p| (p.pid, p.kind)).collect();
+    println!("{} processes, {} named {name}: {named:?}", all.len(), rows.len());
+    assert!(rows.len() < all.len() && rows.iter().any(|p| p.pid == pid), "the filter narrows the list by name");
+    let at = rows.iter().position(|p| p.pid == pid).unwrap();
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let row = at_bounds(rig, &format!("attach-row-{at}"));
+    rig.cx.simulate_click(row, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the stop of the attached process", |cx| {
+        d.read_with(cx, |d, _| {
+            (d.is_stopped() && !d.frames().is_empty()) || d.message().is_some() || d.missing().is_some()
+        })
+    });
+    let frames = dbg.read_with(&rig.cx, |d, _| d.frames());
+    let message = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    println!("attached to {name} ({pid}): {:?} {message:?}", frames.first());
+    assert!(message.is_none(), "{message:?}");
+    assert!(frames.iter().any(|f| f.0.contains(function) && f.2 == line), "{frames:?}");
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.attach_history().to_vec()), [name.to_owned()]);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    rig.until("the end of the session", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+fn at_bounds(rig: &mut Rig, s: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
+    at(rig, leak(s.to_owned())).center()
+}
+
+#[gpui_kit::test]
+fn attach_to_process_lists_filters_and_stops_a_running_rust_program_and_drops_one_that_exits(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, SERVE).unwrap();
+    let dir = rig.project().canonicalize().unwrap();
+    let built = std::process::Command::new("cargo").args(["build", "--quiet"]).current_dir(&dir).status().unwrap();
+    assert!(built.success());
+    let child = Killed(std::process::Command::new(dir.join("target/debug/dbgtest")).spawn().unwrap());
+    let pid = child.0.id();
+    attach_and_stop(&mut rig, pid, "dbgtest", &file, 1, "tick");
+
+    // Listed again, the recent one first; once it exits, it leaves the open list.
+    let dbg = debugger(&mut rig);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let rows = attach_rows(&mut rig, &dialog, "the process again", |rows| rows.iter().any(|p| p.pid == pid));
+    assert_eq!(rows[0].pid, pid, "the program attached to before comes first");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    drop(child);
+    attach_rows(&mut rig, &dialog, "the exited process gone", |rows| rows.iter().all(|p| p.pid != pid));
+}
+
+const GO_SERVE: &str = "package main
+
+import \"time\"
+
+func tick(i int) int {
+	return (i * 3) % 1000
+}
+
+func main() {
+	i := 0
+	for {
+		i = tick(i + 1)
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+";
+
+#[gpui_kit::test]
+fn attach_to_process_tags_a_go_program_and_stops_it_with_delve(cx: &mut TestAppContext) {
+    let go = ["/usr/local/go/bin/go", "go"]
+        .into_iter()
+        .find(|g| std::process::Command::new(g).arg("version").output().is_ok());
+    let (Some(go), Some(_)) = (go, ide_dap::adapter::resolve_binary("dlv", Path::new("/"))) else {
+        println!("SKIPPED: go or dlv is not installed on this machine");
+        return;
+    };
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module goserve\n\ngo 1.21\n").unwrap();
+    let file = dir.join("main.go");
+    std::fs::write(&file, GO_SERVE).unwrap();
+    let built = std::process::Command::new(go)
+        .args(["build", "-gcflags=all=-N -l", "-o", "goserve", "."])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let child = Killed(std::process::Command::new(dir.join("goserve")).spawn().unwrap());
+    let pid = child.0.id();
+    let list = ide_dap::attach::attachable_processes().unwrap();
+    let listed = list.iter().find(|p| p.pid == pid).expect("listed");
+    let tagged = (listed.kind, ide_gpui::attachdlg::tag(listed.kind), listed.adapter.as_str());
+    assert_eq!(tagged, (ide_dap::attach::AttachKind::Go, "Go", "delve"));
+    attach_and_stop(&mut rig, pid, "goserve", &file, 5, "tick");
+}

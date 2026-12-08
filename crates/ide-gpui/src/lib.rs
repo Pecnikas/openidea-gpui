@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod attachdlg;
 pub mod backend;
 pub mod blame;
 pub mod bookmarks;
