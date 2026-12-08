@@ -1482,7 +1482,15 @@ impl Tree {
         };
         let includes = nf::includes(&self.backend.dirs.config.join(nf::SETTINGS_FILE));
         let project = self.root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let text = nf::render_with(k.body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
+        let body = match t.extension {
+            "js" => {
+                let rel_file = if rel.is_empty() { file.clone() } else { format!("{rel}/{file}") };
+                let runner = crate::targets::js_test_package(&target_dir.join(&file), &rel_file).map(|(_, r)| r);
+                nf::javascript_body(k.label, runner, nf::esm_package(&target_dir)).unwrap_or(k.body)
+            }
+            _ => k.body,
+        };
+        let text = nf::render_with(body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
         let path = target_dir.join(&file);
         let guard =
             t.needs == nf::Needs::Cpp && nf::uses_include_guards(&target_dir, self.root.as_deref().unwrap_or(&dir));

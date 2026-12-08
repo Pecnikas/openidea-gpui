@@ -380,6 +380,32 @@ fn reformat_with_prettier_uses_prettier_without_a_configuration(cx: &mut TestApp
     });
 }
 
+/// Types `typed` at the end of `name`'s empty editor, then Tab: the editor's text and caret.
+fn expand(cx: &mut TestAppContext, name: &str, typed: &str) -> (String, usize) {
+    let mut rig = rig_with(cx, &[("package.json", b"{\"name\":\"t\"}\n"), (name, b"")]);
+    rig.trust();
+    open(&mut rig, name);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_input(typed);
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("escape tab");
+    rig.cx.run_until_parked();
+    state.read_with(&rig.cx, |s, _| (s.text().to_string(), s.selected_range().start))
+}
+
+#[gpui_kit::test]
+fn log_and_rfc_expand_with_tab_in_javascript_and_jsx(cx: &mut TestAppContext) {
+    let (text, caret) = expand(cx, "src/main.js", "log");
+    assert_eq!(text.trim_end(), "console.log();");
+    assert_eq!(caret, "console.log(".len(), "the caret between the parentheses");
+
+    let (text, _) = expand(cx, "src/user-card.jsx", "rfc");
+    assert!(text.starts_with("export default function UserCard() {\n"), "{text}");
+    assert!(text.contains("<div>") && text.trim_end().ends_with('}'), "{text}");
+}
+
 #[gpui_kit::test]
 fn a_package_without_node_modules_offers_npm_install_and_install_runs_it(cx: &mut TestAppContext) {
     if !has("npm") {
