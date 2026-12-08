@@ -456,7 +456,10 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
         SchemaChoice::Schema { name, uri } => (name.clone(), uri.clone()),
     };
     match out.iter_mut().find(|m| m.schema.trim() == uri) {
-        Some(m) => m.files.push(rel.to_owned()),
+        Some(m) => {
+            m.files.retain(|f| f.trim().strip_prefix('!') != Some(rel));
+            m.files.push(rel.to_owned());
+        }
         None => out.push(JsonSchemaMapping { name, schema: uri, files: vec![rel.to_owned()] }),
     }
     out
@@ -532,6 +535,18 @@ mod tests {
         assert_eq!(offered("    volumes:\n      - source: \n", 4, 16), ["data"]);
         assert_eq!(offered("    extends:\n      service: \n", 4, 15), ["db"]);
         assert!(offered("    environment:\n      - \n", 4, 8).is_empty());
+    }
+
+    #[test]
+    fn a_chosen_schema_lifts_the_exclusion_of_the_file_from_its_mapping() {
+        let mapping = |files: &[&str]| JsonSchemaMapping {
+            name: "Mine".into(),
+            schema: "schemas/app.json".into(),
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+        };
+        let mine = SchemaChoice::Schema { name: "Mine".into(), uri: "schemas/app.json".into() };
+        let picked = with_choice(vec![mapping(&["*.yml", "!ci.yml"])], "ci.yml", &mine);
+        assert_eq!(picked, [mapping(&["*.yml", "ci.yml"])]);
     }
 
     #[test]
