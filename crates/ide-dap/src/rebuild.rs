@@ -64,11 +64,13 @@ pub fn executables(metadata: &Value, cwd: &Path, target: &CargoTarget) -> Vec<Pa
     let manifest_dir = |p: &Value| {
         p.get("manifest_path").and_then(Value::as_str).and_then(|m| Path::new(m).parent().map(Path::to_path_buf))
     };
+    let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let chosen: Vec<&Value> = match &target.package {
         Some(name) => packages.iter().filter(|p| p.get("name").and_then(Value::as_str) == Some(name)).collect(),
         // In a member's folder cargo builds that member; at a virtual workspace's root, every member.
         None => {
-            let here: Vec<&Value> = packages.iter().filter(|p| manifest_dir(p).as_deref() == Some(cwd)).collect();
+            let here: Vec<&Value> =
+                packages.iter().filter(|p| manifest_dir(p).as_deref() == Some(cwd.as_path())).collect();
             if here.is_empty() { packages.iter().collect() } else { here }
         }
     };
@@ -101,13 +103,34 @@ pub fn matching(processes: &[RawProcess], executables: &[PathBuf]) -> Vec<Runnin
         .collect()
 }
 
+fn builds_tests(args: &[Value]) -> bool {
+    let mut args = args.iter().filter_map(Value::as_str).skip_while(|a| a.starts_with('+'));
+    args.next() == Some("test")
+}
+
+/// The pids in `running` that still run their executable in `processes` (a pid may have been reused since).
+pub fn still_running(processes: &[RawProcess], running: &[RunningDebuggee]) -> Vec<u32> {
+    running
+        .iter()
+        .filter(|d| matching(processes, std::slice::from_ref(&d.exe)).iter().any(|m| m.pid == d.pid))
+        .map(|d| d.pid)
+        .collect()
+}
+
+/// `running` without the processes that ended or whose pid now belongs to another program.
+pub async fn recheck(running: Vec<RunningDebuggee>) -> IdeResult<Vec<u32>> {
+    tokio::task::spawn_blocking(move || Ok(still_running(&list_processes()?, &running)))
+        .await
+        .map_err(|e| IdeError::internal(e.to_string()))?
+}
+
 /// The running processes of the program `launch` builds (a `cargo` entry) or starts (`program`).
 pub async fn running_debuggees(launch: &LaunchConfig) -> IdeResult<Vec<RunningDebuggee>> {
     let cwd: PathBuf = launch.cwd.as_ref().map(|c| c.0.clone()).unwrap_or_else(|| PathBuf::from("."));
     let extra: Value = launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_default();
     let executables = match extra.get("cargo").and_then(|c| c.get("args")).and_then(Value::as_array) {
         // `cargo test --no-run` builds test binaries with hashed names nobody runs by hand.
-        Some(args) if args.first().and_then(Value::as_str) == Some("test") => return Ok(Vec::new()),
+        Some(args) if builds_tests(args) => return Ok(Vec::new()),
         Some(args) => {
             let args: Vec<String> = args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
             let metadata = cargo_metadata(&cwd).await?;
@@ -255,6 +278,43 @@ mod tests {
             executables(&m, Path::new("/w/app"), &cargo_target(&args(&["build", "--example", "demo"]))),
             [exe("/w/target/debug/examples/demo")]
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_member_folder_behind_a_symlink_is_still_the_cwd() {
+        let dir = std::env::temp_dir().join(format!("rebuild-link-{}", std::process::id()));
+        let real = dir.join("real/app");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        let m = json!({
+            "target_directory": "/w/target",
+            "packages": [
+                { "name": "app", "manifest_path": real.join("Cargo.toml"), "targets": [ { "name": "app", "kind": ["bin"] } ] },
+                { "name": "tool", "manifest_path": "/w/tool/Cargo.toml", "targets": [ { "name": "tool", "kind": ["bin"] } ] }
+            ]
+        });
+        let found = executables(&m, &dir.join("link/app"), &cargo_target(&args(&["build"])));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_test_build_behind_a_toolchain_is_recognised() {
+        let a = |a: &[&str]| a.iter().map(|s| json!(s)).collect::<Vec<_>>();
+        assert!(builds_tests(&a(&["+nightly", "test", "--no-run"])));
+        assert!(builds_tests(&a(&["test", "--no-run"])));
+        assert!(!builds_tests(&a(&["+nightly", "build"])));
+    }
+
+    #[test]
+    fn only_a_process_that_still_runs_the_binary_is_stopped() {
+        let p = |pid, exe: &str| RawProcess { pid, exe: exe.into(), args: String::new() };
+        let d = |pid, exe: &str| RunningDebuggee { pid, exe: exe.into(), command_line: String::new() };
+        let running = [d(1, "/w/target/debug/app"), d(2, "/w/target/debug/app")];
+        let now = [p(1, "/usr/bin/other"), p(2, "/w/target/debug/app")];
+        assert_eq!(still_running(&now, &running), [2]);
     }
 
     #[test]

@@ -1456,6 +1456,7 @@ impl Type {
         if self.owns_cwd {
             config.cwd = line.cwd.map(Into::into);
         }
+        let had_backtrace = self.form_params(&config).is_some_and(|q| !p(&q, "backtrace").is_empty());
         config.extras.params = params;
         if self.id == "junit" {
             config.is_test = true;
@@ -1464,6 +1465,9 @@ impl Type {
             let q = &config.extras.params;
             config.is_test = matches!(p(q, "command"), "test" | "nextest" | "bench");
             match p(q, "backtrace") {
+                "" if had_backtrace => {
+                    config.env.remove("RUST_BACKTRACE");
+                }
                 "" => {}
                 value => {
                     config.env.insert("RUST_BACKTRACE".into(), value.to_owned());
@@ -1660,6 +1664,22 @@ mod tests {
         );
         assert_eq!(line(&JAR, &[("jarPath", "app.jar")]).1, ["-jar", "app.jar"]);
         assert_eq!(line(&GRADLE, &[("tasks", "build"), ("wrapper", "true")]).0, "./gradlew");
+    }
+
+    #[test]
+    fn cargo_backtrace_as_in_the_environment_drops_the_variable() {
+        let params = |b: &str| -> Params {
+            [("command", "run"), ("backtrace", b)].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
+        let mut before = config("cargo", "cargo", &[]);
+        before.env.insert("RUST_BACKTRACE".into(), "short".into());
+        let kept = CARGO.apply(before.clone(), params(""));
+        assert_eq!(kept.env.get("RUST_BACKTRACE").map(String::as_str), Some("short"));
+        before.extras.params = params("1");
+        assert!(!CARGO.apply(before, params("")).env.contains_key("RUST_BACKTRACE"));
+        let mut derived = config("cargo", "cargo", &["run"]);
+        derived.env.insert("RUST_BACKTRACE".into(), "1".into());
+        assert!(!CARGO.apply(derived, params("")).env.contains_key("RUST_BACKTRACE"));
     }
 
     #[test]
