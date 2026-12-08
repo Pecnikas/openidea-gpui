@@ -856,6 +856,17 @@ pub async fn debug_redefine_classes(host: &Host, session: DebugSessionId) -> Ide
     host.debugger.redefine_classes(session).await
 }
 
+/// The Kotlin coroutines of the stopped JVM of a Kotlin session: state, dispatcher and stacks.
+#[command(trust = trusted)]
+pub async fn debug_jvm_coroutines(
+    host: &Host,
+    window: &str,
+    session: DebugSessionId,
+) -> IdeResult<Vec<ide_jvm_inspect::Coroutine>> {
+    host.require_trust(window)?;
+    host.debugger.jvm_coroutines(session).await
+}
+
 /// The debuggee JVM's loaded classes (instances and shallow bytes), or why they cannot be read.
 #[command(trust = trusted)]
 pub async fn debug_jvm_memory_classes(
@@ -1163,6 +1174,7 @@ ide_command::domain!(
     debug_js_response_overrides,
     debug_js_start_profile,
     debug_js_stop_profile,
+    debug_jvm_coroutines,
     debug_jvm_memory_classes,
     debug_jvm_memory_fields,
     debug_jvm_memory_instances,

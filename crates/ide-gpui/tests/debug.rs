@@ -2100,3 +2100,94 @@ fn a_rerun_runs_the_before_launch_steps_again(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.rerun(cx)));
     rig.until("the step before the rerun", |_| steps() == 2);
 }
+
+fn frame(class: &str, method: &str, line: u32) -> ide_jvm_inspect::CoroutineFrame {
+    ide_jvm_inspect::CoroutineFrame {
+        class_name: class.into(),
+        method: method.into(),
+        file: Some("Orders.kt".into()),
+        line: Some(line),
+    }
+}
+
+fn coroutine(
+    id: u64,
+    name: &str,
+    state: ide_jvm_inspect::CoroutineState,
+    stack: Vec<ide_jvm_inspect::CoroutineFrame>,
+) -> ide_jvm_inspect::Coroutine {
+    ide_jvm_inspect::Coroutine {
+        id,
+        name: name.into(),
+        number: None,
+        state,
+        dispatcher: Some("BlockingEventLoop".into()),
+        kind: "StandaloneCoroutine".into(),
+        thread: None,
+        stack,
+        creation_stack: Vec::new(),
+    }
+}
+
+#[gpui_kit::test]
+fn the_coroutines_tab_lists_a_kotlin_stops_coroutines_and_opens_where_one_is_suspended(cx: &mut TestAppContext) {
+    use ide_gpui::debug::DebugTab;
+    use ide_jvm_inspect::CoroutineState;
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project();
+    let source = dir.join("src/main/kotlin/com/example/orders");
+    std::fs::create_dir_all(&source).unwrap();
+    let orders = include_str!("../../../fixtures/kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt");
+    std::fs::write(source.join("Orders.kt"), orders).unwrap();
+    let file = dir.canonicalize().unwrap().join("src/main/kotlin/com/example/orders/Orders.kt");
+    let line = |text: &str| orders.lines().position(|l| l.contains(text)).unwrap() as u32;
+
+    let mut pricing = coroutine(
+        5,
+        "pricing",
+        CoroutineState::Running,
+        vec![frame("com.example.orders.OrdersKt$main$1$3", "invokeSuspend", line("priceLoop() }") + 1)],
+    );
+    pricing.dispatcher = Some("Dispatchers.Default".into());
+    pricing.thread = Some("DefaultDispatcher-worker-1".into());
+    let checkout = coroutine(
+        2,
+        "checkout",
+        CoroutineState::Suspended,
+        vec![
+            frame("com.example.orders.OrdersKt", "fetchPrice", line("delay(60_000) // suspension") + 1),
+            frame("com.example.orders.OrdersKt", "loadCart", line("total += fetchPrice") + 1),
+        ],
+    );
+    let list = vec![coroutine(1, "main", CoroutineState::Suspended, Vec::new()), checkout, pricing];
+
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_in_coroutines_for_test(file.clone(), 0, list, cx)));
+    show_debug(&mut rig);
+    assert!(rig.cx.debug_bounds("dbg-tab-coroutines").is_some(), "a Kotlin session has the Coroutines tab");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.show_tab(DebugTab::Coroutines, cx)));
+    rig.cx.run_until_parked();
+    for i in 0..3 {
+        assert!(rig.cx.debug_bounds(leak(format!("dbg-coroutine-{i}"))).is_some(), "row {i}");
+    }
+    let selected = |rig: &mut Rig| dbg.read_with(&rig.cx, |d, _| d.selected_coroutine().map(|c| c.name.clone()));
+    assert_eq!(selected(&mut rig).as_deref(), Some("pricing"), "the running coroutine is selected first");
+
+    let target = at(&mut rig, "dbg-coroutine-1").center();
+    rig.cx.simulate_click(target, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert_eq!(selected(&mut rig).as_deref(), Some("checkout"));
+    let target = at(&mut rig, "dbg-coroutine-frame-0").center();
+    rig.cx.simulate_click(target, Modifiers::default());
+    let ws = rig.ws.clone();
+    let want = line("delay(60_000) // suspension");
+    rig.until("Orders.kt open at the delay", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|e| {
+                let e = e.read(cx);
+                e.path == file && e.cursor(cx).line == want
+            })
+        })
+    });
+}

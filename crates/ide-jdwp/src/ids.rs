@@ -37,6 +37,10 @@ pub enum ReplyIds {
     /// `byte tag; int n;` then untagged values for a primitive tag, tagged values for an object tag
     /// — `ArrayReference.GetValues` (13/2).
     ArrayRegion,
+    /// `int n; objectID*` — `VirtualMachine.AllThreads` (1/4).
+    Objects,
+    /// One tagged object — `StackFrame.ThisObject` (16/3).
+    TaggedObject,
 }
 
 /// ObjectIDs of `body` in encounter order, one element per occurrence; null (0) is skipped.
@@ -62,6 +66,12 @@ pub fn object_ids(layout: ReplyIds, body: &[u8], sizes: &IdSizes) -> Result<Vec<
                 push_value(&mut out, tagged_value(&mut r, sizes, |tag| tag != b'V')?);
             }
         }
+        ReplyIds::Objects => {
+            for _ in 0..r.count()? {
+                push_id(&mut out, r.id(sizes.object)?);
+            }
+        }
+        ReplyIds::TaggedObject => push_value(&mut out, tagged_value(&mut r, sizes, is_object_tag)?),
         ReplyIds::ArrayRegion => {
             let tag = r.u8()?;
             let n = r.count()?;
@@ -204,6 +214,27 @@ mod tests {
     fn counts_every_occurrence() {
         let body = values_body(&[(b'L', 0x11), (b'L', 0x11), (b'I', 5), (b's', 0x22), (b'L', 0)], &S8);
         assert_eq!(object_ids(ReplyIds::Values, &body, &S8), Ok(vec![0x11, 0x11, 0x22]));
+    }
+
+    #[test]
+    fn threads_and_this_objects_are_counted() {
+        let mut w = Writer::new();
+        w.i32(2);
+        w.id(0x31, 8);
+        w.id(0x32, 8);
+        assert_eq!(object_ids(ReplyIds::Objects, &w.into_vec(), &S8), Ok(vec![0x31, 0x32]));
+        let mut w = Writer::new();
+        w.u8(b'L');
+        w.id(0x41, 8);
+        assert_eq!(object_ids(ReplyIds::TaggedObject, &w.into_vec(), &S8), Ok(vec![0x41]));
+        let mut w = Writer::new();
+        w.u8(b'L');
+        w.id(0, 8);
+        assert_eq!(object_ids(ReplyIds::TaggedObject, &w.into_vec(), &S8), Ok(vec![]), "a static frame has no this");
+        let mut w = Writer::new();
+        w.u8(b'I');
+        w.i32(1);
+        assert_eq!(object_ids(ReplyIds::TaggedObject, &w.into_vec(), &S8), Err(CodecError::BadTag(b'I')));
     }
 
     #[test]

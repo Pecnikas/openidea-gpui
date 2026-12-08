@@ -13,8 +13,10 @@ use ide_jvm_inspect::{
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod bytecode;
 mod cache;
 mod classes;
+mod coroutines;
 mod fields;
 mod lookup;
 mod preview;

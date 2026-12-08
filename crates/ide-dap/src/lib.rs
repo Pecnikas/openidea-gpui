@@ -12,6 +12,7 @@ pub mod adapter;
 pub mod attach;
 mod cargo;
 pub mod connection;
+pub mod coroutines;
 mod debugpy;
 mod disassembly;
 mod exception_classes;
@@ -2002,7 +2003,25 @@ impl DebugManager {
             }
             frame
         };
-        Ok(raw.iter().map(frame).collect())
+        let mut frames: Vec<StackFrame> = raw.iter().map(frame).collect();
+        if session.jdwp_link.lock().is_some() && frames.iter().any(|f| f.name.contains("BaseContinuationImpl")) {
+            let name = if kotlin_lsp {
+                let threads = self.threads(s).await.unwrap_or_default();
+                threads.into_iter().find(|t| t.id == thread_id).map(|t| t.name).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if let Some(stack) = coroutines::async_stack(&session, thread_id, &name).await {
+                coroutines::stitch(&mut frames, &stack, &session.spec.cwd);
+            }
+        }
+        Ok(frames)
+    }
+
+    /// The Kotlin coroutines of the session's stopped JVM (Kotlin adapters only).
+    pub async fn jvm_coroutines(&self, s: DebugSessionId) -> IdeResult<Vec<ide_jvm_inspect::Coroutine>> {
+        let session = self.session(s)?;
+        coroutines::list(&session).await
     }
 
     pub async fn scopes(&self, s: DebugSessionId, frame_id: i64) -> IdeResult<Vec<Scope>> {

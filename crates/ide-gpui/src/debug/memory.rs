@@ -617,7 +617,13 @@ impl Debugger {
         }
     }
 
-    fn open_source(&mut self, class: String, file: Option<String>, line: Option<u32>, cx: &mut Context<Self>) {
+    pub(super) fn open_source(
+        &mut self,
+        class: String,
+        file: Option<String>,
+        line: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(root) = self.key.as_ref().map(|k| k.0.clone()) else { return };
         let intel = self.intel.clone();
         let found = cx.background_spawn(async move { find_source(&root, &class, file.as_deref()) });

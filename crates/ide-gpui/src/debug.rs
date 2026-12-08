@@ -37,6 +37,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+mod coroutines;
 mod memory;
 pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};
 
@@ -309,6 +310,7 @@ pub struct Debugger {
     eval: Option<Node>,
     menu: Option<(Point<Pixels>, DbgMenu)>,
     heap: Memory,
+    coroutines: coroutines::Coroutines,
     dump: Option<Dump>,
     /// What tests say the active session can do, in place of asking the host.
     test_caps: Option<DebugCapabilities>,
@@ -436,6 +438,7 @@ impl Debugger {
             eval: None,
             menu: None,
             heap: Memory::default(),
+            coroutines: Default::default(),
             dump: None,
             test_caps: None,
             selected_var: None,
@@ -766,6 +769,13 @@ impl Debugger {
         let Some(id) = self.active else { return };
         let s = self.session_mut(id);
         let Some(frame) = s.frames.get(index).cloned() else { return };
+        // A coroutine's suspended caller (or the separator above them) has no variables: only its source.
+        if ide_dap::coroutines::is_async_frame(frame.id) {
+            if let Some(path) = &frame.path {
+                self.intel.update(cx, |i, cx| i.open(path.to_path_buf(), Some(Pos::new(frame.line, 0)), cx));
+            }
+            return cx.notify();
+        }
         s.frame = index;
         s.scopes.clear();
         s.watches.clear();
@@ -2796,6 +2806,7 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
 pub enum DebugTab {
     Threads,
     Goroutines,
+    Coroutines,
     Console,
     Breakpoints,
     Memory,
@@ -3287,6 +3298,10 @@ impl Render for DebugPanel {
                 self.tab = DebugTab::Threads;
             }
         }
+        let kotlin = self.debugger.read(cx).is_kotlin();
+        if self.tab == DebugTab::Coroutines && !kotlin {
+            self.tab = DebugTab::Threads;
+        }
         let p = *theme::palette(cx);
         let muted = self.breakpoints.read(cx).is_muted();
         let sep = || div().w(px(1.)).h(px(16.)).mx_1().bg(p.border_popup);
@@ -3313,6 +3328,7 @@ impl Render for DebugPanel {
         let tabs = [
             Some(tab("dbg-tab-threads", "Threads & Variables", DebugTab::Threads)),
             go.then(|| tab("dbg-tab-goroutines", "Goroutines", DebugTab::Goroutines)),
+            kotlin.then(|| tab("dbg-tab-coroutines", "Coroutines", DebugTab::Coroutines)),
             Some(tab("dbg-tab-console", "Console", DebugTab::Console)),
             (caps.read_memory || self.tab == DebugTab::Memory)
                 .then(|| tab("dbg-tab-memory", "Memory", DebugTab::Memory)),
@@ -3755,6 +3771,7 @@ impl Render for DebugPanel {
                 let pane = self.goroutines_pane(selected_thread, cx);
                 div().flex_1().min_w_0().flex().flex_row().child(pane).child(frames_pane).into_any_element()
             }
+            DebugTab::Coroutines => self.coroutines_body(cx),
             DebugTab::Console => {
                 let lines = console.iter().rev().take(MAX_ROWS).rev().enumerate().map(|(i, l)| {
                     let color = match l.kind {
