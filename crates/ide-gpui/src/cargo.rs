@@ -201,6 +201,10 @@ pub struct CargoPanel {
     backend: Backend,
     focus: FocusHandle,
     load: Load,
+    /// What was shown before the reload in progress, for its selection to carry over.
+    before: Load,
+    /// Counts reloads, so only the latest one's result is shown.
+    loads: u64,
     /// The project's chosen `package/feature`s and profile (Rust settings), as last read or set here.
     features: Vec<String>,
     profile: String,
@@ -232,6 +236,8 @@ impl CargoPanel {
             backend,
             focus: cx.focus_handle(),
             load: Load::Idle,
+            before: Load::Idle,
+            loads: 0,
             features: Vec::new(),
             profile: "dev".into(),
             collapsed: HashSet::new(),
@@ -251,6 +257,7 @@ impl CargoPanel {
     pub fn project_changed(&mut self, cx: &mut Context<Self>) {
         self.project += 1;
         self.load = Load::Idle;
+        self.before = Load::Idle;
         self.lock.clear();
         self.selected = None;
         cx.notify();
@@ -260,9 +267,13 @@ impl CargoPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let rust = ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust;
         (self.features, self.profile) = (rust.features, rust.profile);
-        let old = std::mem::replace(&mut self.load, Load::Loading);
+        // A Reload while one runs keeps the workspace shown before both, and only the last one's result counts.
+        if !matches!(self.load, Load::Loading) {
+            self.before = std::mem::replace(&mut self.load, Load::Loading);
+        }
+        self.loads += 1;
         cx.notify();
-        let project = self.project;
+        let (project, loads) = (self.project, self.loads);
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -275,9 +286,10 @@ impl CargoPanel {
                 Err(_) => Vec::new(),
             };
             this.update(cx, |this, cx| {
-                if this.project != project {
+                if this.project != project || this.loads != loads {
                     return;
                 }
+                let old = std::mem::replace(&mut this.before, Load::Idle);
                 this.lock = lock;
                 this.load = match result {
                     Ok(w) => {
