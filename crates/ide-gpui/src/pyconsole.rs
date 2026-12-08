@@ -42,6 +42,8 @@ const HISTORY: usize = 200;
 const SHOWN_COMPLETIONS: usize = 8;
 const COMPLETION_DELAY: Duration = Duration::from_millis(120);
 const RS: char = '\x1e';
+/// The longest unfinished driver message the output waits for.
+const MESSAGE_LIMIT: usize = 16 << 20;
 
 pub fn bind_keys(cx: &mut App) {
     let input = Some("PythonConsole > Input");
@@ -128,7 +130,12 @@ impl StdoutParser {
         let mut messages = Vec::new();
         while let Some(first) = rest.find(RS) {
             let Some(end) = rest[first..].find('\n').map(|e| first + e) else {
-                self.pending = rest.split_off(first);
+                // Only what can still become a message waits: the last \x1e and the start of a JSON object.
+                let last = rest.rfind(RS).unwrap_or(first);
+                let tail = &rest[last + RS.len_utf8()..];
+                if (tail.is_empty() || tail.starts_with('{')) && tail.len() <= MESSAGE_LIMIT {
+                    self.pending = rest.split_off(last);
+                }
                 break;
             };
             // A message starts a line's last \x1e: an earlier one there is output that didn't end its line.
@@ -985,6 +992,20 @@ mod tests {
         assert_eq!(messages, vec![Message::Ready { version: "3.12".into(), ipython: None, django: None }]);
         let (text, messages) = parser.feed("\x1enot json\n");
         assert_eq!((text.as_str(), messages.len()), ("\x1enot json\n", 0));
+    }
+
+    #[test]
+    fn a_record_separator_that_cannot_start_a_message_does_not_hold_back_output() {
+        let mut parser = StdoutParser::default();
+        assert_eq!(parser.feed("\x1e").0, "");
+        assert_eq!(parser.feed("...").0, "\x1e...");
+        assert_eq!(parser.feed(".").0, ".");
+        // A message can only start at the line's last \x1e.
+        assert_eq!(parser.feed("a\x1eb\x1e{\"rea").0, "a\x1eb");
+        let (text, messages) = parser.feed("dy\": {\"version\": \"3.12\"}}\n");
+        assert_eq!((text.as_str(), messages.len()), ("", 1));
+        let long = format!("\x1e{{{}", "x".repeat(MESSAGE_LIMIT));
+        assert_eq!(parser.feed(&long).0, long);
     }
 
     #[test]
