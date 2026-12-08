@@ -31,6 +31,7 @@ fn main() {
             return;
         }
         ide_gpui::theme::init(cx);
+        ide_gpui::look::show_splash(cx);
         ide_gpui::keymap::bind(cx);
         let core = Backend::core(cx);
         let ended = ide_gpui::signals::on_terminate(move || {

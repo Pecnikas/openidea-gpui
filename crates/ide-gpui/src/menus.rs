@@ -231,6 +231,25 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(true, crate::modes::ToggleDistractionFreeMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::DistractionFree, window, cx)
+    });
+    on!(true, crate::modes::TogglePresentationMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Presentation, window, cx)
+    });
+    on!(true, crate::modes::ToggleZenMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Zen, window, cx)
+    });
+    on!(true, crate::wintabs::MergeAllWindows, |_this, window, _cx| window.merge_all_windows());
+    on!(true, crate::wintabs::MoveTabToNewWindow, |_this, window, _cx| window.move_tab_to_new_window());
+    on!(true, crate::wintabs::ShowAllTabs, |_this, window, _cx| window.toggle_window_tab_overview());
+    on!(true, crate::vim::ToggleVim, |this, _, cx| this.toggle_vim(cx));
+    on!(true, crate::vim::ReloadRc, |this, _, cx| this.reload_vimrc(cx));
+    on!(true, crate::tbdialog::CustomizeMainToolbar, |this, window, cx| this.customize_main_toolbar(window, cx));
+    on!(true, crate::modes::TogglePresentationAssistant, |this, _, cx| this.toggle_presentation_assistant(cx));
+    on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
+    on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
+    on!(true, crate::rainbow::ToggleMethodSeparators, |this, window, cx| this.toggle_editor_look(2, window, cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
     on!(true, crate::settings::OpenSettings, |this, window, cx| {
         crate::settings::open(this.backend().clone(), None, window, cx)
@@ -241,7 +260,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
 }
 
 fn tools() -> Vec<MenuItem> {
-    vec![
+    let mut items = vec![
         MenuItem::action("Project", ViewProject),
         MenuItem::action("Git", ViewGit),
         MenuItem::action("Problems", ViewProblems),
@@ -254,9 +273,19 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
+    ];
+    items.extend(crate::modes::menu_items());
+    items.push(MenuItem::action("Customize Main Toolbar\u{2026}", crate::tbdialog::CustomizeMainToolbar));
+    items.extend([
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
         MenuItem::action("Show Whitespaces", crate::viewopts::ToggleWhitespaces).checked(crate::viewopts::checks()[1]),
+        MenuItem::action("Rainbow Brackets", crate::rainbow::ToggleRainbowBrackets)
+            .checked(crate::rainbow::look().brackets),
+        MenuItem::action("Rainbow Indent Guides", crate::rainbow::ToggleRainbowIndentGuides)
+            .checked(crate::rainbow::look().guides),
+        MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
+            .checked(crate::rainbow::look().separators),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),
@@ -264,7 +293,8 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Zoom IDE In", crate::viewopts::ZoomIdeIn),
         MenuItem::action("Zoom IDE Out", crate::viewopts::ZoomIdeOut),
         MenuItem::action("Reset IDE Zoom", crate::viewopts::ZoomIdeReset),
-    ]
+    ]);
+    items
 }
 
 /// Items of the Debug menu; the debugger fills it.
@@ -305,7 +335,7 @@ pub fn menus() -> Vec<Menu> {
         run.push(MenuItem::separator());
         run.extend(debug);
     }
-    vec![
+    let mut menus = vec![
         menu(
             "OpenIDEA GPUI",
             vec![
@@ -427,5 +457,17 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),
-    ]
+    ];
+    menus.push(menu(
+        "Tools",
+        vec![
+            MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
+            MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
+        ],
+    ));
+    let window = crate::wintabs::menu_items();
+    if !window.is_empty() {
+        menus.push(menu("Window", window));
+    }
+    menus
 }
