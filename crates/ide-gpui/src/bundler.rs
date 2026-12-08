@@ -226,6 +226,8 @@ impl Bundle {
                 };
                 sink.emit(progress(Some("bundle install".into()), false));
                 let mut c = command(&bundle, &env, &dir, &gemfile, &["install"]);
+                // Its own process group, so Cancel also stops the compilers a native extension runs.
+                ide_core::process::own_group(&mut c);
                 let mut child = c
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
@@ -236,7 +238,7 @@ impl Bundle {
                 let flag = cancelled.clone();
                 let _cancel = ide_core::task::on_cancel(id, move || {
                     flag.store(true, Ordering::SeqCst);
-                    let _ = Command::new("kill").arg(child_id.to_string()).status();
+                    ide_core::process::kill_tree_of(child_id);
                 });
                 let errors = Arc::new(Mutex::new(Vec::<String>::new()));
                 let stderr = child.stderr.take().map(|err| {

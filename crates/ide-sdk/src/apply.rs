@@ -2273,6 +2273,12 @@ pub fn apply_to_run_configs(configs: &mut [RunConfig], root: &Path, s: &Settings
 /// (`root`) with no Python of its own (no interpreter setting, virtualenv or pin)
 /// runs on the primary project's (`fallback`) — the module SDK a member without its
 /// own inherits in IDEA. `None` keeps the configuration's own project.
+/// The bare launcher (`bundle`) a Ruby configuration's command was resolved from, kept so that applying settings again
+/// (at launch, after another Ruby was chosen) starts from it rather than from the Ruby chosen before.
+const DERIVED_RUBY_LAUNCHER: &str = "derivedRubyLauncher";
+/// The `PATH` applying settings gave a Ruby configuration, for the same reason.
+const DERIVED_RUBY_PATH: &str = "derivedRubyPath";
+
 pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback: Option<&Path>, s: &Settings) {
     let inherited = fallback.filter(|f| *f != root);
     // An interpreter whose executable is gone is skipped (like PyCharm's "Invalid"
@@ -2437,6 +2443,17 @@ pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback:
                 }
             }
             "ruby" | "rake" | "rspec" => {
+                // Listed before another Ruby was chosen: back to the bare launcher and no PATH of its own.
+                if let Some(name) = c.extras.params.remove(DERIVED_RUBY_LAUNCHER)
+                    && Path::new(&c.command).file_name().is_some_and(|n| *n == *exe(&name))
+                {
+                    c.command = name;
+                }
+                if let Some(path) = c.extras.params.remove(DERIVED_RUBY_PATH)
+                    && c.env.get("PATH") == Some(&path)
+                {
+                    c.env.remove("PATH");
+                }
                 if let Some(ruby) = &toolchain("ruby", &owner)
                     && let Some(bin) = crate::ruby::bin_dir_of(ruby)
                 {
@@ -2451,9 +2468,13 @@ pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback:
                         let exe = bin.join(exe(&name));
                         if exe.is_file() {
                             c.command = exe.to_string_lossy().into_owned();
+                            c.extras.params.insert(DERIVED_RUBY_LAUNCHER.into(), name);
                         }
                     }
-                    path_dirs.push(bin);
+                    if !c.env.contains_key("PATH") {
+                        c.env.insert("PATH".into(), path_with(&[bin.as_path()]));
+                        c.extras.params.insert(DERIVED_RUBY_PATH.into(), c.env["PATH"].clone());
+                    }
                 }
             }
             // JAR Application's default JRE is the project JDK; a chosen JRE is an absolute `java`.
@@ -2536,6 +2557,8 @@ pub fn without_derived_in(config: &RunConfig, root: &Path, fallback: Option<&Pat
         c
     };
     let mut out = config.clone();
+    out.extras.params.remove(DERIVED_RUBY_LAUNCHER);
+    out.extras.params.remove(DERIVED_RUBY_PATH);
     if out.extras.target.as_deref() == run_target(&out, s) {
         out.extras.target = None;
     }
