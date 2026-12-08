@@ -211,7 +211,7 @@ impl Render for GitBar {
             ctxpop::menu("git-popup-branch-menu", *at, &rows, pick, close, cx).into_any_element()
         });
         let section = |title: &'static str| {
-            div().px_2().pt_1().text_size(crate::theme::metrics::FS_SMALL).text_color(p.fg_muted).child(title)
+            div().px_2().pt_1().text_size(crate::theme::metrics::fs_small()).text_color(p.fg_muted).child(title)
         };
         // Submodules and nested repositories: each with the branch or commit it is on.
         let repositories: Vec<_> = if repositories.len() > 1 {

@@ -84,6 +84,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             RenameSymbol,
             FindReferences,
             GoToDefinition,
+            crate::lsp::GotoSourceDefinition,
+            crate::lsp::GotoProjectConfig,
+            crate::lsp::OpenTsServerLog,
+            crate::lsp::RestartTypeScriptService,
             ShowCompletions,
             DuplicateLine,
             DeleteLine,
@@ -101,10 +105,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             crate::templates::SurroundWith,
             crate::templates::SurroundWithLiveTemplate,
             OptimizeImports,
+            crate::actions::RemoveUnusedImports,
+            crate::actions::AddMissingImports,
+            crate::actions::FixAllProblems,
+            crate::actions::FixEslintProblems,
             JoinLines,
             ToggleCase,
             StartNewLine,
-            PasteFromHistory
+            PasteFromHistory,
+            CopyReference
         );
     }
     let project = ws.project().map(|p| p.trusted);
@@ -247,6 +256,23 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             this.open_local_history(path, cx);
         }
     });
+    on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::File, cx)
+    });
+    on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
+    on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::Package, cx)
+    });
+    macro_rules! go_module {
+        ($($action:ident $op:ident),*) => {$(
+            on!(project == Some(true), crate::golang::$action, |this, window, cx| {
+                if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
+                    this.go_module(crate::golang::ModOp::$op, path, window, cx)
+                }
+            });
+        )*};
+    }
+    go_module!(GoModTidy Tidy, GoModDownload Download, GoModVendor Vendor, GoWorkSync Sync, GoWorkUse Use);
     on!(true, RecentChanges, |this, window, cx| this.show_recent_changes(window, cx));
     on!(true, crate::viewopts::IncreaseFontSize, |this, _, cx| this.zoom_editors(1, cx));
     on!(true, crate::viewopts::DecreaseFontSize, |this, _, cx| this.zoom_editors(-1, cx));
@@ -257,14 +283,36 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(true, crate::modes::ToggleDistractionFreeMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::DistractionFree, window, cx)
+    });
+    on!(true, crate::modes::TogglePresentationMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Presentation, window, cx)
+    });
+    on!(true, crate::modes::ToggleZenMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Zen, window, cx)
+    });
+    on!(true, crate::wintabs::MergeAllWindows, |_this, window, _cx| window.merge_all_windows());
+    on!(true, crate::wintabs::MoveTabToNewWindow, |_this, window, _cx| window.move_tab_to_new_window());
+    on!(true, crate::wintabs::ShowAllTabs, |_this, window, _cx| window.toggle_window_tab_overview());
+    on!(true, crate::vim::ToggleVim, |this, _, cx| this.toggle_vim(cx));
+    on!(true, crate::vim::ReloadRc, |this, _, cx| this.reload_vimrc(cx));
+    on!(true, crate::tbdialog::CustomizeMainToolbar, |this, window, cx| this.customize_main_toolbar(window, cx));
+    on!(true, crate::modes::TogglePresentationAssistant, |this, _, cx| this.toggle_presentation_assistant(cx));
+    on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
+    on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
+    on!(true, crate::rainbow::ToggleMethodSeparators, |this, window, cx| this.toggle_editor_look(2, window, cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
+    on!(true, crate::settings::OpenSettings, |this, window, cx| {
+        crate::settings::open(this.backend().clone(), None, window, cx)
+    });
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
     crate::debug::attach(root, ws, cx)
 }
 
 fn tools() -> Vec<MenuItem> {
-    vec![
+    let mut items = vec![
         MenuItem::action("Project", ViewProject),
         MenuItem::action("Git", ViewGit),
         MenuItem::action("Problems", ViewProblems),
@@ -279,9 +327,19 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
+    ];
+    items.extend(crate::modes::menu_items());
+    items.push(MenuItem::action("Customize Main Toolbar\u{2026}", crate::tbdialog::CustomizeMainToolbar));
+    items.extend([
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
         MenuItem::action("Show Whitespaces", crate::viewopts::ToggleWhitespaces).checked(crate::viewopts::checks()[1]),
+        MenuItem::action("Rainbow Brackets", crate::rainbow::ToggleRainbowBrackets)
+            .checked(crate::rainbow::look().brackets),
+        MenuItem::action("Rainbow Indent Guides", crate::rainbow::ToggleRainbowIndentGuides)
+            .checked(crate::rainbow::look().guides),
+        MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
+            .checked(crate::rainbow::look().separators),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),
@@ -289,7 +347,8 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Zoom IDE In", crate::viewopts::ZoomIdeIn),
         MenuItem::action("Zoom IDE Out", crate::viewopts::ZoomIdeOut),
         MenuItem::action("Reset IDE Zoom", crate::viewopts::ZoomIdeReset),
-    ]
+    ]);
+    items
 }
 
 /// Items of the Debug menu; the debugger fills it.
@@ -330,8 +389,15 @@ pub fn menus() -> Vec<Menu> {
         run.push(MenuItem::separator());
         run.extend(debug);
     }
-    vec![
-        menu("OpenIDEA GPUI", vec![MenuItem::action("Quit", Quit)]),
+    let mut menus = vec![
+        menu(
+            "OpenIDEA GPUI",
+            vec![
+                MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Quit", Quit),
+            ],
+        ),
         menu(
             "File",
             vec![
@@ -339,6 +405,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
                 MenuItem::action("Get from Version Control\u{2026}", GetFromVcs),
+                MenuItem::separator(),
+                MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
@@ -354,6 +422,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Cut", Cut),
                 MenuItem::action("Copy", Copy),
+                MenuItem::action("Copy Reference", CopyReference),
                 MenuItem::action("Paste", Paste),
                 MenuItem::action("Paste from History\u{2026}", PasteFromHistory),
                 MenuItem::action("Select All", SelectAll),
@@ -380,7 +449,10 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("File Structure", FileStructure),
                 MenuItem::separator(),
                 MenuItem::action("Go to Definition", GoToDefinition),
+                MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
+                MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),
@@ -392,6 +464,12 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
                 MenuItem::action("Optimize Imports", OptimizeImports),
+                MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),
+                MenuItem::action("Remove Unused Imports", crate::actions::RemoveUnusedImports),
+                MenuItem::action("Add Missing Imports", crate::actions::AddMissingImports),
+                MenuItem::action("Fix All Problems in File", crate::actions::FixAllProblems),
+                MenuItem::action("Fix ESLint Problems", crate::actions::FixEslintProblems),
+                MenuItem::action("Restart TypeScript Service", crate::lsp::RestartTypeScriptService),
                 MenuItem::action("Completion", ShowCompletions),
                 MenuItem::action("Insert Live Template\u{2026}", crate::templates::InsertLiveTemplate),
                 MenuItem::action("Surround With\u{2026}", crate::templates::SurroundWith),
@@ -443,5 +521,17 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Initialize Repository", GitInit),
             ],
         ),
-    ]
+    ];
+    menus.push(menu(
+        "Tools",
+        vec![
+            MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
+            MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
+        ],
+    ));
+    let window = crate::wintabs::menu_items();
+    if !window.is_empty() {
+        menus.push(menu("Window", window));
+    }
+    menus
 }

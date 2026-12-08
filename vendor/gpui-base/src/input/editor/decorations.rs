@@ -16,6 +16,8 @@ pub enum RangeDecorationStyle {
     /// Draw a continuous one-pixel frame around the visual range.
     #[default]
     Frame,
+    /// OpenIDEA: a one-pixel line over the first visual row of the range, across the text area.
+    Rule,
 }
 
 /// A geometric decoration over a UTF-8 byte range.
@@ -276,6 +278,13 @@ impl TextDecorationCollection {
                     .map(|decoration| decoration.range.clone())
                     .collect()
             })
+            .unwrap_or_default()
+    }
+
+    /// OpenIDEA: the decorations of this collection with their styles.
+    pub fn get(&self, cx: &App) -> Vec<TextDecoration> {
+        self.state
+            .read_with(cx, |state, _| state.extras.decorations.get(self.id).unwrap_or_default().to_vec())
             .unwrap_or_default()
     }
 }

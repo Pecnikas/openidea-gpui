@@ -287,8 +287,9 @@ pub struct Workspace {
     pinned: std::collections::HashSet<ToolId>,
     more: Option<Point<Pixels>>,
     stripe_menu: Option<(ToolId, Point<Pixels>)>,
-    gear: Option<Point<Pixels>>,
-    toolbar_menu: Option<Point<Pixels>>,
+    pub(crate) gear: Option<Point<Pixels>>,
+    pub(crate) toolbar_menu: Option<Point<Pixels>>,
+    pub(crate) toolbar_dialog: Option<WeakEntity<crate::tbdialog::ToolbarDialog>>,
     /// View > Recent Changes: where the list stands and its entries (newest first).
     recent: Option<(Point<Pixels>, Vec<ide_workspace::HistoryEntry>)>,
     recent_marked: Option<PathBuf>,
@@ -301,6 +302,12 @@ pub struct Workspace {
     session_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
+    pub(crate) view_mode: crate::modes::Mode,
+    pub(crate) presentation_zoom: Option<i32>,
+    pub(crate) assistant_on: bool,
+    pub(crate) assistant_seconds: u32,
+    pub(crate) presented: Option<(crate::modes::Presented, Task<()>)>,
+    pub(crate) presented_count: u64,
 }
 
 impl Workspace {
@@ -469,12 +476,8 @@ impl Workspace {
                         term.update(cx, |t, cx| t.new_tab_in(None, Some(dir), window, cx))
                     });
                 }
-                TreeEvent::Run(config) => {
-                    let run = this.run_bar.read(cx).run().clone();
-                    this.show_tool(ToolId::Run, cx);
-                    let config = (**config).clone();
-                    cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
-                }
+                TreeEvent::Run(config) => this.run_config((**config).clone(), cx),
+                TreeEvent::GoModule(op, path) => this.go_module(*op, path.clone(), window, cx),
                 TreeEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
@@ -518,7 +521,7 @@ impl Workspace {
                     this.save_session(cx);
                 }
             }),
-            cx.observe_keystrokes(|this, _, _, _| this.double_shift.key()),
+            cx.observe_keystrokes(|this, ev, _, _| this.double_shift.key(&ev.keystroke.key)),
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
@@ -548,6 +551,7 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&intel, window, |this, _, event: &IntelEvent, window, cx| match event {
+                IntelEvent::Open(path, _) if path.is_dir() => this.open_folder(path.clone(), window, cx),
                 IntelEvent::Open(path, pos) => this.open_file(path.clone(), *pos, window, cx),
                 IntelEvent::Show(tool) => this.show_tool(*tool, cx),
                 IntelEvent::QuickFixes(path, pos) => {
@@ -613,6 +617,7 @@ impl Workspace {
                 this.focus.focus(window, cx);
             }),
         ];
+        let assistant = Backend::appearance(cx).map(|a| a.presentation_assistant).unwrap_or_default();
         let mut this = Self {
             focus: cx.focus_handle(),
             backend,
@@ -659,6 +664,7 @@ impl Workspace {
             stripe_menu: None,
             gear: None,
             toolbar_menu: None,
+            toolbar_dialog: None,
             recent: None,
             recent_marked: None,
             maximized: None,
@@ -669,7 +675,20 @@ impl Workspace {
             session_task: None,
             _subscriptions: subscriptions,
             gfx: crate::gfx::Quiet::default(),
+            view_mode: crate::modes::Mode::Normal,
+            presentation_zoom: None,
+            assistant_on: assistant.enabled,
+            assistant_seconds: assistant.duration_seconds,
+            presented: None,
+            presented_count: 0,
         };
+        crate::modes::set_assistant(assistant.enabled);
+        crate::vim::install(cx);
+        this._subscriptions.push(cx.observe_keystrokes(|this, event, _, cx| {
+            let Some(action) = event.action.as_ref() else { return };
+            let keystroke = crate::ctxmenu::keystroke_label(&event.keystroke);
+            this.present(action.as_ref(), Some(keystroke), cx);
+        }));
         window.focus(&this.focus, cx);
         let weak = cx.entity().downgrade();
         window
@@ -966,6 +985,89 @@ impl Workspace {
     }
 
     /// View > Recent Changes: the project's latest Local History events; choosing one opens its history.
+    /// Runs `config` in the Run window, as the play icons do.
+    pub fn run_config(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        let run = self.run_bar.read(cx).run().clone();
+        self.show_tool(ToolId::Run, cx);
+        cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+    }
+
+    /// Go Generate File / Package on the active editor's file.
+    pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
+        let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+            self.run_config(config, cx);
+        }
+    }
+
+    /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
+    pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let task = self.backend.call_trusted(cx, move |_, _| async move {
+            tokio::task::spawn_blocking(move || crate::golint::run(&root))
+                .await
+                .map_err(|e| ide_core::IdeError::unavailable(e.to_string()))?
+        });
+        let events = self.backend.events.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(issues) => {
+                    let gone = crate::golint::remember(&issues);
+                    let count: usize = issues.values().map(Vec::len).sum();
+                    events.update(cx, |_, cx| {
+                        let empty = gone.into_iter().map(|p| (p, Vec::new()));
+                        for (path, items) in empty.chain(issues) {
+                            let source = crate::golint::SOURCE.to_owned();
+                            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }));
+                        }
+                    });
+                    if count == 0 {
+                        this.notify(Level::Info, "golangci-lint found no issues", cx);
+                    } else {
+                        this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
+                        this.show_tool(ToolId::Problems, cx);
+                    }
+                }
+                Err(e) => this.notify(Level::Error, e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
+    pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if op != crate::golang::ModOp::Use {
+            if op == crate::golang::ModOp::Tidy {
+                for view in self.editors.read(cx).tabs().to_vec() {
+                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
+                }
+            }
+            if let Some(config) = crate::golang::module_command(op, &path, None) {
+                self.run_config(config, cx);
+            }
+            return;
+        }
+        let ws = cx.entity();
+        let prompt = crate::prompt::Prompt {
+            title: "Add Directory to Go Workspace".into(),
+            body: "Module directory: relative to go.work, or an absolute folder that holds a go.mod.".into(),
+            input: Some("./".into()),
+            choices: vec![
+                crate::prompt::Choice::new("Add", move |answer, _, cx| {
+                    let config = answer.and_then(|d| crate::golang::module_command(op, &path, Some(&d)));
+                    if let Some(config) = config {
+                        ws.update(cx, |w, cx| w.run_config(config, cx));
+                    }
+                })
+                .primary(),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
     pub fn show_recent_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
         let list = self.git(cx).read(cx).read_history(root.clone(), cx);
@@ -1056,6 +1158,20 @@ impl Workspace {
 
     pub fn open_file(&mut self, path: PathBuf, pos: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
         self.editors.update(cx, |area, cx| area.open(path, pos, window, cx));
+    }
+
+    /// A folder a navigation ended in (a `go.mod` replace target): shown open in the Project tree; one outside the
+    /// project (the module cache) opens its `go.mod`.
+    pub fn open_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.project.as_ref().map(|p| p.root.clone());
+        if root.as_ref().is_some_and(|r| dir.starts_with(r)) {
+            self.show_tool(ToolId::Project, cx);
+            self.tree.update(cx, |t, cx| t.open_folder(&dir, window, cx));
+        } else if dir.join("go.mod").is_file() {
+            self.open_file(dir.join("go.mod"), None, window, cx);
+        } else {
+            self.notify(Level::Info, format!("{} is outside the project", dir.display()), cx);
+        }
     }
 
     /// Opens `path`, then runs the editor command on it once the host holds its text.
@@ -1258,18 +1374,47 @@ impl Workspace {
             .call(cx, move |host, w| async move {
                 use ide_host::ops::project::settings_set;
                 use ide_workspace::SettingsScope::Global;
-                settings_set(&host, &w, Global, "appearance.theme".into(), id)?;
-                settings_set(&host, &w, Global, "appearance.syncWithOs".into(), "false".into()).map(drop)
+                // The theme last: once it is stored, so is the rest.
+                settings_set(&host, &w, Global, "appearance.syncWithOs".into(), "false".into())?;
+                settings_set(&host, &w, Global, "appearance.theme".into(), id).map(drop)
             })
             .detach();
         self.gear = None;
         cx.notify();
     }
 
+    /// Appearance › "Adjust colors for red-green vision deficiency": flips `appearance.redGreenVision` and stores it.
+    pub fn toggle_red_green(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut setting = cx.global::<theme::Setting>().clone();
+        setting.red_green = !setting.red_green;
+        let on = setting.red_green.to_string();
+        theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_host::ops::project::settings_set;
+                use ide_workspace::SettingsScope::Global;
+                settings_set(&host, &w, Global, "appearance.redGreenVision".into(), on).map(drop)
+            })
+            .detach();
+        self.gear = None;
+        cx.refresh_windows();
+    }
+
     /// Customize Main Toolbar: shows or hides the widget `id` (`None` restores the default toolbar) and stores `appearance.mainToolbar`.
     fn customize_toolbar(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = cx.global::<theme::Setting>().main_toolbar.clone();
+        self.set_main_toolbar(id.map(|id| toolbar::toggle(saved.as_ref(), id)), window, cx);
+    }
+
+    /// Saves the title bar layout (`appearance.mainToolbar`); `None` is the default one.
+    pub fn set_main_toolbar(
+        &mut self,
+        layout: Option<ide_core::settings::MainToolbarSettings>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut setting = cx.global::<theme::Setting>().clone();
-        setting.main_toolbar = id.map(|id| toolbar::toggle(setting.main_toolbar.as_ref(), id));
+        setting.main_toolbar = layout;
         let json = serde_json::to_string(&setting.main_toolbar).unwrap_or_else(|_| "null".into());
         theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
         self.backend
@@ -1294,11 +1439,15 @@ impl Workspace {
             .map(|(i, (id, label, _))| Row::item(base + i, *label).active(toolbar::shown(&layout, id)))
             .collect();
         rows.push(Row::Sep);
+        rows.push(Row::item(base + 101, "Customize Toolbar\u{2026}"));
         rows.push(Row::item(base + 100, "Reset to Default"));
         rows
     }
 
     fn pick_toolbar(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if id == 101 {
+            return self.customize_main_toolbar(window, cx);
+        }
         let widget = (id < 100).then(|| toolbar::WIDGETS[id % 10].0);
         self.customize_toolbar(widget, window, cx);
     }
@@ -1424,8 +1573,9 @@ impl Workspace {
         match event {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
-                if let Some(a) = Backend::appearance(cx) {
-                    let setting = theme::Setting::from(&a);
+                crate::settings::keymap::sync(cx);
+                if let Some(all) = Backend::settings(cx) {
+                    let setting = theme::Setting::from_settings(&all);
                     if setting != *cx.global::<theme::Setting>() {
                         let compact = setting.compact_mode != theme::compact();
                         theme::set_setting(setting, cx.window_appearance() == WindowAppearance::Dark, cx);
@@ -1441,6 +1591,11 @@ impl Workspace {
                     }
                 }
             }
+            // A language server shows a file (vtsls' project configuration and server log) or a web page.
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, .. }) => match path {
+                Some(path) => self.open_file(path.to_path_buf(), selection.map(|s| s.start), window, cx),
+                None => cx.open_url(uri),
+            },
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
@@ -1575,6 +1730,12 @@ impl Workspace {
     }
 
     /// The windows that are open, oldest first.
+    /// The workspace of `window`.
+    pub fn of_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
+        let handle = window.window_handle();
+        Workspace::live(cx).into_iter().find(|(h, _)| *h == handle).and_then(|(_, ws)| ws.upgrade())
+    }
+
     pub fn open_windows(cx: &App) -> Vec<WeakEntity<Workspace>> {
         Workspace::live(cx).into_iter().map(|(_, ws)| ws).collect()
     }
@@ -2057,7 +2218,7 @@ impl Workspace {
             .justify_between()
             .pl(px(12.))
             .pr(px(8.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_strong)
             .on_mouse_down(
                 MouseButton::Left,
@@ -2136,6 +2297,7 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.gfx.drawn(window, cx);
+        crate::look::close_splash(window, cx);
         let hidden = *self.slot(ToolId::Project) != Some(ToolId::Project);
         self.editors.update(cx, |a, _| a.project_hidden = hidden);
         let p = *theme::palette(cx);
@@ -2148,7 +2310,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(p.frame)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
@@ -2251,7 +2413,7 @@ impl Render for Workspace {
         let root = crate::menus::attach(root, self, cx);
         let Some(project) = &self.project else {
             return root
-                .child(crate::titlebar::bar(window, cx))
+                .child(crate::titlebar::bar(window, None, cx))
                 .child(div().flex_1().min_h_0().child(self.welcome.clone()))
                 .child(self.overlay.clone());
         };
@@ -2319,7 +2481,8 @@ impl Render for Workspace {
                         })),
                 );
         }
-        let title = crate::titlebar::bar(window, cx).child(row);
+        let name = project.root.file_name().map(|n| n.to_string_lossy().into_owned());
+        let title = crate::titlebar::bar(window, name.as_deref(), cx).child(row);
         let strip = |buttons: Vec<_>| div().flex().flex_col().gap(px(10.)).children(buttons);
         let shown = |t: &ToolId| {
             self.pinned.contains(t) || [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t))
@@ -2447,24 +2610,52 @@ impl Render for Workspace {
         });
         let gear_menu = self.gear.map(|at| {
             let current = cx.global::<theme::Setting>().clone();
-            let shown = if current.is_dark(false) { "dark" } else { "light" };
-            let themes = vec![
-                crate::ctxpop::Row::item(0, "Islands Light").active(shown == "light"),
-                crate::ctxpop::Row::item(1, "Islands Dark").active(shown == "dark"),
-            ];
+            let shown = current.theme_id(window.appearance() == WindowAppearance::Dark);
+            let mut themes: Vec<_> = theme::BUILTIN_THEMES
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label, _))| crate::ctxpop::Row::item(i, *label).active(shown == *id))
+                .collect();
+            themes.push(crate::ctxpop::Row::Sep);
+            themes.push(
+                crate::ctxpop::Row::item(theme::BUILTIN_THEMES.len(), "Red-Green Vision").active(current.red_green),
+            );
             let (pick, close) = (me.clone(), me.clone());
             crate::ctxpop::menu(
                 "gear-menu",
                 at,
                 &[
                     crate::ctxpop::Row::Sub { label: "Theme".into(), rows: themes },
-                    crate::ctxpop::Row::Sub { label: "Customize Main Toolbar".into(), rows: Self::toolbar_rows(10, cx) },
+                    crate::ctxpop::Row::Sub {
+                        label: "Customize Main Toolbar".into(),
+                        rows: Self::toolbar_rows(10, cx),
+                    },
+                    crate::ctxpop::Row::Sub {
+                        label: "Background Image".into(),
+                        rows: vec![
+                            crate::ctxpop::Row::item(8, "Set Background Image\u{2026}"),
+                            crate::ctxpop::Row::item(9, "Remove Background Image")
+                                .when(!current.background.path.is_empty()),
+                        ],
+                    },
                 ],
                 move |id| {
                     let ws = pick.clone();
                     Box::new(move |_, window, cx| {
-                        ws.update(cx, |w, cx| {
-                            if id < 2 { w.choose_theme(["light", "dark"][id], window, cx) } else { w.pick_toolbar(id - 10, window, cx) }
+                        ws.update(cx, |w, cx| match id {
+                            _ if id < theme::BUILTIN_THEMES.len() => {
+                                w.choose_theme(theme::BUILTIN_THEMES[id].0, window, cx)
+                            }
+                            8 => {
+                                w.gear = None;
+                                w.choose_background_image(window, cx)
+                            }
+                            9 => {
+                                w.gear = None;
+                                w.set_background_image(None, window, cx)
+                            }
+                            _ if id < 10 => w.toggle_red_green(window, cx),
+                            _ => w.pick_toolbar(id - 10, window, cx),
                         })
                     })
                 },
@@ -2640,6 +2831,43 @@ impl Render for Workspace {
                 cx.notify();
             }
         }
+        if self.view_mode.hides_chrome() {
+            // The layout state is left alone, so leaving the mode brings back what it hid.
+            let columns = ide_host::ops::project::settings_get_global(&self.backend.host)
+                .editor
+                .appearance
+                .distraction_free_width;
+            let column = crate::modes::column_width(columns);
+            return root
+                .child(crate::titlebar::bar(window, name.as_deref(), cx))
+                .child(
+                    div()
+                        .debug_selector(|| "distraction-free".into())
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_row()
+                        .justify_center()
+                        .pb(metrics::island_gap())
+                        .child(
+                            div()
+                                .debug_selector(|| "distraction-free-column".into())
+                                .h_full()
+                                .w(column)
+                                .max_w_full()
+                                .overflow_hidden()
+                                .rounded(metrics::island_radius())
+                                .bg(p.island)
+                                .child(self.editors.clone()),
+                        ),
+                )
+                .children(crate::look::background(cx.global::<theme::Setting>()))
+                .child(self.quick.clone())
+                .child(self.everywhere.clone())
+                .child(self.find_popup.clone())
+                .children(self.assistant_popup(cx))
+                .child(self.overlay.clone());
+        }
         root.child(title)
             .children(banner)
             .child(
@@ -2677,7 +2905,8 @@ impl Render for Workspace {
                     ))
                     .children(right_strip),
             )
-            .child(self.status_bar.clone())
+            .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
+            .children(crate::look::background(cx.global::<theme::Setting>()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)
@@ -2690,6 +2919,7 @@ impl Render for Workspace {
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
             .child(self.conflicts.clone())
+            .children(self.assistant_popup(cx))
             .child(self.overlay.clone())
     }
 }

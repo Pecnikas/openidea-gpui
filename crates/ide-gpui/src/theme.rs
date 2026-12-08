@@ -36,8 +36,36 @@ pub fn gutter_style(p: &Palette) -> GutterStyle {
 }
 
 thread_local! {
+    static CODE_FONT_IN_USE: std::cell::RefCell<(gpui_kit::SharedString, f32)> =
+        const { std::cell::RefCell::new((gpui_kit::SharedString::new_static(CODE_FONT), DEFAULT_CODE_FONT_SIZE)) };
+    static UI_FONT_IN_USE: std::cell::RefCell<(gpui_kit::SharedString, f32)> =
+        const { std::cell::RefCell::new((gpui_kit::SharedString::new_static(UI_FONT), DEFAULT_UI_FONT_SIZE)) };
     static COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ZOOM: std::cell::Cell<u32> = const { std::cell::Cell::new(100) };
+    static GENERATION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the palettes installed; views that cache colours compare it to know the theme changed.
+pub fn generation() -> u32 {
+    GENERATION.get()
+}
+
+/// The UI text size of the theme, and the range of `appearance.uiFontSize` (web: `LIMITS.uiFontSize`).
+pub const DEFAULT_UI_FONT_SIZE: f32 = 13.;
+pub const UI_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=18.0;
+
+/// The editor text size of the theme, and the range of `editor.fontSize`.
+pub const DEFAULT_CODE_FONT_SIZE: f32 = 13.;
+pub const CODE_FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
+
+/// The editor font family and size in effect (`editor.fontFamily`, `editor.fontSize`); UI thread only.
+pub fn code_font() -> (gpui_kit::SharedString, f32) {
+    CODE_FONT_IN_USE.with_borrow(Clone::clone)
+}
+
+/// The UI font family and size in effect; read by the UI thread only.
+pub fn ui_font() -> (gpui_kit::SharedString, f32) {
+    UI_FONT_IN_USE.with_borrow(Clone::clone)
 }
 
 /// The IDE zoom range in percent, as the web's `ZOOM_STEPS`.
@@ -128,14 +156,22 @@ pub mod metrics {
     pub const TOOLTIP_RADIUS: Pixels = px(6.);
     /// Indent per tree level.
     pub const TREE_INDENT: Pixels = px(20.);
-    /// Base text size.
-    pub const FS_UI: Pixels = px(13.);
-    /// Small text (stripe labels, secondary text).
-    pub const FS_SMALL: Pixels = px(12.);
-    /// Tiny text.
-    pub const FS_TINY: Pixels = px(11.);
-    /// Editor text size.
-    pub const FS_CODE: Pixels = px(13.);
+    /// Base text size: `appearance.uiFontSize` while "Use custom font" is on, else 13.
+    pub fn fs_ui() -> Pixels {
+        px(super::ui_font().1)
+    }
+    /// Small text (stripe labels, secondary text), one point under [`fs_ui`].
+    pub fn fs_small() -> Pixels {
+        px(super::ui_font().1 - 1.)
+    }
+    /// Tiny text, two points under [`fs_ui`].
+    pub fn fs_tiny() -> Pixels {
+        px(super::ui_font().1 - 2.)
+    }
+    /// Editor text size (`editor.fontSize`), before the editor zoom.
+    pub fn fs_code() -> Pixels {
+        px(super::code_font().1)
+    }
     /// Editor line height.
     pub const LH_CODE: Pixels = px(22.);
     /// Icon edge in rows, tabs and buttons.
@@ -346,12 +382,359 @@ palette! {
     ansi_green: h(0x5c962c), h(0x367a29);
     /// Blue of the run console.
     ansi_blue: h(0x3993d4), h(0x3866d1);
+    /// Rainbow brackets by depth (`--syn-bracket-1..5`).
+    bracket_1: h(0xe8c25b), h(0x0431fa);
+    bracket_2: h(0xd78bd6), h(0x319331);
+    bracket_3: h(0x4ea7f0), h(0x7b3814);
+    bracket_4: h(0x6fc28b), h(0xa3157f);
+    bracket_5: h(0xe5906f), h(0x00737d);
+    /// Rainbow indent guides by level (`--syn-rainbow-1..5`).
+    rainbow_1: h(0x6fafbd), h(0x9b3b6a);
+    rainbow_2: h(0xd79b6e), h(0x114d77);
+    rainbow_3: h(0x9fbf6b), h(0x9c6a2c);
+    rainbow_4: h(0xc98bc6), h(0x005910);
+    rainbow_5: h(0x8e9cf0), h(0xbc5150);
 }
 
 impl Global for Palette {}
 
+/// The built-in themes as the web's `BUILTIN_THEMES`: id, label and whether it is dark.
+pub const BUILTIN_THEMES: [(&str, &str, bool); 5] = [
+    ("light", "Islands Light", false),
+    ("dark", "Islands Dark", true),
+    ("dark-hc", "High Contrast", true),
+    ("solarized-light", "Solarized Light", false),
+    ("solarized-dark", "Solarized Dark", true),
+];
+
+/// The built-in theme `id` names, or the Islands theme of its kind for an unknown id (a plugin theme
+/// falls back to its base, as on the web).
+pub fn builtin(id: &str) -> (&'static str, &'static str, bool) {
+    BUILTIN_THEMES.iter().copied().find(|t| t.0 == id).unwrap_or(if id.starts_with("dark") {
+        BUILTIN_THEMES[1]
+    } else {
+        BUILTIN_THEMES[0]
+    })
+}
+
+/// Mixes `by` (0–1) of `with` into `base`, as CSS `color-mix(in srgb, with by%, base)`.
+fn mix(base: Hsla, with: Hsla, by: f32) -> Hsla {
+    let (a, b) = (Rgba::from(base), Rgba::from(with));
+    Rgba { r: a.r + (b.r - a.r) * by, g: a.g + (b.g - a.g) * by, b: a.b + (b.b - a.b) * by, a: 1. }.into()
+}
+
+/// The roles of a Solarized palette (`--palette-*` of `tokens.css`).
+struct Solarized {
+    bg: u32,
+    panel: u32,
+    popup: u32,
+    fg: u32,
+    hover: u32,
+    selection: u32,
+    editor_selection: u32,
+}
+
+const YELLOW: u32 = 0xb58900;
+const ORANGE: u32 = 0xcb4b16;
+const RED: u32 = 0xdc322f;
+const MAGENTA: u32 = 0xd33682;
+const BLUE: u32 = 0x268bd2;
+const CYAN: u32 = 0x2aa198;
+const GREEN: u32 = 0x859900;
+
+fn solarized(dark: bool) -> Palette {
+    let s = if dark {
+        Solarized {
+            bg: 0x002b36,
+            panel: 0x073642,
+            popup: 0x073642,
+            fg: 0x839496,
+            hover: 0x0b4053,
+            selection: 0x10506d,
+            editor_selection: 0x073642,
+        }
+    } else {
+        Solarized {
+            bg: 0xfdf6e3,
+            panel: 0xeee8d5,
+            popup: 0xfdf6e3,
+            fg: 0x657b83,
+            hover: 0xe4ddc8,
+            selection: 0xc2d3d4,
+            editor_selection: 0xeee8d5,
+        }
+    };
+    let (bg, panel, fg, muted) = (h(s.bg), h(s.panel), h(s.fg), h(s.fg));
+    let (hover, selection, border) = (h(s.hover), h(s.selection), h(s.panel));
+    let tint = |c: u32, by: f32| mix(bg, h(c), by);
+    let alpha = |c: Hsla, a: f32| Hsla { a, ..c };
+    Palette {
+        frame: panel,
+        island: bg,
+        elev: panel,
+        popup: h(s.popup),
+        dialog: bg,
+        scrim: alpha(bg, 0.68),
+        hover,
+        selected: selection,
+        selected_inactive: hover,
+        tab_selected: selection,
+        tab_selected_border: h(BLUE),
+        tab_hover: hover,
+        control: bg,
+        control_hover: hover,
+        stripe_hover: hover,
+        stripe_selected: selection,
+        toolbar_hover: hover,
+        tooltip_bg: h(s.popup),
+        tooltip_fg: fg,
+        tooltip_border: border,
+        counter_bg: h(BLUE),
+        counter_fg: h(0x002b36),
+        border,
+        border_popup: border,
+        border_strong: muted,
+        fg_strong: fg,
+        fg,
+        fg_secondary: muted,
+        fg_muted: muted,
+        fg_subtle: muted,
+        fg_faint: muted,
+        fg_icon: fg,
+        fg_stripe_label: fg,
+        accent: h(BLUE),
+        on_accent: h(0x002b36),
+        link: h(BLUE),
+        completion_match: h(BLUE),
+        danger: h(RED),
+        warning: h(YELLOW),
+        success: h(GREEN),
+        info: h(BLUE),
+        feedback_info: tint(BLUE, 0.12),
+        feedback_error: tint(RED, 0.12),
+        feedback_warning: tint(YELLOW, 0.12),
+        feedback_success: tint(GREEN, 0.12),
+        feedback_info_border: tint(BLUE, 0.55),
+        feedback_error_border: tint(RED, 0.55),
+        feedback_warning_border: tint(YELLOW, 0.55),
+        feedback_success_border: tint(GREEN, 0.55),
+        vcs_modified: h(BLUE),
+        vcs_added: h(GREEN),
+        vcs_deleted: muted,
+        diff_modified_stripe: tint(BLUE, 0.5),
+        diff_inserted_stripe: tint(GREEN, 0.5),
+        diff_deleted_stripe: tint(s.fg, 0.35),
+        vcs_untracked: h(RED),
+        vcs_ignored: h(YELLOW),
+        vcs_conflict: h(RED),
+        editor_fg: fg,
+        caret: h(BLUE),
+        current_line: panel,
+        line_number: muted,
+        line_number_current: fg,
+        border_gutter: border,
+        indent_guide: border,
+        selection: h(s.editor_selection),
+        selection_inactive: h(s.editor_selection),
+        matched_brace: selection,
+        identifier_read: selection,
+        identifier_write: tint(RED, 0.12),
+        search_result: tint(YELLOW, 0.22),
+        search_match: tint(YELLOW, 0.22),
+        search_match_current: tint(YELLOW, 0.36),
+        fold_placeholder: panel,
+        inlay_fg: muted,
+        inlay_bg: panel,
+        debug_line: tint(BLUE, 0.12),
+        breakpoint_line: tint(RED, 0.12),
+        wave_error: h(RED),
+        wave_warning: h(YELLOW),
+        gutter_modified: h(BLUE),
+        gutter_added: h(GREEN),
+        gutter_deleted: h(RED),
+        scrollbar: alpha(fg, 0.24),
+        scrollbar_hover: alpha(fg, 0.42),
+        ansi_red: h(RED),
+        ansi_green: h(GREEN),
+        ansi_blue: h(BLUE),
+        bracket_1: h(YELLOW),
+        bracket_2: h(MAGENTA),
+        bracket_3: h(BLUE),
+        bracket_4: h(GREEN),
+        bracket_5: h(ORANGE),
+        rainbow_1: h(CYAN),
+        rainbow_2: h(ORANGE),
+        rainbow_3: h(GREEN),
+        rainbow_4: h(MAGENTA),
+        rainbow_5: h(BLUE),
+    }
+}
+
+/// High Contrast (`[data-theme="dark-hc"]`): brighter text and lines on a deeper background.
+fn high_contrast() -> Palette {
+    Palette {
+        frame: h(0x1a1b1e),
+        island: h(0x000000),
+        elev: h(0x0e0f11),
+        popup: h(0x111214),
+        dialog: h(0x0e0f11),
+        scrim: ha(0x00000099),
+        hover: h(0x1c1e22),
+        selected: h(0x1f3a73),
+        selected_inactive: h(0x33353b),
+        tab_selected: h(0x1f3a73),
+        tab_selected_border: h(0x8fb3ff),
+        tab_hover: ha(0xffffff24),
+        control: h(0x1c1e22),
+        control_hover: h(0x26292e),
+        stripe_hover: ha(0xffffff24),
+        stripe_selected: ha(0xffffff38),
+        toolbar_hover: ha(0xffffff24),
+        tooltip_bg: h(0x24262b),
+        tooltip_fg: h(0xffffff),
+        tooltip_border: h(0x6f737a),
+        counter_bg: h(0xb6b8be),
+        counter_fg: h(0x000000),
+        border: h(0x45474d),
+        border_popup: h(0x55585f),
+        border_strong: h(0x6f737a),
+        fg_strong: h(0xffffff),
+        fg: h(0xe3e4e8),
+        fg_secondary: h(0xccced3),
+        fg_muted: h(0xb6b8be),
+        fg_subtle: h(0x9fa2a9),
+        fg_faint: h(0x8b8e95),
+        fg_icon: h(0xe3e4e8),
+        fg_stripe_label: h(0xccced3),
+        accent: h(0x8fb3ff),
+        on_accent: h(0x000000),
+        link: h(0xa7c5ff),
+        completion_match: h(0x8fb3ff),
+        danger: h(0xff9b9f),
+        warning: h(0xf2c55c),
+        success: h(0x8ec39d),
+        info: h(0x92b7ff),
+        feedback_info: h(0x1b2c52),
+        feedback_error: h(0x4d1f24),
+        feedback_warning: h(0x3d2c17),
+        feedback_success: h(0x1a3323),
+        feedback_info_border: h(0x4a6fb8),
+        feedback_error_border: h(0xa0464e),
+        feedback_warning_border: h(0x8c6227),
+        feedback_success_border: h(0x3d7a52),
+        vcs_modified: h(0x92c3ff),
+        vcs_added: h(0x8ed694),
+        vcs_deleted: h(0xa5a8ae),
+        diff_modified_stripe: h(0x1aabff),
+        diff_inserted_stripe: h(0x009924),
+        diff_deleted_stripe: h(0xa66a32),
+        vcs_untracked: h(0xffaaa5),
+        vcs_ignored: h(0xe5b48c),
+        vcs_conflict: h(0xff8f8a),
+        editor_fg: h(0xe3e4e8),
+        caret: h(0xffffff),
+        current_line: h(0x131418),
+        line_number: h(0x8b8e95),
+        line_number_current: h(0xe3e4e8),
+        border_gutter: h(0x45474d),
+        indent_guide: h(0x45474d),
+        selection: h(0x2a5bb8),
+        selection_inactive: h(0x1f3f7a),
+        matched_brace: h(0x55585f),
+        identifier_read: h(0x3f4a44),
+        identifier_write: h(0x553840),
+        search_result: h(0x146a7d),
+        // The editor text keeps its colour on a find match, so the web's bright fill is darkened to stay readable.
+        search_match: h(0x7a6420),
+        search_match_current: h(0x9c7f1f),
+        fold_placeholder: h(0x33353b),
+        inlay_fg: h(0xccced3),
+        inlay_bg: h(0x33353b),
+        debug_line: h(0x1b2c52),
+        breakpoint_line: h(0x4d1f28),
+        wave_error: h(0xff6b78),
+        wave_warning: h(0xffd36b),
+        gutter_modified: h(0x6e95e8),
+        gutter_added: h(0x6fb875),
+        gutter_deleted: h(0xa5a8ae),
+        scrollbar: ha(0xffffff4d),
+        scrollbar_hover: ha(0xffffff80),
+        ansi_red: h(0xff6b68),
+        ansi_green: h(0x7ac74f),
+        ansi_blue: h(0x5aaaf0),
+        bracket_1: h(0xffd700),
+        bracket_2: h(0xee90ee),
+        bracket_3: h(0x87cefa),
+        bracket_4: h(0x8fef8f),
+        bracket_5: h(0xffa07a),
+        rainbow_1: h(0x8fd0de),
+        rainbow_2: h(0xf0b88a),
+        rainbow_3: h(0xbedc8a),
+        rainbow_4: h(0xe8a8e4),
+        rainbow_5: h(0xb0bcff),
+    }
+}
+
+impl Palette {
+    /// The palette of a built-in theme id (an unknown id gets the Islands theme of its kind), with the
+    /// red-green vision adjustment (`[data-red-green]` of `tokens.css`) when `red_green` is on.
+    pub fn named(id: &str, red_green: bool) -> Palette {
+        let (id, _, dark) = builtin(id);
+        let mut p = match id {
+            "dark-hc" => high_contrast(),
+            "solarized-light" => solarized(false),
+            "solarized-dark" => solarized(true),
+            _ => Palette::of(dark),
+        };
+        if red_green {
+            // Additions in blue, modifications in amber instead of green / blue.
+            if dark {
+                (p.vcs_added, p.vcs_modified, p.gutter_added, p.gutter_modified) =
+                    (h(0x5ea4f2), h(0xd6a24a), h(0x3f7fd0), h(0xa37a2c));
+                p.success = h(0x6aa6f0);
+            } else {
+                (p.vcs_added, p.vcs_modified, p.gutter_added, p.gutter_modified) =
+                    (h(0x0a5bd1), h(0x8c5a00), h(0x7aaaf2), h(0xe0b45a));
+                p.success = h(0x1f66cc);
+            }
+            p.diff_inserted_stripe = p.gutter_added;
+            p.diff_modified_stripe = p.gutter_modified;
+            // The Islands schemes' own red-green variants; other themes keep their editor colours.
+            if id == "dark" {
+                p.wave_error = h(0xe57132);
+                (p.identifier_read, p.identifier_write) = (h(0x32394c), h(0x253873));
+                (p.search_result, p.breakpoint_line) = (h(0x363827), h(0x42372b));
+            } else if id == "light" {
+                (p.identifier_read, p.identifier_write) = (h(0xd9e6ff), h(0xe0e0cc));
+            }
+        }
+        p
+    }
+
+    /// The five rainbow bracket colours, outermost first.
+    pub fn brackets(&self) -> [Hsla; 5] {
+        [self.bracket_1, self.bracket_2, self.bracket_3, self.bracket_4, self.bracket_5]
+    }
+
+    /// The five rainbow indent guide colours, outermost first.
+    pub fn rainbow(&self) -> [Hsla; 5] {
+        [self.rainbow_1, self.rainbow_2, self.rainbow_3, self.rainbow_4, self.rainbow_5]
+    }
+}
+
+/// WCAG 2.x contrast ratio of two colours (1–21), as the web's `contrast.ts`.
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let lum = |c: Hsla| {
+        let c = Rgba::from(c);
+        let lin = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 /// The user's choice of theme, as the web version reads it from `appearance` in the settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     /// A built-in id (`light`, `dark`, ...), `system`, or a plugin theme.
     pub theme: String,
@@ -366,8 +749,22 @@ pub struct Setting {
     pub zoom: u32,
     /// `appearance.showMainToolbar`.
     pub show_main_toolbar: bool,
+    /// `appearance.showStatusBar`.
+    pub show_status_bar: bool,
     /// `appearance.mainToolbar`; unset is the default toolbar.
     pub main_toolbar: Option<ide_core::settings::MainToolbarSettings>,
+    /// `appearance.redGreenVision`: colours adjusted for red-green vision deficiency.
+    pub red_green: bool,
+    /// `appearance.backgroundImage`: an image shown through the window.
+    pub background: ide_core::settings::BackgroundImageSettings,
+    /// `appearance.projectColorsInToolbar` and `projectColorStrength` (percent): the project colour washes
+    /// into the title bar.
+    pub project_colors: bool,
+    pub project_color_strength: u8,
+    /// `appearance.uiFontFamily` and `uiFontSize` while `useCustomFont` is on, else the theme's.
+    pub ui_font: (String, f32),
+    /// `editor.fontFamily` and `editor.fontSize`.
+    pub code_font: (String, f32),
 }
 
 impl Default for Setting {
@@ -386,20 +783,68 @@ impl From<&AppearanceSettings> for Setting {
             compact_mode: a.compact_mode,
             zoom: a.zoom.clamp(MIN_ZOOM, MAX_ZOOM),
             show_main_toolbar: a.show_main_toolbar,
+            show_status_bar: a.show_status_bar,
             main_toolbar: a.main_toolbar.clone(),
+            red_green: a.red_green_vision,
+            background: a.background_image.clone(),
+            project_colors: a.project_colors_in_toolbar,
+            project_color_strength: a.project_color_strength.clamp(10, 70),
+            ui_font: if a.use_custom_font {
+                let family = a.ui_font_family.trim();
+                (
+                    if family.is_empty() { UI_FONT.to_owned() } else { family.to_owned() },
+                    if a.ui_font_size.is_finite() {
+                        a.ui_font_size.clamp(*UI_FONT_SIZES.start(), *UI_FONT_SIZES.end())
+                    } else {
+                        DEFAULT_UI_FONT_SIZE
+                    },
+                )
+            } else {
+                (UI_FONT.to_owned(), DEFAULT_UI_FONT_SIZE)
+            },
+            code_font: (CODE_FONT.to_owned(), DEFAULT_CODE_FONT_SIZE),
         }
     }
 }
 
 impl Setting {
-    /// Whether the dark palette is in effect, given the OS appearance (`resolveThemeId` of the web version).
-    pub fn is_dark(&self, system_dark: bool) -> bool {
-        let id = if self.sync_with_os || self.theme == "system" {
+    /// The appearance settings with the editor font of `settings`.
+    pub fn from_settings(settings: &ide_core::settings::Settings) -> Self {
+        let mut setting = Self::from(&settings.appearance);
+        let family = settings.editor.font_family.trim();
+        let size = settings.editor.font_size;
+        setting.code_font = (
+            if family.is_empty() { CODE_FONT.to_owned() } else { family.to_owned() },
+            if size.is_finite() {
+                size.clamp(*CODE_FONT_SIZES.start(), *CODE_FONT_SIZES.end())
+            } else {
+                DEFAULT_CODE_FONT_SIZE
+            },
+        );
+        setting
+    }
+}
+
+impl Setting {
+    /// The theme id in effect, given the OS appearance (`resolveThemeId` of the web version).
+    fn chosen(&self, system_dark: bool) -> &str {
+        if self.sync_with_os || self.theme == "system" {
             if system_dark { &self.preferred_dark } else { &self.preferred_light }
         } else {
             &self.theme
-        };
-        id.starts_with("dark") || (id.starts_with("plugin:") && self.sync_with_os && system_dark)
+        }
+    }
+
+    /// Whether the dark palette is in effect, given the OS appearance.
+    pub fn is_dark(&self, system_dark: bool) -> bool {
+        let id = self.chosen(system_dark);
+        if id.starts_with("plugin:") { self.sync_with_os && system_dark } else { builtin(id).2 }
+    }
+
+    /// The built-in theme in effect: a plugin theme shows the Islands theme of its kind.
+    pub fn theme_id(&self, system_dark: bool) -> &'static str {
+        let id = self.chosen(system_dark);
+        if id.starts_with("plugin:") { if self.is_dark(system_dark) { "dark" } else { "light" } } else { builtin(id).0 }
     }
 }
 
@@ -419,37 +864,130 @@ fn italic(c: Hsla) -> serde_json::Value {
     serde_json::json!({ "color": hex(c), "font_style": "italic" })
 }
 
-/// Editor syntax colours of the default scheme (`--syn-*`), dark then light.
-fn syntax(dark: bool) -> serde_json::Value {
-    let p = |d: u32, l: u32| h(if dark { d } else { l });
-    let keyword = style(p(0xcf8e6d, 0x0033b3));
-    let string = style(p(0x6aab73, 0x067d17));
-    let ty = style(p(0xbcbec4, 0x000000));
-    let plain = style(p(0xbcbec4, 0x080808));
-    let property = style(p(0xc77dbb, 0x871094));
-    let link = style(p(0x548af7, 0x006dcc));
-    let number = style(p(0x2aacb8, 0x1750eb));
-    let comment = style(p(0x7a7e85, 0x8c8c8c));
+/// Editor syntax colours of a scheme (`--syn-*`).
+struct Syn {
+    keyword: u32,
+    string: u32,
+    ty: u32,
+    plain: u32,
+    property: u32,
+    link: u32,
+    number: u32,
+    comment: u32,
+    doc: u32,
+    function: u32,
+    attribute: u32,
+    escape: u32,
+    regex: u32,
+    tag: u32,
+    hint: u32,
+}
+
+fn scheme(id: &str, red_green: bool) -> Syn {
+    let (id, _, dark) = builtin(id);
+    let mut syn = match id {
+        "dark-hc" => Syn {
+            keyword: 0xe8a885,
+            string: 0x8ccc94,
+            ty: 0xe3e4e8,
+            plain: 0xe3e4e8,
+            property: 0xe0a0d6,
+            link: 0x8fb3ff,
+            number: 0x4fd0dc,
+            comment: 0xa5a9b0,
+            doc: 0x8fb89c,
+            function: 0x7cc0ff,
+            attribute: 0xd6d17a,
+            escape: 0xe8a885,
+            regex: 0x6ad8e6,
+            tag: 0xecd39a,
+            hint: 0xccced3,
+        },
+        "solarized-light" | "solarized-dark" => {
+            let (fg, comment) = if dark { (0x839496, 0x586e75) } else { (0x657b83, 0x93a1a1) };
+            Syn {
+                keyword: GREEN,
+                string: CYAN,
+                ty: YELLOW,
+                plain: fg,
+                property: BLUE,
+                link: BLUE,
+                number: CYAN,
+                comment,
+                doc: comment,
+                function: BLUE,
+                attribute: ORANGE,
+                escape: RED,
+                regex: CYAN,
+                tag: BLUE,
+                hint: fg,
+            }
+        }
+        _ => {
+            let p = |d: u32, l: u32| if dark { d } else { l };
+            Syn {
+                keyword: p(0xcf8e6d, 0x0033b3),
+                string: p(0x6aab73, 0x067d17),
+                ty: p(0xbcbec4, 0x000000),
+                plain: p(0xbcbec4, 0x080808),
+                property: p(0xc77dbb, 0x871094),
+                link: p(0x548af7, 0x006dcc),
+                number: p(0x2aacb8, 0x1750eb),
+                comment: p(0x7a7e85, 0x8c8c8c),
+                doc: p(0x5f826b, 0x8c8c8c),
+                function: p(0x56a8f5, 0x00627a),
+                attribute: p(0xb3ae60, 0x9e880d),
+                escape: p(0xcf8e6d, 0x0037a6),
+                regex: p(0x42c3d4, 0x264eff),
+                tag: p(0xd5b778, 0x0033b3),
+                hint: p(0x868a91, 0x73767c),
+            }
+        }
+    };
+    // The Islands schemes' red-green variants: no green-red and purple-blue pairs.
+    if red_green && id == "dark" {
+        (syn.keyword, syn.string, syn.number, syn.property) = (0x597cc2, 0x94907f, 0x66a6ff, 0x828eba);
+        (syn.function, syn.attribute, syn.escape) = (0xd9af6c, 0x66a6ff, 0x597cc2);
+    } else if red_green && id == "light" {
+        (syn.keyword, syn.string, syn.number, syn.property) = (0x00428c, 0x6a84db, 0x3777e6, 0x004b9f);
+        (syn.function, syn.attribute) = (0x121314, 0x3381ff);
+    }
+    syn
+}
+
+/// The highlight styles of a scheme for gpui-component.
+fn syntax(id: &str, red_green: bool) -> serde_json::Value {
+    let s = scheme(id, red_green);
+    let solarized = id.starts_with("solarized");
+    let keyword = style(h(s.keyword));
+    let string = style(h(s.string));
+    let ty = style(h(s.ty));
+    let plain = style(h(s.plain));
+    let property = style(h(s.property));
+    let link = style(h(s.link));
+    let number = style(h(s.number));
+    // Solarized sets `--syn-comment-style: italic`.
+    let comment = if solarized { italic(h(s.comment)) } else { style(h(s.comment)) };
     serde_json::json!({
-        "attribute": style(p(0xb3ae60, 0x9e880d)),
+        "attribute": style(h(s.attribute)),
         "boolean": number,
         "comment": comment,
-        "comment.doc": style(p(0x5f826b, 0x8c8c8c)),
+        "comment.doc": if solarized { italic(h(s.doc)) } else { style(h(s.doc)) },
         "constant": property,
         "constructor": ty,
         "embedded": plain,
         "emphasis": { "font_style": "italic" },
         "emphasis.strong": { "font_weight": 700 },
         "enum": ty,
-        "function": style(p(0x56a8f5, 0x00627a)),
-        "hint": style(p(0x868a91, 0x73767c)),
+        "function": style(h(s.function)),
+        "hint": style(h(s.hint)),
         "keyword": keyword,
         "label": plain,
         "link_text": link,
         "link_uri": link,
         "number": number,
         "operator": plain,
-        "predictive": style(p(0x868a91, 0x73767c)),
+        "predictive": style(h(s.hint)),
         "preproc": keyword,
         "primary": plain,
         "property": property,
@@ -459,14 +997,14 @@ fn syntax(dark: bool) -> serde_json::Value {
         "punctuation.list_marker": plain,
         "punctuation.special": plain,
         "string": string,
-        "string.escape": style(p(0xcf8e6d, 0x0037a6)),
-        "string.regex": style(p(0x42c3d4, 0x264eff)),
+        "string.escape": style(h(s.escape)),
+        "string.regex": style(h(s.regex)),
         "string.special": string,
         "string.special.symbol": string,
-        "tag": style(p(0xd5b778, 0x0033b3)),
+        "tag": style(h(s.tag)),
         "tag.doctype": comment,
         "text.literal": string,
-        "title": italic(p(0xcf8e6d, 0x871094)),
+        "title": italic(h(if builtin(id).2 { s.keyword } else { s.property })),
         "type": ty,
         "variable": plain,
         "variable.special": plain,
@@ -476,7 +1014,13 @@ fn syntax(dark: bool) -> serde_json::Value {
 
 /// The theme file of one palette for gpui-component: UI colours, fonts, radii and the editor's highlight theme.
 pub fn config(dark: bool) -> ThemeConfig {
-    let p = Palette::of(dark);
+    config_of(if dark { "dark" } else { "light" }, false)
+}
+
+/// The theme file of a built-in theme id, with or without the red-green adjustment.
+pub fn config_of(id: &str, red_green: bool) -> ThemeConfig {
+    let (id, label, dark) = builtin(id);
+    let p = Palette::named(id, red_green);
     let c = |v: Hsla| serde_json::Value::String(hex(v));
     let mix = |v: Hsla, with: u32, by: f32| {
         let (a, b) = (Rgba::from(v), Rgba::from(h(with)));
@@ -586,14 +1130,16 @@ pub fn config(dark: bool) -> ThemeConfig {
     ] {
         highlight.insert(key.into(), value);
     }
-    highlight.insert("syntax".into(), syntax(dark));
+    highlight.insert("syntax".into(), syntax(id, red_green));
     let mut value = serde_json::Map::new();
-    value.insert("name".into(), (if dark { "Islands Dark" } else { "Islands Light" }).into());
+    value.insert("name".into(), label.into());
     value.insert("mode".into(), (if dark { "dark" } else { "light" }).into());
-    value.insert("font.family".into(), UI_FONT.into());
-    value.insert("font.size".into(), 13.into());
-    value.insert("mono_font.family".into(), CODE_FONT.into());
-    value.insert("mono_font.size".into(), 13.into());
+    let (family, size) = ui_font();
+    value.insert("font.family".into(), family.to_string().into());
+    value.insert("font.size".into(), size.into());
+    let (family, size) = code_font();
+    value.insert("mono_font.family".into(), family.to_string().into());
+    value.insert("mono_font.size".into(), size.into());
     value.insert("radius".into(), 4.into());
     value.insert("radius.lg".into(), 10.into());
     value.insert("shadow".into(), true.into());
@@ -605,10 +1151,17 @@ pub fn config(dark: bool) -> ThemeConfig {
     serde_json::from_value(value.into()).expect("the theme file matches the kit's schema")
 }
 
-fn install(dark: bool, cx: &mut App) {
-    cx.set_global(Palette::of(dark));
-    let (light, night) = (Rc::new(config(false)), Rc::new(config(true)));
-    let current = if dark { night.clone() } else { light.clone() };
+fn install(id: &str, red_green: bool, cx: &mut App) {
+    let (id, _, dark) = builtin(id);
+    GENERATION.set(GENERATION.get().wrapping_add(1));
+    cx.set_global(Palette::named(id, red_green));
+    let current = Rc::new(config_of(id, red_green));
+    // The kit's slot of the other kind keeps the Islands theme of that kind.
+    let (light, night) = if dark {
+        (Rc::new(config_of("light", red_green)), current.clone())
+    } else {
+        (current.clone(), Rc::new(config_of("dark", red_green)))
+    };
     Theme::update(cx, |theme| {
         theme.light_theme = light;
         theme.dark_theme = night;
@@ -623,26 +1176,36 @@ pub fn init(cx: &mut App) {
     }
     crate::icons::register_fonts(cx);
     let setting = saved(cx);
-    let dark = setting.is_dark(cx.window_appearance() == gpui_kit::WindowAppearance::Dark);
+    let (id, red_green) =
+        (setting.theme_id(cx.window_appearance() == gpui_kit::WindowAppearance::Dark), setting.red_green);
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
+    set_ui_font(&setting);
     cx.set_global(setting);
-    install(dark, cx);
+    install(id, red_green, cx);
     Theme::update(cx, |theme| theme.cursor_blink = crate::gfx::caret_policy(crate::gfx::config()));
     crate::icons::load(cx);
 }
 
 fn saved(cx: &App) -> Setting {
-    crate::backend::Backend::appearance(cx).map(|a| Setting::from(&a)).unwrap_or_default()
+    crate::backend::Backend::settings(cx).map(|s| Setting::from_settings(&s)).unwrap_or_default()
+}
+
+fn set_ui_font(setting: &Setting) {
+    let (family, size) = &setting.ui_font;
+    UI_FONT_IN_USE.set((gpui_kit::SharedString::from(family.clone()), *size));
+    let (family, size) = &setting.code_font;
+    CODE_FONT_IN_USE.set((gpui_kit::SharedString::from(family.clone()), *size));
 }
 
 /// Switches to another setting at run time; every window repaints.
 pub fn set_setting(setting: Setting, system_dark: bool, cx: &mut App) {
-    let dark = setting.is_dark(system_dark);
+    let (id, red_green) = (setting.theme_id(system_dark), setting.red_green);
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
+    set_ui_font(&setting);
     cx.set_global(setting);
-    install(dark, cx);
+    install(id, red_green, cx);
     for handle in cx.windows() {
         // A window that is being updated right now applies the zoom itself (`apply_zoom`).
         handle.update(cx, |_, window, _| apply_zoom(window)).ok();
@@ -770,6 +1333,74 @@ mod tests {
         s.sync_with_os = false;
         s.theme = "system".into();
         assert!(s.is_dark(true));
+    }
+
+    #[test]
+    fn every_built_in_theme_loads_with_its_kind_and_name() {
+        for (id, label, dark) in BUILTIN_THEMES {
+            for red_green in [false, true] {
+                let config = config_of(id, red_green);
+                assert_eq!(config.mode, if dark { ThemeMode::Dark } else { ThemeMode::Light }, "{id}");
+                assert_eq!(config.name.as_ref(), label);
+                assert!(config.highlight.is_some());
+            }
+            let mut s = Setting { theme: id.into(), ..Setting::default() };
+            assert_eq!((s.is_dark(!dark), s.theme_id(!dark)), (dark, id));
+            s.sync_with_os = true;
+            s.preferred_dark = id.into();
+            assert_eq!(s.theme_id(true), id);
+        }
+        assert_eq!(builtin("plugin:x/y").0, "light");
+        assert_eq!(builtin("dark-unknown").0, "dark");
+    }
+
+    #[test]
+    fn solarized_takes_the_solarized_palette_in_chrome_and_editor() {
+        let p = Palette::named("solarized-dark", false);
+        assert_eq!((hex(p.island), hex(p.frame)), ("#002b36ff".into(), "#073642ff".into()));
+        assert_eq!((hex(p.editor_fg), hex(p.accent)), ("#839496ff".into(), "#268bd2ff".into()));
+        let syntax = config_of("solarized-dark", false).highlight.expect("highlight").syntax;
+        assert_eq!(syntax.style("keyword").and_then(|s| s.color), Some(h(GREEN)));
+        assert_eq!(syntax.style("string").and_then(|s| s.color), Some(h(CYAN)));
+        assert_eq!(hex(Palette::named("solarized-light", false).island), "#fdf6e3ff");
+    }
+
+    #[test]
+    fn high_contrast_keeps_text_readable_in_the_editor_and_tool_windows() {
+        let p = Palette::named("dark-hc", false);
+        for (what, fg, bg, min) in [
+            ("editor text", p.editor_fg, p.island, 7.),
+            ("tool window text", p.fg, p.island, 7.),
+            ("secondary text", p.fg_secondary, p.island, 7.),
+            ("status bar text", p.fg_muted, p.frame, 4.5),
+            ("hints", p.fg_subtle, p.island, 4.5),
+            ("line numbers", p.line_number, p.island, 4.5),
+            ("selected rows", p.fg, p.selected, 4.5),
+            ("text on a find match", p.editor_fg, p.search_match, 4.5),
+            ("text in the selection", p.editor_fg, p.selection, 4.5),
+            ("tooltips", p.tooltip_fg, p.tooltip_bg, 7.),
+            ("buttons", p.on_accent, p.accent, 7.),
+        ] {
+            assert!(contrast(fg, bg) >= min, "{what}: {:.2}", contrast(fg, bg));
+        }
+        for name in ["keyword", "string", "comment", "function", "number", "property"] {
+            let syntax = config_of("dark-hc", false).highlight.expect("highlight").syntax;
+            let color = syntax.style(name).and_then(|s| s.color).expect(name);
+            assert!(contrast(color, p.island) >= 7., "{name}");
+        }
+    }
+
+    #[test]
+    fn red_green_vision_moves_additions_to_blue() {
+        for id in ["light", "dark", "dark-hc", "solarized-dark"] {
+            let (plain, adjusted) = (Palette::named(id, false), Palette::named(id, true));
+            assert_ne!(plain.vcs_added, adjusted.vcs_added, "{id}");
+            let b = Rgba::from(adjusted.vcs_added);
+            assert!(b.b > b.g && b.b > b.r, "{id}: additions are blue");
+        }
+        let syntax =
+            |rg| config_of("dark", rg).highlight.expect("highlight").syntax.style("keyword").and_then(|s| s.color);
+        assert_ne!(syntax(false), syntax(true));
     }
 
     #[test]

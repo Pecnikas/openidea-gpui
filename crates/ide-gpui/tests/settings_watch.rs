@@ -72,3 +72,27 @@ fn a_broken_global_file_is_kept_when_the_project_file_changes_later(cx: &mut Tes
     settle(&mut rig);
     assert!(rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
 }
+
+#[test]
+fn schema_mappings_and_server_settings_reconfigure_the_servers_other_keys_do_not() {
+    use ide_core::settings::{ComposeFileOverride, JsonSchemaMapping, LanguageServerSettings, Settings};
+    let before = Settings::default();
+    let follow = |edit: &dyn Fn(&mut Settings)| {
+        let mut after = before.clone();
+        edit(&mut after);
+        ide_gpui::backend::servers_follow(&before, &after)
+    };
+    assert!(follow(&|s| s.json_schemas.push(JsonSchemaMapping {
+        name: "config".into(),
+        schema: "schema.json".into(),
+        files: vec!["config.yaml".into()],
+    })));
+    assert!(follow(&|s| {
+        s.files.compose_file_overrides.insert("stack.yml".into(), ComposeFileOverride::Kept);
+    }));
+    assert!(follow(&|s| {
+        s.language_servers.insert("yaml-language-server".into(), LanguageServerSettings::default());
+    }));
+    assert!(!follow(&|s| s.editor.show_whitespace = true));
+    assert!(!follow(&|_| {}));
+}

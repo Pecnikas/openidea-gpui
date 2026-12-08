@@ -198,6 +198,10 @@ pub struct CommitPanel {
 }
 
 impl CommitPanel {
+    fn sign_off_default(backend: &crate::backend::Backend) -> bool {
+        ide_host::ops::project::settings_get(&backend.host, &backend.window).vcs.git.sign_off
+    }
+
     pub fn new(
         git: Entity<Git>,
         workspace: WeakEntity<Workspace>,
@@ -206,8 +210,18 @@ impl CommitPanel {
     ) -> Self {
         let message = cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message"));
         let author = cx.new(|cx| InputState::new(window, cx).placeholder("Author: Name <email>"));
+        let backend = git.read(cx).backend().clone();
+        let sign_off = Self::sign_off_default(&backend);
         let subscriptions = vec![
             cx.observe(&git, |_, _, cx| cx.notify()),
+            // Settings › Version Control › Git: the Sign-off default follows the setting.
+            cx.subscribe(&backend.events, |this, _, event: &crate::backend::BackendEvent, cx| {
+                if let crate::backend::BackendEvent::Ide(ide_core::IdeEvent::SettingsChanged { .. }) = event {
+                    let backend = this.git.read(cx).backend().clone();
+                    this.sign_off = Self::sign_off_default(&backend);
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&git, window, |this, _, event: &GitEvent, window, cx| match event {
                 GitEvent::Committed => {
                     this.amend = false;
@@ -231,7 +245,7 @@ impl CommitPanel {
             message,
             amend: false,
             amended: None,
-            sign_off: false,
+            sign_off,
             hooks: true,
             options_open: false,
             history_open: false,
@@ -819,7 +833,7 @@ impl CommitPanel {
                 ),
             )
             .child(div().truncate().text_color(if is_file { tone } else { p.fg }).child(label))
-            .child(div().flex_1().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(hint))
+            .child(div().flex_1().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select(&click_key, event.modifiers().platform, cx);
@@ -930,7 +944,7 @@ impl CommitPanel {
             .h(px(28.))
             .border_t_1()
             .border_color(p.border)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(div().flex_1().min_w_0().truncate().child(text))
             .child(
                 div().debug_selector(|| "commit-abort-merge".to_owned()).child(

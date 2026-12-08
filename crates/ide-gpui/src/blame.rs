@@ -503,7 +503,7 @@ impl Blame {
                         .items_center()
                         .gap(px(6.))
                         .bg(tint)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_secondary)
                         .cursor_pointer()
                         .child(div().w(px(DATE_WIDTH)).flex_none().child(date(line.time_ms)))
@@ -640,7 +640,7 @@ impl Render for Blame {
                     close.update(cx, |b, cx| b.close_popup(cx));
                 })
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(who))
-                .child(div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(date(popup.line.time_ms)))
+                .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(date(popup.line.time_ms)))
                 .child(div().whitespace_normal().child(message.trim_end().to_owned()))
                 .child(
                     div()

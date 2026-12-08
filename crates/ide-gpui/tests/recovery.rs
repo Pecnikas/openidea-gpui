@@ -76,11 +76,6 @@ impl Rig {
         overlay.read_with(&self.cx, |o, _| o.title().map(str::to_owned))
     }
 
-    fn notice(&self) -> Option<String> {
-        let overlay = self.ws.read_with(&self.cx, |w, _| w.overlay().clone());
-        overlay.read_with(&self.cx, |o, _| o.notice().map(|n| n.1.clone()))
-    }
-
     fn answer(&mut self, label: &'static str) {
         let overlay = self.ws.read_with(&self.cx, |w, _| w.overlay().clone());
         self.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(label, window, cx)));
@@ -224,19 +219,61 @@ fn a_changed_disk_shows_the_conflict_bar(first: &mut TestAppContext, second: &mu
     assert_eq!(std::fs::read(b.project.join("a.txt")).unwrap(), b"changed\n");
 }
 
-#[gpui_kit::test]
-fn a_gone_file_keeps_its_recovery_file_and_says_where(first: &mut TestAppContext, second: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut a = typed(first, dir.path());
+fn gone(first: &mut TestAppContext, second: &mut TestAppContext, dir: &Path) -> Rig {
+    let mut a = typed(first, dir);
     a.crash();
     std::fs::remove_file(a.project.join("a.txt")).unwrap();
     std::fs::write(a.project.join("b.txt"), "b\n").unwrap();
-    let mut b = rig(second, dir.path(), &[]);
+    let mut b = rig(second, dir, &[]);
     b.until("the question", |r| r.prompt().is_some());
     b.answer("Restore");
-    b.until("the notice", |r| r.notice().is_some_and(|n| n.contains("recovery")));
-    assert_eq!(b.tabs(), 0);
-    assert_eq!(b.files().len(), 1);
+    b.until("the tab", |r| r.tabs() == 1);
+    b.until("the text", |r| r.text() == "Xhello\n");
+    b
+}
+
+fn gone_view(rig: &Rig) -> Entity<ide_gpui::editor::DocView> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).expect("an open tab")
+}
+
+#[gpui_kit::test]
+fn a_gone_file_is_restored_into_a_tab_that_says_it_no_longer_exists(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = gone(first, second, dir.path());
+    let view = gone_view(&b);
+    assert!(view.read_with(&b.cx, |v, _| v.gone && v.path == b.project.join("a.txt")));
+    assert!(b.dirty());
+    assert!(b.cx.debug_bounds("recovered-gone").is_some(), "the bar says the file is gone");
+    assert!(!b.project.join("a.txt").exists(), "restoring does not write the file");
+    let end = Instant::now() + Duration::from_millis(1500);
+    b.until("the autosave period", |_| Instant::now() > end);
+    assert!(!b.project.join("a.txt").exists(), "nor does an automatic save");
+    assert_eq!(b.files().len(), 1, "the text stays recoverable");
+    b.cx.dispatch_action(Save);
+    b.until("the file", |r| std::fs::read(r.project.join("a.txt")).is_ok_and(|t| t == b"Xhello\n"));
+    b.until("the bar to go", |r| gone_view(r).read_with(&r.cx, |v, _| !v.gone));
+    b.until("the recovery file to go", |r| r.files().is_empty());
+}
+
+#[gpui_kit::test]
+fn save_as_on_a_gone_file_writes_the_text_and_moves_the_tab(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = gone(first, second, dir.path());
+    let view = gone_view(&b);
+    let target = b.project.join("moved/c.txt");
+    b.cx.update(|_, cx| view.update(cx, |v, cx| v.write_as(target.clone(), cx)));
+    // The gone tab closes before the new one opens.
+    b.until("the new tab", |r| {
+        r.ws.read_with(&r.cx, |w, cx| w.active_editor(cx)).is_some_and(|v| v.read_with(&r.cx, |v, _| v.path == target))
+    });
+    assert_eq!(std::fs::read(&target).unwrap(), b"Xhello\n");
+    assert_eq!(b.tabs(), 1);
+    assert!(!b.dirty());
+    assert!(!b.project.join("a.txt").exists());
+    b.until("the recovery file to go", |r| r.files().is_empty());
 }
 
 #[gpui_kit::test]

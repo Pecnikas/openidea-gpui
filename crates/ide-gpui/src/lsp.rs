@@ -31,6 +31,10 @@ actions!(
         FormatDocument,
         GotoImplementation,
         GotoTypeDeclaration,
+        GotoSourceDefinition,
+        GotoProjectConfig,
+        OpenTsServerLog,
+        RestartTypeScriptService,
         ParameterInfo,
         QuickDocumentation,
         NavBack,
@@ -179,12 +183,17 @@ struct Extra {
     start: usize,
     snippet: Snippet,
     edits: Vec<ide_core::TextEdit>,
+    /// The resolve of the item answered: `edits` are final.
+    resolved: bool,
 }
 
 /// What an accepted completion brings along besides its text.
 pub struct Taken {
     pub edits: Vec<ide_core::TextEdit>,
     pub snippet: Snippet,
+    /// The listed item, accepted before its resolve answered: its edits may still come
+    /// ([`Provider::resolve_accepted`]).
+    pub unresolved: Option<usize>,
 }
 
 /// Edits an accepted completion brings along (imports); the editor applies only the main one.
@@ -198,18 +207,19 @@ impl Extras {
             .iter()
             .position(|e| e.start == start && e.snippet.text == text && index.is_none_or(|n| e.index == n))?;
         let e = all.swap_remove(i);
-        Some(Taken { edits: e.edits, snippet: e.snippet })
+        Some(Taken { edits: e.edits, snippet: e.snippet, unresolved: (!e.resolved).then_some(e.index) })
     }
 
     /// A snippet about to replace text at `start` that no completion item carries (Tab on an abbreviation).
     pub fn expect(&self, start: usize, snippet: Snippet) {
-        self.0.borrow_mut().push(Extra { index: usize::MAX, start, snippet, edits: Vec::new() });
+        self.0.borrow_mut().push(Extra { index: usize::MAX, start, snippet, edits: Vec::new(), resolved: true });
     }
 
     /// The edits a resolve brought for item number `index` of the list (a late import).
     fn resolved(&self, index: usize, edits: Vec<ide_core::TextEdit>) {
         if let Some(e) = self.0.borrow_mut().iter_mut().find(|e| e.index == index) {
             e.edits = edits;
+            e.resolved = true;
         }
     }
 }
@@ -334,6 +344,20 @@ impl Provider {
         takes_arguments(&item)
     }
 
+    /// The edits of listed item `index` (vtsls' auto-import), accepted before its resolve answered; `None` when the
+    /// server has nothing to resolve. `len` is the length of the text with the item in it.
+    pub fn resolve_accepted(
+        &self,
+        index: usize,
+        len: usize,
+        cx: &mut App,
+    ) -> Option<Task<Result<Vec<ide_core::TextEdit>>>> {
+        let item = self.listed.borrow().items.get(index).filter(|i| i.data.is_some()).cloned()?;
+        Some(self.ask(&self.resolving, len, cx, move |host, w, _, doc| async move {
+            ide_host::ops::lsp::lsp_resolve_completion(&host, &w, doc, item).await.map(|i| i.additional_edits)
+        }))
+    }
+
     /// Drops the last completion list (server data, a text snapshot) once its menu has been shown and is gone.
     pub fn menu_is_open(&self, open: bool) {
         if open {
@@ -416,6 +440,14 @@ impl Provider {
     }
 
     /// Runs a host call on the text of `len` bytes once the host has it.
+    /// Shows `items` as the diagnostics `source` reports for `path`, as if the host had raised them.
+    pub fn publish(&self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut App) {
+        let source = source.to_owned();
+        self.backend.events.update(cx, |_, cx| {
+            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }))
+        });
+    }
+
     pub fn ask<T, F>(
         &self,
         slot: &Slot,
@@ -839,7 +871,7 @@ impl CompletionProvider for Provider {
                 .enumerate()
                 .map(|(index, i)| {
                     let (range, snippet) = insertion(i, &text, offset, parens);
-                    Extra { index, start: range.start, snippet, edits: i.additional_edits.clone() }
+                    Extra { index, start: range.start, snippet, edits: i.additional_edits.clone(), resolved: false }
                 })
                 .collect();
             let items = list
@@ -993,6 +1025,32 @@ fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
     }
 }
 
+impl Provider {
+    /// Cmd+click on a module path or `replace` target of a `go.mod`: its folder (Project tree, or module cache).
+    fn go_mod_folder(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if path.file_name().is_none_or(|n| n != "go.mod") {
+            return None;
+        }
+        let full = text.to_string();
+        let row = full[..offset.min(full.len())].matches('\n').count();
+        let col = offset - full[..offset.min(full.len())].rfind('\n').map_or(0, |i| i + 1);
+        let dir = crate::golang::go_mod_target(&full, row, col, &path, &crate::golang::module_cache()?)?;
+        let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+        *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
+        let word = text
+            .word_range(offset)
+            .map(|r| lsp_types::Range::new(text.offset_to_position(r.start), text.offset_to_position(r.end)));
+        let start = lsp_types::Range::default();
+        Some(lsp_types::LocationLink {
+            origin_selection_range: word,
+            target_uri: uri_of(&dir)?,
+            target_range: start,
+            target_selection_range: start,
+        })
+    }
+}
+
 impl DefinitionProvider for Provider {
     fn definitions(
         &self,
@@ -1002,6 +1060,9 @@ impl DefinitionProvider for Provider {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
         let (text, pos) = (text.clone(), pos_at(text, offset));
+        if let Some(link) = self.go_mod_folder(&text, offset, cx) {
+            return Task::ready(Ok(vec![link]));
+        }
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await
         });
@@ -1089,6 +1150,9 @@ pub struct Intel {
     tally: BTreeMap<PathBuf, (usize, usize)>,
     servers: BTreeMap<u32, Server>,
     warnings: Vec<String>,
+    /// The inspection profile in effect (Settings › Editor › Inspections).
+    profile: crate::inspections::Profile,
+    backend: Option<Backend>,
 }
 
 fn tally_of(list: &[ide_core::Diagnostic]) -> (usize, usize) {
@@ -1108,7 +1172,34 @@ impl Intel {
     /// The store of one window, fed by that window's events.
     pub fn new(backend: &Backend, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&backend.events, |this, _, event: &BackendEvent, cx| this.on_backend(event, cx)).detach();
-        Self::default()
+        let mut this = Self { backend: Some(backend.clone()), ..Self::default() };
+        this.profile = this.read_profile();
+        this
+    }
+
+    fn read_profile(&self) -> crate::inspections::Profile {
+        let Some(backend) = &self.backend else { return Default::default() };
+        let settings = match backend.host.project(&backend.window) {
+            Ok(project) => project.settings.effective(),
+            Err(_) => backend.host.global_settings.effective(),
+        };
+        crate::inspections::profile_of(&settings)
+    }
+
+    /// The settings changed: a new profile shows every file's problems again.
+    fn reload_profile(&mut self, cx: &mut Context<Self>) {
+        let profile = self.read_profile();
+        if profile == self.profile {
+            return;
+        }
+        self.profile = profile;
+        let paths: Vec<PathBuf> = self.diagnostics.keys().cloned().collect();
+        for path in paths {
+            let tally = tally_of(&self.diagnostics_for(&path));
+            self.tally.insert(path.clone(), tally);
+            cx.emit(IntelEvent::Diagnostics(path));
+        }
+        cx.notify();
     }
 
     fn on_backend(&mut self, event: &BackendEvent, cx: &mut Context<Self>) {
@@ -1153,6 +1244,7 @@ impl Intel {
                 self.warnings.push(format!("{name}: {message}"));
                 cx.emit(IntelEvent::Changed);
             }
+            IdeEvent::SettingsChanged { .. } => return self.reload_profile(cx),
             _ => return,
         }
         cx.notify();
@@ -1160,12 +1252,38 @@ impl Intel {
 
     pub fn diagnostics_for(&self, path: &Path) -> Vec<ide_core::Diagnostic> {
         let mut seen = std::collections::HashSet::new();
-        let all = self.diagnostics.get(path).into_iter().flat_map(|by| by.values().flatten());
-        all.filter(|d| seen.insert((d.range, d.severity, d.message.as_str()))).cloned().collect()
+        let shown: Vec<ide_core::Diagnostic> = self
+            .diagnostics
+            .get(path)
+            .into_iter()
+            .flat_map(|by| by.iter())
+            .flat_map(|(source, items)| self.shown(source, items))
+            .collect();
+        shown.into_iter().filter(|d| seen.insert((d.range, d.severity, d.message.clone()))).collect()
+    }
+
+    /// `items` reported under `source` as the inspection profile shows them.
+    fn shown(&self, source: &str, items: &[ide_core::Diagnostic]) -> Vec<ide_core::Diagnostic> {
+        if self.profile.is_empty() && crate::inspections::BUILTINS.iter().all(|b| b.producer != source) {
+            return items.to_vec();
+        }
+        let mut out = Vec::with_capacity(items.len());
+        let mut start = 0;
+        // A source can carry several servers' diagnostics; each server is its own inspection.
+        while start < items.len() {
+            let producer = items[start].server.as_deref().unwrap_or(source);
+            let end = items[start..]
+                .iter()
+                .position(|d| d.server.as_deref().unwrap_or(source) != producer)
+                .map_or(items.len(), |n| start + n);
+            out.extend(crate::inspections::apply(&self.profile, producer, &items[start..end]));
+            start = end;
+        }
+        out
     }
 
     pub fn has_errors(&self, path: &Path) -> bool {
-        self.diagnostics.get(path).is_some_and(|by| by.values().flatten().any(|d| d.severity == Severity::Error))
+        self.tally.get(path).is_some_and(|t| t.0 > 0)
     }
 
     /// Every file with problems, in path order.
