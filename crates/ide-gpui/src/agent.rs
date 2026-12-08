@@ -12,6 +12,7 @@ pub mod organize;
 pub mod recovery;
 pub mod replies;
 pub mod status;
+pub mod tab;
 mod tasklist;
 pub mod timeline;
 
@@ -72,6 +73,10 @@ pub enum AgentPanelEvent {
     Counts,
     /// Open a read-only diff of two texts of `path`, with the names of their sides.
     OpenDiff { path: PathBuf, sides: (String, String), names: (String, String) },
+    /// Show the task in an editor tab.
+    OpenInEditor { task: String },
+    /// A task was deleted.
+    Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
 }
@@ -288,6 +293,8 @@ pub struct AgentPanel {
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
     pub import: Option<external::ImportState>,
+    /// The one task an editor tab's panel shows.
+    pinned: Option<String>,
     /// The task being resumed, the open recovery window menu, and the backend incarnation last reconciled.
     resuming: Option<String>,
     pub recovery_menu: Option<(String, Point<Pixels>)>,
@@ -397,6 +404,7 @@ impl AgentPanel {
             focused_permission: None,
             rules: None,
             import: None,
+            pinned: None,
             resuming: None,
             recovery_menu: None,
             recovery_instance: None,
@@ -428,7 +436,10 @@ impl AgentPanel {
 
     /// Follows the agent tasks of the window's project, and reads which agents can run.
     pub fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let subscriber = self.backend.window.to_string();
+        let subscriber = match &self.pinned {
+            Some(task) => format!("{}#{task}", self.backend.window),
+            None => self.backend.window.to_string(),
+        };
         let (tx, mut rx) = unbounded::<AgentEvent>();
         let sub = subscriber.clone();
         let task = self.backend.call(cx, move |host, w| async move {
@@ -445,7 +456,9 @@ impl AgentPanel {
                         .update(cx, |this, cx| {
                             this.tasks = tasks;
                             this.error = None;
-                            this.reconcile(cx);
+                            if this.pinned.is_none() {
+                                this.reconcile(cx);
+                            }
                             cx.notify();
                         })
                         .is_err()
@@ -518,6 +531,9 @@ impl AgentPanel {
                 self.tasks.sort_by(|a, b| b.updated_ms.total_cmp(&a.updated_ms));
             }
             AgentEvent::Removed { id } => {
+                if self.pinned.is_none() {
+                    cx.emit(AgentPanelEvent::Removed { task: id.clone() });
+                }
                 self.tasks.retain(|t| t.id != id);
                 self.entries.remove(&id);
                 if self.selected.as_deref() == Some(&id) {
@@ -559,7 +575,7 @@ impl AgentPanel {
             }
             AgentEvent::Providers => self.load_providers(cx),
             AgentEvent::ModelCatalog { catalog } => self.set_catalog(catalog, cx),
-            AgentEvent::Attention { task, reason, .. } => {
+            AgentEvent::Attention { task, reason, .. } if self.pinned.is_none() => {
                 if let Some(title) = self.task(&task).map(|t| t.title.clone()) {
                     let shown = self.selected.as_deref() == Some(&task);
                     cx.emit(AgentPanelEvent::Attention { task, title, reason, shown });
@@ -597,6 +613,9 @@ impl AgentPanel {
 
     /// Shows the conversation of `task` (`None`: the task list and a new task's composer).
     pub fn select(&mut self, task: Option<String>, cx: &mut Context<Self>) {
+        if self.pinned.is_some() && task != self.pinned {
+            return;
+        }
         self.picker = None;
         if self.selected != task {
             self.find = None;
@@ -774,6 +793,9 @@ impl AgentPanel {
 
     /// Sends the composer's message: to the selected task, or as a new task.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned.is_some() && self.selected_task().is_none() {
+            return;
+        }
         let text = self.composer.read(cx).value().trim().to_owned();
         if text.is_empty() && self.files.is_empty() && self.images.is_empty() {
             return;
@@ -1595,14 +1617,16 @@ impl Render for AgentPanel {
             div().flex().flex_row().items_center().gap_1().px_2().py_1().border_b_1().border_color(p.border).map(|d| {
                 match &selected {
                     Some(task) => d
-                        .child(
-                            Button::new("agent-back")
-                                .debug_selector(|| "agent-back".into())
-                                .small()
-                                .ghost()
-                                .label("\u{2039} Tasks")
-                                .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
-                        )
+                        .when(self.pinned.is_none(), |d| {
+                            d.child(
+                                Button::new("agent-back")
+                                    .debug_selector(|| "agent-back".into())
+                                    .small()
+                                    .ghost()
+                                    .label("\u{2039} Tasks")
+                                    .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
+                            )
+                        })
                         .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(task.title.clone()))
                         .child(
                             Button::new("agent-changes-toggle")
@@ -1637,6 +1661,7 @@ impl Render for AgentPanel {
                                     .on_click(cx.listener(move |this, _, _, cx| this.archive(&id, cx))),
                             )
                         }),
+                    None if self.pinned.is_some() => d.child(div().flex_1().text_color(p.fg_muted).child("Agent task")),
                     None => d
                         .child(div().flex_1().text_color(p.fg_strong).child(if self.rules.is_some() {
                             "Command Rules"
@@ -1701,6 +1726,12 @@ impl Render for AgentPanel {
                     .children(self.recovery_window_menu(cx))
                     .into_any_element()
             }
+            None if self.pinned.is_some() => div()
+                .flex_1()
+                .p_3()
+                .text_color(p.fg_muted)
+                .child(if self.tasks.is_empty() { "Loading\u{2026}" } else { "This task was deleted." })
+                .into_any_element(),
             None => match self.rules_view(cx) {
                 Some(rules) => rules,
                 None => match self.import_view(window, cx) {

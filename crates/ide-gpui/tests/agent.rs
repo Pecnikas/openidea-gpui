@@ -1108,3 +1108,56 @@ fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
     click(a.cx(), "agent-import-close");
     assert!(a.read(|p, _| p.import.is_none()));
 }
+
+/// #256: Open in Editor (task menu) shows the task in an editor tab. A message sent from the tab streams there and in
+/// the Agent window, and the tab's dot shows the running turn. Closing the tab leaves the turn running.
+#[gpui_kit::test]
+fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo first");
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::right_click(a.cx(), &format!("agent-task-{task}"));
+    click(a.cx(), "agent-task-menu-7");
+    let key = ide_gpui::agent::tab::tab_key(&task);
+    let editors = a.rig.ws.read_with(&a.rig.cx, |w, _| w.editors().clone());
+    let tab =
+        editors.read_with(&a.rig.cx, |e, _| e.extra(&key)).expect("the task's tab").downcast::<AgentPanel>().unwrap();
+    assert_eq!(tab.read_with(&a.rig.cx, |p, _| p.pinned_task().map(str::to_owned)), Some(task.clone()));
+    let probe = tab.clone();
+    until(a.cx(), "the conversation in the tab", |cx| {
+        probe.read_with(cx, |p, _| p.entries.get(&task).is_some_and(|e| replies(e) == ["You said: first"]))
+    });
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("extra-tab-{key}")));
+
+    // A message sent from the tab streams in both places, and the dot shows the running turn.
+    let composer = tab.read_with(&a.rig.cx, |p, _| p.composer().clone());
+    a.cx().update(|window, cx| composer.update(cx, |c, cx| c.set_value("slow 30", window, cx)));
+    a.cx().update(|window, cx| tab.update(cx, |p, cx| p.send(window, cx)));
+    let id = task.clone();
+    until(a.cx(), "the turn running in the tab", |cx| {
+        probe.read_with(cx, |p, _| p.task(&id).is_some_and(|t| t.status == AgentStatus::Running))
+    });
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("extra-tab-mark-{key}-busy")));
+    let ticks =
+        |p: &AgentPanel, n: &str| p.entries.get(&task).is_some_and(|e| replies(e).iter().any(|r| r.contains(n)));
+    until(a.cx(), "ticks in the tab", |cx| probe.read_with(cx, |p, _| ticks(p, "tick 3")));
+    a.wait("ticks in the Agent window", |p| ticks(p, "tick 3"));
+    a.wait("the message in the Agent window", |p| {
+        p.entries
+            .get(&task)
+            .is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::User { text, .. } if text == "slow 30")))
+    });
+
+    // Closing the tab doesn't stop the task: the turn ends in the Agent window.
+    editors.update(&mut a.rig.cx, |e, cx| e.close_extra(&key, cx));
+    a.cx().run_until_parked();
+    assert!(editors.read_with(&a.rig.cx, |e, _| e.extra(&key).is_none()));
+    a.wait("the turn's end", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Ready) && ticks(p, "tick 30"));
+    let tab_gone = tab.downgrade();
+    drop(tab);
+    drop(probe);
+    rig::refresh(a.cx());
+    assert!(tab_gone.upgrade().is_none(), "the closed tab's panel is released");
+}

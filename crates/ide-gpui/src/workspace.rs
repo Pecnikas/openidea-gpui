@@ -32,7 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeEvent, Pos};
 use ide_host::ops;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -434,6 +434,8 @@ pub struct Workspace {
     /// File › New Project, while open.
     new_project: Option<Entity<crate::newproject::NewProjectDialog>>,
     _subscriptions: Vec<Subscription>,
+    /// The subscriptions of the agent tasks open in editor tabs, by tab key.
+    agent_tabs: HashMap<String, Vec<Subscription>>,
     pub(crate) gfx: crate::gfx::Quiet,
     pub(crate) view_mode: crate::modes::Mode,
     pub(crate) presentation_zoom: Option<i32>,
@@ -634,25 +636,7 @@ impl Workspace {
         ];
         let rubies = status_bar.read(cx).rubies().clone();
         let subscriptions = vec![
-            cx.subscribe_in(&agent, window, |this, _, event: &crate::agent::AgentPanelEvent, window, cx| match event {
-                crate::agent::AgentPanelEvent::OpenFile { path, line, column } => {
-                    let pos = line.map(|l| ide_core::Pos {
-                        line: l.saturating_sub(1),
-                        col: column.unwrap_or(1).saturating_sub(1),
-                    });
-                    this.open_file(path.clone(), pos, window, cx);
-                }
-                crate::agent::AgentPanelEvent::Attention { task, title, reason, shown } => {
-                    this.agent_attention(task.clone(), title, *reason, *shown, cx)
-                }
-                crate::agent::AgentPanelEvent::Counts => cx.notify(),
-                crate::agent::AgentPanelEvent::OpenDiff { path, sides, names } => {
-                    this.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx)
-                }
-                crate::agent::AgentPanelEvent::Recovered { interrupted, resumed } => {
-                    this.agent_recovered(interrupted.clone(), resumed.clone(), cx)
-                }
-            }),
+            cx.subscribe_in(&agent, window, |this, _, event, window, cx| this.agent_event(event, window, cx)),
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
                 match event {
@@ -1026,6 +1010,7 @@ impl Workspace {
             new_project: None,
             session_task: None,
             _subscriptions: subscriptions,
+            agent_tabs: HashMap::new(),
             gfx: crate::gfx::Quiet::default(),
             view_mode: crate::modes::Mode::Normal,
             presentation_zoom: None,
@@ -2490,6 +2475,66 @@ impl Workspace {
         window.focus(&focus, cx);
     }
 
+    /// What the Agent window, or a task's editor tab, asks of the workspace.
+    fn agent_event(&mut self, event: &crate::agent::AgentPanelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::agent::AgentPanelEvent as E;
+        match event {
+            E::OpenFile { path, line, column } => {
+                let pos = line
+                    .map(|l| ide_core::Pos { line: l.saturating_sub(1), col: column.unwrap_or(1).saturating_sub(1) });
+                self.open_file(path.clone(), pos, window, cx);
+            }
+            E::Attention { task, title, reason, shown } => {
+                self.agent_attention(task.clone(), title, *reason, *shown, cx)
+            }
+            E::Counts => cx.notify(),
+            E::OpenDiff { path, sides, names } => self.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx),
+            E::Recovered { interrupted, resumed } => self.agent_recovered(interrupted.clone(), resumed.clone(), cx),
+            E::OpenInEditor { task } => self.open_agent_tab(task.clone(), window, cx),
+            E::Removed { task } => {
+                let key = crate::agent::tab::tab_key(task);
+                self.agent_tabs.remove(&key);
+                self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
+            }
+        }
+    }
+
+    /// Shows `task` in an editor tab: a panel of its own, kept in step with the Agent window through the backend. The
+    /// tab's title and dot follow the task.
+    pub fn open_agent_tab(&mut self, task: String, window: &mut Window, cx: &mut Context<Self>) {
+        let key = crate::agent::tab::tab_key(&task);
+        let title =
+            self.agent_panel().read(cx).task(&task).map_or_else(|| "Agent Task".to_owned(), |t| t.title.clone());
+        if self.editors.read(cx).extra(&key).is_none() {
+            let (backend, overlay) = (self.backend.clone(), self.overlay.clone());
+            let id = task.clone();
+            let panel = cx.new(|cx| crate::agent::AgentPanel::pinned(backend, overlay, id, window, cx));
+            panel.update(cx, |p, cx| p.attach(window, cx));
+            let tab_key = key.clone();
+            let subscriptions = vec![
+                cx.subscribe_in(&panel, window, |this, _, event, window, cx| this.agent_event(event, window, cx)),
+                cx.observe(&panel, move |this, panel, cx| {
+                    let Some((title, mark)) = panel.read(cx).tab_state() else { return };
+                    this.editors.update(cx, |a, cx| {
+                        a.set_extra_title(&tab_key, title, cx);
+                        a.set_extra_mark(&tab_key, mark, cx);
+                    });
+                }),
+            ];
+            self.agent_tabs.insert(key.clone(), subscriptions);
+            let view: AnyView = panel.into();
+            self.editors.update(cx, |a, cx| a.open_extra(&key, title, "toolwindow-agents", move |_| view, cx));
+        } else {
+            self.editors.update(cx, |a, cx| a.open_extra(&key, title, "toolwindow-agents", |_| unreachable!(), cx));
+        }
+        if let Some(view) = self.editors.read(cx).extra(&key)
+            && let Ok(panel) = view.downcast::<crate::agent::AgentPanel>()
+        {
+            let composer = panel.read(cx).composer().clone();
+            composer.update(cx, |c, cx| c.focus(window, cx));
+        }
+    }
+
     /// A balloon for a task that finished, needs input or failed, unless the user is looking at it.
     fn agent_attention(
         &mut self,
@@ -2500,6 +2545,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if shown && self.tool_shown(ToolId::Agent) {
+            return;
+        }
+        if self.editors.read(cx).front_extra() == Some(crate::agent::tab::tab_key(&task)) {
             return;
         }
         let level = match reason {

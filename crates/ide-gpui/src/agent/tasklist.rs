@@ -20,6 +20,7 @@ const READ: usize = 3;
 const ARCHIVE: usize = 4;
 const UNARCHIVE: usize = 5;
 const DELETE: usize = 6;
+const IN_EDITOR: usize = 7;
 
 impl AgentPanel {
     /// Whether `task` has a reply the user hasn't seen, or was marked so.
@@ -62,6 +63,9 @@ impl AgentPanel {
 
     /// Tells the workspace when the badge or the status bar item would change.
     pub(super) fn update_counts(&mut self, cx: &mut Context<Self>) {
+        if self.pinned.is_some() {
+            return;
+        }
         let counts = (self.badge_count(), self.activity());
         if counts != self.counts {
             self.counts = counts;
@@ -216,6 +220,7 @@ impl AgentPanel {
             ARCHIVE => self.archive(task, cx),
             UNARCHIVE => self.unarchive(task, cx),
             DELETE => self.delete(task, window, cx),
+            IN_EDITOR => cx.emit(AgentPanelEvent::OpenInEditor { task: task.to_owned() }),
             _ => {}
         }
         cx.notify();
@@ -226,6 +231,7 @@ impl AgentPanel {
         let idle = !matches!(task.status, AgentStatus::Starting | AgentStatus::Running | AgentStatus::NeedsInput);
         vec![
             ctxpop::Row::item(OPEN, "Open"),
+            ctxpop::Row::item(IN_EDITOR, "Open in Editor").when(!archived),
             ctxpop::Row::item(RENAME, "Rename\u{2026}").hint("F2"),
             ctxpop::Row::item(FORK, "Fork").when(!archived),
             ctxpop::Row::item(READ, if self.is_unread(task) { "Mark as Read" } else { "Mark as Unread" }),
