@@ -2070,3 +2070,33 @@ fn a_second_send_before_the_first_settles_starts_no_second_task(cx: &mut TestApp
     a.cx().run_until_parked();
     assert_eq!(panel.read_with(a.cx(), |p, _| p.tasks.len()), 1);
 }
+
+/// Generate Commit Message with Agent: the scripted agent reads the changes in a throwaway task, its reply fills
+/// the commit message box without the code fence, and the task is deleted.
+#[gpui_kit::test]
+fn generate_commit_message_fills_the_message_box_and_leaves_no_task(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    std::fs::write(a.rig.project().join("README.md"), "# demo\n\nMore notes.\n").unwrap();
+    let ws = a.rig.ws.clone();
+    let git = ws.read_with(a.cx(), |w, cx| w.git_bar().read(cx).git().clone());
+    a.cx().update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    let probe = git.clone();
+    until(a.cx(), "the change", |cx| probe.read_with(cx, |g, _| g.busy.is_none() && !g.changes.is_empty()));
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Commit, window, cx)));
+    let commit = ws.read_with(a.cx(), |w, _| w.commit_panel());
+    rig::refresh(a.cx());
+    assert_eq!(commit.read_with(a.cx(), |p, _| p.checked().len()), 1);
+
+    click(a.cx(), "commit-generate-message");
+    let message = |cx: &VisualTestContext| commit.read_with(cx, |p, cx| p.message().read(cx).value().to_string());
+    until(a.cx(), "the generated message", |cx| !message(cx).is_empty());
+    assert_eq!(message(a.cx()), "Add the scripted notes\n\nThe agent read 1 file diff(s).");
+    assert!(!commit.read_with(a.cx(), |p, _| p.generating_message()));
+    a.wait("the task deleted", |p| p.tasks.is_empty());
+
+    let prompts = a.received("session/prompt");
+    let text = prompts[0]["params"]["prompt"][0]["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("Write a commit message\n") && text.contains("+More notes."), "{text}");
+    let sessions = a.received("session/new");
+    assert_eq!(sessions[0]["params"]["_meta"]["openidea"]["ephemeral"], true, "{sessions:?}");
+}
