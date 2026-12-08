@@ -153,7 +153,9 @@ impl Core {
         self.runtime.spawn(async move {
             core.host.automations.stop();
             let labels = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
-            labels.iter().for_each(|label| core.host.close_project_detached(label));
+            labels.iter().for_each(|label| {
+                core.host.close_project_detached_with(label, ide_agent::AgentShutdownReason::Quit)
+            });
             let stop = async {
                 core.host.wait_closes().await;
                 core.host.shutdown().await;

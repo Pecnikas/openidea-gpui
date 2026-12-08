@@ -1980,3 +1980,45 @@ fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut Test
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-automation-form"));
 }
+
+/// Quitting ends a turn with the Quit reason even when the task has a session schedule, which keeps a closed window's
+/// agents alive.
+#[gpui_kit::test]
+fn quitting_interrupts_a_task_that_has_a_session_schedule(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.send("echo hi");
+    a.settled("the first turn");
+    a.send("/loop 1h echo x");
+    a.wait("the loop", |p| p.task_schedules().len() == 1);
+    a.send("slow 400");
+    a.wait("running", |p| p.selected_task().is_some_and(|t| t.status == AgentStatus::Running));
+    let id = a.task().unwrap().id;
+
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        futures::executor::block_on(backend.shutdown());
+        done.send(()).unwrap();
+    });
+    a.rig.until("the shutdown", |_| finished.try_recv().is_ok());
+    let project = a.rig.project();
+    a.cx().update(|window, _| window.remove_window());
+    a.cx().run_until_parked();
+    let AgentRig { rig, panel, .. } = a;
+    let common::Rig { dir: _dir, ws: closed, cx: _closed } = rig;
+    drop((closed, panel));
+    let (handle, ws) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Workspace::new(Some(project), window, cx))
+        })
+        .unwrap()
+    });
+    let mut cx2 = VisualTestContext::from_window(handle, cx);
+    let panel = ws.read_with(&cx2, |w, _| w.agent_panel());
+    until(&mut cx2, "the turn ended by the quit", |cx| {
+        panel.read_with(cx, |p, _| {
+            p.task(&id).and_then(|t| t.interrupted.as_ref().map(|i| i.reason))
+                == Some(ide_agent::InterruptionReason::Quit)
+        })
+    });
+}
