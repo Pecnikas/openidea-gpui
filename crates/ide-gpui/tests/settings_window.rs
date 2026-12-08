@@ -122,3 +122,54 @@ fn a_feature_page_is_listed_and_found(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("tools.sample"));
 }
+
+/// Applies `key = value` at project scope, as a page of the window writes it.
+fn apply_project(rig: &mut common::Rig, draft: &gpui_kit::Entity<Draft>, key: &str, value: serde_json::Value) {
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            d.set_scope(ide_workspace::SettingsScope::Project, cx);
+            d.set(key, value, PageScope::Chosen, cx);
+        })
+    });
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = Draft::apply(draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_ruby_page_sets_the_interpreter_the_status_bar_shows(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n"), ("Gemfile", b"source \"https://rubygems.org\"\n")]);
+    rig.trust();
+    let bin = rig.dir.path().join("fake-ruby/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ruby = bin.join("ruby");
+    let script =
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'ruby 3.9.9 (2030-01-01 revision 0) [x86_64-linux]'; fi\n";
+    std::fs::write(&ruby, script).unwrap();
+    std::fs::set_permissions(&ruby, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let view = open_with_keys(&mut rig);
+    let pages = rig.cx.update(|_, cx| settings::pages(cx));
+    let page = pages.iter().find(|p| p.id == "languages.ruby").expect("the Ruby page");
+    assert!(page.keys().iter().any(|k| k == "languages.ruby.interpreter"));
+    for id in ["languages.python", "languages.python.testing", "languages.python.profiler", "languages.python.ruff"] {
+        assert!(pages.iter().any(|p| p.id == id), "{id}");
+    }
+    view.update(&mut rig.cx, |v, cx| assert!(v.select("languages.ruby", cx)));
+
+    let draft = draft(&rig, &view);
+    apply_project(&mut rig, &draft, "languages.ruby.interpreter", json!(ruby.to_string_lossy()));
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains(&*ruby.to_string_lossy()), "{text}");
+    let rubies = rig.ws.read_with(&rig.cx, |w, cx| w.status_bar().read(cx).rubies().clone());
+    rig.until("the status bar item follows", move |cx| {
+        rubies.read_with(cx, |r, _| !r.busy() && r.status().is_some_and(|s| s.label() == "Ruby 3.9"))
+    });
+}
