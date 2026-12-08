@@ -1487,8 +1487,34 @@ pub fn with_cargo_options(
             })
         })
     };
-    let package = flag_value(&["-p", "--package"]).map(|(_, p)| p).or_else(|| root_package.map(str::to_owned));
-    let chosen = ide_sdk::cargo::features_for(features, package.as_deref());
+    let mut packages: Vec<&str> = own
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| match a.as_str() {
+            "-p" | "--package" => own.get(i + 1).map(String::as_str),
+            _ => a.strip_prefix("--package="),
+        })
+        .collect();
+    let workspace = own.iter().any(|a| a == "--workspace" || a == "--all");
+    if packages.is_empty() && !workspace {
+        packages.extend(root_package);
+    }
+    // Nothing named but `--workspace`, or a virtual workspace: every member is selected.
+    let mut chosen: Vec<String> = if packages.is_empty() {
+        ide_sdk::cargo::features_for(features, None)
+    } else {
+        packages.iter().flat_map(|p| ide_sdk::cargo::features_for(features, Some(p))).collect()
+    };
+    chosen.dedup();
+    let excluded: Vec<&str> = own
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| match a.as_str() {
+            "--exclude" => own.get(i + 1).map(String::as_str),
+            _ => a.strip_prefix("--exclude="),
+        })
+        .collect();
+    chosen.retain(|f| f.split_once('/').is_none_or(|(owner, _)| !excluded.contains(&owner)));
     if !chosen.is_empty() && !own.iter().any(|a| a == "--all-features") {
         match flag_value(&["--features", "-F"]) {
             Some((i, given)) => {
@@ -1714,6 +1740,12 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             _ => return None,
         };
+    let mut args = args;
+    if kind == "cargo"
+        && let Some(package) = file.ancestors().skip(1).take(Path::new(rel).components().count()).find_map(root_package)
+    {
+        args.splice(1..1, ["-p".to_owned(), package]);
+    }
     Some(RunConfig {
         id: format!("gutter:{rel}:{}", target.name),
         name: format!("{} {}", if test { "Test" } else { "Run" }, target.name),
@@ -1726,6 +1758,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         is_test: test,
         debug_adapter: match kind {
             "go" => Some("delve".to_owned()),
+            "cargo" => Some("codelldb".to_owned()),
             "ruby" | "rake" | "rspec" => Some("rdbg".to_owned()),
             _ => None,
         },
@@ -1991,10 +2024,39 @@ criterion_main!(benches);
         assert_eq!(with(&["test", "--all-features"], "dev", Some("app")), ["test", "--all-features"]);
         assert_eq!(with(&["bench", "--bench", "b"], "release", Some("app")), ["bench", "--features", "app/tls", "--bench", "b"]);
         assert_eq!(with(&["fmt"], "release", Some("app")), ["fmt"]);
+        assert_eq!(
+            with(&["test", "--workspace"], "dev", Some("app")),
+            ["test", "--features", "app/tls,core/simd", "--workspace"]
+        );
+        assert_eq!(
+            with(&["test", "-p", "app", "-p", "core"], "dev", None),
+            ["test", "--features", "app/tls,core/simd", "-p", "app", "-p", "core"]
+        );
+        assert_eq!(
+            with(&["test", "--workspace", "--exclude", "app"], "dev", None),
+            ["test", "--features", "core/simd", "--workspace", "--exclude", "app"]
+        );
+        assert_eq!(
+            with(&["test", "--workspace", "--exclude=core"], "dev", None),
+            ["test", "--features", "app/tls", "--workspace", "--exclude=core"]
+        );
         assert!(takes_cargo_options(&cargo(&["run"])));
         let mut own = cargo(&["run"]);
         own.id = "cargo:run:mine".into();
         assert!(!takes_cargo_options(&own));
+    }
+
+    #[test]
+    fn a_gutter_run_selects_the_package_that_owns_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let member = dir.path().join("worker");
+        std::fs::create_dir_all(member.join("src")).unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"root\"\n[workspace]\nmembers = [\"worker\"]\n").unwrap();
+        std::fs::write(member.join("Cargo.toml"), "[package]\nname = \"worker\"\n").unwrap();
+        let rel = "worker/src/lib.rs";
+        let doc = find(rel, "/// ```\n/// f();\n/// ```\npub fn f() {}\n");
+        let c = config(&doc[0], &dir.path().join(rel), rel).unwrap();
+        assert_eq!(c.args, ["test", "-p", "worker", "--doc", "--", "f (line 1)"]);
     }
 
     #[test]
@@ -2071,10 +2133,26 @@ criterion_main!(benches);
     }
 
     #[test]
+    fn a_cargo_package_above_the_project_root_is_not_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"outer\"\n").unwrap();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        let rs = find("src/lib.rs", "mod tests {\n    #[test]\n    fn adds() {}\n}\n");
+        let c = config(&rs[1], &project.join("src/lib.rs"), "src/lib.rs").unwrap();
+        assert!(!c.args.contains(&"outer".to_owned()), "{:?}", c.args);
+        std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"inner\"\n").unwrap();
+        let c = config(&rs[1], &project.join("src/lib.rs"), "src/lib.rs").unwrap();
+        assert!(c.args.windows(2).any(|w| w == ["-p", "inner"]), "{:?}", c.args);
+    }
+
+    #[test]
     fn the_gutter_offers_debug_only_when_a_session_can_start() {
         let rs = find("src/lib.rs", "mod tests {\n    #[test]\n    fn adds() {}\n}\n");
         let cargo = config(&rs[1], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap();
-        assert!(cargo.debug_adapter.is_none() && !can_debug(&rs[1], &cargo));
+        assert!(can_debug(&rs[1], &cargo) && crate::launch::launch_config(&cargo, "/p").is_ok());
+        let doc = find("src/lib.rs", "/// ```\n/// assert!(true);\n/// ```\npub fn f() {}\n");
+        assert!(!can_debug(&doc[0], &config(&doc[0], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap()));
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("build.gradle.kts"), "").unwrap();
         let rel = "src/test/kotlin/MoneyTest.kt";

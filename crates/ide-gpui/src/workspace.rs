@@ -3736,6 +3736,9 @@ impl Workspace {
                             this.pinned.insert(ToolId::Gradle);
                         }
                         this.gradle.update(cx, |g, cx| g.project_opened(root.clone(), cx));
+                        if let Ok(cargo) = this.panel(ToolId::Cargo).downcast::<crate::cargo::CargoPanel>() {
+                            cargo.update(cx, |c, cx| c.project_changed(cx));
+                        }
                         this.session_root = Some(root);
                         for file in file.into_iter().chain(std::mem::take(&mut this.pending)) {
                             this.open_file(file, None, window, cx);

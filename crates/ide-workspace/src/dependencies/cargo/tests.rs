@@ -189,6 +189,16 @@ fn completion_finds_names_versions_and_features_of_dependency_tables() {
         Some((version("tokio"), "1.".into()))
     );
     assert_eq!(spot_at(&format!("{head}[dependencies]\nserde = {{ path = \"../s|\" }}\n")), None);
+    for source in ["registry = \"corp\"", "git = \"https://h/r\"", "workspace = true"] {
+        let version = format!("{head}[dependencies]\nint = {{ {source}, version = \"1|\" }}\n");
+        assert_eq!(spot_at(&version), None, "{source}");
+        let features = format!("{head}[dependencies]\nint = {{ version = \"1\", {source}, features = [\"|\"] }}\n");
+        assert_eq!(spot_at(&features), None, "{source}");
+        let table = format!("{head}[dependencies.int]\n{source}\nversion = \"1|\"\n");
+        assert_eq!(spot_at(&table), None, "{source}");
+        let after = format!("{head}[dependencies.int]\nversion = \"1|\"\n{source}\n");
+        assert_eq!(spot_at(&after), None, "{source}");
+    }
 }
 
 #[test]

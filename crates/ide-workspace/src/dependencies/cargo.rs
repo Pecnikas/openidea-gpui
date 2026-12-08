@@ -262,6 +262,9 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
         let name: String = key.chars().rev().take_while(|c| is_name_char(*c)).collect();
         (!name.is_empty()).then(|| name.chars().rev().collect())
     };
+    let own_source = |kv: &str| {
+        kv.split_once('=').is_some_and(|(k, _)| matches!(k.trim(), "registry" | "registry-index" | "git" | "path" | "workspace"))
+    };
     let version_spot = |start: usize, package: String| {
         let skip = text[start..byte].len() - text[start..byte].trim_start_matches([' ', '^', '~', '<', '>', '=']).len();
         CompletionSpot {
@@ -276,6 +279,10 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
         to: utf16(string_end),
     };
     if let Some(package) = dependency_subtable(&header) {
+        let below = text[line_start..].lines().skip(1).take_while(|l| !l.trim_start().starts_with('['));
+        if table.lines().chain(below).any(own_source) {
+            return None;
+        }
         let package = string_value(table, "package").unwrap_or_else(|| package.to_owned());
         let start = in_string?;
         let opened = &text[line_start..start - 1];
@@ -315,6 +322,9 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
     }
     let brace = opened.find('{')?;
     let inline = &line[brace..];
+    if inline.split([',', '{', '}']).any(own_source) {
+        return None;
+    }
     let package = string_value(inline, "package").unwrap_or(key);
     if key_of(opened).as_deref() == Some("version") {
         return Some(version_spot(start, package));
