@@ -2186,8 +2186,8 @@ impl Debugger {
         running: Vec<ide_dap::rebuild::RunningDebuggee>,
         cx: &mut Context<Self>,
     ) {
-        let pids = running.iter().map(|d| d.pid).collect();
         let stopped = self.backend.call(cx, move |_, _| async move {
+            let pids = ide_dap::rebuild::recheck(running).await?;
             ide_dap::rebuild::stop_debuggees(pids, std::time::Duration::from_secs(3)).await
         });
         cx.spawn(async move |this, cx| {

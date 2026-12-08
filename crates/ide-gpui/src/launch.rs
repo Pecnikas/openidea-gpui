@@ -58,6 +58,45 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
     rc.env.iter().map(|(k, v)| format!("{k}={v}")).collect()
 }
 
+/// The cargo build flags of a `cargo nextest run` line and its positional test filters; nextest's own flags drop out.
+fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
+    const VALUE: [&str; 12] = [
+        "-p", "--package", "--exclude", "--bin", "--test", "--example", "--bench", "--features", "-F", "--target",
+        "--manifest-path", "--target-dir",
+    ];
+    const FLAG: [&str; 17] = [
+        "--workspace", "--all", "--lib", "--bins", "--tests", "--examples", "--benches", "--all-targets",
+        "--all-features", "--no-default-features", "--release", "-r", "--locked", "--offline", "--frozen",
+        "--ignore-rust-version", "--future-incompat-report",
+    ];
+    const NEXTEST_FLAG: [&str; 12] = [
+        "--no-fail-fast", "--fail-fast", "--no-capture", "--nocapture", "-v", "--verbose", "--hide-progress-bar",
+        "--no-output-indent", "--ignore-default-filter", "--cargo-quiet", "--cargo-verbose", "--no-run",
+    ];
+    let (mut cargo, mut filters) = (Vec::new(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let name = a.split_once('=').map_or(a.as_str(), |(n, _)| n);
+        if name == "--cargo-profile" {
+            cargo.push("--profile".to_owned());
+            cargo.extend(a.split_once('=').map(|(_, v)| v.to_owned()).or_else(|| it.next().cloned()));
+        } else if VALUE.contains(&name) {
+            cargo.push(a.clone());
+            if name == a {
+                cargo.extend(it.next().cloned());
+            }
+        } else if FLAG.contains(&name) {
+            cargo.push(a.clone());
+        } else if !a.starts_with('-') {
+            filters.push(a.clone());
+        } else if name == a && !NEXTEST_FLAG.contains(&name) {
+            // shortcut: an unknown nextest flag is taken to have a value; add value-less ones to NEXTEST_FLAG when a nextest release brings new boolean flags
+            it.next();
+        }
+    }
+    (cargo, filters)
+}
+
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
@@ -71,6 +110,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let cargo = if sub == "test" || sub == "nextest" {
         // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
         let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
+        let (rest, filters) = if sub == "nextest" { nextest_cargo_flags(rest) } else { (rest.to_vec(), Vec::new()) };
+        harness.extend(filters);
         let args: Vec<&str> = toolchain
             .into_iter()
             .chain(["test", "--no-run"])
@@ -829,6 +870,27 @@ mod tests {
         ]));
         let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
+    }
+
+    #[test]
+    fn nextest_only_flags_are_not_passed_to_cargo() {
+        let args =
+            ["nextest", "run", "--profile", "ci", "-E", "test(foo)", "-p", "app", "--no-fail-fast", "--release", "foo"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "-p", "app", "--release"] }));
+        assert_eq!(l.args, ["foo"]);
+    }
+
+    #[test]
+    fn nextest_boolean_flags_keep_the_filter_and_cargo_profile_maps_to_profile() {
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "-v", "--ignore-rust-version", "my_test"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run", "--ignore-rust-version"] }), vec!["my_test".to_owned()]));
+        let args = ["nextest", "run", "--cargo-profile", "fast", "--target-dir", "out", "--cargo-profile=x"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"]["args"],
+            json!(["test", "--no-run", "--profile", "fast", "--target-dir", "out", "--profile", "x"])
+        );
     }
 
     #[test]
