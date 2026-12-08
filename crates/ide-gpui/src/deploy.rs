@@ -661,6 +661,7 @@ pub struct RemoteHostPanel {
     backend: Backend,
     focus: FocusHandle,
     started: bool,
+    generation: u64,
 }
 
 impl EventEmitter<RemoteHostEvent> for RemoteHostPanel {}
@@ -684,7 +685,13 @@ impl RemoteHostPanel {
             backend,
             focus: cx.focus_handle(),
             started: false,
+            generation: 0,
         }
+    }
+
+    /// Counts the times the list started over; an answer from an earlier one is stale.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn current(&self) -> Option<&DeploymentServer> {
@@ -705,6 +712,7 @@ impl RemoteHostPanel {
     }
 
     pub fn choose(&mut self, server: Option<String>, cx: &mut Context<Self>) {
+        self.generation += 1;
         self.server = server;
         self.root = None;
         self.listings.clear();
@@ -729,8 +737,14 @@ impl RemoteHostPanel {
     }
 
     /// The root a [`RemoteHostEvent::Load`] resolved, and its entries.
-    pub fn loaded(&mut self, server: &str, result: IdeResult<(String, Vec<RemoteEntry>)>, cx: &mut Context<Self>) {
-        if self.server.as_deref() != Some(server) {
+    pub fn loaded(
+        &mut self,
+        server: &str,
+        generation: u64,
+        result: IdeResult<(String, Vec<RemoteEntry>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.server.as_deref() != Some(server) || self.generation != generation {
             return;
         }
         self.loading = false;
@@ -759,12 +773,16 @@ impl RemoteHostPanel {
     fn list(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(server) = self.current().cloned() else { return };
         let connection = connection(&server);
-        let p = path.clone();
-        let task =
-            self.backend.call(cx, move |host, _| async move { ops::deploy::remote_list(&host, connection, p).await });
+        let (p, generation) = (path.clone(), self.generation);
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, _| async move { ops::deploy::remote_list(&host, connection, p).await });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
                 match result {
                     Ok(entries) => {
                         this.listings.insert(path, entries);

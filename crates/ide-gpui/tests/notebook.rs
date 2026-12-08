@@ -238,3 +238,32 @@ fn cancel_in_the_unsaved_prompt_does_not_run_the_continuation(cx: &mut TestAppCo
     assert!(view.read_with(&rig.cx, |v, cx| v.is_dirty(cx)));
     assert!(!std::fs::read_to_string(&path).unwrap().contains("x = 7"));
 }
+
+#[gpui_kit::test]
+fn a_rejected_run_keeps_the_text_typed_before_it(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    let (_, view) = open_dirty_notebook(&mut rig);
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.run(vec!["sum".into()], window, cx)));
+    let v = view.clone();
+    rig.until("the rejection", |cx| v.read_with(cx, |v, _| !v.running && v.error.is_some()));
+    rig.cx.run_until_parked();
+    let editor = view.read_with(&rig.cx, |v, _| v.editor("sum").cloned()).unwrap();
+    assert_eq!(editor.read_with(&rig.cx, |e, _| e.value().to_string()), "x = 7");
+    assert!(view.read_with(&rig.cx, |v, cx| v.is_dirty(cx)));
+}
+
+#[gpui_kit::test]
+fn close_tab_closes_the_notebook_in_front_not_the_file_behind_it(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes()), ("a.txt", b"hello\n")]);
+    let ws = rig.ws.clone();
+    let (a, nb) = (rig.project().join("a.txt"), rig.project().join("sums.ipynb"));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(a, None, window, cx)));
+    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let p = nb.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(p.clone(), None, window, cx)));
+    rig.until("the notebook", |cx| ws.read_with(cx, |w, cx| w.notebook(&p, cx).is_some()));
+    rig.cx.dispatch_action(ide_gpui::workspace::CloseTab);
+    rig.cx.run_until_parked();
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&nb, cx)).is_none());
+    assert_eq!(rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().len()), 1);
+}

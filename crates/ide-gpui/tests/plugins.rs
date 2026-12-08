@@ -144,3 +144,30 @@ fn an_intellij_theme_imports_and_becomes_the_theme(cx: &mut TestAppContext) {
     assert_eq!(syntax, islands_dark, "a dark plugin theme takes the dark syntax colours");
     assert_ne!(syntax, light);
 }
+
+#[gpui_kit::test]
+fn a_selected_manifest_installs_its_folder(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.install_plugin(string_tools().join("plugin.toml"), window, cx)));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    rig.until("the consent question", |cx| o.read_with(cx, |o, _| o.title().is_some()));
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.title(), Some("Install String Tools 0.1.0?")));
+}
+
+#[gpui_kit::test]
+fn a_plugin_command_does_not_run_in_a_restricted_project(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("names.txt", b"hello world\n")]);
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.install_from_dir(&string_tools(), &ide_host::plugins::Consent::all()).unwrap();
+    rig.cx.update(|_, cx| {
+        plugins::choose_command(Some(serde_json::json!({"plugin": STRING_TOOLS, "command": "camel-case"})), cx)
+    });
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.run_plugin_command(cx)));
+    let ws = rig.ws.clone();
+    rig.until("the refusal", |cx| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).notice().is_some_and(|(_, t)| t.contains("Restricted Mode")))
+    });
+}
