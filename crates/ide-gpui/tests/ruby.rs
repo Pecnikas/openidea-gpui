@@ -9,7 +9,9 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
+use ide_gpui::debug::Debugger;
 use ide_gpui::run::Run;
+use ide_gpui::targets;
 use ide_gpui::testtree::Status::{Failed, Passed};
 use ide_gpui::testtree::{self, RECORD_MARK};
 use std::path::Path;
@@ -157,4 +159,91 @@ fn an_rspec_run_nests_groups_and_reruns_the_failed_example_by_its_full_descripti
     let p = panel.clone();
     rig.until("the skipped example", move |cx| p.read_with(cx, |p, _| p.counts().skipped == 1));
     assert!(panel.read_with(&rig.cx, |p, _| p.failed().is_empty() && p.state_of(&names(&failing)).is_none()));
+}
+fn debugger(rig: &Rig) -> Entity<Debugger> {
+    rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone())
+}
+
+fn breakpoint(rig: &mut Rig, file: &Path, line: u32) {
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(file, line, cx)));
+}
+
+/// Waits for a stop with `name` among the variables, or fails with the debugger's message.
+fn wait_stop(rig: &mut Rig, dbg: &Entity<Debugger>, what: &str, name: &'static str) {
+    let d = dbg.clone();
+    rig.until(what, move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none() && d.missing().is_none(), "{:?} {:?}", d.message(), d.missing());
+            d.is_stopped() && !d.variable_rows().is_empty()
+        })
+    });
+    let rows = dbg.read_with(&rig.cx, |d, _| d.variable_rows());
+    assert!(rows.iter().any(|v| v.1 == name), "{name} in {rows:?}");
+}
+
+/// Debugs the gutter configuration of `name` in `rel`, as the gutter's Debug item does.
+fn debug_target(rig: &mut Rig, rel: &str, name: &str) -> Entity<Debugger> {
+    let file = rig.project().join(rel);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let found = targets::find(rel, &text);
+    let target = found.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no target {name} in {found:?}"));
+    let config = targets::config(target, &file, rel).unwrap();
+    assert_eq!(config.debug_adapter.as_deref(), Some("rdbg"));
+    let dbg = debugger(rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    dbg
+}
+
+fn wait_end(rig: &mut Rig, dbg: &Entity<Debugger>) {
+    let d = dbg.clone();
+    rig.until("the session to end", move |cx| d.read_with(cx, |d, _| !d.is_stopped() && d.frames().is_empty()));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle with the debug gem"]
+fn an_rdbg_session_stops_in_a_script_evaluates_and_ends(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+    let root = rig.project().canonicalize().unwrap();
+    let script = root.join("bin/shelf");
+    breakpoint(&mut rig, &script, 9);
+    let dbg = debug_target(&mut rig, "bin/shelf", "main");
+
+    wait_stop(&mut rig, &dbg, "the breakpoint in the script", "library");
+    let location = dbg.read_with(&rig.cx, |d, _| d.location());
+    assert_eq!(location, Some((script.clone(), 9)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.evaluate("library.count + 40".into(), cx)));
+    let d = dbg.clone();
+    rig.until("the evaluation", move |cx| d.read_with(cx, |d, _| d.console_text().lines().any(|l| l.trim() == "42")));
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    wait_end(&mut rig, &dbg);
+}
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle with the debug gem, minitest and rspec"]
+fn rdbg_stops_in_a_minitest_test_and_an_rspec_example_from_the_gutter(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+    let root = rig.project().canonicalize().unwrap();
+
+    let test = root.join("test/library_test.rb");
+    breakpoint(&mut rig, &test, 12);
+    let dbg = debug_target(&mut rig, "test/library_test.rb", "LibraryTest#test_by_author");
+    wait_stop(&mut rig, &dbg, "the breakpoint in the test", "%self");
+    let (location, frames) = dbg.read_with(&rig.cx, |d, _| (d.location(), d.frames()));
+    assert_eq!(location, Some((test.clone(), 12)), "{frames:?}");
+    assert!(frames[0].0.contains("test_by_author"), "{frames:?}");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    wait_end(&mut rig, &dbg);
+
+    let spec = root.join("spec/book_spec.rb");
+    breakpoint(&mut rig, &spec, 8);
+    let dbg = debug_target(&mut rig, "spec/book_spec.rb", "Shelf::Book strips the title");
+    wait_stop(&mut rig, &dbg, "the breakpoint in the example", "%self");
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.location()), Some((spec.clone(), 8)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.evaluate("book.title".into(), cx)));
+    let d = dbg.clone();
+    rig.until("the evaluation", move |cx| d.read_with(cx, |d, _| d.console_text().contains("\"Dune\"")));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    wait_end(&mut rig, &dbg);
 }
