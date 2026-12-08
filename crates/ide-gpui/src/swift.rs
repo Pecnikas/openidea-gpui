@@ -420,7 +420,8 @@ pub fn test_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> Result<ide_dap::
         let bundle = format!("{dir}/{bundle}");
         if swift_testing {
             args.splice(0..0, ["--test-bundle-path".to_owned(), bundle]);
-            let swift = which("swift").unwrap_or_else(|| PathBuf::from("/usr/bin/swift"));
+            // /usr/bin/swift is a shim; the helper sits beside the selected toolchain.
+            let swift = xcrun_find("swift").map(PathBuf::from).or_else(|| which("swift")).unwrap_or_else(|| PathBuf::from("/usr/bin/swift"));
             let helper = swift.parent().unwrap_or(Path::new("/")).join("../libexec/swift/pm/swiftpm-testing-helper");
             helper.to_string_lossy().into_owned()
         } else {
@@ -611,5 +612,20 @@ mod tests {
         let mut release = st.clone();
         release.args.extend(["-c".to_owned(), "release".to_owned()]);
         assert_eq!(for_debug(release).extras.before_launch[0].target, "swift build --build-tests -c release");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_swift_testing_helper_is_found_in_the_selected_toolchain() {
+        if xcrun_find("swift").is_none() {
+            return;
+        }
+        let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app").canonicalize().unwrap();
+        let rel = "Tests/TallyTests/TallySwiftTests.swift";
+        let t = targets(SWIFT_TESTS, rel).into_iter().find(|t| t.path.last().is_some_and(|l| l == "addsPrices")).unwrap();
+        let rc = config(&t, &pkg.join(rel), rel).unwrap();
+        let l = test_launch(&rc, &pkg.to_string_lossy(), "lldb-dap").unwrap();
+        let program = PathBuf::from(l.program.unwrap());
+        assert!(program.canonicalize().is_ok(), "{} does not exist", program.display());
     }
 }
