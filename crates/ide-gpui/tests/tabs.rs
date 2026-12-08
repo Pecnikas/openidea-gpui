@@ -227,9 +227,11 @@ fn the_empty_editor_lists_six_hints_and_the_strip_has_split_and_menu_buttons(cx:
 fn the_empty_editor_hints_run_their_actions_and_a_dropped_file_opens(cx: &mut TestAppContext) {
     let all = names(1);
     let mut rig = rig(cx, &all);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.click("empty-hint-3");
     assert!(rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()), "Recent Files");
     rig.cx.simulate_keystrokes("escape");
+    assert!(!rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()), "Escape closes it");
     rig.ws.update(&mut rig.cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Project, cx));
     rig.click("empty-hint-1");
     assert!(rig.cx.debug_bounds("empty-hint-1").is_none(), "Project opened its window and left the list");

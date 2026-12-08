@@ -37,6 +37,7 @@ const WS: &str = "Workspace";
 
 pub fn bind(cx: &mut App) {
     crate::exprfield::bind_keys(cx);
+    crate::pyconsole::bind_keys(cx);
     crate::indent::install_rules(cx);
     let (ws, ed) = (Some(WS), Some(EDITOR));
     let defaults = vec![
@@ -74,6 +75,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
+        // python.console.executeSelection
+        // Only where it acts: elsewhere Option+Shift+E must type its dead-key character.
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, Some("PythonEditor")),
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, Some("PythonConsole")),
         // Load selection in IRB console (the Python console's shortcut)
         KeyBinding::new(
             "alt-shift-e",

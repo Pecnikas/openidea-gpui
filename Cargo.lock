@@ -6792,6 +6792,7 @@ dependencies = [
  "ide-language",
  "ide-lsp",
  "ide-run",
+ "ide-scaffold",
  "ide-sdk",
  "ide-search",
  "ide-ssh",

@@ -119,12 +119,19 @@ impl Render for DraggedTab {
     }
 }
 
+/// A setting the listed configurations are resolved with; `settings.toml` is the file edited by hand.
+fn toolchain_setting(key: &str) -> bool {
+    let under = |root: &str| key == root || key.strip_prefix(root).is_some_and(|rest| rest.starts_with('.'));
+    key.is_empty() || key == "settings.toml" || ["languages", "cmake", "toolchains"].into_iter().any(under)
+}
+
 impl Run {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| {
-            if let BackendEvent::Ide(IdeEvent::RunExited { run, code }) = event {
-                this.exited(*run, *code, cx);
-            }
+        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
+            BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
+            // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
+            _ => {}
         });
         let wrap =
             backend.call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).console.soft_wrap) });
@@ -828,6 +835,7 @@ impl Run {
 
     /// Every start, rerun and restart ends here: an Android run gets its device now, or the one connected device.
     fn launch(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
+        let config = crate::python::with_test_runner(config, &crate::python::test_runner(&self.backend));
         let config = self.for_device(config, cx);
         if config.kind != "android" || config.env.contains_key("ANDROID_SERIAL") {
             return self.launch_on(config, job, cx);
@@ -907,6 +915,8 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
+        let py_records = crate::python::reports_records(&config)
+            .then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
         // The records of the Ruby test reporter go to the test tree only.
         let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
             .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
@@ -928,21 +938,25 @@ impl Run {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
-                let chunk = match (&swift, chunk) {
-                    (Some(filter), OutputChunk::Stdout { text }) => {
+                let chunk = match (&py_records, &swift, chunk) {
+                    (Some(f), _, OutputChunk::Stdout { text }) => {
+                        OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) }
+                    }
+                    (_, Some(filter), OutputChunk::Stdout { text }) => {
                         OutputChunk::Stdout { text: filter.lock().unwrap().filter(&text) }
                     }
-                    (Some(filter), OutputChunk::System { text }) => {
+                    (_, Some(filter), OutputChunk::System { text }) => {
                         let rest = filter.lock().unwrap().flush();
                         if !rest.is_empty() {
                             output.send(render_chunk(OutputChunk::Stdout { text: rest + "\n" }, pty));
                         }
                         OutputChunk::System { text }
                     }
-                    (_, chunk) => chunk,
+                    (_, _, chunk) => chunk,
                 };
                 output.send(render_chunk(chunk, pty))
             });
+            let config = crate::python::with_project_interpreter(&host, &w, config).await;
             ops::run::run_start(&host, &w, config, channel, None).await
         });
         cx.spawn(async move |this, cx| {
@@ -2244,6 +2258,9 @@ pub struct ConfigForm {
     is_test: bool,
     watch: bool,
     local: bool,
+    /// The Interpreter field's choices of a Python configuration: (path, label).
+    pub interpreters: Vec<(String, String)>,
+    interpreters_load: Option<Task<()>>,
 }
 
 impl ConfigForm {
@@ -2332,6 +2349,8 @@ impl ConfigForm {
             is_test: b.is_some_and(|c| c.is_test),
             watch: x.is_some_and(|x| x.watch),
             local: x.is_some_and(|x| x.local),
+            interpreters: Vec::new(),
+            interpreters_load: None,
             root: None,
             launch_kind: LAUNCH_KINDS[0],
             members: x.map(|x| x.compound.clone()).unwrap_or_default(),
@@ -2511,6 +2530,9 @@ impl ConfigForm {
         self.typed = params.is_some();
         self.params = params.unwrap_or_default();
         let Some(ty) = runtypes::type_for(&self.kind).filter(|_| self.typed) else { return };
+        if ty.fields.iter().any(|f| f.control == Control::Interpreter) {
+            self.load_interpreters(cx);
+        }
         for field in ty.fields.iter().filter(|f| matches!(f.control, Control::Text | Control::Area)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
@@ -2551,6 +2573,38 @@ impl ConfigForm {
 
     pub fn param(&self, key: &str, cx: &App) -> String {
         self.current_params(cx).get(key).cloned().unwrap_or_default()
+    }
+
+    fn load_interpreters(&mut self, cx: &mut Context<Self>) {
+        let chosen = crate::python::interpreter_choice(&self.params);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            Ok(crate::python::interpreter_options(&host, &w, &chosen).await)
+        });
+        self.interpreters_load = Some(cx.spawn(async move |this, cx| {
+            let options = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.interpreters = options;
+                this.interpreters_load = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// The Interpreter field's choice: `""` (Project default), an interpreter's path, or Custom command.
+    pub fn interpreter(&self, cx: &App) -> String {
+        crate::python::interpreter_choice(&self.current_params(cx))
+    }
+
+    pub fn loading_interpreters(&self) -> bool {
+        self.interpreters_load.is_some()
+    }
+
+    pub fn choose_interpreter(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let params = crate::python::choose_interpreter(choice, &self.current_params(cx));
+        let chosen = params.get("interpreter").cloned().unwrap_or_default();
+        self.set_param("interpreter", &chosen, window, cx);
+        self.set_param("command", params.get("command").map_or("", String::as_str), window, cx);
     }
 
     pub fn set_param(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2862,6 +2916,33 @@ impl Render for ConfigForm {
                             )
                         }))
                         .into_any_element(),
+                    Control::Interpreter => {
+                        let current = crate::python::interpreter_choice(&params);
+                        let choices = std::iter::once((String::new(), "Project default".to_owned()))
+                            .chain(self.interpreters.iter().cloned())
+                            .chain(std::iter::once((
+                                crate::python::CUSTOM_INTERPRETER.to_owned(),
+                                "Custom command".to_owned(),
+                            )));
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(div().w(px(130.)).flex_none().text_color(muted).child(field.label))
+                            .children(choices.enumerate().map(|(i, (value, label))| {
+                                let on = value == current;
+                                chip(format!("{id}-{i}"), &label, on)
+                                    .when(i > 0 && value != crate::python::CUSTOM_INTERPRETER, |d| {
+                                        d.tooltip(theme::tooltip(value.clone()))
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_interpreter(&value, window, cx)
+                                    }))
+                            }))
+                            .into_any_element()
+                    }
                     Control::Check => {
                         let on = params.get(key).is_some_and(|v| v == "true");
                         check_dyn(id.clone(), field.label, on)

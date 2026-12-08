@@ -51,6 +51,7 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Kotlin + Gradle](https://github.com/Pecnikas/openidea-gpui/milestone/1) | [#121](https://github.com/Pecnikas/openidea-gpui/issues/121) | run/test/debug depth, Gradle tool window, coverage, refactoring dialogs, Kotest |
 | [Rust + Cargo](https://github.com/Pecnikas/openidea-gpui/milestone/2) | [#122](https://github.com/Pecnikas/openidea-gpui/issues/122) | Cargo tool window and run form, nextest, coverage, profiling, debugger views |
 | [Go](https://github.com/Pecnikas/openidea-gpui/milestone/3) | [#123](https://github.com/Pecnikas/openidea-gpui/issues/123) | go.mod/go.work actions, run fields, goroutines, coverage, pprof |
+| [Python](https://github.com/Pecnikas/openidea-gpui/milestone/10) | [#169](https://github.com/Pecnikas/openidea-gpui/issues/169) | interpreters and venvs, pytest/unittest trees, debugpy, packages, Python Console |
 | [Git + GitHub](https://github.com/Pecnikas/openidea-gpui/milestone/4) | [#124](https://github.com/Pecnikas/openidea-gpui/issues/124) | pull requests, clone/share, worktrees, rebase plan, patches, submodules, image and directory diff |
 | [GitLab](https://github.com/Pecnikas/openidea-gpui/milestone/5) | [#125](https://github.com/Pecnikas/openidea-gpui/issues/125) | gitlab.com and self-hosted, merge requests, pipelines and job logs |
 | [Settings](https://github.com/Pecnikas/openidea-gpui/milestone/6) | [#126](https://github.com/Pecnikas/openidea-gpui/issues/126) | the Settings window and its pages |
@@ -61,7 +62,7 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | vtsls code intelligence, TSX, tsc project errors, run/debug/test of `.ts` files, Vitest and Jest |
 | [Swift](https://github.com/Pecnikas/openidea-gpui/milestone/18) | [#287](https://github.com/Pecnikas/openidea-gpui/issues/287) | Swift packages: sourcekit-lsp, build, run, test and debug, dependencies, coverage; Xcode projects on macOS |
 
-I only plan language work for Kotlin, Rust, Go, TypeScript and YAML. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+I only plan language work for Kotlin, Rust, Go, Python, TypeScript and YAML. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
 ## Install
 

@@ -1543,7 +1543,7 @@ impl Debugger {
         let launched = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
-            let mut config = config;
+            let mut config = crate::python::with_project_interpreter(&host, &w, config).await;
             let env_files: Vec<PathBuf> =
                 config.extras.env_files.iter().filter(|f| !f.trim().is_empty()).map(|f| root.join(f)).collect();
             if !env_files.is_empty() {
@@ -1589,6 +1589,7 @@ impl Debugger {
                     launch = launch::launch_config(&config, &root).map_err(IdeError::unavailable)?;
                 }
             }
+            crate::python::apply_debugger_settings(&mut launch, &ops::project::settings_get(&host, &w).debugger);
             let adapter = launch.adapter.clone();
             // The session starts with exactly this window's list, even if a push is still on its way.
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
@@ -1597,7 +1598,10 @@ impl Debugger {
                 Err(e) => {
                     let tool = match codelldb_missing {
                         Some(info) => e.message.starts_with(ide_dap::native::NO_NATIVE_DEBUGGER).then_some(info),
-                        None => missing_tool(&host, &w, &adapter).await,
+                        None => match crate::python::missing_debugpy(&host, &w, &e.message).await {
+                            Some(info) => Some(info),
+                            None => missing_tool(&host, &w, &adapter).await,
+                        },
                     };
                     tool.map_or(Err(e), |info| Ok(Started::Missing(Box::new(info))))
                 }
@@ -2013,6 +2017,7 @@ impl LineDecorationProvider for Gutter {
                     (crate::icons::GUTTER_IMPLEMENTED, theme::palette(cx).fg_icon)
                 }
                 crate::decor::MarkKind::Overrides(_) => (crate::icons::GUTTER_OVERRIDING, theme::palette(cx).fg_icon),
+                crate::decor::MarkKind::Stub { .. } => (crate::icons::GUTTER_STUB, theme::palette(cx).fg_icon),
             };
             put(&mut out, m.row as usize, icon, color);
         });

@@ -128,6 +128,16 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewGit, |this, window, cx| this.open_tool(ToolId::Git, window, cx));
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
+    on!(true, crate::pypackages::ShowPythonPackages, |this, window, cx| {
+        this.open_tool(ToolId::PythonPackages, window, cx)
+    });
+    on!(project.is_some(), crate::pyconsole::ShowPythonConsole, |this, window, cx| {
+        this.open_tool(ToolId::PythonConsole, window, cx)
+    });
+    on!(true, crate::plots::ShowPlots, |this, window, cx| this.open_tool(ToolId::Plots, window, cx));
+    on!(ws.active_editor(cx).is_some(), crate::pyconsole::ExecuteSelectionInPythonConsole, |this, _, cx| {
+        crate::pyconsole::execute_selection(this, cx)
+    });
     on!(true, ViewGitHubActions, |this, window, cx| this.open_tool(ToolId::Actions, window, cx));
     on!(true, ViewPullRequests, |this, window, cx| this.open_tool(ToolId::PullRequests, window, cx));
     on!(ws.project().is_some(), crate::irb::RunIrbConsole, |this, _, cx| crate::irb::open(this, cx));
@@ -176,6 +186,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(run, RunSelected, |this, window, cx| {
         let bar = this.run_bar().clone();
         window.defer(cx, move |_, cx| bar.update(cx, |b, cx| b.start(cx)))
+    });
+    on!(project == Some(true), crate::venv::CreateVirtualEnvironment, |this, window, cx| {
+        let bar = this.status_bar().clone();
+        bar.update(cx, |b, cx| b.create_venv(window, cx))
     });
     on!(project == Some(true), BuildProject, |this, _, cx| {
         this.show_tool(ToolId::Build, cx);
@@ -342,6 +356,9 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Git", ViewGit),
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
+        MenuItem::action("Python Packages", crate::pypackages::ShowPythonPackages),
+        MenuItem::action("Python Console", crate::pyconsole::ShowPythonConsole),
+        MenuItem::action("Plots", crate::plots::ShowPlots),
         MenuItem::action("GitHub Actions", ViewGitHubActions),
         MenuItem::action("Pull Requests", ViewPullRequests),
         MenuItem::action("Logcat", ViewLogcat),
@@ -436,6 +453,7 @@ pub fn menus() -> Vec<Menu> {
         menu(
             "File",
             vec![
+                MenuItem::action("New Python Project\u{2026}", crate::newproject::NewPythonProject),
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),

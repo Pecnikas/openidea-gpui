@@ -443,7 +443,8 @@ pub fn chain_label(names: &[String], rel_parent: &str) -> String {
     names.join(if jvm { "." } else { "/" })
 }
 
-fn template_row(t: usize) -> MenuRow {
+/// A template's entry; a kind the project's Default test runner rules out is left out (`kind_offered`).
+fn template_row(t: usize, test_runner: &str) -> MenuRow {
     use cmd::*;
     let template = &crate::newfile::TEMPLATES[t];
     let id = |kind: usize| NEW_TEMPLATE + t * KINDS + kind;
@@ -451,13 +452,18 @@ fn template_row(t: usize) -> MenuRow {
         [_] => MenuRow::item(id(0), template.name),
         kinds => MenuRow::Sub {
             label: template.name.into(),
-            rows: kinds.iter().enumerate().map(|(i, k)| MenuRow::item(id(i), k.label)).collect(),
+            rows: kinds
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| crate::newfile::kind_offered(template, k, test_runner))
+                .map(|(i, k)| MenuRow::item(id(i), k.label))
+                .collect(),
         },
     }
 }
 
 /// The New entries of a folder: a package replaces Directory in a JVM source root, a Python package comes after it.
-fn new_rows(kind: Option<PackageKind>, templates: &[usize]) -> Vec<MenuRow> {
+fn new_rows(kind: Option<PackageKind>, templates: &[usize], test_runner: &str) -> Vec<MenuRow> {
     use cmd::*;
     let mut rows = vec![MenuRow::item(NEW_FILE, "File")];
     rows.push(if kind == Some(PackageKind::Jvm) {
@@ -471,11 +477,11 @@ fn new_rows(kind: Option<PackageKind>, templates: &[usize]) -> Vec<MenuRow> {
     if !templates.is_empty() {
         rows.push(MenuRow::Sep);
     }
-    rows.extend(templates.iter().map(|&t| template_row(t)));
+    rows.extend(templates.iter().map(|&t| template_row(t, test_runner)));
     rows.push(MenuRow::Sep);
     rows.push(MenuRow::Sub {
         label: "From Template\u{2026}".into(),
-        rows: (0..crate::newfile::TEMPLATES.len()).map(template_row).collect(),
+        rows: (0..crate::newfile::TEMPLATES.len()).map(|t| template_row(t, test_runner)).collect(),
     });
     rows
 }
@@ -1324,7 +1330,7 @@ impl Tree {
             }
             _ => Vec::new(),
         };
-        new_rows(kind, &templates)
+        new_rows(kind, &templates, &crate::python::test_runner(&self.backend))
     }
 
     pub fn new_item(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2654,7 +2660,7 @@ mod package_tests {
         assert_eq!(package_kind("lib", &roots), Some(PackageKind::Python));
         assert_eq!(package_kind("web/src", &roots), None);
         assert_eq!(package_kind("src/main/java/gen", &roots), None);
-        let labels = |k| new_rows(k, &[]).len();
+        let labels = |k| new_rows(k, &[], "auto").len();
         assert_eq!((labels(None), labels(Some(PackageKind::Jvm)), labels(Some(PackageKind::Python))), (4, 4, 5));
     }
 
