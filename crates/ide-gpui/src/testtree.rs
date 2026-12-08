@@ -1632,7 +1632,9 @@ pub fn rerun_failed_runs(
     kotest: &std::collections::BTreeSet<String>,
 ) -> Vec<RunConfig> {
     if !matches!(framework_of(config), Some(Framework::Jvm)) {
-        return rerun_failed_once(config, failed, kotest).into_iter().collect();
+        // Failed doctests next to other Rust tests rerun afterwards, in a `--doc` run of their own.
+        let doctests = rerun_failed_doctests(config, failed);
+        return rerun_failed_once(config, failed, kotest).into_iter().chain(doctests).collect();
     }
     let (specs, mut first): (Vec<&Vec<String>>, Vec<&Vec<String>>) =
         failed.iter().filter(|p| !p.is_empty()).partition(|p| is_kotest(config, p, kotest));
@@ -1952,40 +1954,92 @@ fn jasmine_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<Strin
     Some(append_script_args(&config.command, &base, extra))
 }
 
+const CARGO_TARGETS: [&str; 11] = [
+    "--doc",
+    "--lib",
+    "--bin",
+    "--bins",
+    "--test",
+    "--tests",
+    "--example",
+    "--examples",
+    "--bench",
+    "--benches",
+    "--all-targets",
+];
+
+fn is_doctest(p: &[String]) -> bool {
+    p.len() == 3 && p[0].starts_with("Doc-tests ")
+}
+
+/// The filter that reruns a doctest: rustdoc splits its test arguments at whitespace, so the whole name
+/// (`src/lib.rs - Inv::speak (line 38)`) would be five filters, `-` among them matching every doctest. Its item
+/// (`Inv::speak`) is one word; a crate-level doctest goes by its file.
+fn doctest_filter(p: &[String]) -> String {
+    let item = p[2].split("(line").next().unwrap_or("").split_whitespace().next().unwrap_or("");
+    if item.is_empty() { p[1].split_whitespace().next().unwrap_or("").to_owned() } else { item.to_owned() }
+}
+
+/// `config.args` split at `--`.
+fn cargo_parts(config: &RunConfig) -> (Vec<String>, Vec<String>) {
+    match config.args.iter().position(|a| a == "--") {
+        Some(i) => {
+            (config.args[..i].to_vec(), config.args[i + 1..].iter().filter(|a| *a != "--exact").cloned().collect())
+        }
+        None => (config.args.clone(), Vec::new()),
+    }
+}
+
 fn rerun_cargo(config: &RunConfig, failed: Vec<&Vec<String>>) -> Option<RunConfig> {
-    let doctest = |p: &&&Vec<String>| p[0].starts_with("Doc-tests ") && p.len() == 3;
-    let doctests = failed.iter().filter(doctest).count();
+    let doctests: Vec<String> = unique(failed.iter().filter(|p| is_doctest(p)).map(|p| doctest_filter(p)));
     let mut names: Vec<String> = failed
         .iter()
-        .filter(|p| !p[0].starts_with("Doc-tests ") || doctest(p))
+        .filter(|p| !p[0].starts_with("Doc-tests "))
         .map(|p| match p.len() {
-            // rustdoc's whole name: `src/lib.rs - price (line 5)`.
-            3 if doctest(&p) => format!("{} - {}", p[1], p[2]),
             1 => p.join("::"),
             _ => p[1..].join("::"),
         })
         .collect();
     names.sort();
     names.dedup();
+    let (mut before, rest) = cargo_parts(config);
+    let chose = before.iter().any(|a| CARGO_TARGETS.contains(&a.as_str()));
     if names.is_empty() {
+        // Only doctests failed: only the doctests are built and run again, when no target was chosen.
+        if doctests.is_empty() {
+            return None;
+        }
+        if !chose {
+            before.push("--doc".into());
+        }
+        let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(doctests).collect();
+        return Some(RunConfig { args, ..config.clone() });
+    }
+    // Doctests failed too: they run again afterwards (`rerun_failed_doctests`), as `--exact` would match none of
+    // them and applies to every test binary of one cargo run.
+    if !doctests.is_empty() && !chose {
+        before.push("--tests".into());
+    }
+    before.retain(|a| a != "--doc");
+    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(names).chain(["--exact".to_owned()]);
+    Some(RunConfig { args: args.collect(), ..config.clone() })
+}
+
+/// The second run of a Rerun Failed in which both doctests and other Rust tests failed: the doctests, by item.
+fn rerun_failed_doctests(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunConfig> {
+    if framework_of(config)? != Framework::Cargo
+        || !failed.iter().any(|p| !p.is_empty() && !p[0].starts_with("Doc-tests "))
+    {
         return None;
     }
-    let (mut before, after) = match config.args.iter().position(|a| a == "--") {
-        Some(i) => (config.args[..i].to_vec(), config.args[i + 1..].to_vec()),
-        None => (config.args.clone(), Vec::new()),
-    };
-    // Only doctests failed: only the doctests are built and run again, when no target was chosen.
-    const TARGETS: [&str; 11] = [
-        "--doc", "--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches",
-        "--all-targets",
-    ];
-    if doctests == failed.len() && !before.iter().any(|a| TARGETS.contains(&a.as_str())) {
-        before.push("--doc".into());
+    let doctests = unique(failed.iter().filter(|p| is_doctest(p)).map(|p| doctest_filter(p)));
+    if doctests.is_empty() {
+        return None;
     }
-    let rest = after.into_iter().filter(|a| a != "--exact");
-    // libtest's `--exact` never matches a doctest's name: with doctests, the (whole) names are substrings.
-    let exact = (doctests == 0).then(|| "--exact".to_owned());
-    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(names).chain(exact).collect();
+    let (mut before, rest) = cargo_parts(config);
+    before.retain(|a| !CARGO_TARGETS.contains(&a.as_str()));
+    before.push("--doc".into());
+    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(doctests).collect();
     Some(RunConfig { args, ..config.clone() })
 }
 
@@ -2608,10 +2662,21 @@ mod tests {
             extras: Default::default(),
         };
         let again = rerun_failed(&config, &r.failed_paths()).unwrap();
-        assert_eq!(again.args, ["test", "--doc", "--", "src/lib.rs - Inv::speak (line 38)"]);
+        assert_eq!(again.args, ["test", "--doc", "--", "Inv::speak"]);
+        assert!(rerun_failed_doctests(&config, &r.failed_paths()).is_none());
+        // With other tests: those exactly (`tests::a`, not `tests::a_b`), then the doctests in a run of their own.
         let mixed = [path(&["src/lib.rs", "tests", "a"]), r.failed_paths()[0].clone()];
         let again = rerun_failed(&config, &mixed).unwrap();
-        assert_eq!(again.args, ["test", "--", "src/lib.rs - Inv::speak (line 38)", "tests::a"]);
+        assert_eq!(again.args, ["test", "--tests", "--", "tests::a", "--exact"]);
+        let runs: Vec<Vec<String>> =
+            rerun_failed_runs(&config, &mixed, &Default::default()).into_iter().map(|c| c.args).collect();
+        assert_eq!(
+            runs,
+            [vec!["test", "--tests", "--", "tests::a", "--exact"], vec!["test", "--doc", "--", "Inv::speak"]]
+        );
+        assert_eq!(rerun_failed_runs(&config, &r.failed_paths(), &Default::default()).len(), 1);
+        let crate_level = path(&["Doc-tests probe", "src/lib.rs", "(line 3)"]);
+        assert_eq!(doctest_filter(&crate_level), "src/lib.rs");
     }
 
     #[test]
