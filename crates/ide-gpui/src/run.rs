@@ -601,6 +601,7 @@ impl Run {
             .configs
             .iter()
             .filter(|c| c.extras.params.get(cmake::NEEDS_CONFIGURE).is_some_and(|v| v == "true"))
+            .filter(|c| !self.tabs.iter().any(|t| t.config.id == c.id && t.exit.is_none()))
             .filter(|c| self.configured.insert(cmake::configure_key(&root, c)))
             .cloned()
             .collect();
