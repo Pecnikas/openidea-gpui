@@ -1430,6 +1430,11 @@ pub fn nextest(host: &ide_host::Host, window: &str) -> bool {
 
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    config_in(target, file, rel, None)
+}
+
+/// [`config`] where a Python file's classification reads `text` (the open buffer) instead of the saved file.
+pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
     if target.kind == Kind::Generate {
         return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
     }
@@ -1488,7 +1493,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 }
             },
             "py" => {
-                let text = std::fs::read_to_string(file).unwrap_or_default();
+                let text = text.map_or_else(|| std::fs::read_to_string(file).unwrap_or_default(), str::to_owned);
                 return crate::python::target_config(target, file, rel, &text);
             }
             "ts" | "mts" | "cts" if is_script(target) => return script_config(target, file, rel),
@@ -1862,6 +1867,15 @@ criterion_main!(benches);
             [(0, Kind::Suite, "TestX".into()), (1, Kind::Test, "TestX::test_a".into()), (4, Kind::Main, "".into())]
         );
         assert!(find("a.txt", "fn main() {}").is_empty());
+    }
+
+    #[test]
+    fn an_unsaved_python_test_is_classified_from_the_buffer() {
+        let text = "import unittest\n\nclass TestNew(unittest.TestCase):\n    def test_a(self):\n        pass\n";
+        let test = find("t.py", text).into_iter().find(|t| t.kind == Kind::Test).unwrap();
+        let file = Path::new("/nonexistent/t.py");
+        assert_eq!(config_in(&test, file, "t.py", Some(text)).unwrap().kind, "unittest");
+        assert_eq!(config_in(&test, file, "t.py", None).unwrap().kind, "pytest");
     }
 
     #[test]

@@ -343,7 +343,9 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         (s.row_bounds(row as usize)?, s.input_bounds())
     };
     let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
-    let config = crate::targets::config(&target, &view.path, &rel.to_string_lossy())?;
+    let rel = rel.to_string_lossy();
+    let buffer = rel.ends_with(".py").then(|| view.state.read(cx).text().to_string());
+    let config = crate::targets::config_in(&target, &view.path, &rel, buffer.as_deref())?;
     let p = *theme::palette(cx);
     #[derive(Clone, Copy)]
     enum How {
