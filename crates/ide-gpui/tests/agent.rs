@@ -1190,6 +1190,7 @@ fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut T
     let mut a = agent_rig(cx, &[(".openidea/settings.toml", settings.as_bytes())], false);
 
     click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-settings-tab-mcp");
     a.wait("the MCP servers", |p| p.mcp.as_ref().is_some_and(|m| matches!(m.servers, Some(Ok(_)))));
     let hand = |a: &AgentRig| a.read(|p, _| p.mcp_servers().iter().find(|s| s.name == "hand").cloned());
     assert!(hand(&a).is_some_and(|s| s.unapproved), "{:?}", hand(&a));
@@ -1256,4 +1257,105 @@ fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut T
     });
     let (on, all) = a.read(|p, _| ide_gpui::agent::mcp::session_counts(&p.session_mcp().unwrap()));
     assert_eq!((on, a.read(|p, _| p.mcp_button_label())), (all, format!("MCP {all}/{all}")));
+}
+
+/// #259: Agent Settings › Agents lists the agents. Testing the scripted agent shows its name, version and protocol. A
+/// custom agent added from the form is offered by the composer's agent picker until it is removed. A built-in agent's
+/// executable set to a missing path makes it not installed until Reset to Defaults is applied. Sign In opens a
+/// Terminal tab.
+#[gpui_kit::test]
+fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    click(a.cx(), "agent-settings");
+    a.wait("the agents page", |p| p.agents.is_some() && !p.providers.is_empty());
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-agents-agent-scripted"));
+
+    // Test: the agent's own name and version, and the protocol it speaks.
+    click(a.cx(), "agent-agents-test-scripted");
+    a.wait("the probe", |p| p.agents.as_ref().is_some_and(|g| g.probes.get("scripted").is_some_and(Option::is_some)));
+    let probe =
+        a.read(|p, _| p.agents.as_ref().unwrap().probes["scripted"].clone()).unwrap().expect("the agent starts");
+    assert_eq!((probe.name.as_deref(), probe.version.as_deref()), (Some("fake-acp"), Some("1.2.3")), "{probe:?}");
+    assert!(probe.protocol.starts_with("ACP"), "{probe:?}");
+    let summary = ide_gpui::agent::agents::probe_summary(&probe);
+    assert!(summary.starts_with("fake-acp 1.2.3 \u{b7} ACP"), "{summary}");
+
+    // Add Custom Agent: it joins the composer's picker.
+    let log = a.rig.dir.path().join("second.log");
+    click(a.cx(), "agent-agents-add");
+    click(a.cx(), "agent-agents-custom-name");
+    a.cx().simulate_input("Second Agent");
+    click(a.cx(), "agent-agents-custom-command");
+    a.cx().simulate_input("python3");
+    click(a.cx(), "agent-agents-custom-args");
+    let args = [rig::script("fake_acp.py"), log.display().to_string()];
+    a.cx().simulate_input(&ide_gpui::agent::mcp::join_args(&args));
+    click(a.cx(), "agent-agents-custom-save");
+    a.wait("the custom agent", |p| p.providers.iter().any(|q| q.id == "second-agent" && q.installed));
+    let saved = a.read(|p, _| p.providers.iter().find(|q| q.id == "second-agent").cloned()).unwrap();
+    assert_eq!((saved.name.as_str(), saved.args.as_slice()), ("Second Agent", &args[..]));
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-provider");
+    assert!(rig::shown(a.cx(), "agent-provider-second-agent"));
+    click(a.cx(), "agent-provider");
+
+    // Remove asks first, then the picker no longer offers it.
+    click(a.cx(), "agent-settings");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-remove-second-agent");
+    a.answer(None, "Remove");
+    a.wait("the removal", |p| !p.providers.iter().any(|q| q.id == "second-agent"));
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-provider");
+    assert!(!rig::shown(a.cx(), "agent-provider-second-agent"));
+    click(a.cx(), "agent-provider");
+
+    // A built-in agent's executable, staged until Apply: a missing path makes it not installed; Reset restores it.
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("codex");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-agents-section-available"));
+    assert!(!rig::shown(a.cx(), "agent-agents-agent-scripted"));
+    click(a.cx(), "agent-agents-configure-codex");
+    a.wait("the launch settings", |p| p.agents.as_ref().is_some_and(|g| g.details.is_some()));
+    click(a.cx(), "agent-agents-details-command");
+    a.cx().simulate_input("/nonexistent/codex");
+    let codex = |a: &AgentRig| a.read(|p, _| p.providers.iter().find(|q| q.id == "codex").cloned().unwrap());
+    assert!(!codex(&a).command_overridden, "nothing is saved before Apply");
+    click(a.cx(), "agent-agents-details-apply");
+    a.wait("the missing executable", |p| p.providers.iter().any(|q| q.id == "codex" && q.command_overridden));
+    let missing = codex(&a);
+    assert!(!missing.installed, "{missing:?}");
+    assert_eq!(missing.program, "/nonexistent/codex");
+    rig::refresh(a.cx());
+    let status =
+        a.read(|p, _| ide_gpui::agent::agents::provider_status(p.providers.iter().find(|q| q.id == "codex").unwrap()));
+    assert_eq!(status, "Custom executable");
+    click(a.cx(), "agent-agents-configure-codex");
+    click(a.cx(), "agent-agents-details-reset");
+    click(a.cx(), "agent-agents-details-apply");
+    a.wait("the reset", |p| p.providers.iter().any(|q| q.id == "codex" && !q.command_overridden));
+    assert_eq!(codex(&a).program.rsplit('/').next(), Some("codex"));
+
+    // Sign In runs the agent's sign-in in a Terminal tab.
+    // Sign In runs the agent's sign-in (`codex login`) in a Terminal tab.
+    let fake = a.rig.dir.path().join("fake-codex");
+    std::fs::write(&fake, "#!/bin/sh\necho \"signing in with $*\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    click(a.cx(), "agent-agents-configure-codex");
+    click(a.cx(), "agent-agents-details-command");
+    a.cx().simulate_input(&fake.display().to_string());
+    click(a.cx(), "agent-agents-details-apply");
+    a.wait("the installed agent", |p| p.providers.iter().any(|q| q.id == "codex" && q.installed && q.can_sign_in));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-sign-in-codex");
+    let term = a.rig.ws.read_with(&a.rig.cx, |w, _| w.terminal().clone());
+    let t = term.clone();
+    until(a.cx(), "the sign-in output", |cx| {
+        t.read_with(cx, |t, cx| t.active_view().is_some_and(|v| v.read(cx).text().contains("signing in with login")))
+    });
+    let title = term.read_with(&a.rig.cx, |t, _| t.tab_title(t.active_tab()).map(str::to_owned));
+    assert_eq!(title.as_deref(), Some("Sign In: Codex"));
 }

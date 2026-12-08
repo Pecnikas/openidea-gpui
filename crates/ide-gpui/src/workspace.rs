@@ -2644,6 +2644,12 @@ impl Workspace {
                 self.agent_tabs.remove(&key);
                 self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
             }
+            E::SignIn { agent, name } => {
+                self.open_tool(ToolId::Terminal, window, cx);
+                let (agent, name, term) = (agent.clone(), name.clone(), self.term.clone());
+                // Deferred: the Terminal reads the workspace, which this update holds.
+                window.defer(cx, move |window, cx| term.update(cx, |t, cx| t.sign_in_tab(agent, &name, window, cx)));
+            }
         }
     }
 

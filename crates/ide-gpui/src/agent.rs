@@ -2,6 +2,7 @@
 //! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
 //! and the session's skills and memory.
 
+pub mod agents;
 mod approvals;
 mod ask;
 pub mod changes;
@@ -60,7 +61,8 @@ actions!(
         RecallPrevious,
         RecallNext,
         CycleEffort,
-        FocusComposer
+        FocusComposer,
+        AgentSettings
     ]
 );
 
@@ -80,6 +82,8 @@ pub enum AgentPanelEvent {
     Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
+    /// Run the agent's sign-in in a Terminal tab.
+    SignIn { agent: String, name: String },
 }
 
 /// Image types the composer attaches as images rather than as file references.
@@ -297,6 +301,8 @@ pub struct AgentPanel {
     focused_permission: Option<(String, u32)>,
     /// Agent Settings, while open in place of the task list: its tab, and the pages read so far.
     pub settings: Option<mcp::SettingsTab>,
+    pub agents: Option<agents::AgentsPage>,
+    _agents_search: Option<Subscription>,
     pub mcp: Option<mcp::McpPage>,
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
@@ -413,6 +419,8 @@ impl AgentPanel {
             permission_focus: cx.focus_handle(),
             focused_permission: None,
             settings: None,
+            agents: None,
+            _agents_search: None,
             mcp: None,
             rules: None,
             import: None,
@@ -839,7 +847,7 @@ impl AgentPanel {
             }
             None => {
                 let Some(provider) = self.provider.clone() else {
-                    self.error = Some("No agent is installed. Install one in Settings \u{203a} Agents.".into());
+                    self.error = Some("No agent is installed. Set one up in Agent Settings \u{203a} Agents.".into());
                     cx.notify();
                     return;
                 };

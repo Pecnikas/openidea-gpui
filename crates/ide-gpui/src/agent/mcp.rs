@@ -2,6 +2,7 @@
 //! built-in IDE server and the Global (`settings.toml`) and Project (`.openidea/settings.toml`) servers, adds and
 //! edits them as fields or JSON, tests them, approves Project servers written outside OpenIDEA, and imports the
 //! servers other agents' configs declare; and the composer's picker that turns servers on or off for one session.
+//! Agent Settings' tabs and their switching live here too.
 
 use super::AgentPanel;
 use crate::prompt::{Choice, Prompt};
@@ -26,6 +27,7 @@ pub const IDE_SERVER: &str = "openidea";
 /// The tabs of Agent Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
+    Agents,
     Mcp,
     Rules,
 }
@@ -359,6 +361,7 @@ impl AgentPanel {
                 });
                 self.load_mcp(cx);
             }
+            SettingsTab::Agents => self.open_agents_page(window, cx),
             SettingsTab::Rules if self.rules.is_none() => self.load_rules(window, cx),
             _ => {}
         }
@@ -370,12 +373,13 @@ impl AgentPanel {
         if self.settings.is_some() {
             self.close_settings(cx);
         } else {
-            self.open_settings(SettingsTab::Mcp, window, cx);
+            self.open_settings(SettingsTab::Agents, window, cx);
         }
     }
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
+        self.agents = None;
         self.rules = None;
         self.mcp = None;
         cx.notify();
@@ -892,9 +896,11 @@ impl AgentPanel {
             .gap_1()
             .px_3()
             .pt_2()
+            .child(tab_button("agent-settings-tab-agents", "Agents", SettingsTab::Agents, cx))
             .child(tab_button("agent-settings-tab-mcp", "MCP Servers", SettingsTab::Mcp, cx))
             .child(tab_button("agent-settings-tab-rules", "Command Rules", SettingsTab::Rules, cx));
         let body = match tab {
+            SettingsTab::Agents => self.agents_view(window, cx),
             SettingsTab::Mcp => self.mcp_view(window, cx),
             SettingsTab::Rules => self.rules_view(cx),
         }
@@ -1153,7 +1159,7 @@ impl AgentPanel {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn mcp_card(
+    pub(super) fn mcp_card(
         &self,
         selector: String,
         name: String,
