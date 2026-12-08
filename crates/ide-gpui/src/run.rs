@@ -773,10 +773,19 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
+        // The records of the Ruby test reporter go to the test tree only.
+        let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
+            .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
-            let channel = Channel::new(move |chunk: OutputChunk| {
+            let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
                     feed.lock().unwrap().push(text);
+                }
+                if let (Some(records), OutputChunk::Stdout { text }) = (&records, &mut chunk) {
+                    *text = records.lock().unwrap().filter(text);
+                    if text.is_empty() {
+                        return;
+                    }
                 }
                 if let (Some(ports), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&ports, &chunk) {
                     let (tx, watch) = &mut *ports.lock().unwrap();
