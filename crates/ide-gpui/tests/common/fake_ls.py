@@ -139,6 +139,14 @@ def handle(req):
         d = params["textDocument"]
         docs[d["uri"]] = d["text"]
         publish(d["uri"])
+        # `show: <file>` asks the client to show that file of the folder, its second line's word selected,
+        # as sourcekit-lsp's Expand Macro does with the expansion.
+        m = re.search(r"show: (\S+)", d["text"])
+        if m:
+            shown = d["uri"].rsplit("/", 1)[0] + "/" + m.group(1)
+            send({"jsonrpc": "2.0", "id": 9002, "method": "window/showDocument", "params": {
+                "uri": shown, "takeFocus": True,
+                "selection": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 7}}}})
     elif method == "textDocument/didChange":
         uri = params["textDocument"]["uri"]
         for change in params["contentChanges"]:

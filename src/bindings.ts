@@ -5943,7 +5943,7 @@ export type BuildSettings = {
 
 export type BuildSystem = "maven" | "gradle" | "cargo" | "go" | "typescript" | "cmake" | "dotnet" | 
 /**  A Java project without a build tool, compiled from its Project Structure. */
-"javac";
+"javac" | "swiftpm";
 
 export type BuildTool = "maven" | "gradle";
 
@@ -7051,7 +7051,12 @@ export type CoverageReportSpec =
 /**  The tool's raw data is exported to lcov by `argv` first (coverage.py: `… -m coverage lcov -o <lcov>`). */
 { kind: "exported"; runner: string; argv: string[]; cwd: IpcPath; env: { [key in string]: string }; lcov: IpcPath } | 
 /**  An Xcode result bundle, read with `xcrun xccov`; only files under `root` are kept. */
-{ kind: "xccov"; bundle: IpcPath; root: IpcPath };
+{ kind: "xccov"; bundle: IpcPath; root: IpcPath } | 
+/**
+ *  An llvm-cov JSON export (SwiftPM's `--show-codecov-path`); only files under `root` and
+ *  outside `exclude` (test targets) are kept.
+ */
+{ kind: "llvmCov"; runner: string; path: IpcPath; root: IpcPath; exclude: IpcPath[] };
 
 /**  One coverage run's report. */
 export type CoverageSuite = {

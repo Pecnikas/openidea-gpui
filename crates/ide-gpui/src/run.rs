@@ -60,6 +60,8 @@ struct Job {
     done: Option<Done>,
     /// Where the debug ports the output announces go, and the watch that finds them.
     ports: Option<(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch)>,
+    /// The steps end in a debug session of the configuration, not a run.
+    debug: bool,
 }
 
 impl Job {
@@ -221,7 +223,7 @@ impl Run {
     pub fn debug_active(&mut self, cx: &mut Context<Self>) {
         let Some(config) = self.tabs.get(self.active).map(|t| t.config.clone()) else { return };
         if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
-            cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+            cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_after_steps(config, cx)));
         }
     }
 
@@ -540,6 +542,16 @@ impl Run {
         self.start_job(config, Job::default(), cx);
     }
 
+    /// Starts `config`; `done` is called with whether it ended well once it is over.
+    pub fn start_then(
+        &mut self,
+        config: RunConfig,
+        done: impl FnOnce(&mut Run, bool, &mut Context<Run>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_job(config, Job { done: Some(Box::new(done)), ..Job::default() }, cx);
+    }
+
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
     pub fn start_watched(
         &mut self,
@@ -618,7 +630,7 @@ impl Run {
                 let build = self.workspace.read_with(cx, |w, _| w.build().clone());
                 let Ok(build) = build else { return };
                 let then: Box<dyn FnOnce(bool, &mut Context<crate::build::BuildPanel>)> =
-                    Box::new(move |ok, cx| run.update(cx, |r, cx| then(r, ok, cx)));
+                    Box::new(move |ok, cx| cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx))));
                 return build.update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, then, cx));
             }
             "run" => match self.configs.iter().find(|c| c.id == target).cloned() {
@@ -654,7 +666,7 @@ impl Run {
                         this.step_failed(&name, &label, &format!("'{failed}' failed"), job, cx);
                     }
                 });
-                self.start_job(sub, Job { chain, done: Some(done), ports: None }, cx);
+                self.start_job(sub, Job { chain, done: Some(done), ..Job::default() }, cx);
             }
         }
     }
@@ -664,7 +676,18 @@ impl Run {
         job.finish(self, false, cx);
     }
 
-    fn proceed(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
+    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`).
+    pub fn debug_after_steps(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+        self.start_job(config, Job { debug: true, ..Job::default() }, cx);
+    }
+
+    fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
+        if job.debug {
+            if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
+                cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+            }
+            return job.finish(self, true, cx);
+        }
         if !crate::javarun::needs_resolve(&config) {
             return self.ready(config, job, cx);
         }
@@ -811,6 +834,9 @@ impl Run {
         // The records of the Ruby test reporter go to the test tree only.
         let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
             .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
+        // Swift Testing's event stream shares stdout with the readable output; the console shows only the latter.
+        let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
+            .then(|| std::sync::Mutex::new(crate::swifttest::ConsoleFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
@@ -826,6 +852,19 @@ impl Run {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
+                let chunk = match (&swift, chunk) {
+                    (Some(filter), OutputChunk::Stdout { text }) => {
+                        OutputChunk::Stdout { text: filter.lock().unwrap().filter(&text) }
+                    }
+                    (Some(filter), OutputChunk::System { text }) => {
+                        let rest = filter.lock().unwrap().flush();
+                        if !rest.is_empty() {
+                            output.send(render_chunk(OutputChunk::Stdout { text: rest + "\n" }, pty));
+                        }
+                        OutputChunk::System { text }
+                    }
+                    (_, chunk) => chunk,
+                };
                 output.send(render_chunk(chunk, pty))
             });
             ops::run::run_start(&host, &w, config, channel, None).await

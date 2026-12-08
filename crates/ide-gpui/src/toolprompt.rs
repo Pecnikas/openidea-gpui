@@ -15,6 +15,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 const VENDOR: &str = "temurin";
+/// The host's message when a `.swiftlint.yml` asks for SwiftLint and it is not installed.
+const SWIFTLINT_MISSING: &str = "swiftlint was not found";
 
 /// The tool the balloon for the missing server `name` offers, or `None` when the web version stays quiet.
 pub fn installable<'a>(tools: &'a [ToolInfo], name: &str, offered: &HashSet<String>) -> Option<&'a ToolInfo> {
@@ -128,6 +130,10 @@ impl ToolPrompts {
             .filter(|(_, language_server)| !language_server)
             .map(|(v, _)| v)
             .or_else(|| toolchain_need(&text));
+        // The host lints Swift files below a `.swiftlint.yml` and says once when `swiftlint` is missing.
+        if text.contains(SWIFTLINT_MISSING) {
+            return self.offer_tool("swiftlint", level, text, cx);
+        }
         if named.is_none() && !gradle_jdk_failure(&text) && !PHASED_FAILURE.iter().any(|m| text.contains(m)) {
             return self.overlay.update(cx, |o, cx| o.notify(level, text, cx));
         }
@@ -157,6 +163,28 @@ impl ToolPrompts {
                     format!("{text}\nThis project's Gradle runs on JDK {version}.")
                 };
                 this.offer_download(level, text, version, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `text` with an Install action for the registry tool `name`, or alone when it cannot be installed here.
+    fn offer_tool(&mut self, name: &'static str, level: Level, text: String, cx: &mut Context<Self>) {
+        let list = self.backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let tools = list.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                let tool = tools.iter().find(|t| t.name == name && t.can_install && t.status == ToolStatus::Missing);
+                let Some(display) = tool.map(|t| t.display_name.clone()) else {
+                    return this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+                };
+                let this_entity = cx.weak_entity();
+                let install: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                    let display = display.clone();
+                    this_entity.update(cx, |this, cx| this.install(name.to_owned(), display, cx)).ok();
+                });
+                this.overlay.update(cx, |o, cx| o.offer(level, text, vec![("Install", install)], cx));
             })
             .ok();
         })

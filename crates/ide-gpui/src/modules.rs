@@ -190,17 +190,131 @@ pub fn go_module_dirs(mod_cache: &Path, go_sum: &str) -> Vec<PathBuf> {
     dirs
 }
 
+/// A resolved dependency of a Swift package: its folder and the name it is shown with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwiftDependency {
+    pub dir: PathBuf,
+    pub label: String,
+}
+
+/// `1.8.2`, else the branch, else the short revision of a pin's or checkout's state.
+fn swift_version(state: &serde_json::Value) -> Option<String> {
+    let text = |k: &str| state.get(k).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty());
+    text("version")
+        .or_else(|| text("branch"))
+        .map(str::to_owned)
+        .or_else(|| text("revision").map(|r| r.chars().take(7).collect()))
+}
+
+fn swift_label(name: &str, version: Option<String>) -> String {
+    match version {
+        Some(v) => format!("{name} {v}"),
+        None => name.to_owned(),
+    }
+}
+
+/// The last path segment of a repository URL or path without `.git`: the folder SwiftPM checks it out to.
+fn swift_repository_name(location: &str) -> &str {
+    let last = location.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or(location);
+    last.strip_suffix(".git").unwrap_or(last)
+}
+
+/// The dependencies of `.build/workspace-state.json`: checkouts in `.build/checkouts`, local path
+/// dependencies where `Package.swift` points, packages being edited in `Packages`.
+pub fn swift_workspace_dependencies(package: &Path, state: &str) -> Vec<SwiftDependency> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(state) else { return Vec::new() };
+    let deps = v.pointer("/object/dependencies").and_then(serde_json::Value::as_array);
+    deps.into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let reference = d.get("packageRef")?;
+            let name = reference.get("name").or_else(|| reference.get("identity"))?.as_str()?;
+            let subpath = d.get("subpath").and_then(serde_json::Value::as_str).unwrap_or(name);
+            let state = d.get("state")?;
+            let path = state.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from);
+            let (dir, version) = match state.get("name")?.as_str()? {
+                "sourceControlCheckout" => {
+                    (package.join(".build/checkouts").join(subpath), state.get("checkoutState").and_then(swift_version))
+                }
+                "fileSystem" => (path?, None),
+                "edited" => (path.unwrap_or_else(|| package.join("Packages").join(subpath)), Some("edited".into())),
+                "registryDownload" => {
+                    let version = state.get("version").and_then(serde_json::Value::as_str)?;
+                    (
+                        package.join(".build/registry/downloads").join(subpath.replace('.', "/")).join(version),
+                        Some(version.into()),
+                    )
+                }
+                _ => return None,
+            };
+            Some(SwiftDependency { dir, label: swift_label(name, version) })
+        })
+        .collect()
+}
+
+/// The pins of a `Package.resolved` (versions 1 to 3) and their checkouts in `.build/checkouts`.
+pub fn swift_resolved_dependencies(package: &Path, resolved: &str) -> Vec<SwiftDependency> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(resolved) else { return Vec::new() };
+    let pins = v.get("pins").or_else(|| v.pointer("/object/pins")).and_then(serde_json::Value::as_array);
+    pins.into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let text = |k: &str| p.get(k).and_then(serde_json::Value::as_str);
+            let location = text("location").or_else(|| text("repositoryURL"))?;
+            let name = text("package").unwrap_or_else(|| swift_repository_name(location));
+            let dir = package.join(".build/checkouts").join(swift_repository_name(location));
+            Some(SwiftDependency { dir, label: swift_label(name, p.get("state").and_then(swift_version)) })
+        })
+        .collect()
+}
+
+/// The resolved dependencies of the Swift packages of `root` (its own and those of its top-level
+/// folders) that exist on disk: from SwiftPM's workspace state, else from `Package.resolved`.
+pub fn swift_dependencies(root: &Path) -> Vec<SwiftDependency> {
+    let children = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path());
+    let mut packages: Vec<PathBuf> =
+        std::iter::once(root.to_path_buf()).chain(children).filter(|d| d.join("Package.swift").is_file()).collect();
+    packages.sort();
+    let mut deps: Vec<SwiftDependency> = packages
+        .iter()
+        .flat_map(|p| match std::fs::read_to_string(p.join(".build/workspace-state.json")) {
+            Ok(state) => swift_workspace_dependencies(p, &state),
+            Err(_) => std::fs::read_to_string(p.join("Package.resolved"))
+                .map(|r| swift_resolved_dependencies(p, &r))
+                .unwrap_or_default(),
+        })
+        // A path dependency in the project is in the tree already.
+        .filter(|d| {
+            d.dir.is_dir() && (d.dir.components().any(|c| c.as_os_str() == ".build") || !d.dir.starts_with(root))
+        })
+        .collect();
+    deps.sort_by(|a, b| a.dir.cmp(&b.dir));
+    deps.dedup_by(|a, b| a.dir == b.dir);
+    deps
+}
+
 /// The jars of Maven and Gradle dependencies in their caches, those that exist.
-pub fn dependency_jars(deps: &[ide_build::DependencyCoordinate], maven_repo: &Path, gradle_home: &Path) -> Vec<PathBuf> {
+pub fn dependency_jars(
+    deps: &[ide_build::DependencyCoordinate],
+    maven_repo: &Path,
+    gradle_home: &Path,
+) -> Vec<PathBuf> {
     let mut jars = Vec::new();
     for d in deps {
         let jar = format!("{}-{}.jar", d.artifact_id, d.version);
         if d.gradle {
-            let versions = gradle_home.join("caches/modules-2/files-2.1").join(&d.group_id).join(&d.artifact_id).join(&d.version);
+            let versions =
+                gradle_home.join("caches/modules-2/files-2.1").join(&d.group_id).join(&d.artifact_id).join(&d.version);
             let Ok(hashes) = std::fs::read_dir(versions) else { continue };
             jars.extend(hashes.flatten().map(|h| h.path().join(&jar)).filter(|j| j.is_file()));
         } else {
-            let at = d.group_id.split('.').fold(maven_repo.to_path_buf(), |p, g| p.join(g)).join(&d.artifact_id).join(&d.version).join(&jar);
+            let at = d
+                .group_id
+                .split('.')
+                .fold(maven_repo.to_path_buf(), |p, g| p.join(g))
+                .join(&d.artifact_id)
+                .join(&d.version)
+                .join(&jar);
             if at.is_file() {
                 jars.push(at);
             }
@@ -241,7 +355,8 @@ impl Caches {
     }
 }
 
-/// The library roots of `root`: crate sources of its `Cargo.lock`, the Rust std sources, Go modules of its `go.sum`, Gradle and Maven jars.
+/// The library roots of `root`: crate sources of its `Cargo.lock`, the Rust std sources, Go modules of its `go.sum`, Gradle and Maven jars,
+/// Swift package dependencies.
 pub fn library_roots(root: &Path, build: Option<&ide_build::BuildModel>, caches: &Caches) -> Vec<PathBuf> {
     let mut libs = Vec::new();
     if let (Ok(lock), Some(home)) = (std::fs::read_to_string(root.join("Cargo.lock")), &caches.cargo_home) {
@@ -259,6 +374,7 @@ pub fn library_roots(root: &Path, build: Option<&ide_build::BuildModel>, caches:
         let maven = ide_build::maven::local_repository_for(&[]);
         libs.extend(dependency_jars(&deps, maven.as_deref().unwrap_or(Path::new("")), &caches.gradle_home.clone().unwrap_or_default()));
     }
+    libs.extend(swift_dependencies(root).into_iter().map(|d| d.dir));
     libs
 }
 
@@ -276,8 +392,97 @@ mod tests {
     }
 
     #[test]
+    fn package_resolved_versions_one_to_three() {
+        let p = Path::new("/w/App");
+        let v1 = r#"{"object":{"pins":[{"package":"ArgumentParser","repositoryURL":"https://github.com/apple/swift-argument-parser.git",
+            "state":{"branch":null,"revision":"6a52f3251125d74daf04fcbd5e6f08a75d074382","version":"1.2.0"}}]},"version":1}"#;
+        let v2 = r#"{"pins":[{"identity":"swift-argument-parser","kind":"remoteSourceControl","location":"https://github.com/apple/swift-argument-parser",
+            "state":{"revision":"6a52f3251125d74daf04fcbd5e6f08a75d074382","version":"1.8.2"}}],"version":2}"#;
+        let v3 = r#"{"originHash":"ab","pins":[{"identity":"swift-log","kind":"remoteSourceControl","location":"git@github.com:apple/swift-log.git",
+            "state":{"branch":"main","revision":"6a52f3251125d74daf04fcbd5e6f08a75d074382"}},
+            {"identity":"pinned","kind":"remoteSourceControl","location":"https://example.com/pinned","state":{"revision":"0123456789abcdef"}}],"version":3}"#;
+        let found = |text: &str| {
+            swift_resolved_dependencies(p, text)
+                .into_iter()
+                .map(|d| (d.dir.display().to_string(), d.label))
+                .collect::<Vec<_>>()
+        };
+        let checkout = |name: &str| format!("/w/App/.build/checkouts/{name}");
+        assert_eq!(found(v1), [(checkout("swift-argument-parser"), "ArgumentParser 1.2.0".to_owned())]);
+        assert_eq!(found(v2), [(checkout("swift-argument-parser"), "swift-argument-parser 1.8.2".to_owned())]);
+        assert_eq!(
+            found(v3),
+            [(checkout("swift-log"), "swift-log main".to_owned()), (checkout("pinned"), "pinned 0123456".to_owned())]
+        );
+        assert!(found("not json").is_empty());
+    }
+
+    // `.build/workspace-state.json` of `swift package resolve` (Swift 6.2.4).
+    #[test]
+    fn swift_workspace_state_has_checkouts_and_path_dependencies() {
+        let state = r#"{"object":{"artifacts":[],"dependencies":[
+            {"basedOn":null,"packageRef":{"identity":"lib","kind":"fileSystem","location":"/w/Lib","name":"Lib"},
+             "state":{"name":"fileSystem","path":"/w/Lib"},"subpath":"lib"},
+            {"basedOn":null,"packageRef":{"identity":"swift-argument-parser","kind":"remoteSourceControl",
+             "location":"https://github.com/apple/swift-argument-parser","name":"swift-argument-parser"},
+             "state":{"checkoutState":{"revision":"6a52f3251125d74daf04fcbd5e6f08a75d074382","version":"1.8.2"},"name":"sourceControlCheckout"},
+             "subpath":"swift-argument-parser"}],"prebuilts":[]},"version":7}"#;
+        let deps = swift_workspace_dependencies(Path::new("/w/App"), state);
+        assert_eq!(
+            deps,
+            [
+                SwiftDependency { dir: "/w/Lib".into(), label: "Lib".into() },
+                SwiftDependency {
+                    dir: "/w/App/.build/checkouts/swift-argument-parser".into(),
+                    label: "swift-argument-parser 1.8.2".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn swift_dependencies_exist_and_leave_out_the_projects_own_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("ws");
+        for d in ["ws/App/.build/checkouts/swift-argument-parser", "ws/Lib", "Shared"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        for p in ["ws/App/Package.swift", "ws/Lib/Package.swift", "Shared/Package.swift"] {
+            std::fs::write(base.join(p), "").unwrap();
+        }
+        let dep = |kind: &str, name: &str, path: &Path| {
+            format!(
+                r#"{{"packageRef":{{"identity":"{name}","kind":"{kind}","location":"x","name":"{name}"}},"state":{{"name":"fileSystem","path":"{}"}},"subpath":"{name}"}}"#,
+                path.display()
+            )
+        };
+        let state = format!(
+            r#"{{"object":{{"dependencies":[{},{},{},{{"packageRef":{{"identity":"swift-argument-parser","name":"swift-argument-parser"}},
+            "state":{{"name":"sourceControlCheckout","checkoutState":{{"version":"1.8.2"}}}},"subpath":"swift-argument-parser"}},
+            {{"packageRef":{{"identity":"gone","name":"gone"}},"state":{{"name":"sourceControlCheckout","checkoutState":{{"version":"1.0.0"}}}},"subpath":"gone"}}]}},"version":7}}"#,
+            dep("fileSystem", "Lib", &root.join("Lib")),
+            dep("fileSystem", "Shared", &base.join("Shared")),
+            dep("fileSystem", "Missing", &base.join("Missing")),
+        );
+        std::fs::create_dir_all(root.join("App/.build")).unwrap();
+        std::fs::write(root.join("App/.build/workspace-state.json"), state).unwrap();
+        let found: Vec<_> = swift_dependencies(&root).into_iter().map(|d| (d.dir, d.label)).collect();
+        assert_eq!(
+            found,
+            [
+                (base.join("Shared"), "Shared".to_owned()),
+                (root.join("App/.build/checkouts/swift-argument-parser"), "swift-argument-parser 1.8.2".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn go_work_uses_come_from_lines_and_blocks() {
-        assert_eq!(go_work_uses("go 1.22\nuse ./shop\nuse (\n\t./tools // t\n\t../lib\n)\n"), ["./shop", "./tools", "../lib"]);
+        assert_eq!(
+            go_work_uses("go 1.22\nuse ./shop\nuse (\n\t./tools // t\n\t../lib\n)\n"),
+            ["./shop", "./tools", "../lib"]
+        );
     }
 
     #[test]
