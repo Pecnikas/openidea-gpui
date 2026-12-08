@@ -811,6 +811,9 @@ impl Run {
         // The records of the Ruby test reporter go to the test tree only.
         let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
             .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
+        // Swift Testing's event stream shares stdout with the readable output; the console shows only the latter.
+        let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
+            .then(|| std::sync::Mutex::new(crate::swifttest::ConsoleFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
@@ -826,6 +829,19 @@ impl Run {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
+                let chunk = match (&swift, chunk) {
+                    (Some(filter), OutputChunk::Stdout { text }) => {
+                        OutputChunk::Stdout { text: filter.lock().unwrap().filter(&text) }
+                    }
+                    (Some(filter), OutputChunk::System { text }) => {
+                        let rest = filter.lock().unwrap().flush();
+                        if !rest.is_empty() {
+                            output.send(render_chunk(OutputChunk::Stdout { text: rest + "\n" }, pty));
+                        }
+                        OutputChunk::System { text }
+                    }
+                    (_, chunk) => chunk,
+                };
                 output.send(render_chunk(chunk, pty))
             });
             ops::run::run_start(&host, &w, config, channel, None).await

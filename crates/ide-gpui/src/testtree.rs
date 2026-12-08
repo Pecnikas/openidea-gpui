@@ -3,6 +3,7 @@
 //! model, fed from the host thread that delivers the output, plus the tool window part ([`TestPanel`]).
 //! Parsed here: `cargo test` (libtest) and `cargo nextest`, `go test` (plain), pytest, Gradle and Maven, Jest and Vitest,
 //! and Ruby (the host's Minitest reporter, Minitest's verbose output).
+//! `swift test` (XCTest and Swift Testing, in `swifttest`).
 
 use crate::icons;
 use crate::links::FileTarget;
@@ -369,6 +370,7 @@ pub enum Framework {
     Jvm,
     Js,
     Ruby,
+    Swift,
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -383,6 +385,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         .chain(config.args.iter().map(String::as_str))
         .collect::<Vec<_>>()
         .join(" ");
+    if crate::swifttest::is_test_run(config) {
+        return Some(Framework::Swift);
+    }
     match config.kind.as_str() {
         "cargo" => return Some(Framework::Cargo),
         "npm" | "deno" | "bun" => return Some(Framework::Js),
@@ -416,6 +421,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     if config.is_test && !is_rspec(&config) && framework_of(&config) == Some(Framework::Ruby) {
         return ruby_verbose(config);
+    }
+    if framework_of(&config) == Some(Framework::Swift) {
+        return crate::swifttest::with_event_stream(config);
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
     let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
@@ -458,6 +466,9 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
         Some(Framework::Js) => Box::<JsParser>::default(),
         Some(Framework::Ruby) => Box::<RubyParser>::default(),
+        Some(Framework::Swift) => {
+            Box::new(crate::swifttest::TestParser::new(config.cwd.as_ref().map(|c| c.0.to_path_buf())))
+        }
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -1439,6 +1450,7 @@ pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunCon
         Framework::Jvm => jvm_args(config, &failed)?,
         Framework::Js => js_args(config, &failed)?,
         Framework::Ruby => ruby_args(config, &failed)?,
+        Framework::Swift => crate::swifttest::rerun_args(&config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
 }
