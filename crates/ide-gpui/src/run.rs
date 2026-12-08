@@ -66,6 +66,8 @@ pub struct Exit {
 struct Job {
     chain: Vec<String>,
     done: Option<Done>,
+    /// A before launch step: it runs whatever else runs.
+    step: bool,
     /// Where the debug ports the output announces go, and the watch that finds them.
     ports: Option<(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch)>,
     /// The steps end in a debug session of the configuration, not a run.
@@ -739,7 +741,7 @@ impl Run {
                         this.step_failed(&name, &label, &format!("'{failed}' failed"), job, cx);
                     }
                 });
-                self.start_job(sub, Job { chain, done: Some(done), ..Job::default() }, cx);
+                self.start_job(sub, Job { chain, done: Some(done), step: true, ..Job::default() }, cx);
             }
         }
     }
@@ -798,7 +800,7 @@ impl Run {
             members.into_iter().for_each(|m| self.start(m, cx));
             return job.finish(self, true, cx);
         }
-        if job.done.is_none() && !config.allow_parallel && self.is_running(&config.id) {
+        if !job.step && !config.allow_parallel && self.is_running(&config.id) {
             let confirm = self
                 .backend
                 .call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).run.confirm_rerun) });

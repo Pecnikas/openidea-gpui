@@ -83,6 +83,24 @@ pub struct StackLine {
     pub line: Option<u32>,
 }
 
+/// `text` with the threads of the `Thread.dump_to_file` JSON that it does not list (the virtual ones), in its format.
+fn with_virtual(mut text: String, json: Option<&str>) -> String {
+    let Some(json) = json.and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok()) else { return text };
+    let listed: std::collections::HashSet<u64> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix('"')?.rsplit_once("\" #")?.1.split_whitespace().next()?.parse().ok())
+        .collect();
+    let containers = json["threadDump"]["threadContainers"].as_array().into_iter().flatten();
+    for t in containers.flat_map(|c| c["threads"].as_array().into_iter().flatten()) {
+        let Some(tid) = t["tid"].as_u64().filter(|tid| !listed.contains(tid)) else { continue };
+        text.push_str(&format!("\n\"{}\" #{tid} virtual\n", t["name"].as_str().unwrap_or_default()));
+        for frame in t["stack"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
+            text.push_str(&format!("\tat {frame}\n"));
+        }
+    }
+    text
+}
+
 /// The threads of a `Thread.print -l` dump, in its order.
 pub fn parse_dump(text: &str) -> Vec<DumpThread> {
     let mut threads: Vec<DumpThread> = Vec::new();
@@ -638,7 +656,7 @@ impl Debugger {
                     Some(VirtualThreadsNote::Failed) => Some("Virtual threads could not be listed."),
                     None => None,
                 };
-                (dump.text, note.map(str::to_owned))
+                (with_virtual(dump.text, dump.virtual_json.as_deref()), note.map(str::to_owned))
             }
             Ok(JvmThreadsResult::Unavailable { reason }) => (String::new(), Some(threads_reason(&reason))),
             Err(e) => (String::new(), Some(e.message)),
@@ -1119,6 +1137,17 @@ impl DebugPanel {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn virtual_threads_join_the_dump() {
+        let json = r#"{"threadDump":{"threadContainers":[{"container":"<root>","threads":[{"tid":1,"name":"main","stack":[]}]},
+            {"container":"pool","threads":[{"tid":22,"name":"v-1","stack":["java.base/java.lang.VirtualThread.park(VirtualThread.java:686)"]}]}]}}"#;
+        let text = with_virtual("\"main\" #1 [3580] prio=5 tid=0x1\n\tat a.B.c(B.java:1)\n".into(), Some(json));
+        let threads = parse_dump(&text);
+        assert_eq!(threads.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["main", "v-1"]);
+        assert!(threads[1].lines[1].contains("VirtualThread.park"));
+        assert_eq!(with_virtual("x".into(), Some("not json")), "x");
+    }
 
     const DUMP: &str = "2026-12-07 23:21:16
 Full thread dump OpenJDK 64-Bit Server VM (21.0.13.1+2-1-24.04.1-Ubuntu mixed mode, sharing):
