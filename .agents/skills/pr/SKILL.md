@@ -38,7 +38,6 @@ Easy to miss:
 | `tokens.css`                                                    | `pnpm gen:theme-docs`, then the full `pnpm test`                                     |
 | Moved or removed exports                                        | `pnpm knip`                                                                          |
 | A `pub fn` signature                                            | `cargo test -p <crate>` (all targets), or workspace clippy                           |
-| A new crate dependency, or imports in files the smoke runs load | `pnpm vitest run scripts/smoke-paths.test.ts`                                        |
 | IPC types                                                       | `pnpm gen:bindings`, commit `src/bindings.ts`                                        |
 | `wit/` or the plugin SDK                                        | `plugins/build.sh`, commit the rebuilt `dist/`                                       |
 
