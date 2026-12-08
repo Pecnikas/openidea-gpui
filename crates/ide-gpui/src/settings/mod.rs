@@ -142,7 +142,12 @@ impl Draft {
         cx.notify();
     }
 
-    fn scope_of(&self, page: PageScope) -> SettingsScope {
+    fn scope_of(&self, key: &str, page: PageScope) -> SettingsScope {
+        let page = match key {
+            "spelling.ideWords" => PageScope::Global,
+            "spelling.projectWords" | "inspections.profile" => PageScope::Project,
+            _ => page,
+        };
         match page {
             PageScope::Global => SettingsScope::Global,
             PageScope::Chosen => self.scope,
@@ -154,7 +159,7 @@ impl Draft {
     /// The value of `key` as the files hold it in the page's scope (defaults where they say nothing).
     pub fn saved(&self, key: &str, page: PageScope) -> Json {
         let p = pointer(key);
-        self.saved[index(self.scope_of(page))]
+        self.saved[index(self.scope_of(key, page))]
             .pointer(&p)
             .or_else(|| self.defaults.pointer(&p))
             .cloned()
@@ -163,7 +168,7 @@ impl Draft {
 
     /// The value the dialog shows for `key`: an unapplied edit, else the saved value.
     pub fn get(&self, key: &str, page: PageScope) -> Json {
-        match self.pending[index(self.scope_of(page))].get(key) {
+        match self.pending[index(self.scope_of(key, page))].get(key) {
             Some(v) => v.clone(),
             None => self.saved(key, page),
         }
@@ -177,7 +182,7 @@ impl Draft {
     /// Edits `key`; setting it back to its saved value drops the edit.
     pub fn set(&mut self, key: &str, value: Json, page: PageScope, cx: &mut Context<Self>) {
         let saved = self.saved(key, page);
-        let pending = &mut self.pending[index(self.scope_of(page))];
+        let pending = &mut self.pending[index(self.scope_of(key, page))];
         if value == saved {
             pending.remove(key);
         } else {
@@ -194,7 +199,7 @@ impl Draft {
 
     /// Whether `key` has an unapplied edit in the page's scope.
     pub fn is_modified(&self, key: &str, page: PageScope) -> bool {
-        self.pending[index(self.scope_of(page))].contains_key(key)
+        self.pending[index(self.scope_of(key, page))].contains_key(key)
     }
 
     /// The unapplied edits: scope, key, value.

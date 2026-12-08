@@ -169,3 +169,20 @@ fn a_project_map_edit_does_not_copy_the_user_entries_into_the_project_file(cx: &
     let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
     assert!(text.contains("EXTRA") && !text.contains("secret"), "{text}");
 }
+
+#[gpui_kit::test]
+fn project_dictionary_and_profile_choice_go_to_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(
+        &mut rig,
+        &[
+            ("spelling.projectWords", json!(["zork"])),
+            ("spelling.ideWords", json!(["quux"])),
+            ("inspections.profile", json!("project")),
+        ],
+    );
+    let project = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    let global = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(project.contains("zork") && project.contains("profile") && !project.contains("quux"), "{project}");
+    assert!(global.contains("quux") && !global.contains("zork") && !global.contains("profile"), "{global}");
+}
