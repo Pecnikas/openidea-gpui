@@ -1023,7 +1023,7 @@ pub async fn lsp_references(
     on_partial: super::Channel<References>,
 ) -> IdeResult<References> {
     // Java: without `libraries`, the dependencies and the JDK are not searched.
-    if let Some(anchor) = super::yaml::references(host, window, doc, pos, include_declaration).await {
+    if let Some(anchor) = super::yaml::references(host, window, doc, pos, include_declaration, project_wide).await {
         return Ok(anchor);
     }
     let project = host.project(window)?;
