@@ -67,6 +67,7 @@ rust-embed = { version = "8", features = ["debug-embed"] }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tree-sitter.workspace = true
 unicode-width = "0.2"
 
 [features]

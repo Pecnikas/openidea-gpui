@@ -45,6 +45,19 @@ impl Default for HelmHighlighter {
 /// Whether the YAML tree of `old` can take `edit` to reach `new`: blanking out the actions
 /// keeps every byte where it is, so this holds unless the edit opened or closed an action and
 /// so changed what is blanked outside it.
+/// The editor's edit as the YAML parser takes it.
+fn tree_sitter_edit(edit: InputEdit) -> tree_sitter::InputEdit {
+    let point = |p: gpui_kit::component::input::Point| tree_sitter::Point::new(p.row, p.column);
+    tree_sitter::InputEdit {
+        start_byte: edit.start_byte,
+        old_end_byte: edit.old_end_byte,
+        new_end_byte: edit.new_end_byte,
+        start_position: point(edit.start_position),
+        old_end_position: point(edit.old_end_position),
+        new_end_position: point(edit.new_end_position),
+    }
+}
+
 fn masked_by_edit(old: &str, new: &str, edit: &InputEdit) -> bool {
     let (start, old_end, new_end) = (edit.start_byte, edit.old_end_byte, edit.new_end_byte);
     old_end <= old.len()
@@ -79,7 +92,7 @@ impl InputHighlighter for HelmHighlighter {
         if edit.is_none() {
             self.yaml = SyntaxHighlighter::new("yaml");
         }
-        self.yaml.update(edit, &Rope::from_str(&masked), None);
+        self.yaml.update(edit.map(tree_sitter_edit), &Rope::from_str(&masked), None);
         self.masked = masked;
     }
 
