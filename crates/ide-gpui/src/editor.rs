@@ -14,11 +14,11 @@ use crate::hints::{self, Hints, Only};
 use crate::icons;
 use crate::lens::{self, Lens};
 use crate::lsp::{
-    self, ApplyQuickFix, Diag, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoSuperMethod,
-    GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo, PrevProblem, Provider, QuickDocumentation,
-    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
-    RenameSymbol, ShowUsages,
+    self, ApplyQuickFix, Diag, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
+    GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo, PrevProblem, Provider,
+    QuickDocumentation, RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove,
+    RefactorPullUp, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias,
+    RefactorVariable, RenameSymbol, ShowUsages,
 };
 use crate::nav::{History, Place, Visit, Visits};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
@@ -1021,6 +1021,37 @@ impl DocView {
             window,
             cx,
         );
+    }
+
+    /// Navigate › Related Symbol: the files Rails relates to this one (`rails.rs`); a list when there are several.
+    pub fn goto_related(&mut self, cx: &mut Context<Self>) {
+        let (text, offset) = {
+            let s = self.state.read(cx);
+            (s.text().to_string(), s.cursor())
+        };
+        let found = crate::rails::targets(&self.path, &text, offset);
+        let pos = |t: &crate::rails::Target| t.line.map(|line| Pos { line, col: 0 });
+        match found.as_slice() {
+            [] => self.say(Level::Info, "No related symbols found".into(), cx),
+            [one] => self.intel.update(cx, |i, cx| i.open(one.path.clone(), pos(one), cx)),
+            _ => {
+                let root = self.path.ancestors().find(|d| d.join("app").is_dir()).map(Path::to_path_buf);
+                let items = found
+                    .iter()
+                    .map(|t| {
+                        let shown = root.as_ref().and_then(|r| t.path.strip_prefix(r).ok()).unwrap_or(&t.path);
+                        crate::quick::Item {
+                            label: t.label.clone().unwrap_or_else(|| shown.display().to_string()),
+                            detail: t.group.label().to_owned(),
+                            path: t.path.clone(),
+                            pos: pos(t),
+                            find: None,
+                        }
+                    })
+                    .collect();
+                self.intel.update(cx, |i, cx| i.pick_items("Related Symbol", items, cx));
+            }
+        }
     }
 
     fn goto_kind(
@@ -2731,6 +2762,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
+            .on_action(cx.listener(|this, _: &GotoRelated, _, cx| this.goto_related(cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
             .on_action(

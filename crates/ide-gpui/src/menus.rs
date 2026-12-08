@@ -464,6 +464,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Find References", FindReferences),
                 MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
                 MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
+                MenuItem::action("Related Symbol\u{2026}", crate::lsp::GotoRelated),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),

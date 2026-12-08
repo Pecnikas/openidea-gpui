@@ -421,3 +421,91 @@ fn a_gemfile_with_missing_gems_offers_install_and_shows_the_locked_versions(cx: 
     let v = view.clone();
     rig.until("the version after the gem line", move |cx| v.read_with(cx, |v, _| v.hints().has_values()));
 }
+
+/// Opens `rel` and puts the caret on the first `needle`, plus `skip` columns.
+fn open_at(rig: &mut Rig, rel: &str, needle: &str, skip: u32) -> Entity<ide_gpui::editor::DocView> {
+    let file = rig.project().join(rel);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (row, line) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap();
+    let col = line.find(needle).unwrap() as u32 + skip;
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let (ws, want) = (rig.ws.clone(), file.clone());
+    rig.until("the file", move |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().unwrap().clone());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(row as u32, col), window, cx);
+        s.focus(window, cx);
+    });
+    view
+}
+
+/// The active editor's file and 0-based caret line.
+fn caret(rig: &Rig) -> (std::path::PathBuf, u32) {
+    rig.ws.read_with(&rig.cx, |w, cx| {
+        let v = w.editors().read(cx).active().unwrap().read(cx);
+        let s = v.state.read(cx);
+        (v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line)
+    })
+}
+
+#[gpui_kit::test]
+fn related_symbol_and_go_to_declaration_follow_rails_conventions(cx: &mut TestAppContext) {
+    let controller = "class UsersController < ApplicationController\n  before_action :load_user, only: [:show]\n\n  def index\n    @users = User.all\n  end\n\n  def show\n  end\nend\n";
+    let application =
+        "class ApplicationController < ActionController::Base\n  private\n\n  def load_user\n  end\nend\n";
+    let files: &[(&str, &[u8])] = &[
+        ("Gemfile", b"gem \"rails\"\n"),
+        ("app/controllers/users_controller.rb", controller.as_bytes()),
+        ("app/controllers/application_controller.rb", application.as_bytes()),
+        ("app/views/users/index.html.erb", b"<h1>Users</h1>\n"),
+        ("app/views/users/show.html.erb", b"<h1>User</h1>\n"),
+        (
+            "config/routes.rb",
+            b"Rails.application.routes.draw do\n  get \"profile\", to: \"users#show\"\n  resources :users\nend\n",
+        ),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.trust();
+    let root = rig.project();
+
+    // From the index action, the index view alone.
+    open_at(&mut rig, "app/controllers/users_controller.rb", "User.all", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoRelated);
+    let want = root.join("app/views/users/index.html.erb");
+    let (ws, w) = (rig.ws.clone(), want.clone());
+    rig.until("the action's view", move |cx| {
+        ws.read_with(cx, |ws, cx| ws.editors().read(cx).active().is_some_and(|v| v.read(cx).path == w))
+    });
+
+    // From the view back to the action.
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoRelated);
+    let file = root.join("app/controllers/users_controller.rb");
+    let f = file.clone();
+    let ws = rig.ws.clone();
+    rig.until("the controller", move |cx| {
+        ws.read_with(cx, |ws, cx| ws.editors().read(cx).active().is_some_and(|v| v.read(cx).path == f))
+    });
+
+    // A route's action, and a callback defined in ApplicationController.
+    open_at(&mut rig, "config/routes.rb", "users#show", 7);
+    rig.cx.dispatch_action(gpui_kit::component::input::GoToDefinition);
+    let f = file.clone();
+    let ws = rig.ws.clone();
+    rig.until("the routed action", move |cx| {
+        ws.read_with(cx, |ws, cx| ws.editors().read(cx).active().is_some_and(|v| v.read(cx).path == f))
+    });
+    assert_eq!(caret(&rig), (file.clone(), 7), "the `def show` line");
+
+    open_at(&mut rig, "app/controllers/users_controller.rb", ":load_user", 3);
+    rig.cx.dispatch_action(gpui_kit::component::input::GoToDefinition);
+    let base = root.join("app/controllers/application_controller.rb");
+    let b = base.clone();
+    let ws = rig.ws.clone();
+    rig.until("the callback's method", move |cx| {
+        ws.read_with(cx, |ws, cx| ws.editors().read(cx).active().is_some_and(|v| v.read(cx).path == b))
+    });
+    assert_eq!(caret(&rig), (base, 3));
+}
