@@ -313,6 +313,8 @@ impl PackagesPanel {
         self.generation += 1;
         let generation = self.generation;
         self.resolved = false;
+        // pip.conf or the environment may have changed: decide again before any name goes to the index.
+        self.custom_index = None;
         self.container = self.setting().trim().starts_with("target:");
         cx.notify();
         if self.container {
@@ -356,10 +358,10 @@ impl PackagesPanel {
                 let changed = this.python != python;
                 this.python = python;
                 if changed {
-                    (this.packages, this.newer, this.custom_index) = (None, None, None);
+                    (this.packages, this.newer) = (None, None);
                     this.selected = None;
-                    this.index(cx);
                 }
+                this.index(cx);
                 this.list(cx);
             })
             .ok();
@@ -890,7 +892,7 @@ impl PackagesPanel {
             .child(div().flex_1().min_w_0().child(Input::new(&self.query)))
             .child(
                 icon_button("packages-reload", "refresh", "Reload List of Packages", cx)
-                    .when(!busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
+                    .when(self.container || !busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
             )
             .when(!self.container, |d| {
                 d.child(

@@ -18,10 +18,10 @@ use std::rc::Rc;
 /// The producer the warnings are published under.
 pub const PRODUCER: &str = "python-requirements";
 
-/// `requirements*.txt` and `pyproject.toml`: the files whose requirements are checked.
+/// `requirements*.txt`, `pyproject.toml` and `Pipfile`: the files whose requirements are checked.
 pub fn is_manifest(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    name == "pyproject.toml" || (name.starts_with("requirements") && name.ends_with(".txt"))
+    matches!(name, "pyproject.toml" | "Pipfile") || (name.starts_with("requirements") && name.ends_with(".txt"))
 }
 
 /// The position of the UTF-16 `offset` in `text`.
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn manifests_and_utf16_positions() {
-        assert!(is_manifest(Path::new("/p/requirements-dev.txt")) && is_manifest(Path::new("pyproject.toml")));
+        assert!(is_manifest(Path::new("/p/requirements-dev.txt")) && is_manifest(Path::new("pyproject.toml")) && is_manifest(Path::new("/p/Pipfile")));
         assert!(!is_manifest(Path::new("/p/setup.py")) && !is_manifest(Path::new("/p/notes.txt")));
         let text = "# é😀\nrequests>=2\n";
         assert_eq!(pos_of(text, 0), Pos { line: 0, col: 0 });
