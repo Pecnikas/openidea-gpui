@@ -3,6 +3,7 @@
 //! one stream runs for the chosen device, off the UI thread, and stops when another device is chosen or the window goes.
 //! On macOS the booted iOS Simulators are listed too, and their unified log reads like an Android one.
 //! A minimum level and a filter expression (`query`) narrow the lines; filters used before are kept across restarts.
+//! The lines shown can be saved, and the selected ones copied, in `adb logcat -v threadtime` form.
 
 pub mod query;
 
@@ -21,13 +22,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-actions!(logcat, [OlderFilter, NewerFilter]);
+actions!(logcat, [OlderFilter, NewerFilter, CopyLines, SelectAllLines]);
 
 /// Kept lines; a chatty device must not grow the buffer without bound.
 pub const MAX_LINES: usize = 20_000;
 /// Filters remembered, newest first.
 const MAX_HISTORY: usize = 20;
 const HISTORY_KEY: &str = "logcatFilters";
+const WRAP_KEY: &str = "logcatSoftWrap";
 /// How often the device's process table is read again while a `package:` filter is on: a restarted app gets a new pid.
 const PROCESSES_EVERY: Duration = Duration::from_secs(2);
 
@@ -106,6 +108,21 @@ pub fn device_label(device: &AndroidDevice) -> String {
     }
 }
 
+/// A line as `adb logcat -v threadtime` prints it, so a saved or copied log reads like one taken with adb; each line
+/// of a multi-line message gets the header again, as logcat does. A line logcat printed unformatted stays as it was.
+pub fn format_line(line: &LogcatLine) -> String {
+    if line.time.is_empty() && line.level == LogcatLevel::Unknown {
+        return line.message.clone();
+    }
+    let head = format!("{} {:>5} {:>5} {} {:<8}: ", line.time, line.pid, line.tid, line.level.letter(), line.tag);
+    line.message.split('\n').map(|m| format!("{head}{m}")).collect::<Vec<_>>().join("\n")
+}
+
+/// Lines in [`format_line`] form, one per line, ending with a newline.
+pub fn format_lines<'a>(lines: impl IntoIterator<Item = &'a LogcatLine>) -> String {
+    lines.into_iter().map(|l| format_line(l) + "\n").collect()
+}
+
 /// The text colour of a line of `level`, as Android Studio: errors red, warnings amber, info plain, the rest muted.
 pub fn level_color(level: LogcatLevel, p: &theme::Palette) -> Hsla {
     match level {
@@ -173,6 +190,14 @@ pub struct LogcatPanel {
     root: Option<PathBuf>,
     mine: Vec<String>,
     mine_task: Option<Task<()>>,
+    /// The selected rows: the ids of the row clicked first and of the row the selection extends to.
+    selection: Option<(u64, u64)>,
+    /// Where the row menu opened, while it is open.
+    row_menu: Option<Point<Pixels>>,
+    /// Long messages wrap; off, they are cut at the window's edge.
+    wrap: bool,
+    /// What the last Save did, shown in the status bar.
+    notice: Option<Result<String, String>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -193,7 +218,9 @@ impl LogcatPanel {
             }
             _ => {}
         })];
-        let history = crate::session::ui_load(&Backend::data_dir(cx), HISTORY_KEY).unwrap_or_default();
+        let data = Backend::data_dir(cx);
+        let history = crate::session::ui_load(&data, HISTORY_KEY).unwrap_or_default();
+        let wrap = crate::session::ui_load(&data, WRAP_KEY).unwrap_or(true);
         Self {
             focus: cx.focus_handle(),
             devices: Vec::new(),
@@ -224,6 +251,10 @@ impl LogcatPanel {
             root: None,
             mine: Vec::new(),
             mine_task: None,
+            selection: None,
+            row_menu: None,
+            wrap,
+            notice: None,
             _subscriptions: subscriptions,
         }
     }
@@ -609,6 +640,7 @@ impl LogcatPanel {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.lines.clear();
         self.pending.clear();
+        self.selection = None;
         self.refilter(cx);
     }
 
@@ -616,6 +648,86 @@ impl LogcatPanel {
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
+        cx.notify();
+    }
+
+    /// Click selects a row; Shift-click extends the selection from the row clicked before.
+    pub fn select_row(&mut self, id: u64, extend: bool, cx: &mut Context<Self>) {
+        self.selection = match self.selection {
+            Some((anchor, _)) if extend => Some((anchor, id)),
+            _ => Some((id, id)),
+        };
+        cx.notify();
+    }
+
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection = self.shown.first().zip(self.shown.last()).map(|(a, b)| (a.id, b.id));
+        cx.notify();
+    }
+
+    fn is_selected(&self, id: u64) -> bool {
+        self.selection.is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&id))
+    }
+
+    /// The ids of the shown rows, in order ([`Self::select_row`] takes one).
+    pub fn shown_ids(&self) -> Vec<u64> {
+        self.shown.iter().map(|r| r.id).collect()
+    }
+
+    /// The selected lines that are still shown, in order.
+    pub fn selected_lines(&self) -> Vec<LogcatLine> {
+        self.shown.iter().filter(|r| self.is_selected(r.id)).map(|r| (*r.line).clone()).collect()
+    }
+
+    /// Copies the selected lines in threadtime form; `false` when nothing is selected.
+    pub fn copy_selection(&self, cx: &mut App) -> bool {
+        let lines = self.selected_lines();
+        if lines.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(format_lines(&lines).trim_end_matches('\n').to_owned()));
+        true
+    }
+
+    /// Writes the lines that pass the filters, in threadtime form.
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(path, format_lines(self.shown.iter().map(|r| &*r.line)))
+    }
+
+    /// Asks where to save the shown lines, then writes them.
+    fn ask_save(&mut self, cx: &mut Context<Self>) {
+        let dir = self.root.clone().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
+        let device = self.serial.as_deref().map_or("logcat".to_owned(), |s| s.replace(['/', '\\', ':'], "_"));
+        let asked = cx.prompt_for_new_path(&dir, Some(&format!("{device}.txt")));
+        let text = format_lines(self.shown.iter().map(|r| &*r.line));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = asked.await else { return };
+            let written = cx.background_spawn({
+                let path = path.clone();
+                async move { std::fs::write(path, text) }
+            });
+            let notice = match written.await {
+                Ok(()) => Ok(format!("Saved to {}", path.display())),
+                Err(e) => Err(format!("Could not save {}: {e}", path.display())),
+            };
+            this.update(cx, |this, cx| {
+                this.notice = Some(notice);
+                cx.notify()
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn wrap(&self) -> bool {
+        self.wrap
+    }
+
+    /// Soft-Wrap: long messages wrap, or are cut at the edge; remembered across restarts.
+    pub fn set_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
+        self.wrap = wrap;
+        crate::session::ui_store(&Backend::data_dir(cx), WRAP_KEY, &wrap);
+        self.list.remeasure();
         cx.notify();
     }
 
@@ -657,10 +769,12 @@ impl LogcatPanel {
         cx.notify();
     }
 
-    fn render_row(&self, row: &Row, cx: &App) -> AnyElement {
+    fn render_row(&self, row: &Row, this: &Entity<Self>, cx: &App) -> AnyElement {
         let p = theme::palette(cx);
         let line = &row.line;
         let color = level_color(line.level, p);
+        let id = row.id;
+        let (select, menu) = (this.clone(), this.clone());
         div()
             .w_full()
             .px_2()
@@ -668,7 +782,23 @@ impl LogcatPanel {
             .flex_row()
             .gap_2()
             .text_color(color)
-            .hover(|d| d.bg(p.hover))
+            .map(|d| if self.is_selected(id) { d.bg(p.selected) } else { d.hover(|d| d.bg(p.hover)) })
+            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
+                select.update(cx, |this, cx| {
+                    window.focus(&this.focus, cx);
+                    this.select_row(id, e.modifiers.shift, cx)
+                })
+            })
+            .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
+                menu.update(cx, |this, cx| {
+                    window.focus(&this.focus, cx);
+                    if !this.is_selected(id) {
+                        this.select_row(id, false, cx);
+                    }
+                    this.row_menu = Some(e.position);
+                    cx.notify()
+                })
+            })
             .child(div().flex_none().w(px(92.)).text_color(p.fg_subtle).child(short_time(&line.time).to_owned()))
             .child(div().flex_none().w(px(44.)).flex().justify_end().text_color(p.fg_subtle).child(if line.pid == 0 {
                 String::new()
@@ -681,7 +811,13 @@ impl LogcatPanel {
                     .flex_1()
                     .min_w_0()
                     .when(line.level == LogcatLevel::Fatal, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(line.message.clone()),
+                    .when(!self.wrap, |d| d.truncate())
+                    .child(if self.wrap {
+                        line.message.clone()
+                    } else {
+                        // Cut, a multi-line message shows its first line.
+                        line.message.split('\n').next().unwrap_or_default().to_owned()
+                    }),
             )
             .into_any_element()
     }
@@ -822,6 +958,16 @@ impl Render for LogcatPanel {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
             )
+            .child(tool_button("logcat-wrap", "soft-wrap", "Soft-Wrap", self.wrap, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let wrap = !this.wrap;
+                    this.set_wrap(wrap, cx)
+                },
+            )))
+            .child(
+                tool_button("logcat-save", "export", "Save Log\u{2026}", false, cx)
+                    .when(!self.shown.is_empty(), |d| d.on_click(cx.listener(|this, _, _, cx| this.ask_save(cx)))),
+            )
             .child(
                 tool_button("logcat-clear", "trash", "Clear", false, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
@@ -859,7 +1005,7 @@ impl Render for LogcatPanel {
             list(self.list.clone(), move |i, _, cx| {
                 let panel = this.read(cx);
                 match panel.shown.get(i) {
-                    Some(row) => panel.render_row(row, cx),
+                    Some(row) => panel.render_row(row, &this, cx),
                     None => div().into_any_element(),
                 }
             })
@@ -896,6 +1042,13 @@ impl Render for LogcatPanel {
                 d.child(div().min_w_0().truncate().text_color(p.danger).child(format!("Filter ignored: {error}")))
             })
             .child(div().flex_1())
+            .when_some(self.notice.clone(), |d, notice| {
+                let (text, color) = match notice {
+                    Ok(text) => (text, p.fg_muted),
+                    Err(text) => (text, p.danger),
+                };
+                d.child(div().min_w_0().truncate().text_color(color).child(text))
+            })
             .when_some(
                 match &self.status {
                     Status::Stopped(message) => Some(message.clone()),
@@ -975,10 +1128,60 @@ impl Render for LogcatPanel {
                 cx,
             )
         });
+        let selected = self.shown.iter().any(|r| self.is_selected(r.id));
+        let row_items = vec![
+            crate::ctxpop::Row::item(0, "Copy").when(selected).hint(if cfg!(target_os = "macos") {
+                "\u{2318}C"
+            } else {
+                "Ctrl+C"
+            }),
+            crate::ctxpop::Row::item(1, "Select All").hint(if cfg!(target_os = "macos") {
+                "\u{2318}A"
+            } else {
+                "Ctrl+A"
+            }),
+            crate::ctxpop::Row::Sep,
+            crate::ctxpop::Row::item(2, "Clear"),
+        ];
+        let row_menu = self.row_menu.map(|at| {
+            let (pick, close) = (cx.entity(), cx.entity());
+            crate::ctxpop::menu(
+                "logcat-row-menu",
+                at,
+                &row_items,
+                move |i| {
+                    let panel = pick.clone();
+                    Box::new(move |_, _, cx| {
+                        panel.update(cx, |this, cx| {
+                            this.row_menu = None;
+                            match i {
+                                0 => {
+                                    this.copy_selection(cx);
+                                }
+                                1 => this.select_all(cx),
+                                _ => this.clear(cx),
+                            }
+                            cx.notify()
+                        })
+                    })
+                },
+                move |_, cx| {
+                    close.update(cx, |this, cx| {
+                        this.row_menu = None;
+                        cx.notify()
+                    })
+                },
+                cx,
+            )
+        });
         div()
             .id("logcat")
             .key_context("Logcat")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &CopyLines, _, cx| {
+                this.copy_selection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectAllLines, _, cx| this.select_all(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -989,6 +1192,7 @@ impl Render for LogcatPanel {
             .children(menu)
             .children(level_menu)
             .children(history_menu)
+            .children(row_menu)
     }
 }
 

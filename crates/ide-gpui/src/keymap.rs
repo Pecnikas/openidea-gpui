@@ -284,6 +284,14 @@ pub fn bind(cx: &mut App) {
         // lists of the quick open and the search results
         KeyBinding::new("up", crate::logcat::OlderFilter, Some("LogcatFilter > Input")),
         KeyBinding::new("down", crate::logcat::NewerFilter, Some("LogcatFilter > Input")),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-c", crate::logcat::CopyLines, Some("Logcat")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-c", crate::logcat::CopyLines, Some("Logcat")),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-a", crate::logcat::SelectAllLines, Some("Logcat")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-a", crate::logcat::SelectAllLines, Some("Logcat")),
         KeyBinding::new("up", QuickUp, Some("QuickOpen > Input")),
         KeyBinding::new("down", QuickDown, Some("QuickOpen > Input")),
         KeyBinding::new("left", QuickLeft, Some("QuickOpen > Input")),

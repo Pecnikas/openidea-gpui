@@ -385,3 +385,105 @@ fn a_package_filter_keeps_the_lines_of_that_apps_processes(cx: &mut TestAppConte
     let calls = std::fs::read_to_string(fake().join("calls")).unwrap();
     assert!(calls.lines().any(|c| c == "-s emulator-5554 shell ps -A -o PID,NAME"), "{calls}");
 }
+
+#[test]
+fn lines_are_written_as_adb_logcat_prints_them() {
+    use ide_gpui::logcat::format_line;
+    let crash = LogcatLine {
+        time: "11-04 12:52:39.123".into(),
+        pid: 4242,
+        tid: 4250,
+        level: LogcatLevel::Error,
+        tag: "AndroidRuntime".into(),
+        message: "FATAL EXCEPTION: main".into(),
+    };
+    let text = format_line(&crash);
+    assert_eq!(text, "11-04 12:52:39.123  4242  4250 E AndroidRuntime: FATAL EXCEPTION: main");
+    assert_eq!(ide_android::parse_line(&text), crash, "adb's own parser reads it back");
+    let short = LogcatLine { tag: "T".into(), message: "m".into(), ..crash.clone() };
+    assert_eq!(format_line(&short), "11-04 12:52:39.123  4242  4250 E T       : m", "the tag is padded to 8");
+    assert_eq!(ide_android::parse_line(&format_line(&short)), short);
+
+    let trace = LogcatLine { message: "first\nsecond".into(), ..crash.clone() };
+    let lines: Vec<LogcatLine> = format_line(&trace).lines().map(ide_android::parse_line).collect();
+    assert_eq!(lines.iter().map(|l| l.message.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+    assert!(lines.iter().all(|l| l.tag == "AndroidRuntime" && l.pid == 4242), "each line keeps the header");
+
+    let marker = ide_android::parse_line("--------- beginning of main");
+    assert_eq!(format_line(&marker), "--------- beginning of main");
+}
+
+#[gpui_kit::test]
+fn the_shown_lines_are_saved_and_the_selected_ones_copied(cx: &mut TestAppContext) {
+    use ide_gpui::logcat::format_lines;
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    let lines: Vec<LogcatLine> = (0..6)
+        .map(|n| LogcatLine { level: if n % 2 == 0 { LogcatLevel::Warn } else { LogcatLevel::Debug }, ..line(n) })
+        .collect();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.append(lines.clone(), cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_level(LogcatLevel::Warn, cx)));
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("log.txt");
+    panel.read_with(&rig.cx, |p, _| p.save_to(&file)).unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, format_lines([&lines[0], &lines[2], &lines[4]]), "only the lines that pass the filters");
+    assert!(saved.starts_with("12-08 10:00:00.000     7     7 W T       : line 0\n"), "{saved}");
+    let back: Vec<LogcatLine> = saved.lines().map(ide_android::parse_line).collect();
+    assert_eq!(back, [lines[0].clone(), lines[2].clone(), lines[4].clone()]);
+
+    let clipboard = |rig: &mut Rig| rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    let ids = panel.read_with(&rig.cx, |p, _| p.shown_ids());
+    let copied = rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.copy_selection(cx)));
+    assert!(!copied, "nothing is selected");
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.select_row(ids[2], false, cx);
+            p.select_row(ids[1], true, cx);
+            p.copy_selection(cx)
+        })
+    });
+    assert_eq!(clipboard(&mut rig), Some(format_lines([&lines[2], &lines[4]]).trim_end().to_owned()));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_level(LogcatLevel::Verbose, cx)));
+    assert_eq!(
+        panel.read_with(&rig.cx, |p, _| p.selected_lines()),
+        [lines[2].clone(), lines[3].clone(), lines[4].clone()],
+        "a selection spans the rows between its ends as shown"
+    );
+}
+
+#[gpui_kit::test]
+fn select_all_and_copy_work_from_the_keyboard(cx: &mut TestAppContext) {
+    use ide_gpui::logcat::format_lines;
+    let _guard = lock();
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| window.focus(p.focus_handle(), cx)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let (select_all, copy) = if cfg!(target_os = "macos") { ("cmd-a", "cmd-c") } else { ("ctrl-a", "ctrl-c") };
+    rig.cx.simulate_keystrokes(select_all);
+    rig.cx.simulate_keystrokes(copy);
+    let shown = panel.read_with(&rig.cx, |p, _| p.shown());
+    assert_eq!(
+        rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())),
+        Some(format_lines(&shown).trim_end().to_owned())
+    );
+}
+
+#[gpui_kit::test]
+fn soft_wrap_is_on_by_default_and_remembered(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    assert!(panel.read_with(&rig.cx, |p, _| p.wrap()));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_wrap(false, cx)));
+    let again = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    assert!(!again.read_with(&rig.cx, |p, _| p.wrap()), "a new window (as after a restart) keeps it off");
+    rig.cx.update(|_, cx| again.update(cx, |p, cx| p.set_wrap(true, cx)));
+}
