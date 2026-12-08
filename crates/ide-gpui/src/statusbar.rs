@@ -17,7 +17,9 @@ use crate::workspace::Workspace;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{IdeEvent, TaskId};
+use ide_core::{DocId, IdeEvent, TaskId};
+use ide_host::ops::yaml::SchemaChoice;
+use ide_lsp::{NO_SCHEMA_URL, YamlSchema};
 use ide_text::LineEnding;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -25,6 +27,11 @@ use std::time::Duration;
 const DONE_LINGER: Duration = Duration::from_millis(600);
 /// A task that ends sooner (a language server's work per keystroke) never reaches the bar.
 const SHOW_DELAY: Duration = Duration::from_millis(500);
+/// The YAML server may still be starting: the schema widget asks again this often, this many times.
+const SCHEMA_RETRY: Duration = Duration::from_secs(2);
+const SCHEMA_TRIES: u32 = 30;
+/// Rows of the schema popup; the filter finds the rest.
+const SCHEMA_ROWS: usize = 60;
 const ENCODINGS: [(&str, &str); 12] = [
     ("utf-8", "UTF-8"),
     ("utf-16le", "UTF-16LE"),
@@ -47,12 +54,15 @@ const LINE_ENDINGS: [(&str, &str, LineEnding); 3] = [
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
+    Memory,
+    Vim,
     Servers,
     Tasks,
     Caret,
     LineEnding,
     Encoding,
     Indent,
+    Schema,
     ReadOnly,
     Branch,
 }
@@ -62,39 +72,53 @@ impl Item {
     pub fn priority(self) -> u32 {
         match self {
             Item::Tasks => 0,
+            Item::Memory => 10,
+            Item::Vim => 45,
             Item::Servers => 90,
             Item::Caret => 20,
             Item::LineEnding => 30,
             Item::Encoding => 40,
             Item::Indent => 50,
+            Item::Schema => 52,
             Item::ReadOnly => 55,
             Item::Branch => 60,
         }
     }
 
-    const ALL: [Item; 8] = [
+    const ALL: [Item; 11] = [
+        Item::Memory,
+        Item::Vim,
         Item::Servers,
         Item::Tasks,
         Item::Caret,
         Item::LineEnding,
         Item::Encoding,
         Item::Indent,
+        Item::Schema,
         Item::ReadOnly,
         Item::Branch,
     ];
 
     fn name(self) -> &'static str {
         match self {
+            Item::Memory => "memory",
+            Item::Vim => "vim",
             Item::Servers => "servers",
             Item::Tasks => "tasks",
             Item::Caret => "caret",
             Item::LineEnding => "line-ending",
             Item::Encoding => "encoding",
             Item::Indent => "indent",
+            Item::Schema => "schema",
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
         }
     }
+}
+
+/// Whether `appearance.statusBarWidgets` shows the memory indicator (hidden by default, as on the web).
+fn memory_shown(cx: &App) -> bool {
+    Backend::appearance(cx).and_then(|a| a.status_bar_widgets.get(crate::memory::WIDGET).copied()).unwrap_or(false)
 }
 
 /// The items that go into the overflow popup: the lowest priorities first, until the rest and the
@@ -119,6 +143,18 @@ pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -
     out
 }
 
+/// The JSON Schema widget of a YAML document: the schemas yaml-language-server validates it with.
+struct SchemaInfo {
+    doc: DocId,
+    /// `None` until the server answers.
+    label: Option<String>,
+    /// Every schema the server knows (the document's first) and the file's own choice, read when
+    /// the popup opens.
+    all: Vec<YamlSchema>,
+    chosen: Option<String>,
+    tries: u32,
+}
+
 struct Task {
     id: TaskId,
     title: String,
@@ -140,6 +176,16 @@ pub struct StatusBar {
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    /// The memory indicator: shown, its last reading and the task that keeps reading.
+    memory_shown: bool,
+    memory: Option<crate::memory::Sample>,
+    memory_poll: Option<gpui_kit::Task<()>>,
+    collected: usize,
+    /// The status bar menu (right click): where it opened.
+    menu: Option<Point<Pixels>>,
+    schema: Option<SchemaInfo>,
+    /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
+    typescript: Option<String>,
     _subscription: Subscription,
 }
 
@@ -155,6 +201,20 @@ impl StatusBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, _, cx| {
+            if let BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) = event {
+                let shown = memory_shown(cx);
+                if shown != this.memory_shown {
+                    this.show_memory(shown, cx);
+                }
+            }
+            // Diagnostics follow a schema the server just loaded or a changed choice.
+            if let BackendEvent::Ide(IdeEvent::Diagnostics { path, .. }) = event
+                && let Some(view) = this.view(cx)
+                && &**path == view.read(cx).path.as_path()
+                && this.schema.as_ref().is_some_and(|s| s.doc == view.read(cx).doc)
+            {
+                this.fetch_schema(cx);
+            }
             if let BackendEvent::Ide(IdeEvent::Task { id, title, message, fraction, done, cancellable }) = event {
                 this.upsert(
                     Task {
@@ -177,7 +237,7 @@ impl StatusBar {
             }
         })
         .detach();
-        Self {
+        let mut bar = Self {
             search,
             workspace,
             editors,
@@ -188,8 +248,95 @@ impl StatusBar {
             tasks: Vec::new(),
             open: None,
             more: false,
+            memory_shown: false,
+            memory: None,
+            memory_poll: None,
+            collected: 0,
+            menu: None,
+            schema: None,
+            typescript: None,
             _subscription: subscription,
+        };
+        bar.show_memory(memory_shown(cx), cx);
+        bar
+    }
+
+    /// Shows or hides the memory indicator; while shown it reads the memory every few seconds.
+    fn show_memory(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.memory_shown = shown;
+        self.memory_poll = shown.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let sample = cx.background_executor().spawn(async { crate::memory::sample() }).await;
+                    if this
+                        .update(cx, |this, cx| {
+                            this.memory = sample;
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    cx.background_executor().timer(crate::memory::INTERVAL).await;
+                }
+            })
+        });
+        if !shown {
+            self.memory = None;
         }
+        cx.notify();
+    }
+
+    /// The memory indicator's click: frees what the allocator holds back and reads again.
+    pub fn collect_memory(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async { crate::memory::collect() });
+        cx.spawn(async move |this, cx| {
+            let sample = task.await;
+            this.update(cx, |this, cx| {
+                this.collected += 1;
+                if this.memory_shown {
+                    this.memory = sample.or(this.memory);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn memory(&self) -> Option<crate::memory::Sample> {
+        self.memory.filter(|_| self.memory_shown)
+    }
+
+    /// How many times a click freed memory.
+    pub fn collected(&self) -> usize {
+        self.collected
+    }
+
+    pub fn memory_shown(&self) -> bool {
+        self.memory_shown
+    }
+
+    /// The status bar menu's "Memory Indicator": shows or hides it and stores `appearance.statusBarWidgets`.
+    pub fn toggle_memory_widget(&mut self, cx: &mut Context<Self>) {
+        let shown = !self.memory_shown;
+        self.menu = None;
+        self.show_memory(shown, cx);
+        let mut widgets = Backend::appearance(cx).map(|a| a.status_bar_widgets).unwrap_or_default();
+        widgets.insert(crate::memory::WIDGET.to_owned(), shown);
+        let json = serde_json::to_string(&widgets).unwrap_or_else(|_| "{}".into());
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Global;
+                ide_host::ops::project::settings_set(&host, &w, Global, "appearance.statusBarWidgets".into(), json)
+                    .map(drop)
+            })
+            .detach();
+    }
+
+    pub fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some(at);
+        cx.notify();
     }
 
     fn upsert(&mut self, task: Task, cx: &mut Context<Self>) {
@@ -242,7 +389,34 @@ impl StatusBar {
 
     pub fn toggle(&mut self, item: Item, cx: &mut Context<Self>) {
         self.open = if self.open == Some(item) { None } else { Some(item) };
+        if self.open == Some(Item::Servers) {
+            self.ask_typescript_version(cx);
+        }
         cx.notify();
+    }
+
+    /// The TypeScript version shown in the servers popup, when the active file is served by vtsls.
+    pub fn typescript_version(&self) -> Option<&str> {
+        self.typescript.as_deref()
+    }
+
+    fn ask_typescript_version(&mut self, cx: &mut Context<Self>) {
+        self.typescript = None;
+        let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
+        let doc = view.read(cx).doc;
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(version) = task.await {
+                this.update(cx, |this, cx| {
+                    this.typescript = Some(version);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn set_bom(&mut self, has_bom: bool, cx: &mut Context<Self>) {
@@ -306,8 +480,15 @@ impl StatusBar {
             Item::Indent => {
                 v.map(|v| crate::outline::indent_label(v.indent.tab_size.min(255) as u8, v.indent.insert_spaces))
             }
+            Item::Schema => {
+                let v = v?;
+                let info = self.schema.as_ref().filter(|s| s.doc == v.doc && v.language == "yaml")?;
+                info.label.clone()
+            }
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
+            Item::Memory => self.memory().map(|m| m.label()),
+            Item::Vim => crate::vim::status(cx),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
         }
     }
@@ -419,6 +600,110 @@ impl StatusBar {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Asks the YAML server for the schemas of the active document when it is a new one.
+    fn follow_schema(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else { return };
+        let (doc, yaml) = {
+            let v = view.read(cx);
+            (v.doc, v.language == "yaml")
+        };
+        if !yaml || self.schema.as_ref().is_some_and(|s| s.doc == doc) {
+            return;
+        }
+        self.schema = Some(SchemaInfo { doc, label: None, all: Vec::new(), chosen: None, tries: 0 });
+        self.fetch_schema(cx);
+    }
+
+    fn fetch_schema(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.schema.as_ref().map(|s| s.doc) else { return };
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ide_host::ops::yaml::schemas(&host, &w, doc, false).await });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let retry = this
+                .update(cx, |this, cx| {
+                    let Some(info) = this.schema.as_mut().filter(|s| s.doc == doc) else { return false };
+                    match found {
+                        Ok(Some(schemas)) => {
+                            info.label = Some(schema_label(&schemas));
+                            cx.notify();
+                            false
+                        }
+                        // The server is not running yet.
+                        Ok(None) if info.tries < SCHEMA_TRIES => {
+                            info.tries += 1;
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+                .unwrap_or(false);
+            if retry {
+                cx.background_executor().timer(SCHEMA_RETRY).await;
+                this.update(cx, |this, cx| this.fetch_schema(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Reads every schema and the file's own choice for the popup.
+    fn open_schemas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else { return };
+        let (doc, path) = {
+            let v = view.read(cx);
+            (v.doc, v.path.clone())
+        };
+        self.search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.toggle(Item::Schema, cx);
+        if self.open != Some(Item::Schema) {
+            return;
+        }
+        let task = self.backend.call(cx, move |host, w| async move {
+            let chosen = ide_host::ops::yaml::chosen_schema(&host, &w, &path);
+            let all = ide_host::ops::yaml::schemas(&host, &w, doc, true).await?.unwrap_or_default();
+            Ok((all, chosen))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((all, chosen)) = task.await {
+                this.update(cx, |this, cx| {
+                    if let Some(info) = this.schema.as_mut().filter(|s| s.doc == doc) {
+                        info.all = all;
+                        info.chosen = chosen;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn choose_schema(&mut self, choice: SchemaChoice, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+        let Some(view) = self.view(cx) else { return };
+        let path = view.read(cx).path.clone();
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ide_host::ops::yaml::choose_schema(&host, &w, &path, choice) });
+        let overlay = self.overlay.clone();
+        cx.spawn(async move |this, cx| match task.await {
+            // The server reads its settings again; the widget follows its next diagnostics.
+            Ok(()) => {
+                cx.background_executor().timer(SCHEMA_RETRY).await;
+                this.update(cx, |this, cx| this.fetch_schema(cx)).ok();
+            }
+            Err(e) => overlay.update(cx, |o, cx| {
+                o.notify(Level::Error, format!("Cannot change the JSON schema: {}", e.message), cx)
+            }),
+        })
+        .detach();
+    }
+
     fn set_indent(&mut self, indent: Indent, cx: &mut Context<Self>) {
         self.open = None;
         if let Some(view) = self.view(cx) {
@@ -497,6 +782,7 @@ impl StatusBar {
                 d.child(icons::icon_tinted(name, px(14.), tint, cx))
             })
             .when(!matches!(item, Item::ReadOnly | Item::Tasks | Item::Servers), |d| d.child(label))
+            .when_some(self.memory().filter(|_| item == Item::Memory), |d, m| d.tooltip(theme::tooltip(m.tooltip())))
             .on_click(cx.listener(move |this, _, window, cx| match item {
                 Item::Caret => {
                     this.close(cx);
@@ -506,6 +792,8 @@ impl StatusBar {
                     });
                 }
                 Item::ReadOnly => this.toggle_read_only(window, cx),
+                Item::Memory => this.collect_memory(cx),
+                Item::Vim => {}
                 Item::Encoding => {
                     this.search.update(cx, |s, cx| {
                         s.set_value("", window, cx);
@@ -513,6 +801,7 @@ impl StatusBar {
                     });
                     this.toggle(item, cx)
                 }
+                Item::Schema => this.open_schemas(window, cx),
                 _ => this.toggle(item, cx),
             }))
     }
@@ -532,7 +821,9 @@ impl StatusBar {
                 .debug_selector(move || sel.clone())
         };
         Some(match item {
+            Item::Memory | Item::Vim => return None,
             Item::Servers => {
+                let is_typescript = self.view(cx).is_some_and(|v| v.read(cx).is_typescript());
                 let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
                 frame(260., cx)
@@ -551,6 +842,36 @@ impl StatusBar {
                             .py(px(4.))
                             .child(text)
                     }))
+                    .when(is_typescript, |d| {
+                        let version = match &self.typescript {
+                            Some(version) => format!("TypeScript {version}"),
+                            None => "TypeScript".to_owned(),
+                        };
+                        d.child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(version))
+                            .child(
+                                row("servers-ts-restart".into(), "Restart TypeScript Service".into(), false, cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close(cx);
+                                        if let Some(view) = this.view(cx) {
+                                            view.update(cx, |v, cx| v.restart_typescript(window, cx));
+                                        }
+                                    })),
+                            )
+                            .child(row("servers-ts-log".into(), "Open TS Server Log".into(), false, cx).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.close(cx);
+                                    if let Some(view) = this.view(cx) {
+                                        view.update(cx, |v, cx| {
+                                            v.open_typescript_file(
+                                                ide_lsp::types::TypeScriptFile::ServerLog,
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                }),
+                            ))
+                    })
                     .into_any_element()
             }
             Item::LineEnding => {
@@ -618,6 +939,47 @@ impl StatusBar {
                     }))
                     .into_any_element()
             }
+            Item::Schema => {
+                let info = self.schema.as_ref().filter(|s| Some(s.doc) == v.map(|v| v.doc))?;
+                let query = self.search.read(cx).value().trim().to_lowercase();
+                let none = info.chosen.as_deref() == Some(NO_SCHEMA_URL);
+                let matching: Vec<&YamlSchema> = info
+                    .all
+                    .iter()
+                    .filter(|s| s.label().to_lowercase().contains(&query) || s.uri.to_lowercase().contains(&query))
+                    .collect();
+                let more = matching.len().saturating_sub(SCHEMA_ROWS);
+                frame(320., cx)
+                    .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
+                    .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
+                    .when(info.chosen.is_some(), |d| {
+                        d.child(
+                            row("schema-automatic".into(), "Automatic".into(), false, cx).on_click(
+                                cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::Automatic, cx)),
+                            ),
+                        )
+                    })
+                    .child(
+                        row("schema-none".into(), "No JSON Schema".into(), none, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::NoSchema, cx))),
+                    )
+                    .child(popup_rule(cx))
+                    .children(matching.into_iter().take(SCHEMA_ROWS).enumerate().map(|(i, s)| {
+                        let choice = SchemaChoice::Schema { name: s.label(), uri: s.uri.clone() };
+                        row(format!("schema-{i}"), s.label(), s.used_for_current_file && !none, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose_schema(choice.clone(), cx)))
+                    }))
+                    .when(more > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(8.))
+                                .py(px(4.))
+                                .text_color(p.fg_muted)
+                                .child(format!("{more} more: type to filter")),
+                        )
+                    })
+                    .into_any_element()
+            }
             Item::Tasks => {
                 let rows: Vec<_> = self
                     .tasks
@@ -636,7 +998,7 @@ impl StatusBar {
                             .children(
                                 t.message
                                     .clone()
-                                    .map(|m| div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(m)),
+                                    .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
                             .child(
                                 div()
@@ -690,7 +1052,7 @@ pub fn text_width(window: &Window, text: &str) -> f32 {
         underline: None,
         strikethrough: None,
     };
-    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::FS_UI, &[run], None).width)
+    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::fs_ui(), &[run], None).width)
 }
 
 fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
@@ -703,8 +1065,18 @@ fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
         .child(div().h_full().w(width * fraction.clamp(0., 1.)).rounded(px(2.)).bg(p.accent))
 }
 
+/// The widget's text for the schemas a document is validated with.
+fn schema_label(schemas: &[YamlSchema]) -> String {
+    match schemas {
+        [] => "No JSON schema".to_owned(),
+        [one] => format!("Schema: {}", one.label()),
+        [first, rest @ ..] => format!("Schema: {} +{}", first.label(), rest.len()),
+    }
+}
+
 impl Render for StatusBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_schema(cx);
         let p = *theme::palette(cx);
         let view = self.view(cx);
         let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
@@ -813,7 +1185,35 @@ impl Render for StatusBar {
                     ))
                 })
         });
+        let menu = self.menu.map(|at| {
+            let me = cx.entity();
+            let (pick, close) = (me.clone(), me);
+            crate::ctxpop::menu(
+                "status-menu",
+                at,
+                &[crate::ctxpop::Row::item(0, "Memory Indicator").active(self.memory_shown)],
+                move |_| {
+                    let bar = pick.clone();
+                    Box::new(move |_, _, cx| bar.update(cx, |b, cx| b.toggle_memory_widget(cx)))
+                },
+                move |_, cx| {
+                    close.update(cx, |b, cx| {
+                        b.menu = None;
+                        cx.notify();
+                    })
+                },
+                cx,
+            )
+            .into_any_element()
+        });
         div()
+            .id("status-bar")
+            .debug_selector(|| "status-bar".into())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| this.open_menu(e.position, cx)),
+            )
+            .children(menu)
             .flex()
             .flex_row()
             .items_center()
@@ -821,7 +1221,7 @@ impl Render for StatusBar {
             .h(metrics::statusbar())
             .px(px(10.))
             .gap(px(4.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_muted)
             .child(crumb_row)
             .child(div().flex_1().min_w_0())
@@ -836,6 +1236,18 @@ impl Render for StatusBar {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn the_schema_widget_names_the_first_schema() {
+        let schema = |name: &str| YamlSchema {
+            uri: format!("https://x/{name}.json"),
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        assert_eq!(schema_label(&[]), "No JSON schema");
+        assert_eq!(schema_label(&[schema("GitHub Workflow")]), "Schema: GitHub Workflow");
+        assert_eq!(schema_label(&[schema("Kubernetes"), schema("Other")]), "Schema: Kubernetes +1");
+    }
 
     #[test]
     fn the_lowest_priorities_overflow_first_and_empty_items_take_no_room() {

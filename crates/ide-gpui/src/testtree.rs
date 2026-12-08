@@ -481,6 +481,9 @@ static GO_RESULT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").unwrap());
 static GO_PKG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").unwrap());
+/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS).
+static GO_BENCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+\s+[\d.]+ ns/op").unwrap());
 static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
@@ -530,6 +533,13 @@ impl LineParser for GoParser {
                     Status::Failed => self.totals.1 += 1,
                     _ => self.totals.2 += 1,
                 }
+            }
+            self.current = Some(path);
+        } else if let Some(m) = GO_BENCH.captures(line) {
+            let path: Vec<String> = m[1].split('/').map(str::to_owned).collect();
+            self.buffer.push(result(path.clone(), Status::Passed, None));
+            if path.len() == 1 {
+                self.totals.0 += 1;
             }
             self.current = Some(path);
         } else if let Some(m) = GO_PKG.captures(line) {
@@ -1842,6 +1852,17 @@ mod tests {
         assert_eq!(own(&r, &["example.com/calc", "TestTable", "one"]), Some(Status::Skipped));
         assert_eq!(own(&r, &["example.com/util"]), Some(Status::Passed));
         assert_eq!(rerun_args(&c, &r), ["test", "-run", "^TestSub$", "-v", "./..."]);
+    }
+
+    #[test]
+    fn go_benchmark_results_become_nodes() {
+        let c = cfg("go", "go", &["test", "-v", "-run", "^$", "-bench", "^BenchmarkSum$"]);
+        let r = parse(
+            &c,
+            "goos: linux\nBenchmarkSum\nBenchmarkSum-4   \t     100\t        45.50 ns/op\nBenchmarkSum/small\nBenchmarkSum/small-4         \t      10\t        45.50 ns/op\nPASS\nok  \texample.com/calc\t0.016s\n",
+        );
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum", "small"]), Some(Status::Passed));
     }
 
     #[test]

@@ -1,0 +1,289 @@
+//! The Settings window (web: `features/settings/window/SettingsWindow.tsx`): a page tree with search,
+//! Global / This project scope, Apply / OK / Cancel and Reset, over the same `settings.toml` layers
+//! the web version writes (`ide_host::ops::project::settings_set`).
+//!
+//! Pages come from a registry any feature adds to: build a [`PageSpec`] and call [`register`] from
+//! the feature's init (see `pages/` for the built-in ones). Edits stay in the dialog's [`Draft`]
+//! until Apply; Apply writes each changed key, then raises `SettingsChanged` so everything that
+//! follows a hand edit of `settings.toml` follows the dialog too, and runs the [`on_applied`] hooks.
+
+mod dialog;
+pub mod keymap;
+pub mod pages;
+pub mod rows;
+pub mod spec;
+
+pub use dialog::{SettingsView, current as dialog_view};
+pub use spec::{Opt, PageScope, PageSpec, Section, groups};
+
+use crate::backend::Backend;
+use gpui_kit::{App, Context, Entity, Global, Task, Window, actions};
+use ide_core::IdeEvent;
+use ide_workspace::SettingsScope;
+use serde_json::Value as Json;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+actions!(settings, [OpenSettings]);
+
+type Applied = Rc<dyn Fn(&[String], &mut Window, &mut App)>;
+
+/// The registered pages and the hooks run after Apply.
+#[derive(Default)]
+pub struct Registry {
+    pages: Vec<PageSpec>,
+    applied: Vec<Applied>,
+}
+
+impl Global for Registry {}
+
+/// Adds a page to the Settings window, replacing a page with the same id.
+pub fn register(cx: &mut App, page: PageSpec) {
+    let registry = cx.default_global::<Registry>();
+    registry.pages.retain(|p| p.id != page.id);
+    registry.pages.push(page);
+}
+
+/// Runs `hook` with the keys written after every Apply (also when some of them failed).
+/// Values that a hand edit of `settings.toml` should change as well belong in a `SettingsChanged`
+/// handler instead, which Apply raises too.
+pub fn on_applied(cx: &mut App, hook: impl Fn(&[String], &mut Window, &mut App) + 'static) {
+    cx.default_global::<Registry>().applied.push(Rc::new(hook));
+}
+
+/// The registered pages in sidebar order: by group ([`spec::group_rank`]), then `order`, then title.
+pub fn pages(cx: &mut App) -> Vec<PageSpec> {
+    pages::ensure_builtins(cx);
+    let mut pages = cx.default_global::<Registry>().pages.clone();
+    pages.sort_by(|a, b| {
+        (spec::group_rank(&a.group), a.order, &a.title).cmp(&(spec::group_rank(&b.group), b.order, &b.title))
+    });
+    pages
+}
+
+/// `editor.fontSize` → `/editor/fontSize`.
+pub fn pointer(key: &str) -> String {
+    key.split('.').fold(String::new(), |mut p, seg| {
+        p.push('/');
+        p.push_str(&seg.replace('~', "~0").replace('/', "~1"));
+        p
+    })
+}
+
+fn index(scope: SettingsScope) -> usize {
+    match scope {
+        SettingsScope::Global => 0,
+        SettingsScope::Project => 1,
+    }
+}
+
+/// The values the dialog shows: what the files hold, and the edits not applied yet.
+pub struct Draft {
+    backend: Backend,
+    /// The scope pages with a scope switch edit.
+    scope: SettingsScope,
+    has_project: bool,
+    /// The user layer over the defaults, and the project's effective settings.
+    saved: [Json; 2],
+    defaults: Json,
+    pending: [BTreeMap<String, Json>; 2],
+    error: Option<String>,
+    applying: bool,
+}
+
+impl Draft {
+    pub fn new(backend: Backend) -> Self {
+        let defaults = serde_json::to_value(ide_core::settings::Settings::default()).unwrap_or_default();
+        let mut draft = Self {
+            backend,
+            scope: SettingsScope::Global,
+            has_project: false,
+            saved: [Json::Null, Json::Null],
+            defaults,
+            pending: Default::default(),
+            error: None,
+            applying: false,
+        };
+        draft.reload();
+        draft
+    }
+
+    /// Re-reads both layers from the host.
+    pub fn reload(&mut self) {
+        let host = &self.backend.host;
+        let global = host.global_settings.layer(SettingsScope::Global);
+        let project = host.project(&self.backend.window).ok();
+        self.has_project = project.as_ref().is_some_and(|p| p.settings.file(SettingsScope::Project).is_some());
+        let effective = project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective());
+        self.saved =
+            [serde_json::to_value(global).unwrap_or_default(), serde_json::to_value(effective).unwrap_or_default()];
+        if !self.has_project {
+            self.scope = SettingsScope::Global;
+        }
+    }
+
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
+    pub fn scope(&self) -> SettingsScope {
+        self.scope
+    }
+
+    pub fn has_project(&self) -> bool {
+        self.has_project
+    }
+
+    pub fn set_scope(&mut self, scope: SettingsScope, cx: &mut Context<Self>) {
+        if scope == SettingsScope::Project && !self.has_project {
+            return;
+        }
+        self.scope = scope;
+        cx.notify();
+    }
+
+    fn scope_of(&self, page: PageScope) -> SettingsScope {
+        match page {
+            PageScope::Global => SettingsScope::Global,
+            PageScope::Chosen => self.scope,
+            PageScope::Project if self.has_project => SettingsScope::Project,
+            PageScope::Project => SettingsScope::Global,
+        }
+    }
+
+    /// The value of `key` as the files hold it in the page's scope (defaults where they say nothing).
+    pub fn saved(&self, key: &str, page: PageScope) -> Json {
+        let p = pointer(key);
+        self.saved[index(self.scope_of(page))]
+            .pointer(&p)
+            .or_else(|| self.defaults.pointer(&p))
+            .cloned()
+            .unwrap_or(Json::Null)
+    }
+
+    /// The value the dialog shows for `key`: an unapplied edit, else the saved value.
+    pub fn get(&self, key: &str, page: PageScope) -> Json {
+        match self.pending[index(self.scope_of(page))].get(key) {
+            Some(v) => v.clone(),
+            None => self.saved(key, page),
+        }
+    }
+
+    /// The built-in default of `key`.
+    pub fn default_value(&self, key: &str) -> Json {
+        self.defaults.pointer(&pointer(key)).cloned().unwrap_or(Json::Null)
+    }
+
+    /// Edits `key`; setting it back to its saved value drops the edit.
+    pub fn set(&mut self, key: &str, value: Json, page: PageScope, cx: &mut Context<Self>) {
+        let saved = self.saved(key, page);
+        let pending = &mut self.pending[index(self.scope_of(page))];
+        if value == saved {
+            pending.remove(key);
+        } else {
+            pending.insert(key.to_owned(), value);
+        }
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Whether anything waits for Apply.
+    pub fn modified(&self) -> bool {
+        self.pending.iter().any(|p| !p.is_empty())
+    }
+
+    /// Whether `key` has an unapplied edit in the page's scope.
+    pub fn is_modified(&self, key: &str, page: PageScope) -> bool {
+        self.pending[index(self.scope_of(page))].contains_key(key)
+    }
+
+    /// The unapplied edits: scope, key, value.
+    pub fn changes(&self) -> Vec<(SettingsScope, String, Json)> {
+        [SettingsScope::Global, SettingsScope::Project]
+            .into_iter()
+            .flat_map(|scope| self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), v.clone())))
+            .collect()
+    }
+
+    /// Reset: drops every unapplied edit.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.pending = Default::default();
+        self.error = None;
+        cx.notify();
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn applying(&self) -> bool {
+        self.applying
+    }
+
+    /// Writes the edits; resolves to whether all of them were stored. The edits that were stored
+    /// leave the draft, a failed one stays with the error shown.
+    pub fn apply(draft: &Entity<Self>, window: &mut Window, cx: &mut App) -> Task<bool> {
+        let changes = draft.read(cx).changes();
+        if changes.is_empty() {
+            return Task::ready(true);
+        }
+        draft.update(cx, |d, cx| {
+            d.applying = true;
+            cx.notify();
+        });
+        let backend = draft.read(cx).backend.clone();
+        let writes = changes.clone();
+        let task = backend.call(cx, move |host, w| async move {
+            let mut results = Vec::new();
+            for (scope, key, value) in writes {
+                let result = ide_host::ops::project::settings_set(&host, &w, scope, key.clone(), value.to_string());
+                results.push(result.map(drop).map_err(|e| format!("{key}: {}", e.message)));
+            }
+            Ok(results)
+        });
+        let draft = draft.clone();
+        window.spawn(cx, async move |cx| {
+            let results = task.await.unwrap_or_else(|e| vec![Err(e.message)]);
+            cx.update(|window, cx| {
+                let mut written = Vec::new();
+                let mut error = None;
+                draft.update(cx, |d, cx| {
+                    for ((scope, key, _), result) in
+                        changes.iter().zip(results.iter().chain(std::iter::repeat(&Ok(()))))
+                    {
+                        match result {
+                            Ok(()) => {
+                                d.pending[index(*scope)].remove(key);
+                                written.push(key.clone());
+                            }
+                            Err(e) => {
+                                error.get_or_insert_with(|| e.clone());
+                            }
+                        }
+                    }
+                    if results.len() < changes.len() {
+                        written.clear();
+                    }
+                    d.applying = false;
+                    d.error = error.clone();
+                    d.reload();
+                    cx.notify();
+                });
+                if !written.is_empty() {
+                    draft.read(cx).backend.emit(IdeEvent::SettingsChanged { key: "settings.toml".into() });
+                    let hooks = cx.default_global::<Registry>().applied.clone();
+                    for hook in hooks {
+                        hook(&written, window, cx);
+                    }
+                }
+                error.is_none()
+            })
+            .unwrap_or(false)
+        })
+    }
+}
+
+/// Opens the Settings dialog over the workspace, at the page `page` (its id) if given.
+pub fn open(backend: Backend, page: Option<&str>, window: &mut Window, cx: &mut App) {
+    dialog::open(backend, page, window, cx);
+}

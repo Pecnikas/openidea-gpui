@@ -1110,16 +1110,32 @@ pub use roots::{ProjectUpdateTarget, Repos, marked_folders};
 pub use signing::{GitSigningConfig, GitSigningEdit, GpgSigningKey, SshSigningKey};
 pub use staged_text::{StagedText, StagedTextEdit, StagingLineHunk, StagingLineHunks};
 
-fn clone_args(url: &str, dest: &str, depth: Option<u32>, recurse_submodules: bool) -> IdeResult<Vec<String>> {
-    if depth == Some(0) {
+/// What `git clone` takes besides the URL and the folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloneOptions {
+    /// A shallow clone of at most this many commits.
+    pub depth: Option<u32>,
+    /// The branch (or tag) to check out instead of the remote's HEAD.
+    pub branch: Option<String>,
+    pub recurse_submodules: bool,
+}
+
+fn clone_args(url: &str, dest: &str, options: &CloneOptions) -> IdeResult<Vec<String>> {
+    if options.depth == Some(0) {
         return Err(IdeError::invalid("clone depth must be greater than zero"));
     }
     let mut args = vec!["-c".into(), "core.hooksPath=".into(), "clone".into(), "--progress".into()];
-    if recurse_submodules {
+    if options.recurse_submodules {
         args.push("--recurse-submodules".into());
     }
-    if let Some(depth) = depth {
+    if let Some(depth) = options.depth {
         args.extend(["--depth".into(), depth.to_string()]);
+    }
+    if let Some(branch) = options.branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        if branch.starts_with('-') || branch.chars().any(char::is_whitespace) {
+            return Err(IdeError::invalid(format!("invalid branch name: {branch}")));
+        }
+        args.extend(["--branch".into(), branch.into()]);
     }
     args.extend(["--".into(), url.into(), dest.into()]);
     Ok(args)
@@ -1135,16 +1151,27 @@ pub fn clone(
     cancel: &CancellationToken,
     on_output: &dyn Fn(String),
 ) -> IdeResult<()> {
-    clone_with_env(url, dest, depth, recurse_submodules, &[], cancel, on_output)
+    clone_with(url, dest, &CloneOptions { depth, branch: None, recurse_submodules }, cancel, on_output)
 }
 
-/// [`clone`] with extra environment for git, e.g. `GIT_CONFIG_*` entries that authenticate one
+/// [`clone`] with every option. A clone that fails or is cancelled leaves no folder behind when `dest` did not
+/// exist before (a killed `git clone` cannot remove what it created).
+pub fn clone_with(
+    url: &str,
+    dest: &Path,
+    options: &CloneOptions,
+    cancel: &CancellationToken,
+    on_output: &dyn Fn(String),
+) -> IdeResult<()> {
+    clone_with_env(url, dest, options, &[], cancel, on_output)
+}
+
+/// [`clone_with`] with extra environment for git, e.g. `GIT_CONFIG_*` entries that authenticate one
 /// server for this clone only.
 pub fn clone_with_env(
     url: &str,
     dest: &Path,
-    depth: Option<u32>,
-    recurse_submodules: bool,
+    options: &CloneOptions,
     env: &[(String, String)],
     cancel: &CancellationToken,
     on_output: &dyn Fn(String),
@@ -1152,29 +1179,37 @@ pub fn clone_with_env(
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     let dest = if dest.is_absolute() { dest.to_path_buf() } else { std::env::current_dir()?.join(dest) };
-    let dest = dest.to_string_lossy();
+    let created = !dest.exists();
+    let args = clone_args(url, &dest.to_string_lossy(), options)?;
     // Cloning must not inherit an enclosing project's executable Git settings.
     let cwd = tempfile::tempdir()?;
     // No repository's config applies in that empty folder, so the user's git runs as it is.
     let _scope = ExecutionScope::enter(true);
-    let args = clone_args(url, &dest, depth, recurse_submodules)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let env: Vec<(&str, &std::ffi::OsStr)> = env.iter().map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v))).collect();
-    cli::run_streaming_env(cwd.path(), &args, &env, cancel, on_output)
+    let result = cli::run_streaming_env(cwd.path(), &args, &env, cancel, on_output);
+    if result.is_err() && created && dest.exists() {
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+    result
 }
 
 #[cfg(test)]
 mod clone_tests {
-    use super::clone_args;
+    use super::{CloneOptions, clone_args};
+
+    fn options(depth: Option<u32>, branch: Option<&str>, recurse_submodules: bool) -> CloneOptions {
+        CloneOptions { depth, branch: branch.map(str::to_owned), recurse_submodules }
+    }
 
     #[test]
     fn builds_full_and_shallow_clone_commands() {
         assert_eq!(
-            clone_args("https://example.test/repo.git", "/tmp/repo", None, false).unwrap(),
+            clone_args("https://example.test/repo.git", "/tmp/repo", &options(None, Some(" "), false)).unwrap(),
             ["-c", "core.hooksPath=", "clone", "--progress", "--", "https://example.test/repo.git", "/tmp/repo"]
         );
         assert_eq!(
-            clone_args("https://example.test/repo.git", "/tmp/repo", Some(3), true).unwrap(),
+            clone_args("https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true)).unwrap(),
             [
                 "-c",
                 "core.hooksPath=",
@@ -1183,12 +1218,16 @@ mod clone_tests {
                 "--recurse-submodules",
                 "--depth",
                 "3",
+                "--branch",
+                "dev",
                 "--",
                 "https://example.test/repo.git",
                 "/tmp/repo",
             ]
         );
-        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", Some(0), true).is_err());
+        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err());
+        let injected = options(None, Some("--upload-pack=x"), false);
+        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", &injected).is_err());
     }
 }
 

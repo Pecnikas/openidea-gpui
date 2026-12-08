@@ -7,7 +7,10 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_vcs::PushTags;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -21,6 +24,10 @@ pub struct SyncDialog {
     plan: Option<PushPlan>,
     error: Option<String>,
     tags: bool,
+    /// Push tags: all tags instead of those of the current branch.
+    all_tags: bool,
+    /// The remote picked in the dialog (`None`: the planned one).
+    remote: Option<String>,
     hooks: bool,
     force: bool,
     rebase: bool,
@@ -39,6 +46,8 @@ impl SyncDialog {
             plan: None,
             error: None,
             tags: false,
+            all_tags: false,
+            remote: None,
             hooks: true,
             force: false,
             rebase: false,
@@ -74,7 +83,7 @@ impl SyncDialog {
     pub fn open_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = Some(Mode::Push);
         (self.plan, self.error) = (None, None);
-        (self.tags, self.hooks, self.force) = (false, true, false);
+        (self.tags, self.all_tags, self.hooks, self.force, self.remote) = (false, false, true, false, None);
         self.generation += 1;
         let generation = self.generation;
         let read = self.git.read(cx).push_plan(cx);
@@ -110,12 +119,29 @@ impl SyncDialog {
         cx.notify();
     }
 
+    /// Push tags: all of them (`true`) or those of the current branch.
+    pub fn set_all_tags(&mut self, all: bool, cx: &mut Context<Self>) {
+        self.all_tags = all;
+        cx.notify();
+    }
+
+    pub fn set_remote(&mut self, remote: String, cx: &mut Context<Self>) {
+        self.remote = Some(remote);
+        cx.notify();
+    }
+
+    /// The remote the push goes to.
+    pub fn remote(&self) -> Option<&str> {
+        self.remote.as_deref().or(self.plan.as_ref().map(|p| p.remote.as_str()))
+    }
+
     /// Pushes with the chosen options and closes.
     pub fn run_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(plan) = self.plan.clone() else { return };
         let target = self.target.read(cx).value().trim().to_owned();
         let options = PushOptions {
-            tags: self.tags,
+            tags: self.tags.then_some(if self.all_tags { PushTags::All } else { PushTags::CurrentBranch }),
+            remote: self.remote.clone().filter(|r| *r != plan.remote),
             no_verify: !self.hooks,
             force_with_lease: self.force && !self.protected_target(cx),
             target: (!target.is_empty() && target != plan.target).then_some(target),
@@ -123,8 +149,8 @@ impl SyncDialog {
         if !options.force_with_lease {
             return self.push_now(plan, options, cx);
         }
-        let (dialog, to) =
-            (cx.entity(), format!("{}/{}", plan.remote, options.target.as_deref().unwrap_or(&plan.target)));
+        let remote = options.remote.as_deref().unwrap_or(&plan.remote);
+        let (dialog, to) = (cx.entity(), format!("{remote}/{}", options.target.as_deref().unwrap_or(&plan.target)));
         let prompt = Prompt {
             title: "Force Push".into(),
             body: format!(
@@ -214,10 +240,12 @@ impl Render for SyncDialog {
                     })
                     .collect();
                 let protected = self.protected_target(cx);
-                let title = match &self.plan {
-                    Some(plan) => format!("Push {} commit(s) to {}", plan.commits.len(), plan.remote),
-                    None => "Push".to_owned(),
+                let title = match (&self.plan, self.remote()) {
+                    (Some(plan), Some(remote)) => format!("Push {} commit(s) to {remote}", plan.commits.len()),
+                    _ => "Push".to_owned(),
                 };
+                let remotes = self.plan.as_ref().map(|p| p.remotes.clone()).unwrap_or_default();
+                let picked = self.remote().and_then(|r| remotes.iter().position(|x| x == r));
                 div()
                     .flex()
                     .flex_col()
@@ -244,7 +272,56 @@ impl Render for SyncDialog {
                             .child("Target branch")
                             .child(div().flex_1().child(Input::new(&self.target))),
                     )
-                    .child(self.check("push-dialog-tags", "Push tags", self.tags, cx, |d, v| d.tags = v, false))
+                    .when(remotes.len() > 1, |d| {
+                        let names = remotes.clone();
+                        d.child(
+                            div()
+                                .debug_selector(|| "push-dialog-remote".to_owned())
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child("Remote")
+                                .child(
+                                    RadioGroup::horizontal("push-dialog-remote")
+                                        .children(
+                                            remotes
+                                                .iter()
+                                                .enumerate()
+                                                .map(|(i, r)| Radio::new(("push-dialog-remote", i)).label(r.clone())),
+                                        )
+                                        .selected_index(picked)
+                                        .on_click(cx.listener(move |this, i: &usize, _, cx| {
+                                            if let Some(r) = names.get(*i) {
+                                                this.set_remote(r.clone(), cx);
+                                            }
+                                        })),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_4()
+                            .child(self.check(
+                                "push-dialog-tags",
+                                "Push tags:",
+                                self.tags,
+                                cx,
+                                |d, v| d.tags = v,
+                                false,
+                            ))
+                            .child(
+                                RadioGroup::horizontal("push-dialog-tag-mode")
+                                    .child(Radio::new("push-dialog-tags-all").label("All"))
+                                    .child(Radio::new("push-dialog-tags-branch").label("Current Branch"))
+                                    .selected_index(Some(if self.all_tags { 0 } else { 1 }))
+                                    .disabled(!self.tags)
+                                    .on_click(cx.listener(|this, i: &usize, _, cx| this.set_all_tags(*i == 0, cx))),
+                            ),
+                    )
                     .child(self.check("push-dialog-hooks", "Run Git hooks", self.hooks, cx, |d, v| d.hooks = v, false))
                     .child(self.check(
                         "push-dialog-force",

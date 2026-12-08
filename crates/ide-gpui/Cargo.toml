@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 alacritty_terminal = "0.26"
+base64.workspace = true
 dirs.workspace = true
 futures.workspace = true
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
@@ -39,6 +40,8 @@ ide-vcs.workspace = true
 ide-vfs.workspace = true
 ide-workspace.workspace = true
 ide-build.workspace = true
+# The size of a picture in the image diff, from its header.
+imagesize = "0.15"
 lsp-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true

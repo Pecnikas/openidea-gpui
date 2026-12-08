@@ -230,7 +230,17 @@ pub struct LogPanel {
     cherry_on: bool,
     cherry: Option<HashSet<String>>,
     cherry_serial: u32,
+    worktrees: Entity<super::WorktreesView>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Menu ids of the tag submenus: Delete Tag of tag `i` is `TAG_DELETE + i`, Push to remote `r` is [`tag_push`].
+const TAG_DELETE: usize = 200;
+const TAG_PUSH: usize = 1000;
+const TAG_REMOTES: usize = 32;
+
+fn tag_push(tag: usize, remote: usize) -> usize {
+    TAG_PUSH + tag * TAG_REMOTES + remote
 }
 
 impl LogPanel {
@@ -284,7 +294,9 @@ impl LogPanel {
                 }
             }),
         ];
+        let worktrees = cx.new(|cx| super::WorktreesView::new(git.clone(), cx));
         Self {
+            worktrees,
             git,
             workspace,
             scroll: UniformListScrollHandle::new(),
@@ -477,7 +489,25 @@ impl LogPanel {
         let short: String = id.chars().take(8).collect();
         let mut checkout: Vec<Row> = heads.iter().enumerate().map(|(i, b)| Row::item(100 + i, (*b).clone())).collect();
         checkout.push(Row::item(8, format!("Revision '{short}'")));
-        vec![
+        let remotes: Vec<&str> = git.remotes.iter().map(|r| r.name.as_str()).take(TAG_REMOTES).collect();
+        let tags: Vec<Row> = commit
+            .map(|c| super::remotes::tags_of(&c.refs))
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(i, tag)| {
+                let mut rows = vec![Row::item(TAG_DELETE + i, "Delete Tag\u{2026}")];
+                if !remotes.is_empty() {
+                    rows.push(Row::Sep);
+                }
+                rows.extend(
+                    remotes.iter().enumerate().map(|(r, name)| Row::item(tag_push(i, r), format!("Push to {name}"))),
+                );
+                Row::Sub { label: format!("Tag '{tag}'"), rows }
+            })
+            .collect();
+        let tag_rows = if tags.is_empty() || many { Vec::new() } else { [vec![Row::Sep], tags].concat() };
+        let mut rows = vec![
             Row::item(0, "Copy Revision Number"),
             Row::item(1, "Cherry-Pick"),
             Row::Sep,
@@ -494,10 +524,13 @@ impl LogPanel {
             Row::item(10, "New Tag\u{2026}"),
             Row::item(11, if many { "Drop Commits" } else { "Drop Commit" }),
             Row::item(12, "Squash Commits\u{2026}").when(many),
+            Row::item(14, "Interactively Rebase from Here\u{2026}").when(!many && on_head.is_some()),
             Row::Sep,
             Row::item(6, "Go to Parent Commit").when(commit.is_some_and(|c| !c.parents.is_empty())),
             Row::item(7, "Go to Child Commit"),
-        ]
+        ];
+        rows.extend(tag_rows);
+        rows
     }
 
     pub fn run_commit(&mut self, id: String, action: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -560,11 +593,33 @@ impl LogPanel {
                 let ids = self.selection_of(&id);
                 git.update(cx, |g, cx| g.squash_commits(ids, window, cx))
             }
+            14 => git.update(cx, |g, cx| g.interactive_rebase(id, window, cx)),
             13 => {
                 let title = format!("Repository at {}", id.chars().take(8).collect::<String>());
                 let browser = cx.new(|cx| RevisionBrowser::new(&git, id.clone(), window, cx));
                 self.browser = Some(browser.clone());
                 window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).child(browser.clone()));
+            }
+            n if n >= TAG_PUSH => {
+                let (tag, remote) = ((n - TAG_PUSH) / TAG_REMOTES, (n - TAG_PUSH) % TAG_REMOTES);
+                let g = git.read(cx);
+                let tag =
+                    g.log.iter().find(|c| c.id == id).and_then(|c| super::remotes::tags_of(&c.refs).get(tag).cloned());
+                let remote = g.remotes.get(remote).map(|r| r.name.clone());
+                if let (Some(tag), Some(remote)) = (tag, remote) {
+                    git.update(cx, |g, cx| g.push_tag(tag, remote, cx));
+                }
+            }
+            n if n >= TAG_DELETE => {
+                let tag = git
+                    .read(cx)
+                    .log
+                    .iter()
+                    .find(|c| c.id == id)
+                    .and_then(|c| super::remotes::tags_of(&c.refs).get(n - TAG_DELETE).cloned());
+                if let Some(tag) = tag {
+                    git.update(cx, |g, cx| g.confirm_delete_tag(tag, window, cx));
+                }
             }
             n => {
                 if let Some(branch) = heads.get(n - 100) {
@@ -636,7 +691,7 @@ impl LogPanel {
                     .border_1()
                     .border_color(color)
                     .text_color(color)
-                    .text_size(metrics::FS_TINY)
+                    .text_size(metrics::fs_tiny())
                     .child(l.text)
                     .into_any_element()
             })
@@ -1046,7 +1101,7 @@ impl LogPanel {
             .border_b_1()
             .border_color(p.border)
             .text_color(p.fg_muted)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ColDrag>, _, cx| {
                 let Some((start_x, col, start_w, prev)) = this.resize else { return };
                 let dx = f32::from(e.event.position.x) - start_x;
@@ -1492,7 +1547,7 @@ impl LogPanel {
             .h_full()
             .border_r_1()
             .border_color(p.border)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(
                 div()
                     .flex_none()
@@ -1506,7 +1561,43 @@ impl LogPanel {
                     .border_color(p.border)
                     .child(fetch),
             )
+            .children(self.repositories(p, cx))
             .child(rows_list)
+    }
+
+    /// The repositories of the project when it has submodules: each one's folder and the branch it is on.
+    fn repositories(&self, p: theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let labels = self.git.read(cx).repository_labels();
+        if labels.len() < 2 {
+            return None;
+        }
+        let rows = labels.into_iter().enumerate().map(|(i, (name, head))| {
+            div()
+                .id(("git-bpane-repo", i))
+                .h(px(24.))
+                .pl(px(8.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.))
+                .child(crate::icons::icon("folder", px(14.), cx))
+                .child(div().truncate().child(name))
+                .child(div().flex_none().text_color(p.fg_muted).child(head))
+        });
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .border_b_1()
+                .border_color(p.border)
+                .debug_selector(|| "git-bpane-repositories".to_owned())
+                .child(
+                    div().h(px(24.)).pl(px(4.)).flex().items_center().text_color(p.fg_secondary).child("Repositories"),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn branch_row(
@@ -1715,7 +1806,7 @@ impl LogPanel {
             .child(
                 div()
                     .text_color(p.fg_muted)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(format!("{} <{}> {}", c.author, c.email, date(c.time_ms)))
                     .child(div().child(format!(
                         "{} {}",
@@ -1853,10 +1944,8 @@ impl LogPanel {
     /// The tabs of the Git window once a History was opened: the Log and one tab per History, each closable.
     fn history_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
         let git = self.git.read(cx);
-        if git.histories.is_empty() {
-            return None;
-        }
-        let (p, shown) = (*theme::palette(cx), git.history_shown);
+        let (p, shown, worktrees) = (*theme::palette(cx), git.history_shown, git.worktrees_shown);
+        let shown = if worktrees { Some(usize::MAX) } else { shown };
         let tab = |id: String, label: String, on: bool| {
             Button::new(SharedString::from(id.clone())).ghost().small().selected(on).label(label)
         };
@@ -1906,6 +1995,12 @@ impl LogPanel {
                     ),
             );
         }
+        strip = strip.child(
+            div().debug_selector(|| "git-tab-worktrees".to_owned()).child(
+                tab("git-tab-worktrees".into(), "Worktrees".into(), worktrees)
+                    .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.show_worktrees(cx)))),
+            ),
+        );
         Some(strip)
     }
 
@@ -1935,7 +2030,7 @@ impl LogPanel {
                     .items_center()
                     .gap_3()
                     .cursor_pointer()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .when(tab.selected == Some(k), |d| d.bg(p.selection))
                     .hover(|d| d.bg(p.toolbar_hover))
                     .child(div().flex_none().w(px(120.)).text_color(p.fg_muted).child(crate::difftab::stamp(r.time_ms)))
@@ -2021,6 +2116,7 @@ impl Render for LogPanel {
         }))
         .children(self.history_tabs(cx))
         .child(match self.git.read(cx).history_shown {
+            _ if self.git.read(cx).worktrees_shown => self.worktrees.clone().into_any_element(),
             Some(i) => self.history_list(i, cx).into_any_element(),
             None => div()
                 .flex_1()

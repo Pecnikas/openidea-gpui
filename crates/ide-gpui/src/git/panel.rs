@@ -133,6 +133,7 @@ impl Render for GitBar {
                     cx.notify();
                 }))
         };
+        let repositories = if self.open { self.git.read(cx).repository_labels() } else { Vec::new() };
         let actions: Vec<_> = if self.open {
             let extra: Vec<_> = self
                 .extra
@@ -158,6 +159,9 @@ impl Render for GitBar {
                 action("git-act-rev", "branch", "Checkout Tag or Revision\u{2026}", cx),
             ];
             rows.extend(extra);
+            if repositories.len() > 1 {
+                rows.push(action("git-act-submodules", "refresh", "Update Submodules", cx));
+            }
             rows
         } else {
             Vec::new()
@@ -258,7 +262,20 @@ impl Render for GitBar {
             ctxpop::menu("git-popup-branch-menu", *at, &rows, pick, close, cx).into_any_element()
         });
         let section = |title: &'static str| {
-            div().px_2().pt_1().text_size(crate::theme::metrics::FS_SMALL).text_color(p.fg_muted).child(title)
+            div().px_2().pt_1().text_size(crate::theme::metrics::fs_small()).text_color(p.fg_muted).child(title)
+        };
+        // Submodules and nested repositories: each with the branch or commit it is on.
+        let repositories: Vec<_> = if repositories.len() > 1 {
+            repositories
+                .into_iter()
+                .enumerate()
+                .map(|(i, (name, head))| {
+                    crate::titlebar::popup_row(("git-repo", i), Some("folder"), name, Some(head), cx)
+                        .debug_selector(move || format!("git-repo-row-{i}"))
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
         div()
             .relative()
@@ -302,6 +319,7 @@ impl Render for GitBar {
                         .child(div().p_1().child(Input::new(&self.search)))
                         .children(actions)
                         .child(crate::titlebar::popup_rule(cx))
+                        .when(!repositories.is_empty(), |d| d.child(section("Repositories")).children(repositories))
                         .child(section("Local"))
                         .children(local.into_iter().map(|(b, _)| b))
                         .child(section("Remote"))

@@ -383,7 +383,14 @@ pub async fn clone(
     let recurse_submodules = settings.vcs.git.clone_submodules;
     let url = url.to_owned();
     tokio::task::spawn_blocking(move || {
-        ide_vcs::clone_with_env(&url, &dest, None, recurse_submodules, &env, &cancel, &on_output)
+        ide_vcs::clone_with_env(
+            &url,
+            &dest,
+            &ide_vcs::CloneOptions { depth: None, branch: None, recurse_submodules },
+            &env,
+            &cancel,
+            &on_output,
+        )
     })
     .await
     .map_err(|e| IdeError::internal(e.to_string()))?

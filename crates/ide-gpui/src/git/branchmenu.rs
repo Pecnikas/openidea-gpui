@@ -19,13 +19,15 @@ pub const PUSH: usize = 6;
 pub const UPDATE: usize = 7;
 pub const COMPARE: usize = 8;
 pub const FAVORITE: usize = 9;
+pub const NEW_WORKTREE: usize = 10;
 
-/// Entries of the web's branch menu that have a host operation; Worktrees are not among them.
+/// Entries of the web's branch menu that have a host operation.
 pub fn rows(b: &Branch, current: Option<&str>, favorite: bool) -> Vec<Row> {
     let cur = current.unwrap_or("HEAD");
     let mut rows = vec![
         Row::item(CHECKOUT, "Checkout").when(!b.current),
         Row::item(NEW_FROM, format!("New Branch from '{}'\u{2026}", b.name)),
+        Row::item(NEW_WORKTREE, format!("New Worktree from '{}'\u{2026}", b.name)),
         Row::Sep,
         Row::item(COMPARE, format!("Compare with '{cur}'")).when(!b.current && current.is_some()),
         Row::item(REBASE, format!("Rebase '{cur}' onto '{}'\u{2026}", b.name)).when(!b.current && current.is_some()),
@@ -171,6 +173,7 @@ impl Git {
             "git-act-sync" => self.show_sync(true, window, cx),
             "git-act-new" => self.ask_new_branch(None, window, cx),
             "git-act-rev" => self.ask_checkout_revision(window, cx),
+            "git-act-submodules" => self.update_submodules(cx),
             _ => {}
         }
     }
@@ -226,6 +229,7 @@ impl Git {
         match id {
             CHECKOUT => self.checkout(b.name, cx),
             NEW_FROM => self.ask_new_branch(Some(b.name), window, cx),
+            NEW_WORKTREE => self.new_worktree(b, window, cx),
             REBASE => self.confirm_rebase_onto(b.name, window, cx),
             MERGE => self.merge_branch(b.name, cx),
             RENAME => self.ask_rename_branch(b.name, window, cx),

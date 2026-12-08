@@ -93,6 +93,13 @@ mod cmd {
     pub const BOOKMARK: usize = 40;
     pub const COMPACT: usize = 41;
     pub const PREVIEW_TAB: usize = 42;
+    pub const GO_GENERATE_FILE: usize = 43;
+    pub const GO_GENERATE_PACKAGE: usize = 44;
+    /// `GO_MODULE + i`: the `i`-th command of `golang::ModOp::for_file`.
+    pub const GO_MODULE: usize = 45;
+    pub const GO_WORK_ADD: usize = 50;
+    pub const COMPARE_DIRS: usize = 51;
+    pub const COMPARE_WITH: usize = 52;
     pub const LOCAL_HISTORY: usize = 38;
     pub const PUT_LABEL: usize = 39;
     pub const NEW_PACKAGE: usize = 100;
@@ -223,9 +230,13 @@ pub enum TreeEvent {
     /// Where other files use a file: shown in the Find window.
     Usages(String, Vec<(PathBuf, ide_core::Range)>),
     Git(GitCommand, Vec<PathBuf>),
+    /// Compare Directories: the left folder and the right one.
+    CompareDirectories(PathBuf, PathBuf),
     Terminal(PathBuf),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// A `go mod` / `go work` command on this `go.mod` or `go.work`.
+    GoModule(crate::golang::ModOp, PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -545,6 +556,16 @@ impl Tree {
                 this.load_extras(cx);
             }
             if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
+                // `go work use` and `go mod tidy`: the module folders and libraries are read again.
+                let go = created.iter().chain(modified).chain(removed).any(|p| {
+                    p.file_name().is_some_and(|n| n == "go.work" || n == "go.mod" || n == "go.sum")
+                });
+                if go {
+                    this.load_extras(cx);
+                    if this.libs.is_some() {
+                        this.load_libs(cx);
+                    }
+                }
                 let changed: HashSet<PathBuf> = created
                     .iter()
                     .chain(modified)
@@ -646,6 +667,14 @@ impl Tree {
         self.multi.clear();
         self.anchor = Some(path.clone());
         self.selected = Some(path);
+        cx.notify();
+    }
+
+    /// Selects `paths` together, as Cmd-click does; the last one leads.
+    pub fn select_many(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.selected = paths.last().cloned();
+        self.anchor = self.selected.clone();
+        self.multi = paths.into_iter().collect();
         cx.notify();
     }
 
@@ -1192,6 +1221,16 @@ impl Tree {
         cx.notify();
     }
 
+    /// Shows the folder `dir` selected and open.
+    pub fn open_folder(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_opened(dir, window, cx);
+        if self.expanded.insert(dir.to_path_buf()) && !self.children.contains_key(dir) {
+            self.load(dir.to_path_buf(), window, cx);
+        }
+        self.select(dir.to_path_buf(), cx);
+        self.rebuild();
+    }
+
     /// With "Always Select Opened File" on, the tree follows the editor.
     pub fn follow(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.autoscroll && path != self.followed {
@@ -1429,10 +1468,21 @@ impl Tree {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.after_with(task, reload, window, cx, move |this, (), window, cx| done(this, window, cx));
+    }
+
+    fn after_with<T: 'static>(
+        &mut self,
+        task: Task<ide_core::IdeResult<T>>,
+        reload: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
-                Ok(()) => done(this, window, cx),
+                Ok(value) => done(this, value, window, cx),
                 Err(e) => {
                     this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
                     this.load(reload, window, cx);
@@ -1524,6 +1574,7 @@ impl Tree {
         if to == from {
             return;
         }
+        // As a move: the language servers update what refers to the file (imports) in the same undoable change.
         let task = self.backend.call(cx, {
             let (from, to) = (from.clone(), to.clone());
             move |host, w| async move {
@@ -1533,12 +1584,26 @@ impl Tree {
                         format!("{} already exists", to.display()),
                     ));
                 }
-                ops::fs::fs_rename(&host, &w, from, to).await
+                let list = vec![ide_core::FileMove { from: from.into(), to: to.into() }];
+                let request = ide_core::RequestId::next();
+                let found = ops::refactor::refactor_file_move_edits(&host, &w, request, list.clone()).await?;
+                ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Rename".into()).await?;
+                Ok(found.errors)
             }
         });
         let editors = self.editors.clone();
-        self.after(task, parent.clone(), window, cx, move |this, window, cx| {
+        self.after_with(task, parent.clone(), window, cx, move |this, errors, window, cx| {
+            if !errors.is_empty() {
+                let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
+                this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
+            }
+            let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+            let was_open = open(cx);
+            // A tab typed in since the check stays as it is; a clean one comes back under the new name.
             editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
+            if was_open && !open(cx) && to.is_file() {
+                editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
+            }
             this.selected = Some(to);
             this.load(parent, window, cx);
         });
@@ -1595,6 +1660,7 @@ impl Tree {
         let sel = self.selection();
         let single = sel.len() == 1;
         let file = single && self.rows.iter().any(|r| Some(&r.path) == sel.first() && !r.dir);
+        let dirs = sel.iter().filter(|p| self.rows.iter().any(|r| r.path == **p && r.dir)).count();
         let inside = self.root.is_some();
         let bookmarked = self.bookmarks.as_ref().is_some_and(|b| {
             let b = b.read(cx);
@@ -1677,12 +1743,40 @@ impl Tree {
                 ],
             }
             .when(inside),
+            MenuRow::item(COMPARE_DIRS, "Compare Directories").when(dirs == 2 && sel.len() == 2),
+            MenuRow::item(COMPARE_WITH, "Compare With\u{2026}").when(dirs == 1 && single),
             MenuRow::Sub {
                 label: "Local History".into(),
                 rows: vec![MenuRow::item(LOCAL_HISTORY, "Show History"), MenuRow::item(PUT_LABEL, "Put Label\u{2026}")],
             }
             .when(single),
         ];
+        let go_ops = sel.first().filter(|_| file).map_or(&[][..], |p| crate::golang::ModOp::for_file(p));
+        let go_work_add = single && !file && self.go_work_candidate(sel.first());
+        if !go_ops.is_empty() || go_work_add {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            let mut go: Vec<MenuRow> =
+                go_ops.iter().enumerate().map(|(i, op)| MenuRow::item(GO_MODULE + i, op.title())).collect();
+            if go_work_add {
+                go.push(MenuRow::item(GO_WORK_ADD, "Add to Go Workspace"));
+            }
+            go.push(MenuRow::Sep);
+            rows.splice(at..at, go);
+        }
+        let go_file = file && sel.first().is_some_and(|p| p.extension().is_some_and(|e| e == "go"));
+        if go_file {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(
+                at..at,
+                [
+                    MenuRow::item(GO_GENERATE_FILE, "Go Generate File"),
+                    MenuRow::item(GO_GENERATE_PACKAGE, "Go Generate Package"),
+                    MenuRow::Sep,
+                ],
+            );
+        }
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
             let title = crate::targets::title(target);
             let at =
@@ -1720,6 +1814,15 @@ impl Tree {
         ]
     }
 
+    /// A folder with a `go.mod` inside the project's `go.work` folder that the workspace does not use yet.
+    fn go_work_candidate(&self, dir: Option<&PathBuf>) -> bool {
+        let (Some(root), Some(dir)) = (self.root.as_ref(), dir) else { return false };
+        let Ok(work) = std::fs::read_to_string(root.join("go.work")) else { return false };
+        dir.starts_with(root)
+            && dir.join("go.mod").is_file()
+            && !crate::modules::go_work_uses(&work).iter().any(|u| crate::modules::join_clean(root, u) == *dir)
+    }
+
     fn open_menu(&mut self, menu: Pop, cx: &mut Context<Self>) {
         self.runnable = match (&menu, self.selection().as_slice(), &self.root) {
             (Pop::Item(_), [path], Some(root)) if self.rows.iter().any(|r| &r.path == path && !r.dir) => {
@@ -1731,7 +1834,11 @@ impl Tree {
                     .iter()
                     .find(|t| t.kind == crate::targets::Kind::Main)
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite));
-                pick.cloned()
+                let script = pick.is_none().then(|| crate::targets::script(&rel)).flatten();
+                if script.is_some() {
+                    crate::targets::warm_node_version();
+                }
+                pick.cloned().or(script)
             }
             _ => None,
         };
@@ -1824,6 +1931,28 @@ impl Tree {
                     }
                 }
             }
+            COMPARE_DIRS => {
+                if let [left, right] = paths.as_slice() {
+                    cx.emit(TreeEvent::CompareDirectories(left.clone(), right.clone()));
+                }
+            }
+            COMPARE_WITH => {
+                let Some(left) = paths.into_iter().next() else { return };
+                let chosen = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some("Compare".into()),
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(paths))) = chosen.await
+                        && let Some(right) = paths.into_iter().next()
+                    {
+                        this.update(cx, |_, cx| cx.emit(TreeEvent::CompareDirectories(left, right))).ok();
+                    }
+                })
+                .detach();
+            }
             BESIDE => {
                 if let Some(path) = paths.into_iter().next() {
                     self.editors.update(cx, |a, cx| a.open_beside(path, window, cx));
@@ -1872,6 +2001,29 @@ impl Tree {
                     Some(config) if command == RUN => cx.emit(TreeEvent::Run(Box::new(config))),
                     Some(config) => cx.emit(TreeEvent::Debug(Box::new(config))),
                     None => self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Nothing to run in this file", cx)),
+                }
+            }
+            id if (GO_MODULE..GO_MODULE + 5).contains(&id) => {
+                let op = paths.first().and_then(|p| crate::golang::ModOp::for_file(p).get(id - GO_MODULE).copied());
+                if let (Some(op), Some(path)) = (op, paths.first()) {
+                    cx.emit(TreeEvent::GoModule(op, path.clone()));
+                }
+            }
+            GO_WORK_ADD => {
+                let work = self.root.as_ref().map(|r| r.join("go.work"));
+                let config = work.zip(paths.first()).and_then(|(work, dir)| {
+                    let rel = dir.strip_prefix(work.parent()?).ok()?.to_string_lossy().into_owned();
+                    crate::golang::module_command(crate::golang::ModOp::Use, &work, Some(&format!("./{rel}")))
+                });
+                if let Some(config) = config {
+                    cx.emit(TreeEvent::Run(Box::new(config)));
+                }
+            }
+            GO_GENERATE_FILE | GO_GENERATE_PACKAGE => {
+                let scope =
+                    if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
+                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
+                    cx.emit(TreeEvent::Run(Box::new(config)));
                 }
             }
             BOOKMARK => self.toggle_bookmark(cx),
@@ -2144,7 +2296,9 @@ impl Render for Tree {
                 .child(icons::folder_icon(icons::FolderKind::Plain, metrics::ICON, cx))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                 .when(show_root_paths, |d| {
-                    d.child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(path))
+                    d.child(
+                        div().min_w_0().truncate().text_size(metrics::fs_small()).text_color(p.fg_subtle).child(path),
+                    )
                 })
                 .drag_over::<TreeDrag>(|d, _, _, cx| d.bg(theme::palette(cx).hover))
                 .drag_over::<ExternalPaths>(|d, _, _, cx| d.bg(theme::palette(cx).hover))
@@ -2164,7 +2318,7 @@ impl Render for Tree {
                 }))
         });
         let query = (!self.query.is_empty()).then(|| {
-            div().px(px(12.)).h(px(22.)).text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(self.query.clone())
+            div().px(px(12.)).h(px(22.)).text_size(metrics::fs_small()).text_color(p.fg_muted).child(self.query.clone())
         });
         let list = uniform_list(
             "tree-rows",
@@ -2254,7 +2408,14 @@ impl Render for Tree {
                             })
                             .child(name)
                             .when_some(row.detail.clone().filter(|_| this.show_root_paths), |d, text| {
-                                d.child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(text))
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(metrics::fs_small())
+                                        .text_color(p.fg_subtle)
+                                        .child(text),
+                                )
                             })
                             .on_drag(
                                 TreeDrag {
@@ -2275,7 +2436,11 @@ impl Render for Tree {
                             }))
                             .when_some(details, |d, text| {
                                 d.child(
-                                    div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(text),
+                                    div()
+                                        .flex_none()
+                                        .text_size(metrics::fs_small())
+                                        .text_color(p.fg_subtle)
+                                        .child(text),
                                 )
                             })
                             .on_mouse_down(
