@@ -156,15 +156,9 @@ install page, and the theme in use stays as it is: choose one of its themes in
 `plugins.importInstalledIntellijTheme`). The conversion is the one described
 below.
 
-`scripts/theme/import-intellij-theme.ts` converts an IntelliJ `.theme.json`,
+The app's **Import IntelliJ Theme** action (Plugins page) converts an IntelliJ `.theme.json`,
 and optionally its `.icls` editor scheme, into a plugin folder you can edit
-before installing it — the way to port a theme for publishing. It has no
-dependencies beyond Node 22.
-
-```sh
-pnpm theme:import-intellij path/to/MyTheme.theme.json path/to/MyTheme.icls --out ~/my-theme --author "Original Author"
-# or: node scripts/theme/import-intellij-theme.ts …
-```
+before installing it — the way to port a theme for publishing.
 
 It maps the keys in the tables below, resolves named colours from the theme's
 `colors` section and `*` wildcards, and takes `kind` from `"dark"` (or the
@@ -320,18 +314,15 @@ A `fontStyle: "italic"` on comments maps to `"--syn-comment-style": "italic"`.
   or a value is invalid. *Reload* re-reads a dev plugin.
 - Text should keep at least WCAG AA contrast (4.5:1) on its surfaces. The
   built-in themes are checked by `src/features/settings/__tests__/contrast.test.ts`.
-- Repository checks (for changes to this repo): `pnpm vitest run scripts/theme`
-  validates the template against tokens.css and keeps this reference current,
-  and `cargo test -p ide-plugin` loads the template through the plugin host.
+- Repository checks (for changes to this repo): `cargo test -p ide-plugin` loads the template
+  through the plugin host.
 
 ## Token reference
 
-Generated from `src/styles/tokens.css` (the variables of its Islands Light
-block, which redefines every colour token of Islands Dark). `pnpm gen:theme-docs`
-regenerates it. The `scripts/theme` tests fail when it, or the template, misses
-a token.
+The values of the Islands Light and Islands Dark themes. Edit this reference by hand
+when a token is added or renamed.
 
-<!-- BEGIN GENERATED TOKEN REFERENCE: pnpm gen:theme-docs -->
+<!-- BEGIN TOKEN REFERENCE -->
 
 278 themeable tokens: 128 in the UI theme file, 150 in the editor colour scheme file.
 
@@ -683,4 +674,4 @@ a token.
 | `--fg-counter` | `#000000` | `#ffffff` |
 | `--bg-progress-track` | `#40434a` | `#dddfe4` |
 
-<!-- END GENERATED TOKEN REFERENCE -->
+<!-- END TOKEN REFERENCE -->

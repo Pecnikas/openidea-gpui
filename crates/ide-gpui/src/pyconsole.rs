@@ -36,7 +36,7 @@ actions!(
     ]
 );
 
-const DRIVER: &str = include_str!("../../../src/features/python-console/console.py");
+const DRIVER: &str = include_str!("../data/console.py");
 const PRELUDE: &str = include_str!("pyconsole.py");
 const HISTORY: usize = 200;
 const SHOWN_COMPLETIONS: usize = 8;

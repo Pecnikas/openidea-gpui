@@ -4,7 +4,7 @@
 
 # OpenIDEA GPUI
 
-OpenIDEA GPUI is a native desktop front end for [OpenIDEA](https://github.com/l0ng-ai/openidea), the Rust IDE that follows the IntelliJ IDEA way of working. It is drawn with GPUI, the GPU UI framework from Zed (vendored here together with gpui-component), and it replaces the Tauri/WebView front end. The backend is still OpenIDEA's: the `ide-*` Rust crates for editing, language servers, debugging, git, search and running code are reused, with some changes for Java, Kotlin and Gradle support in ide-host, ide-lsp, ide-sdk and ide-build. The new code is in `crates/ide-gpui`.
+OpenIDEA GPUI is a native desktop front end for [OpenIDEA](https://github.com/l0ng-ai/openidea), the Rust IDE that follows the IntelliJ IDEA way of working. It is drawn with GPUI, the GPU UI framework from Zed (vendored here together with gpui-component), and it replaces the old Tauri/WebView front end, which has been removed from this tree. The backend is still OpenIDEA's: the `ide-*` Rust crates for editing, language servers, debugging, git, search and running code are reused, with some changes for Java, Kotlin and Gradle support in ide-host, ide-lsp, ide-sdk and ide-build. The new code is in `crates/ide-gpui`.
 
 This is an unofficial build, not a release of the OpenIDEA project; the OpenIDEA name refers to the upstream project.
 
@@ -14,7 +14,7 @@ This is an unofficial build, not a release of the OpenIDEA project; the OpenIDEA
 
 Version 0.1.1. Tested on macOS 27.2.1 (Apple Silicon). A Linux x86_64 build is compiled and its tests run in CI, but it has not been tried on a Linux desktop.
 
-The work was tracked against a matrix of 171 rows. Each row is one visible element or behaviour of the WebView version (tab strip, completion popup, Git Log columns, and so on). 134 of the rows are "core": things a developer meets within a normal hour of editing, running, debugging or committing.
+The work was tracked against a matrix of 171 rows. Each row is one visible element or behaviour of the old WebView version (tab strip, completion popup, Git Log columns, and so on). 134 of the rows are "core": things a developer meets within a normal hour of editing, running, debugging or committing.
 
 - Core rows: 128 of 134 are done and were seen working on screen.
 - All rows: 163 of 171 are done, 8 are partial.
@@ -183,7 +183,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 
 ## Relationship to upstream
 
-This is derived from [l0ng-ai/openidea](https://github.com/l0ng-ai/openidea) at commit 304674d0f. It is not affiliated with or endorsed by the OpenIDEA authors. The original Tauri/WebView app is still in this tree (`src`, `src-tauri`) and the native front end sits next to it; some backend crates carry changes; `git log 304674d0f..` lists every change on top of upstream. Please report problems with this fork in this repository's issues, not upstream. If a bug is in a backend crate that upstream also ships, say so and I will check it against upstream.
+This is derived from [l0ng-ai/openidea](https://github.com/l0ng-ai/openidea) at commit 304674d0f. It is not affiliated with or endorsed by the OpenIDEA authors. The original Tauri/WebView app and its web frontend were removed from this tree; the native GPUI app is the only app; some backend crates carry changes; `git log 304674d0f..` lists every change on top of upstream. Please report problems with this fork in this repository's issues, not upstream. If a bug is in a backend crate that upstream also ships, say so and I will check it against upstream.
 
 ## License and credits
 

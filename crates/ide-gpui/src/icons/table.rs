@@ -1,4 +1,4 @@
-// Generated from the icon tables of src/ui/icons.tsx; the file lists are sorted for binary search.
+// Generated icon tables; the file lists are sorted for binary search.
 
 /// Icon name to base path under `ui-icons/`.
 pub static NAMES: &[(&str, &str)] = &[

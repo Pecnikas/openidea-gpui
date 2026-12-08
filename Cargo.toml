@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "src-tauri"]
+members = ["crates/*"]
 # Plugins and the guest SDK build for wasm32-wasip2 in their own workspaces.
 exclude = ["sdk", "plugins", "vendor"]
 
@@ -40,9 +40,6 @@ ide-db = { path = "crates/ide-db" }
 ide-web = { path = "crates/ide-web" }
 ide-spell = { path = "crates/ide-spell" }
 ide-agent = { path = "crates/ide-agent" }
-ide-clipboard = { path = "crates/ide-clipboard" }
-ide-drag-out = { path = "crates/ide-drag-out" }
-ide-fonts = { path = "crates/ide-fonts" }
 ide-ssh = { path = "crates/ide-ssh" }
 ide-remote = { path = "crates/ide-remote" }
 ide-host = { path = "crates/ide-host" }
@@ -52,7 +49,6 @@ ide-scaffold = { path = "crates/ide-scaffold" }
 ide-notebook = { path = "crates/ide-notebook" }
 ide-extension = { path = "crates/ide-extension" }
 ide-plugin = { path = "crates/ide-plugin" }
-ide-cli = { path = "crates/ide-cli" }
 ide-jvm-attach = { path = "crates/ide-jvm-attach" }
 ide-android = { path = "crates/ide-android" }
 ide-jvm-inspect = { path = "crates/ide-jvm-inspect" }
@@ -164,11 +160,8 @@ panic = "unwind"
 # Keep the symbol table: crash reports and logged backtraces name functions.
 strip = "debuginfo"
 
-# tauri-plugin-mcp-bridge 0.13.2 (debug-only E2E bridge) pins `tauri ~2.12`; this copy only widens
-# that requirement to 2.13. Drop it once a release supporting tauri 2.13 is published.
 # gpui-base / gpui-component 0.12.0 (native front end) are vendored so the editor can be patched; see vendor/README.md.
 [patch.crates-io]
-tauri-plugin-mcp-bridge = { path = "vendor/tauri-plugin-mcp-bridge" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 gpui-pre = { path = "vendor/gpui-pre" }

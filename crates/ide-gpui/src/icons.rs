@@ -134,7 +134,7 @@ fn base(name: &str) -> Option<&'static str> {
     Some(table::NAMES[at].1)
 }
 
-/// Draws the icon `name` (the names of `src/ui/icons.tsx`), `size` square; `tint` recolours a monochrome icon.
+/// Draws the icon `name`, `size` square; `tint` recolours a monochrome icon.
 pub fn icon_tinted(name: &str, size: Pixels, tint: Option<gpui_kit::Hsla>, cx: &App) -> AnyElement {
     let Some((base, entry)) = base(name).and_then(|b| cx.try_global::<Icons>()?.0.get(b).map(|e| (b, *e))) else {
         return gpui_kit::div().size(size).into_any_element();

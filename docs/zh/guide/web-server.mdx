@@ -7,11 +7,13 @@ description: 在浏览器中使用 OpenIDEA：服务器监听可配置的地址�
 
 ## 构建
 
-先构建前端和 `openidea-server`：
+<Warning>
+  Web 前端已随 Tauri 应用一起从仓库中删除，本仓库不再构建 `--web` 所托管的前端包。你需要用更早的版本构建好的前端包（通过 `--web-dir` 指定）。
+</Warning>
+
+构建 `openidea-server`：
 
 ```bash
-pnpm install
-pnpm build
 cargo build --release -p ide-host --bin openidea-server
 ```
 

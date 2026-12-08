@@ -140,13 +140,8 @@ editor-scheme = "themes/harbor-night.scheme.json"   # 可选
 
 只移植许可证允许再分发的主题，保留其许可证文件，并在 `authors` 和 `description` 中注明原作者。
 
-仓库中的 `scripts/theme/import-intellij-theme.ts` 可以把 IntelliJ 的 `.theme.json`（以及可选的 `.icls` 编辑器配色方案）
-转换为一个插件文件夹，发布前可以再编辑。它只依赖 Node 22。
-
-```sh
-pnpm theme:import-intellij path/to/MyTheme.theme.json path/to/MyTheme.icls --out ~/my-theme --author "Original Author"
-# 或：node scripts/theme/import-intellij-theme.ts …
-```
+应用中的 **Import IntelliJ Theme** 操作（插件页面）可以把 IntelliJ 的 `.theme.json`（以及可选的 `.icls` 编辑器配色方案）
+转换为一个可以再编辑的插件，然后再发布。
 
 它按下表映射各个 key，解析主题 `colors` 部分中的命名颜色和 `*` 通配符，并根据 `"dark"`（或 `.icls` 的 `parent_scheme`）确定 `kind`。
 没有 IntelliJ 对应项的 token 保留该 kind 的内置值。只附带 `.theme.json` 且其中写了 `editorScheme` 路径的主题，需要把那个
@@ -291,13 +286,12 @@ VS Code 主题（扩展中的 `themes/*.json`）包含 `type`（`dark` / `light`
 
 - 安装（或链接）并应用主题后，逐一检查：带选中项的项目工具窗口、几种语言的编辑器、随处搜索、弹出菜单、提示框、设置、
   终端（`ls --color`）、差异视图，以及提交工具窗口中的版本控制颜色。
-- 文字与背景至少要达到 WCAG AA 对比度（4.5:1）。内置主题由 `src/features/settings/__tests__/contrast.test.ts` 检查。
-- 修改仓库自带的模板时：`pnpm vitest run scripts/theme` 会对照 tokens.css 校验模板并保证 token 参考是最新的，
-  `cargo test -p ide-plugin` 会通过插件宿主加载模板。
+- 文字与背景至少要达到 WCAG AA 对比度（4.5:1）。
+- 修改仓库自带的模板时：`cargo test -p ide-plugin` 会通过插件宿主加载模板。
 
 ## Token 参考
 
-以下是两个基础主题的取值，由 `src/styles/tokens.css` 生成（`pnpm gen:theme-docs` 会重新生成 `plugins/themes.md` 中的副本）。
+以下是两个基础主题的取值，保存在 `plugins/themes.md` 中。
 标为 _UI 主题_ 的分组按惯例放在主题文件中，标为 _编辑器配色方案_ 的分组放在配色方案文件中。
 
 共 256 个可设置的 token：UI 主题文件 125 个，编辑器配色方案文件 131 个。
