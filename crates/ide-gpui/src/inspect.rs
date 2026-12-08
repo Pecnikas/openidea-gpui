@@ -285,6 +285,23 @@ pub fn fix_for<'a>(actions: &'a [CodeAction], d: &Diagnostic) -> Option<&'a Code
     usable.first().copied()
 }
 
+/// The problem to fix next: the last current one still wanted. A single selected problem is only the one at its
+/// range, never another with the same message; a fix that moved the others falls back to kind and message.
+fn next_target<'a>(
+    current: &'a [Diagnostic],
+    left: &[(String, String, Range)],
+    no_fix: &[(String, String, Pos)],
+    single: bool,
+) -> Option<&'a Diagnostic> {
+    let named = |d: &&Diagnostic| {
+        left.iter().any(|k| k.0 == kind_of(d) && k.1 == d.message)
+            && !no_fix.contains(&(kind_of(d), d.message.clone(), d.range.start))
+    };
+    let exact: Vec<&Diagnostic> = current.iter().filter(named).filter(|d| left.iter().any(|k| k.2 == d.range)).collect();
+    let pool: Vec<&Diagnostic> = if single || !exact.is_empty() { exact } else { current.iter().filter(named).collect() };
+    pool.into_iter().max_by_key(|d| (d.range.start, d.range.end))
+}
+
 /// Applies the quick fix of every problem in `files`. A fix can move the problems after it, so each step takes the
 /// file's current problems and fixes the last one still wanted. A file no editor had open is saved and closed again.
 /// Returns how many problems got a fix.
@@ -295,7 +312,9 @@ async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>)
         let was_open = project.documents.by_path(&path).is_some();
         let opened = std::time::Instant::now();
         let doc = ops::doc::doc_open(host, w, path.clone()).await?.id;
-        let mut left: Vec<(String, String)> = wanted.iter().map(|d| (kind_of(d), d.message.clone())).collect();
+        let mut left: Vec<(String, String, Range)> =
+            wanted.iter().map(|d| (kind_of(d), d.message.clone(), d.range)).collect();
+        let single = wanted.len() == 1;
         let mut no_fix: Vec<(String, String, Pos)> = Vec::new();
         let mut since = (!was_open).then_some(opened);
         let mut result = Ok(());
@@ -313,14 +332,12 @@ async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>)
                     break;
                 }
             };
-            let key = |d: &Diagnostic| (kind_of(d), d.message.clone());
-            let target = current
+            let Some(d) = next_target(&current, &left, &no_fix, single).cloned() else { break };
+            let at = left
                 .iter()
-                .filter(|d| left.contains(&key(d)) && !no_fix.contains(&(kind_of(d), d.message.clone(), d.range.start)))
-                .max_by_key(|d| (d.range.start, d.range.end))
-                .cloned();
-            let Some(d) = target else { break };
-            let at = left.iter().position(|k| *k == key(&d)).expect("wanted");
+                .position(|k| k.0 == kind_of(&d) && k.1 == d.message && k.2 == d.range)
+                .or_else(|| left.iter().position(|k| k.0 == kind_of(&d) && k.1 == d.message))
+                .expect("wanted");
             left.remove(at);
             let actions = match ops::lsp::lsp_code_actions(host, w, doc, d.range, vec!["quickfix".to_owned()]).await {
                 Ok(actions) => actions,
@@ -341,12 +358,10 @@ async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>)
             fixed += 1;
             since = Some(before);
         }
-        if !was_open {
-            if result.is_ok() {
-                result = ops::doc::doc_save(host, w, doc).await;
-            }
-            ops::doc::doc_close(host, w, doc).await.ok();
+        if !was_open && result.is_ok() {
+            result = ops::doc::doc_save(host, w, doc).await;
         }
+        ops::doc::doc_close(host, w, doc).await.ok();
         result?;
     }
     Ok(fixed)
@@ -1073,6 +1088,43 @@ mod tests {
 
     fn found(rel: &str, diagnostics: Vec<Diagnostic>) -> Found {
         Found { path: PathBuf::from("/p").join(rel), rel: rel.to_owned(), diagnostics }
+    }
+
+    #[test]
+    fn a_single_fix_keeps_to_the_selected_range() {
+        let (first, second) = (diag(2, Severity::Warning, "UNUSED_VARIABLE", "x"), diag(9, Severity::Warning, "UNUSED_VARIABLE", "x"));
+        let left = vec![(kind_of(&first), first.message.clone(), first.range)];
+        let current = [first.clone(), second];
+        assert_eq!(next_target(&current, &left, &[], true), Some(&first));
+        assert_eq!(next_target(&current, &left, &[], false), Some(&first));
+        let moved = [diag(5, Severity::Warning, "UNUSED_VARIABLE", "x")];
+        assert_eq!(next_target(&moved, &left, &[], true), None);
+        assert!(next_target(&moved, &left, &[], false).is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fixing_an_open_file_keeps_its_reference_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let file = project.join("A.java");
+        std::fs::write(&file, "class A {}\n").unwrap();
+        let host = std::sync::Arc::new(Host::new(ide_host::HostConfig {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            local_data_dir: dir.path().join("data"),
+            languages: std::sync::Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
+            syntax: Default::default(),
+            sink_for: Box::new(|_| std::sync::Arc::new(|_| {})),
+            owner: |w| w,
+            runtime: tokio::runtime::Handle::current(),
+            project_environment: false,
+        }));
+        ops::project::open_project(&host, "main", project.clone()).await.unwrap();
+        let doc = ops::doc::doc_open(&host, "main", file.clone()).await.unwrap().id;
+        fix_files(&host, "main", vec![(file.clone(), vec![diag(0, Severity::Warning, "X", "x")])]).await.unwrap();
+        ops::doc::doc_close(&host, "main", doc).await.unwrap();
+        assert!(host.project("main").unwrap().documents.by_path(&file).is_none());
     }
 
     #[test]
