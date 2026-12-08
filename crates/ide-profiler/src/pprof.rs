@@ -181,11 +181,22 @@ fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     Ok(p)
 }
 
+const MAX_EXPANDED: u64 = 512 << 20;
+
+fn gunzip(bytes: &[u8], limit: u64) -> Result<Vec<u8>, String> {
+    let mut plain = Vec::new();
+    flate2::read::MultiGzDecoder::new(bytes).take(limit + 1).read_to_end(&mut plain).map_err(|e| e.to_string())?;
+    if plain.len() as u64 > limit {
+        return Err("the profile is too large".into());
+    }
+    Ok(plain)
+}
+
 /// Reads a pprof profile. Source files that don't exist here (a profile from another machine) are dropped.
 pub(crate) fn read(bytes: &[u8], profiler: &str) -> Result<Profile, String> {
-    let mut plain = Vec::new();
+    let plain;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
-        flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut plain).map_err(|e| e.to_string())?;
+        plain = gunzip(bytes, MAX_EXPANDED)?;
         &plain[..]
     } else {
         bytes
@@ -295,6 +306,16 @@ mod tests {
             p.extend(bytes(6, s.as_bytes()));
         }
         p
+    }
+
+    #[test]
+    fn a_gzip_larger_than_the_limit_is_refused() {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&[0; 1000]).unwrap();
+        let gz = gz.finish().unwrap();
+        assert_eq!(gunzip(&gz, 1000).unwrap().len(), 1000);
+        assert!(gunzip(&gz, 999).unwrap_err().contains("too large"));
     }
 
     #[test]
