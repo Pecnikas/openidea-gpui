@@ -1307,8 +1307,8 @@ pub fn set_plugin_theme(theme: Option<PluginTheme>, cx: &mut App) {
 
 fn install(id: &str, red_green: bool, cx: &mut App) {
     let plugin = plugin_theme(cx);
+    let id = plugin.as_ref().map_or(id, |t| if t.dark { "dark" } else { "light" });
     let (id, label, dark) = builtin(id);
-    let dark = plugin.as_ref().map_or(dark, |t| t.dark);
     GENERATION.set(GENERATION.get().wrapping_add(1));
     let palette = match &plugin {
         Some(t) => Palette::named(if t.dark { "dark" } else { "light" }, red_green).with_tokens(&t.tokens),

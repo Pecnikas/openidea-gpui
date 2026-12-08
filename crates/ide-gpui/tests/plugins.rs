@@ -131,4 +131,16 @@ fn an_intellij_theme_imports_and_becomes_the_theme(cx: &mut TestAppContext) {
     });
     let appearance = rig.cx.read(ide_gpui::backend::Backend::appearance).unwrap();
     assert_eq!(appearance.theme, "plugin:intellij.harbor-owl/harbor-owl", "the appearance setting names it");
+    let syntax = rig.cx.read(|cx| format!("{:?}", theme::highlight(cx).style.syntax));
+    rig.cx.update(|_, cx| {
+        theme::set_plugin_theme(None, cx);
+        theme::set_setting(theme::Setting { theme: "dark".into(), ..theme::Setting::default() }, true, cx);
+    });
+    let islands_dark = rig.cx.read(|cx| format!("{:?}", theme::highlight(cx).style.syntax));
+    let light = rig.cx.update(|_, cx| {
+        theme::set_setting(theme::Setting { theme: "light".into(), ..theme::Setting::default() }, false, cx);
+        format!("{:?}", theme::highlight(cx).style.syntax)
+    });
+    assert_eq!(syntax, islands_dark, "a dark plugin theme takes the dark syntax colours");
+    assert_ne!(syntax, light);
 }
