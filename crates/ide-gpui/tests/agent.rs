@@ -587,3 +587,89 @@ fn questions_and_forms_are_answered_in_the_conversation(cx: &mut TestAppContext)
     let form = a.replies().into_iter().rfind(|r| r.contains("Form:")).unwrap();
     assert!(form.contains("decline"), "{form}");
 }
+
+fn reply_index(a: &AgentRig, text: &str) -> usize {
+    a.entries().iter().position(|e| matches!(e, AgentEntry::Agent { text: t } if t.contains(text))).unwrap()
+}
+
+fn user_texts(a: &AgentRig) -> Vec<String> {
+    a.entries()
+        .iter()
+        .filter_map(|e| match e {
+            AgentEntry::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #249: a reply is copied as Markdown, quoted into the composer, regenerated and forked from; a sent message is
+/// rolled back to from its context menu, which puts it back in the composer.
+#[gpui_kit::test]
+fn replies_are_copied_quoted_regenerated_forked_and_rolled_back(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo one");
+    a.turn("echo two");
+    assert_eq!(user_texts(&a), ["echo one", "echo two"]);
+
+    // An earlier reply offers Copy, Quote and Fork; only the latest one can be regenerated.
+    let first = reply_index(&a, "You said: one");
+    rig::hover(a.cx(), &format!("agent-entry-{first}"));
+    assert!(rig::shown(a.cx(), &format!("agent-fork-{first}")));
+    assert!(!rig::shown(a.cx(), &format!("agent-regenerate-{first}")));
+    click(a.cx(), &format!("agent-copy-{first}"));
+    let copied = a.cx().read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("You said: one"));
+    rig::hover(a.cx(), &format!("agent-entry-{first}"));
+    click(a.cx(), &format!("agent-quote-{first}"));
+    assert_eq!(a.composer_text(), "> You said: one\n\n");
+    a.type_text("");
+
+    // Regenerate drops the latest turn and sends its message again.
+    let prompts = a.received("session/prompt").len();
+    let latest = reply_index(&a, "You said: two");
+    rig::hover(a.cx(), &format!("agent-entry-{latest}"));
+    click(a.cx(), &format!("agent-regenerate-{latest}"));
+    a.answer(None, "Roll Back");
+    // The message sent again is a new entry: its turn has ended once it has an end time.
+    let sent = |e: &[AgentEntry]| {
+        e.iter()
+            .filter_map(|e| match e {
+                AgentEntry::User { sent_ms, done_ms, .. } => Some((*sent_ms, *done_ms)),
+                _ => None,
+            })
+            .nth(1)
+    };
+    let before = sent(&a.entries()).and_then(|(s, _)| s);
+    a.wait("the message sent again and answered", |p| {
+        p.entries.get(&task).and_then(|e| sent(e)).is_some_and(|(s, done)| s != before && done.is_some())
+    });
+    assert!(a.received("session/prompt").len() > prompts);
+    a.settled("the regenerated turn");
+    assert!(said(&a, "You said: two"), "{:?}", a.replies());
+    assert_eq!(a.received("_openidea/rollback").len(), 1);
+    assert_eq!(user_texts(&a), ["echo one", "echo two"]);
+
+    // Fork from the first reply: a new task with the conversation up to there.
+    let first = reply_index(&a, "You said: one");
+    rig::hover(a.cx(), &format!("agent-entry-{first}"));
+    click(a.cx(), &format!("agent-fork-{first}"));
+    a.wait("the fork", |p| p.selected.as_deref().is_some_and(|s| s != task));
+    a.wait("the forked conversation", |p| {
+        p.selected.as_ref().and_then(|id| p.entries.get(id)).is_some_and(|e| !e.is_empty())
+    });
+    assert_eq!(user_texts(&a), ["echo one"]);
+
+    // Roll Back to Here on the second message, from its context menu: it returns to the composer.
+    a.update(|p, _, cx| p.select(Some(task.clone()), cx));
+    a.wait("the task's conversation", |p| p.entries.get(&task).is_some_and(|e| e.len() > 2));
+    let second = a.entries().iter().rposition(|e| matches!(e, AgentEntry::User { .. })).unwrap();
+    rig::right_click(a.cx(), &format!("agent-entry-{second}"));
+    click(a.cx(), "agent-message-menu-4");
+    a.answer(None, "Roll Back");
+    a.wait("the rolled-back turn", |p| {
+        p.entries.get(&task).is_some_and(|e| e.iter().filter(|e| matches!(e, AgentEntry::User { .. })).count() == 1)
+    });
+    assert_eq!(user_texts(&a), ["echo one"]);
+    let composer = a.read(|p, _| p.composer().clone());
+    until(a.cx(), "the message back in the composer", |cx| composer.read_with(cx, |c, _| c.value() == "echo two"));
+}

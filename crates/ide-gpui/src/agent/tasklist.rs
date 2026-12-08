@@ -128,10 +128,15 @@ impl AgentPanel {
 
     /// Starts a new task from the whole conversation of `task`, and shows it.
     pub fn fork(&mut self, task: &str, cx: &mut Context<Self>) {
+        self.fork_turns(task, None, cx);
+    }
+
+    /// Copies `task`'s conversation up to its first `turns` turns (all without) into a new task and shows it.
+    pub fn fork_turns(&mut self, task: &str, turns: Option<u32>, cx: &mut Context<Self>) {
         let task = task.to_owned();
         let call = self
             .backend
-            .call_trusted(cx, move |host, w| async move { ops::agent::agent_fork(&host, &w, task, None).await });
+            .call_trusted(cx, move |host, w| async move { ops::agent::agent_fork(&host, &w, task, turns).await });
         self.after(
             call,
             |this, task, cx| {

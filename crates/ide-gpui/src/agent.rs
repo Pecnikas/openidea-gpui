@@ -6,6 +6,7 @@ mod ask;
 mod compose;
 pub mod composer;
 pub mod organize;
+pub mod replies;
 mod tasklist;
 pub mod timeline;
 
@@ -259,6 +260,11 @@ pub struct AgentPanel {
     pub shell: Option<ide_core::RequestId>,
     /// Answers in progress on open question and form cards, by task and entry.
     drafts: HashMap<(String, usize), ask::Draft>,
+    /// The message whose context menu is open, and where.
+    pub message_menu: Option<(usize, Point<Pixels>)>,
+    /// The message just copied, shown with a check for a moment.
+    copied: Option<usize>,
+    _copied: Option<Task<()>>,
     _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
@@ -353,6 +359,9 @@ impl AgentPanel {
             recall: None,
             shell: None,
             drafts: HashMap::new(),
+            message_menu: None,
+            copied: None,
+            _copied: None,
             _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
@@ -795,6 +804,32 @@ impl AgentPanel {
         .detach();
     }
 
+    /// Runs `then` with the call's result; on an error shows it and runs `failed`.
+    fn after_or<T: 'static>(
+        &mut self,
+        call: Task<ide_core::IdeResult<T>>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        failed: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(value) => then(this, value, window, cx),
+                    Err(e) => {
+                        this.error = Some(e.message);
+                        failed(this, window, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Answers permission request `permission` of `task` with `option` (`None` cancels it).
     pub fn respond(&mut self, task: &str, permission: u32, option: Option<String>, cx: &mut Context<Self>) {
         let task = task.to_owned();
@@ -1089,10 +1124,18 @@ impl AgentPanel {
         };
         let view = self.entry_view(&task, index, &entry, cx);
         div()
+            .id(("agent-row", index))
+            .group("agent-row")
+            .relative()
             .border_l_2()
             .border_color(if current { p.accent } else { transparent_black() })
             .when(matched, |d| d.bg(p.feedback_info))
             .child(view)
+            .children(self.message_toolbar(index, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| this.open_message_menu(index, e.position, cx)),
+            )
             .into_any_element()
     }
 
@@ -1537,6 +1580,7 @@ impl Render for AgentPanel {
                     .flex()
                     .flex_col()
                     .children(self.find_bar(cx))
+                    .children(self.message_menu(cx))
                     .child(if loaded {
                         MessageScroller::new("agent-rows", self.scroller.clone(), move |i, _, cx| {
                             weak.update(cx, |this, cx| this.row(i, cx)).unwrap_or_else(|_| div().into_any_element())
