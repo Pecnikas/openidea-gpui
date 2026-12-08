@@ -109,9 +109,11 @@ pub fn execute_selection(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         let run = run.clone();
         cx.defer(move |cx| run.update(cx, |r, cx| r.start(console_config(&root), cx)));
     }
-    // A console that is starting takes the code once its prompt is shown.
+    // A console that is starting takes the code once its prompt is shown. Starting can first save the files, so
+    // the console is not running yet: the wait ends when it ran and exited, or after a minute.
     let end = Instant::now() + Duration::from_secs(60);
     cx.spawn(async move |_, cx| {
+        let mut started = false;
         loop {
             let ready = run.update(cx, |r, cx| r.ready_tab(CONFIG_ID, cx));
             if let Some(tab) = ready {
@@ -121,9 +123,11 @@ pub fn execute_selection(ws: &mut Workspace, cx: &mut Context<Workspace>) {
                 });
                 return;
             }
-            if Instant::now() > end || !run.update(cx, |r, _| r.is_running(CONFIG_ID)) {
+            let running = run.update(cx, |r, _| r.is_running(CONFIG_ID));
+            if Instant::now() > end || (started && !running) {
                 return;
             }
+            started |= running;
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
     })

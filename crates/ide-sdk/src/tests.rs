@@ -3539,6 +3539,21 @@ fn saving_a_loaded_run_configuration_drops_what_settings_derived() {
     assert_eq!(next.command, ruby2.join("ruby").to_string_lossy());
     assert!(next.env["PATH"].starts_with(&*ruby2.to_string_lossy()), "{}", next.env["PATH"]);
 
+    // So does one listed before the change and launched after it, as the run list hands it over; the user's own
+    // absolute launcher and PATH stay.
+    touch("ruby2/bin/bundle");
+    s.languages.ruby.interpreter = root.join("ruby/bin/ruby").to_string_lossy().into_owned();
+    let mut listed = saved("rake", "bundle", &["exec", "rake"], &[]);
+    apply_to_run_configs(std::slice::from_mut(&mut listed), root, &s);
+    assert_eq!(listed.command, root.join("ruby/bin/bundle").to_string_lossy());
+    s.languages.ruby.interpreter = root.join("ruby2/bin/ruby").to_string_lossy().into_owned();
+    apply_to_run_configs(std::slice::from_mut(&mut listed), root, &s);
+    assert_eq!(listed.command, ruby2.join("bundle").to_string_lossy());
+    assert!(listed.env["PATH"].starts_with(&*ruby2.to_string_lossy()), "{}", listed.env["PATH"]);
+    let mut own = saved("rake", "/opt/rubies/3.1/bin/bundle", &["exec", "rake"], &[("PATH", "/custom/bin")]);
+    apply_to_run_configs(std::slice::from_mut(&mut own), root, &s);
+    assert_eq!((own.command.as_str(), own.env["PATH"].as_str()), ("/opt/rubies/3.1/bin/bundle", "/custom/bin"));
+
     // A Maven configuration (a detected one narrowed to a test, a tool window goal) follows a
     // later Maven home, settings file, local repository and JDK; options it sets itself stay.
     for detected in [true, false] {

@@ -1711,6 +1711,23 @@ pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// One word of the command Rake runs through a shell (`TESTOPTS`, `SPEC_OPTS`): as it is when the shell reads it
+/// literally, else quoted for the platform's shell (`sh`, or `cmd` through Ruby on Windows).
+pub(crate) fn rake_word(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-+=:#/.,@%^".contains(c)) {
+        s.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{}\"", s.replace('"', "\\\""))
+    } else {
+        shell_quote(s)
+    }
+}
+
+/// The words of a `TESTOPTS` / `SPEC_OPTS` value, as the shell Rake runs them through reads them.
+pub(crate) fn rake_words(s: &str) -> Vec<String> {
+    ide_run::import::split_args(s)
+}
+
 /// RSpec reruns its failed examples by their full descriptions (`-e`, which matches a part of one); the run's own
 /// example and line filters go, the files and folders stay. `rake spec` takes them in `SPEC_OPTS`, through a shell.
 fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
@@ -1724,9 +1741,18 @@ fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>
         args.push(format!("SPEC_OPTS={opts}"));
         return Some(args);
     }
-    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb(:\d+)+$|\.rb\[[\d:,]+\]$").unwrap());
-    let mut args = drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]);
-    args.retain(|a| !LOCATION.is_match(a));
+    // `spec/a_spec.rb:12` (a gutter run) keeps its file, so the rerun stays in it.
+    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb((:\d+)+|\[[\d:,]+\])$").unwrap());
+    let mut args: Vec<String> = Vec::new();
+    for a in drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]) {
+        let a = match LOCATION.find(&a) {
+            Some(m) => format!("{}.rb", &a[..m.start()]),
+            None => a,
+        };
+        if !args.contains(&a) {
+            args.push(a);
+        }
+    }
     args.extend(names.into_iter().flat_map(|n| ["-e".to_owned(), n]));
     Some(args)
 }
@@ -1745,10 +1771,8 @@ fn ruby_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>>
     if tests.is_empty() {
         return None;
     }
-    // Rake's TestTask runs Ruby through a shell, which would read `|`, `(` and `$` of a pattern.
-    let name = match (tests.as_slice(), config.kind == "rake") {
-        ([one], _) if !one.contains('\\') => format!("--name={one}"),
-        (_, true) => format!("--name='/^({})$/'", tests.join("|")),
+    let name = match tests.as_slice() {
+        [one] if !one.contains('\\') => format!("--name={one}"),
         _ => format!("--name=/^({})$/", tests.join("|")),
     };
     let is_name = |a: &str| a.starts_with("--name=") || a.starts_with("-n");
@@ -1762,12 +1786,23 @@ fn ruby_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>>
         }
     }
     if config.kind == "rake" {
+        // Rake's TestTask runs Ruby through a shell, which would split a name at its spaces and read its quotes,
+        // `|`, `(` and `$`: each word goes quoted.
         let opts = args.iter().position(|a| a.starts_with("TESTOPTS="));
-        let kept = opts.map(|i| {
-            args.remove(i)["TESTOPTS=".len()..].split_whitespace().filter(|o| !is_name(o)).collect::<Vec<_>>().join(" ")
-        });
-        let opts = kept.filter(|k| !k.is_empty()).map_or(name.clone(), |k| format!("{k} {name}"));
-        args.push(format!("TESTOPTS={opts}"));
+        let mut words: Vec<String> = Vec::new();
+        if let Some(i) = opts {
+            let old = rake_words(&args.remove(i)["TESTOPTS=".len()..]);
+            let mut it = old.into_iter();
+            while let Some(o) = it.next() {
+                if o == "-n" || o == "--name" {
+                    it.next();
+                } else if !is_name(&o) {
+                    words.push(o);
+                }
+            }
+        }
+        words.push(name);
+        args.push(format!("TESTOPTS={}", words.iter().map(|w| rake_word(w)).collect::<Vec<_>>().join(" ")));
     } else {
         args.push(name);
     }
@@ -3366,7 +3401,7 @@ RuntimeError: boom
                 "exec",
                 "rake",
                 "test",
-                "TESTOPTS=-v --name='/^(Outer::MixedTest#test_fail|Outer::MixedTest#test_error)$/'"
+                "TESTOPTS=-v '--name=/^(Outer::MixedTest#test_fail|Outer::MixedTest#test_error)$/'"
             ]
         );
         let runner = cfg("ruby", "ruby", &["-Ilib", "-Itest", "-e", "RUNNER", "test", "-v"]);
@@ -3376,6 +3411,17 @@ RuntimeError: boom
         );
         let one = rerun_failed(&cfg("rake", "rake", &["test"]), &[vec!["A::BTest".into(), "test_x".into()]]).unwrap();
         assert_eq!(one.args, ["test", "TESTOPTS=--name=A::BTest#test_x"]);
+        // A Minitest spec's group is the class name, spaces and quotes included; the shell Rake runs reads it whole.
+        let spec = vec!["Customer's cart".to_owned(), "test_0001_totals".to_owned()];
+        let kept = cfg("rake", "rake", &["test", "TESTOPTS=-v --seed='1 2' --name=Old#test_y"]);
+        let args = rerun_failed(&kept, &[spec]).unwrap().args;
+        if cfg!(unix) {
+            assert_eq!(args, ["test", "TESTOPTS=-v '--seed=1 2' '--name=Customer'\\''s cart#test_0001_totals'"]);
+        }
+        assert_eq!(
+            rake_words(&args[1]["TESTOPTS=".len()..]),
+            ["-v", "--seed=1 2", "--name=Customer's cart#test_0001_totals"]
+        );
     }
 
     const RSPEC_RECORDS: &str = r##"@@OPENIDEA@@{"t":"group","p":["Shelf::Book"],"f":"/p/spec/book_spec.rb","l":5}
@@ -3418,7 +3464,14 @@ Finished in 0.00801 seconds (files took 0.05938 seconds to load)
         let narrowed = cfg("rspec", "rspec", &["--format", "d", "spec/book_spec.rb:13", "spec/models", "-e", "old"]);
         assert_eq!(
             rerun_args(&narrowed, &r),
-            ["--format", "d", "spec/models", "-e", "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"]
+            [
+                "--format",
+                "d",
+                "spec/book_spec.rb",
+                "spec/models",
+                "-e",
+                "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"
+            ]
         );
         let rake = cfg("rake", "rake", &["spec"]);
         let it = vec!["Shelf::Book".to_owned(), "it's done".to_owned()];

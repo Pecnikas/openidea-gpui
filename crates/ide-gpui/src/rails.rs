@@ -244,8 +244,38 @@ static RESOURCES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(resources?)\s+((?::[a-z_]\w*\s*,\s*)*:[a-z_]\w*)").unwrap());
 static RESOURCE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":([a-z_]\w*)").unwrap());
 
-/// The Rails reference at byte `offset`: in `config/routes*.rb` (`routes`) a controller action, else a callback's
-/// method symbol.
+static NAMESPACE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^\s*(?:namespace\s*\(?\s*[:"']([a-z_]\w*)|scope\b.*\bmodule:\s*[:"']([a-z_][\w/]*))"#).unwrap()
+});
+
+/// The controller folder the `namespace :admin` and `scope module: :admin` blocks around byte `line_start` of a
+/// routes file give (`admin/`), read from their indentation.
+fn namespace_at(text: &str, line_start: usize) -> String {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut open: Vec<(usize, String)> = Vec::new();
+    let pop_to = |open: &mut Vec<(usize, String)>, i: usize| {
+        while open.last().is_some_and(|(at, _)| *at >= i) {
+            open.pop();
+        }
+    };
+    for line in text[..line_start].lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        pop_to(&mut open, indent(line));
+        if let Some(m) = NAMESPACE.captures(line).filter(|_| t.ends_with(" do") || t.contains(" do |")) {
+            let name = m.get(1).or(m.get(2)).map_or("", |g| g.as_str());
+            open.push((indent(line), name.to_owned()));
+        }
+    }
+    let line = text[line_start..].lines().next().unwrap_or("");
+    pop_to(&mut open, indent(line));
+    open.iter().map(|(_, n)| format!("{n}/")).collect()
+}
+
+/// The Rails reference at byte `offset`: in `config/routes*.rb` (`routes`) a controller action, inside its
+/// `namespace` blocks, else a callback's method symbol.
 pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference> {
     let offset = offset.min(text.len());
     let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
@@ -253,6 +283,7 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
     let line = &text[start..end];
     let col = offset - start;
     if routes {
+        let namespace = namespace_at(text, start);
         for m in ACTION_STRING.captures_iter(line) {
             let whole = m.get(0)?;
             // The quotes must match (the regex allows `"…'`).
@@ -261,7 +292,7 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
             }
             if col > whole.start() && col < whole.end() - 1 {
                 return Some(Reference::Action {
-                    resource: m[2].to_owned(),
+                    resource: format!("{namespace}{}", &m[2]),
                     action: Some(m[3].to_owned()),
                     from: start + whole.start() + 1,
                     to: start + whole.end() - 1,
@@ -275,6 +306,7 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
             let from = names.start() + sym.start();
             if col >= from && col < from + sym.len() {
                 let resource = if &r[1] == "resource" { pluralize(&s[1]) } else { s[1].to_owned() };
+                let resource = format!("{namespace}{resource}");
                 return Some(Reference::Action {
                     resource,
                     action: None,
@@ -499,6 +531,18 @@ end
         assert_eq!(name(at("  resource :prof|ile", true)).as_deref(), Some("profiles#"));
         assert_eq!(name(at("  root 'pages#ho|me'", true)).as_deref(), Some("pages#home"));
         assert_eq!(at("  mount Sidekiq::W|eb", true), None);
+    }
+
+    #[test]
+    fn routes_inside_namespace_blocks_name_their_controllers_folder() {
+        let routes = "Rails.application.routes.draw do\n  namespace :admin do\n    resources :us|ers\n    \
+                      get \"stats\", to: \"rep|orts#index\"\n    scope module: :v1 do\n      resources :to|kens\n    end\n  \
+                      end\n  resources :pho|tos\nend\n";
+        let marks: Vec<usize> = routes.match_indices('|').map(|(i, _)| i).collect();
+        let text = routes.replace('|', "");
+        let names: Vec<String> =
+            marks.iter().enumerate().map(|(n, at)| name(reference_at(&text, at - n, true)).unwrap()).collect();
+        assert_eq!(names, ["admin/users#", "admin/reports#index", "admin/v1/tokens#", "photos#"]);
     }
 
     #[test]
