@@ -737,7 +737,13 @@ impl RemoteHostPanel {
     }
 
     /// The root a [`RemoteHostEvent::Load`] resolved, and its entries.
-    pub fn loaded(&mut self, server: &str, generation: u64, result: IdeResult<(String, Vec<RemoteEntry>)>, cx: &mut Context<Self>) {
+    pub fn loaded(
+        &mut self,
+        server: &str,
+        generation: u64,
+        result: IdeResult<(String, Vec<RemoteEntry>)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.server.as_deref() != Some(server) || self.generation != generation {
             return;
         }

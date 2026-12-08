@@ -21,7 +21,9 @@ fn the_remote_host_list_is_cleared_when_the_project_changes(cx: &mut TestAppCont
     std::fs::create_dir_all(&other).unwrap();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_project(other, None, window, cx)));
     let ws = rig.ws.clone();
-    rig.until("the other project", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other"))));
+    rig.until("the other project", |cx| {
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other")))
+    });
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.server.clone()), None);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.root.clone()), None);
 }
@@ -53,7 +55,8 @@ fn a_request_opened_from_the_history_cannot_be_run_again_as_another_one(cx: &mut
             index: 0,
         };
         rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.http_send(source, window, cx)));
-        let view = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(ide_gpui::httpclient::TAB_KEY)).unwrap();
+        let view =
+            rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(ide_gpui::httpclient::TAB_KEY)).unwrap();
         let view = view.downcast::<ide_gpui::httpclient::ResponseView>().unwrap();
         rig.until("the response", |cx| view.read_with(cx, |v, _| !v.running && v.exchange.is_some()));
     }
@@ -91,7 +94,8 @@ fn a_load_started_in_another_project_is_ignored(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn upload_acts_on_the_notebook_in_front_not_the_tree_selection(cx: &mut TestAppContext) {
-    let mut rig = rig_with(cx, &[("a.txt", b"a"), ("n.ipynb", br#"{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}"#)]);
+    let mut rig =
+        rig_with(cx, &[("a.txt", b"a"), ("n.ipynb", br#"{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}"#)]);
     let ws = rig.ws.clone();
     let (a, nb) = (rig.project().join("a.txt"), rig.project().join("n.ipynb"));
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(a, None, window, cx)));

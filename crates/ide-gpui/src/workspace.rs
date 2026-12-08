@@ -1798,7 +1798,8 @@ impl Workspace {
             return tree.selection();
         }
         if let Some(key) = self.editors.read(cx).front_extra() {
-            let notebook = self.editors.read(cx).extra(&key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
+            let notebook =
+                self.editors.read(cx).extra(&key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
             return notebook.map(|n| vec![n.read(cx).path.clone()]).unwrap_or_default();
         }
         match self.active_editor(cx) {
@@ -2090,8 +2091,9 @@ impl Workspace {
             crate::deploy::secret_key(&found),
             move |backend, cx| {
                 let (connection, path) = (connection.clone(), entry.path.clone());
-                backend
-                    .call_trusted(cx, move |host, _| async move { ops::deploy::remote_open(&host, connection, path).await })
+                backend.call_trusted(cx, move |host, _| async move {
+                    ops::deploy::remote_open(&host, connection, path).await
+                })
             },
             window,
             cx,
@@ -4410,19 +4412,26 @@ impl Workspace {
     }
 
     fn http_show_history(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.http_view(cx);
+        let fetch = view.update(cx, |v, _| {
+            v.sends += 1;
+            v.sends
+        });
         let task =
             self.backend.call_trusted(cx, move |host, w| async move { ops::http::http_history_get(&host, &w, id) });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(exchange) = task.await else { return };
-            this.update(cx, |this, cx| {
-                let view = this.http_view(cx);
-                view.update(cx, |v, cx| {
-                    (v.exchange, v.source, v.error, v.running) = (Some(exchange), None, None, false);
-                    v.sends += 1;
-                    cx.notify();
-                });
-            })
-            .ok();
+        cx.spawn_in(window, async move |_, cx| {
+            let result = task.await;
+            view.update(cx, |v, cx| {
+                if v.sends != fetch {
+                    return;
+                }
+                match result {
+                    Ok(exchange) => (v.exchange, v.source, v.error) = (Some(exchange), None, None),
+                    Err(e) => v.error = Some(e.message),
+                }
+                v.running = false;
+                cx.notify();
+            });
         })
         .detach();
     }
