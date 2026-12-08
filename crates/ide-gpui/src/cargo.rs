@@ -107,6 +107,32 @@ fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
+/// `row` of the `old` model as the `new` one lists it, by package, target and feature names; `None` when it is gone.
+fn restore(old: &CargoWorkspace, new: &CargoWorkspace, row: Row) -> Option<Row> {
+    let package = |p: usize| {
+        let before = old.packages.get(p)?;
+        let at = new.packages.iter().position(|n| n.name == before.name)?;
+        Some((at, before, &new.packages[at]))
+    };
+    Some(match row {
+        Row::Package(p) => Row::Package(package(p)?.0),
+        Row::Targets(p) => Row::Targets(package(p)?.0),
+        Row::Features(p) => Row::Features(package(p)?.0),
+        Row::Dependencies(p) => Row::Dependencies(package(p)?.0),
+        Row::Target(p, t) => {
+            let (at, before, now) = package(p)?;
+            let target = before.targets.get(t)?;
+            Row::Target(at, now.targets.iter().position(|n| n.name == target.name && n.kind == target.kind)?)
+        }
+        Row::Feature(p, f) => {
+            let (at, before, now) = package(p)?;
+            let name = &before.features.get(f)?.name;
+            Row::Feature(at, now.features.iter().position(|n| n.name == *name)?)
+        }
+        Row::Dependency(..) => return None,
+    })
+}
+
 /// The configuration a target runs as: a binary or example runs, a test or bench target runs its tests, a library
 /// and the rest build. Required features are named; the chosen ones and the profile are added when it starts.
 pub fn target_config(root: &std::path::Path, package: &CargoPackage, target: &CargoTarget) -> RunConfig {
@@ -134,7 +160,7 @@ pub fn target_config(root: &std::path::Path, package: &CargoPackage, target: &Ca
         env: Default::default(),
         detected: false,
         is_test: matches!(sub, "test" | "bench"),
-        debug_adapter: None,
+        debug_adapter: Some("codelldb".into()),
         allow_parallel: false,
         extras: Default::default(),
     }
@@ -185,6 +211,8 @@ pub struct CargoPanel {
     /// The `Cargo.lock` packages from a member to each listed crate, as `rows` last listed them.
     chains: RefCell<Vec<Vec<usize>>>,
     selected: Option<Row>,
+    /// Counts the project changes, so a reload that a previous project asked for is dropped.
+    project: u64,
     command: Entity<InputState>,
     history: Vec<String>,
     /// Where Up/Down stand in the history; `None` while typing a new line.
@@ -211,11 +239,21 @@ impl CargoPanel {
             lock: Vec::new(),
             chains: RefCell::default(),
             selected: None,
+            project: 0,
             command,
             history: Vec::new(),
             recalled: None,
             _subscriptions: vec![subscription],
         }
+    }
+
+    /// The window opened another project: forgets the old one's metadata and loads the new one's when shown.
+    pub fn project_changed(&mut self, cx: &mut Context<Self>) {
+        self.project += 1;
+        self.load = Load::Idle;
+        self.lock.clear();
+        self.selected = None;
+        cx.notify();
     }
 
     /// Reload Project: reads `cargo metadata` and the Rust settings again.
@@ -224,6 +262,7 @@ impl CargoPanel {
         (self.features, self.profile) = (rust.features, rust.profile);
         self.load = Load::Loading;
         cx.notify();
+        let project = self.project;
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -236,9 +275,17 @@ impl CargoPanel {
                 Err(_) => Vec::new(),
             };
             this.update(cx, |this, cx| {
+                if this.project != project {
+                    return;
+                }
                 this.lock = lock;
+                let old = std::mem::replace(&mut this.load, Load::Idle);
                 this.load = match result {
-                    Ok(w) => Load::Loaded(w),
+                    Ok(w) => {
+                        let old = if let Load::Loaded(old) = &old { Some(old) } else { None };
+                        this.selected = this.selected.and_then(|row| restore(old?, &w, row));
+                        Load::Loaded(w)
+                    }
                     Err(e) => Load::Failed(e.message),
                 };
                 cx.notify();
@@ -750,6 +797,25 @@ mod tests {
         assert_eq!(config(1).args, ["build", "-p", "app", "--lib"]);
         assert!(config(2).is_test && config(2).args == ["test", "-p", "app", "--test", "it"]);
         assert!(crate::targets::takes_cargo_options(&config(0)));
+    }
+
+    #[test]
+    fn a_selection_follows_its_target_across_a_reload_and_goes_when_it_is_gone() {
+        let old = CargoWorkspace { root: "/w".into(), packages: vec![package()], root_package: None };
+        let mut new = old.clone();
+        new.packages[0].targets.remove(0);
+        assert_eq!(restore(&old, &new, Row::Target(0, 1)), Some(Row::Target(0, 0)));
+        assert_eq!(restore(&old, &new, Row::Target(0, 0)), None);
+        assert_eq!(restore(&old, &new, Row::Feature(0, 0)), Some(Row::Feature(0, 0)));
+    }
+
+    #[test]
+    fn a_runnable_target_can_start_a_debug_session() {
+        let p = package();
+        for t in [0, 2] {
+            let config = target_config(Path::new("/w"), &p, &p.targets[t]);
+            assert!(crate::launch::launch_config(&config, "/w").is_ok(), "{}", config.name);
+        }
     }
 
     #[test]
