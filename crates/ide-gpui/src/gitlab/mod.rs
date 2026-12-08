@@ -48,6 +48,7 @@ pub fn menu() -> Menu {
 
 pub struct GitLab {
     pub backend: Backend,
+    pub editors: Entity<crate::editor::EditorArea>,
     pub list: AccountList,
     /// The project's GitLab project, if an account serves one of its remotes.
     pub link: Option<ProjectLink>,
@@ -60,10 +61,11 @@ pub struct GitLab {
 }
 
 impl GitLab {
-    pub fn new(backend: Backend, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Backend, editors: Entity<crate::editor::EditorArea>, cx: &mut Context<Self>) -> Self {
         let titles = cx.new(|_| references::RefTitles::default());
         let mut this = Self {
             backend,
+            editors,
             list: AccountList::default(),
             link: None,
             loaded: false,

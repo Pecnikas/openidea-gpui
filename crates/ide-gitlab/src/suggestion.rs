@@ -54,9 +54,20 @@ fn parse_range(s: &str) -> (u32, u32) {
 /// `content` with `suggestion` applied at 1-based `line` of the new file; line endings and the
 /// final newline are kept.
 pub fn apply_suggestion(content: &str, line: u32, suggestion: &Suggestion) -> IdeResult<String> {
+    apply_reviewed_suggestion(content, None, line, suggestion)
+}
+
+/// As [`apply_suggestion`], refusing when the replaced lines of `content` differ from those of
+/// the `reviewed` text the suggestion was written against.
+pub fn apply_reviewed_suggestion(
+    content: &str,
+    reviewed: Option<&str>,
+    line: u32,
+    suggestion: &Suggestion,
+) -> IdeResult<String> {
     let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
     let trailing = content.ends_with('\n');
-    let mut lines: Vec<&str> = content.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let mut lines = split_lines(content);
     if trailing {
         lines.pop();
     }
@@ -66,6 +77,15 @@ pub fn apply_suggestion(content: &str, line: u32, suggestion: &Suggestion) -> Id
     let (Some(first), true) = (first, line >= 1 && last <= lines.len()) else {
         return Err(IdeError::invalid("the suggestion no longer fits the file; it may have changed"));
     };
+    if let Some(reviewed) = reviewed {
+        let mut then = split_lines(reviewed);
+        if reviewed.ends_with('\n') {
+            then.pop();
+        }
+        if then.get(first..last) != Some(&lines[first..last]) {
+            return Err(IdeError::invalid("the commented lines changed since the review; save or revert them first"));
+        }
+    }
     let replacement: Vec<&str> = suggestion.lines.iter().map(String::as_str).collect();
     lines.splice(first..last, replacement);
     let mut out = lines.join(eol);
@@ -73,6 +93,10 @@ pub fn apply_suggestion(content: &str, line: u32, suggestion: &Suggestion) -> Id
         out.push_str(eol);
     }
     Ok(out)
+}
+
+fn split_lines(text: &str) -> Vec<&str> {
+    text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
 }
 
 #[cfg(test)]
@@ -99,5 +123,12 @@ mod tests {
         assert_eq!(apply_suggestion("a\nb\nc", 2, &delete).unwrap(), "a\nc");
         assert!(apply_suggestion("a\n", 3, &delete).is_err());
         assert!(apply_suggestion("a\nb\n", 1, &Suggestion { above: 1, below: 0, lines: vec![] }).is_err());
+    }
+
+    #[test]
+    fn a_reviewed_suggestion_refuses_lines_that_changed() {
+        let s = Suggestion { above: 0, below: 0, lines: vec!["TWO".into()] };
+        assert_eq!(apply_reviewed_suggestion("a\nb\nc\n", Some("a\nb\nc\n"), 2, &s).unwrap(), "a\nTWO\nc\n");
+        assert!(apply_reviewed_suggestion("a\nNEW\nb\nc\n", Some("a\nb\nc\n"), 2, &s).is_err());
     }
 }
