@@ -2095,6 +2095,15 @@ impl Workspace {
         .detach();
     }
 
+    fn reset_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editors.update(cx, |a, cx| {
+            for key in a.extra_keys().into_iter().filter(|k| k.starts_with("db-")) {
+                a.close_extra_asking(&key, window, cx);
+            }
+        });
+        self.database_panel().update(cx, |d, cx| d.reset(cx));
+    }
+
     pub fn database_panel(&self) -> Entity<crate::db::DatabasePanel> {
         self.panel(ToolId::Database).downcast().expect("the database panel")
     }
@@ -3714,6 +3723,7 @@ impl Workspace {
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
+                        this.reset_database(window, cx);
                         this.restore_session(&root, window, cx);
                         // As in IDEA, a Gradle project shows the Gradle stripe button.
                         if crate::backend::is_gradle(&root) {

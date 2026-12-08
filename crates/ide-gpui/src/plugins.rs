@@ -9,6 +9,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
+use ide_extension::Risk;
 use ide_host::Host;
 use ide_host::plugins::{
     ActiveTheme, CommandDecl, Consent, InstallPreview, MarketPlugin, PackageFile, PluginEvent, PluginHost, PluginInfo,
@@ -178,10 +179,15 @@ pub fn theme_ref(plugin: &str, theme: &str) -> String {
     format!("plugin:{plugin}/{theme}")
 }
 
-/// The consent an install gives: what it asks for, optional capabilities included.
+/// The consent an install gives: what it asks for, and of the optional capabilities those already granted or of low risk.
 pub fn consent_for(preview: &InstallPreview) -> Consent {
     Consent {
-        optional: preview.capabilities.iter().filter(|c| c.optional).map(|c| c.id.clone()).collect(),
+        optional: preview
+            .capabilities
+            .iter()
+            .filter(|c| c.optional && (c.granted || c.risk == Risk::Low))
+            .map(|c| c.id.clone())
+            .collect(),
         signer_change: preview.signer_changed,
     }
 }
@@ -206,7 +212,11 @@ pub fn consent_text(preview: &InstallPreview) -> String {
     } else {
         lines.push("It asks for:".into());
         lines.extend(preview.capabilities.iter().map(|c| {
-            let optional = if c.optional { " (optional)" } else { "" };
+            let optional = match (c.optional, c.granted || c.risk == Risk::Low) {
+                (false, _) => "",
+                (true, true) => " (optional)",
+                (true, false) => " (optional, not granted)",
+            };
             format!("\u{2022} {}{optional}: {}", c.id, c.description)
         }));
     }
@@ -862,6 +872,27 @@ impl Render for PluginsPage {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn an_install_grants_only_low_risk_or_granted_optional_capabilities() {
+        let cap = |id: &str, risk: &str, optional: bool, granted: bool| {
+            serde_json::json!({"id": id, "risk": risk, "description": "", "optional": optional, "granted": granted})
+        };
+        let preview: InstallPreview = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "P", "version": "1", "description": "", "authors": [], "hasCode": true,
+            "capabilities": [
+                cap("low", "low", true, false),
+                cap("high", "high", true, false),
+                cap("kept", "high", true, true),
+                cap("needed", "high", false, false),
+            ],
+            "contributions": [], "warnings": [], "replaces": null, "unsigned": false, "publisher": null,
+            "signerChanged": false, "needsConsent": true,
+        }))
+        .unwrap();
+        assert_eq!(consent_for(&preview).optional, ["low", "kept"]);
+        assert!(consent_text(&preview).contains("high (optional, not granted"));
+    }
 
     #[test]
     fn converts_an_intellij_theme() {

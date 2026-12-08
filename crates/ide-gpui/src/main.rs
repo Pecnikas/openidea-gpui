@@ -5,6 +5,11 @@ use ide_gpui::workspace::Workspace;
 use std::path::PathBuf;
 
 fn main() {
+    let raw: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    if let Some(project) = ide_mcp::stdio_request(&raw) {
+        let data = Dirs::from_env().data;
+        std::process::exit(ide_mcp::stdio::run(&ide_mcp::discovery_path(&data), project));
+    }
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
     // A Finder launch has no shell PATH. Both calls change the environment, so they run before any thread starts.
     ide_gpui::signals::restore_defaults();

@@ -2052,3 +2052,21 @@ fn editing_an_automation_keeps_its_limits(cx: &mut TestAppContext) {
     assert_eq!(saved.disable_after_ms, imported.disable_after_ms);
     assert!(saved.disable_after_ms.is_some());
 }
+
+#[gpui_kit::test]
+fn a_second_send_before_the_first_settles_starts_no_second_task(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let panel = a.panel.clone();
+    let composer = panel.read_with(a.cx(), |p, _| p.composer().clone());
+    a.cx().update(|window, cx| {
+        composer.update(cx, |c, cx| c.set_value("Say hi", window, cx));
+        panel.update(cx, |p, cx| {
+            p.send(window, cx);
+            p.send(window, cx);
+        })
+    });
+    a.wait("the task", |p| !p.tasks.is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    a.cx().run_until_parked();
+    assert_eq!(panel.read_with(a.cx(), |p, _| p.tasks.len()), 1);
+}
