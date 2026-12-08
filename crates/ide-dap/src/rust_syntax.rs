@@ -56,6 +56,9 @@ pub fn rust_only(expr: &str) -> Option<String> {
             return Some("== \"…\"".into());
         }
         i += 1;
+        while !code.is_char_boundary(i) {
+            i += 1;
+        }
     }
     None
 }
@@ -117,6 +120,12 @@ pub fn check_condition(adapter: &str, path: &Path, condition: &str) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_ascii_identifiers_do_not_panic() {
+        assert_eq!(rust_only("π > 0"), None);
+        assert_eq!(rust_only("π.len() > 0").as_deref(), Some(".len()"));
+    }
 
     #[test]
     fn finds_rust_only_syntax() {
