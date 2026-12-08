@@ -17,33 +17,33 @@ pub const INSTALL: &str = "go install github.com/golangci/golangci-lint/v2/cmd/g
 /// The issues of the last run, by file: what the editor's quick fixes look up.
 static ISSUES: Mutex<BTreeMap<PathBuf, Vec<Diagnostic>>> = Mutex::new(BTreeMap::new());
 
-/// The command line that lints every package below the folder it runs in, as JSON on stdout.
-pub fn args() -> Vec<String> {
+/// The command line that lints every package below the folder it runs in, with the JSON report in `report`.
+pub fn args(report: &Path) -> Vec<String> {
     [
-        "run",
-        "--output.json.path=stdout",
-        "--show-stats=false",
-        "--max-issues-per-linter=0",
-        "--max-same-issues=0",
-        "./...",
+        "run".to_owned(),
+        format!("--output.json.path={}", report.display()),
+        "--show-stats=false".to_owned(),
+        "--max-issues-per-linter=0".to_owned(),
+        "--max-same-issues=0".to_owned(),
+        "./...".to_owned(),
     ]
-    .map(str::to_owned)
     .to_vec()
 }
 
-/// The folder golangci-lint runs in for `root`: its Go module (or workspace), else the project folder.
-pub fn run_dir(root: &Path) -> PathBuf {
-    let found = |name: &str| root.join(name).is_file();
-    if found("go.work") || found("go.mod") {
-        return root.to_path_buf();
+/// The folders golangci-lint runs in for `root`: its Go module, the modules of its `go.work`, the modules
+/// right below it, else the project folder.
+pub fn run_dirs(root: &Path) -> Vec<PathBuf> {
+    let is_module = |d: &PathBuf| d.join("go.mod").is_file();
+    if is_module(&root.to_path_buf()) {
+        return vec![root.to_path_buf()];
     }
-    std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .find(|d| d.join("go.mod").is_file())
-        .unwrap_or_else(|| root.to_path_buf())
+    let used = std::fs::read_to_string(root.join("go.work")).map(|t| ide_core::go::work_modules(&t));
+    let mut dirs: Vec<PathBuf> = used.unwrap_or_default().into_iter().map(|d| root.join(d)).filter(is_module).collect();
+    if dirs.is_empty() {
+        dirs = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).filter(is_module).collect();
+        dirs.sort();
+    }
+    if dirs.is_empty() { vec![root.to_path_buf()] } else { dirs }
 }
 
 fn word(c: char) -> bool {
@@ -74,7 +74,11 @@ fn range_at(text: &str, line: u32, column: u32) -> Range {
 }
 
 /// The issues of golangci-lint's JSON report (`dir` is where it ran), by file. `read` gives a file's text.
-pub fn parse(json: &str, dir: &Path, read: impl Fn(&Path) -> Option<String>) -> BTreeMap<PathBuf, Vec<Diagnostic>> {
+pub fn parse(
+    json: &str,
+    dir: &Path,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Result<BTreeMap<PathBuf, Vec<Diagnostic>>, serde_json::Error> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Report {
@@ -98,7 +102,7 @@ pub fn parse(json: &str, dir: &Path, read: impl Fn(&Path) -> Option<String>) -> 
         #[serde(default)]
         column: u32,
     }
-    let Ok(report) = serde_json::from_str::<Report>(json) else { return BTreeMap::new() };
+    let report = serde_json::from_str::<Report>(json)?;
     let mut texts: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut out: BTreeMap<PathBuf, Vec<Diagnostic>> = BTreeMap::new();
     for issue in report.issues.unwrap_or_default() {
@@ -121,14 +125,24 @@ pub fn parse(json: &str, dir: &Path, read: impl Fn(&Path) -> Option<String>) -> 
             server: Some(SOURCE.into()),
         });
     }
-    out
+    Ok(out)
 }
 
-/// Runs golangci-lint on the Go module of `root` and reads its issues. Blocking.
+/// Runs golangci-lint on the Go modules of `root` and reads their issues. Blocking.
 pub fn run(root: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>> {
-    let dir = run_dir(root);
-    let out = ide_core::process::prepare(std::process::Command::new("golangci-lint").current_dir(&dir))
-        .args(args())
+    let mut all = BTreeMap::new();
+    for dir in run_dirs(root) {
+        all.extend(run_in(&dir)?);
+    }
+    Ok(all)
+}
+
+fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>> {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let report = std::env::temp_dir().join(format!("golangci-lint-{}-{n}.json", std::process::id()));
+    let out = ide_core::process::prepare(std::process::Command::new("golangci-lint").current_dir(dir))
+        .args(args(&report))
         .output()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
@@ -137,12 +151,16 @@ pub fn run(root: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>
             _ => ide_core::IdeError::unavailable(format!("Cannot run golangci-lint: {e}")),
         })?;
     // 0: no issues, 1: issues found; anything else is a failure (bad config, a package that doesn't build).
+    let json = std::fs::read_to_string(&report);
+    std::fs::remove_file(&report).ok();
     if !matches!(out.status.code(), Some(0 | 1)) {
         let text = String::from_utf8_lossy(&out.stderr);
         let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it stopped with an error");
         return Err(ide_core::IdeError::invalid(format!("golangci-lint failed: {first}")));
     }
-    Ok(parse(&String::from_utf8_lossy(&out.stdout), &dir, |p| std::fs::read_to_string(p).ok()))
+    let json = json.map_err(|e| ide_core::IdeError::invalid(format!("golangci-lint wrote no report: {e}")))?;
+    parse(&json, dir, |p| std::fs::read_to_string(p).ok())
+        .map_err(|e| ide_core::IdeError::invalid(format!("golangci-lint wrote an unreadable report: {e}")))
 }
 
 /// Keeps the issues of a run for the quick fixes; the files whose issues the previous run had, for clearing.
@@ -169,7 +187,30 @@ fn nolint_edit(text: &str, row: u32, linter: &str) -> TextEdit {
         let pos = Pos::new(row, utf16(line, at + "//nolint".len() + names_end));
         return TextEdit { range: Range::new(pos, pos), new_text: format!(",{linter}") };
     }
-    TextEdit { range: Range::new(end, end), new_text: format!(" //nolint:{linter}") }
+    // The directive must open the comment, so it goes before an ordinary trailing one.
+    match comment_start(line) {
+        Some(at) => {
+            let pos = Pos::new(row, utf16(line, at));
+            TextEdit { range: Range::new(pos, pos), new_text: format!("//nolint:{linter} ") }
+        }
+        None => TextEdit { range: Range::new(end, end), new_text: format!(" //nolint:{linter}") },
+    }
+}
+
+/// The byte where the `//` comment of a Go `line` starts, past string and rune literals.
+fn comment_start(line: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut chars = line.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '/') if line[i..].starts_with("//") => return Some(i),
+            (Some(q), _) if c == q => quote = None,
+            (Some(q), '\\') if q != '`' => _ = chars.next(),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Suppress actions for the golangci-lint issues of `path` on the lines of `range`.
@@ -235,7 +276,7 @@ mod tests {
         let read = |p: &Path| {
             Some(if p.ends_with("main.go") { "package main\n\terrors.New(\"é\")\n" } else { "  var x = 1  \n" }.into())
         };
-        let got = parse(JSON, Path::new("/m"), read);
+        let got = parse(JSON, Path::new("/m"), read).unwrap();
         let main = &got[Path::new("/m/main.go")][0];
         assert_eq!((main.range.start, main.range.end), (Pos::new(1, 1), Pos::new(1, 11)), "errors.New");
         assert_eq!(
@@ -244,8 +285,25 @@ mod tests {
         );
         let a = &got[Path::new("/m/sub/a.go")][0];
         assert_eq!((a.range.start, a.range.end, a.severity), (Pos::new(0, 2), Pos::new(0, 11), Severity::Error));
-        assert!(parse("not json", Path::new("/m"), read).is_empty());
-        assert!(parse(r#"{"Issues":null}"#, Path::new("/m"), read).is_empty());
+        assert!(parse("not json", Path::new("/m"), read).is_err());
+        assert!(parse(r#"{"Issues":null}"#, Path::new("/m"), read).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_or_a_folder_of_modules_is_linted_module_by_module() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for d in ["api", "cli", "docs"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        for d in ["api", "cli"] {
+            std::fs::write(root.join(d).join("go.mod"), "module x\n").unwrap();
+        }
+        assert_eq!(run_dirs(root), [root.join("api"), root.join("cli")], "modules below a plain folder");
+        std::fs::write(root.join("go.work"), "go 1.22\n\nuse (\n\t./cli\n)\n").unwrap();
+        assert_eq!(run_dirs(root), [root.join("cli")], "the modules go.work uses");
+        std::fs::write(root.join("go.mod"), "module root\n").unwrap();
+        assert_eq!(run_dirs(root), [root]);
     }
 
     #[test]
@@ -257,14 +315,18 @@ mod tests {
         assert_eq!((e.range.start, e.new_text.as_str()), (Pos::new(1, 21), ",staticcheck"));
         assert!(nolint_edit(text, 1, "errcheck").new_text.is_empty());
         assert!(nolint_edit(text, 2, "errcheck").new_text.is_empty());
-        assert_eq!(nolint_edit(text, 3, "errcheck").new_text, " //nolint:errcheck");
+        let e = nolint_edit(text, 3, "errcheck");
+        assert_eq!((e.range.start, e.new_text.as_str()), (Pos::new(3, 4), "//nolint:errcheck "));
+        let url = nolint_edit("f(\"http://x\") // y\n", 0, "errcheck");
+        assert_eq!((url.range.start, url.new_text.as_str()), (Pos::new(0, 14), "//nolint:errcheck "));
+        assert_eq!(nolint_edit("f(\"http://x\")\n", 0, "errcheck").new_text, " //nolint:errcheck");
     }
 
     #[test]
     fn suppress_actions_come_from_the_last_run() {
         let path = Path::new("/sup/main.go");
         let text = "package main\n\terrors.New(\"x\")\n";
-        let issues = parse(JSON, Path::new("/sup"), |_| Some(text.into()));
+        let issues = parse(JSON, Path::new("/sup"), |_| Some(text.into())).unwrap();
         remember(&issues);
         let at = Range::new(Pos::new(1, 3), Pos::new(1, 3));
         let actions = suppress_actions(path, text, at, Some(4));
