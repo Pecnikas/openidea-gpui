@@ -5,6 +5,7 @@
 
 use super::Git;
 use super::rewrite::{Prepared, autosquash_target, combined_message};
+use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Selectable as _;
@@ -59,26 +60,35 @@ pub fn plan_rows(commits: &[Commit], messages: &[String]) -> Vec<PlanRow> {
 }
 
 /// `git rebase --autosquash`: each `fixup! x`, `amend! x` or `squash! x` moves after the group of the earlier commit
-/// whose subject is `x` (or starts with it) and becomes a fixup or a squash; one without a target stays.
+/// whose subject is `x` (else the first that starts with it) and becomes a fixup or a squash; an `amend!` also
+/// rewords its target with its own message; one without a target stays.
 pub fn autosquash(rows: &[PlanRow]) -> Vec<PlanRow> {
     let mut out: Vec<PlanRow> = Vec::with_capacity(rows.len());
     for row in rows {
         let subject = row.commit.summary.as_str();
         let target = autosquash_target(subject).and_then(|t| {
-            out.iter().position(|r| {
-                let s = r.commit.summary.as_str();
-                autosquash_target(s).is_none() && (s == t || s.starts_with(t))
-            })
+            let kept = |r: &PlanRow| autosquash_target(&r.commit.summary).is_none();
+            out.iter()
+                .position(|r| kept(r) && r.commit.summary == t)
+                .or_else(|| out.iter().position(|r| kept(r) && r.commit.summary.starts_with(t)))
         });
-        let Some(mut at) = target else {
+        let Some(target) = target else {
             out.push(row.clone());
             continue;
         };
-        at += 1;
+        let mut at = target + 1;
         while out.get(at).is_some_and(|r| joins(r.action)) {
             at += 1;
         }
         let action = if subject.starts_with("squash! ") { RebaseAction::Squash } else { RebaseAction::Fixup };
+        if subject.starts_with("amend! ")
+            && let Some((_, body)) = row.message.split_once('\n')
+            && !body.trim().is_empty()
+            && out[target].action == RebaseAction::Pick
+        {
+            out[target].action = RebaseAction::Reword;
+            out[target].message = body.trim_start_matches('\n').to_owned();
+        }
         out.insert(at, PlanRow { action, ..row.clone() });
     }
     out
@@ -159,29 +169,66 @@ impl Git {
         self.after_saving(move |this, cx| this.start_plan(prep, plan, "Rebasing\u{2026}", notice, cx), cx);
     }
 
-    /// Continue, Skip or Abort the rebase that stopped.
+    /// Skip or Abort ask first, bound to the rebase the banner shows; Continue runs at once.
+    pub fn confirm_rebase_step(&mut self, op: GitOperation, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, body, label) = match op {
+            GitOperation::Skip => (
+                "Skip this commit?",
+                "The commit is left out and the changes of the working tree are discarded.",
+                "Skip Commit",
+            ),
+            GitOperation::Abort { .. } => (
+                "Abort the rebase?",
+                "The branch goes back to where it was before the rebase and the changes of the working tree are discarded.",
+                "Abort Rebase",
+            ),
+            _ => return self.rebase_step(op, cx),
+        };
+        let op = match op {
+            GitOperation::Abort { expected, .. } => {
+                GitOperation::Abort { expected, expected_rebase: self.info.as_ref().and_then(|i| i.rebase.clone()) }
+            }
+            op => op,
+        };
+        let git = cx.entity();
+        let prompt = Prompt {
+            title: title.into(),
+            body: format!("{body}\nUnsaved edits stay in their editors."),
+            input: None,
+            choices: vec![
+                Choice::new(label, move |_, _, cx| git.update(cx, |g, cx| g.rebase_step(op, cx))).danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.ask(prompt, window, cx);
+    }
+
+    /// Continue, Skip or Abort the rebase that stopped; only Continue saves the editors first.
     pub fn rebase_step(&mut self, op: GitOperation, cx: &mut Context<Self>) {
         let (label, notice) = match op {
             GitOperation::Continue => ("Continuing the rebase\u{2026}", "Rebase continued"),
             GitOperation::Skip => ("Skipping the commit\u{2026}", "Commit skipped"),
             _ => ("Aborting the rebase\u{2026}", "Rebase aborted"),
         };
-        self.after_saving(
-            move |this, cx| {
-                if this.busy.is_some() {
-                    return;
-                }
-                let task = this.backend.call_trusted(cx, move |host, w| async move {
-                    let sink = Channel::new(|_: String| {});
-                    vcs::vcs_operation(&host, &w, None, RequestId::next(), op, sink).await.map(|_| ())
-                });
-                this.exec(label, task, cx, move |this, (), cx| {
-                    let finished = notice != "Rebase continued" || !this.rebasing();
-                    this.done(if finished { notice.to_owned() } else { "Rebase stopped again".into() }, cx)
-                });
-            },
-            cx,
-        );
+        let saves = matches!(op, GitOperation::Continue);
+        let run = move |this: &mut Self, cx: &mut Context<Self>| {
+            if this.busy.is_some() {
+                return;
+            }
+            let task = this.backend.call_trusted(cx, move |host, w| async move {
+                let sink = Channel::new(|_: String| {});
+                vcs::vcs_operation(&host, &w, None, RequestId::next(), op, sink).await.map(|_| ())
+            });
+            this.exec(label, task, cx, move |this, (), cx| {
+                let finished = notice != "Rebase continued" || !this.rebasing();
+                this.done(if finished { notice.to_owned() } else { "Rebase stopped again".into() }, cx)
+            });
+        };
+        if saves {
+            self.after_saving(run, cx);
+        } else {
+            run(self, cx);
+        }
     }
 }
 
@@ -579,6 +626,24 @@ mod tests {
         ]));
         let expected = [("a", "Pick"), ("c", "Fixup"), ("d", "Squash"), ("b", "Pick"), ("e", "Fixup"), ("f", "Pick")];
         assert_eq!(shape(&plan), expected.map(|(a, b)| (a.to_owned(), b)));
+    }
+
+    #[test]
+    fn autosquash_prefers_the_exact_subject_over_a_prefix() {
+        let plan = autosquash(&rows(&[("a", "UI tests"), ("b", "UI"), ("c", "fixup! UI")]));
+        assert_eq!(shape(&plan), [("a", "Pick"), ("b", "Pick"), ("c", "Fixup")].map(|(a, b)| (a.to_owned(), b)));
+        let plan = autosquash(&rows(&[("a", "UI tests"), ("c", "fixup! UI")]));
+        assert_eq!(shape(&plan), [("a", "Pick"), ("c", "Fixup")].map(|(a, b)| (a.to_owned(), b)));
+    }
+
+    #[test]
+    fn an_amend_commit_gives_its_target_the_new_message() {
+        let mut list = rows(&[("a", "feat"), ("b", "amend! feat")]);
+        list[1].message = "amend! feat\n\nfeat, better\n\ndetails".into();
+        let plan = autosquash(&list);
+        assert_eq!(shape(&plan), [("a", "Reword"), ("b", "Fixup")].map(|(a, b)| (a.to_owned(), b)));
+        let entries = plan_entries(&plan, &HashMap::new());
+        assert_eq!(entries[1].message.as_deref(), Some("feat, better\n\ndetails"));
     }
 
     #[test]
