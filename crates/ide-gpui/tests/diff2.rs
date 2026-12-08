@@ -407,6 +407,24 @@ fn the_working_tree_side_is_an_editor_of_the_open_document_and_the_hunks_follow(
 }
 
 #[gpui_kit::test]
+fn the_save_shortcut_saves_the_working_tree_side_of_a_diff_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (_git, _dir, a, tab) = editing(&mut rig);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let edited = std::fs::read_to_string(&a).unwrap();
+    type_at_end(&mut rig, &tab, "ADDED\n");
+    let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
+    rig.cx.update(|window, cx| {
+        doc.update(cx, |d, cx| d.request_focus(cx));
+        window.refresh();
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-s");
+    let typed = format!("{edited}ADDED\n");
+    rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t == typed));
+}
+
+#[gpui_kit::test]
 fn deleting_the_only_changed_line_keeps_the_editors_mounted(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (_git, _dir, _a, tab) = editing(&mut rig);

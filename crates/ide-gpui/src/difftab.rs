@@ -1208,6 +1208,12 @@ impl Render for DiffTab {
                 Some(doc) => doc.update(cx, |d, cx| d.save(cx)),
                 None => cx.propagate(),
             }))
+            .on_action(cx.listener(|this, _: &crate::workspace::SaveAll, _, cx| {
+                if let Some(doc) = this.doc().cloned() {
+                    doc.update(cx, |d, cx| d.save(cx));
+                }
+                cx.propagate();
+            }))
             .size_full()
             .flex()
             .flex_col()
