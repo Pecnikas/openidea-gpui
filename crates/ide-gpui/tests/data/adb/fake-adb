@@ -2,6 +2,7 @@
 # A stand-in for adb in the tests: answers from the recorded output next to it and logs every call to `calls`.
 # `logcat` prints `logcat-<serial>.txt`, then keeps running like a real stream until it is killed;
 # with `logcat-<serial>.exit` it prints that file to stderr and fails instead. `shell ps` prints `ps-<serial>.txt`.
+# `devices` adds what `devices-started.txt` holds: the emulator the fake emulator started.
 dir=$(dirname "$0")
 echo "$*" >> "$dir/calls"
 serial=
@@ -9,6 +10,7 @@ if [ "$1" = "-s" ]; then serial=$2; shift 2; fi
 case "$1" in
   devices)
     cat "$dir/devices.txt"
+    cat "$dir/devices-started.txt" 2>/dev/null || true
     ;;
   logcat)
     case " $* " in *" -c "*) exit 0 ;; esac

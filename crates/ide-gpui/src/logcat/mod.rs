@@ -1,6 +1,7 @@
 //! The Logcat tool window (`features/logcat`): what an Android device prints, through `adb logcat` (`ide-android`),
 //! live, with its time, pid, tag and message coloured by level. The device picker lists what `adb devices -l` reports;
 //! one stream runs for the chosen device, off the UI thread, and stops when another device is chosen or the window goes.
+//! The picker also starts the SDK's Android Virtual Devices, and watches the emulator once it is online.
 //! On macOS the booted iOS Simulators are listed too, and their unified log reads like an Android one.
 //! A minimum level and a filter expression (`query`) narrow the lines; filters used before are kept across restarts.
 //! The lines shown can be saved, and the selected ones copied, in `adb logcat -v threadtime` form.
@@ -17,10 +18,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_android::{AndroidDevice, BootedSimulator, LogcatLevel, LogcatLine};
 use ide_core::CancellationToken;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 actions!(logcat, [OlderFilter, NewerFilter, CopyLines, SelectAllLines]);
 
@@ -32,6 +33,11 @@ const HISTORY_KEY: &str = "logcatFilters";
 const WRAP_KEY: &str = "logcatSoftWrap";
 /// How often the device's process table is read again while a `package:` filter is on: a restarted app gets a new pid.
 const PROCESSES_EVERY: Duration = Duration::from_secs(2);
+/// How often `adb devices` is asked while an emulator starts, and how long it may take to come online.
+const BOOT_POLL: Duration = Duration::from_secs(2);
+const BOOT_WAIT: Duration = Duration::from_secs(300);
+/// Picker row ids of the AVDs start here, after the devices and simulators.
+const AVD_ROW: usize = 1 << 20;
 
 /// The levels the filter offers as a minimum, least severe first.
 pub const LEVELS: [LogcatLevel; 6] = [
@@ -123,6 +129,11 @@ pub fn format_lines<'a>(lines: impl IntoIterator<Item = &'a LogcatLine>) -> Stri
     lines.into_iter().map(|l| format_line(l) + "\n").collect()
 }
 
+/// What the picker shows for an AVD: its name as Android Studio shows it, `Pixel_7_API_35` → `Pixel 7 API 35`.
+pub fn avd_label(avd: &str) -> String {
+    avd.replace('_', " ")
+}
+
 /// The text colour of a line of `level`, as Android Studio: errors red, warnings amber, info plain, the rest muted.
 pub fn level_color(level: LogcatLevel, p: &theme::Palette) -> Hsla {
     match level {
@@ -196,8 +207,13 @@ pub struct LogcatPanel {
     row_menu: Option<Point<Pixels>>,
     /// Long messages wrap; off, they are cut at the window's edge.
     wrap: bool,
-    /// What the last Save did, shown in the status bar.
+    /// What the last Save or emulator start did, shown in the status bar.
     notice: Option<Result<String, String>>,
+    /// The SDK's AVDs (`emulator -list-avds`), which the picker starts.
+    avds: Vec<String>,
+    /// The AVD being started, until its emulator is online or failed.
+    starting: Option<String>,
+    avd_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -255,6 +271,9 @@ impl LogcatPanel {
             row_menu: None,
             wrap,
             notice: None,
+            avds: Vec::new(),
+            starting: None,
+            avd_task: None,
             _subscriptions: subscriptions,
         }
     }
@@ -473,11 +492,16 @@ impl LogcatPanel {
         cx.notify();
         let list = cx.background_spawn(async move {
             let android = ide_android::devices().map_err(|e| e.message);
-            (android, ide_android::booted_simulators().unwrap_or_default())
+            let avds = ide_android::avds().unwrap_or_default();
+            (android, ide_android::booted_simulators().unwrap_or_default(), avds)
         });
         self.devices_task = Some(cx.spawn(async move |this, cx| {
-            let (android, simulators) = list.await;
-            this.update(cx, |this, cx| this.set_devices(android, simulators, cx)).ok();
+            let (android, simulators, avds) = list.await;
+            this.update(cx, |this, cx| {
+                this.avds = avds;
+                this.set_devices(android, simulators, cx)
+            })
+            .ok();
         }));
     }
 
@@ -505,6 +529,73 @@ impl LogcatPanel {
         self.devices_error = error;
         let keep = self.serial.clone().filter(|s| usable.contains(s));
         self.select(keep.or_else(|| usable.first().cloned()), cx);
+    }
+
+    pub fn avds(&self) -> &[String] {
+        &self.avds
+    }
+
+    pub fn starting(&self) -> Option<&str> {
+        self.starting.as_deref()
+    }
+
+    pub fn notice(&self) -> Option<&Result<String, String>> {
+        self.notice.as_ref()
+    }
+
+    /// Starts AVD `avd` with the SDK's emulator, off the UI thread, and watches the emulator once `adb` lists it
+    /// online. An emulator that exits at once (a missing system image, the AVD already running) says why.
+    pub fn start_avd(&mut self, avd: String, cx: &mut Context<Self>) {
+        if self.starting.is_some() {
+            return;
+        }
+        self.starting = Some(avd.clone());
+        self.notice = Some(Ok(format!("Starting {}\u{2026}", avd_label(&avd))));
+        cx.notify();
+        let before: HashSet<String> = self.devices.iter().map(|d| d.serial.clone()).collect();
+        self.avd_task = Some(cx.spawn(async move |this, cx| {
+            let name = avd.clone();
+            let launched = cx.background_spawn(async move { ide_android::launch_emulator(&name) }).await;
+            if let Err(e) = launched {
+                this.update(cx, |this, cx| {
+                    this.starting = None;
+                    this.notice = Some(Err(format!("{} did not start: {}", avd_label(&avd), e.message)));
+                    cx.notify()
+                })
+                .ok();
+                return;
+            }
+            let end = Instant::now() + BOOT_WAIT;
+            loop {
+                let android = cx.background_spawn(async move { ide_android::devices().map_err(|e| e.message) }).await;
+                let done = this.update(cx, |this, cx| {
+                    let online = android.as_ref().ok().and_then(|list| {
+                        list.iter()
+                            .find(|d| d.is_online() && d.serial.starts_with("emulator-") && !before.contains(&d.serial))
+                            .map(|d| d.serial.clone())
+                    });
+                    let simulators = this.simulators.clone();
+                    this.set_devices(android, simulators, cx);
+                    if let Some(serial) = online {
+                        this.starting = None;
+                        this.notice = None;
+                        this.select(Some(serial), cx);
+                        true
+                    } else if Instant::now() > end {
+                        this.starting = None;
+                        this.notice = Some(Err(format!("{} did not come online", avd_label(&avd))));
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !matches!(done, Ok(false)) {
+                    break;
+                }
+                cx.background_executor().timer(BOOT_POLL).await;
+            }
+        }));
     }
 
     /// Watches `serial` (an online device of the list), or nothing.
@@ -754,12 +845,26 @@ impl LogcatPanel {
         if rows.is_empty() {
             rows.push(Item::item(usize::MAX, "No devices").when(false));
         }
+        if !self.avds.is_empty() {
+            rows.push(Item::Sep);
+            rows.extend(self.avds.iter().enumerate().map(|(i, avd)| {
+                let starting = self.starting.as_deref() == Some(avd.as_str());
+                Item::item(AVD_ROW + i, avd_label(avd)).when(self.starting.is_none()).hint(if starting {
+                    "Starting\u{2026}"
+                } else {
+                    "Start"
+                })
+            }));
+        }
         rows
     }
 
     pub fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.picker = None;
-        if let Some(device) = self.devices.get(index).filter(|d| d.is_online()) {
+        if let Some(avd) = index.checked_sub(AVD_ROW).and_then(|i| self.avds.get(i)) {
+            let avd = avd.clone();
+            self.start_avd(avd, cx);
+        } else if let Some(device) = self.devices.get(index).filter(|d| d.is_online()) {
             let serial = device.serial.clone();
             self.select(Some(serial), cx);
         } else if let Some(sim) = index.checked_sub(self.devices.len()).and_then(|i| self.simulators.get(i)) {
@@ -996,7 +1101,11 @@ impl Render for LogcatPanel {
         } else if self.devices.is_empty() && self.simulators.is_empty() {
             empty(
                 if self.loading_devices { "Looking for devices\u{2026}" } else { "No Android devices" },
-                "Connect a device over USB, or start an emulator. Logcat uses the Android SDK's adb.",
+                if self.avds.is_empty() {
+                    "Connect a device over USB, or start an emulator. Logcat uses the Android SDK's adb."
+                } else {
+                    "Connect a device over USB, or start an emulator from the device list."
+                },
             )
         } else if self.shown.is_empty() {
             empty(if self.lines.is_empty() { "Waiting for output\u{2026}" } else { "No lines match the filter" }, "")

@@ -22,8 +22,14 @@ fn fake() -> &'static Path {
             let entry = entry.unwrap();
             std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
         }
-        // SAFETY: set once, before any adb lookup, by the first test that gets here.
-        unsafe { std::env::set_var("OPENIDEA_ADB", dir.join("fake-adb")) };
+        // The SDK root: its emulator is the fake one.
+        std::fs::create_dir(dir.join("emulator")).unwrap();
+        std::fs::copy(data.join("fake-emulator"), dir.join("emulator/emulator")).unwrap();
+        // SAFETY: set once, before any adb or emulator lookup, by the first test that gets here.
+        unsafe {
+            std::env::set_var("OPENIDEA_ADB", dir.join("fake-adb"));
+            std::env::set_var("ANDROID_HOME", &dir);
+        }
         dir
     })
 }
@@ -33,10 +39,17 @@ fn lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = fake();
+    if let Ok(pid) = std::fs::read_to_string(dir.join("emulator.pid")) {
+        std::process::Command::new("kill").arg(pid.trim()).status().unwrap();
+    }
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if name == "calls" || name.ends_with(".pid") || name.ends_with(".exit") {
+        if name == "calls"
+            || name == "devices-started.txt"
+            || name.ends_with(".pid")
+            || (name.starts_with("logcat-") && name.ends_with(".exit"))
+        {
             std::fs::remove_file(path).unwrap();
         }
     }
@@ -486,4 +499,65 @@ fn soft_wrap_is_on_by_default_and_remembered(cx: &mut TestAppContext) {
     let again = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
     assert!(!again.read_with(&rig.cx, |p, _| p.wrap()), "a new window (as after a restart) keeps it off");
     rig.cx.update(|_, cx| again.update(cx, |p, cx| p.set_wrap(true, cx)));
+}
+
+#[gpui_kit::test]
+fn the_picker_starts_an_avd_and_watches_its_emulator_once_online(cx: &mut TestAppContext) {
+    use ide_gpui::ctxpop::Row as Item;
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the AVDs", move |cx| p.read_with(cx, |p, _| !p.avds().is_empty()));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.avds().to_vec()), ["Pixel_7_API_35", "Small_Phone_API_30"]);
+    let avd_rows = |rig: &Rig| -> Vec<(usize, String, Option<String>, bool)> {
+        let rows = panel.read_with(&rig.cx, |p, _| p.picker_rows());
+        let after = rows.iter().position(|r| matches!(r, Item::Sep)).expect("the AVDs follow the devices");
+        rows[after + 1..]
+            .iter()
+            .filter_map(|r| match r {
+                Item::Item { id, label, hint, enabled, .. } => Some((*id, label.clone(), hint.clone(), *enabled)),
+                _ => None,
+            })
+            .collect()
+    };
+    let rows = avd_rows(&rig);
+    let listed: Vec<(&str, Option<&str>)> = rows.iter().map(|r| (r.1.as_str(), r.2.as_deref())).collect();
+    assert_eq!(listed, [("Pixel 7 API 35", Some("Start")), ("Small Phone API 30", Some("Start"))]);
+
+    // One that exits at once says why.
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.pick(rows[1].0, cx)));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.starting().map(str::to_owned)), Some("Small_Phone_API_30".into()));
+    let p = panel.clone();
+    rig.until("the failed start", move |cx| p.read_with(cx, |p, _| p.starting().is_none()));
+    let notice = panel.read_with(&rig.cx, |p, _| p.notice().cloned());
+    assert!(
+        matches!(&notice, Some(Err(m)) if m.starts_with("Small Phone API 30 did not start:")
+            && m.contains("Running multiple emulators with the same AVD")),
+        "{notice:?}"
+    );
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.pick(rows[0].0, cx)));
+    let starting = avd_rows(&rig);
+    assert_eq!(starting[0].2.as_deref(), Some("Starting\u{2026}"));
+    assert!(starting.iter().all(|r| !r.3), "one start at a time");
+    let p = panel.clone();
+    rig.until("the emulator", move |cx| p.read_with(cx, |p, _| p.serial() == Some("emulator-5556")));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.starting().map(str::to_owned)), None);
+    assert!(panel.read_with(&rig.cx, |p, _| p.devices().iter().any(|d| d.serial == "emulator-5556")));
+    stream_pid(&mut rig, "emulator-5556");
+
+    let calls = std::fs::read_to_string(fake().join("calls")).unwrap();
+    assert!(calls.lines().any(|c| c == "emulator -list-avds"), "{calls}");
+    assert!(calls.lines().any(|c| c == "emulator -avd Pixel_7_API_35"), "{calls}");
+    // The emulator outlives the window, as a real one does: stop it.
+    let pid = std::fs::read_to_string(fake().join("emulator.pid")).unwrap();
+    std::process::Command::new("kill").arg(pid.trim()).status().unwrap();
+    gone(pid.trim().parse().unwrap());
+    std::fs::remove_file(fake().join("emulator.pid")).unwrap();
+}
+
+#[test]
+fn an_avd_is_named_as_android_studio_names_it() {
+    assert_eq!(ide_gpui::logcat::avd_label("Pixel_7_API_35"), "Pixel 7 API 35");
 }
