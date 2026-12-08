@@ -703,8 +703,13 @@ impl AgentPanel {
     pub fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         match timeline::parse_file_link(url) {
             Some((path, line, column)) => {
-                let path = PathBuf::from(path);
-                let path = if path.is_absolute() { path } else { self.cwd().unwrap_or_default().join(path) };
+                let cwd = self.cwd().unwrap_or_default();
+                let Some(path) = within(&cwd, &path) else { return };
+                if let (Ok(real), Ok(root)) = (path.canonicalize(), cwd.canonicalize()) {
+                    if !real.starts_with(root) {
+                        return;
+                    }
+                }
                 cx.emit(AgentPanelEvent::OpenFile { path, line, column });
             }
             None if url.starts_with("http://") || url.starts_with("https://") => cx.open_url(url),
@@ -1365,8 +1370,7 @@ impl AgentPanel {
             AgentEntry::Agent { text } | AgentEntry::Message { text, .. } => {
                 let cwd = self.cwd().unwrap_or_default();
                 let markdown = timeline::linkify(text, &mut |rel| {
-                    let path = Path::new(rel);
-                    self.is_file(if path.is_absolute() { path.to_owned() } else { cwd.join(path) })
+                    within(&cwd, rel).is_some_and(|path| self.is_file(path))
                 });
                 let links = self.links.clone();
                 base.text_color(p.fg)
@@ -1689,6 +1693,20 @@ impl AgentPanel {
 impl Focusable for AgentPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// `path` (relative to `cwd`, or absolute inside it) as a path under `cwd`; no `..`, nothing outside, so agent text
+/// never makes the panel look at a network share or a secret.
+fn within(cwd: &Path, path: &str) -> Option<PathBuf> {
+    let path = Path::new(path);
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    if path.is_absolute() {
+        path.starts_with(cwd).then(|| path.to_owned())
+    } else {
+        Some(cwd.join(path))
     }
 }
 
@@ -2030,6 +2048,15 @@ impl Render for AgentPanel {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn links_stay_inside_the_task_folder() {
+        let cwd = Path::new("/work/app");
+        assert_eq!(within(cwd, "src/a.rs"), Some(PathBuf::from("/work/app/src/a.rs")));
+        assert_eq!(within(cwd, "/work/app/a.rs"), Some(PathBuf::from("/work/app/a.rs")));
+        assert_eq!(within(cwd, "/net/host/a.rs"), None);
+        assert_eq!(within(cwd, "../x"), None);
+    }
 
     #[test]
     fn appends_by_utf16_units() {
