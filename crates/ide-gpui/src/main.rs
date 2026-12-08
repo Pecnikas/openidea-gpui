@@ -10,6 +10,10 @@ fn main() {
     ide_gpui::signals::restore_defaults();
     ide_gpui::daemons::mark_process();
     let dirs = Dirs::from_env();
+    let raw: Vec<String> = std::env::args().collect();
+    if let Some(project) = ide_mcp::stdio_request(&raw) {
+        std::process::exit(ide_mcp::stdio::run(&ide_mcp::discovery_path(&dirs.data), project));
+    }
     let args: Vec<PathBuf> =
         std::env::args_os().skip(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p)).collect();
     let instance = match instance::claim(&dirs.data, &args) {

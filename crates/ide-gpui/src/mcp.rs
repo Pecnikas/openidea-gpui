@@ -249,11 +249,5 @@ impl Render for Confirm {
             },
             cx,
         )
-        .on_key_down(cx.listener(move |_, e: &KeyDownEvent, _, cx| {
-            if e.keystroke.key == "enter" {
-                cx.stop_propagation();
-                cx.emit(ConfirmEvent::Answer(id, true));
-            }
-        }))
     }
 }

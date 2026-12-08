@@ -2052,3 +2052,22 @@ fn editing_an_automation_keeps_its_limits(cx: &mut TestAppContext) {
     assert_eq!(saved.disable_after_ms, imported.disable_after_ms);
     assert!(saved.disable_after_ms.is_some());
 }
+
+#[gpui_kit::test]
+fn a_rejected_send_keeps_the_typed_message(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("README.md", b"# demo\n")]);
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Agent, window, cx)));
+    let panel = ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.provider = Some("scripted".into());
+            cx.notify()
+        })
+    });
+    send(&mut rig, &panel, "a long prompt");
+    let probe = panel.clone();
+    rig.until("the error", |cx| probe.read_with(cx, |p, _| p.error.is_some()));
+    let composer = panel.read_with(&rig.cx, |p, _| p.composer().clone());
+    assert_eq!(composer.read_with(&rig.cx, |c, _| c.value().to_string()), "a long prompt");
+}

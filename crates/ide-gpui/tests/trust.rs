@@ -80,3 +80,14 @@ fn closing_the_question_decides_nothing(cx: &mut TestAppContext) {
     assert!(!host.trust.status(&root).unwrap().decided);
     assert!(Decision::ALL.contains(&Decision::TrustProject));
 }
+
+#[gpui_kit::test]
+fn enter_never_trusts_the_project(cx: &mut TestAppContext) {
+    let mut rig = rig_undecided(cx, &[]);
+    let ws = rig.ws.clone();
+    rig.until("the trust question", |cx| ws.read_with(cx, |w, _| w.trust_question().is_some()));
+    rig.cx.simulate_keystrokes("enter");
+    assert!(question_open(&mut rig));
+    let (root, host) = rig.ws.read_with(&rig.cx, |w, _| (w.project().unwrap().root.clone(), w.backend().host.clone()));
+    assert!(!host.trust.status(&root).unwrap().decided);
+}

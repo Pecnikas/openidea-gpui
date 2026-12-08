@@ -125,6 +125,10 @@ fn a_tool_call_asks_first_deny_fails_it_allow_runs_it_and_off_disconnects(cx: &m
 
     // Allow: the tool runs (the request itself fails to connect, which the result reports).
     let answer = call_tool(&url, &token, 2);
+    let ws = rig.ws.clone();
+    rig.until("the confirmation", |cx| ws.read_with(cx, |w, _| w.mcp_confirm().is_some()));
+    rig.cx.simulate_keystrokes("enter");
+    assert!(confirm_open(&mut rig), "Enter does not allow the call");
     allow(&mut rig);
     let allowed = wait(&mut rig, &answer).expect("an answer");
     assert!(!allowed.contains("denied"), "{allowed}");
