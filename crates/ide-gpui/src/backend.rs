@@ -432,10 +432,9 @@ impl Backend {
         Some(ide_host::ops::project::settings_get_global(&shared.core.host))
     }
 
-    /// The hard wrap column of `language`: its Code Style override, else the general one.
-    pub fn hard_wrap_at(cx: &App, language: &str) -> u32 {
-        let Some(shared) = cx.try_global::<Shared>() else { return crate::deco_ui::MARGIN_COLUMN as u32 };
-        let style = ide_host::ops::project::settings_get_global(&shared.core.host).editor.code_style;
+    /// The hard wrap column of `language` in `settings`: its Code Style override, else the general one.
+    pub fn hard_wrap_of(settings: &ide_core::settings::Settings, language: &str) -> u32 {
+        let style = &settings.editor.code_style;
         style.languages.get(language).and_then(|l| l.hard_wrap_at).filter(|n| *n > 0).unwrap_or(style.hard_wrap_at)
     }
 

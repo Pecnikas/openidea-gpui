@@ -1,8 +1,76 @@
-//! Editor › General, Code Completion, Font, Inlay Hints and Natural Languages › Spelling
-//! (web: `pages/editor/general.tsx`, `font.tsx`, `InlayHintsPanel.tsx`, `spelling.tsx`).
+//! Editor › General, Code Completion, Font, Color Scheme, Inlay Hints and Natural Languages › Spelling
+//! (web: `pages/editor/general.tsx`, `font.tsx`, `colorScheme.tsx`, `InlayHintsPanel.tsx`, `spelling.tsx`).
 
+use crate::settings::rows::{Codec, Column, rows_with};
 use crate::settings::{Opt, PageSpec, Section, groups};
-use gpui_kit::App;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{App, IntoElement as _, ParentElement as _, Styled as _, div};
+use serde_json::{Map, Value as Json};
+
+const OVERRIDE_COLUMNS: &[Column] = &[
+    ("scheme", "Scheme: light, dark, dark-hc, solarized-light, solarized-dark"),
+    ("attribute", "Attribute, e.g. keyword"),
+    ("foreground", "Foreground, e.g. #cc7832"),
+    ("style", "Style: bold, italic, bold italic or plain"),
+];
+
+/// `editor.colorOverrides` (scheme → attribute → override) as one row per attribute.
+const OVERRIDES: Codec = Codec { read: read_overrides, write: write_overrides };
+
+fn read_overrides(value: &Json, _: &[Column]) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    for (scheme, attributes) in value.as_object().into_iter().flatten() {
+        for (attribute, o) in attributes.as_object().into_iter().flatten() {
+            let flag = |k: &str| o.get(k).and_then(Json::as_bool);
+            let style = match (flag("bold"), flag("italic")) {
+                (Some(true), Some(true)) => "bold italic",
+                (Some(true), _) => "bold",
+                (_, Some(true)) => "italic",
+                (Some(false), _) | (_, Some(false)) => "plain",
+                _ => "",
+            };
+            let fg = o.get("foreground").and_then(Json::as_str).unwrap_or_default();
+            rows.push(vec![scheme.clone(), attribute.clone(), fg.to_owned(), style.to_owned()]);
+        }
+    }
+    rows
+}
+
+fn write_overrides(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
+    let mut out: Map<String, Json> = Map::new();
+    for row in rows {
+        let [scheme, attribute, fg, style] = [0, 1, 2, 3].map(|i| row.get(i).map_or("", |c| c.trim()).to_owned());
+        if scheme.is_empty() || attribute.is_empty() {
+            continue;
+        }
+        // Background, effects and stripe colours the table does not show stay as they were.
+        let mut o =
+            current.get(&scheme).and_then(|a| a.get(&attribute)).and_then(Json::as_object).cloned().unwrap_or_default();
+        o.remove("foreground");
+        o.remove("bold");
+        o.remove("italic");
+        if !fg.is_empty() {
+            o.insert("foreground".into(), Json::String(fg));
+        }
+        let style = style.to_lowercase();
+        let (bold, italic) = (style.contains("bold"), style.contains("italic"));
+        if bold || italic || style == "plain" {
+            o.insert("bold".into(), Json::Bool(bold));
+            o.insert("italic".into(), Json::Bool(italic));
+        }
+        let attributes = out.entry(scheme).or_insert_with(|| Json::Object(Map::new()));
+        if let Some(attributes) = attributes.as_object_mut() {
+            attributes.insert(attribute, Json::Object(o));
+        }
+    }
+    Json::Object(out)
+}
+
+fn schemes() -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString)> {
+    let mut out = vec![(crate::theme::THEME_SCHEME.into(), "Same as the IDE theme".into())];
+    out.extend(crate::theme::BUILTIN_THEMES.iter().map(|(id, label, _)| ((*id).into(), (*label).into())));
+    out
+}
 
 pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
     let font = crate::backend::Backend::settings(cx).map(|s| s.editor.font_family).unwrap_or_default();
@@ -69,6 +137,43 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 ),
                 Opt::toggle("editor.ligatures", "Enable ligatures"),
             ])),
+        PageSpec::new("editor.colorScheme", groups::EDITOR, "Color Scheme")
+            .order(15)
+            .keywords(&["colors", "syntax highlighting", "foreground", "bold", "italic", "rainbow brackets"])
+            .section(Section::plain(vec![
+                Opt::select_owned("editor.colorScheme", "Scheme", schemes())
+                    .hint("The editor's syntax colours and background; the IDE theme keeps its own."),
+            ]))
+            .section(Section::new(
+                "Attributes",
+                vec![
+                    rows_with(
+                        "Attribute colors",
+                        "editor.colorOverrides",
+                        OVERRIDE_COLUMNS,
+                        &["token colors", "override", "attribute"],
+                        OVERRIDES,
+                    ),
+                    Opt::custom("Attribute ids", &["keyword", "string", "comment", "number"], |_, _, _, cx| {
+                        let names = crate::theme::ATTRIBUTES
+                            .iter()
+                            .map(|(id, name, _)| format!("{id} ({name})"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        div().text_color(cx.theme().muted_foreground).child(names).into_any_element()
+                    }),
+                ],
+            ))
+            .section(Section::new(
+                "Language Defaults",
+                vec![
+                    Opt::toggle("editor.rainbowBrackets", "Rainbow brackets"),
+                    Opt::toggle("editor.rainbowBracketKinds.round", "Round brackets ( )"),
+                    Opt::toggle("editor.rainbowBracketKinds.square", "Square brackets [ ]"),
+                    Opt::toggle("editor.rainbowBracketKinds.curly", "Curly braces { }"),
+                    Opt::int("editor.rainbowBracketColors", "Number of colors", 2, 5),
+                ],
+            )),
         PageSpec::new("editor.inlayHints", groups::EDITOR, "Inlay Hints")
             .order(20)
             .keywords(&["inlay", "hints", "parameter names", "type hints"])

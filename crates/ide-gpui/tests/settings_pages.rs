@@ -191,3 +191,43 @@ fn project_dictionary_and_profile_choice_go_to_the_project_file(cx: &mut TestApp
     assert!(project.contains("zork") && project.contains("profile") && !project.contains("quux"), "{project}");
     assert!(global.contains("quux") && !global.contains("zork") && !global.contains("profile"), "{global}");
 }
+
+#[gpui_kit::test]
+fn the_color_scheme_and_its_attribute_overrides_recolor_the_editor(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let keyword = |rig: &mut common::Rig| {
+        rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color))
+    };
+    let background = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::theme::code_background(cx));
+    let light = (keyword(&mut rig), background(&mut rig));
+
+    apply(&mut rig, &[("editor.colorScheme", json!("solarized-dark"))]);
+    rig.until("the Solarized keyword colour", |cx| {
+        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) != light.0
+    });
+    assert_ne!(background(&mut rig), light.1, "the scheme brings its editor background");
+
+    let overrides = json!({ "solarized-dark": { "keyword": { "foreground": "#ff0000", "bold": true } } });
+    apply(&mut rig, &[("editor.colorOverrides", overrides)]);
+    let red = ide_gpui::theme::css_color("#ff0000");
+    rig.until("the overridden keyword", |cx| {
+        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == red
+    });
+    let bold =
+        rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.font_weight));
+    assert_eq!(bold, Some(gpui_kit::FontWeight::BOLD));
+
+    apply(&mut rig, &[("editor.colorScheme", json!("theme-default"))]);
+    rig.until("the theme's own scheme", |cx| {
+        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == light.0
+    });
+}
+
+#[gpui_kit::test]
+fn the_hard_wrap_guide_follows_the_project_code_style(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.rs", b"fn main() {}\n")]);
+    let view = open(&mut rig, "a.rs");
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.margin_column), 120);
+    apply_in(&mut rig, PageScope::Chosen, &[("editor.codeStyle.languages.rust.hardWrapAt", json!(80))]);
+    rig.until("the project margin", |cx| view.read_with(cx, |v, _| v.margin_column) == 80);
+}

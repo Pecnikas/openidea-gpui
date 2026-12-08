@@ -492,7 +492,7 @@ impl DocView {
             chord: Default::default(),
             block: None,
             tab_size: indent.tab_size,
-            margin_column: Backend::hard_wrap_at(cx, &language_id),
+            margin_column: Backend::hard_wrap_of(&settings, &language_id),
             indent,
             format_indent,
             format_inputs: (known, info.editorconfig.clone(), detected),
@@ -2445,8 +2445,13 @@ impl DocView {
             self.state.update(cx, |state, cx| {
                 state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
             });
-            self.margin_column = Backend::hard_wrap_at(cx, &self.language);
+            self.margin_column = Backend::hard_wrap_of(&settings, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
+            if let Some(provider) = self.provider.clone() {
+                // Hints already on screen follow the inlay options at once, not at the next edit.
+                let state = self.state.clone();
+                self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
+            }
             crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
             cx.notify();
         }

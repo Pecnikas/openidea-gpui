@@ -881,7 +881,17 @@ pub struct Setting {
     pub ui_font: (String, f32),
     /// `editor.fontFamily` and `editor.fontSize`.
     pub code_font: (String, f32),
+    /// `editor.colorScheme`: a built-in scheme id, or `theme-default` for the theme's own.
+    pub color_scheme: String,
+    /// `editor.colorOverrides`: scheme id → attribute id → its colour and font style.
+    pub color_overrides: ColorOverrides,
 }
+
+/// Editor › Color Scheme edits, by scheme id and attribute id.
+pub type ColorOverrides = std::collections::BTreeMap<
+    String,
+    std::collections::BTreeMap<String, ide_core::editor_settings::TextAttributesOverride>,
+>;
 
 impl Default for Setting {
     fn default() -> Self {
@@ -919,6 +929,8 @@ impl From<&AppearanceSettings> for Setting {
                 (UI_FONT.to_owned(), DEFAULT_UI_FONT_SIZE)
             },
             code_font: (CODE_FONT.to_owned(), DEFAULT_CODE_FONT_SIZE),
+            color_scheme: THEME_SCHEME.to_owned(),
+            color_overrides: ColorOverrides::new(),
         }
     }
 }
@@ -937,7 +949,14 @@ impl Setting {
                 DEFAULT_CODE_FONT_SIZE
             },
         );
+        setting.color_scheme = settings.editor.color_scheme.clone();
+        setting.color_overrides = settings.editor.color_overrides.clone();
         setting
+    }
+
+    /// The editor scheme in effect for the theme `theme_id`: the chosen built-in one, else the theme's.
+    pub fn scheme_id(&self, theme_id: &'static str) -> &'static str {
+        BUILTIN_THEMES.iter().find(|t| t.0 == self.color_scheme).map_or(theme_id, |t| t.0)
     }
 }
 
@@ -1134,6 +1153,83 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
     })
 }
 
+/// The Color Scheme attributes the editor draws: their stable id (the key of `editor.colorOverrides`),
+/// their name in the settings, and the highlight names they colour.
+pub const ATTRIBUTES: &[(&str, &str, &[&str])] = &[
+    ("text", "Default text", &[]),
+    ("keyword", "Keyword", &["keyword", "preproc"]),
+    ("literalKeyword", "Literal keyword", &["boolean"]),
+    ("identifier", "Identifiers › Local variable", &["variable", "variable.special"]),
+    ("constant", "Identifiers › Constant", &["constant"]),
+    ("field", "Identifiers › Instance field", &["property"]),
+    ("functionDeclaration", "Identifiers › Function", &["function"]),
+    ("className", "Classes › Class name", &["type", "constructor", "enum", "variant"]),
+    ("number", "Number", &["number"]),
+    ("string", "String › String text", &["string", "string.special", "string.special.symbol", "text.literal"]),
+    ("escape", "String › Valid escape sequence", &["string.escape"]),
+    ("lineComment", "Comments › Line comment", &["comment"]),
+    ("docComment", "Comments › Doc comment", &["comment.doc"]),
+    ("metadata", "Metadata", &["attribute"]),
+    (
+        "operator",
+        "Braces and Operators",
+        &[
+            "operator",
+            "punctuation",
+            "punctuation.bracket",
+            "punctuation.delimiter",
+            "punctuation.list_marker",
+            "punctuation.special",
+        ],
+    ),
+    ("markupTag", "Markup › Tag", &["tag"]),
+    ("mdHeading", "Markdown › Heading", &["title"]),
+    ("mdLink", "Markdown › Link", &["link_text", "link_uri"]),
+    ("regexp", "Regular expression", &["string.regex"]),
+];
+
+/// `editor.colorScheme` that follows the IDE theme.
+pub const THEME_SCHEME: &str = "theme-default";
+
+/// Lays the Color Scheme overrides of one scheme over its highlight styles: foreground, bold and italic
+/// of the syntax attributes; foreground and background of Default text.
+fn apply_overrides(
+    highlight: &mut serde_json::Map<String, serde_json::Value>,
+    syntax: &mut serde_json::Value,
+    overrides: &std::collections::BTreeMap<String, ide_core::editor_settings::TextAttributesOverride>,
+) {
+    let color = |v: &Option<String>| v.as_deref().and_then(css_color).map(hex);
+    for (id, o) in overrides {
+        let Some((_, _, names)) = ATTRIBUTES.iter().find(|a| a.0 == id) else { continue };
+        if *id == "text" {
+            if let Some(fg) = color(&o.foreground) {
+                highlight.insert("editor.foreground".into(), fg.into());
+            }
+            if let Some(bg) = color(&o.background) {
+                highlight.insert("editor.background".into(), bg.clone().into());
+                highlight.insert("editor.gutter.background".into(), bg.into());
+            }
+            continue;
+        }
+        for name in *names {
+            let Some(style) = syntax.get_mut(*name).and_then(serde_json::Value::as_object_mut) else { continue };
+            if let Some(fg) = color(&o.foreground) {
+                style.insert("color".into(), fg.into());
+            }
+            match o.bold {
+                Some(true) => _ = style.insert("font_weight".into(), 700.into()),
+                Some(false) => _ = style.remove("font_weight"),
+                None => {}
+            }
+            match o.italic {
+                Some(true) => _ = style.insert("font_style".into(), "italic".into()),
+                Some(false) => _ = style.insert("font_style".into(), "normal".into()),
+                None => {}
+            }
+        }
+    }
+}
+
 /// The theme file of one palette for gpui-component: UI colours, fonts, radii and the editor's highlight theme.
 pub fn config(dark: bool) -> ThemeConfig {
     config_of(if dark { "dark" } else { "light" }, false)
@@ -1142,11 +1238,24 @@ pub fn config(dark: bool) -> ThemeConfig {
 /// The theme file of a built-in theme id, with or without the red-green adjustment.
 pub fn config_of(id: &str, red_green: bool) -> ThemeConfig {
     let (id, label, dark) = builtin(id);
-    config_with(Palette::named(id, red_green), id, label, dark, red_green)
+    config_with(Palette::named(id, red_green), id, label, dark, red_green, None)
+}
+
+/// The editor part of a theme file: the scheme whose colours the editor takes, and the overrides of it.
+struct EditorScheme<'a> {
+    id: &'static str,
+    overrides: Option<&'a std::collections::BTreeMap<String, ide_core::editor_settings::TextAttributesOverride>>,
 }
 
 /// The theme file of palette `p`, labelled `label`.
-fn config_with(p: Palette, id: &str, label: &str, dark: bool, red_green: bool) -> ThemeConfig {
+fn config_with(
+    p: Palette,
+    id: &str,
+    label: &str,
+    dark: bool,
+    red_green: bool,
+    editor: Option<EditorScheme>,
+) -> ThemeConfig {
     let c = |v: Hsla| serde_json::Value::String(hex(v));
     let mix = |v: Hsla, with: u32, by: f32| {
         let (a, b) = (Rgba::from(v), Rgba::from(h(with)));
@@ -1225,16 +1334,19 @@ fn config_with(p: Palette, id: &str, label: &str, dark: bool, red_green: bool) -
         ("base.green", c(p.ansi_green)),
         ("base.blue", c(p.ansi_blue)),
     ];
+    // Another scheme than the theme's brings its own editor surfaces along with its syntax colours.
+    let scheme = editor.as_ref().map_or(id, |e| e.id);
+    let e = if scheme == id { p } else { Palette::named(scheme, red_green) };
     let mut highlight = serde_json::Map::new();
     for (key, value) in [
-        ("editor.foreground", c(p.editor_fg)),
-        ("editor.background", c(p.island)),
-        ("editor.active_line.background", c(p.current_line)),
-        ("editor.line_number", c(p.line_number)),
-        ("editor.active_line_number", c(p.line_number_current)),
-        ("editor.invisible", c(p.line_number)),
-        ("editor.gutter.background", c(p.island)),
-        ("editor.gutter.border", c(p.border_gutter)),
+        ("editor.foreground", c(e.editor_fg)),
+        ("editor.background", c(e.island)),
+        ("editor.active_line.background", c(e.current_line)),
+        ("editor.line_number", c(e.line_number)),
+        ("editor.active_line_number", c(e.line_number_current)),
+        ("editor.invisible", c(e.line_number)),
+        ("editor.gutter.background", c(e.island)),
+        ("editor.gutter.border", c(e.border_gutter)),
         ("error", c(p.danger)),
         ("error.background", c(p.feedback_error)),
         ("error.border", c(p.feedback_error_border)),
@@ -1256,7 +1368,11 @@ fn config_with(p: Palette, id: &str, label: &str, dark: bool, red_green: bool) -
     ] {
         highlight.insert(key.into(), value);
     }
-    highlight.insert("syntax".into(), syntax(id, red_green));
+    let mut syntax = syntax(scheme, red_green);
+    if let Some(overrides) = editor.and_then(|e| e.overrides) {
+        apply_overrides(&mut highlight, &mut syntax, overrides);
+    }
+    highlight.insert("syntax".into(), syntax);
     let mut value = serde_json::Map::new();
     value.insert("name".into(), label.into());
     value.insert("mode".into(), (if dark { "dark" } else { "light" }).into());
@@ -1321,7 +1437,10 @@ fn install(id: &str, red_green: bool, cx: &mut App) {
         None => Palette::named(id, red_green),
     };
     cx.set_global(palette);
-    let current = Rc::new(config_with(palette, id, label, dark, red_green));
+    let setting = cx.try_global::<Setting>();
+    let scheme = setting.map_or(id, |s| s.scheme_id(id));
+    let editor = EditorScheme { id: scheme, overrides: setting.and_then(|s| s.color_overrides.get(scheme)) };
+    let current = Rc::new(config_with(palette, id, label, dark, red_green, Some(editor)));
     // The kit's slot of the other kind keeps the Islands theme of that kind.
     let (light, night) = if dark {
         (Rc::new(config_of("light", red_green)), current.clone())
