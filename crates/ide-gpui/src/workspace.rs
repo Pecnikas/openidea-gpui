@@ -2106,6 +2106,12 @@ impl Render for Workspace {
                     this.editors.update(cx, |a, cx| a.close_active(window, cx))
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::gototest::GotoTest, window, cx| {
+                crate::gototest::run(this, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::gototest::CreateTest, window, cx| {
+                crate::gototest::run(this, true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| {
                 this.editors.update(cx, |a, cx| a.reopen_closed(window, cx))
             }))

@@ -52,6 +52,7 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
             item("Implementation(s)", Box::new(GotoImplementation)),
             item("Type Declaration", Box::new(GotoTypeDeclaration)),
             item("Super Method", Box::new(GotoSuperMethod)),
+            item("Test", Box::new(crate::gototest::GotoTest)),
         ],
     ));
     v.push(Entry::Sep);

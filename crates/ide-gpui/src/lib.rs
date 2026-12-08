@@ -25,6 +25,7 @@ pub mod find;
 pub mod find_popup;
 pub mod fuzzy;
 pub mod gfx;
+pub mod gototest;
 pub mod git;
 pub mod gradle;
 pub mod groups;

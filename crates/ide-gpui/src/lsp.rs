@@ -1261,6 +1261,7 @@ pub fn pick_item(label: &str, path: &Path, pos: Pos) -> crate::quick::Item {
         path: path.to_path_buf(),
         pos: Some(pos),
         find: None,
+        run: None,
     }
 }
 

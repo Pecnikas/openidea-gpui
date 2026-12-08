@@ -931,6 +931,7 @@ impl DocView {
                         path: items[0].path.clone(),
                         pos: items[0].pos,
                         find: Some((format!("Usages of {word}"), places)),
+                        run: None,
                     };
                     intel.update(cx, |i, cx| i.pick_items(&title, std::iter::once(find).chain(items).collect(), cx));
                 }
@@ -1262,6 +1263,23 @@ impl DocView {
 
     pub fn text(&self, cx: &App) -> String {
         self.state.read(cx).text().to_string()
+    }
+
+    /// Adds `text` at the end of the buffer as one undoable edit, as Create New Test… adds a Rust test module.
+    pub fn append_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let end = self.state.read(cx).text().len();
+        self.replace_text(end..end, text, window, cx);
+    }
+
+    /// Replaces the byte `range` with `text` as one undoable edit, as typing would.
+    pub fn replace_text(
+        &mut self,
+        range: std::ops::Range<usize>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(vec![Replace { start: range.start, end: range.end, text }], window, cx);
     }
 
     /// The file and the lines (0-based, inclusive) the selection covers; a caret alone covers its line.
@@ -3147,6 +3165,7 @@ impl EditorArea {
                     path: v.place.path.clone(),
                     pos: Some(Pos::new(v.place.line, v.place.col)),
                     find: None,
+                    run: None,
                 }
             })
             .collect();
@@ -4102,7 +4121,7 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
+            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{2325}\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
             Row::Sep,
             Row::item(REVEAL, "Reveal in Finder"),
         ]);

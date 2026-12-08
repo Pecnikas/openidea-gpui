@@ -326,6 +326,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Go to Definition", GoToDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Test", crate::gototest::GotoTest),
+                MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),

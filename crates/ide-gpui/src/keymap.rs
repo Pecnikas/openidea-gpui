@@ -166,7 +166,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-s", Save, ws),
         KeyBinding::new("cmd-shift-alt-o", OpenFolder, ws),
         KeyBinding::new("cmd-w", CloseTab, ws),
-        KeyBinding::new("cmd-shift-t", ReopenClosedTab, ws),
+        // navigate.gotoTest takes ⇧⌘T as in IntelliJ; editor.reopenClosedTab moves to ⌥⇧⌘T.
+        KeyBinding::new("cmd-shift-t", crate::gototest::GotoTest, ws),
+        KeyBinding::new("cmd-alt-shift-t", ReopenClosedTab, ws),
         KeyBinding::new("cmd-q", Quit, ws),
         // toolwindow.project, find, commit, run, debug, problems, git, terminal
         KeyBinding::new("cmd-1", ViewProject, ws),
