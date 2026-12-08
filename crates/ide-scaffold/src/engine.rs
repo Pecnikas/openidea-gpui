@@ -23,6 +23,16 @@ fn search_path() -> OsString {
     ide_core::process::host_var_os("PATH").unwrap_or_default()
 }
 
+/// `PATH` with `dirs` first.
+fn search_path_with(dirs: &[PathBuf]) -> OsString {
+    let path = search_path();
+    if dirs.is_empty() {
+        return path;
+    }
+    let all = dirs.iter().cloned().chain(std::env::split_paths(&path).filter(|d| !d.as_os_str().is_empty()));
+    std::env::join_paths(all).unwrap_or(path)
+}
+
 /// `values` plus every field's rendered default it lacks, `name` included.
 fn with_defaults(def: &Def, name: &str, values: &Values) -> Values {
     let mut out = values.clone();
@@ -99,9 +109,14 @@ fn requirement(r: &RequireDef, values: &Values, search: &OsString) -> Requiremen
 
 /// The programs `id` needs for `values`, and whether this machine has them.
 pub fn requirements(id: &str, values: &Values) -> IdeResult<Vec<Requirement>> {
+    requirements_in(id, values, &[])
+}
+
+/// [`requirements`], looking in `tool_dirs` before `PATH` as [`create`] does with [`CreateRequest::tool_dirs`].
+pub fn requirements_in(id: &str, values: &Values, tool_dirs: &[PathBuf]) -> IdeResult<Vec<Requirement>> {
     let def = def(id).ok_or_else(|| unknown(id))?;
     let values = with_defaults(def, "app", values);
-    let search = search_path();
+    let search = search_path_with(tool_dirs);
     let mut out: Vec<Requirement> = Vec::new();
     for r in def.requires.iter().filter(|r| matches(&r.when, &values)) {
         let req = requirement(r, &values, &search);
@@ -410,7 +425,8 @@ pub(crate) fn create_with(
         return Err(IdeError::invalid(format!("{} already exists and is not empty", target.display())));
     }
 
-    let search = search_path();
+    let tool_dirs: Vec<PathBuf> = req.tool_dirs.iter().map(|d| d.to_path_buf()).collect();
+    let search = search_path_with(&tool_dirs);
     let mut missing = def
         .requires
         .iter()

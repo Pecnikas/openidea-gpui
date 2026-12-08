@@ -21,6 +21,12 @@ use std::path::PathBuf;
 
 actions!(new_project, [NewProject, EditFileTemplates]);
 
+/// The folder of the Ruby `setting` names (`languages.ruby.interpreter`), when it is an existing file.
+pub fn ruby_bin(location: &std::path::Path, setting: &str) -> Option<PathBuf> {
+    let ruby = ide_sdk::apply::setting_path(location, setting).filter(|p| p.is_file())?;
+    ruby.parent().map(std::path::Path::to_path_buf)
+}
+
 /// The value a field starts with: its default when that is plain text (templates are filled by the generator).
 pub fn initial(field: &Field) -> String {
     match &field.kind {
@@ -149,11 +155,23 @@ impl NewProjectDialog {
         values
     }
 
+    /// Folders searched before `PATH` for the generator's programs: the Ruby generators use the Ruby chosen in
+    /// Settings › Languages & Frameworks › Ruby (Auto leaves `PATH` as it is).
+    pub fn tool_dirs(&self, cx: &App) -> Vec<PathBuf> {
+        if self.generator().group != "Ruby" {
+            return Vec::new();
+        }
+        let Some(settings) = Backend::settings(cx) else { return Vec::new() };
+        let location = PathBuf::from(self.location.read(cx).value().trim());
+        ruby_bin(&location, &settings.languages.ruby.interpreter).into_iter().collect()
+    }
+
     fn check_requirements(&mut self, cx: &mut Context<Self>) {
         let generator = self.generator().id.clone();
         let values = self.collect(cx);
+        let dirs = self.tool_dirs(cx);
         self.requirements = None;
-        let task = cx.background_spawn(async move { ide_scaffold::requirements(&generator, &values) });
+        let task = cx.background_spawn(async move { ide_scaffold::requirements_in(&generator, &values, &dirs) });
         self._requirements = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -189,6 +207,7 @@ impl NewProjectDialog {
             name,
             git: self.git,
             values: self.collect(cx),
+            tool_dirs: self.tool_dirs(cx).into_iter().map(Into::into).collect(),
         };
         self.running = true;
         self.error = None;

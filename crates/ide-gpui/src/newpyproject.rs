@@ -246,6 +246,7 @@ impl NewPythonProjectDialog {
             name,
             git: self.git,
             values: self.values(cx),
+            tool_dirs: Vec::new(),
         };
         let request = RequestId::next();
         self.request = Some(request);
