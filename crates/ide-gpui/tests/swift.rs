@@ -1,10 +1,11 @@
-//! Swift packages with the real toolchain: gutter test runs and their tree, and Rerun Failed.
-//! Skipped without `swift`.
+//! Swift packages with the real toolchain: gutter test runs and their tree, Rerun Failed, debugging a
+//! product and a test with lldb-dap. Skipped without `swift`.
 
 mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
+use ide_gpui::debug::Debugger;
 use ide_gpui::run::Run;
 use ide_gpui::targets::{self, Kind, Target};
 use ide_gpui::testtree::TestPanel;
@@ -45,6 +46,10 @@ fn tally(cx: &mut TestAppContext) -> (Rig, PathBuf) {
 
 fn run(rig: &Rig) -> Entity<Run> {
     rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone())
+}
+
+fn debugger(rig: &Rig) -> Entity<Debugger> {
+    rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone())
 }
 
 /// The gutter target of the file `rel` whose test path ends with `name`.
@@ -123,4 +128,67 @@ fn gutter_test_runs_fill_the_tree_and_rerun_failed_runs_only_the_failure(cx: &mu
     let console = run.read_with(&rig.cx, |r, cx| r.view(tab).map(|v| v.read(cx).text()).unwrap_or_default());
     assert!(!console.contains("{\"kind\""), "{console}");
     assert!(console.contains("deliberatelyFails"), "{console}");
+}
+
+fn has_lldb_dap() -> bool {
+    let found = ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_some();
+    if !found {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+    }
+    found
+}
+
+/// Debugs `config` with a breakpoint on the 0-based `line` of `file` and waits for the stop there.
+fn debug_to(rig: &mut Rig, config: ide_run::RunConfig, file: &Path, line: u32) {
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    let at = file.to_path_buf();
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&at, line, cx)));
+    let dbg = debugger(rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    // The first debug builds the package (and its tests) before lldb-dap starts.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !d.read_with(&rig.cx, |d, _| d.is_stopped() || d.message().is_some()) {
+        assert!(std::time::Instant::now() < end, "timed out waiting for the stop");
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let message = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert_eq!(message, None);
+    let location = dbg.read_with(&rig.cx, |d, _| d.location());
+    assert_eq!(location, Some((file.to_path_buf(), line)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the session to end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&at, line, cx)));
+}
+
+fn line_of(file: &Path, needle: &str) -> u32 {
+    let text = std::fs::read_to_string(file).unwrap();
+    text.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} in {}", file.display())) as u32
+}
+
+#[gpui_kit::test]
+fn debugging_a_product_and_tests_stops_at_their_breakpoints(cx: &mut TestAppContext) {
+    if !has_swift() || !has_lldb_dap() {
+        return;
+    }
+    let (mut rig, root) = tally(cx);
+
+    // The product: built by its before launch step, then the binary runs under lldb-dap.
+    let main = root.join("Sources/Checkout/main.swift");
+    let found = targets::find("Sources/Checkout/main.swift", &std::fs::read_to_string(&main).unwrap());
+    let product = found.iter().find(|t| t.kind == Kind::Main).expect("a main target").clone();
+    let mut config = targets::config(&product, &main, "Sources/Checkout/main.swift").unwrap();
+    config.args.extend(["100".to_owned(), "250".to_owned()]);
+    debug_to(&mut rig, config, &main, line_of(&main, "receipt.add(price: price)"));
+
+    // An XCTest method and a Swift Testing function: the package's test binary, one test selected.
+    let xctests = root.join("Tests/TallyTests/TallyXCTests.swift");
+    let config = gutter_config(&root, "Tests/TallyTests/TallyXCTests.swift", "testTotalAddsPrices");
+    debug_to(&mut rig, config, &xctests, line_of(&xctests, "XCTAssertEqual(total([1, 2]), 3)"));
+    let swift_tests = root.join("Tests/TallyTests/TallySwiftTests.swift");
+    let single = target(&root, "Tests/TallyTests/TallySwiftTests.swift", "singlePrice");
+    let config = targets::config(&single, &swift_tests, "Tests/TallyTests/TallySwiftTests.swift").unwrap();
+    debug_to(&mut rig, config, &swift_tests, line_of(&swift_tests, "#expect(total([7]) == 7)"));
 }

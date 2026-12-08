@@ -273,6 +273,137 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 /// The test library a `swift test` configuration debugs (`xctest` or `swift-testing`), and the XCTest selection.
 const TEST_LIBRARY: &str = "swiftTestLibrary";
 const XCTEST: &str = "swiftXCTest";
+/// Marks a `swift test` configuration whose test build was added for Debug.
+const DEBUG_BUILD: &str = "swiftDebugBuild";
+
+/// The `swift build` options of a `swift run` / `swift test` line that change where the build goes.
+fn build_flags(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        if matches!(
+            a.as_str(),
+            "-c" | "--configuration" | "--scratch-path" | "--build-path" | "--triple" | "--swift-sdk"
+        ) {
+            out.push(a.clone());
+            out.extend(it.next().cloned());
+        } else if ["--configuration=", "--scratch-path=", "--build-path=", "--triple=", "--swift-sdk="]
+            .iter()
+            .any(|p| a.starts_with(p))
+        {
+            out.push(a.clone());
+        } else if a == "--" {
+            break;
+        }
+    }
+    out
+}
+
+/// The package name in `Package.swift`: the test bundle is `<name>PackageTests.xctest`.
+fn package_name(manifest: &str) -> Option<String> {
+    let at = manifest.find("Package(")?;
+    let rest = &manifest[at..];
+    rest.split_once("name:").and_then(|(_, n)| n.split('"').nth(1)).map(str::to_owned)
+}
+
+/// Debug of a `swift test` configuration: its tests are built first (`swift build --build-tests`).
+pub fn for_debug(mut config: RunConfig) -> RunConfig {
+    if !crate::swifttest::is_test_run(&config) || config.extras.params.contains_key(DEBUG_BUILD) {
+        return config;
+    }
+    let mut line = vec!["swift".to_owned(), "build".to_owned(), "--build-tests".to_owned()];
+    line.extend(build_flags(&config.args));
+    config.extras.before_launch.push(ide_run::BeforeLaunchTask {
+        kind: "command".into(),
+        target: line.join(" "),
+        ..Default::default()
+    });
+    config.extras.params.insert(DEBUG_BUILD.into(), "1".into());
+    config
+}
+
+/// The `--filter` values of a `swift test` line.
+fn filters(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--filter" {
+            out.extend(it.next().cloned());
+        } else if let Some(f) = a.strip_prefix("--filter=") {
+            out.push(f.to_owned());
+        }
+    }
+    out
+}
+
+/// The launch that debugs the tests of a `swift test` configuration in `cwd` (its package folder).
+/// Linux and Windows: the test executable `<Package>PackageTests.xctest`, where the host finds it with
+/// `swift build --show-bin-path`, given an XCTest selection or Swift Testing's options. macOS: the bundle
+/// is loaded by `xcrun xctest` (XCTest) or `swiftpm-testing-helper` (Swift Testing).
+pub fn test_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> Result<ide_dap::LaunchConfig, String> {
+    let manifest = std::fs::read_to_string(Path::new(cwd).join("Package.swift"))
+        .map_err(|_| format!("No Package.swift in {cwd}: the tests of '{}' cannot be found.", rc.name))?;
+    let name = package_name(&manifest).ok_or("Package.swift names no package.")?;
+    let bundle = format!("{name}PackageTests.xctest");
+    let build = build_flags(&rc.args);
+    let swift_testing = rc.extras.params.get(TEST_LIBRARY).is_some_and(|l| l == "swift-testing");
+    let mut args: Vec<String> = Vec::new();
+    if swift_testing {
+        args.extend(["--testing-library".to_owned(), "swift-testing".to_owned()]);
+        for f in filters(&rc.args) {
+            args.extend(["--filter".to_owned(), f]);
+        }
+    } else if let Some(selection) = rc.extras.params.get(XCTEST) {
+        args.push(selection.clone());
+    }
+    let env: Vec<String> = rc.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut extra = serde_json::json!({});
+    if adapter == "lldb-dap" {
+        extra["env"] = serde_json::json!(env);
+    }
+    let program = if cfg!(target_os = "macos") {
+        // The bundle at the default build path; `--scratch-path` builds are not followed here.
+        let config = build.iter().position(|a| a == "-c" || a == "--configuration").and_then(|i| build.get(i + 1));
+        let dir = format!("{cwd}/.build/{}", config.map_or("debug", String::as_str));
+        let bundle = format!("{dir}/{bundle}");
+        if swift_testing {
+            args.splice(0..0, ["--test-bundle-path".to_owned(), bundle]);
+            let swift = which("swift").unwrap_or_else(|| PathBuf::from("/usr/bin/swift"));
+            let helper = swift.parent().unwrap_or(Path::new("/")).join("../libexec/swift/pm/swiftpm-testing-helper");
+            helper.to_string_lossy().into_owned()
+        } else {
+            let selection = std::mem::take(&mut args);
+            args = selection.into_iter().flat_map(|s| ["-XCTest".to_owned(), s]).collect();
+            args.push(bundle);
+            xcrun_find("xctest").unwrap_or_else(|| "xctest".into())
+        }
+    } else {
+        extra["swiftpm"] = serde_json::json!({ "product": bundle, "buildArgs": build });
+        format!("{cwd}/.build/debug/{bundle}")
+    };
+    Ok(ide_dap::LaunchConfig {
+        name: rc.name.clone(),
+        adapter: adapter.to_owned(),
+        request: "launch".into(),
+        program: Some(program),
+        args,
+        cwd: Some(PathBuf::from(cwd).into()),
+        env: rc.env.clone(),
+        extra_json: Some(extra.to_string()),
+    })
+}
+
+fn which(tool: &str) -> Option<PathBuf> {
+    ide_core::tool_path::find_command(tool, &ide_core::tool_path::search_path(), Path::new("/"))
+}
+
+/// `xcrun -f <tool>`: the tool of the selected Xcode.
+fn xcrun_find(tool: &str) -> Option<String> {
+    let out = std::process::Command::new("xcrun").args(["-f", tool]).output().ok()?;
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !path.is_empty()).then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +506,37 @@ mod tests {
         assert_eq!(c.extras.params.get("product").map(String::as_str), Some("app"));
         assert_eq!(c.extras.before_launch[0].target, "swift build --product app");
         assert!(config(&main[0], &dir.path().join("x/Sources/App/main.swift"), "x/Sources/App/main.swift").is_none());
+    }
+
+    #[test]
+    fn debugging_a_test_builds_the_tests_and_launches_the_test_executable() {
+        let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app");
+        let pkg = pkg.canonicalize().unwrap();
+        let config_of = |rel: &str, name: &str| {
+            let file = pkg.join(rel);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let t = targets(&text, rel).into_iter().find(|t| t.path.last().is_some_and(|l| l == name)).unwrap();
+            config(&t, &file, rel).unwrap()
+        };
+        let xc = config_of("Tests/TallyTests/TallyXCTests.swift", "testTotalAddsPrices");
+        let debug = for_debug(xc.clone());
+        assert_eq!(debug.extras.before_launch[0].target, "swift build --build-tests");
+        assert_eq!(for_debug(debug.clone()).extras.before_launch.len(), 1, "added once");
+        let cwd = pkg.to_string_lossy();
+        let l = test_launch(&xc, &cwd, "lldb-dap").unwrap();
+        let extra: serde_json::Value = serde_json::from_str(l.extra_json.as_deref().unwrap()).unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(l.args[..2], ["-XCTest", "TallyTests.TallyXCTests/testTotalAddsPrices"]);
+        } else {
+            assert_eq!(l.args, ["TallyTests.TallyXCTests/testTotalAddsPrices"]);
+            assert_eq!(extra["swiftpm"], serde_json::json!({ "product": "TallyPackageTests.xctest", "buildArgs": [] }));
+        }
+        let st = config_of("Tests/TallyTests/TallySwiftTests.swift", "addsPrices");
+        let l = test_launch(&st, &cwd, "lldb-dap").unwrap();
+        let tail = ["--testing-library", "swift-testing", "--filter", r"\.TallySuite/addsPrices\b"];
+        assert_eq!(l.args[l.args.len() - 4..], tail);
+        let mut release = st.clone();
+        release.args.extend(["-c".to_owned(), "release".to_owned()]);
+        assert_eq!(for_debug(release).extras.before_launch[0].target, "swift build --build-tests -c release");
     }
 }

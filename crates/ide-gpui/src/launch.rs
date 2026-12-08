@@ -531,6 +531,7 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     };
     let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
     Ok(match adapter {
+        "codelldb" | "lldb-dap" if crate::swifttest::is_test_run(rc) => crate::swift::test_launch(rc, &cwd, adapter)?,
         "codelldb" | "lldb-dap" | "gdb" if rc.kind == "cargo" => cargo_launch(rc, &cwd, adapter),
         "codelldb" | "lldb-dap" | "gdb" => native_launch(rc, &cwd, adapter),
         "debugpy" => debugpy_launch(rc, &cwd),

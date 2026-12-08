@@ -1498,6 +1498,7 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
+        let config = crate::swift::for_debug(config);
         if !config.extras.before_launch.is_empty() {
             // The steps run first (a build, another configuration); the session starts when they succeed.
             return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
