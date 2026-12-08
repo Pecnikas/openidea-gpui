@@ -206,6 +206,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("hide", "expui/general/hide"),
     ("info", "expui/status/info"),
     ("jvm-test", "expui/nodes/test"),
+    ("layers", "openidea/general/layers"),
     ("locate", "expui/general/locate"),
     ("main-menu", "openidea/general/mainMenu"),
     ("minus", "expui/general/remove"),

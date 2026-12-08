@@ -1184,7 +1184,14 @@ impl Run {
             return;
         }
         self.stop(index, cx);
-        self.tabs.remove(index);
+        let closed = self.tabs.remove(index);
+        if let Some(name) = closed.config.extras.params.get(ide_host::mcp::AGENT_PARAM).cloned() {
+            self.backend
+                .call_trusted(cx, move |host, w| async move {
+                    ide_host::mcp::service::mcp_agent_run_closed(&host, &w, name)
+                })
+                .detach();
+        }
         if index < self.active {
             self.active -= 1;
         }

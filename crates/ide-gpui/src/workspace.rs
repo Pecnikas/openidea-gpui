@@ -431,6 +431,10 @@ pub struct Workspace {
     /// The MCP tool call waiting for Allow / Deny, and the ones queued behind it.
     mcp_confirm: Option<Entity<crate::mcp::Confirm>>,
     mcp_queue: Vec<(u32, ide_core::event::McpUiRequest)>,
+    /// The open editors the MCP server was last told, the report on its way, and the focused editor watched.
+    mcp_reported: Option<String>,
+    mcp_report: Option<Task<()>>,
+    mcp_watch: Option<(EntityId, Subscription)>,
     /// File › New Project, while open.
     new_project: Option<Entity<crate::newproject::NewProjectDialog>>,
     _subscriptions: Vec<Subscription>,
@@ -803,10 +807,12 @@ impl Workspace {
                 let path = editors.read(cx).active().map(|v| v.read(cx).path.clone());
                 this.mark_recent(path.clone(), cx);
                 this.tree.update(cx, |t, cx| t.follow(path, window, cx));
+                this.schedule_mcp_report(window, cx);
                 cx.notify()
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.gfx.activation(window, cx);
+                this.schedule_mcp_report(window, cx);
                 if window.is_window_active() {
                     this.sync_from_disk(cx);
                 } else {
@@ -857,7 +863,11 @@ impl Workspace {
                             if v.diagnostic_current(line) {
                                 v.show_quick_fixes(window, cx)
                             } else {
-                                v.say(Level::Info, "The problem is out of date: the file changed since it was reported".into(), cx)
+                                v.say(
+                                    Level::Info,
+                                    "The problem is out of date: the file changed since it was reported".into(),
+                                    cx,
+                                )
                             }
                         })
                     })
@@ -995,6 +1005,9 @@ impl Workspace {
             mcp_confirm: None,
             mcp_queue: Vec::new(),
             python_project: None,
+            mcp_reported: None,
+            mcp_report: None,
+            mcp_watch: None,
             whats_new_pending: false,
             welcome_plugins: None,
             plugins_subscription: None,
@@ -1289,8 +1302,8 @@ impl Workspace {
         self.panel(ToolId::Git).downcast().expect("the log panel")
     }
 
-    /// A request of the MCP server for this window: a confirmation waits in line for its dialog; opening a file
-    /// is done at once; what the window cannot do yet is refused with the reason.
+    /// A request of the MCP server for this window: a confirmation waits in line for its dialog; the rest is carried
+    /// out as the user's own action would be (`mcp/requests.ts`), and answered once it started or failed.
     fn mcp_request(
         &mut self,
         id: u32,
@@ -1312,13 +1325,148 @@ impl Workspace {
                 self.open_file(path.0.clone(), pos, window, cx);
                 crate::mcp::respond(&self.backend, id, true, None, cx).detach();
             }
-            R::FlushBreakpoints => crate::mcp::respond(&self.backend, id, true, None, cx).detach(),
-            other => {
-                let reason = crate::mcp::unsupported(other);
-                crate::mcp::respond(&self.backend, id, false, Some(reason), cx).detach();
+            R::RunConfiguration { config } => match serde_json::from_value::<ide_run::RunConfig>(config.clone()) {
+                Ok(mut config) => {
+                    // The server ran the before launch tasks already.
+                    config.extras.before_launch.clear();
+                    let backend = self.backend.clone();
+                    let run = self.run_bar.read(cx).run().clone();
+                    self.open_tool(ToolId::Run, window, cx);
+                    // Deferred: starting reads the workspace, which this update holds.
+                    cx.defer(move |cx| {
+                        run.update(cx, |r, cx| {
+                            r.start_reporting(
+                                config,
+                                Box::new(move |_, result, cx| answer(&backend, id, result, cx)),
+                                cx,
+                            )
+                        })
+                    });
+                }
+                Err(e) => answer(&self.backend, id, Err(format!("Not a run configuration: {e}")), cx),
+            },
+            R::DebugConfiguration { config } => match serde_json::from_value::<ide_run::RunConfig>(config.clone()) {
+                Ok(config) => {
+                    let backend = self.backend.clone();
+                    let report =
+                        Box::new(move |result: Result<Option<ide_core::DebugSessionId>, String>, cx: &mut App| {
+                            let (allow, error, value) = match result {
+                                Ok(session) => (true, None, session.map(|s| s.0.to_string())),
+                                Err(e) => (false, Some(e), None),
+                            };
+                            crate::mcp::respond_with(&backend, id, allow, error, value, cx).detach();
+                        });
+                    let debugger = self.debugger.clone();
+                    cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_reporting(config, report, cx)));
+                }
+                Err(e) => answer(&self.backend, id, Err(format!("Not a run configuration: {e}")), cx),
+            },
+            R::SetBreakpoint { path, breakpoint } => {
+                let bp = crate::breakpoints::Bp {
+                    line: breakpoint.line.saturating_sub(1),
+                    enabled: breakpoint.enabled,
+                    condition: breakpoint.condition.clone(),
+                    hit_condition: breakpoint.hit_condition.clone(),
+                    log_message: breakpoint.log_message.clone(),
+                    state: None,
+                };
+                let (path, backend) = (std::path::PathBuf::from(path), self.backend.clone());
+                self.breakpoints.update(cx, |b, cx| {
+                    b.put(&path, bp, cx);
+                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                });
+            }
+            R::RemoveBreakpoints { path, line } => {
+                let (path, line, backend) = (path.clone().map(std::path::PathBuf::from), *line, self.backend.clone());
+                self.breakpoints.update(cx, |b, cx| {
+                    match (&path, line) {
+                        (Some(path), Some(line)) => b.remove(path, line.saturating_sub(1), cx),
+                        (path, _) => b.clear(path.as_deref(), cx),
+                    }
+                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                });
+            }
+            R::FlushBreakpoints => {
+                let backend = self.backend.clone();
+                self.breakpoints.update(cx, |b, cx| b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx));
+            }
+            R::AgentRun { name, command, cwd, env, target } => {
+                let (name, command, cwd, env, target) =
+                    (name.clone(), command.clone(), cwd.clone(), env.clone(), target.clone());
+                let backend = self.backend.clone();
+                let run = self.run_bar.read(cx).run().clone();
+                if run.read(cx).is_running(&format!("mcp-agent:{name}")) {
+                    answer(&backend, id, Err(format!("{name} is still running")), cx);
+                    return;
+                }
+                self.open_tool(ToolId::Run, window, cx);
+                let terminal =
+                    self.backend.call(cx, |host, w| async move { Ok(ops::project::settings_get(&host, &w).terminal) });
+                cx.spawn(async move |_, cx| {
+                    let terminal = terminal.await.unwrap_or_default();
+                    let config = crate::mcp::agent_config(&name, &command, cwd, &env, &target, &terminal);
+                    run.update(cx, |r, cx| {
+                        r.start_reporting(config, Box::new(move |_, result, cx| answer(&backend, id, result, cx)), cx)
+                    });
+                })
+                .detach();
             }
         }
         cx.notify();
+    }
+
+    /// Tells the MCP server the open editors and the focused one's selection, once edits settle.
+    fn schedule_mcp_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp_report = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            this.update_in(cx, |this, window, cx| this.report_mcp_editors(window, cx)).ok();
+        }));
+    }
+
+    fn report_mcp_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp_report = None;
+        if !self.project().is_some_and(|p| p.trusted) {
+            return;
+        }
+        let area = self.editors.read(cx);
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for view in area.tabs() {
+            let path = view.read(cx).path.clone();
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        let active = area.active().cloned();
+        let focused = active.as_ref().map(|view| {
+            let v = view.read(cx);
+            let state = v.state.read(cx);
+            let text = state.text().to_string();
+            let sel = crate::actions::selections(state).first().map_or(0..0, |s| s.range());
+            crate::mcp::focused_editor(&v.path, &text, sel)
+        });
+        match &active {
+            Some(view) => {
+                let state = view.read(cx).state.clone();
+                if self.mcp_watch.as_ref().is_none_or(|(id, _)| *id != state.entity_id()) {
+                    let sub = cx.observe_in(&state, window, |this, _, window, cx| this.schedule_mcp_report(window, cx));
+                    self.mcp_watch = Some((state.entity_id(), sub));
+                }
+            }
+            None => self.mcp_watch = None,
+        }
+        let window_focused = window.is_window_active();
+        let key = serde_json::to_string(&(&paths, &focused, window_focused)).unwrap_or_default();
+        if self.mcp_reported.as_ref() == Some(&key) {
+            return;
+        }
+        self.mcp_reported = Some(key);
+        let task = crate::mcp::report_editors(&self.backend, paths, focused, window_focused, cx);
+        cx.spawn(async move |this, cx| {
+            if task.await.is_err() {
+                this.update(cx, |this, _| this.mcp_reported = None).ok();
+            }
+        })
+        .detach();
     }
 
     /// Shows the next queued confirmation.
@@ -5277,4 +5425,13 @@ mod bottom_tests {
         assert_eq!(bottom_max(px(500.)), px(500.) - metrics::titlebar() - px(188.));
         assert_eq!(bottom_max(px(100.)), px(80.));
     }
+}
+
+/// Answers MCP request `id`: done, or why not.
+fn answer(backend: &Backend, id: u32, result: Result<(), String>, cx: &App) {
+    let (allow, error) = match result {
+        Ok(()) => (true, None),
+        Err(e) => (false, Some(e)),
+    };
+    crate::mcp::respond(backend, id, allow, error, cx).detach();
 }
