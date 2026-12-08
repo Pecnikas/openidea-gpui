@@ -1356,15 +1356,15 @@ impl DocView {
     }
 
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::ktlint::applies(&self.path) {
-            return self.ktlint_format(window, cx);
-        }
         let range = {
             let s = self.state.read(cx);
             let r = s.selected_range();
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
+        if range.is_none() && crate::ktlint::applies(&self.path) {
+            return self.ktlint_format(window, cx);
+        }
         let path = self.path.clone();
         let format = self.format_indent;
         self.ask(
@@ -4514,6 +4514,9 @@ impl EditorArea {
     pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.diff_tab().is_some_and(|(_, front)| front) {
             return self.close_diff(self.focus, cx);
+        }
+        if let Some(key) = self.front_extra() {
+            return self.close_extra_asking(&key, window, cx);
         }
         if let Some(view) = self.active_tab().cloned() {
             self.close(&view, window, cx);
