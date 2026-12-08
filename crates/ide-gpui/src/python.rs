@@ -619,7 +619,9 @@ pub fn pytest_verbose(mut config: RunConfig) -> RunConfig {
         let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
         name == "pytest" || name == "pytest.exe"
     };
-    let command = std::iter::once(config.command.as_str()).chain(config.args.iter().map(String::as_str));
+    // What follows a script is the script's own arguments.
+    let end = config.args.iter().position(|a| a.ends_with(".py")).unwrap_or(config.args.len());
+    let command = std::iter::once(config.command.as_str()).chain(config.args[..end].iter().map(String::as_str));
     let Some(at) = command.clone().position(is_pytest) else { return config };
     let chosen = command.skip(at + 1).any(|a| {
         let short = a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c == 'v' || c == 'q');
@@ -1267,6 +1269,7 @@ mod tests {
         assert_eq!(args("pytest", &["--verbosity=2"]), ["--verbosity=2"]);
         assert_eq!(args("python3", &["-v", "-m", "pytest"]), ["-v", "-m", "pytest", "-v"], "python's own -v");
         assert_eq!(args("python3", &["-m", "pytest_cov"]), ["-m", "pytest_cov"]);
+        assert_eq!(args("python3", &["tools.py", "pytest"]), ["tools.py", "pytest"], "a script's own argument");
     }
 
     #[test]
@@ -1324,6 +1327,25 @@ mod tests {
         assert!(names_an_interpreter(&saved));
         saved.command = "python3".into();
         assert!(!names_an_interpreter(&saved));
+    }
+
+    #[tokio::test]
+    async fn a_member_configuration_keeps_its_interpreter_after_applying_the_project_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = std::sync::Arc::new(ide_host::Host::new(ide_host::HostConfig {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            local_data_dir: dir.path().join("data"),
+            languages: std::sync::Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
+            syntax: Default::default(),
+            sink_for: Box::new(|_| std::sync::Arc::new(ide_core::NullSink)),
+            owner: |w| w,
+            runtime: tokio::runtime::Handle::current(),
+            project_environment: false,
+        }));
+        let mut saved = pytest_config("/opt/b/bin/python", &["app.py"]);
+        saved.detected = true;
+        assert_eq!(with_project_interpreter(&host, "w", saved.clone()).await, saved);
     }
 
     #[test]
