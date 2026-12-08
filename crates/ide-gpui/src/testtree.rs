@@ -17,6 +17,7 @@ use ide_run::RunConfig;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 const MAX_OUTPUT_LINES: usize = 400;
@@ -1839,6 +1840,15 @@ fn rerun_cargo(config: &RunConfig, failed: Vec<&Vec<String>>) -> Option<RunConfi
     Some(RunConfig { args, ..config.clone() })
 }
 
+/// The folder a run works in: its own (relative to the project), else the project's.
+pub fn run_dir(cwd: Option<&Path>, root: Option<&Path>) -> Option<PathBuf> {
+    match (cwd, root) {
+        (Some(cwd), Some(root)) if !cwd.is_absolute() => Some(root.join(cwd)),
+        (Some(cwd), _) => Some(cwd.to_path_buf()),
+        (None, root) => root.map(Path::to_path_buf),
+    }
+}
+
 /// What the host thread that delivers a run's output keeps: the unfinished line, the parser and the results.
 pub struct Shared {
     pub name: String,
@@ -2729,6 +2739,15 @@ mod tests {
         assert!(r.output(sub).iter().any(|l| l.contains("assert 0 == 1")));
         assert_eq!(r.counts(), Counts { passed: 2, failed: 1, skipped: 1, running: 0 });
         assert_eq!(rerun_args(&c, &r), ["-v", "tests/test_math.py::test_sub"]);
+    }
+
+    #[test]
+    fn a_run_without_a_folder_works_in_the_project() {
+        let root = Path::new("/p");
+        assert_eq!(run_dir(None, Some(root)).as_deref(), Some(root));
+        assert_eq!(run_dir(Some(Path::new("tests")), Some(root)).as_deref(), Some(Path::new("/p/tests")));
+        assert_eq!(run_dir(Some(Path::new("/q")), Some(root)).as_deref(), Some(Path::new("/q")));
+        assert_eq!(run_dir(None, None), None);
     }
 
     #[test]

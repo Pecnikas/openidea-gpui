@@ -1290,10 +1290,14 @@ impl Run {
         if let Some(started) = job.started.take() {
             self.reporting.push((serial, started));
         }
+        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let tests = testtree::recognised(&config).then(|| {
             let (feed, wake) = testtree::Shared::new(&config);
+            // The paths of the results are relative to the folder the run works in.
+            let cwd = testtree::run_dir(config.cwd.as_deref(), root.as_deref());
+            feed.lock().unwrap().cwd = cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
             let panel = cx.new(|cx| TestPanel::new(feed.clone(), wake, cx));
-            let (rerun_of, cwd) = (config.clone(), config.cwd.clone().map(|p| p.0));
+            let rerun_of = config.clone();
             let sub = cx.subscribe(&panel, move |this, panel, event: &TestEvt, cx| match event {
                 TestEvt::Selected => cx.notify(),
                 TestEvt::Jump(target) => {
@@ -1311,7 +1315,6 @@ impl Run {
             (feed, panel, sub)
         });
         let feed = tests.as_ref().map(|t| t.0.clone());
-        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let run_dir = config.cwd.clone().map(|p| match (&root, p.0.is_absolute()) {
             (Some(root), false) => root.join(&p.0),
             _ => p.0,
