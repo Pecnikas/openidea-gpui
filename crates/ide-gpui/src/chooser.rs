@@ -176,7 +176,7 @@ impl Chooser {
     fn refilter(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
         self.shown = filter(&self.items, &query, self.per_section);
-        self.selected = 0;
+        self.selected = if self.free_text && !query.trim().is_empty() { usize::MAX } else { 0 };
         cx.notify();
     }
 
@@ -185,7 +185,11 @@ impl Chooser {
             return;
         }
         let n = self.shown.len() as isize;
-        self.selected = (self.selected as isize + by).rem_euclid(n) as usize;
+        self.selected = match self.selected {
+            usize::MAX if by > 0 => 0,
+            usize::MAX => (n - 1) as usize,
+            at => (at as isize + by).rem_euclid(n) as usize,
+        };
         cx.notify();
     }
 
