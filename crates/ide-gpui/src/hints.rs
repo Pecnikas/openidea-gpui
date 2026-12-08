@@ -379,6 +379,18 @@ pub struct Hints {
     shown: Option<Shown>,
 }
 
+/// Whether Settings › Editor › Inlay Hints shows hints of `kind` (`editor.inlayHints` and the kinds under it).
+pub fn shown(editor: &ide_core::settings::EditorSettings, kind: ide_lsp::types::InlayKind) -> bool {
+    use ide_lsp::types::InlayKind;
+    editor.inlay_hints
+        && match kind {
+            InlayKind::Type => editor.inlay.types,
+            InlayKind::Parameter => editor.inlay.parameters,
+            InlayKind::Other => editor.inlay.other,
+            InlayKind::ClosingLabel => editor.inlay.closing_labels,
+        }
+}
+
 /// The lines around `row`; the end never passes the document, rust-analyzer rejects such a range.
 fn inlay_range(text: &Rope, row: u32) -> ide_core::Range {
     let end = if row.saturating_add(INLAY_LINES) >= text.lines_len().saturating_sub(1) as u32 {
@@ -485,7 +497,7 @@ impl Hints {
         lsp.completion_menu.kind_icon = Some(crate::lsp::kind_icon);
         lsp.completion_menu.match_color = Some(|cx| crate::theme::palette(cx).completion_match);
         lsp.code_action_menu.font_family = Some(crate::theme::UI_FONT);
-        lsp.code_action_menu.text_size = crate::theme::metrics::FS_UI;
+        lsp.code_action_menu.text_size = crate::theme::metrics::fs_ui();
         lsp.code_action_menu.icon = Some(action_icon);
     }
 
@@ -537,7 +549,9 @@ impl Hints {
             let range = inlay_range(&text, row);
             let ask = cx.update(|cx| {
                 provider.ask(&slot, text.len(), cx, move |host, w, _, doc| async move {
-                    ide_host::ops::lsp::lsp_inlay_hints(&host, &w, doc, range).await
+                    let hints = ide_host::ops::lsp::lsp_inlay_hints(&host, &w, doc, range).await?;
+                    let editor = ide_host::ops::project::settings_get(&host, &w).editor;
+                    Ok(hints.into_iter().filter(|h| shown(&editor, h.kind)).collect::<Vec<_>>())
                 })
             });
             let Ok(found) = ask.await else {

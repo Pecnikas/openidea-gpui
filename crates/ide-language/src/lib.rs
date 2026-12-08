@@ -22,6 +22,9 @@ pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, proje
 pub use plugin_point::PluginLanguages;
 pub use registry::{FileTypes, LanguageRegistry};
 pub use syntax::{
+    YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, shape_yaml_outline,
+};
+pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
     ExternalToken, FileReference, Literal, LiteralKind, MAX_CACHED_TREES, MAX_PARSE_BYTES, ParsedTree, SpellingKind,
     SpellingRegion, Syntax, SyntaxCache, SyntaxCacheStats, SyntaxHighlightKind, SyntaxHighlights, TreeError,

@@ -527,6 +527,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
 
 pub fn label(t: &Target) -> String {
     match t.kind {
+        Kind::Main if is_script(t) => t.name.clone(),
         Kind::Main => "main".into(),
         Kind::Generate => "go generate".into(),
         _ => t.name.clone(),
@@ -535,11 +536,115 @@ pub fn label(t: &Target) -> String {
 
 pub fn title(t: &Target) -> String {
     match t.kind {
+        Kind::Main if is_script(t) => format!("Run '{}'", t.name),
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
         Kind::Test => format!("Run '{}'", t.name),
     }
+}
+
+/// A TypeScript file that is not a test or a declaration file runs as a script (`Run 'index.ts'`).
+pub fn script(rel: &str) -> Option<Target> {
+    let name = Path::new(rel).file_name()?.to_str()?;
+    let ext = Path::new(rel).extension()?.to_str()?;
+    let declaration = [".d.ts", ".d.mts", ".d.cts"].iter().any(|d| name.ends_with(d));
+    (matches!(ext, "ts" | "mts" | "cts") && !declaration && !js_is_test_file(rel)).then(|| Target {
+        row: 0,
+        kind: Kind::Main,
+        name: name.to_owned(),
+        path: Vec::new(),
+    })
+}
+
+fn is_script(t: &Target) -> bool {
+    t.kind == Kind::Main && t.path.is_empty() && script(&t.name).is_some()
+}
+
+/// How a TypeScript file runs, as the web version picks it (`jsRuntime` of `features/run/producers.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TsRuntime {
+    /// Node.js strips the types itself (23.6+, 22.18+).
+    Node,
+    /// Node.js 22.6-22.17 and 23.0-23.5: `--experimental-strip-types`.
+    NodeFlag,
+    /// The project's (or the PATH's) tsx or ts-node.
+    Runner(std::path::PathBuf),
+    /// Nothing that runs TypeScript was found: `npx tsx`.
+    Npx,
+}
+
+/// `node`'s `--version` (`v22.23.5`), whether it strips types: natively, behind the flag, or not at all.
+pub fn node_type_stripping(version: &str) -> Option<TsRuntime> {
+    let mut parts = version.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
+    let (major, minor) = (parts.next()??, parts.next()??);
+    if major > 23 || (major == 23 && minor >= 6) || (major == 22 && minor >= 18) {
+        Some(TsRuntime::Node)
+    } else if (major == 22 && minor >= 6) || major == 23 {
+        Some(TsRuntime::NodeFlag)
+    } else {
+        None
+    }
+}
+
+/// Node.js with type stripping first, then tsx and ts-node; with the Node version unknown yet, a runner the project
+/// has before the flag.
+pub fn ts_runtime(
+    node: Option<&str>,
+    tsx: Option<std::path::PathBuf>,
+    ts_node: Option<std::path::PathBuf>,
+) -> TsRuntime {
+    if let Some(strip) = node.and_then(node_type_stripping) {
+        return strip;
+    }
+    match tsx.or(ts_node) {
+        Some(runner) => TsRuntime::Runner(runner),
+        None if node.is_none() => TsRuntime::NodeFlag,
+        None => TsRuntime::Npx,
+    }
+}
+
+static NODE_VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Asks `node --version` once, on a thread of its own; [`script_config`] reads the answer when it is there.
+pub fn warm_node_version() {
+    if NODE_VERSION.get().is_none() {
+        std::thread::spawn(|| {
+            NODE_VERSION.get_or_init(|| {
+                let out = std::process::Command::new("node").arg("--version").output().ok()?;
+                out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            });
+        });
+    }
+}
+
+/// Runs a TypeScript file from the folder of its nearest `package.json`, with the runtime of [`ts_runtime`].
+pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    let dir = file.parent()?;
+    let package = file.ancestors().skip(1).find(|d| d.join("package.json").is_file()).unwrap_or(dir);
+    let arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
+    let bin = |name: &str| package.ancestors().map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file());
+    let node = NODE_VERSION.get().and_then(|v| v.as_deref());
+    let (command, args) = match ts_runtime(node, bin("tsx"), bin("ts-node")) {
+        TsRuntime::Node => ("node".to_owned(), vec![arg]),
+        TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
+        TsRuntime::Runner(path) => (path.to_string_lossy().into_owned(), vec![arg]),
+        TsRuntime::Npx => ("npx".to_owned(), vec!["tsx".to_owned(), arg]),
+    };
+    Some(RunConfig {
+        id: format!("gutter:{rel}:{}", target.name),
+        name: target.name.clone(),
+        kind: "node".into(),
+        command,
+        args,
+        cwd: Some(package.to_path_buf().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: Some("js-debug".into()),
+        allow_parallel: false,
+        extras: Default::default(),
+    })
 }
 
 /// The project's wrapper script when it has one, as the detected build configurations do (`ide-run` `wrapper`).
@@ -635,6 +740,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                     Some(dir),
                 ),
             },
+            "ts" | "mts" | "cts" if is_script(target) => return script_config(target, file, rel),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
                 let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
                 let mut args = vec![if vitest { "vitest" } else { "jest" }.to_owned()];
@@ -746,6 +852,53 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typescript_file_that_is_no_test_runs_as_a_script() {
+        let t = script("src/index.ts").unwrap();
+        assert_eq!((t.kind, t.name.as_str(), title(&t).as_str()), (Kind::Main, "index.ts", "Run 'index.ts'"));
+        assert!(script("src/a.mts").is_some() && script("src/a.cts").is_some());
+        for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.tsx", "src/a.js", "src/a.rs"] {
+            assert!(script(no).is_none(), "{no}");
+        }
+        let main = Target { row: 1, kind: Kind::Main, name: "main".into(), path: Vec::new() };
+        assert_eq!((title(&main).as_str(), label(&main).as_str()), ("Run 'main'", "main"));
+    }
+
+    #[test]
+    fn the_typescript_runtime_follows_the_node_version_then_the_project_runners() {
+        use std::path::PathBuf;
+        assert_eq!(node_type_stripping("v22.23.5"), Some(TsRuntime::Node));
+        assert_eq!(node_type_stripping("v23.6.0"), Some(TsRuntime::Node));
+        assert_eq!(node_type_stripping("v24.1.0"), Some(TsRuntime::Node));
+        assert_eq!(node_type_stripping("v22.6.0"), Some(TsRuntime::NodeFlag));
+        assert_eq!(node_type_stripping("v23.5.1"), Some(TsRuntime::NodeFlag));
+        assert_eq!(node_type_stripping("v20.11.0"), None);
+        assert_eq!(node_type_stripping("garbage"), None);
+        let tsx = PathBuf::from("/p/node_modules/.bin/tsx");
+        assert_eq!(ts_runtime(Some("v22.18.0"), Some(tsx.clone()), None), TsRuntime::Node);
+        assert_eq!(ts_runtime(Some("v20.0.0"), Some(tsx.clone()), None), TsRuntime::Runner(tsx.clone()));
+        let ts_node = PathBuf::from("/p/node_modules/.bin/ts-node");
+        assert_eq!(ts_runtime(Some("v20.0.0"), None, Some(ts_node.clone())), TsRuntime::Runner(ts_node));
+        assert_eq!(ts_runtime(Some("v20.0.0"), None, None), TsRuntime::Npx);
+        assert_eq!(ts_runtime(None, Some(tsx.clone()), None), TsRuntime::Runner(tsx));
+        assert_eq!(ts_runtime(None, None, None), TsRuntime::NodeFlag);
+    }
+
+    #[test]
+    fn a_script_runs_from_its_package_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("packages/app");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::write(pkg.join("package.json"), "{}").unwrap();
+        let file = pkg.join("src/main.ts");
+        std::fs::write(&file, "console.log(1)\n").unwrap();
+        let target = script("packages/app/src/main.ts").unwrap();
+        let c = config(&target, &file, "packages/app/src/main.ts").unwrap();
+        assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(pkg.clone()));
+        assert_eq!(c.args.last().map(String::as_str), Some("src/main.ts"));
+        assert_eq!((c.kind.as_str(), c.debug_adapter.as_deref(), c.is_test), ("node", Some("js-debug"), false));
+    }
 
     fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {
         t.iter().map(|t| (t.row, t.kind, t.path.join("::"))).collect()

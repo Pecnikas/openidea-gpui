@@ -36,8 +36,30 @@ pub fn gutter_style(p: &Palette) -> GutterStyle {
 }
 
 thread_local! {
+    static CODE_FONT_IN_USE: std::cell::RefCell<(gpui_kit::SharedString, f32)> =
+        const { std::cell::RefCell::new((gpui_kit::SharedString::new_static(CODE_FONT), DEFAULT_CODE_FONT_SIZE)) };
+    static UI_FONT_IN_USE: std::cell::RefCell<(gpui_kit::SharedString, f32)> =
+        const { std::cell::RefCell::new((gpui_kit::SharedString::new_static(UI_FONT), DEFAULT_UI_FONT_SIZE)) };
     static COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ZOOM: std::cell::Cell<u32> = const { std::cell::Cell::new(100) };
+}
+
+/// The UI text size of the theme, and the range of `appearance.uiFontSize` (web: `LIMITS.uiFontSize`).
+pub const DEFAULT_UI_FONT_SIZE: f32 = 13.;
+pub const UI_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=18.0;
+
+/// The editor text size of the theme, and the range of `editor.fontSize`.
+pub const DEFAULT_CODE_FONT_SIZE: f32 = 13.;
+pub const CODE_FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
+
+/// The editor font family and size in effect (`editor.fontFamily`, `editor.fontSize`); UI thread only.
+pub fn code_font() -> (gpui_kit::SharedString, f32) {
+    CODE_FONT_IN_USE.with_borrow(Clone::clone)
+}
+
+/// The UI font family and size in effect; read by the UI thread only.
+pub fn ui_font() -> (gpui_kit::SharedString, f32) {
+    UI_FONT_IN_USE.with_borrow(Clone::clone)
 }
 
 /// The IDE zoom range in percent, as the web's `ZOOM_STEPS`.
@@ -128,14 +150,22 @@ pub mod metrics {
     pub const TOOLTIP_RADIUS: Pixels = px(6.);
     /// Indent per tree level.
     pub const TREE_INDENT: Pixels = px(20.);
-    /// Base text size.
-    pub const FS_UI: Pixels = px(13.);
-    /// Small text (stripe labels, secondary text).
-    pub const FS_SMALL: Pixels = px(12.);
-    /// Tiny text.
-    pub const FS_TINY: Pixels = px(11.);
-    /// Editor text size.
-    pub const FS_CODE: Pixels = px(13.);
+    /// Base text size: `appearance.uiFontSize` while "Use custom font" is on, else 13.
+    pub fn fs_ui() -> Pixels {
+        px(super::ui_font().1)
+    }
+    /// Small text (stripe labels, secondary text), one point under [`fs_ui`].
+    pub fn fs_small() -> Pixels {
+        px(super::ui_font().1 - 1.)
+    }
+    /// Tiny text, two points under [`fs_ui`].
+    pub fn fs_tiny() -> Pixels {
+        px(super::ui_font().1 - 2.)
+    }
+    /// Editor text size (`editor.fontSize`), before the editor zoom.
+    pub fn fs_code() -> Pixels {
+        px(super::code_font().1)
+    }
     /// Editor line height.
     pub const LH_CODE: Pixels = px(22.);
     /// Icon edge in rows, tabs and buttons.
@@ -351,7 +381,7 @@ palette! {
 impl Global for Palette {}
 
 /// The user's choice of theme, as the web version reads it from `appearance` in the settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     /// A built-in id (`light`, `dark`, ...), `system`, or a plugin theme.
     pub theme: String,
@@ -366,8 +396,14 @@ pub struct Setting {
     pub zoom: u32,
     /// `appearance.showMainToolbar`.
     pub show_main_toolbar: bool,
+    /// `appearance.showStatusBar`.
+    pub show_status_bar: bool,
     /// `appearance.mainToolbar`; unset is the default toolbar.
     pub main_toolbar: Option<ide_core::settings::MainToolbarSettings>,
+    /// `appearance.uiFontFamily` and `uiFontSize` while `useCustomFont` is on, else the theme's.
+    pub ui_font: (String, f32),
+    /// `editor.fontFamily` and `editor.fontSize`.
+    pub code_font: (String, f32),
 }
 
 impl Default for Setting {
@@ -386,8 +422,41 @@ impl From<&AppearanceSettings> for Setting {
             compact_mode: a.compact_mode,
             zoom: a.zoom.clamp(MIN_ZOOM, MAX_ZOOM),
             show_main_toolbar: a.show_main_toolbar,
+            show_status_bar: a.show_status_bar,
             main_toolbar: a.main_toolbar.clone(),
+            ui_font: if a.use_custom_font {
+                let family = a.ui_font_family.trim();
+                (
+                    if family.is_empty() { UI_FONT.to_owned() } else { family.to_owned() },
+                    if a.ui_font_size.is_finite() {
+                        a.ui_font_size.clamp(*UI_FONT_SIZES.start(), *UI_FONT_SIZES.end())
+                    } else {
+                        DEFAULT_UI_FONT_SIZE
+                    },
+                )
+            } else {
+                (UI_FONT.to_owned(), DEFAULT_UI_FONT_SIZE)
+            },
+            code_font: (CODE_FONT.to_owned(), DEFAULT_CODE_FONT_SIZE),
         }
+    }
+}
+
+impl Setting {
+    /// The appearance settings with the editor font of `settings`.
+    pub fn from_settings(settings: &ide_core::settings::Settings) -> Self {
+        let mut setting = Self::from(&settings.appearance);
+        let family = settings.editor.font_family.trim();
+        let size = settings.editor.font_size;
+        setting.code_font = (
+            if family.is_empty() { CODE_FONT.to_owned() } else { family.to_owned() },
+            if size.is_finite() {
+                size.clamp(*CODE_FONT_SIZES.start(), *CODE_FONT_SIZES.end())
+            } else {
+                DEFAULT_CODE_FONT_SIZE
+            },
+        );
+        setting
     }
 }
 
@@ -590,10 +659,12 @@ pub fn config(dark: bool) -> ThemeConfig {
     let mut value = serde_json::Map::new();
     value.insert("name".into(), (if dark { "Islands Dark" } else { "Islands Light" }).into());
     value.insert("mode".into(), (if dark { "dark" } else { "light" }).into());
-    value.insert("font.family".into(), UI_FONT.into());
-    value.insert("font.size".into(), 13.into());
-    value.insert("mono_font.family".into(), CODE_FONT.into());
-    value.insert("mono_font.size".into(), 13.into());
+    let (family, size) = ui_font();
+    value.insert("font.family".into(), family.to_string().into());
+    value.insert("font.size".into(), size.into());
+    let (family, size) = code_font();
+    value.insert("mono_font.family".into(), family.to_string().into());
+    value.insert("mono_font.size".into(), size.into());
     value.insert("radius".into(), 4.into());
     value.insert("radius.lg".into(), 10.into());
     value.insert("shadow".into(), true.into());
@@ -626,6 +697,7 @@ pub fn init(cx: &mut App) {
     let dark = setting.is_dark(cx.window_appearance() == gpui_kit::WindowAppearance::Dark);
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
+    set_ui_font(&setting);
     cx.set_global(setting);
     install(dark, cx);
     Theme::update(cx, |theme| theme.cursor_blink = crate::gfx::caret_policy(crate::gfx::config()));
@@ -633,7 +705,14 @@ pub fn init(cx: &mut App) {
 }
 
 fn saved(cx: &App) -> Setting {
-    crate::backend::Backend::appearance(cx).map(|a| Setting::from(&a)).unwrap_or_default()
+    crate::backend::Backend::settings(cx).map(|s| Setting::from_settings(&s)).unwrap_or_default()
+}
+
+fn set_ui_font(setting: &Setting) {
+    let (family, size) = &setting.ui_font;
+    UI_FONT_IN_USE.set((gpui_kit::SharedString::from(family.clone()), *size));
+    let (family, size) = &setting.code_font;
+    CODE_FONT_IN_USE.set((gpui_kit::SharedString::from(family.clone()), *size));
 }
 
 /// Switches to another setting at run time; every window repaints.
@@ -641,6 +720,7 @@ pub fn set_setting(setting: Setting, system_dark: bool, cx: &mut App) {
     let dark = setting.is_dark(system_dark);
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
+    set_ui_font(&setting);
     cx.set_global(setting);
     install(dark, cx);
     for handle in cx.windows() {

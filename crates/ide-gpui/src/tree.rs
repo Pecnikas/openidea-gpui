@@ -1456,10 +1456,21 @@ impl Tree {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.after_with(task, reload, window, cx, move |this, (), window, cx| done(this, window, cx));
+    }
+
+    fn after_with<T: 'static>(
+        &mut self,
+        task: Task<ide_core::IdeResult<T>>,
+        reload: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
-                Ok(()) => done(this, window, cx),
+                Ok(value) => done(this, value, window, cx),
                 Err(e) => {
                     this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
                     this.load(reload, window, cx);
@@ -1551,6 +1562,7 @@ impl Tree {
         if to == from {
             return;
         }
+        // As a move: the language servers update what refers to the file (imports) in the same undoable change.
         let task = self.backend.call(cx, {
             let (from, to) = (from.clone(), to.clone());
             move |host, w| async move {
@@ -1560,12 +1572,26 @@ impl Tree {
                         format!("{} already exists", to.display()),
                     ));
                 }
-                ops::fs::fs_rename(&host, &w, from, to).await
+                let list = vec![ide_core::FileMove { from: from.into(), to: to.into() }];
+                let request = ide_core::RequestId::next();
+                let found = ops::refactor::refactor_file_move_edits(&host, &w, request, list.clone()).await?;
+                ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Rename".into()).await?;
+                Ok(found.errors)
             }
         });
         let editors = self.editors.clone();
-        self.after(task, parent.clone(), window, cx, move |this, window, cx| {
+        self.after_with(task, parent.clone(), window, cx, move |this, errors, window, cx| {
+            if !errors.is_empty() {
+                let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
+                this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
+            }
+            let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+            let was_open = open(cx);
+            // A tab typed in since the check stays as it is; a clean one comes back under the new name.
             editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
+            if was_open && !open(cx) && to.is_file() {
+                editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
+            }
             this.selected = Some(to);
             this.load(parent, window, cx);
         });
@@ -1793,7 +1819,11 @@ impl Tree {
                     .iter()
                     .find(|t| t.kind == crate::targets::Kind::Main)
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite));
-                pick.cloned()
+                let script = pick.is_none().then(|| crate::targets::script(&rel)).flatten();
+                if script.is_some() {
+                    crate::targets::warm_node_version();
+                }
+                pick.cloned().or(script)
             }
             _ => None,
         };
@@ -2229,7 +2259,9 @@ impl Render for Tree {
                 .child(icons::folder_icon(icons::FolderKind::Plain, metrics::ICON, cx))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                 .when(show_root_paths, |d| {
-                    d.child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(path))
+                    d.child(
+                        div().min_w_0().truncate().text_size(metrics::fs_small()).text_color(p.fg_subtle).child(path),
+                    )
                 })
                 .drag_over::<TreeDrag>(|d, _, _, cx| d.bg(theme::palette(cx).hover))
                 .drag_over::<ExternalPaths>(|d, _, _, cx| d.bg(theme::palette(cx).hover))
@@ -2249,7 +2281,7 @@ impl Render for Tree {
                 }))
         });
         let query = (!self.query.is_empty()).then(|| {
-            div().px(px(12.)).h(px(22.)).text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(self.query.clone())
+            div().px(px(12.)).h(px(22.)).text_size(metrics::fs_small()).text_color(p.fg_muted).child(self.query.clone())
         });
         let list = uniform_list(
             "tree-rows",
@@ -2339,7 +2371,14 @@ impl Render for Tree {
                             })
                             .child(name)
                             .when_some(row.detail.clone().filter(|_| this.show_root_paths), |d, text| {
-                                d.child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(text))
+                                d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(metrics::fs_small())
+                                        .text_color(p.fg_subtle)
+                                        .child(text),
+                                )
                             })
                             .on_drag(
                                 TreeDrag {
@@ -2360,7 +2399,11 @@ impl Render for Tree {
                             }))
                             .when_some(details, |d, text| {
                                 d.child(
-                                    div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(text),
+                                    div()
+                                        .flex_none()
+                                        .text_size(metrics::fs_small())
+                                        .text_color(p.fg_subtle)
+                                        .child(text),
                                 )
                             })
                             .on_mouse_down(

@@ -1,0 +1,387 @@
+//! The dialog itself: the kit's settings layout (sidebar with search, the page on display) over the
+//! registered [`PageSpec`]s, and the Reset / Cancel / Apply / OK row bound to a [`Draft`].
+
+use super::{Draft, Opt, PageScope, PageSpec};
+use crate::backend::Backend;
+use crate::theme::metrics;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::setting::{
+    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, SettingSection, Settings,
+    SettingsState,
+};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_workspace::SettingsScope;
+use serde_json::Value as Json;
+
+/// The dialog's body: the pages and the button row.
+pub struct SettingsView {
+    pub draft: Entity<Draft>,
+    pub state: Entity<SettingsState>,
+    pages: Vec<PageSpec>,
+    _draft: Subscription,
+}
+
+impl SettingsView {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let draft = cx.new(|_| Draft::new(backend));
+        let state = cx.new(|cx| SettingsState::new(window, cx));
+        let pages = super::pages(cx);
+        let sub = cx.observe(&draft, |_, _, cx| cx.notify());
+        Self { draft, state, pages, _draft: sub }
+    }
+
+    pub fn pages(&self) -> &[PageSpec] {
+        &self.pages
+    }
+
+    /// Shows the page with the id `id`.
+    pub fn select(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(page_ix) = self.pages.iter().position(|p| p.id == id) else { return false };
+        self.state.update(cx, |s, cx| s.set_selected_index(SelectIndex { page_ix, group_ix: None }, cx));
+        true
+    }
+
+    /// The id of the page on display.
+    pub fn selected(&self, cx: &App) -> Option<SharedString> {
+        self.pages.get(self.state.read(cx).selected_index().page_ix).map(|p| p.id.clone())
+    }
+
+    /// Types `query` into the search box, as the user would.
+    pub fn search(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let query = SharedString::from(query.to_owned());
+        self.state.update(cx, |s, cx| s.set_query(query, window, cx));
+    }
+
+    fn page(&self, spec: &PageSpec) -> SettingPage {
+        let scope = if spec.project_scope { PageScope::Chosen } else { PageScope::Global };
+        let mut page = SettingPage::new(spec.title.clone()).resettable(true);
+        if spec.project_scope {
+            let draft = self.draft.clone();
+            page = page.title_suffix(move |_, cx| scope_switch(&draft, cx));
+        }
+        // The page title and keywords find every option of the page.
+        let mut words = vec![spec.title.clone()];
+        words.extend(spec.keywords.iter().cloned());
+        for (gi, section) in spec.sections.iter().enumerate() {
+            let mut group = SettingGroup::new();
+            if let Some(title) = &section.title {
+                group = group.title(title.clone());
+            }
+            for (oi, option) in section.options.iter().enumerate() {
+                let mut item_words = words.clone();
+                item_words.extend(section.title.iter().cloned());
+                item_words.extend(option.search_texts());
+                let id = format!("{}-{gi}-{oi}", spec.id);
+                group = group.item(item(&self.draft, option, scope, id).keywords(item_words));
+            }
+            page = page.group(group);
+        }
+        page
+    }
+
+    fn render_settings(&self) -> Settings {
+        let mut settings = Settings::new("ide-settings").state(&self.state).sidebar_width(px(230.)).small();
+        let mut i = 0;
+        while i < self.pages.len() {
+            let group = self.pages[i].group.clone();
+            let run: Vec<&PageSpec> = self.pages[i..].iter().take_while(|p| p.group == group).collect();
+            i += run.len();
+            let pages = run.into_iter().map(|p| self.page(p));
+            settings = if group.is_empty() {
+                settings.pages(pages)
+            } else {
+                settings.section(SettingSection::new(group).pages(pages))
+            };
+        }
+        settings
+    }
+}
+
+/// Global / This project, for pages that store per project.
+fn scope_switch(draft: &Entity<Draft>, cx: &App) -> AnyElement {
+    let d = draft.read(cx);
+    let (scope, has_project) = (d.scope(), d.has_project());
+    let button = |id: &'static str, label: &'static str, value: SettingsScope| {
+        let draft = draft.clone();
+        Button::new(id)
+            .label(label)
+            .xsmall()
+            .when(scope == value, |b| b.primary())
+            .when(scope != value, |b| b.ghost())
+            .disabled(value == SettingsScope::Project && !has_project)
+            .on_click(move |_, _, cx| draft.update(cx, |d, cx| d.set_scope(value, cx)))
+    };
+    div()
+        .flex()
+        .gap_1()
+        .child(button("settings-scope-global", "Global", SettingsScope::Global))
+        .child(button("settings-scope-project", "This project", SettingsScope::Project))
+        .into_any_element()
+}
+
+fn as_str(v: &Json) -> SharedString {
+    match v {
+        Json::String(s) => s.clone().into(),
+        Json::Null => SharedString::default(),
+        other => other.to_string().into(),
+    }
+}
+
+fn join_list(v: &Json) -> SharedString {
+    v.as_array()
+        .map(|a| a.iter().map(|x| as_str(x).to_string()).collect::<Vec<_>>().join(", "))
+        .unwrap_or_default()
+        .into()
+}
+
+/// `a, b,,c ` → `["a", "b", "c"]`.
+pub fn split_list(text: &str) -> Json {
+    Json::Array(text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| Json::String(s.to_owned())).collect())
+}
+
+fn join_pairs(v: &Json) -> SharedString {
+    v.as_object()
+        .map(|m| m.iter().map(|(k, v)| format!("{k}={}", as_str(v))).collect::<Vec<_>>().join("; "))
+        .unwrap_or_default()
+        .into()
+}
+
+/// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`.
+pub fn split_pairs(text: &str) -> Json {
+    Json::Object(
+        text.split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                (k.trim().to_owned(), Json::String(v.trim().to_owned()))
+            })
+            .filter(|(k, _)| !k.is_empty())
+            .collect(),
+    )
+}
+
+fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> SettingItem {
+    let get = |key: &SharedString| {
+        let (draft, key) = (draft.clone(), key.clone());
+        move |cx: &App| draft.read(cx).get(&key, scope)
+    };
+    let put = |key: &SharedString| {
+        let (draft, key) = (draft.clone(), key.clone());
+        move |value: Json, cx: &mut App| draft.update(cx, |d, cx| d.set(&key, value, scope, cx))
+    };
+    let default = |key: &SharedString| default_of(key);
+    let with_hint = |item: SettingItem, hint: &Option<SharedString>| match hint {
+        Some(h) => item.description(h.clone()),
+        None => item,
+    };
+    match option {
+        Opt::Toggle { key, label, hint } => {
+            let (get, put) = (get(key), put(key));
+            let field = SettingField::checkbox(
+                move |cx| get(cx).as_bool().unwrap_or(false),
+                move |v, cx| put(Json::Bool(v), cx),
+            )
+            .default_value(default(key).as_bool().unwrap_or(false));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::Number { key, label, min, max, step, integer, hint } => {
+            let (get, put, integer) = (get(key), put(key), *integer);
+            // A key without a default (a per-language override) shows unset as 0 and stores 0 as unset.
+            let optional = default(key).is_null();
+            let options = NumberFieldOptions { min: *min, max: *max, step: *step };
+            let field = SettingField::number_input(
+                options,
+                move |cx| get(cx).as_f64().unwrap_or(0.),
+                move |v, cx| {
+                    let value = if optional && v == 0. {
+                        Json::Null
+                    } else if integer {
+                        Json::from(v.round() as i64)
+                    } else {
+                        Json::from(v)
+                    };
+                    put(value, cx)
+                },
+            )
+            .default_value(default(key).as_f64().unwrap_or(0.));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::Select { key, label, options, hint } => {
+            let (get, put) = (get(key), put(key));
+            // As for numbers: the empty choice of a key without a default stores unset.
+            let optional = default(key).is_null();
+            let field = SettingField::scrollable_dropdown(
+                options.clone(),
+                move |cx| as_str(&get(cx)),
+                move |v, cx| put(if optional && v.is_empty() { Json::Null } else { Json::String(v.to_string()) }, cx),
+            )
+            .default_value(as_str(&default(key)));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::Text { key, label, hint } => {
+            let (get, put) = (get(key), put(key));
+            let field =
+                SettingField::input(move |cx| as_str(&get(cx)), move |v, cx| put(Json::String(v.to_string()), cx))
+                    .default_value(as_str(&default(key)));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::List { key, label, hint } => {
+            let (get, put) = (get(key), put(key));
+            // Re-joining while the user types would eat a trailing ", ": only write a changed list.
+            let current = get.clone();
+            let field = SettingField::input(
+                move |cx| join_list(&get(cx)),
+                move |v, cx| {
+                    let list = split_list(&v);
+                    if list != current(cx) {
+                        put(list, cx)
+                    }
+                },
+            )
+            .default_value(join_list(&default(key)));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::Pairs { key, label, hint } => {
+            let (get, put) = (get(key), put(key));
+            let current = get.clone();
+            let field = SettingField::input(
+                move |cx| join_pairs(&get(cx)),
+                move |v, cx| {
+                    let map = split_pairs(&v);
+                    if map != current(cx) {
+                        put(map, cx)
+                    }
+                },
+            )
+            .default_value(join_pairs(&default(key)));
+            with_hint(SettingItem::new(label.clone(), field), hint)
+        }
+        Opt::Custom { label, render, .. } => {
+            let (draft, render) = (draft.clone(), render.clone());
+            let field = SettingField::render(move |_, window, cx| {
+                div().id(SharedString::from(id.clone())).w_full().child(render(&draft, scope, window, cx))
+            });
+            SettingItem::new(label.clone(), field).layout(Axis::Vertical)
+        }
+    }
+}
+
+/// The built-in default of `key`.
+fn default_of(key: &str) -> Json {
+    thread_local! {
+        static DEFAULTS: Json = serde_json::to_value(ide_core::settings::Settings::default()).unwrap_or_default();
+    }
+    DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null))
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let draft = self.draft.read(cx);
+        let (modified, applying, error) = (draft.modified(), draft.applying(), draft.error().map(str::to_owned));
+        let theme = cx.theme();
+        let reset = {
+            let draft = self.draft.clone();
+            Button::new("settings-reset")
+                .label("Reset")
+                .ghost()
+                .small()
+                .disabled(!modified || applying)
+                .on_click(move |_, _, cx| draft.update(cx, |d, cx| d.reset(cx)))
+        };
+        let cancel =
+            Button::new("settings-cancel").label("Cancel").small().on_click(|_, window, cx| window.close_dialog(cx));
+        let apply = {
+            let draft = self.draft.clone();
+            Button::new("settings-apply")
+                .label("Apply")
+                .small()
+                .disabled(!modified || applying)
+                .on_click(move |_, window, cx| Draft::apply(&draft, window, cx).detach())
+        };
+        let ok = {
+            let draft = self.draft.clone();
+            Button::new("settings-ok").label("OK").primary().small().disabled(applying).on_click(
+                move |_, window, cx| {
+                    let task = Draft::apply(&draft, window, cx);
+                    window
+                        .spawn(cx, async move |cx| {
+                            if task.await {
+                                cx.update(|window, cx| window.close_dialog(cx)).ok();
+                            }
+                        })
+                        .detach();
+                },
+            )
+        };
+        div()
+            .key_context("SettingsDialog")
+            .flex()
+            .flex_col()
+            .w_full()
+            .h(px(600.))
+            .child(div().flex_1().min_h_0().child(self.render_settings()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(reset)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(metrics::fs_small())
+                            .text_color(theme.danger)
+                            .truncate()
+                            .when_some(error, |d, e| d.child(e)),
+                    )
+                    .child(cancel)
+                    .child(apply)
+                    .child(ok),
+            )
+    }
+}
+
+/// Opens the dialog, at the page `page` if given.
+pub fn open(backend: Backend, page: Option<&str>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| SettingsView::new(backend, window, cx));
+    if let Some(page) = page {
+        view.update(cx, |v, cx| v.select(page, cx));
+    }
+    let focus = view.read(cx).state.read(cx).search_focus(cx);
+    cx.set_global(OpenSettingsView(Some(view.downgrade())));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog.title("Settings").width(px(940.)).child(view.clone()).on_close(|_, _, cx| {
+            cx.set_global(OpenSettingsView(None));
+        })
+    });
+    window.focus(&focus, cx);
+}
+
+/// The Settings dialog on display, if any (for tests and for features that open it at a page).
+#[derive(Default)]
+pub struct OpenSettingsView(pub Option<WeakEntity<SettingsView>>);
+
+impl Global for OpenSettingsView {}
+
+/// The Settings view on display.
+pub fn current(cx: &App) -> Option<Entity<SettingsView>> {
+    cx.try_global::<OpenSettingsView>()?.0.as_ref()?.upgrade()
+}
+
+trait SearchFocus {
+    fn search_focus(&self, cx: &App) -> FocusHandle;
+}
+
+impl SearchFocus for SettingsState {
+    fn search_focus(&self, cx: &App) -> FocusHandle {
+        use gpui_kit::Focusable as _;
+        self.focus_handle(cx)
+    }
+}

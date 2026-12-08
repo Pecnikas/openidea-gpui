@@ -2269,3 +2269,22 @@ fn a_deleted_file_is_reported_as_a_disk_conflict_until_saved() {
     assert!(f.docs.autosave(id).unwrap());
     assert_eq!(fs::read_to_string(&path).unwrap(), "yxold\n");
 }
+
+#[test]
+fn a_missing_file_opens_empty_in_conflict_and_only_an_explicit_save_writes_it() {
+    let f = fixture();
+    let path = f.root.join("gone/lib.rs");
+    let info = f.docs.open_missing(&path).unwrap();
+    assert_eq!((info.text.as_str(), info.language.as_str(), info.dirty), ("", "rust", false));
+    assert_eq!(f.docs.open_missing(&path).unwrap().id, info.id, "a second open references the same buffer");
+    assert_eq!(f.docs.open(&path).unwrap().id, info.id, "an ordinary open finds it too");
+    f.docs.edit(info.id, 0, change(0, 0, "fn recovered() {}\n")).unwrap();
+    assert!(!f.docs.autosave(info.id).unwrap(), "an automatic save does not bring the file back");
+    assert!(!path.exists());
+    f.docs.save(info.id).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "fn recovered() {}\n");
+    assert!(!f.docs.snapshot(info.id).unwrap().dirty);
+    let existing = f.root.join("here.txt");
+    fs::write(&existing, "x").unwrap();
+    assert!(f.docs.open_missing(&existing).is_err(), "an existing file is opened the ordinary way");
+}
