@@ -132,6 +132,7 @@ pub mod serial;
 pub mod services;
 pub mod session;
 pub mod settings;
+pub mod settingsync;
 pub mod signals;
 pub mod snippet;
 pub mod statusbar;

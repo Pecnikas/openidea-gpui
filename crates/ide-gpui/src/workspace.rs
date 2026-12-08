@@ -462,6 +462,7 @@ impl Workspace {
         let breakpoints = cx.new(|_| Breakpoints::new(backend.clone()));
         let debugger = cx.new(|cx| Debugger::new(backend.clone(), breakpoints.clone(), intel.clone(), cx));
         let bookmarks = cx.new(|_| crate::bookmarks::Bookmarks::new(backend.dirs.data.clone()));
+        crate::settingsync::startup(&backend, cx);
         let services = Services {
             backend: backend.clone(),
             intel: intel.clone(),
@@ -810,6 +811,9 @@ impl Workspace {
                     view.update(cx, |v, cx| crate::decor::adopt_runs(v, &run, cx));
                 }
                 let path = editors.read(cx).active().map(|v| v.read(cx).path.clone());
+                if path.is_some() && path != this.recent_marked {
+                    this.save_on_switch(this.recent_marked.clone(), cx);
+                }
                 this.mark_recent(path.clone(), cx);
                 this.tree.update(cx, |t, cx| t.follow(path, window, cx));
                 this.schedule_mcp_report(window, cx);
@@ -818,9 +822,15 @@ impl Workspace {
             cx.observe_window_activation(window, |this, window, cx| {
                 this.gfx.activation(window, cx);
                 this.schedule_mcp_report(window, cx);
+                let files = this.files_settings();
                 if window.is_window_active() {
-                    this.sync_from_disk(cx);
+                    if files.sync_on_focus {
+                        this.sync_from_disk(cx);
+                    }
                 } else {
+                    if files.auto_save {
+                        this.editors.update(cx, |e, cx| e.save_all(cx));
+                    }
                     this.save_session(cx);
                 }
             }),
@@ -2606,6 +2616,23 @@ impl Workspace {
         self.backend.call(cx, move |host, w| async move { ide_host::ops::nav::mark_recent(&host, &w, path) }).detach();
     }
 
+    /// System Settings › Files of the project.
+    fn files_settings(&self) -> ide_core::settings::FileSettings {
+        self.backend.effective().files
+    }
+
+    /// Saves the edits of the tab left for another one, when Files › Save on tab switch is on.
+    fn save_on_switch(&mut self, left: Option<PathBuf>, cx: &mut Context<Self>) {
+        let Some(left) = left else { return };
+        if !self.files_settings().auto_save {
+            return;
+        }
+        let dirty = self.editors.read(cx).dirty(cx).into_iter().find(|v| v.read(cx).path == left);
+        if let Some(view) = dirty {
+            view.update(cx, |v, cx| v.save(cx));
+        }
+    }
+
     /// A window that comes to the front asks the host for external changes its watchers missed.
     fn sync_from_disk(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
@@ -3221,6 +3248,7 @@ impl Workspace {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
                 crate::filecolor::invalidate(&self.backend.window, cx);
+                crate::settingsync::changed(&self.backend, cx);
                 cx.refresh_windows();
                 crate::settings::keymap::sync(cx);
                 if let Some(all) = Backend::settings(cx) {

@@ -231,12 +231,15 @@ impl Draft {
 
     /// The unapplied edits: scope, key, value.
     pub fn changes(&self) -> Vec<(SettingsScope, String, Json)> {
-        [SettingsScope::Global, SettingsScope::Project]
+        let mut changes: Vec<_> = [SettingsScope::Global, SettingsScope::Project]
             .into_iter()
             .flat_map(|scope| {
                 self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), self.stored(scope, k, v)))
             })
-            .collect()
+            .collect();
+        // A new proxy host, port or login forgets the saved password: a password typed with them goes last.
+        changes.sort_by_key(|(_, key, _)| key == "proxy.password");
+        changes
     }
 
     /// A project map starts from the effective one: it keeps the entries the project file already holds
