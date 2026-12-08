@@ -260,7 +260,7 @@ impl CargoPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let rust = ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust;
         (self.features, self.profile) = (rust.features, rust.profile);
-        self.load = Load::Loading;
+        let old = std::mem::replace(&mut self.load, Load::Loading);
         cx.notify();
         let project = self.project;
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
@@ -279,7 +279,6 @@ impl CargoPanel {
                     return;
                 }
                 this.lock = lock;
-                let old = std::mem::replace(&mut this.load, Load::Idle);
                 this.load = match result {
                     Ok(w) => {
                         let old = if let Load::Loaded(old) = &old { Some(old) } else { None };

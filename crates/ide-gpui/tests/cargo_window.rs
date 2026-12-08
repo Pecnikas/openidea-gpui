@@ -49,6 +49,51 @@ fn the_window_lists_the_package_and_its_choices_reach_a_run(cx: &mut TestAppCont
     assert!(text.contains("--release --features app/loud -p app --bin app"), "{text}");
 }
 
+fn reload(rig: &mut common::Rig, gone: &'static str) {
+    let button = rig.cx.debug_bounds("cargo-reload").unwrap().center();
+    rig.cx.simulate_click(button, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.until("the reloaded package", |cx| cx.debug_bounds("cargo-package-app").is_some() && cx.debug_bounds(gone).is_none());
+}
+
+#[gpui_kit::test]
+fn reloading_keeps_the_selected_target_while_it_exists(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN)]);
+    rig.trust();
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Cargo, cx)));
+    rig.until("the target", |cx| cx.debug_bounds("cargo-target-app-bin-app").is_some());
+    let bin = rig.cx.debug_bounds("cargo-target-app-bin-app").unwrap().center();
+    rig.cx.simulate_click(bin, Modifiers::none());
+    let button = rig.cx.debug_bounds("cargo-reload").unwrap().center();
+    rig.cx.simulate_click(button, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.until("the reloaded target", |cx| cx.debug_bounds("cargo-target-app-bin-app").is_some());
+    rig.cx.simulate_keystrokes("enter");
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    rig.until("the run's output", |cx| {
+        run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().contains("loud=false")))
+    });
+}
+
+#[gpui_kit::test]
+fn reloading_clears_the_selection_when_its_target_is_gone(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN)]);
+    rig.trust();
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Cargo, cx)));
+    rig.until("the target", |cx| cx.debug_bounds("cargo-target-app-bin-app").is_some());
+    let bin = rig.cx.debug_bounds("cargo-target-app-bin-app").unwrap().center();
+    rig.cx.simulate_click(bin, Modifiers::none());
+    let project = rig.project();
+    std::fs::remove_file(project.join("src/main.rs")).unwrap();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/lib.rs"), b"").unwrap();
+    reload(&mut rig, "cargo-target-app-bin-app");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    assert!(run.read_with(&rig.cx, |r, _| r.view(0).is_none()), "nothing selected, nothing runs");
+}
+
 const LOCK: &str = r#"version = 4
 
 [[package]]
