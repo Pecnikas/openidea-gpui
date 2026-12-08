@@ -68,7 +68,18 @@ pub fn read_script(text: &str) -> Option<(Option<String>, Option<String>)> {
     Some((id, namespace))
 }
 
-/// The application modules under `root`, by Gradle path.
+/// The folder `dir` is a Gradle module of: the nearest one up to `root` with a `settings.gradle(.kts)` (Flutter and
+/// React Native keep theirs in `android/`), else `root`.
+fn gradle_root(dir: &Path, root: &Path) -> PathBuf {
+    let has_settings = |d: &Path| ["settings.gradle.kts", "settings.gradle"].iter().any(|f| d.join(f).is_file());
+    dir.ancestors()
+        .take_while(|d| d.starts_with(root))
+        .find(|d| has_settings(d))
+        .unwrap_or(root)
+        .to_path_buf()
+}
+
+/// The application modules under `root`, by Gradle path (relative to the Gradle project they belong to).
 pub fn app_modules(root: &Path) -> Vec<AppModule> {
     let mut out = Vec::new();
     walk(root, root, 0, &mut out);
@@ -80,7 +91,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AppModule>) {
     for script in ["build.gradle.kts", "build.gradle"] {
         if let Ok(text) = std::fs::read_to_string(dir.join(script)) {
             if let Some((application_id, namespace)) = read_script(&text) {
-                let rel = dir.strip_prefix(root).unwrap_or(dir);
+                let rel = dir.strip_prefix(gradle_root(dir, root)).unwrap_or(dir);
                 let path = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join(":");
                 out.push(AppModule { dir: dir.to_path_buf(), path: format!(":{path}"), application_id, namespace });
             }
@@ -112,7 +123,11 @@ pub fn run_config(root: &Path, module: &AppModule) -> Option<ide_run::RunConfig>
     params.insert("package".into(), package.to_owned());
     params.insert("variant".into(), "debug".into());
     params.insert("launch".into(), "default".into());
-    let wrapper = root.join("gradlew").is_file();
+    let gradle = gradle_root(&module.dir, root);
+    if gradle != root {
+        params.insert("projectDir".into(), gradle.display().to_string());
+    }
+    let wrapper = gradle.join("gradlew").is_file();
     params.insert("wrapper".into(), wrapper.to_string());
     let config = ide_run::RunConfig {
         id: format!("android:{}", module.path),
@@ -120,7 +135,7 @@ pub fn run_config(root: &Path, module: &AppModule) -> Option<ide_run::RunConfig>
         kind: "android".into(),
         command: String::new(),
         args: Vec::new(),
-        cwd: Some(root.to_path_buf().into()),
+        cwd: Some(gradle.into()),
         env: Default::default(),
         detected: true,
         is_test: false,
@@ -177,6 +192,25 @@ android {
         assert_eq!(read_script(kts), Some((Some("com.example.app.debug".into()), Some("com.example.app".into()))));
         let release_only = "plugins { id 'com.android.application' }\nandroid { defaultConfig { applicationId 'a.b' }\nbuildTypes { release { applicationIdSuffix '.x' } } }";
         assert_eq!(read_script(release_only), Some((Some("a.b".into()), None)));
+    }
+
+    #[test]
+    fn a_module_in_android_uses_the_settings_folder_and_its_wrapper() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("android/settings.gradle", "include ':app'");
+        write("android/gradlew", "");
+        write("android/app/build.gradle", "apply plugin: 'com.android.application'\nandroid { defaultConfig { applicationId 'org.demo' } }");
+        let modules = app_modules(dir.path());
+        assert_eq!(modules[0].path, ":app");
+        let config = run_config(dir.path(), &modules[0]).unwrap();
+        assert_eq!(config.cwd.as_ref().map(|c| c.0.clone()), Some(dir.path().join("android")));
+        assert_eq!(config.extras.params.get("projectDir"), Some(&dir.path().join("android").display().to_string()));
+        assert_eq!(config.extras.params.get("wrapper").map(String::as_str), Some("true"));
     }
 
     #[test]
