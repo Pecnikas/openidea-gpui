@@ -55,6 +55,8 @@ pub enum Item {
     Indent,
     ReadOnly,
     Branch,
+    /// The Kotlin Multiplatform source set of the file (`commonMain`, `jvmTest`).
+    SourceSet,
 }
 
 impl Item {
@@ -69,12 +71,14 @@ impl Item {
             Item::Indent => 50,
             Item::ReadOnly => 55,
             Item::Branch => 60,
+            Item::SourceSet => 10,
         }
     }
 
-    const ALL: [Item; 8] = [
+    const ALL: [Item; 9] = [
         Item::Servers,
         Item::Tasks,
+        Item::SourceSet,
         Item::Caret,
         Item::LineEnding,
         Item::Encoding,
@@ -93,6 +97,7 @@ impl Item {
             Item::Indent => "indent",
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
+            Item::SourceSet => "source-set",
         }
     }
 }
@@ -309,6 +314,7 @@ impl StatusBar {
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
+            Item::SourceSet => v.and_then(|v| crate::kmp::source_set(&v.path)).map(|(_, set)| set),
         }
     }
 
@@ -506,6 +512,7 @@ impl StatusBar {
                     });
                 }
                 Item::ReadOnly => this.toggle_read_only(window, cx),
+                Item::SourceSet => {}
                 Item::Encoding => {
                     this.search.update(cx, |s, cx| {
                         s.set_value("", window, cx);
@@ -674,7 +681,7 @@ impl StatusBar {
                     })
                     .into_any_element()
             }
-            Item::Caret | Item::ReadOnly | Item::Branch => return None,
+            Item::Caret | Item::ReadOnly | Item::Branch | Item::SourceSet => return None,
         })
     }
 }

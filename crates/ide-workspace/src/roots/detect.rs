@@ -253,6 +253,9 @@ fn module_roots(root: &Path, rel: &str, files: &[String], out: &mut Vec<SourceFo
                 add(&sub, kind, file);
             }
         }
+        for (sub, kind) in generated_roots(&dir) {
+            add(&sub, kind, file);
+        }
         add("build", RootKind::Excluded, file);
         add(".gradle", RootKind::Excluded, file);
     }
@@ -366,6 +369,39 @@ fn source_sets(dir: &Path) -> Vec<(String, String)> {
                 out.push((set_name.clone(), (*sub).to_owned()));
             }
         }
+    }
+    out
+}
+
+/// The KSP and kapt outputs of a Gradle module (`build/generated/ksp/<set>/<lang>`,
+/// `build/generated/source/kapt/<set>`).
+fn generated_roots(dir: &Path) -> Vec<(String, RootKind)> {
+    let sets = |base: &str| {
+        let mut sets: Vec<String> = std::fs::read_dir(dir.join(base))
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.path().is_dir())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        sets.sort();
+        sets
+    };
+    let kind = |set: &str, resources: bool| match (resources, gradle::is_test_set(set)) {
+        (true, true) => RootKind::TestResources,
+        (true, false) => RootKind::Resources,
+        (false, true) => RootKind::Test,
+        (false, false) => RootKind::Source,
+    };
+    let mut out = Vec::new();
+    for set in sets("build/generated/ksp") {
+        for lang in ["kotlin", "java", "resources"] {
+            out.push((format!("build/generated/ksp/{set}/{lang}"), kind(&set, lang == "resources")));
+        }
+    }
+    for base in ["build/generated/source/kapt", "build/generated/source/kaptKotlin"] {
+        out.extend(sets(base).into_iter().map(|set| (format!("{base}/{set}"), kind(&set, false))));
     }
     out
 }
@@ -524,6 +560,9 @@ mod tests {
             "src/commonTest/kotlin/",
             "src/test/resources/",
             "build/",
+            "build/generated/ksp/main/kotlin/",
+            "build/generated/ksp/test/kotlin/",
+            "build/generated/source/kapt/main/",
             "lib/build.gradle",
             "lib/src/main/java/",
         ]);
@@ -531,6 +570,9 @@ mod tests {
             summary(&detect(dir.path())),
             vec![
                 "build=Excluded@build.gradle.kts",
+                "build/generated/ksp/main/kotlin=Source@build.gradle.kts",
+                "build/generated/ksp/test/kotlin=Test@build.gradle.kts",
+                "build/generated/source/kapt/main=Source@build.gradle.kts",
                 "lib/src/main/java=Source@lib/build.gradle",
                 "src/commonTest/kotlin=Test@build.gradle.kts",
                 "src/integrationTest/kotlin=Test@build.gradle.kts",

@@ -330,6 +330,8 @@ pub fn folder_kind(rel: &str, roots: &[SourceFolder], excluded: bool) -> icons::
         |root: &str| root.is_empty() || rel == root || rel.strip_prefix(root).is_some_and(|r| r.starts_with('/'));
     if let Some(exact) = roots.iter().find(|r| r.path == rel && !r.path.is_empty()) {
         return match exact.kind {
+            // KSP / kapt output marked as a root.
+            RootKind::Source | RootKind::Test if let Some(kind) = generated_kind(rel, roots) => kind,
             RootKind::Source => icons::FolderKind::Source,
             RootKind::Test => icons::FolderKind::Test,
             RootKind::Resources => icons::FolderKind::Resources,
@@ -2390,6 +2392,7 @@ mod folder_tests {
             root("app/target", RootKind::Excluded, None),
             root("app/src/test/resources", RootKind::TestResources, Some("app/pom.xml")),
             root("lib/build/generated/src", RootKind::Source, None),
+            root("lib/build/generated/ksp/test/kotlin", RootKind::Test, Some("lib/build.gradle")),
             root("lib/src/main/java", RootKind::Source, Some("lib/build.gradle")),
         ];
         let kind = |rel: &str, excluded| folder_kind(rel, &roots, excluded);
@@ -2402,6 +2405,8 @@ mod folder_tests {
         assert_eq!(kind("lib/build/generated/sources/test", false), FolderKind::GeneratedTest);
         assert_eq!(kind("lib/build/generated/sources/testFixtures", false), FolderKind::Generated);
         assert_eq!(kind("lib/build/generated/test/java", false), FolderKind::GeneratedTest);
+        assert_eq!(kind("lib/build/generated/src", false), FolderKind::Generated);
+        assert_eq!(kind("lib/build/generated/ksp/test/kotlin", false), FolderKind::GeneratedTest);
         assert_eq!(kind("lib/build/classes", false), FolderKind::Plain);
         assert_eq!(kind("docs", true), FolderKind::Excluded);
         assert_eq!(kind("app", false), FolderKind::Module);

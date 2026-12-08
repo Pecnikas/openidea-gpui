@@ -42,6 +42,7 @@ pub mod javadlg;
 pub mod javarun;
 pub mod jvmagent;
 pub mod keymap;
+pub mod kmp;
 pub mod lane;
 pub mod launch;
 pub mod lens;

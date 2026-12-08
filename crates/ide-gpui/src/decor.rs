@@ -56,6 +56,8 @@ pub struct Marks {
     run: RefCell<Vec<Mark>>,
     implemented: RefCell<Vec<Mark>>,
     overrides: RefCell<Vec<Mark>>,
+    /// Kotlin Multiplatform `expect` / `actual` pairs: a down arrow to the actuals, an up arrow to the expect.
+    paired: RefCell<Vec<Mark>>,
     /// The answer of `most_per_row`; cleared whenever a list changes.
     most: std::cell::Cell<Option<usize>>,
     /// The last test result of each play icon's row, read by the gutter every frame.
@@ -89,13 +91,14 @@ impl Marks {
         Self::in_rows(&self.run, &rows, &mut f);
         Self::in_rows(&self.implemented, &rows, &mut f);
         Self::in_rows(&self.overrides, &rows, &mut f);
+        Self::in_rows(&self.paired, &rows, &mut f);
     }
 
     /// The most icons any row holds.
     pub fn most_per_row(&self) -> usize {
         self.most.get().unwrap_or_else(|| {
             let mut rows = std::collections::BTreeMap::<usize, usize>::new();
-            for list in [&self.run, &self.implemented, &self.overrides] {
+            for list in [&self.run, &self.implemented, &self.overrides, &self.paired] {
                 for m in list.borrow().iter() {
                     *rows.entry(m.row as usize).or_default() += 1;
                 }
@@ -115,7 +118,7 @@ impl Marks {
 
     fn shift(&self, e: RowEdit) {
         self.most.take();
-        for list in [&self.run, &self.implemented, &self.overrides] {
+        for list in [&self.run, &self.implemented, &self.overrides, &self.paired] {
             list.borrow_mut().retain_mut(|m| {
                 let (row, kept) = outline::map_row(m.row, e);
                 m.row = row;
@@ -148,7 +151,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 6],
+    tasks: [Option<Task<()>>; 7],
 }
 
 #[derive(Clone, Copy)]
@@ -159,6 +162,7 @@ enum Slot {
     Run,
     Implemented,
     Overrides,
+    Paired,
 }
 
 impl Decor {
@@ -285,6 +289,7 @@ where
 pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     changes(view, CHANGES_FIRST, cx);
     outline_later(view, Duration::ZERO, cx);
+    paired_later(view, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
 }
@@ -321,6 +326,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.run_menu = None;
     changes(view, CHANGES_AFTER_EDIT, cx);
     outline_later(view, OUTLINE_AFTER_EDIT, cx);
+    paired_later(view, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
 }
@@ -412,6 +418,46 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
         .map(|i| Pos::new(outline.node(i).at.0, outline.node(i).at.1))
         .take(100)
         .collect()
+}
+
+/// Kotlin Multiplatform: the `expect` declarations of a file in a source set point down to their `actual`s in the
+/// module's other source sets, and an `actual` points up to its `expect`, matched by package and name.
+fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
+    let path = view.path.clone();
+    if path.extension().is_none_or(|e| e != "kt") || crate::kmp::source_set(&path).is_none() {
+        return;
+    }
+    let task = fetch(
+        cx,
+        IMPLEMENTED_AFTER,
+        true,
+        |v, cx| v.state.read(cx).text().to_string(),
+        move |_, _, _, text| async move {
+            ide_host::ops::blocking(move || {
+                let mut marks = Vec::new();
+                for (here, there) in [("expect", "actual"), ("actual", "expect")] {
+                    if !text.contains(here) {
+                        continue;
+                    }
+                    for (row, places) in crate::kmp::counterparts(&path, &text, here, there) {
+                        let kind =
+                            if here == "expect" { MarkKind::Implemented(places) } else { MarkKind::Overrides(places) };
+                        marks.push(Mark { row, kind });
+                    }
+                }
+                Ok(marks)
+            })
+            .await
+        },
+        |v, found, cx| {
+            let mut marks: Vec<Mark> = found.unwrap_or_default();
+            marks.sort_by_key(|m| m.row);
+            v.decor.marks.most.take();
+            *v.decor.marks.paired.borrow_mut() = marks;
+            v.state.update(cx, |_, cx| cx.notify());
+        },
+    );
+    view.decor.put(Slot::Paired, task);
 }
 
 fn implemented_later(view: &mut DocView, cx: &mut Context<DocView>) {
