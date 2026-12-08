@@ -2,6 +2,8 @@
 
 Each release's section here becomes its notes on the GitHub Releases page (`.github/workflows/release.yml` takes the section whose heading names the tag's version). Versions are those of `crates/ide-gpui/Cargo.toml`.
 
+## [Unreleased]
+
 ## [0.2.0] - 2026-12-08
 
 Language support, Git and GitLab, Settings, mobile and C/C++ tooling for the native app. This release also removes the old Tauri app and web frontend from the repository.
@@ -120,6 +122,7 @@ Tracked in a matrix of 171 rows, each one a visible element or behaviour of the 
 
 Based on OpenIDEA by l0ng-ai (Apache-2.0), built on GPUI from Zed and gpui-component by Longbridge (both Apache-2.0). Not affiliated with or endorsed by the OpenIDEA authors. See NOTICE and THIRD_PARTY_LICENSES.md.
 
-[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.1.0

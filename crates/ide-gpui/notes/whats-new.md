@@ -1,3 +1,15 @@
+## 0.2.0
+
+### More languages and tools
+
+- Python, TypeScript, YAML, Ruby, Swift packages and C/C++ (CMake, Make and Meson), with runs, tests and debugging.
+- Deeper Rust, Go, Kotlin and Gradle support: test gutters, build tool windows and more debugger features.
+- Git and GitHub: remotes, tags, annotate, worktrees, patches, rebase plans, pull requests. GitLab merge requests, pipelines and snippets.
+- A Settings window with search and Global and This project scopes.
+- New themes, Vim mode, rainbow brackets, scratch files, the HTTP client, database, Docker and MCP tools.
+- Mobile: Logcat, Android emulators and the iOS Simulator log.
+- A Linux x86_64 build alongside the macOS one.
+
 ## 0.1.1
 
 ### OpenIDEA GPUI has its own name
