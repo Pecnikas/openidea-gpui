@@ -1509,11 +1509,6 @@ fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppCo
     a.wait("the skills again", |p| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_)))));
     assert_eq!(mode(&a, "demo"), Some(AgentSkillMode::Off));
 
-    // Open SKILL.md (the details stay open across tabs) opens it in an editor tab.
-    click(a.cx(), "agent-skills-open-demo");
-    let ws = a.rig.ws.clone();
-    a.rig.until("the SKILL.md tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
-
     // Install Skill…: the local source's one skill is previewed; its executable script must be reviewed first.
     click(a.cx(), "agent-skills-install");
     click(a.cx(), "agent-skills-install-source");
@@ -1554,4 +1549,12 @@ fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppCo
     click(a.cx(), "agent-skill-reset");
     assert!(a.read(|p, _| p.skill_overrides()).is_empty());
     assert_eq!(mode(&a, "demo"), None, "the settings page closed with the gear");
+
+    // Open SKILL.md opens it in an editor tab (last: opening Markdown can raise a balloon over the composer).
+    a.click_until("agent-skill-settings", "the Skills tab", |p, _| p.skills_page.is_some());
+    a.wait("the skills", |p| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_)))));
+    click(a.cx(), "agent-skills-expand-demo");
+    click(a.cx(), "agent-skills-open-demo");
+    let ws = a.rig.ws.clone();
+    a.rig.until("the SKILL.md tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
 }

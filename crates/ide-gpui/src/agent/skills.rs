@@ -918,15 +918,21 @@ impl AgentPanel {
                     .on_click(cx.listener(|this, _, _, cx| this.skill_close_install(cx))),
             );
         div()
-            .id("agent-skills-install-page")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .child(div().text_color(p.fg_strong).child("Install Agent Skill"))
+            .child(
+                div()
+                    .id("agent-skills-install-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .child(div().text_color(p.fg_strong).child("Install Agent Skill"))
             .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(
                 "Skills install from a GitHub repository. Review the SKILL.md and its files before installing: a skill \
                  can tell the agent to run commands.",
@@ -939,8 +945,10 @@ impl AgentPanel {
             .children(preview)
             .when_some(form.error.clone(), |d, e| {
                 d.child(div().debug_selector(|| "agent-skills-install-error".into()).text_color(p.danger).child(e))
-            })
-            .child(buttons)
+            }),
+            )
+            // Install and Cancel stay in view below a long preview, as a dialog's footer would.
+            .child(div().flex_none().px_3().py_2().border_t_1().border_color(p.border).child(buttons))
             .into_any_element()
     }
 
