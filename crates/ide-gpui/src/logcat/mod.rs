@@ -625,19 +625,20 @@ impl LogcatPanel {
         if self.serial != serial {
             self.clear(cx);
         }
+        let resume = self.serial == serial && !self.lines.is_empty();
         self.serial = serial.clone();
         self.stream = None;
         self.status = Status::Idle;
         self.processes.clear();
         self.processes_task = None;
         if let Some(serial) = serial {
-            self.start(serial, cx);
+            self.start(serial, resume, cx);
             self.watch_processes(cx);
         }
         cx.notify();
     }
 
-    fn start(&mut self, serial: String, cx: &mut Context<Self>) {
+    fn start(&mut self, serial: String, resume: bool, cx: &mut Context<Self>) {
         let cancel = CancellationToken::new();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
         let (who, stop) = (serial, cancel.clone());
@@ -652,7 +653,7 @@ impl LogcatPanel {
                 };
                 let result = match simulator_udid(&who) {
                     Some(udid) => ide_android::simulator_log(udid, &stop, &mut send),
-                    None => ide_android::logcat(&who, false, &stop, &mut send),
+                    None => ide_android::logcat(&who, false, resume, &stop, &mut send),
                 };
                 let _ = tx.unbounded_send(Event::End(result.map_err(|e| e.message)));
                 drop(finished);

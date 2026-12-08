@@ -212,10 +212,12 @@ fn command(adb: &Path, serial: &str, tail: Option<u32>) -> Command {
 }
 
 /// Follows `serial`'s log until `cancel` fires, handing lines over in batches.
-/// With `clear`, the buffers are emptied first so the window starts clean.
+/// With `clear`, the buffers are emptied first so the window starts clean. With `resume`, the lines of the last
+/// stream are already shown, so only the newest one is replayed instead of the whole tail.
 pub fn logcat(
     serial: &str,
     clear: bool,
+    resume: bool,
     cancel: &CancellationToken,
     on_batch: &mut dyn FnMut(Vec<LogcatLine>),
 ) -> IdeResult<()> {
@@ -225,7 +227,7 @@ pub fn logcat(
     }
     let mut parse = |line: &str| Some(parse_line(line));
     let (ok, stderr) = match process::stream_batched(
-        command(&adb, serial, Some(TAIL_LINES)),
+        command(&adb, serial, Some(if resume { 1 } else { TAIL_LINES })),
         cancel,
         BATCH_IDLE,
         BATCH_MAX,
@@ -278,6 +280,16 @@ fn failure(serial: &str, stderr: &[String]) -> IdeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_stream_replays_one_line_not_the_tail() {
+        let args = |tail| {
+            let cmd = command(Path::new("adb"), "s", tail);
+            cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(args(Some(1)).last().map(String::as_str), Some("1"));
+        assert_eq!(args(None).last().map(String::as_str), Some("threadtime"));
+    }
 
     #[test]
     fn adb_candidates_are_absolute() {
