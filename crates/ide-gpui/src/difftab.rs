@@ -651,10 +651,14 @@ impl DiffTab {
         let generation = self.generation;
         self.loading = true;
         self.names(cx);
+        let image = self.history.is_none() && self.fixed.is_none() && is_image(&self.path);
+        if !image {
+            self.images = None;
+        }
         if self.history.is_some() {
             return self.load_history(generation, cx);
         }
-        if self.fixed.is_none() && is_image(&self.path) {
+        if image {
             return self.load_images(generation, cx);
         }
         let revision = self.git.read(cx).revision;
