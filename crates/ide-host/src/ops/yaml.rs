@@ -425,25 +425,68 @@ pub enum SchemaChoice {
     },
 }
 
+/// The workspace project holding `path`, else the window's project folder: the servers read the
+/// settings of that project for the file.
+fn owner(root: &Path, path: &Path) -> PathBuf {
+    let members = ide_workspace::workspace::Workspace::load(root).ok().flatten().map(|w| w.projects);
+    let member = members.into_iter().flatten().filter(|p| path.starts_with(p)).max_by_key(|p| p.components().count());
+    member.unwrap_or_else(|| root.to_path_buf())
+}
+
+/// The mappings with `choice` for `rel`: the ones in force (the user's too, a project array
+/// replaces them) less the file, plus its choice.
+fn chosen_mappings(store: &ide_workspace::SettingsStore, rel: &str, choice: &SchemaChoice) -> Vec<JsonSchemaMapping> {
+    with_choice(store.effective().json_schemas, rel, choice)
+}
+
 /// The schema chosen for the file at `path` with [`choose_schema`]: a project mapping that names it.
 pub fn chosen_schema(host: &Host, window: &str, path: &Path) -> Option<String> {
     let project = host.project(window).ok()?;
-    let rel = project_relative(&project.root, path)?;
-    let mappings = project.settings.layer(ide_workspace::SettingsScope::Project).json_schemas;
+    let owner = owner(&project.root, path);
+    let rel = project_relative(&owner, path)?;
+    let member;
+    let store = if owner == project.root {
+        &project.settings
+    } else {
+        member = project.settings.for_project(&owner);
+        &member
+    };
+    let mappings = store.layer(ide_workspace::SettingsScope::Project).json_schemas;
     mappings.into_iter().find(|m| m.files.iter().any(|f| f.trim() == rel)).map(|m| m.schema)
 }
 
-/// Stores the choice for the file at `path` as a project JSON Schema mapping; the servers get it
-/// with their settings.
+/// Stores the choice for the file at `path` as a JSON Schema mapping of the project holding it; the
+/// servers get it with their settings.
 pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: SchemaChoice) -> IdeResult<()> {
     let project = host.project(window)?;
-    let rel = project_relative(&project.root, path)
+    let owner = owner(&project.root, path);
+    let rel = project_relative(&owner, path)
         .ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
-    let mappings = project.settings.layer(ide_workspace::SettingsScope::Project).json_schemas;
-    let value = serde_json::to_string(&with_choice(mappings, &rel, &choice))
+    if owner == project.root {
+        let value = serde_json::to_string(&chosen_mappings(&project.settings, &rel, &choice))
+            .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
+        return super::project::settings_set(
+            host,
+            window,
+            ide_workspace::SettingsScope::Project,
+            "jsonSchemas".into(),
+            value,
+        )
+        .map(drop);
+    }
+    let store = project.settings.for_project(&owner);
+    let value = serde_json::to_value(chosen_mappings(&store, &rel, &choice))
         .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
-    super::project::settings_set(host, window, ide_workspace::SettingsScope::Project, "jsonSchemas".into(), value)
-        .map(drop)
+    store.set(ide_workspace::SettingsScope::Project, "jsonSchemas", value)?;
+    for open in host.projects().into_iter().filter(|p| p.root == owner || Arc::ptr_eq(p, &project)) {
+        if open.root == owner {
+            open.settings.reload();
+        }
+        let lsp = open.lsp.clone();
+        host.runtime.spawn(async move { lsp.reconfigure().await });
+    }
+    host.window_sink(window).emit(ide_core::IdeEvent::SettingsChanged { key: "jsonSchemas".into() });
+    Ok(())
 }
 
 fn project_relative(root: &Path, path: &Path) -> Option<String> {
@@ -480,7 +523,7 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
 
 #[cfg(test)]
 mod tests {
-    use super::{SchemaChoice, compose_completion, dialect, entry_word, read_linked, with_choice};
+    use super::{SchemaChoice, chosen_mappings, compose_completion, dialect, entry_word, owner, read_linked, with_choice};
     use ide_core::settings::JsonSchemaMapping;
     use ide_core::{Pos, Range};
     use ide_language::YamlDialect;
@@ -561,6 +604,34 @@ mod tests {
         assert_eq!(read_linked(&big), None);
         assert_eq!(read_linked(dir.path()), None);
         assert_eq!(read_linked(Path::new("/dev/zero")), None);
+    }
+
+    #[test]
+    fn a_choice_keeps_the_mappings_the_project_inherits() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(
+            config.path().join("settings.toml"),
+            "[[jsonSchemas]]\nname = \"Deploy\"\nschema = \"deploy.json\"\nfiles = [\"deploy/*.yaml\"]\n",
+        )
+        .unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let store = ide_workspace::SettingsStore::load(config.path(), Some(project.path()));
+        let kept = chosen_mappings(&store, "ci.yml", &SchemaChoice::Automatic);
+        assert_eq!(kept.iter().map(|m| m.files.clone()).collect::<Vec<_>>(), [["deploy/*.yaml"]]);
+    }
+
+    #[test]
+    fn a_file_belongs_to_the_deepest_workspace_project_holding_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let (app, api) = (base.join("app"), base.join("api"));
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(app.join("svc")).unwrap();
+        ide_workspace::workspace::Workspace::attach(&app, "w", vec![app.clone(), api.clone(), app.join("svc")])
+            .unwrap();
+        assert_eq!(owner(&app, &api.join("config.yaml")), api);
+        assert_eq!(owner(&app, &app.join("svc/config.yaml")), app.join("svc"));
+        assert_eq!(owner(&app, &app.join("ci.yml")), app);
     }
 
     #[test]
