@@ -1653,6 +1653,7 @@ fn a_cpp_executable_from_the_new_project_generator_opens_configured_and_prints_h
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect(),
+        tool_dirs: Vec::new(),
     };
     let dir = ide_scaffold::create(&request, &ide_core::CancellationToken::new(), &|_| {}).expect("the project");
     let files: Vec<(String, Vec<u8>)> = ["CMakeLists.txt", "src/main.cpp", ".gitignore"]
