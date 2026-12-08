@@ -444,7 +444,8 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
     let rel = rel.to_string_lossy();
     if !targets::is_native(&view.path) {
-        return targets::config(target, &view.path, &rel);
+        let buffer = rel.ends_with(".py").then(|| view.state.read(cx).text().to_string());
+        return targets::config_in(target, &view.path, &rel, buffer.as_deref());
     }
     let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade())?;
     let text = view.state.read(cx).text();
