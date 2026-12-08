@@ -97,6 +97,14 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
     (cargo, filters)
 }
 
+/// The value of `flag` in `args`, as `--flag value` or `--flag=value`.
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix(flag)? {
+        "" => args.get(i + 1).map(String::as_str),
+        rest => rest.strip_prefix('='),
+    })
+}
+
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
@@ -128,9 +136,12 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
-        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
-        let filter = match name {
-            Some(name) => json!({ "name": name, "kind": "bench" }),
+        // The harness of the target the arguments select; the library's without a selection.
+        let selected = ["bench", "bin", "test", "example"]
+            .into_iter()
+            .find_map(|kind| flag_value(rest, &format!("--{kind}")).map(|name| (kind, name)));
+        let filter = match selected {
+            Some((kind, name)) => json!({ "name": name, "kind": kind }),
             None => json!({ "kind": "lib" }),
         };
         harness.push("--bench".to_owned());
@@ -908,6 +919,16 @@ mod tests {
         let l = launch(&rc("cargo", "cargo", &["bench", "--release", "--", "tests::b", "--exact"], Some("lldb-dap")));
         assert_eq!(extra(&l)["cargo"]["args"], json!(["bench", "--no-run", "--release"]));
         assert_eq!(extra(&l)["cargo"]["filter"], json!({ "kind": "lib" }));
+    }
+
+    #[test]
+    fn a_benchmark_of_a_binary_or_an_equals_form_target_keeps_its_kind() {
+        let filter =
+            |args: &[&str]| extra(&launch(&rc("cargo", "cargo", args, Some("codelldb"))))["cargo"]["filter"].clone();
+        assert_eq!(filter(&["bench", "--bin", "worker"]), json!({ "name": "worker", "kind": "bin" }));
+        assert_eq!(filter(&["bench", "--bench=fib"]), json!({ "name": "fib", "kind": "bench" }));
+        assert_eq!(filter(&["bench", "--test=api"]), json!({ "name": "api", "kind": "test" }));
+        assert_eq!(filter(&["bench", "--lib"]), json!({ "kind": "lib" }));
     }
 
     #[test]
