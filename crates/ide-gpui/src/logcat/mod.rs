@@ -383,9 +383,15 @@ impl LogcatPanel {
                 let read = cx.background_spawn(async move { ide_android::processes(&who) }).await;
                 let changed = this.update(cx, |this, cx| {
                     let Ok(list) = read else { return };
-                    let table: HashMap<i32, String> = list.into_iter().collect();
-                    if table != this.processes {
-                        this.processes = table;
+                    // Kept for the whole session: crash lines of a pid that has died still match its package.
+                    let mut changed = false;
+                    for (pid, name) in list {
+                        if this.processes.get(&pid) != Some(&name) {
+                            this.processes.insert(pid, name);
+                            changed = true;
+                        }
+                    }
+                    if changed {
                         this.refilter(cx);
                     }
                 });
