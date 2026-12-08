@@ -315,6 +315,8 @@ pub struct Debugger {
     /// The row of Variables last clicked: the Memory tab follows it.
     selected_var: Option<Vec<usize>>,
     pub memory: crate::memview::MemoryView,
+    /// Counts what the Memory tab was asked to show, so the answer of an older lookup does not replace a newer one.
+    memory_lookup: u64,
     pub disassembly: crate::memview::DisassemblyView,
     /// The tab the Debug window shows: Memory and Disassembly are read again at each stop only while shown.
     shown_tab: DebugTab,
@@ -440,6 +442,7 @@ impl Debugger {
             test_caps: None,
             selected_var: None,
             memory: crate::memview::MemoryView { follow: true, ..Default::default() },
+            memory_lookup: 0,
             disassembly: Default::default(),
             shown_tab: DebugTab::Threads,
             attach_history: Vec::new(),
@@ -910,6 +913,7 @@ impl Debugger {
     /// Makes `id` the active session; the memory and disassembly views belong to the one they were read from.
     fn activate(&mut self, id: Option<DebugSessionId>) {
         if self.active != id {
+            self.memory_lookup += 1;
             self.memory.address = None;
             self.memory.label.clear();
             self.memory.offset = 0;
@@ -1515,6 +1519,8 @@ impl Debugger {
     pub fn show_memory_of(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
         use crate::memview::{is_sequence, pointee, reference};
         let Some(id) = self.active else { return };
+        self.memory_lookup += 1;
+        let lookup = self.memory_lookup;
         let s = self.session_mut(id);
         let names: Vec<String> =
             (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
@@ -1535,6 +1541,7 @@ impl Debugger {
             cx.spawn(async move |this, cx| {
                 let first = task.await.ok().and_then(|v| v.into_iter().next()).and_then(|v| v.memory_reference);
                 this.update(cx, |this, cx| match first.or(own) {
+                    _ if this.memory_lookup != lookup => {}
                     Some(at) => this.set_memory(at, label, cx),
                     None => this.memory_problem(format!("{label} has no address"), cx),
                 })
@@ -1557,6 +1564,8 @@ impl Debugger {
             return;
         }
         self.memory.follow = false;
+        self.memory_lookup += 1;
+        let lookup = self.memory_lookup;
         if let Some(at) = address_value(&text) {
             return self.set_memory(reference(at), text, cx);
         }
@@ -1569,6 +1578,7 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
+                _ if this.memory_lookup != lookup => {}
                 Ok(v) => match pointee(&v.value, v.type_name.as_deref()).map(reference).or(v.memory_reference) {
                     Some(at) => this.set_memory(at, text, cx),
                     None => this.memory_problem(format!("{text} has no address"), cx),
