@@ -273,3 +273,71 @@ fn filters_are_remembered_across_restarts_and_walked_with_the_arrows(cx: &mut Te
     let third = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
     assert!(third.read_with(&rig.cx, |p, _| p.history().is_empty()));
 }
+
+fn simctl(name: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/simctl").join(name)).unwrap()
+}
+
+#[gpui_kit::test]
+fn booted_simulators_join_the_picker_and_their_log_reads_like_logcat(cx: &mut TestAppContext) {
+    use ide_gpui::ctxpop::Row as Item;
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    // Off macOS nothing iOS-related is asked or shown.
+    if !cfg!(target_os = "macos") {
+        assert!(ide_android::booted_simulators().unwrap().is_empty());
+    }
+
+    let simulators = ide_android::parse_simulators(&simctl("list-booted.json"));
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| p.set_devices(Err("adb was not found".into()), simulators.clone(), cx))
+    });
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.devices_error().map(str::to_owned)), None, "a simulator is there");
+    let rows = panel.read_with(&rig.cx, |p, _| p.picker_rows());
+    let labels: Vec<(String, Option<String>)> = rows
+        .iter()
+        .filter_map(|r| match r {
+            Item::Item { label, hint, .. } => Some((label.clone(), hint.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, [("iPhone 17 Pro (iOS 26.1 Simulator)".to_owned(), Some("6C1E3B0A".to_owned()))]);
+    assert_eq!(
+        panel.read_with(&rig.cx, |p, _| p.serial().map(str::to_owned)),
+        Some("ios:6C1E3B0A-2F4D-4E8B-9C11-7A5D2E9F0B13".to_owned())
+    );
+    if !cfg!(target_os = "macos") {
+        // The stream goes to `simctl`, which Linux does not have.
+        let p = panel.clone();
+        rig.until("the stream's end", move |cx| p.read_with(cx, |p, _| matches!(p.status(), Status::Stopped(_))));
+        let status = panel.read_with(&rig.cx, |p, _| p.status().clone());
+        assert!(matches!(&status, Status::Stopped(m) if m.contains("xcrun")), "{status:?}");
+    }
+
+    let lines: Vec<LogcatLine> = simctl("log-stream.ndjson").lines().filter_map(ide_android::parse_ndjson).collect();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.append(lines, cx)));
+    assert_eq!(
+        messages(&panel, &rig),
+        [
+            "MyApp (com.example.app:lifecycle): App launched",
+            "MyApp (com.example.app:network): Request failed:\nThe network connection was lost.",
+            "backboardd: handled touch",
+        ]
+    );
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("process:myapp level:error", window, cx)));
+    assert_eq!(
+        messages(&panel, &rig),
+        ["MyApp (com.example.app:network): Request failed:\nThe network connection was lost."]
+    );
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("subsystem:lifecycle", window, cx)));
+    assert_eq!(messages(&panel, &rig), ["MyApp (com.example.app:lifecycle): App launched"]);
+
+    // adb missing and no simulator: the window says so.
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_devices(Err("adb was not found".into()), vec![], cx)));
+    assert_eq!(
+        panel.read_with(&rig.cx, |p, _| p.devices_error().map(str::to_owned)),
+        Some("adb was not found".to_owned())
+    );
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.serial().map(str::to_owned)), None);
+}

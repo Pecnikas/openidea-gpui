@@ -1,6 +1,7 @@
 //! The Logcat tool window (`features/logcat`): what an Android device prints, through `adb logcat` (`ide-android`),
 //! live, with its time, pid, tag and message coloured by level. The device picker lists what `adb devices -l` reports;
 //! one stream runs for the chosen device, off the UI thread, and stops when another device is chosen or the window goes.
+//! On macOS the booted iOS Simulators are listed too, and their unified log reads like an Android one.
 //! A minimum level and a filter expression (`query`) narrow the lines; filters used before are kept across restarts.
 
 pub mod query;
@@ -13,7 +14,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_android::{AndroidDevice, LogcatLevel, LogcatLine};
+use ide_android::{AndroidDevice, BootedSimulator, LogcatLevel, LogcatLine};
 use ide_core::CancellationToken;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -79,6 +80,20 @@ pub fn short_time(time: &str) -> &str {
     time.get(6..).filter(|_| time.len() > 6).unwrap_or(time)
 }
 
+/// Picker value of a simulator; an Android serial never starts with it.
+pub const IOS_PREFIX: &str = "ios:";
+
+/// The simulator UDID a picker value names, or `None` for an Android serial.
+pub fn simulator_udid(serial: &str) -> Option<&str> {
+    serial.strip_prefix(IOS_PREFIX)
+}
+
+/// What the picker shows for a simulator: its name and runtime. Simulators often share a name, so the UDID's start
+/// is the row's detail.
+pub fn simulator_label(sim: &BootedSimulator) -> String {
+    format!("{} ({} Simulator)", sim.name, sim.runtime)
+}
+
 /// What the picker shows for a device: its model and serial, and why it cannot be used when it cannot.
 pub fn device_label(device: &AndroidDevice) -> String {
     match &device.model {
@@ -117,6 +132,8 @@ enum Event {
 pub struct LogcatPanel {
     focus: FocusHandle,
     devices: Vec<AndroidDevice>,
+    /// Booted iOS Simulators (macOS only; always empty elsewhere).
+    simulators: Vec<BootedSimulator>,
     devices_error: Option<String>,
     loading_devices: bool,
     /// `adb -s` value of the device being watched.
@@ -169,6 +186,7 @@ impl LogcatPanel {
         Self {
             focus: cx.focus_handle(),
             devices: Vec::new(),
+            simulators: Vec::new(),
             devices_error: None,
             loading_devices: false,
             serial: None,
@@ -298,6 +316,10 @@ impl LogcatPanel {
         &self.devices
     }
 
+    pub fn simulators(&self) -> &[BootedSimulator] {
+        &self.simulators
+    }
+
     pub fn devices_error(&self) -> Option<&str> {
         self.devices_error.as_deref()
     }
@@ -336,31 +358,38 @@ impl LogcatPanel {
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.loading_devices = true;
         cx.notify();
-        let list = cx.background_spawn(async move { ide_android::devices() });
+        let list = cx.background_spawn(async move {
+            let android = ide_android::devices().map_err(|e| e.message);
+            (android, ide_android::booted_simulators().unwrap_or_default())
+        });
         self.devices_task = Some(cx.spawn(async move |this, cx| {
-            let result = list.await;
-            this.update(cx, |this, cx| {
-                this.loading_devices = false;
-                match result {
-                    Ok(devices) => {
-                        this.devices_error = None;
-                        this.set_devices(devices, cx);
-                    }
-                    Err(e) => {
-                        this.devices = Vec::new();
-                        this.devices_error = Some(e.message);
-                        this.select(None, cx);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
+            let (android, simulators) = list.await;
+            this.update(cx, |this, cx| this.set_devices(android, simulators, cx)).ok();
         }));
     }
 
-    fn set_devices(&mut self, devices: Vec<AndroidDevice>, cx: &mut Context<Self>) {
-        let usable: Vec<String> = devices.iter().filter(|d| d.is_online()).map(|d| d.serial.clone()).collect();
+    /// Takes fresh device lists, keeping the watched device while it is still there. adb missing is only an error
+    /// when there are no simulators to show instead.
+    pub fn set_devices(
+        &mut self,
+        android: Result<Vec<AndroidDevice>, String>,
+        simulators: Vec<BootedSimulator>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loading_devices = false;
+        let (devices, error) = match android {
+            Ok(devices) => (devices, None),
+            Err(message) => (Vec::new(), simulators.is_empty().then_some(message)),
+        };
+        let usable: Vec<String> = devices
+            .iter()
+            .filter(|d| d.is_online())
+            .map(|d| d.serial.clone())
+            .chain(simulators.iter().map(|s| format!("{IOS_PREFIX}{}", s.udid)))
+            .collect();
         self.devices = devices;
+        self.simulators = simulators;
+        self.devices_error = error;
         let keep = self.serial.clone().filter(|s| usable.contains(s));
         self.select(keep.or_else(|| usable.first().cloned()), cx);
     }
@@ -392,9 +421,13 @@ impl LogcatPanel {
             .name("logcat".into())
             .spawn(move || {
                 let lines = tx.clone();
-                let result = ide_android::logcat(&who, false, &stop, &mut |batch| {
+                let mut send = |batch| {
                     let _ = lines.unbounded_send(Event::Lines(batch));
-                });
+                };
+                let result = match simulator_udid(&who) {
+                    Some(udid) => ide_android::simulator_log(udid, &stop, &mut send),
+                    None => ide_android::logcat(&who, false, &stop, &mut send),
+                };
                 let _ = tx.unbounded_send(Event::End(result.map_err(|e| e.message)));
             })
             .ok();
@@ -405,6 +438,10 @@ impl LogcatPanel {
                     .update(cx, |this, cx| match event {
                         Event::Lines(batch) => this.append(batch, cx),
                         Event::End(result) => {
+                            // A simulator's stream ends when it shuts down: it leaves the picker.
+                            if result.is_ok() && this.serial.as_deref().is_some_and(|s| simulator_udid(s).is_some()) {
+                                this.refresh_devices(cx);
+                            }
                             this.status = match result {
                                 Ok(()) => Status::Idle,
                                 Err(message) => Status::Stopped(message),
@@ -496,7 +533,7 @@ impl LogcatPanel {
         cx.notify();
     }
 
-    fn picker_rows(&self) -> Vec<crate::ctxpop::Row> {
+    pub fn picker_rows(&self) -> Vec<crate::ctxpop::Row> {
         use crate::ctxpop::Row as Item;
         let mut rows: Vec<Item> = self
             .devices
@@ -509,16 +546,26 @@ impl LogcatPanel {
                 if d.is_online() { row } else { row.hint(&d.state) }
             })
             .collect();
+        let first = self.devices.len();
+        rows.extend(self.simulators.iter().enumerate().map(|(i, sim)| {
+            let value = format!("{IOS_PREFIX}{}", sim.udid);
+            Item::item(first + i, simulator_label(sim))
+                .active(self.serial.as_deref() == Some(value.as_str()))
+                .hint(sim.udid.get(..8).unwrap_or(&sim.udid))
+        }));
         if rows.is_empty() {
             rows.push(Item::item(usize::MAX, "No devices").when(false));
         }
         rows
     }
 
-    fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.picker = None;
         if let Some(device) = self.devices.get(index).filter(|d| d.is_online()) {
             let serial = device.serial.clone();
+            self.select(Some(serial), cx);
+        } else if let Some(sim) = index.checked_sub(self.devices.len()).and_then(|i| self.simulators.get(i)) {
+            let serial = format!("{IOS_PREFIX}{}", sim.udid);
             self.select(Some(serial), cx);
         }
         cx.notify();
@@ -587,8 +634,12 @@ impl Render for LogcatPanel {
         let chosen = self
             .serial
             .as_ref()
-            .and_then(|s| self.devices.iter().find(|d| &d.serial == s))
-            .map(device_label)
+            .and_then(|s| {
+                self.devices.iter().find(|d| &d.serial == s).map(device_label).or_else(|| {
+                    let udid = simulator_udid(s)?;
+                    self.simulators.iter().find(|sim| sim.udid == udid).map(simulator_label)
+                })
+            })
             .unwrap_or_else(|| "No devices".to_owned());
         let picker = div()
             .id("logcat-device")
@@ -710,7 +761,7 @@ impl Render for LogcatPanel {
         };
         let body = if let Some(error) = &self.devices_error {
             empty("No Android devices", error)
-        } else if self.devices.is_empty() {
+        } else if self.devices.is_empty() && self.simulators.is_empty() {
             empty(
                 if self.loading_devices { "Looking for devices\u{2026}" } else { "No Android devices" },
                 "Connect a device over USB, or start an emulator. Logcat uses the Android SDK's adb.",
