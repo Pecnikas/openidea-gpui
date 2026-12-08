@@ -176,7 +176,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 7],
+    tasks: [Option<Task<()>>; 8],
 }
 
 #[derive(Clone, Copy)]
