@@ -126,11 +126,11 @@ impl Git {
     ) where
         Fut: Future<Output = IdeResult<String>> + Send + 'static,
     {
+        let replace = REPLACING.take().is_some_and(|p| file.as_ref() == Some(&p));
         if self.busy.is_some() || file.as_ref().is_some_and(|f| f.as_os_str().is_empty()) {
             return;
         }
         let target = file.clone();
-        let replace = REPLACING.take().is_some_and(|p| file.as_ref() == Some(&p));
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let patch = make(host.clone(), w.clone()).await?;
             if patch.is_empty() {
@@ -178,11 +178,10 @@ impl Git {
 
     pub fn create_changes_patch(&mut self, files: Vec<PathBuf>, file: Option<PathBuf>, cx: &mut Context<Self>) {
         let paths = files.into_iter().map(Into::into).collect();
-        let base = self.key.clone();
         self.save_patch(
             file,
             move |host, w| async move {
-                vcs::vcs_create_patch(&host, &w, None, PatchSource::Changes { paths, reverse: false }, base).await
+                vcs::vcs_create_patch(&host, &w, None, PatchSource::Changes { paths, reverse: false }, None).await
             },
             cx,
         );

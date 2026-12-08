@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Rig, rig};
+use common::{Rig, rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::git::{ApplyPatchDialog, Git, RepoState};
 use std::path::{Path, PathBuf};
@@ -274,4 +274,37 @@ fn create_patch_never_overwrites_a_file_that_was_not_confirmed(cx: &mut TestAppC
     git.update(&mut rig.cx, |g, cx| g.create_changes_patch(vec![dir.join("a.txt")], Some(file.clone()), cx));
     wait(&mut rig, &git, "the refusal", |g| g.output.contains("already exists"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "the only copy\n");
+}
+
+#[gpui_kit::test]
+fn create_patch_of_a_project_inside_a_repository_keeps_the_folder_prefix(cx: &mut TestAppContext) {
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        let outer = project.parent().unwrap();
+        git_cli(outer, &["init", "-q", "-b", "main"]);
+        for args in [["config", "user.name", "Tester"], ["config", "user.email", "t@example.com"]] {
+            git_cli(outer, &args);
+        }
+        std::fs::write(project.join("a.txt"), "a\n").unwrap();
+        git_cli(outer, &["add", "-A"]);
+        git_cli(outer, &["commit", "-qm", "first"]);
+    });
+    let dir = rig.project();
+    rig.trust();
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    let probe = git.clone();
+    rig.until("the repository", |cx| {
+        probe.update(cx, |g, cx| g.sync(cx));
+        probe.update(cx, |g, cx| {
+            if g.repo != RepoState::Repo && g.busy.is_none() {
+                g.refresh(cx)
+            }
+        });
+        probe.read_with(cx, |g, _| g.repo == RepoState::Repo)
+    });
+    std::fs::write(dir.join("a.txt"), "a\nlocal\n").unwrap();
+    let file = dir.parent().unwrap().join("inside.patch");
+    git.update(&mut rig.cx, |g, cx| g.create_changes_patch(vec![dir.join("a.txt")], Some(file.clone()), cx));
+    wait(&mut rig, &git, "the patch", |_| file.exists());
+    let patch = std::fs::read_to_string(&file).unwrap();
+    assert!(patch.contains("diff --git a/project/a.txt b/project/a.txt") && patch.contains("+local"), "{patch}");
 }
