@@ -1498,6 +1498,10 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
+        if !config.extras.before_launch.is_empty() {
+            // The steps run first (a build, another configuration); the session starts when they succeed.
+            return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
+        }
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
         }

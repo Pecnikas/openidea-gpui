@@ -60,6 +60,8 @@ struct Job {
     done: Option<Done>,
     /// Where the debug ports the output announces go, and the watch that finds them.
     ports: Option<(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch)>,
+    /// The steps end in a debug session of the configuration, not a run.
+    debug: bool,
 }
 
 impl Job {
@@ -654,7 +656,7 @@ impl Run {
                         this.step_failed(&name, &label, &format!("'{failed}' failed"), job, cx);
                     }
                 });
-                self.start_job(sub, Job { chain, done: Some(done), ports: None }, cx);
+                self.start_job(sub, Job { chain, done: Some(done), ..Job::default() }, cx);
             }
         }
     }
@@ -664,7 +666,19 @@ impl Run {
         job.finish(self, false, cx);
     }
 
-    fn proceed(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
+    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`).
+    pub fn debug_after_steps(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+        self.start_job(config, Job { debug: true, ..Job::default() }, cx);
+    }
+
+    fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
+        if job.debug {
+            config.extras.before_launch.clear();
+            if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
+                cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+            }
+            return job.finish(self, true, cx);
+        }
         if !crate::javarun::needs_resolve(&config) {
             return self.ready(config, job, cx);
         }
