@@ -353,6 +353,27 @@ fn the_status_bar_names_the_project_ruby_and_a_chosen_one_runs_the_project(cx: &
         r.read_with(cx, |r, _| r.status().is_some_and(|s| s.configured.is_empty() && s.label().starts_with("Ruby 3.")))
     });
 }
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle"]
+fn a_new_ruby_script_configuration_from_its_form_runs_the_script(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+    let root = rig.project().canonicalize().unwrap();
+    let ty = ide_gpui::runtypes::type_for("ruby").unwrap();
+    let mut params = ty.new_params();
+    params.insert("script".into(), "bin/shelf".into());
+    params.insert("bundler".into(), "true".into());
+    let mut blank = config("ruby", "", &[], &root, false);
+    blank.env.clear();
+    let script = ty.apply(blank, params);
+    assert_eq!(
+        (script.command.as_str(), script.args.as_slice()),
+        ("bundle", &["exec", "ruby", "bin/shelf"].map(String::from)[..])
+    );
+    let (_, out) = run_ended(&mut rig, script);
+    assert!(out.contains("Piranesi by Susanna Clarke (2020)"), "{out}");
+}
+
 #[gpui_kit::test]
 #[ignore = "needs ruby, gem and bundle"]
 fn a_gemfile_with_missing_gems_offers_install_and_shows_the_locked_versions(cx: &mut TestAppContext) {

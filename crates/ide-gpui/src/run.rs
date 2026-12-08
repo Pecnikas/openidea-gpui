@@ -1964,7 +1964,7 @@ impl Render for RunBar {
     }
 }
 
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 16] = [
     "shell",
     "program",
     "cargo",
@@ -1977,6 +1977,9 @@ const KINDS: [&str; 13] = [
     "jar-application",
     "gradle",
     "maven",
+    "ruby",
+    "rake",
+    "rspec",
     "compound",
 ];
 
@@ -2282,7 +2285,16 @@ impl ConfigForm {
                 let blank = self.blank_config();
                 self.fill(&blank, window, cx)
             }
-            None => self.load_params(runtypes::type_for(kind).map(|ty| ty.new_params()), window, cx),
+            None => {
+                // Ruby configurations debug with rdbg, as the detected ones do.
+                if matches!(kind, "ruby" | "rake" | "rspec") {
+                    self.adapter.update(cx, |s, cx| {
+                        s.set_items(adapter_items("rdbg"), window, cx);
+                        s.set_selected_value(&"rdbg".to_owned(), window, cx)
+                    });
+                }
+                self.load_params(runtypes::type_for(kind).map(|ty| ty.new_params()), window, cx)
+            }
         }
         cx.notify();
     }
