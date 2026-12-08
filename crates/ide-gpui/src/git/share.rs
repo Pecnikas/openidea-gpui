@@ -68,7 +68,7 @@ impl Git {
             return Task::ready(Err((IdeError::invalid("No project is open"), None)));
         };
         let init = !matches!(self.repo, super::RepoState::Repo) && form.files.is_none();
-        let has_remote = self.remotes.iter().any(|r| r.name == form.remote.trim());
+        let has_remote = self.remotes.iter().find(|r| r.name == form.remote.trim()).map(|r| r.url.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let mut created = form.resume.clone();
             let result = share_steps(&host, &w, root, init, has_remote, forge, &form, &mut created).await;
@@ -140,7 +140,7 @@ async fn share_steps(
     w: &str,
     root: PathBuf,
     init: bool,
-    has_remote: bool,
+    has_remote: Option<String>,
     forge: Arc<dyn Forge>,
     form: &ShareForm,
     created: &mut Option<RemoteRepo>,
@@ -160,10 +160,20 @@ async fn share_steps(
     let branch = vcs::vcs_branch_info(host, w, None).await?;
     let head = branch.head.clone().ok_or_else(|| IdeError::invalid("Check out a branch first"))?;
     if branch.head_commit.is_none() {
-        let Some(files) = form.files.clone().filter(|f| !f.is_empty()) else {
+        let Some(confirmed) = form.files.clone().filter(|f| !f.is_empty()) else {
             return Err(IdeError::invalid("Review the files of the initial commit first"));
         };
-        let options = CommitOptions { run_hooks: true, stage: files, ..Default::default() };
+        let status = ide_host::ops::vcs::vcs_status(host, w).await?;
+        let staged = status.iter().filter(|f| f.staged == Some(ChangeKind::Added));
+        if staged.clone().any(|f| !confirmed.contains(&f.path)) {
+            return Err(IdeError::invalid("The staged files changed since they were listed. Share again to review them."));
+        }
+        let stage: Vec<ide_core::IpcPath> = status
+            .iter()
+            .filter(|f| f.unstaged == Some(ChangeKind::Untracked) && confirmed.contains(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        let options = CommitOptions { run_hooks: true, stage, ..Default::default() };
         vcs::vcs_commit(host, w, None, form.message.trim().to_owned(), options).await?;
     }
     let repo = match created.clone() {
@@ -185,9 +195,18 @@ async fn share_steps(
         }
     };
     let remote = form.remote.trim().to_owned();
-    if !has_remote {
-        vcs::vcs_edit_remote(host, w, None, RemoteEdit::Add { name: remote.clone(), url: repo.clone_url.clone() })
-            .await?;
+    match has_remote {
+        None => {
+            vcs::vcs_edit_remote(host, w, None, RemoteEdit::Add { name: remote.clone(), url: repo.clone_url.clone() })
+                .await?;
+        }
+        Some(url) if url == repo.clone_url => {}
+        Some(url) => {
+            return Err(IdeError::invalid(format!(
+                "Remote {remote} points to {url}, not to {}. Remove it or pick another remote name.",
+                repo.clone_url
+            )));
+        }
     }
     let push = RemoteOp::PushBranch {
         branch: head.clone(),
@@ -221,6 +240,8 @@ pub struct ShareDialog {
     error: Option<String>,
     shared: Option<RemoteRepo>,
     files: Option<Vec<String>>,
+    init_root: Option<PathBuf>,
+    started: bool,
     resume: Option<RemoteRepo>,
     task: Option<Task<()>>,
 }
@@ -301,6 +322,8 @@ impl ShareDialog {
             error: None,
             shared: None,
             files: None,
+            init_root: None,
+            started: false,
             resume: None,
             task: None,
         };
@@ -446,6 +469,9 @@ impl ShareDialog {
                 || git.info.as_ref().is_some_and(|i| i.head_commit.is_none()));
         (self.sharing, self.error) = (true, None);
         if initial {
+            if !matches!(git.repo, super::RepoState::Repo) {
+                self.init_root = git.key.clone();
+            }
             let task = self.git.update(cx, |g, cx| g.share_files(self.forge.clone(), form, cx));
             self.task = Some(cx.spawn_in(window, async move |this, cx| {
                 let result = task.await;
@@ -462,6 +488,7 @@ impl ShareDialog {
             }));
             return cx.notify();
         }
+        self.started = true;
         let task = self.git.update(cx, |g, cx| g.share(self.forge.clone(), form, cx));
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -483,6 +510,14 @@ impl ShareDialog {
             .ok();
         }));
         cx.notify();
+    }
+}
+
+impl Drop for ShareDialog {
+    fn drop(&mut self) {
+        if let Some(root) = self.init_root.take().filter(|_| !self.started) {
+            std::fs::remove_dir_all(root.join(".git")).ok();
+        }
     }
 }
 
@@ -561,21 +596,25 @@ impl Render for ShareDialog {
             .child(field("Description:", &self.description))
             .when(initial, |d| d.child(field("Initial commit:", &self.message)))
             .when_some(self.files.clone(), |d, files| {
-                let shown = files.iter().take(12).cloned().collect::<Vec<_>>();
                 d.child(
                     div()
                         .flex()
                         .flex_col()
                         .text_size(metrics::fs_small())
+                        .child(div().text_color(p.fg_secondary).child(format!(
+                            "{} files will be committed and pushed. Share again to continue:",
+                            files.len()
+                        )))
                         .child(
-                            div()
-                                .text_color(p.fg_secondary)
-                                .child(format!("{} files will be committed and pushed. Share again to continue:", files.len())),
-                        )
-                        .children(shown.into_iter().map(|f| div().text_color(p.fg_muted).child(f)))
-                        .when(files.len() > 12, |d| {
-                            d.child(div().text_color(p.fg_muted).child(format!("and {} more", files.len() - 12)))
-                        }),
+                            div().id("share-files").max_h(px(160.)).overflow_y_scroll().children(
+                                files.into_iter().enumerate().map(|(i, f)| {
+                                    div()
+                                        .debug_selector(move || format!("share-file-{i}"))
+                                        .text_color(p.fg_muted)
+                                        .child(f)
+                                }),
+                            ),
+                        ),
                 )
             })
             .child(
