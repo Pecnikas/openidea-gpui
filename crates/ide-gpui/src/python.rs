@@ -817,10 +817,10 @@ fn module_of(file: &str) -> String {
 }
 
 /// The arguments of a unittest or doctest run that runs only the tests at `failed` (tree paths), or
-/// `None` when it is neither. unittest: a `-k` pattern per test in place of the run's own, matching the
-/// whole id (`*module.Class.test`) so `test_a` does not also run `test_ab`; a failed class or module
-/// fixture runs all of its tests. doctest: `file::Object` per object, the whole file for its module
-/// docstring, the run's options kept.
+/// `None` when it is neither. unittest: a `-k` pattern per test in place of the run's own, matching exactly
+/// the whole id (`[m*]odule.Class.test`: a pattern without `*` would match any id containing it); a failed
+/// class or module fixture runs all of its tests (`module.Class.*`). doctest: `file::Object` per object, the
+/// whole file for its module docstring, the run's options kept.
 pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
     if module_at(args, "unittest").is_some() {
         let mut kept = Vec::new();
@@ -835,12 +835,17 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
         }
         let mut ids: Vec<String> = Vec::new();
         for p in failed {
-            let id = p.iter().take(3).cloned().collect::<Vec<_>>().join(".") + if p.len() < 3 { ".*" } else { "" };
+            let id = p.iter().take(3).cloned().collect::<Vec<_>>().join(".");
+            let id = match id.chars().next() {
+                _ if p.len() < 3 => format!("{id}.*"),
+                Some(first) => format!("[{first}*]{}", &id[first.len_utf8()..]),
+                None => continue,
+            };
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
-        kept.extend(ids.into_iter().flat_map(|id| ["-k".to_owned(), format!("*{id}")]));
+        kept.extend(ids.into_iter().flat_map(|id| ["-k".to_owned(), id]));
         return Some(kept);
     }
     let at = module_at(args, "doctest")?;
@@ -1502,7 +1507,7 @@ mod tests {
         let rerun = rerun_args(&args(&["-m", "unittest", "discover", "-k", "old"]), &failed).unwrap();
         assert_eq!(
             rerun,
-            args(&["-m", "unittest", "discover", "-k", "*tests.test_a.ATest.test_x", "-k", "*tests.test_b.*"])
+            args(&["-m", "unittest", "discover", "-k", "[t*]ests.test_a.ATest.test_x", "-k", "tests.test_b.*"])
         );
 
         let docs = [
@@ -1515,6 +1520,20 @@ mod tests {
             rerun_args(&args(&["-m", "doctest", "-o", "ELLIPSIS", "-v", "shop/money.py", "calc.py"]), &docs).unwrap();
         assert_eq!(rerun, args(&["-m", "doctest", "-o", "ELLIPSIS", "-v", "shop/money.py", "calc.py::double"]));
         assert_eq!(rerun_args(&args(&["-m", "pytest"]), &docs), None);
+    }
+
+    #[test]
+    fn a_unittest_rerun_runs_only_the_failed_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let case =
+            "import unittest\n\nclass C(unittest.TestCase):\n    def test_x(self):\n        print('ran', __name__)\n";
+        std::fs::write(dir.path().join("test_api.py"), case).unwrap();
+        std::fs::write(dir.path().join("test_other_test_api.py"), case).unwrap();
+        let failed = ["test_api".to_owned(), "C".to_owned(), "test_x".to_owned()];
+        let args = rerun_args(&["-m".to_owned(), "unittest".to_owned()], &[&failed.to_vec()]).unwrap();
+        let out = std::process::Command::new("python3").args(&args).current_dir(dir.path()).output().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert!(out.contains("ran test_api\n") && !out.contains("test_other_test_api"), "{args:?}: {out}");
     }
 
     fn debugpy(module: Option<&str>, args: &[&str]) -> LaunchConfig {
