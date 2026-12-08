@@ -132,7 +132,11 @@ struct Parser<'a> {
     src: &'a [char],
     at: usize,
     uses_package: bool,
+    depth: usize,
 }
+
+/// How deep `(` and `-` may nest before a pasted wall of them is refused.
+const MAX_DEPTH: usize = 64;
 
 impl Parser<'_> {
     fn peek(&mut self) -> Option<char> {
@@ -183,6 +187,16 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Result<Node, String> {
+        if self.depth >= MAX_DEPTH {
+            return Err("Query nested too deeply".into());
+        }
+        self.depth += 1;
+        let node = self.unary_inner();
+        self.depth -= 1;
+        node
+    }
+
+    fn unary_inner(&mut self) -> Result<Node, String> {
         match self.peek() {
             Some('-') | Some('!') => {
                 self.at += 1;
@@ -334,7 +348,7 @@ impl Filter {
 /// Parses and compiles a query.
 pub fn compile(query: &str) -> Filter {
     let chars: Vec<char> = query.trim().chars().collect();
-    let mut parser = Parser { src: &chars, at: 0, uses_package: false };
+    let mut parser = Parser { src: &chars, at: 0, uses_package: false, depth: 0 };
     match parser.parse() {
         Ok(node) => Filter { node, error: None, uses_package: parser.uses_package },
         Err(error) => Filter { node: None, error: Some(error), uses_package: false },
@@ -396,6 +410,13 @@ mod tests {
         assert_eq!(kept("!tag:chatty & level:w,e"), ["Tile failed: two words"]);
         assert_eq!(kept("tag:glide|tag:flutter"), ["loaded image", "Tile failed: two words"]);
         assert_eq!(kept("(tag:glide | tag:flutter) -level:e"), ["loaded image"]);
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error_not_a_stack_overflow() {
+        let filter = compile(&format!("{}a{}", "(".repeat(5000), ")".repeat(5000)));
+        assert!(filter.error.is_some());
+        assert!(compile(&format!("{}a{}", "(".repeat(10), ")".repeat(10))).error.is_none());
     }
 
     #[test]
