@@ -1460,3 +1460,34 @@ fn a_go_core_dump_configuration_opens_the_dump_at_the_crash(cx: &mut TestAppCont
     let d = dbg.clone();
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
 }
+
+#[gpui_kit::test]
+fn a_rerun_runs_the_before_launch_steps_again(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    write_project(&rig);
+    let dir = rig.project().canonicalize().unwrap();
+    let marker = dir.join("steps.log");
+    let script = dir.join("step.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho step >> '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut config = config(&["run", "--target-dir", "target"]);
+    config.extras.before_launch.push(ide_run::BeforeLaunchTask {
+        kind: "command".into(),
+        target: script.display().to_string(),
+        project_dir: None,
+    });
+    let steps = || std::fs::read_to_string(&marker).map_or(0, |t| t.lines().count());
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the first session to end", |cx| d.read_with(cx, |d, _| d.can_rerun() && !d.is_live()));
+    assert_eq!(steps(), 1);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.rerun(cx)));
+    rig.until("the step before the rerun", |_| steps() == 2);
+}

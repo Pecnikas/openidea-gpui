@@ -1482,6 +1482,15 @@ impl Debugger {
 
     /// Debugs `config`, or the configuration the Run picker shows.
     pub fn start_with(&mut self, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
+        self.start_config(config, false, cx)
+    }
+
+    /// Debugs `config` whose before launch steps have just run; the session keeps them for a rerun.
+    pub fn start_after_steps(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        self.start_config(Some(config), true, cx)
+    }
+
+    fn start_config(&mut self, config: Option<ide_run::RunConfig>, steps_done: bool, cx: &mut Context<Self>) {
         if self.starting {
             return;
         }
@@ -1499,7 +1508,7 @@ impl Debugger {
             return self.fail("No run configuration selected.".into(), cx);
         };
         let config = crate::swift::for_debug(config);
-        if !config.extras.before_launch.is_empty() {
+        if !steps_done && !config.extras.before_launch.is_empty() {
             // The steps run first (a build, another configuration); the session starts when they succeed.
             return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
         }

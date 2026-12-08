@@ -223,7 +223,7 @@ impl Run {
     pub fn debug_active(&mut self, cx: &mut Context<Self>) {
         let Some(config) = self.tabs.get(self.active).map(|t| t.config.clone()) else { return };
         if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
-            cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+            cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_after_steps(config, cx)));
         }
     }
 
@@ -683,7 +683,6 @@ impl Run {
 
     fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
         if job.debug {
-            config.extras.before_launch.clear();
             if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
                 cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
             }
