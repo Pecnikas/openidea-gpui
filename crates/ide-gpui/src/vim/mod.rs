@@ -22,7 +22,7 @@ struct State {
     engine: Vim,
     rc: Option<PathBuf>,
     loaded: bool,
-    focused: Option<Entity<EditorState>>,
+    focused: Option<WeakEntity<EditorState>>,
     _intercept: Option<Subscription>,
 }
 
@@ -189,8 +189,11 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if !state.read(cx).focus_handle(cx).is_focused(window) {
         return;
     }
-    if let Some(was) = cx.global_mut::<State>().focused.replace(state.clone()).filter(|was| *was != state) {
-        flush(&was, window, cx);
+    let weak = state.downgrade();
+    if let Some(was) = cx.global_mut::<State>().focused.replace(weak.clone()).filter(|was| *was != weak) {
+        if let Some(was) = was.upgrade() {
+            flush(&was, window, cx);
+        }
         cx.global_mut::<State>().engine.leave_editor();
     }
     let Some(key) = key_name(&event.keystroke) else {

@@ -214,8 +214,9 @@ impl Vim {
         self.cur = selection.start.min(text.len());
         self.history = None;
         self.action = None;
+        let insert = self.mode == Mode::Insert;
         for k in std::mem::take(&mut self.typed) {
-            if k.chars().count() == 1 {
+            if insert && k.chars().count() == 1 {
                 self.insert_text(&k);
             }
         }
@@ -1300,6 +1301,11 @@ mod tests {
         vim.leave_editor();
         assert_eq!(vim.mode, Mode::Insert);
         assert!(vim.flush("j", 1..1).is_none());
+        vim.set_maps(mapped("gd", "x", MapMode::Normal));
+        vim.mode = Mode::Normal;
+        assert!(vim.key("g", "abc", 0..0, false).handled);
+        assert_eq!(vim.flush("abc", 0..0).unwrap().edit, None);
+        assert!(vim.flush("abc", 0..0).is_none());
         vim.mode = Mode::Visual;
         vim.leave_editor();
         assert_eq!(vim.mode, Mode::Normal);
