@@ -1685,13 +1685,15 @@ impl Render for AgentPanel {
                         }),
                     None if self.pinned.is_some() => d.child(div().flex_1().text_color(p.fg_muted).child("Agent task")),
                     None => d
-                        .child(div().flex_1().text_color(p.fg_strong).child(if self.settings.is_some() {
-                            "Agent Settings"
-                        } else if self.import.is_some() {
-                            "Import Sessions"
-                        } else {
-                            "Agent tasks"
-                        }))
+                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(
+                            if self.settings.is_some() {
+                                "Agent Settings"
+                            } else if self.import.is_some() {
+                                "Import Sessions"
+                            } else {
+                                "Agent tasks"
+                            },
+                        ))
                         .child(
                             Button::new("agent-provider")
                                 .debug_selector(|| "agent-provider".into())

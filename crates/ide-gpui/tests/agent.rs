@@ -1339,7 +1339,6 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     a.wait("the reset", |p| p.providers.iter().any(|q| q.id == "codex" && !q.command_overridden));
     assert_eq!(codex(&a).program.rsplit('/').next(), Some("codex"));
 
-    // Sign In runs the agent's sign-in in a Terminal tab.
     // Sign In runs the agent's sign-in (`codex login`) in a Terminal tab.
     let fake = a.rig.dir.path().join("fake-codex");
     std::fs::write(&fake, "#!/bin/sh\necho \"signing in with $*\"\n").unwrap();
