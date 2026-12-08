@@ -67,8 +67,8 @@ fn a_native_watchpoint_is_gone_when_the_session_ends(cx: &mut TestAppContext) {
     let bps = breakpoints(&mut rig);
     rig.cx.update(|_, cx| {
         bps.update(cx, |b, cx| {
-            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", cx);
-            b.add_watchpoint("a.B#f".into(), "f".into(), "write", cx);
+            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", Some("lldb-dap".into()), cx);
+            b.add_watchpoint("a.B#f".into(), "f".into(), "write", Some("java-debug".into()), cx);
             b.set_live(true, cx);
             b.set_live(false, cx);
         })

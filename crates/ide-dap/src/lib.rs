@@ -109,6 +109,10 @@ pub struct FunctionBreakpoint {
 #[serde(rename_all = "camelCase")]
 pub struct DataBreakpoint {
     pub data_id: String,
+    /// The adapter whose `dataBreakpointInfo` gave `data_id`; only its sessions (or another JVM adapter's, whose ids
+    /// are `Class#field` too) get the watchpoint. `None`: every session's.
+    #[serde(default)]
+    pub adapter: Option<String>,
     /// `read`, `write` or `readWrite` (adapter default when unset).
     pub access_type: Option<String>,
     pub condition: Option<String>,
@@ -773,6 +777,13 @@ fn unsent(breakpoints: &[Breakpoint]) -> Vec<BreakpointState> {
             message: (!b.enabled).then(|| "Disabled".to_owned()),
         })
         .collect()
+}
+
+/// Whether a session of `adapter` takes the watchpoint `b`: the adapter that made its id, or one of the same family
+/// (the JVM adapters share `Class#field` ids).
+pub fn data_breakpoint_for(b: &DataBreakpoint, adapter: &str) -> bool {
+    let family = |a: &str| if matches!(a, "java-debug" | "kotlin-debug-adapter") { "jvm" } else { a }.to_owned();
+    b.adapter.as_deref().is_none_or(|a| family(a) == family(adapter))
 }
 
 /// States for breakpoints no session has verified yet.
@@ -2593,19 +2604,28 @@ impl DebugManager {
         list: Vec<DataBreakpoint>,
     ) -> IdeResult<Vec<BreakpointState>> {
         self.breakpoints.lock().entry(owner.to_owned()).or_default().data = list.clone();
-        let mut result = None;
+        let mut result: Vec<Option<BreakpointState>> = vec![None; list.len()];
         for s in self.configured_sessions(owner) {
             if !s.supports("supportsDataBreakpoints") {
                 continue;
             }
-            match s.send_data_breakpoints(&list).await {
+            let (at, mine): (Vec<usize>, Vec<DataBreakpoint>) = list
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| data_breakpoint_for(b, &s.adapter))
+                .map(|(i, b)| (i, b.clone()))
+                .unzip();
+            match s.send_data_breakpoints(&mine).await {
                 Ok(states) => {
-                    result.get_or_insert(states);
+                    for (i, state) in at.into_iter().zip(states) {
+                        result[i].get_or_insert(state);
+                    }
                 }
                 Err(e) => tracing::debug!("setDataBreakpoints on session {} failed: {e}", s.id.0),
             }
         }
-        Ok(result.unwrap_or_else(|| unverified(list.iter().map(|b| b.enabled))))
+        let fallback = unverified(list.iter().map(|b| b.enabled));
+        Ok(result.into_iter().zip(fallback).map(|(state, none)| state.unwrap_or(none)).collect())
     }
 
     /// Whether (and how) `name` in the variables container `container` can be watched.

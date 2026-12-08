@@ -335,6 +335,7 @@ async fn a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_sh
     let id = info.data_id.expect("p.x can be watched");
     let watch = DataBreakpoint {
         data_id: id,
+        adapter: None,
         access_type: Some("write".into()),
         condition: None,
         hit_condition: None,

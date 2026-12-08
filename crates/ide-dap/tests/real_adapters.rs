@@ -479,6 +479,7 @@ async fn scenario(case: &Case) -> Result<Vec<String>, String> {
             Some(data_id) => {
                 let wp = DataBreakpoint {
                     data_id: data_id.clone(),
+                    adapter: None,
                     access_type: Some("write".into()),
                     condition: None,
                     hit_condition: None,

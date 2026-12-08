@@ -1451,6 +1451,7 @@ impl Debugger {
             (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
         let Some(name) = names.last().cloned() else { return };
         let label = watch_label(&names);
+        let adapter = Some(s.adapter.clone()).filter(|a| !a.is_empty());
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             ops::debug::debug_data_breakpoint_info(&host, id, container, name, frame).await
         });
@@ -1461,7 +1462,7 @@ impl Debugger {
                 let problem = match info {
                     Ok(info) => match info.data_id {
                         Some(data) if info.access_types.is_empty() || info.access_types.iter().any(|a| a == access) => {
-                            breakpoints.update(cx, |b, cx| b.add_watchpoint(data, label, access, cx));
+                            breakpoints.update(cx, |b, cx| b.add_watchpoint(data, label, access, adapter, cx));
                             return;
                         }
                         Some(_) => format!("{label} cannot be watched for reads"),

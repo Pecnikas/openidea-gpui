@@ -89,6 +89,9 @@ pub struct FunctionBp {
 #[serde(rename_all = "camelCase")]
 pub struct Watchpoint {
     pub data_id: String,
+    /// The adapter that gave `data_id` (`None` in lists saved before it was kept: every session's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
     /// What the user watched, as Variables showed it (`p.x`).
     pub label: String,
     pub access: String,
@@ -665,12 +668,21 @@ impl Breakpoints {
         self.others_changed(cx);
     }
 
-    /// Adds a watchpoint, or gives the one on the same data the new access.
-    pub fn add_watchpoint(&mut self, data_id: String, label: String, access: &str, cx: &mut Context<Self>) {
+    /// Adds a watchpoint from `adapter`'s sessions, or gives the one on the same data the new access.
+    pub fn add_watchpoint(
+        &mut self,
+        data_id: String,
+        label: String,
+        access: &str,
+        adapter: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let list = &mut self.others.watchpoints;
-        match list.iter_mut().find(|w| w.data_id == data_id) {
+        match list.iter_mut().find(|w| w.data_id == data_id && w.adapter == adapter) {
             Some(w) => (w.access, w.enabled) = (access.to_owned(), true),
-            None => list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, state: None }),
+            None => {
+                list.push(Watchpoint { data_id, adapter, label, access: access.to_owned(), enabled: true, state: None })
+            }
         }
         self.others_changed(cx);
     }
@@ -679,7 +691,7 @@ impl Breakpoints {
     pub fn toggle_watchpoint(&mut self, data_id: String, label: String, cx: &mut Context<Self>) {
         match self.others.watchpoints.iter().position(|w| w.data_id == data_id) {
             Some(at) => self.remove_watchpoint(at, cx),
-            None => self.add_watchpoint(data_id, label, "write", cx),
+            None => self.add_watchpoint(data_id, label, "write", Some("java-debug".into()), cx),
         }
     }
 
@@ -759,6 +771,7 @@ impl Breakpoints {
                 .iter()
                 .map(|w| ide_dap::DataBreakpoint {
                     data_id: w.data_id.clone(),
+                    adapter: w.adapter.clone(),
                     access_type: Some(w.access.clone()),
                     condition: None,
                     hit_condition: None,
@@ -819,6 +832,7 @@ mod tests {
         let file = dir.path().join("watchpoints.json");
         let watch = |id: &str| Watchpoint {
             data_id: id.into(),
+            adapter: None,
             label: "x".into(),
             access: "write".into(),
             enabled: true,

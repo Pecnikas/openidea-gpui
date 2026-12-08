@@ -1977,6 +1977,23 @@ fn function_bp(name: &str, enabled: bool) -> FunctionBreakpoint {
     FunctionBreakpoint { name: name.into(), condition: None, hit_condition: None, enabled }
 }
 
+#[test]
+fn a_watchpoint_goes_to_sessions_of_the_adapter_that_made_it() {
+    let watch = |adapter: Option<&str>| DataBreakpoint {
+        data_id: "x".into(),
+        adapter: adapter.map(str::to_owned),
+        access_type: None,
+        condition: None,
+        hit_condition: None,
+        enabled: true,
+    };
+    assert!(data_breakpoint_for(&watch(Some("lldb-dap")), "lldb-dap"));
+    assert!(!data_breakpoint_for(&watch(Some("lldb-dap")), "java-debug"));
+    assert!(!data_breakpoint_for(&watch(Some("java-debug")), "codelldb"));
+    assert!(data_breakpoint_for(&watch(Some("java-debug")), "kotlin-debug-adapter"));
+    assert!(data_breakpoint_for(&watch(None), "codelldb"));
+}
+
 #[tokio::test]
 async fn function_and_data_breakpoints_are_stored_and_sent() {
     let h = harness(Script::default());
@@ -1985,6 +2002,7 @@ async fn function_and_data_breakpoints_are_stored_and_sent() {
     assert!(!states[0].verified && states[1].message.as_deref() == Some("Disabled"), "no session yet");
     let watch = DataBreakpoint {
         data_id: "Req#count".into(),
+        adapter: None,
         access_type: Some("write".into()),
         condition: None,
         hit_condition: Some("2".into()),
