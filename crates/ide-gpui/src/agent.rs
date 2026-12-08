@@ -2,6 +2,7 @@
 //! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
 //! and the session's skills and memory.
 
+mod ask;
 mod compose;
 pub mod composer;
 pub mod organize;
@@ -256,6 +257,8 @@ pub struct AgentPanel {
     recall: Option<usize>,
     /// The `!` command running.
     pub shell: Option<ide_core::RequestId>,
+    /// Answers in progress on open question and form cards, by task and entry.
+    drafts: HashMap<(String, usize), ask::Draft>,
     _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
@@ -349,6 +352,7 @@ impl AgentPanel {
             sent: Vec::new(),
             recall: None,
             shell: None,
+            drafts: HashMap::new(),
             _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
@@ -1352,18 +1356,18 @@ impl AgentPanel {
                 )
                 .into_any_element()
             }
+            AgentEntry::Permission { id, title, form: Some(form), chosen, .. } => {
+                base.child(self.form_card(index, *id, title, form, chosen.as_deref(), cx)).into_any_element()
+            }
+            AgentEntry::Permission { title, questions, chosen, .. } if !questions.is_empty() => {
+                base.child(self.question_card(index, title, questions, chosen.as_deref(), cx)).into_any_element()
+            }
             AgentEntry::Permission { id, title, options, chosen, command, .. } => {
                 self.permission(task, *id, title, command.as_deref(), options, chosen.as_deref(), base, cx)
             }
-            AgentEntry::Question { title, chosen, .. } => base
-                .child(small(
-                    match chosen {
-                        Some(answer) => format!("{title} \u{2014} {answer}"),
-                        None => title.clone(),
-                    },
-                    p.fg_secondary,
-                ))
-                .into_any_element(),
+            AgentEntry::Question { title, questions, chosen, .. } => {
+                base.child(self.question_card(index, title, questions, chosen.as_deref(), cx)).into_any_element()
+            }
             AgentEntry::Error { message } => base.text_color(p.danger).child(message.clone()).into_any_element(),
         }
     }
@@ -1467,9 +1471,10 @@ impl Focusable for AgentPanel {
 }
 
 impl Render for AgentPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_rows(cx);
         self.mark_shown_read(cx);
+        self.prepare_drafts(window, cx);
         let p = *theme::palette(cx);
         let selected = self.selected.as_deref().and_then(|id| self.task(id)).cloned();
         let provider_name = self

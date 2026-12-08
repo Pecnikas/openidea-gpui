@@ -492,3 +492,101 @@ fn a_worktree_task_starts_from_the_chosen_branch(cx: &mut TestAppContext) {
     assert!(task.cwd.0.join("README.md").exists());
     assert_eq!(task.base.as_deref(), Some("feature"));
 }
+
+/// The index of the first unanswered question or form in the shown task.
+fn open_ask(a: &AgentRig) -> Option<usize> {
+    a.entries().iter().position(|e| match e {
+        AgentEntry::Permission { questions, form, chosen: None, .. } => !questions.is_empty() || form.is_some(),
+        AgentEntry::Question { chosen: None, .. } => true,
+        _ => false,
+    })
+}
+
+fn wait_ask(a: &mut AgentRig, what: &str) -> usize {
+    a.wait(what, |p| {
+        p.selected.as_ref().and_then(|id| p.entries.get(id)).is_some_and(|e| {
+            e.iter().any(|e| match e {
+                AgentEntry::Permission { questions, form, chosen: None, .. } => !questions.is_empty() || form.is_some(),
+                AgentEntry::Question { chosen: None, .. } => true,
+                _ => false,
+            })
+        })
+    });
+    rig::refresh(a.cx());
+    open_ask(a).unwrap()
+}
+
+/// #248: the agent's questions are answered by picking options (with the mouse or number keys and Enter) or skipped;
+/// a non-blocking question is answered while the turn runs; a form is filled in and submitted, or declined.
+#[gpui_kit::test]
+fn questions_and_forms_are_answered_in_the_conversation(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+
+    // AskUserQuestion: Blue is clicked, then 1 picks Red instead and Enter submits; the agent names the answer.
+    a.send("ask");
+    let i = wait_ask(&mut a, "the question");
+    assert!(rig::shown(a.cx(), &format!("agent-question-{i}-0-1")));
+    click(a.cx(), &format!("agent-question-{i}-0-1"));
+    a.cx().simulate_keystrokes("1 enter");
+    a.settled("the answered question");
+    assert!(said(&a, "Red"), "{:?}", a.replies());
+    assert!(!said(&a, "Blue"), "{:?}", a.replies());
+    let answered = a.entries()[i].clone();
+    assert!(matches!(answered, AgentEntry::Permission { chosen: Some(_), .. }), "{answered:?}");
+
+    // Skip answers without a choice.
+    a.send("ask");
+    let i = wait_ask(&mut a, "the second question");
+    click(a.cx(), &format!("agent-question-skip-{i}"));
+    a.settled("the skipped question");
+    assert!(said(&a, "reject"), "{:?}", a.replies());
+
+    // A non-blocking question is answered while the turn runs, and the agent gets the answer.
+    a.send("async 80");
+    let i = wait_ask(&mut a, "the async question");
+    assert_eq!(a.status(), Some(AgentStatus::Running));
+    click(a.cx(), &format!("agent-question-{i}-0-1"));
+    click(a.cx(), &format!("agent-question-submit-{i}"));
+    a.wait("the answer", |p| {
+        p.selected
+            .as_ref()
+            .and_then(|id| p.entries.get(id))
+            .is_some_and(|e| replies(e).iter().any(|r| r.contains("Answer:") && r.contains("Blue")))
+    });
+    assert_eq!(a.status(), Some(AgentStatus::Running), "answered while the turn runs");
+    a.settled("the async turn");
+
+    // Skip marks it Skipped.
+    a.send("async 20");
+    let i = wait_ask(&mut a, "the second async question");
+    click(a.cx(), &format!("agent-question-skip-{i}"));
+    a.wait("skipped", |p| {
+        p.selected
+            .as_ref()
+            .and_then(|id| p.entries.get(id))
+            .and_then(|e| e.get(i))
+            .is_some_and(|e| matches!(e, AgentEntry::Question { chosen: Some(c), .. } if c == "Skipped"))
+    });
+    a.settled("the second async turn");
+
+    // A form: Submit waits for the required name; the answers reach the agent.
+    a.send("form");
+    let i = wait_ask(&mut a, "the form");
+    click(a.cx(), &format!("agent-form-submit-{i}"));
+    assert_eq!(open_ask(&a), Some(i), "a required field is empty");
+    click(a.cx(), &format!("agent-form-{i}-0"));
+    a.cx().simulate_input("demo");
+    click(a.cx(), &format!("agent-form-{i}-1-large"));
+    click(a.cx(), &format!("agent-form-submit-{i}"));
+    a.settled("the submitted form");
+    let form = a.replies().into_iter().rfind(|r| r.contains("Form:")).unwrap();
+    assert!(form.contains("accept") && form.contains("demo") && form.contains("large"), "{form}");
+
+    // Decline answers `decline`.
+    a.send("form");
+    let i = wait_ask(&mut a, "the second form");
+    click(a.cx(), &format!("agent-form-decline-{i}"));
+    a.settled("the declined form");
+    let form = a.replies().into_iter().rfind(|r| r.contains("Form:")).unwrap();
+    assert!(form.contains("decline"), "{form}");
+}

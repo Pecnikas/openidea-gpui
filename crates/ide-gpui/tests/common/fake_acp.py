@@ -13,11 +13,14 @@ The first word of a prompt picks what the agent does:
 - `slow [n]`: streams `tick 1`… `tick n` (default 40) 0.1 s apart; stops early when cancelled.
 - `ask`: an AskUserQuestion permission (which colour?), then "You picked <answer>.".
 - `form`: an elicitation form (name, size), then "Form: <answer>".
+- `async [n]`: asks a non-blocking question (which colour?) and keeps working like `slow`; the reply,
+  steered into the turn or sent after it, is answered "Answer: <reply>".
 - `usage`: reports a context window use of 1200 of 200000 tokens, then replies.
 - `fail`: the prompt fails with an error.
 
 Every session offers slash commands (`/review`, `/explain <topic>`) and three settings (model,
-mode, effort). Every message it receives goes to the file named by its first argument (or FAKE_ACP_LOG) when given.
+mode, effort). It can fork a session, roll back turns, and take messages into a running turn (an
+`echo` one is answered there). Every message it receives goes to the file named by its first argument (or FAKE_ACP_LOG) when given.
 """
 import json
 import os
@@ -112,6 +115,7 @@ def answer(message):
                 "loadSession": True,
                 "promptCapabilities": {"image": True, "embeddedContext": True},
                 "sessionCapabilities": {"fork": {}},
+                "_meta": {"openidea": {"rollback": True, "steer": True}},
             },
             "agentInfo": {"name": NAME, "version": "1.2.3"},
             "authMethods": [],
@@ -121,6 +125,13 @@ def answer(message):
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
         update("scripted-1", {"sessionUpdate": "available_commands_update", "availableCommands": COMMANDS})
         return
+    elif method == "_openidea/rollback":
+        result = {}
+    elif method == "_openidea/steer":
+        params = message["params"]
+        texts = [b.get("text", "") for b in params.get("prompt") or [] if b.get("type") == "text"]
+        reply_to(params["sessionId"], texts[-1].strip() if texts else "")
+        result = {}
     elif method == "session/fork":
         result = {"sessionId": "scripted-fork", "configOptions": config_options()}
     elif method in ("session/load", "session/resume"):
@@ -259,6 +270,35 @@ def form(session):
     say(session, "Form: " + json.dumps(reply.get("result")))
 
 
+QUESTION_REPLY = "<send_user_message_question_reply>"
+
+
+def reply_to(session, text):
+    """Answers a message that joined a running turn, or a question reply."""
+    if text.startswith(QUESTION_REPLY):
+        say(session, "Answer: " + text[len(QUESTION_REPLY):].split("<")[0].strip())
+    elif text.startswith("echo "):
+        say(session, "You said: " + text[5:])
+    else:
+        say(session, "Noted: " + text)
+
+
+asked = 0
+
+
+def ask_async(session, rest):
+    global asked
+    asked += 1
+    update(session, {"sessionUpdate": "user_question", "id": f"aq{asked}", "title": "A quick question", "questions": [{
+        "answerKey": "colour",
+        "header": "Colour",
+        "question": "Which colour?",
+        "multiSelect": False,
+        "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cool"}],
+    }]})
+    return slow(session, rest)
+
+
 def prompt(message):
     session = message["params"]["sessionId"]
     blocks = message["params"].get("prompt") or []
@@ -288,6 +328,10 @@ def prompt(message):
         stop = slow(session, rest)
     elif word == "ask":
         ask(session)
+    elif word == "async":
+        stop = ask_async(session, rest)
+    elif text.startswith(QUESTION_REPLY):
+        reply_to(session, text)
     elif word == "form":
         form(session)
     elif word == "usage":
