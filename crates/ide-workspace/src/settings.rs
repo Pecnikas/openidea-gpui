@@ -225,13 +225,6 @@ fn try_merge(merged: &mut Json, layer: Json) -> Result<(), String> {
             base_servers.remove(name);
         }
     }
-    // JSON Schema mappings add up across layers, so a project's own do not hide the user's.
-    let mut layer = layer;
-    if let (Some(Json::Array(base)), Some(Json::Array(own))) =
-        (candidate.get("jsonSchemas"), layer.get_mut("jsonSchemas"))
-    {
-        own.splice(0..0, base.iter().cloned());
-    }
     deep_merge(&mut candidate, layer);
     serde_json::from_value::<Settings>(candidate.clone()).map_err(|e| e.to_string())?;
     *merged = candidate;

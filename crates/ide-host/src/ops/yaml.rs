@@ -484,7 +484,7 @@ fn owner(root: &Path, path: &Path) -> PathBuf {
     member.unwrap_or_else(|| root.to_path_buf())
 }
 
-/// The project's own mappings with `choice` for `rel`; the user's apply on top when settings merge.
+/// The project's own mappings with `choice` for `rel`.
 fn chosen_mappings(store: &ide_workspace::SettingsStore, rel: &str, choice: &SchemaChoice) -> Vec<JsonSchemaMapping> {
     with_choice(store.layer(ide_workspace::SettingsScope::Project).json_schemas, rel, choice)
 }
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_stays_in_the_project_and_the_inherited_mappings_still_apply() {
+    fn a_choice_writes_only_the_project_mappings_and_the_choice() {
         let config = tempfile::tempdir().unwrap();
         std::fs::write(
             config.path().join("settings.toml"),
@@ -672,10 +672,6 @@ mod tests {
         let choice = SchemaChoice::Schema { name: "CI".into(), uri: "ci.json".into() };
         let own = chosen_mappings(&store, "ci.yml", &choice);
         assert_eq!(own.iter().map(|m| m.files.clone()).collect::<Vec<_>>(), [["ci.yml"]]);
-        store.set(ide_workspace::SettingsScope::Project, "jsonSchemas", serde_json::to_value(&own).unwrap()).unwrap();
-        let files = |s: Vec<JsonSchemaMapping>| s.into_iter().flat_map(|m| m.files).collect::<Vec<_>>();
-        assert_eq!(files(store.layer(ide_workspace::SettingsScope::Project).json_schemas), ["ci.yml"]);
-        assert_eq!(files(store.effective().json_schemas), ["deploy/*.yaml", "ci.yml"]);
     }
 
     #[test]
