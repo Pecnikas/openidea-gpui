@@ -75,7 +75,11 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // Load selection in IRB console (the Python console's shortcut)
-        KeyBinding::new("alt-shift-e", crate::irb::ExecuteSelectionInIrbConsole, ed),
+        KeyBinding::new(
+            "alt-shift-e",
+            crate::irb::ExecuteSelectionInIrbConsole,
+            Some("RubyEditor > Input && mode == editor"),
+        ),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),
