@@ -1241,7 +1241,8 @@ pub fn warm_node_version() {
     }
 }
 
-/// Runs a TypeScript file from the folder of its nearest `package.json`, with the runtime of [`ts_runtime`].
+/// Runs a TypeScript file from the folder of its nearest `package.json`, with the runtime of [`ts_runtime`]; it never
+/// waits for `node --version`, which [`warm_node_version`] asks for.
 pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let dir = file.parent()?;
     let depth = Path::new(rel).components().count();
@@ -1251,7 +1252,7 @@ pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
     let bin = |name: &str| {
         package.ancestors().take_while(inside).map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file())
     };
-    let (command, args) = match ts_runtime(node_version(), bin("tsx"), bin("ts-node")) {
+    let (command, args) = match ts_runtime(NODE_VERSION.get().and_then(|v| v.as_deref()), bin("tsx"), bin("ts-node")) {
         TsRuntime::Node => ("node".to_owned(), vec![arg]),
         TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
         TsRuntime::Runner(path) => (path.to_string_lossy().into_owned(), vec![arg]),
@@ -1670,6 +1671,23 @@ mod tests {
         let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
         assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(project.join("src")));
         assert!(!c.command.starts_with(dir.path().to_str().unwrap()), "{}", c.command);
+        let local = project.join("node_modules/.bin/tsx");
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        std::fs::write(&local, "").unwrap();
+        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
+        assert_eq!(c.command, local.to_string_lossy());
+    }
+
+    #[test]
+    fn a_script_with_an_unknown_node_version_runs_through_npx_without_asking_node() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        let file = dir.path().join("src/a.ts");
+        std::fs::write(&file, "").unwrap();
+        assert!(NODE_VERSION.get().is_none());
+        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
+        assert_eq!((c.command.as_str(), c.args.first().map(String::as_str)), ("npx", Some("tsx")));
+        assert!(NODE_VERSION.get().is_none());
     }
 
     #[test]

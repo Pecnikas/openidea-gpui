@@ -1088,7 +1088,8 @@ fn edit(
 /// Whether every selection's line starts where JSX children do, where `//` is text and a comment is `{/* … */}`.
 fn in_jsx_children(text: &str, sels: &[Sel], language: &str) -> bool {
     static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
-    if !matches!(language, "tsx" | "jsx" | "typescriptreact" | "javascriptreact") {
+    // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
+    if text.len() > 1 << 20 || !matches!(language, "tsx" | "jsx" | "typescriptreact" | "javascriptreact") {
         return false;
     }
     let lang = ide_core::LanguageId::new(language);
