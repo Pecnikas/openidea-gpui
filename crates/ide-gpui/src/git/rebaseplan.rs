@@ -84,7 +84,7 @@ pub fn autosquash(rows: &[PlanRow]) -> Vec<PlanRow> {
         if subject.starts_with("amend! ")
             && let Some((_, body)) = row.message.split_once('\n')
             && !body.trim().is_empty()
-            && out[target].action == RebaseAction::Pick
+            && out[target].action != RebaseAction::Drop
         {
             out[target].action = RebaseAction::Reword;
             out[target].message = body.trim_start_matches('\n').to_owned();
@@ -644,6 +644,15 @@ mod tests {
         assert_eq!(shape(&plan), [("a", "Reword"), ("b", "Fixup")].map(|(a, b)| (a.to_owned(), b)));
         let entries = plan_entries(&plan, &HashMap::new());
         assert_eq!(entries[1].message.as_deref(), Some("feat, better\n\ndetails"));
+    }
+
+    #[test]
+    fn a_later_amend_overwrites_the_message_of_an_earlier_one() {
+        let mut list = rows(&[("a", "feat"), ("b", "amend! feat"), ("c", "amend! feat")]);
+        list[1].message = "amend! feat\n\nfirst".into();
+        list[2].message = "amend! feat\n\nsecond".into();
+        let plan = autosquash(&list);
+        assert_eq!(plan_entries(&plan, &HashMap::new())[2].message.as_deref(), Some("second"));
     }
 
     #[test]
