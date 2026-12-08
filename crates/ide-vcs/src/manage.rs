@@ -379,7 +379,15 @@ impl Repo {
                 if name != new_name {
                     run(self.root(), &["remote", "rename", &name, &new_name], None)?;
                 }
-                run(self.root(), &["remote", "set-url", "--", &new_name, &url], None)?;
+                let unchanged = [
+                    run(self.root(), &["config", "--get", &format!("remote.{new_name}.url")], None),
+                    run(self.root(), &["remote", "get-url", "--", &new_name], None),
+                ]
+                .into_iter()
+                .any(|out| out.is_ok_and(|o| o.stdout_str().trim() == url));
+                if !unchanged {
+                    run(self.root(), &["remote", "set-url", "--", &new_name, &url], None)?;
+                }
             }
         }
         Ok(())
