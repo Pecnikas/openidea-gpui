@@ -108,16 +108,21 @@ impl AgentPanel {
                 if this.completion_seq != seq {
                     return;
                 }
+                let cwd = this.cwd();
                 let items = found
                     .into_iter()
-                    .map(|f| {
+                    .filter_map(|f| {
                         let name = f.path.0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        CompletionItem {
+                        let file = match &cwd {
+                            Some(cwd) => Some(cwd.join(&f.rel_path)).filter(|p| p.is_file())?,
+                            None => f.path.0,
+                        };
+                        Some(CompletionItem {
                             label: name,
                             detail: f.rel_path.clone(),
                             insert: format!("@{} ", f.rel_path),
-                            file: Some(f.path.0),
-                        }
+                            file: Some(file),
+                        })
                     })
                     .collect();
                 this.show_completion('@', start, items, cx);
