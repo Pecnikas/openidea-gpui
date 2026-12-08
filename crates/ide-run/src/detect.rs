@@ -1288,7 +1288,8 @@ fn web_app(text: &str, class: &str) -> Option<String> {
     })
 }
 
-fn uses_pytest(root: &Path) -> bool {
+/// Whether the Python project at `root` runs its tests with pytest (its configuration, requirements or tests).
+pub fn uses_pytest(root: &Path) -> bool {
     if ["pytest.ini", "tox.ini", "conftest.py"].iter().any(|f| root.join(f).is_file()) {
         return true;
     }
@@ -1632,7 +1633,8 @@ fn ruby_config(
 /// does; options such as `-v` stay in `ARGV` for Minitest.
 const MINITEST_RUNNER: &str = r#"paths, opts = ARGV.partition { |a| !a.start_with?("-") }; ARGV.replace(opts); (paths.empty? ? ["test"] : paths).flat_map { |d| File.file?(d) ? [d] : Dir[File.join(d, "**", "{*_test,test_*}.rb")] }.sort.each { |f| require File.expand_path(f) }"#;
 
-fn uses_rspec(root: &Path) -> bool {
+/// Whether the Ruby project at `root` tests with RSpec (a `spec` folder, `.rspec` or the Gemfile).
+pub fn uses_rspec(root: &Path) -> bool {
     root.join("spec").is_dir()
         || root.join(".rspec").is_file()
         || read(&root.join("Gemfile")).is_some_and(|g| g.contains("rspec"))
