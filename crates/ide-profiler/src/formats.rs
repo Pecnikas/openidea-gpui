@@ -211,10 +211,10 @@ pub(crate) fn add_cpuprofile(b: &mut TreeBuilder, json: &str) -> Result<(), Stri
 /// Adds `perf script --no-demangle` output: one sample per blank-line separated block, a header line followed by
 /// leaf-first frames `  addr symbol+0x1f (dso)`. `symbols` names the frames (and finds their source).
 pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut native::Symbols) {
-    let mut samples: Vec<Vec<FrameKey>> = Vec::new();
+    let mut samples = DistinctStacks::default();
     let mut frames: Vec<FrameKey> = Vec::new();
     let mut in_sample = false;
-    let flush = |frames: &mut Vec<FrameKey>, samples: &mut Vec<Vec<FrameKey>>| {
+    let flush = |frames: &mut Vec<FrameKey>, samples: &mut DistinctStacks| {
         if !frames.is_empty() {
             frames.reverse();
             samples.push(std::mem::take(frames));
@@ -252,9 +252,30 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut nat
         frames.extend(symbols.frames(sym, offset, dso, caller).into_iter().rev());
     }
     flush(&mut frames, &mut samples);
-    native::one_line_per_function(&mut samples);
-    for sample in samples {
-        b.add_stack(sample, 1.0);
+    native::one_line_per_function(&mut samples.stacks);
+    for (stack, weight) in samples.stacks.into_iter().zip(samples.weights) {
+        b.add_stack(stack, weight);
+    }
+}
+
+/// Identical stacks kept once with their sample count, so a long recording holds its distinct stacks only.
+#[derive(Default)]
+struct DistinctStacks {
+    index: HashMap<Vec<FrameKey>, usize>,
+    stacks: Vec<Vec<FrameKey>>,
+    weights: Vec<f64>,
+}
+
+impl DistinctStacks {
+    fn push(&mut self, stack: Vec<FrameKey>) {
+        match self.index.get(&stack) {
+            Some(&i) => self.weights[i] += 1.0,
+            None => {
+                self.index.insert(stack.clone(), self.stacks.len());
+                self.stacks.push(stack);
+                self.weights.push(1.0);
+            }
+        }
     }
 }
 
@@ -262,6 +283,17 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut nat
 mod tests {
     use super::*;
     use crate::ProfileMode;
+
+    #[test]
+    fn identical_stacks_are_kept_once() {
+        let mut d = DistinctStacks::default();
+        for _ in 0..3 {
+            d.push(vec![FrameKey::named("main"), FrameKey::named("work")]);
+        }
+        d.push(vec![FrameKey::named("main")]);
+        assert_eq!(d.stacks.len(), 2);
+        assert_eq!(d.weights, vec![3.0, 1.0]);
+    }
 
     #[test]
     fn allocation_leaves_become_types() {
