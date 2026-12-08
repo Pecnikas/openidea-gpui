@@ -114,6 +114,8 @@ pub fn with_rust_items(mut v: Vec<Entry>) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Go To")).map_or(v.len(), |i| i + 1);
     v.insert(at, Entry::Item("Expand Macro Recursively", Box::new(ExpandMacroRecursively), false));
     v
+}
+
 /// Items that depend on the kind of file: Go's generate commands, and the `go mod` / `go work` commands.
 pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
     let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
