@@ -3158,7 +3158,7 @@ enum SaveStep {
 }
 
 /// The first enabled action of kind `source.organizeImports` or below; servers may answer with other kinds too.
-fn organize_imports_action(found: Vec<ide_lsp::types::CodeAction>) -> Option<ide_lsp::types::CodeAction> {
+pub(crate) fn organize_imports_action(found: Vec<ide_lsp::types::CodeAction>) -> Option<ide_lsp::types::CodeAction> {
     found.into_iter().find(|a| {
         a.disabled_reason.is_none()
             && a.kind.as_deref().is_some_and(|k| {

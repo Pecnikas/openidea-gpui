@@ -320,10 +320,6 @@ fn format_args(args: &[String]) -> String {
 
 fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     let mut out = base(rc, "delve", cwd);
-    // The program starts in the chosen directory; the build stays in the module.
-    if let Some(dir) = rc.extras.params.get("workDir") {
-        out.cwd = Some(std::path::PathBuf::from(dir).into());
-    }
     let (sub, rest) = rc.args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
     let test = sub == "test";
     let (mut flags, mut test_flags, mut targets, mut program_args) =
@@ -406,6 +402,10 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     });
     if !flags.is_empty() {
         extra["buildFlags"] = json!(format_args(&flags));
+    }
+    // Delve builds in its own directory: the program's directory goes to the launch request, not to the adapter.
+    if let Some(dir) = rc.extras.params.get("workDir") {
+        extra["cwd"] = json!(dir);
     }
     out.extra_json = Some(extra.to_string());
     out
@@ -956,7 +956,7 @@ mod tests {
             ("scope", "file"),
             ("target", "main.go"),
             ("module", "app"),
-            ("workDir", "app/data"),
+            ("workDir", "data"),
             ("goos", "linux"),
             ("goarch", "386"),
             ("programArgv", r#"["-port","8080"]"#),
@@ -967,7 +967,8 @@ mod tests {
         let l = launch(&run);
         assert_eq!(l.args, ["-port", "8080"]);
         assert_eq!(extra(&l)["__goTargets"], json!(["main.go"]));
-        assert_eq!(cwd(&l), "/p/app/data");
+        assert_eq!(cwd(&l), "/p/app");
+        assert_eq!(extra(&l)["cwd"], json!("/p/data"));
         assert_eq!(extra(&l)["__goBuildDir"], json!("/p/app"));
         assert_eq!(
             (l.env.get("GOOS").map(String::as_str), l.env.get("GOARCH").map(String::as_str)),

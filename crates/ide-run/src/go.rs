@@ -40,7 +40,8 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
         return Ok(Some(Plan { build, run: None }));
     }
     let run_kind = get("goKind") == "run";
-    let mut program = program_argv(config)?;
+    let run_after_build = run_kind || get("runAfterBuild") == "true";
+    let mut program = if run_after_build { program_argv(config)? } else { Vec::new() };
     if run_kind {
         if work_dir.is_none() {
             return Ok(Some(Plan { build, run: None }));
@@ -65,7 +66,6 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
         root.join(get("outputDir"))
     };
     std::fs::create_dir_all(&output)?;
-    let run_after_build = run_kind || get("runAfterBuild") == "true";
     if !run_after_build {
         // Go requires a directory output for patterns containing several main packages.
         // Preserve explicit -o values, including Go's platform-specific special paths.
