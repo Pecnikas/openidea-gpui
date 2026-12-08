@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod android;
 pub mod backend;
 pub mod blame;
 pub mod bookmarks;
@@ -55,6 +56,7 @@ pub mod launch;
 pub mod lens;
 pub mod links;
 pub mod look;
+pub mod logcat;
 pub mod lsp;
 pub mod memory;
 pub mod menus;

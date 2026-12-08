@@ -123,11 +123,12 @@ pub enum ToolId {
     Pipelines,
     Actions,
     PullRequests,
+    Logcat,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 17] = [
+    pub const ALL: [ToolId; 18] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -142,6 +143,7 @@ impl ToolId {
         ToolId::Git,
         ToolId::MergeRequests,
         ToolId::Pipelines,
+        ToolId::Logcat,
         ToolId::Hierarchy,
         ToolId::Actions,
         ToolId::PullRequests,
@@ -166,6 +168,7 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Logcat => "Logcat",
         }
     }
 
@@ -202,6 +205,7 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Logcat => "toolwindow-logcat",
         }
     }
 
@@ -229,6 +233,7 @@ impl ToolId {
             ToolId::Terminal => Some("\u{2325}F12"),
             ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Pipelines | ToolId::MergeRequests => None,
             ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Actions | ToolId::PullRequests => None,
+            ToolId::Logcat => None,
         }
     }
 }
@@ -465,6 +470,7 @@ impl Workspace {
                 })
                 .into(),
             ),
+            (ToolId::Logcat, cx.new(|cx| crate::logcat::LogcatPanel::new(window, cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -1740,6 +1746,7 @@ impl Workspace {
                 self.search_panel.update(cx, |p, cx| p.focus_query(cx));
                 return;
             }
+            ToolId::Logcat => self.logcat().read(cx).focus_handle().clone(),
             _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
@@ -2267,6 +2274,7 @@ impl Workspace {
                         });
                         this.tree.update(cx, |t, cx| t.set_root(Some(root.clone()), window, cx));
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
+                        this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
                         this.restore_session(&root, window, cx);
                         this.session_root = Some(root);
@@ -2567,6 +2575,10 @@ impl Workspace {
 
     pub fn pull_requests(&self) -> Entity<crate::github::pulls::PullRequestsPanel> {
         self.panel(ToolId::PullRequests).downcast().expect("the Pull Requests panel")
+    }
+
+    pub fn logcat(&self) -> Entity<crate::logcat::LogcatPanel> {
+        self.panel(ToolId::Logcat).downcast().expect("the logcat panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {

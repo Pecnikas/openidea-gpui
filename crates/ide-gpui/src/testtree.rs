@@ -395,6 +395,8 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "go" => return Some(Framework::Go),
         "gradle" | "maven" => return Some(Framework::Jvm),
         "ruby" | "rake" | "rspec" => return Some(Framework::Ruby),
+        // Builds, installs and starts an app: Gradle runs no tests there.
+        "android" => return None,
         "python" if !cmd.contains("-m unittest") && !cmd.contains("-m doctest") && !cmd.contains("manage.py test") => {
             return Some(Framework::Pytest);
         }

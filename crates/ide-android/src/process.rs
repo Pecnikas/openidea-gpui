@@ -8,6 +8,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const ADB: CliTool = CliTool::new("adb", Decoding::ToolOutput);
+/// `xcrun simctl`, named in its own errors (macOS only).
+pub(crate) const XCRUN: CliTool = CliTool::new("xcrun", Decoding::ToolOutput);
 
 /// Runs `cmd` to completion. Fails when it outlives `timeout` or `cancel` fires;
 /// a non-zero exit is reported in [`Output::success`], not as an error.
@@ -30,10 +32,23 @@ pub(crate) fn stream_batched<T>(
     cancel: &CancellationToken,
     idle: Duration,
     max: usize,
+    parse: impl FnMut(&str) -> Option<T>,
+    on_batch: &mut dyn FnMut(Vec<T>),
+) -> IdeResult<(bool, Vec<String>)> {
+    stream_batched_with(&ADB, cmd, cancel, idle, max, parse, on_batch)
+}
+
+/// [`stream_batched`] for another tool than adb.
+pub(crate) fn stream_batched_with<T>(
+    tool: &CliTool,
+    cmd: Command,
+    cancel: &CancellationToken,
+    idle: Duration,
+    max: usize,
     mut parse: impl FnMut(&str) -> Option<T>,
     on_batch: &mut dyn FnMut(Vec<T>),
 ) -> IdeResult<(bool, Vec<String>)> {
-    let mut lines = ADB.lines(cmd, cancel, CarriageReturn::Dropped)?;
+    let mut lines = tool.lines(cmd, cancel, CarriageReturn::Dropped)?;
     let mut stderr_tail: Vec<String> = Vec::new();
     let mut batch: Vec<T> = Vec::with_capacity(max);
     // When the first line of the waiting batch arrived.

@@ -72,6 +72,16 @@ impl Job {
     }
 }
 
+/// The serial of the only online device, else why there is no way to choose one.
+fn single_device(found: Result<Vec<ide_android::AndroidDevice>, String>) -> Result<String, String> {
+    let online: Vec<String> = found?.into_iter().filter(|d| d.is_online()).map(|d| d.serial).collect();
+    match online.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err("No Android device is connected. Connect one, or choose it in Logcat or the Device field.".into()),
+        _ => Err("More than one Android device is connected: choose one in Logcat or the Device field.".into()),
+    }
+}
+
 pub struct Run {
     workspace: WeakEntity<Workspace>,
     backend: Backend,
@@ -83,7 +93,7 @@ pub struct Run {
     serial: usize,
     /// Exits that arrived before `run_start` returned the id.
     early: Vec<(RunId, Option<i32>)>,
-    restarting: Vec<RunConfig>,
+    restarting: Vec<(RunConfig, Job)>,
     /// Waiting for the exit of the tab with this serial.
     after: Vec<(usize, Done)>,
     key: Option<(PathBuf, bool)>,
@@ -367,13 +377,13 @@ impl Run {
                 self.stop(i, cx);
             }
         }
-        self.restart(config, cx);
+        self.restart(config, Job::default(), cx);
     }
 
     /// Stops the running instances of the selected configuration and starts it again, without asking.
     pub fn rerun_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_config().cloned() {
-            Some(config) => self.restart(config, cx),
+            Some(config) => self.restart(config, Job::default(), cx),
             None => self.run_selected(cx),
         }
     }
@@ -420,15 +430,25 @@ impl Run {
         }
         self.message = None;
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
+        let root = self.key.as_ref().map(|k| k.0.clone());
+        let android =
+            cx.background_spawn(async move { root.map(|r| crate::android::run_configs(&r)).unwrap_or_default() });
         let asked = self.key.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let android = android.await;
             this.update(cx, |this, cx| {
                 if this.key != asked {
                     return;
                 }
                 match result {
-                    Ok(configs) => {
+                    Ok(mut configs) => {
+                        // A saved configuration of the same id stands in for the detected one.
+                        for config in android {
+                            if !configs.iter().any(|c| c.id == config.id) {
+                                configs.push(config);
+                            }
+                        }
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
                         this.configs = configs;
@@ -562,6 +582,29 @@ impl Run {
     ) {
         let ports = Some((ports, crate::jvmagent::PortWatch::new(pinned)));
         self.start_job(config, Job { ports, ..Job::default() }, cx);
+    }
+
+    /// An Android run goes to the device its configuration names (the Device field, else `ANDROID_SERIAL` in its
+    /// environment), else to the one the Logcat window watches; the console shows what it does rather than its script.
+    fn for_device(&self, mut config: RunConfig, cx: &App) -> RunConfig {
+        if config.kind != "android" {
+            return config;
+        }
+        // From its fields: a saved configuration runs the script and adb of this version.
+        if let Some(kind) = crate::runtypes::type_for("android") {
+            let params = config.extras.params.clone();
+            config = kind.apply(config, params);
+        }
+        config.extras.display = Some(crate::runtypes::android_display(&config.extras.params));
+        let named = config.extras.params.get("device").map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
+        let serial = named.or_else(|| config.env.get("ANDROID_SERIAL").cloned()).or_else(|| {
+            let logcat = self.workspace.upgrade().map(|w| w.read(cx).logcat())?;
+            logcat.read(cx).serial().filter(|s| crate::logcat::simulator_udid(s).is_none()).map(str::to_owned)
+        });
+        if let Some(serial) = serial {
+            config.env.insert("ANDROID_SERIAL".into(), serial);
+        }
+        config
     }
 
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
@@ -731,8 +774,14 @@ impl Run {
                 .call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).run.confirm_rerun) });
             cx.spawn(async move |this, cx| {
                 let confirm = confirm.await.unwrap_or(true);
-                this.update(cx, |this, cx| if confirm { this.ask_rerun(config, cx) } else { this.restart(config, cx) })
-                    .ok();
+                this.update(cx, |this, cx| {
+                    if confirm {
+                        this.ask_rerun(config, job, cx)
+                    } else {
+                        this.restart(config, job, cx)
+                    }
+                })
+                .ok();
             })
             .detach();
             return;
@@ -740,10 +789,10 @@ impl Run {
         self.launch(config, job, cx);
     }
 
-    fn ask_rerun(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+    fn ask_rerun(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
         let (Some(handle), Ok(overlay)) = (self.window.get(), self.workspace.read_with(cx, |w, _| w.overlay().clone()))
         else {
-            return self.restart(config, cx);
+            return self.restart(config, job, cx);
         };
         let run = cx.entity();
         let prompt = Prompt {
@@ -751,7 +800,8 @@ impl Run {
             body: "Stop it and run it again?".into(),
             input: None,
             choices: vec![
-                Choice::new("Stop and Rerun", move |_, _, cx| run.update(cx, |r, cx| r.restart(config, cx))).primary(),
+                Choice::new("Stop and Rerun", move |_, _, cx| run.update(cx, |r, cx| r.restart(config, job, cx)))
+                    .primary(),
                 Choice::cancel(),
             ],
         };
@@ -762,20 +812,46 @@ impl Run {
     }
 
     /// Stops the running instances and starts again once they are gone (they may hold a port or a lock).
-    fn restart(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+    /// `job` rides along so a debug run keeps its port watch across the stop.
+    fn restart(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
         for i in 0..self.tabs.len() {
             if self.tabs[i].config.id == config.id {
                 self.stop(i, cx);
             }
         }
         if self.is_running(&config.id) {
-            self.restarting.push(config);
+            self.restarting.push((config, job));
         } else {
-            self.launch(config, Job::default(), cx);
+            self.launch(config, job, cx);
         }
     }
 
-    fn launch(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+    /// Every start, rerun and restart ends here: an Android run gets its device now, or the one connected device.
+    fn launch(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
+        let config = self.for_device(config, cx);
+        if config.kind != "android" || config.env.contains_key("ANDROID_SERIAL") {
+            return self.launch_on(config, job, cx);
+        }
+        let found = cx.background_spawn(async { ide_android::devices().map_err(|e| e.message) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| match single_device(found) {
+                Ok(serial) => {
+                    let mut config = config;
+                    config.env.insert("ANDROID_SERIAL".into(), serial);
+                    this.launch_on(config, job, cx);
+                }
+                Err(why) => {
+                    this.tell(why, cx);
+                    job.finish(this, false, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn launch_on(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
         let config = testtree::with_reporting(config);
         let pty = config.extras.emulate_terminal;
         let id = Rc::new(Cell::new(None::<RunId>));
@@ -990,9 +1066,9 @@ impl Run {
             }
         }
         let (id, serial) = (tab.config.id.clone(), tab.serial);
-        if let Some(at) = self.restarting.iter().position(|c| c.id == id).filter(|_| !self.is_running(&id)) {
-            let config = self.restarting.remove(at);
-            self.launch(config, Job::default(), cx);
+        if let Some(at) = self.restarting.iter().position(|(c, _)| c.id == id).filter(|_| !self.is_running(&id)) {
+            let (config, job) = self.restarting.remove(at);
+            self.launch(config, job, cx);
         }
         for at in (0..self.after.len()).rev() {
             if self.after[at].0 == serial {
@@ -1504,6 +1580,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "deno" => "file-ts",
         "cargo" => "file-cargo",
         "gradle" => "file-gradle",
+        "android" => "file-kotlin",
         "maven" => "file-maven",
         "dotnet" | "dotnet-test" => "file-csharp",
         "go" => "file-go",
@@ -2966,6 +3043,23 @@ impl Render for ConfigForm {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_device_is_picked_only_when_exactly_one_is_online() {
+        let device = |serial: &str, state: &str| ide_android::AndroidDevice {
+            serial: serial.into(),
+            state: state.into(),
+            model: None,
+            product: None,
+            device: None,
+            transport_id: None,
+        };
+        let one = single_device(Ok(vec![device("a", "device"), device("b", "offline")]));
+        assert_eq!(one, Ok("a".to_owned()));
+        assert!(single_device(Ok(vec![])).is_err());
+        assert!(single_device(Ok(vec![device("a", "device"), device("b", "device")])).is_err());
+        assert_eq!(single_device(Err("no adb".into())), Err("no adb".to_owned()));
+    }
 
     #[test]
     fn every_kind_has_its_icon_in_the_table() {
