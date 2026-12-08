@@ -2333,7 +2333,10 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(issues) => {
+                Ok((issues, failed)) => {
+                    if !failed.is_empty() {
+                        this.notify(Level::Error, failed.join("; "), cx);
+                    }
                     let gone = crate::golint::remember(&issues);
                     let count: usize = issues.values().map(Vec::len).sum();
                     events.update(cx, |_, cx| {
@@ -2343,11 +2346,11 @@ impl Workspace {
                             cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }));
                         }
                     });
-                    if count == 0 {
-                        this.notify(Level::Info, "golangci-lint found no issues", cx);
-                    } else {
+                    if count > 0 {
                         this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
+                    } else if failed.is_empty() {
+                        this.notify(Level::Info, "golangci-lint found no issues", cx);
                     }
                 }
                 Err(e) => this.notify(Level::Error, e.message, cx),

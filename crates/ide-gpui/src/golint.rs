@@ -34,11 +34,16 @@ pub fn args(report: &Path) -> Vec<String> {
 /// right below it, else the project folder.
 pub fn run_dirs(root: &Path) -> Vec<PathBuf> {
     let is_module = |d: &PathBuf| d.join("go.mod").is_file();
-    if is_module(&root.to_path_buf()) {
-        return vec![root.to_path_buf()];
-    }
     let used = std::fs::read_to_string(root.join("go.work")).map(|t| ide_core::go::work_modules(&t));
     let mut dirs: Vec<PathBuf> = used.unwrap_or_default().into_iter().map(|d| root.join(d)).filter(is_module).collect();
+    for d in &mut dirs {
+        if d.components().next_back() == Some(std::path::Component::CurDir) {
+            d.pop();
+        }
+    }
+    if dirs.is_empty() && is_module(&root.to_path_buf()) {
+        return vec![root.to_path_buf()];
+    }
     if dirs.is_empty() {
         dirs = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).filter(is_module).collect();
         dirs.sort();
@@ -128,19 +133,52 @@ pub fn parse(
     Ok(out)
 }
 
-/// Runs golangci-lint on the Go modules of `root` and reads their issues. Blocking.
-pub fn run(root: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>> {
-    let mut all = BTreeMap::new();
-    for dir in run_dirs(root) {
-        all.extend(run_in(&dir)?);
+/// Runs golangci-lint on the Go modules of `root` and reads their issues, with the failures of single modules
+/// (an error only when every module failed). Blocking.
+pub fn run(root: &Path) -> ide_core::IdeResult<(BTreeMap<PathBuf, Vec<Diagnostic>>, Vec<String>)> {
+    merge(run_dirs(root).iter().map(|dir| run_in(dir)).collect())
+}
+
+fn merge(
+    results: Vec<ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>>,
+) -> ide_core::IdeResult<(BTreeMap<PathBuf, Vec<Diagnostic>>, Vec<String>)> {
+    let (mut all, mut failed, mut first) = (BTreeMap::new(), Vec::new(), None);
+    let total = results.len();
+    for result in results {
+        match result {
+            Ok(issues) => all.extend(issues),
+            Err(e) => {
+                failed.push(e.message.clone());
+                first.get_or_insert(e);
+            }
+        }
     }
-    Ok(all)
+    match first {
+        Some(e) if failed.len() == total => Err(e),
+        _ => Ok((all, failed)),
+    }
+}
+
+/// A new empty folder only this user can enter, for the report: `create_dir` fails on an existing name, so a
+/// planted symlink is never followed.
+fn private_dir() -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    loop {
+        let id = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let dir = std::env::temp_dir().join(format!("golangci-lint-{id:016x}"));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            result => return result.map(|()| dir),
+        }
+    }
 }
 
 fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>> {
-    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let report = std::env::temp_dir().join(format!("golangci-lint-{}-{n}.json", std::process::id()));
+    let folder = private_dir().map_err(|e| ide_core::IdeError::unavailable(format!("Cannot run golangci-lint: {e}")))?;
+    let report = folder.join("report.json");
     let out = ide_core::process::prepare(std::process::Command::new("golangci-lint").current_dir(dir))
         .args(args(&report))
         .output()
@@ -152,7 +190,7 @@ fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>
         })?;
     // 0: no issues, 1: issues found; anything else is a failure (bad config, a package that doesn't build).
     let json = std::fs::read_to_string(&report);
-    std::fs::remove_file(&report).ok();
+    std::fs::remove_dir_all(&folder).ok();
     if !matches!(out.status.code(), Some(0 | 1)) {
         let text = String::from_utf8_lossy(&out.stderr);
         let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it stopped with an error");
@@ -303,7 +341,37 @@ mod tests {
         std::fs::write(root.join("go.work"), "go 1.22\n\nuse (\n\t./cli\n)\n").unwrap();
         assert_eq!(run_dirs(root), [root.join("cli")], "the modules go.work uses");
         std::fs::write(root.join("go.mod"), "module root\n").unwrap();
+        assert_eq!(run_dirs(root), [root.join("cli")], "go.work wins over a root go.mod");
+        std::fs::write(root.join("go.work"), "go 1.22\n\nuse (\n\t.\n\t./api\n)\n").unwrap();
+        assert_eq!(run_dirs(root), [root.to_path_buf(), root.join("api")], "root and a nested module");
+        std::fs::remove_file(root.join("go.work")).unwrap();
         assert_eq!(run_dirs(root), [root]);
+    }
+
+    #[test]
+    fn a_failing_module_keeps_the_issues_of_the_others() {
+        let issues = |f: &str| BTreeMap::from([(PathBuf::from(f), Vec::new())]);
+        let fail = || Err(ide_core::IdeError::invalid("golangci-lint failed: boom"));
+        let (all, failed) = merge(vec![Ok(issues("/a.go")), fail(), Ok(issues("/b.go"))]).unwrap();
+        assert_eq!((all.len(), failed.len()), (2, 1));
+        assert!(failed[0].contains("boom"));
+        assert!(merge(vec![fail(), fail()]).is_err());
+        assert!(merge(vec![Ok(issues("/a.go"))]).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn the_report_goes_to_a_fresh_private_folder() {
+        let a = private_dir().unwrap();
+        let b = private_dir().unwrap();
+        assert_ne!(a, b);
+        assert!(a.is_dir() && std::fs::read_dir(&a).unwrap().next().is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        std::fs::remove_dir(a).unwrap();
+        std::fs::remove_dir(b).unwrap();
     }
 
     #[test]
