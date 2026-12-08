@@ -1615,3 +1615,59 @@ fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for
     assert!(global.contains("name = \"Default\"") && global.contains("name = \"Default 2\""), "{global}");
     assert!(!rig.project().join(".openidea/settings.toml").exists(), "toolchains belong to the IDE, not the project");
 }
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn new_cpp_class_writes_a_header_and_a_source_that_compiles(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
+    let root = rig.project();
+    let cpp = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "C/C++ File").unwrap();
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_from_template(cpp, 0, window, cx)));
+    let input = tree.read_with(&rig.cx, |t, _| t.inline_input()).expect("the name editor");
+    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("Point".to_owned(), window, cx)));
+    rig.cx.simulate_keystrokes("enter");
+    let source = root.join("Point.cpp");
+    until(&mut rig, "the class files", |_| source.is_file());
+    let header = std::fs::read_to_string(root.join("Point.h")).unwrap();
+    assert_eq!(header, "#pragma once\n\nclass Point {\n\n};\n");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "#include \"Point.h\"\n");
+    let status = std::process::Command::new("c++")
+        .args(["-c", "Point.cpp", "-o", "Point.o"])
+        .current_dir(&root)
+        .status()
+        .expect("c++ on PATH");
+    assert!(status.success(), "Point.cpp compiles");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn a_cpp_executable_from_the_new_project_generator_opens_configured_and_prints_hello_world(cx: &mut TestAppContext) {
+    let made = tempfile::tempdir().unwrap();
+    let request = ide_scaffold::CreateRequest {
+        generator: "cpp".into(),
+        location: made.path().to_path_buf().into(),
+        name: "hello".into(),
+        git: false,
+        values: [("lang", "cpp"), ("kind", "executable"), ("cxx", "20")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+    };
+    let dir = ide_scaffold::create(&request, &ide_core::CancellationToken::new(), &|_| {}).expect("the project");
+    let files: Vec<(String, Vec<u8>)> = ["CMakeLists.txt", "src/main.cpp", ".gitignore"]
+        .into_iter()
+        .map(|f| (f.to_owned(), std::fs::read(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"))))
+        .collect();
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(f, b)| (f.as_str(), b.as_slice())).collect();
+    let mut rig = cmake_project(cx, &files);
+    let hello = wait_config(&mut rig, "cmake-application", "hello");
+    let run = run(&rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(hello.clone(), cx)));
+    let r = run.clone();
+    until(&mut rig, "Hello, World!", |cx| {
+        r.read_with(cx, |r, cx| {
+            (0..r.tab_count()).any(|t| r.view(t).is_some_and(|v| v.read(cx).text().contains("Hello, World!")))
+        })
+    });
+}

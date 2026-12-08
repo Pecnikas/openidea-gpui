@@ -1484,16 +1484,23 @@ impl Tree {
         let project = self.root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
         let text = nf::render_with(k.body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
         let path = target_dir.join(&file);
+        let guard =
+            t.needs == nf::Needs::Cpp && nf::uses_include_guards(&target_dir, self.root.as_deref().unwrap_or(&dir));
+        let files = nf::with_companion(k, &name, &file, text, guard);
         let task = self.backend.call(cx, {
-            let path = path.clone();
+            let target_dir = target_dir.clone();
             move |host, w| async move {
-                if path.exists() {
+                if let Some((taken, _)) = files.iter().find(|(f, _)| target_dir.join(f).exists()) {
                     return Err(ide_core::IdeError::new(
                         ide_core::error::ErrorKind::AlreadyExists,
-                        format!("{} already exists", path.display()),
+                        format!("{} already exists", target_dir.join(taken).display()),
                     ));
                 }
-                ops::fs::fs_create_file_bytes(&host, &w, path, ide_core::IpcBytes(text.into_bytes())).await
+                for (file, text) in files {
+                    let path = target_dir.join(file);
+                    ops::fs::fs_create_file_bytes(&host, &w, path, ide_core::IpcBytes(text.into_bytes())).await?;
+                }
+                Ok(())
             }
         });
         self.after(task, dir.clone(), window, cx, move |this, window, cx| {
