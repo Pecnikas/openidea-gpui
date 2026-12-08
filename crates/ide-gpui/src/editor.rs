@@ -1326,7 +1326,9 @@ impl DocView {
     pub(crate) fn reference(&self, cx: &App) -> String {
         let state = self.state.read(cx);
         let pos = lsp::pos_at(state.text(), state.cursor());
-        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(&self.backend.host, &self.backend.window, self.doc, pos) {
+        let text = state.text().to_string();
+        let host = &self.backend.host;
+        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
             return path;
         }
         let file = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);

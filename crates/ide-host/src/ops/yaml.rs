@@ -39,13 +39,31 @@ fn dialect(path: &Path, text: &str) -> Option<YamlDialect> {
     if gitlab || dir.contains("/.gitlab/ci") {
         return Some(YamlDialect::GitlabCi);
     }
+    if ide_lsp::is_named_compose_file(Path::new(&path)) {
+        return Some(YamlDialect::Compose);
+    }
     // A spec, or a file a spec's `$ref`s point into.
     let spec = text.lines().any(|l| l.starts_with("openapi:") || l.starts_with("swagger:"));
-    if spec || text.contains("$ref:") {
+    if spec || text.lines().any(has_ref_key) {
         return Some(YamlDialect::OpenApi);
     }
-    let compose = ide_lsp::is_named_compose_file(Path::new(&path)) || ide_lsp::is_compose_content(text);
-    compose.then_some(YamlDialect::Compose)
+    ide_lsp::is_compose_content(text).then_some(YamlDialect::Compose)
+}
+
+/// Whether `line` holds a `$ref` key: `$ref: …`, `- $ref: …`, `{$ref: …}`, quoted or not; not
+/// `$ref:` in a comment or inside another value.
+fn has_ref_key(line: &str) -> bool {
+    let mut rest = line.trim_start();
+    while let Some(item) = rest.strip_prefix('-').filter(|r| r.is_empty() || r.starts_with([' ', '\t'])) {
+        rest = item.trim_start();
+    }
+    let is_key = |s: &str| ["$ref:", "'$ref':", "\"$ref\":"].iter().any(|k| s.starts_with(k));
+    if is_key(rest) {
+        return true;
+    }
+    // Flow mappings (`schema: {$ref: …}`): a key follows `{` or `,`.
+    let code = rest.split(" #").next().unwrap_or_default();
+    code.contains('{') && code.match_indices(['{', ',']).any(|(at, _)| is_key(code[at + 1..].trim_start()))
 }
 
 /// The keys whose values name jobs, for completion.
@@ -88,33 +106,43 @@ fn resolve(
     file: &Path,
     written: &str,
 ) -> Option<(PathBuf, Range)> {
-    let root = project.root.as_path();
-    let target = match dialect {
+    if dialect == YamlDialect::OpenApi {
+        let (relative, pointer) = written.split_once('#').unwrap_or((written, ""));
+        let (relative, pointer) =
+            (ide_language::decode_uri_component(relative), ide_language::decode_uri_component(pointer));
+        let target = if relative.is_empty() { file.to_path_buf() } else { file.parent()?.join(relative) };
+        let text = text_of(project, &target)?;
+        let yaml = ide_core::LanguageId::new("yaml");
+        let range = syntax.with_parsed(&yaml, &text, &|| false, |t| t.yaml_pointer(&pointer)).ok()??;
+        return Some((target, range));
+    }
+    Some((local_target(dialect, &project.root, file, written)?, Range::default()))
+}
+
+/// The file a repository-local link of a CI file leads to: a GitHub Actions `uses: ./…` from
+/// the repository root (the folder holding `.github`), a folder by its `action.yml`; a GitLab
+/// CI `include: local` from the repository root (`root` outside a repository), with or without
+/// a leading `/`. None for a target outside the repository, links followed.
+fn local_target(dialect: YamlDialect, root: &Path, file: &Path, written: &str) -> Option<PathBuf> {
+    let (repository, target) = match dialect {
         YamlDialect::GithubWorkflow => {
-            let root = file.parent()?.parent()?.parent()?;
-            let target = root.join(written.trim_start_matches("./"));
-            if target.is_file() {
-                Some(target)
+            let repository = file.parent()?.parent()?.parent()?;
+            let target = repository.join(written.trim_start_matches("./"));
+            let target = if target.is_file() {
+                target
             } else {
-                ["action.yml", "action.yaml"].into_iter().map(|f| target.join(f)).find(|f| f.is_file())
-            }
+                ["action.yml", "action.yaml"].into_iter().map(|f| target.join(f)).find(|f| f.is_file())?
+            };
+            (repository, target)
         }
-        // `include: local` paths are from the repository root, with or without a leading `/`.
         YamlDialect::GitlabCi => {
             let repository = file.ancestors().skip(1).find(|d| d.join(".git").exists()).unwrap_or(root);
-            Some(repository.join(written.trim_start_matches('/'))).filter(|t| t.is_file())
+            (repository, repository.join(written.trim_start_matches('/')))
         }
-        YamlDialect::Compose => None,
-        YamlDialect::OpenApi => {
-            let (relative, pointer) = written.split_once('#').unwrap_or((written, ""));
-            let target = if relative.is_empty() { file.to_path_buf() } else { file.parent()?.join(relative) };
-            let text = text_of(project, &target)?;
-            let yaml = ide_core::LanguageId::new("yaml");
-            let range = syntax.with_parsed(&yaml, &text, &|| false, |t| t.yaml_pointer(pointer)).ok()??;
-            return Some((target, range));
-        }
-    }?;
-    Some((target, Range::default()))
+        YamlDialect::Compose | YamlDialect::OpenApi => return None,
+    };
+    let inside = dunce::canonicalize(&target).ok()?.starts_with(dunce::canonicalize(repository).ok()?);
+    (inside && target.is_file()).then_some(target)
 }
 
 /// `links`: also resolve a local link, which reads its target.
@@ -160,11 +188,34 @@ pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) 
     Some(match found {
         Found::Anchor(anchor) => vec![Location::file(path, anchor.definition)],
         Found::Name(names, name) => {
-            names.declarations_of(&name).map(|d| Location::file(path.clone(), d.range)).collect()
+            let here: Vec<Location> =
+                names.declarations_of(&name).map(|d| Location::file(path.clone(), d.range)).collect();
+            if here.is_empty() && name.kind == YamlNameKind::Job && dialect(&path, "") == Some(YamlDialect::GitlabCi) {
+                return Some(included_declarations(host, window, path, names.paths, name.name).await);
+            }
+            here
         }
         Found::Path(target, range) => vec![Location::file(target, range)],
         Found::Link(..) => return None,
     })
+}
+
+/// The declarations of job `name` in the files GitLab CI file `file` includes.
+async fn included_declarations(
+    host: &Host,
+    window: &str,
+    file: PathBuf,
+    paths: Vec<(String, Range)>,
+    name: String,
+) -> Vec<Location> {
+    let Ok(project) = host.project(window) else { return Vec::new() };
+    let syntax = host.syntax();
+    blocking(move || {
+        let jobs = included_jobs(&project, &syntax, &file, &paths);
+        Ok(jobs.into_iter().filter(|(_, j)| j.name == name).map(|(f, j)| Location::file(f, j.range)).collect())
+    })
+    .await
+    .unwrap_or_default()
 }
 
 pub(crate) async fn highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Highlight>> {
@@ -221,7 +272,10 @@ fn refs_to(syntax: &ide_language::Syntax, file: &Path, text: &str, target: &Path
         .into_iter()
         .filter(|(written, _)| {
             let Some((relative, to)) = written.split_once('#') else { return false };
-            to == pointer && !relative.is_empty() && file.parent().is_some_and(|d| same(&d.join(relative), target))
+            let relative = ide_language::decode_uri_component(relative);
+            ide_language::decode_uri_component(to) == pointer
+                && !relative.is_empty()
+                && file.parent().is_some_and(|d| same(&d.join(&relative), target))
         })
         .map(|(_, range)| range)
         .collect()
@@ -253,8 +307,9 @@ async fn incoming_refs(host: &Host, window: &str, target: PathBuf, pointer: Stri
 }
 
 /// Job names where a value names jobs (`needs`; GitLab CI's `extends`, `dependencies` and
-/// `!reference [`): the jobs other than the one holding `pos` and the ones already listed.
-/// GitLab's hidden jobs (`.rust`) only where a template goes: `extends` and `!reference`.
+/// `!reference [`): the jobs other than the one holding `pos` and the ones already in the list
+/// being edited; a GitLab CI file's also from its local includes. GitLab's hidden jobs (`.rust`)
+/// only where a template goes: `extends` and `!reference`.
 pub(crate) async fn completion(host: &Host, window: &str, doc: DocId, pos: Pos) -> Vec<CompletionItem> {
     let Ok(project) = host.project(window) else { return Vec::new() };
     let syntax = host.syntax();
@@ -268,88 +323,220 @@ pub(crate) async fn completion(host: &Host, window: &str, doc: DocId, pos: Pos) 
         if dialect == YamlDialect::Compose {
             return Ok(compose_completion(&syntax, &snap.language, &snap.text, pos));
         }
-        let Some((word, on_line, key)) = entry_word(&snap.text, pos, job_keys(dialect)) else { return Ok(Vec::new()) };
-        let templates = dialect == YamlDialect::GithubWorkflow || matches!(key, "extends" | "!reference");
-        // The line being typed (`needs: [build, `) can break the tree around it: index the
-        // jobs without it, and take the entries already on it from its text.
-        let without: String = snap
-            .text
-            .split('\n')
-            .enumerate()
-            .map(|(n, l)| if n == pos.line as usize { "" } else { l })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let names =
-            syntax.with_parsed(&snap.language, &without, &|| false, |t| t.yaml_names(dialect)).unwrap_or_default();
-        let jobs = &names.declarations;
-        let own = jobs.iter().rposition(|j| j.range.start.line <= pos.line);
-        let (from, to) = match own {
-            Some(i) => (jobs[i].range.start, jobs.get(i + 1).map_or(Pos::new(u32::MAX, 0), |j| j.range.start)),
-            None => (Pos::default(), Pos::default()),
+        let included = || {
+            let names = syntax
+                .with_parsed(&snap.language, &snap.text, &|| false, |t| t.yaml_names(dialect))
+                .unwrap_or_default();
+            included_jobs(&project, &syntax, &path, &names.paths)
+                .into_iter()
+                .map(|(_, job)| job.name)
+                .collect::<Vec<_>>()
         };
-        let listed = |id: &str| {
-            on_line.iter().any(|l| l == id)
-                || names.references.iter().any(|r| r.name == id && r.range.start >= from && r.range.start < to)
-        };
-        let mut seen = std::collections::HashSet::new();
-        Ok(jobs
-            .iter()
-            .enumerate()
-            .filter(|(i, j)| Some(*i) != own && (templates || !j.name.starts_with('.')))
-            .filter(|(_, j)| !listed(&j.name) && seen.insert(j.name.clone()))
-            .map(|(_, j)| name_item(&j.name, YamlNameKind::Job, word.range))
-            .collect())
+        let included = if dialect == YamlDialect::GitlabCi { included() } else { Vec::new() };
+        Ok(job_completion(&syntax, &snap.language, &snap.text, pos, dialect, &included))
     })
     .await
     .unwrap_or_default()
 }
 
+/// [`completion`] in `text`, with `included`: the jobs of the files it includes.
+fn job_completion(
+    syntax: &ide_language::Syntax,
+    language: &ide_core::LanguageId,
+    text: &str,
+    pos: Pos,
+    dialect: YamlDialect,
+    included: &[String],
+) -> Vec<CompletionItem> {
+    let Some(entry) = entry_word(text, pos, job_keys(dialect)) else { return Vec::new() };
+    let templates = dialect == YamlDialect::GithubWorkflow || matches!(entry.key, "extends" | "!reference");
+    // The line being typed (`needs: [build, `) can break the tree around it: index the
+    // jobs without it.
+    let without: String = text
+        .split('\n')
+        .enumerate()
+        .map(|(n, l)| if n == pos.line as usize { "" } else { l })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let names = syntax.with_parsed(language, &without, &|| false, |t| t.yaml_names(dialect)).unwrap_or_default();
+    let jobs = &names.declarations;
+    let own = jobs.iter().rposition(|j| j.range.start.line <= pos.line);
+    let mut seen = std::collections::HashSet::new();
+    let local = jobs.iter().enumerate().filter(|(i, _)| Some(*i) != own).map(|(_, j)| j.name.as_str());
+    let own = own.map(|i| jobs[i].name.as_str());
+    local
+        .chain(included.iter().map(String::as_str).filter(|j| Some(*j) != own))
+        .filter(|j| templates || !j.starts_with('.'))
+        .filter(|j| !entry.listed.iter().any(|l| l == *j) && seen.insert(*j))
+        .map(|j| {
+            let mut item = name_item(j, YamlNameKind::Job, entry.word.range);
+            item.insert_text = yaml_scalar(j, entry.context);
+            item.filter_text = (item.insert_text != j).then(|| j.to_owned());
+            item
+        })
+        .collect()
+}
+
+/// Where a completed value goes, for how it must be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScalarContext {
+    /// A block value or item: `needs: x`, `- x`.
+    Block,
+    /// An entry of a flow sequence: `[a, x`.
+    Flow,
+    /// After an opening quote the user typed.
+    Quoted(char),
+}
+
+/// `value` written as a YAML string scalar where `context` puts it: plain when YAML reads it back
+/// as that same string, else single-quoted; inside quotes, escaped for them.
+fn yaml_scalar(value: &str, context: ScalarContext) -> String {
+    match context {
+        ScalarContext::Quoted('\'') => return value.replace('\'', "''"),
+        ScalarContext::Quoted(_) => {
+            let json = serde_json::Value::String(value.to_owned()).to_string();
+            return json[1..json.len() - 1].to_owned();
+        }
+        ScalarContext::Block | ScalarContext::Flow => {}
+    }
+    let flow = context == ScalarContext::Flow;
+    let reserved = ["true", "false", "yes", "no", "on", "off", "null", "~", "y", "n"];
+    let plain = !value.is_empty()
+        && !value.starts_with([
+            '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`', ' ',
+        ])
+        && !value.ends_with([' ', ':'])
+        && !value.contains(": ")
+        && !value.contains(" #")
+        && !(flow && value.contains([',', '[', ']', '{', '}']))
+        && !reserved.contains(&value.to_ascii_lowercase().as_str())
+        && value.parse::<f64>().is_err()
+        && !value.contains(['\n', '\t']);
+    if plain { value.to_owned() } else { format!("'{}'", value.replace('\'', "''")) }
+}
+
+/// The word being typed in a list of job names, see [`entry_word`].
+struct Entry<'k> {
+    word: YamlName,
+    /// The other entries of the list being edited.
+    listed: Vec<String>,
+    key: &'k str,
+    context: ScalarContext,
+}
+
 /// The word being typed at `pos` when it is an entry of one of `keys`: after `key:`, inside
 /// `key: [a, `, or on a `- ` item of a block list under `key:`; also the first entry of
-/// `!reference [`. Its range ends at `pos`; with it, the entries before it on its line and
-/// the key.
-fn entry_word<'k>(text: &str, pos: Pos, keys: &[&'k str]) -> Option<(YamlName, Vec<String>, &'k str)> {
+/// `!reference [`. Its range ends at `pos`; with it, the other entries of its list and the key.
+fn entry_word<'k>(text: &str, pos: Pos, keys: &[&'k str]) -> Option<Entry<'k>> {
     let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     let line = *lines.get(pos.line as usize)?;
     let at = byte_of(line, pos.col)?;
     let head = &line[..at];
     let word =
         head.len() - head.trim_end_matches(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')).len();
-    let before = &head[..at - word];
+    let mut before = &head[..at - word];
     let range = Range::new(Pos::new(pos.line, pos.col - utf16(&head[at - word..])), pos);
-    let name = YamlName { kind: ide_language::YamlNameKind::Job, name: head[at - word..].to_owned(), range };
+    let word = YamlName { kind: ide_language::YamlNameKind::Job, name: head[at - word..].to_owned(), range };
+    let quote = before.chars().next_back().filter(|c| matches!(c, '\'' | '"'));
+    if quote.is_some() {
+        before = &before[..before.len() - 1];
+    }
+    let context = |flow: bool| match quote {
+        Some(q) => ScalarContext::Quoted(q),
+        None if flow => ScalarContext::Flow,
+        None => ScalarContext::Block,
+    };
     let indent = |l: &str| l.len() - l.trim_start().len();
     let trimmed = before.trim_start();
     if keys.contains(&"extends") && trimmed.trim_end().ends_with("!reference [") {
-        return Some((name, Vec::new(), "!reference"));
+        return Some(Entry { word, listed: Vec::new(), key: "!reference", context: context(true) });
     }
     let key = |line: &str| keys.iter().copied().find(|k| line.strip_prefix(k).is_some_and(|r| r.starts_with(':')));
+    let unquote = |e: &str| e.trim().trim_matches(['"', '\'']).to_owned();
     if let Some(found) = key(trimmed) {
         let rest = trimmed[found.len() + 1..].trim_start();
         if rest.is_empty() {
-            return Some((name, Vec::new(), found));
+            return Some(Entry { word, listed: Vec::new(), key: found, context: context(false) });
         }
         let entries = rest.strip_prefix('[')?.trim_end();
         if !entries.is_empty() && !entries.ends_with(',') {
             return None;
         }
-        let entries = entries.split(',').map(|e| e.trim().trim_matches(['"', '\'']).to_owned());
-        return Some((name, entries.filter(|e| !e.is_empty()).collect(), found));
+        let mut listed: Vec<String> = entries.split(',').map(unquote).filter(|e| !e.is_empty()).collect();
+        let after = line[at..].split(']').next().unwrap_or_default();
+        listed.extend(after.split(',').skip(1).map(unquote).filter(|e| !e.is_empty()));
+        return Some(Entry { word, listed, key: found, context: context(true) });
     }
     if trimmed.trim_end() != "-" {
         return None;
     }
     // Up past the list's other items, blank lines and comments to the key that holds it.
     let item = indent(line);
-    for above in lines[..pos.line as usize].iter().rev() {
+    let is_item = |l: &str| l.trim_start().starts_with('-') && indent(l) == item;
+    let skipped = |l: &str| {
+        let content = l.trim_start();
+        content.is_empty() || content.starts_with('#')
+    };
+    for (n, above) in lines[..pos.line as usize].iter().enumerate().rev() {
         let content = above.trim_start();
-        if content.is_empty() || content.starts_with('#') || (content.starts_with('-') && indent(above) == item) {
+        if skipped(above) || is_item(above) {
             continue;
         }
         let found = key(content).filter(|k| content.trim_end().len() == k.len() + 1)?;
-        return (indent(above) <= item).then_some((name, Vec::new(), found));
+        if indent(above) > item {
+            return None;
+        }
+        // The list's other items, above and below the one being typed.
+        let mut listed = Vec::new();
+        for (m, other) in lines.iter().enumerate().skip(n + 1) {
+            if m == pos.line as usize || skipped(other) {
+                continue;
+            }
+            if !is_item(other) {
+                if indent(other) > item {
+                    continue;
+                }
+                break;
+            }
+            let value = other.trim_start()[1..].trim();
+            let value = value.strip_prefix("job:").unwrap_or(value).split(" #").next().unwrap_or_default();
+            listed.push(unquote(value));
+        }
+        return Some(Entry { word, listed, key: found, context: context(false) });
     }
     None
+}
+
+/// The jobs declared in the files `paths` (a GitLab CI file's `include: local` paths) include,
+/// and in the files those include in turn, each file read once.
+fn included_jobs(
+    project: &crate::Project,
+    syntax: &ide_language::Syntax,
+    file: &Path,
+    paths: &[(String, Range)],
+) -> Vec<(PathBuf, YamlName)> {
+    const MAX_FILES: usize = 64;
+    let yaml = ide_core::LanguageId::new("yaml");
+    let mut seen = std::collections::HashSet::from([dunce::canonicalize(file).unwrap_or_else(|_| file.to_owned())]);
+    let mut queue: std::collections::VecDeque<PathBuf> = paths
+        .iter()
+        .filter_map(|(written, _)| local_target(YamlDialect::GitlabCi, &project.root, file, written))
+        .collect();
+    let mut jobs = Vec::new();
+    while let Some(target) = queue.pop_front() {
+        let canonical = dunce::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        if seen.len() >= MAX_FILES || !seen.insert(canonical) {
+            continue;
+        }
+        let Some(text) = text_of(project, &target) else { continue };
+        let names =
+            syntax.with_parsed(&yaml, &text, &|| false, |t| t.yaml_names(YamlDialect::GitlabCi)).unwrap_or_default();
+        queue.extend(
+            names.paths.iter().filter_map(|(w, _)| local_target(YamlDialect::GitlabCi, &project.root, &target, w)),
+        );
+        jobs.extend(names.declarations.into_iter().map(|d| (target.clone(), d)));
+    }
+    jobs
 }
 
 /// Compose names where a service setting names them: a `depends_on`, `links`,
@@ -376,8 +563,13 @@ fn compose_completion(
         .unwrap_or_default();
     let Some(steps) = steps else { return Vec::new() };
     let keys: Vec<Option<&str>> = steps.iter().map(YamlKeyStep::key).collect();
+    // The long forms name a service or network by a key: `depends_on: {db: {condition: …}}`.
+    let at_key = word > 0 && line[at..].trim_end_matches('\r').starts_with(':');
     let (service, kind) = match keys.as_slice() {
         [Some("services"), Some(service), Some(setting), None] if *setting != "extends" => {
+            (*service, YamlNameKind::of_compose_setting(setting))
+        }
+        [Some("services"), Some(service), Some(setting @ ("depends_on" | "networks")), Some(_)] if at_key => {
             (*service, YamlNameKind::of_compose_setting(setting))
         }
         [Some("services"), Some(service), Some("extends"), Some("service")] => (*service, Some(YamlNameKind::Service)),
@@ -425,6 +617,11 @@ fn name_item(id: &str, kind: YamlNameKind, replace: Range) -> CompletionItem {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn tests_item(id: &str) -> CompletionItem {
+    name_item(id, YamlNameKind::Job, Range::default())
+}
+
 fn utf16(s: &str) -> u32 {
     s.encode_utf16().count() as u32
 }
@@ -441,19 +638,21 @@ fn byte_of(line: &str, col: u32) -> Option<usize> {
     (units == col).then_some(line.len())
 }
 
-/// The key path at `pos` in YAML document `doc` (`jobs.build.steps[0].uses`); none in
-/// other languages and outside any key. Parses at most once per document version.
-pub fn key_path(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Option<String>> {
+/// The key path at `pos` in `text`, the editor's text of YAML document `doc`
+/// (`jobs.build.steps[0].uses`); none in other languages and outside any key. An edit the
+/// host has not received yet is read from `text`; else the document's tree is reused.
+pub fn key_path(host: &Host, window: &str, doc: DocId, text: &str, pos: Pos) -> IdeResult<Option<String>> {
     let project = host.project(window)?;
     let snap = project.documents.text_snapshot(doc)?;
     if snap.large || snap.language.as_str() != "yaml" {
         return Ok(None);
     }
-    Ok(project
-        .syntax
-        .with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| t.yaml_key_path(pos))
-        .ok()
-        .flatten())
+    let path = if snap.text == text {
+        project.syntax.with_parsed(doc, &snap.language, snap.version, &snap.text, &|| false, |t| t.yaml_key_path(pos))
+    } else {
+        host.syntax().with_parsed(&snap.language, text, &|| false, |t| t.yaml_key_path(pos))
+    };
+    Ok(path.ok().flatten())
 }
 
 /// The schemas yaml-language-server validates the document with (`all`: every schema it knows,
@@ -505,6 +704,10 @@ pub fn chosen_schema(host: &Host, window: &str, path: &Path) -> Option<String> {
     mappings.into_iter().find(|m| m.files.iter().any(|f| f.trim() == rel)).map(|m| m.schema)
 }
 
+/// Held while a choice reads and rewrites a project's mappings, so choices made at once in
+/// different windows of a project all stay.
+static CHOOSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Stores the choice for the file at `path` as a JSON Schema mapping of the project holding it; the
 /// servers get it with their settings.
 pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: SchemaChoice) -> IdeResult<()> {
@@ -512,6 +715,7 @@ pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: Schema
     let owner = owner(&project.root, path);
     let rel =
         project_relative(&owner, path).ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
+    let _choosing = CHOOSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if owner == project.root {
         let value = serde_json::to_string(&chosen_mappings(&project.settings, &rel, &choice))
             .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
@@ -539,8 +743,24 @@ pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: Schema
     Ok(())
 }
 
+/// `path` from `root` as a mapping pattern that matches only that file: each glob character
+/// (and a leading `!`, which would exclude) in a one-character class, `[[]`, which the servers'
+/// glob matching reads as that character.
 fn project_relative(root: &Path, path: &Path) -> Option<String> {
-    Some(path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/"))
+    let rel = path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+    Some(literal_glob(&rel))
+}
+
+fn literal_glob(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '!' | '+' | '@' | '|') {
+            out.extend(['[', c, ']']);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `mappings` with `rel` taken out of each (a mapping left without files goes) and put in the
@@ -574,8 +794,8 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
 #[cfg(test)]
 mod tests {
     use super::{
-        SchemaChoice, chosen_mappings, compose_completion, dialect, entry_word, owner, read_linked, refs_to,
-        with_choice,
+        ScalarContext, SchemaChoice, chosen_mappings, compose_completion, dialect, entry_word, has_ref_key,
+        job_completion, literal_glob, local_target, owner, read_linked, refs_to, with_choice, yaml_scalar,
     };
     use ide_core::settings::JsonSchemaMapping;
     use ide_core::{Pos, Range};
@@ -602,9 +822,96 @@ mod tests {
     }
 
     #[test]
+    fn a_ref_elsewhere_than_a_key_does_not_make_an_openapi_file() {
+        let compose = "# $ref: see the API spec\nservices:\n  db:\n    image: postgres\n";
+        assert_eq!(dialect(Path::new("/r/docker-compose.yml"), compose), Some(YamlDialect::Compose));
+        assert_eq!(dialect(Path::new("/r/stack.yml"), compose), Some(YamlDialect::Compose));
+        assert_eq!(dialect(Path::new("/r/notes.yaml"), "text: use $ref: x\n"), None);
+        for line in ["$ref: a.yaml", "  - $ref: '#/A'", "\"$ref\": x", "schema: {$ref: \"#/A\"}", "x: {a: 1, $ref: b}"]
+        {
+            assert!(has_ref_key(line), "{line}");
+        }
+        for line in ["# $ref: x", "  description: see $ref: here", "a: b # {$ref: x}"] {
+            assert!(!has_ref_key(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn local_links_stay_in_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let (app, shared) = (base.join("app"), base.join("shared"));
+        std::fs::create_dir_all(app.join(".git")).unwrap();
+        std::fs::create_dir_all(app.join(".github/workflows")).unwrap();
+        std::fs::create_dir_all(app.join("ci")).unwrap();
+        std::fs::create_dir_all(shared.join("action")).unwrap();
+        std::fs::write(shared.join("ci.yml"), "a: 1\n").unwrap();
+        std::fs::write(shared.join("action/action.yml"), "name: x\n").unwrap();
+        std::fs::write(app.join("ci/lint.yml"), "a: 1\n").unwrap();
+        let gitlab = app.join(".gitlab-ci.yml");
+        let gl = |w: &str| local_target(YamlDialect::GitlabCi, &app, &gitlab, w);
+        assert_eq!(gl("/ci/lint.yml"), Some(app.join("ci/lint.yml")));
+        assert_eq!(gl("../shared/ci.yml"), None);
+        let workflow = app.join(".github/workflows/ci.yml");
+        let gh = |w: &str| local_target(YamlDialect::GithubWorkflow, &app, &workflow, w);
+        assert_eq!(gh("./../shared/action"), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(shared.join("ci.yml"), app.join("ci/linked.yml")).unwrap();
+            assert_eq!(gl("/ci/linked.yml"), None, "a link out of the repository");
+        }
+    }
+
+    #[test]
+    fn a_job_name_is_written_as_the_string_it_is() {
+        assert_eq!(yaml_scalar("build", ScalarContext::Block), "build");
+        assert_eq!(yaml_scalar("build: linux", ScalarContext::Block), "'build: linux'");
+        assert_eq!(yaml_scalar("a,b", ScalarContext::Block), "a,b");
+        assert_eq!(yaml_scalar("a,b", ScalarContext::Flow), "'a,b'");
+        assert_eq!(yaml_scalar("true", ScalarContext::Flow), "'true'");
+        assert_eq!(yaml_scalar("1.0", ScalarContext::Block), "'1.0'");
+        assert_eq!(yaml_scalar("it's", ScalarContext::Block), "it's");
+        assert_eq!(yaml_scalar("#it's", ScalarContext::Block), "'#it''s'");
+        assert_eq!(yaml_scalar("it's", ScalarContext::Quoted('\'')), "it''s");
+        assert_eq!(yaml_scalar("say \"hi\"", ScalarContext::Quoted('"')), "say \\\"hi\\\"");
+    }
+
+    #[test]
+    fn job_completion_leaves_out_only_the_entries_of_its_own_list() {
+        let syntax = ide_language::Syntax::new();
+        let yaml = ide_core::LanguageId::new("yaml");
+        let text = "build:\n  script: [make]\n'build: linux':\n  script: [make]\ntest:\n  needs: [build]\n  script:\n    - !reference [\n";
+        let offered = |text: &str, line: u32, col: u32| {
+            let items = job_completion(&syntax, &yaml, text, Pos::new(line, col), YamlDialect::GitlabCi, &[]);
+            items.into_iter().map(|i| (i.label, i.insert_text)).collect::<Vec<_>>()
+        };
+        let labels = |items: Vec<(String, String)>| items.into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        assert_eq!(labels(offered(text, 7, 18)), ["build", "build: linux"], "`needs` lists build, not `!reference`");
+        let block =
+            "build:\n  script: [make]\n'build: linux':\n  script: [make]\ntest:\n  needs:\n    - build\n    - \n";
+        assert_eq!(offered(block, 7, 6), [("build: linux".to_owned(), "'build: linux'".to_owned())]);
+        let below = "a:\n  script: [x]\nb:\n  script: [x]\nc:\n  script: [x]\ntest:\n  needs:\n    - \n    - b\n";
+        assert_eq!(labels(offered(below, 8, 6)), ["a", "c"], "an item below the one being typed");
+        let flow = "a:\n  script: [x]\nb:\n  script: [x]\ntest:\n  needs: [, b]\n";
+        assert_eq!(labels(offered(flow, 5, 10)), ["a"]);
+        let included = ["lint".to_owned(), "test".to_owned()];
+        let items = job_completion(&syntax, &yaml, flow, Pos::new(5, 10), YamlDialect::GitlabCi, &included);
+        let names: Vec<_> = items.into_iter().map(|i| i.label).collect();
+        assert_eq!(names, ["a", "lint"], "an included job, not the job itself");
+    }
+
+    #[test]
+    fn a_literal_path_escapes_glob_characters() {
+        assert_eq!(literal_glob("ci/config.yml"), "ci/config.yml");
+        assert_eq!(literal_glob("config[1].yaml"), "config[[]1[]].yaml");
+        assert_eq!(literal_glob("!settings.yaml"), "[!]settings.yaml");
+        assert_eq!(literal_glob("a*b?{c}.yaml"), "a[*]b[?][{]c[}].yaml");
+    }
+
+    #[test]
     fn needs_entries_where_a_job_id_goes() {
         let word = |text: &str, line: u32, col: u32| {
-            entry_word(text, Pos::new(line, col), &["needs"]).map(|(w, _, _)| (w.name, w.range))
+            entry_word(text, Pos::new(line, col), &["needs"]).map(|e| (e.word.name, e.word.range))
         };
         let r = |line, from, to| Range::new(Pos::new(line, from), Pos::new(line, to));
         assert_eq!(word("    needs: bu", 0, 13), Some(("bu".into(), r(0, 11, 13))));
@@ -616,11 +923,11 @@ mod tests {
         assert_eq!(word("    runs-on: ub", 0, 15), None);
         assert_eq!(word("    steps:\n      - u", 1, 9), None);
         assert_eq!(word("    needs: build x", 0, 18), None);
-        let listed = entry_word("    needs: [build, 'test', ", Pos::new(0, 27), &["needs"]).unwrap().1;
+        let listed = entry_word("    needs: [build, 'test', ", Pos::new(0, 27), &["needs"]).unwrap().listed;
         assert_eq!(listed, ["build", "test"]);
         let gitlab = ["extends", "needs", "dependencies"];
         let key = |text: &str, line: u32, col: u32| {
-            entry_word(text, Pos::new(line, col), &gitlab).map(|(w, _, k)| (w.name, k))
+            entry_word(text, Pos::new(line, col), &gitlab).map(|e| (e.word.name, e.key))
         };
         assert_eq!(key("  extends: .ru", 0, 14), Some((".ru".into(), "extends")));
         assert_eq!(key("  dependencies:\n    - bu", 1, 8), Some(("bu".into(), "dependencies")));
@@ -644,6 +951,8 @@ mod tests {
         assert_eq!(offered("    volumes:\n      - source: \n", 4, 16), ["data"]);
         assert_eq!(offered("    extends:\n      service: \n", 4, 15), ["db"]);
         assert!(offered("    environment:\n      - \n", 4, 8).is_empty());
+        assert_eq!(offered("    depends_on:\n      d: {condition: service_healthy}\n", 4, 7), ["db"], "the long form");
+        assert_eq!(offered("    networks:\n      fr:\n        aliases: [w]\n", 4, 8), ["front"]);
     }
 
     #[test]
@@ -695,6 +1004,9 @@ mod tests {
         let (file, target) = (Path::new("/r/api/common.yaml"), Path::new("/r/api/openapi.yaml"));
         let lines =
             |pointer| refs_to(&syntax, file, text, target, pointer).iter().map(|r| r.start.line).collect::<Vec<_>>();
+        let encoded = "E:\n  $ref: 'common%20types.yaml#/My%20Error'\n";
+        let to = |target: &str, pointer: &str| refs_to(&syntax, file, encoded, Path::new(target), pointer).len();
+        assert_eq!(to("/r/api/common types.yaml", "/My Error"), 1, "a percent-encoded URI reference");
         assert_eq!(lines("/components/schemas/Pet"), [1]);
         assert_eq!(lines("/components/schemas/Dog"), [3]);
         assert!(refs_to(&syntax, file, text, Path::new("/r/other.yaml"), "/components/schemas/Pet").is_empty());
