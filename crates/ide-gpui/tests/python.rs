@@ -1139,6 +1139,7 @@ fn create_virtual_environment_with_uv_is_suggested_by_uv_lock_and_selected(cx: &
     assert!(settings.contains("envs/uv-env/bin/python"), "{settings}");
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 #[ignore = "needs python3"]
 fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
@@ -1482,7 +1483,11 @@ fn fixtures_project(cx: &mut TestAppContext, rel: &str) -> (Rig, PathBuf, Entity
         let installed = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
         let lib = std::fs::read_dir(env.join("lib")).unwrap().next().unwrap().unwrap().path();
         for package in ["_pytest", "pytest"] {
-            std::os::unix::fs::symlink(installed.join(package), lib.join("site-packages").join(package)).unwrap();
+            let (from, to) = (installed.join(package), lib.join("site-packages").join(package));
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(from, to).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(from, to).unwrap();
         }
     });
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
