@@ -397,6 +397,28 @@ fn ruby(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrep
     ready("SimpleCov", &config, config.command.clone(), config.args.clone(), report)
 }
 
+/// The package manager a Python project uses, by its lock file or `pyproject.toml` table, in `dir` or a folder above.
+fn python_manager(dir: &Path) -> Option<String> {
+    for d in dir.ancestors() {
+        let pyproject = std::fs::read_to_string(d.join("pyproject.toml")).unwrap_or_default();
+        let has = |f: &str| d.join(f).is_file();
+        let table = |t: &str| pyproject.lines().any(|l| l.trim().starts_with(&format!("[tool.{t}")));
+        if has("uv.lock") || table("uv") {
+            return Some(s("uv"));
+        }
+        if has("poetry.lock") || table("poetry") {
+            return Some(s("poetry"));
+        }
+        if has("pdm.lock") || table("pdm") {
+            return Some(s("pdm"));
+        }
+        if !pyproject.is_empty() || d.join(".git").exists() {
+            return None;
+        }
+    }
+    None
+}
+
 fn python(config: &RunConfig, dir: &Path, out: &Path, py: wrap::PythonCommand) -> CoveragePrepared {
     if py.target.is_empty() {
         return unsupported("Coverage needs a Python script or module to run.");
@@ -407,7 +429,8 @@ fn python(config: &RunConfig, dir: &Path, out: &Path, py: wrap::PythonCommand) -
     let with =
         |extra: &[&str]| -> Vec<String> { py.interpreter.iter().cloned().chain(extra.iter().map(|e| s(e))).collect() };
     if !wrap::probe(&with(&["-m", "coverage", "--version"]), dir, &config) {
-        let install = match py.manager.as_deref() {
+        let manager = py.manager.clone().or_else(|| python_manager(dir));
+        let install = match manager.as_deref() {
             Some("uv") => vec![s("uv"), s("add"), s("--dev"), s("coverage")],
             Some("poetry") => vec![s("poetry"), s("add"), s("--group"), s("dev"), s("coverage")],
             Some("pdm") => vec![s("pdm"), s("add"), s("-d"), s("coverage")],
@@ -786,6 +809,40 @@ mod tests {
         let config = cfg("xcode-test", "xcodebuild", &["test", "-enableCodeCoverage"]);
         let p = prepare(dir.path(), &config, dir.path());
         assert_eq!(launch(&p).0.args, ["test", "-enableCodeCoverage", "YES"]);
+    }
+
+    #[test]
+    fn python_without_coverage_py_offers_the_projects_package_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"app\"\n").unwrap();
+        std::fs::write(root.join("uv.lock"), "version = 1\n").unwrap();
+        let out = tempfile::tempdir().unwrap();
+        // An interpreter that cannot run stands for one without coverage.py.
+        let config = cfg("python", "/nonexistent/.venv/bin/python", &["-m", "pytest", "tests"]);
+        match prepare(root, &config, out.path()) {
+            CoveragePrepared::MissingTool { tool, install: Some(i), .. } => {
+                assert_eq!(tool, "coverage");
+                assert_eq!(
+                    (i.command.as_str(), i.args.clone()),
+                    ("uv", vec!["add".to_owned(), "--dev".into(), "coverage".into()])
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        std::fs::remove_file(root.join("uv.lock")).unwrap();
+        std::fs::write(root.join("pyproject.toml"), "[tool.poetry]\nname = \"app\"\n").unwrap();
+        match prepare(root, &config, out.path()) {
+            CoveragePrepared::MissingTool { install: Some(i), .. } => assert_eq!(i.command, "poetry"),
+            other => panic!("{other:?}"),
+        }
+        std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"app\"\n").unwrap();
+        match prepare(root, &config, out.path()) {
+            CoveragePrepared::MissingTool { install: Some(i), .. } => {
+                assert_eq!(i.args, ["-m", "pip", "install", "coverage"]);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
