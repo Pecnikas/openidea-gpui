@@ -213,7 +213,7 @@ pub enum Only {
 
 static GENERATE_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(
-        r"(?i)^(generate|implement|override|declare missing methods\b|declare implicit (copy|move)\b|add (test for\b|methods to .+ implement\b|missing|derive|impl|getter|setter|constructor)|create (constructor|getter|setter)|(add|remove) struct tags$)",
+        r"(?i)^(generate|implement|override|declare missing methods\b|declare implicit (copy|move)\b|add (test for\b|methods to .+ implement\b|missing|derive|impl|getter|setter|constructor)|create (constructor|getter|setter)|define constructor\b|(add|remove) struct tags$)",
     )
     .expect("a valid pattern")
 });
@@ -318,6 +318,9 @@ impl CodeActionProvider for Fixes {
             }
             _ => Vec::new(),
         };
+        // The IDE's own C / C++ rows come first: the generators of Generate, the fixes of its own problems.
+        let cpp =
+            self.provider.cpp.borrow_mut().rows(&text, range.clone(), only == Some(Only::Generate), only.is_none());
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         // Java's Generate entries open the member chooser instead of jdtls' generate-everything actions.
@@ -338,9 +341,19 @@ impl CodeActionProvider for Fixes {
         });
         let (cache, updates_cache, derives_cache) = (self.cache.clone(), self.updates.clone(), self.derives.clone());
         cx.spawn(async move |_| {
+            let cpp: Vec<lsp_types::CodeAction> = cpp
+                .into_iter()
+                .enumerate()
+                .map(|(i, (title, fix))| lsp_types::CodeAction {
+                    title,
+                    kind: Some(if fix { lsp_types::CodeActionKind::QUICKFIX } else { "source.generate".into() }),
+                    is_preferred: Some(fix && i == 0),
+                    ..Default::default()
+                })
+                .collect();
             let mut actions = match ask.await {
                 Ok(actions) => Self::order(actions),
-                Err(_) if !updates.is_empty() || !derives.is_empty() => Vec::new(),
+                Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() => Vec::new(),
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
@@ -371,7 +384,7 @@ impl CodeActionProvider for Fixes {
                 ..Default::default()
             });
             let first = if native { crate::memberchooser::generate_entries() } else { Vec::new() };
-            Ok(first.into_iter().chain(local).chain(listed).chain(derived).collect())
+            Ok(first.into_iter().chain(cpp).chain(local).chain(listed).chain(derived).collect())
         })
     }
 
@@ -383,6 +396,14 @@ impl CodeActionProvider for Fixes {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        if let Some(local) = self.provider.cpp.borrow().listed(&action.title) {
+            let view = self.provider.view();
+            // The kit calls this inside `state.update`; the tab acts once it is free.
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| crate::cppcode::run(v, local, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
         if let Some(what) = crate::memberchooser::entry(&action) {
             // The kit calls this inside `state.update`: the chooser opens once that is over.
             let view = self.provider.view();

@@ -1315,3 +1315,112 @@ fn an_include_opens_on_click_a_macro_shows_its_expansion_and_inactive_code_is_gr
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
     });
 }
+
+const GEO_CMAKE: &[u8] =
+    b"cmake_minimum_required(VERSION 3.16)\nproject(geo CXX)\nadd_executable(app main.cpp geo.cpp)\n";
+const BOX_H: &[u8] = b"#pragma once
+
+namespace geo {
+
+class Box {
+public:
+    double area() const;
+    double width() const;
+
+private:
+    double w_ = 1;
+    double h_ = 2;
+};
+
+} // namespace geo
+";
+const BOX_CPP: &[u8] = b"#include \"geo.h\"\n\ndouble geo::Box::area() const { return w_ * h_; }\n";
+const BOX_MAIN: &[u8] = b"#include \"geo.h\"\n\nint main() { return geo::Box().area() > 0 ? 0 : 1; }\n";
+
+/// The rows of the open code action list.
+fn action_titles(state: &Entity<gpui_kit::component::input::EditorState>, rig: &Rig) -> Vec<String> {
+    state.read_with(&rig.cx, |s, _| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect())
+}
+
+fn choose_action(rig: &mut Rig, state: &Entity<gpui_kit::component::input::EditorState>, title: &str) {
+    let st = state.clone();
+    until(rig, "the action list", move |cx| st.read_with(cx, |s, _| s.code_action_menu_state().open));
+    let titles = action_titles(state, rig);
+    let at = titles.iter().position(|t| t == title).unwrap_or_else(|| panic!("{title} not in {titles:?}"));
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+}
+
+#[gpui_kit::test]
+#[ignore = "needs clangd, cmake and a C++ compiler"]
+fn create_definition_writes_the_missing_function_into_the_source_file_and_generate_writes_getters(
+    cx: &mut TestAppContext,
+) {
+    let mut rig = cmake_project(
+        cx,
+        &[("CMakeLists.txt", GEO_CMAKE), ("geo.h", BOX_H), ("geo.cpp", BOX_CPP), ("main.cpp", BOX_MAIN)],
+    );
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let root = rig.project().canonicalize().unwrap();
+    let (header, source) = (root.join("geo.h"), root.join("geo.cpp"));
+    wait_config(&mut rig, "cmake-application", "app");
+
+    // `width` is declared and defined nowhere; `area` is defined in geo.cpp.
+    let view = open_focused(&mut rig, &header);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = wait_diagnostic(&mut rig, &header, "Function 'width' is declared but never defined");
+    assert!(!diagnostics(&rig, &header).iter().any(|d| d.contains("'area'")), "{:?}", diagnostics(&rig, &header));
+
+    // Its quick fixes: Create Definition writes it at the end of geo.cpp and puts the caret in its body.
+    let (backend, intel, editors) =
+        rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
+    let panel = rig.cx.update(|_, cx| {
+        gpui_kit::AppContext::new(cx, |cx| ide_gpui::problems::ProblemsPanel::new(backend, intel, editors, cx))
+    });
+    let h = header.clone();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(h, at, cx)));
+    let st = state.clone();
+    until(&mut rig, "the fixes", move |cx| st.read_with(cx, |s, _| s.code_action_menu_state().open));
+    let titles = action_titles(&state, &rig);
+    assert_eq!(titles[..2], ["Create Definition", "Implement Inline"], "{titles:?}");
+    choose_action(&mut rig, &state, "Create Definition");
+    let ws = rig.ws.clone();
+    let s = source.clone();
+    until(&mut rig, "the definition", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| v.read(cx).path == s && v.read(cx).text(cx).contains("width"))
+        })
+    });
+    let cpp = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    assert_eq!(
+        text_of(&rig, &cpp),
+        "#include \"geo.h\"\n\ndouble geo::Box::area() const { return w_ * h_; }\n\ndouble geo::Box::width() const {\n}\n"
+    );
+    assert_eq!(caret_line(&rig), Some((source.clone(), 6)), "the caret is in the new body");
+    let (ws, h) = (rig.ws.clone(), header.clone());
+    until(&mut rig, "the problem is gone", move |cx| {
+        ws.read_with(cx, |w, cx| w.intel().read(cx).diagnostics_for(&h).iter().all(|d| !d.message.contains("'width'")))
+    });
+
+    // Generate › Getter… in the class: the chooser offers both fields, Space leaves one out, Enter writes the other.
+    let view = open_focused(&mut rig, &header);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    select_in(&mut rig, &view, "double h_ = 2;", 14, 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::GenerateCode);
+    choose_action(&mut rig, &state, "Getter\u{2026}");
+    let v = view.clone();
+    until(&mut rig, "the chooser", move |cx| v.read_with(cx, |v, _| v.cpp_fields().is_some()));
+    assert_eq!(
+        view.read_with(&rig.cx, |v, _| v.cpp_fields()),
+        Some(vec![("w_".to_owned(), true), ("h_".to_owned(), true)])
+    );
+    rig.cx.simulate_keystrokes("down space enter");
+    let text = text_of(&rig, &view);
+    assert!(
+        text.contains("    double h_ = 2;\n\npublic:\n    double getW() const {\n        return w_;\n    }\n};"),
+        "{text}"
+    );
+    assert!(!text.contains("getH"), "{text}");
+}

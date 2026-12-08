@@ -338,6 +338,8 @@ pub struct Provider {
     pub rust: Cell<bool>,
     /// A Python document: pytest fixtures are asked for besides the server.
     python: bool,
+    /// The C / C++ rows the IDE adds to the code action list.
+    pub cpp: RefCell<crate::cppcode::Shared>,
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -349,6 +351,7 @@ struct Listed {
 }
 
 impl Provider {
+    /// The tab the provider answers for.
     pub fn view(&self) -> WeakEntity<DocView> {
         self.view.clone()
     }
@@ -464,6 +467,7 @@ impl Provider {
             cargo_manifest: Cell::new(false),
             rust: Cell::new(false),
             python,
+            cpp: RefCell::default(),
         })
     }
 
@@ -1543,6 +1547,13 @@ impl Intel {
         }
         cx.emit(IntelEvent::Diagnostics(path));
         cx.notify();
+    }
+
+    /// Whether a language server named like `name` is starting or busy (indexing): its answers may miss things yet.
+    pub fn is_busy(&self, name: &str) -> bool {
+        self.servers
+            .values()
+            .any(|s| s.name.contains(name) && matches!(s.status, ServerStatus::Busy | ServerStatus::Starting))
     }
 
     pub fn diagnostics_for(&self, path: &Path) -> Vec<ide_core::Diagnostic> {

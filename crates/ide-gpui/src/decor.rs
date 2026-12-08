@@ -340,6 +340,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     stubs_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::cppcode::open(view, cx);
 }
 
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
@@ -356,10 +357,14 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             }
         }
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
-        BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. })
-        | BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
+        BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. }) => {
+            crate::lens::recount(view, cx);
+            crate::cppcode::server_changed(view, cx);
+        }
+        BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
             crate::lens::recount(view, cx)
         }
+        BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => crate::cppcode::server_changed(view, cx),
         BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
             view.margin_column = crate::backend::Backend::hard_wrap_at(cx, &view.language);
             crate::lens::reconfigured(view, cx);
@@ -386,6 +391,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     paired_later(view, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::cppcode::edited(view, cx);
 }
 
 fn rel_of(view: &DocView, cx: &App) -> String {

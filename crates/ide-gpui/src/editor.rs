@@ -176,6 +176,7 @@ pub struct DocView {
     pub sig: Option<crate::javadlg::SignatureCard>,
     pub iface: Option<crate::javadlg::InterfaceCard>,
     pub chooser: Option<crate::memberchooser::Chooser>,
+    pub(crate) cpp: crate::cppcode::State,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -456,6 +457,7 @@ impl DocView {
             step_at: 0,
             pasted: None,
             hier: None,
+            cpp: Default::default(),
             sig: None,
             iface: None,
             chooser: None,
@@ -3179,6 +3181,7 @@ impl Render for DocView {
                         .children(self.hierarchy_view(cx))
                         .children(self.java_card_view(cx))
                         .children(self.chooser_view(cx))
+                        .children(crate::cppcode::chooser_view(self, cx))
                         .children(deco_ui::overlays(self, cx))
                         .children(crate::ctxmenu::menu_view(self, window, cx))
                         .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))

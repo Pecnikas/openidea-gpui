@@ -15,6 +15,8 @@ pub mod cargo;
 pub mod chooser;
 pub mod memberchooser;
 pub mod cmake;
+pub mod cppcode;
+pub mod cppgen;
 pub mod cpptests;
 pub mod commands;
 pub mod coverage;
