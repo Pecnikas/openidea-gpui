@@ -98,12 +98,16 @@ pub fn sync_now(
 }
 
 /// [`sync_now`] for a caller without the frontend storage: the storage categories and the plugin
-/// list stay as the repository has them.
+/// list stay as the repository has them. Fails when the configured repository is no longer `repository`.
 pub fn sync_settings_only(
     host: &Host,
+    repository: &str,
     mode: Option<SettingsSyncMode>,
     interactive: bool,
 ) -> IdeResult<SettingsSyncResult> {
+    if host.global_settings.effective().settings_sync.repository.trim() != repository.trim() {
+        return Err(IdeError::invalid("the settings repository changed: sync again"));
+    }
     run(host, None, mode, interactive)
 }
 

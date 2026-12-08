@@ -152,10 +152,11 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
     state.running = true;
     cx.refresh_windows();
     let backend = draft.read(cx).backend().clone();
+    let expected = repository.clone();
     let task = backend.call(cx, move |host, _| async move {
         let host2 = host.clone();
         tokio::task::spawn_blocking(move || {
-            ide_host::ops::settings_sync::sync_settings_only(&host2, mode, true)
+            ide_host::ops::settings_sync::sync_settings_only(&host2, &expected, mode, true)
         })
         .await
         .map_err(|e| ide_core::IdeError::invalid(e.to_string()))?

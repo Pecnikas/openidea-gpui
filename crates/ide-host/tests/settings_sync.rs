@@ -172,10 +172,11 @@ async fn settings_only_sync_keeps_repository_storage_and_plugins() {
     let a_storage = storage(&[("macros", "openidea.macros.v1", "[\"a\"]"), ("plugins", "acme.minimap", "Minimap")]);
     sync_now(&a, &a_storage, None, false).unwrap();
 
-    sync_settings_only(&b, Some(SettingsSyncMode::ReplaceLocal), false).unwrap();
-    sync_settings_only(&b, None, false).unwrap();
-    sync_settings_only(&b, Some(SettingsSyncMode::ReplaceRemote), false).unwrap();
+    sync_settings_only(&b, &remote.to_string_lossy(), Some(SettingsSyncMode::ReplaceLocal), false).unwrap();
+    sync_settings_only(&b, &remote.to_string_lossy(), None, false).unwrap();
+    sync_settings_only(&b, &remote.to_string_lossy(), Some(SettingsSyncMode::ReplaceRemote), false).unwrap();
 
+    assert!(sync_settings_only(&b, "https://elsewhere.example/other.git", None, false).is_err());
     let macros = storage(&[("macros", "openidea.macros.v1", "[\"a\"]")]);
     assert_eq!(sync_now(&a, &macros, None, false).unwrap().storage, Storage::new());
     let log = std::process::Command::new("git").current_dir(&remote).args(["show", "main:macros.json"]).output().unwrap();
