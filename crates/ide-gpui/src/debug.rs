@@ -1789,6 +1789,7 @@ pub fn open_breakpoints(debugger: Entity<Debugger>, window: &mut Window, cx: &mu
                 let breakpoints = breakpoints.clone();
                 window.defer(cx, move |window, cx| edit_breakpoint(breakpoints, path, line, window, cx));
             },
+            window,
             cx,
         )
     });

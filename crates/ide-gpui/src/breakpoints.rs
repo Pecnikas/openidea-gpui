@@ -3,9 +3,11 @@
 //! The editor reads them through [`Breakpoints`] (a global entity, like `Intel`); clicks in its gutter and
 //! the Debug window change them here. The host keeps them across sessions but not across restarts, so the
 //! file under the config directory is the record; it holds every project's breakpoints, keyed by root.
+//! Java exception breakpoints on chosen classes live beside them, in their own file.
 
 use crate::backend::Backend;
 use gpui_kit::{AssetSource, Context, EventEmitter, SharedString, Task};
+use ide_dap::ExceptionClassBreakpoint;
 use ide_host::ops;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -152,6 +154,57 @@ pub fn save(path: &Path, root: &Path, files: &Files) -> std::io::Result<()> {
     std::fs::rename(temp, path)
 }
 
+/// A per-project list in the file at `path` (`{ root: [...] }`); a missing or broken file has none.
+fn load_list<T: serde::de::DeserializeOwned>(path: &Path, root: &Path) -> Vec<T> {
+    let mut all: BTreeMap<String, Vec<T>> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all.remove(root.to_string_lossy().as_ref()).unwrap_or_default()
+}
+
+fn save_list<T: serde::Serialize + serde::de::DeserializeOwned>(
+    path: &Path,
+    root: &Path,
+    list: &[T],
+) -> std::io::Result<()> {
+    let mut all: BTreeMap<String, serde_json::Value> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let key = root.to_string_lossy().into_owned();
+    if list.is_empty() {
+        all.remove(&key);
+    } else {
+        all.insert(key, serde_json::to_value(list)?);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
+    std::fs::rename(temp, path)
+}
+
+/// IntelliJ's class filter field: patterns split by spaces, commas or semicolons, `-` before an excluded one.
+pub fn parse_class_filters(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut include, mut exclude) = (Vec::new(), Vec::new());
+    for token in text.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|t| !t.is_empty()) {
+        match token.strip_prefix('-') {
+            Some("") => {}
+            Some(excluded) => exclude.push(excluded.to_owned()),
+            None => include.push(token.to_owned()),
+        }
+    }
+    (include, exclude)
+}
+
+/// The filter field text of a breakpoint's patterns.
+pub fn class_filters_text(b: &ExceptionClassBreakpoint) -> String {
+    b.class_filters
+        .iter()
+        .cloned()
+        .chain(b.class_exclusion_filters.iter().map(|p| format!("-{p}")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub struct Changed;
 
 impl EventEmitter<Changed> for Breakpoints {}
@@ -170,12 +223,17 @@ pub struct Breakpoints {
     live: bool,
     /// Muted breakpoints stay listed but the host is given none.
     muted: bool,
+    /// Java exception breakpoints on chosen classes, kept in their own file.
+    exceptions: Vec<ExceptionClassBreakpoint>,
+    exception_store: PathBuf,
 }
 
 impl Breakpoints {
     pub fn new(backend: Backend) -> Self {
         Breakpoints {
             store: backend.dirs.config.join("breakpoints.json"),
+            exception_store: backend.dirs.config.join("exception-breakpoints.json"),
+            exceptions: Vec::new(),
             backend,
             root: None,
             trusted: false,
@@ -190,8 +248,10 @@ impl Breakpoints {
 
     /// Switches to a project (and its trust): loads its breakpoints and gives them to the host.
     pub fn set_project(&mut self, root: Option<PathBuf>, trusted: bool, cx: &mut Context<Self>) {
+        let sync = self.root != root || (trusted && !self.trusted);
         if self.root != root {
             self.files = root.as_deref().map(|r| load(&self.store, r)).unwrap_or_default();
+            self.exceptions = root.as_deref().map(|r| load_list(&self.exception_store, r)).unwrap_or_default();
             self.root = root;
             self.replace = true;
         } else if trusted && !self.trusted {
@@ -202,7 +262,89 @@ impl Breakpoints {
             self.dirty = self.files.keys().cloned().collect();
             self.flush(cx);
         }
+        if sync {
+            self.send_exceptions(cx);
+        }
         cx.notify();
+    }
+
+    /// The Java exception breakpoints on chosen classes.
+    pub fn exceptions(&self) -> &[ExceptionClassBreakpoint] {
+        &self.exceptions
+    }
+
+    /// Adds a breakpoint on `class_name` (and its subclasses), caught and uncaught, thrown from
+    /// classes matching `filters` (`com.acme.*`; `-` before one excludes it). Returns its id.
+    pub fn add_exception(&mut self, class_name: &str, filters: &str, cx: &mut Context<Self>) -> String {
+        let id = format!(
+            "exc-{}",
+            self.exceptions.iter().map(|b| b.id.trim_start_matches("exc-").parse().unwrap_or(0)).max().unwrap_or(0u64)
+                + 1
+        );
+        let (include, exclude) = parse_class_filters(filters);
+        self.exceptions.push(ExceptionClassBreakpoint {
+            id: id.clone(),
+            class_name: class_name.trim().to_owned(),
+            caught: true,
+            uncaught: true,
+            enabled: true,
+            class_filters: include,
+            class_exclusion_filters: exclude,
+        });
+        self.exceptions_changed(cx);
+        id
+    }
+
+    pub fn update_exception(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut ExceptionClassBreakpoint),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(b) = self.exceptions.iter_mut().find(|b| b.id == id) {
+            f(b);
+            self.exceptions_changed(cx);
+        }
+    }
+
+    pub fn remove_exception(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.exceptions.retain(|b| b.id != id);
+        self.exceptions_changed(cx);
+    }
+
+    fn exceptions_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(root) = &self.root
+            && let Err(e) = save_list(&self.exception_store, root, &self.exceptions)
+        {
+            tracing::warn!("exception breakpoints not saved: {e}");
+        }
+        self.send_exceptions(cx);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Gives the host the list (muted: all disabled); it arms it in every JVM session, and in later ones.
+    fn send_exceptions(&mut self, cx: &mut Context<Self>) {
+        if !self.trusted || self.root.is_none() {
+            return;
+        }
+        let muted = self.muted;
+        let list: Vec<_> = self
+            .exceptions
+            .iter()
+            .filter(|b| !b.class_name.is_empty())
+            .map(|b| ExceptionClassBreakpoint { enabled: b.enabled && !muted, ..b.clone() })
+            .collect();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_set_exception_class_breakpoints(&host, list).await
+        });
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(e) = task.await {
+                    tracing::warn!("exception breakpoints not sent: {e}");
+                }
+            })
+            .detach();
     }
 
     pub fn in_file(&self, path: &Path) -> &[Bp] {
@@ -242,6 +384,7 @@ impl Breakpoints {
             self.replace = true;
             self.dirty = self.files.keys().cloned().collect();
             self.flush(cx);
+            self.send_exceptions(cx);
             cx.notify();
         }
     }
@@ -395,6 +538,33 @@ impl Breakpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn class_filters_split_like_intellij_and_lists_are_kept_per_project() {
+        let (include, exclude) = parse_class_filters("com.acme.*, *Test;-com.acme.gen.* -");
+        assert_eq!(
+            (include, exclude),
+            (vec!["com.acme.*".to_owned(), "*Test".to_owned()], vec!["com.acme.gen.*".to_owned()])
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config/exception-breakpoints.json");
+        let npe = ExceptionClassBreakpoint {
+            id: "exc-1".into(),
+            class_name: "java.lang.NullPointerException".into(),
+            caught: false,
+            uncaught: true,
+            enabled: true,
+            class_filters: vec!["com.acme.*".into()],
+            class_exclusion_filters: vec!["com.acme.gen.*".into()],
+        };
+        assert_eq!(class_filters_text(&npe), "com.acme.* -com.acme.gen.*");
+        save_list(&file, Path::new("/p/a"), std::slice::from_ref(&npe)).unwrap();
+        save_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/b"), &[]).unwrap();
+        assert_eq!(load_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/a")), vec![npe]);
+        assert!(load_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/b")).is_empty());
+        std::fs::write(&file, "not json").unwrap();
+        assert!(load_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/a")).is_empty());
+    }
 
     fn at(lines: &[u32]) -> Vec<Bp> {
         lines.iter().map(|l| Bp::new(*l)).collect()
