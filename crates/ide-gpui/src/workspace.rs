@@ -2350,7 +2350,7 @@ impl Workspace {
     /// Go Generate File / Package on the active editor's file.
     pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
         let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
-        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, &[])) {
             self.run_config(config, cx);
         }
     }
