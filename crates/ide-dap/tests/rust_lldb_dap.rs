@@ -32,7 +32,7 @@ const MAIN: &str = r#"fn main() {
 const LOOP_LINE: u32 = 4;
 
 /// The tests count lldb-dap processes, so they run one at a time.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn project(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rust-lldb-dap-{tag}-{}", std::process::id()));
@@ -95,7 +95,7 @@ fn lldb_dap_processes() -> Vec<u32> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs cargo and lldb-dap"]
 async fn a_running_program_is_found_and_stopped_before_its_debug_build() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _serial = SERIAL.lock().await;
     let dir = project("running");
     let source = dir.join("src/main.rs");
     let built = std::process::Command::new("cargo").arg("build").current_dir(&dir).status().unwrap();
@@ -142,17 +142,17 @@ impl Events {
     async fn stopped_after(&self, seen: usize) -> Option<(DebugSessionId, i64)> {
         let deadline = Instant::now() + Duration::from_secs(120);
         while Instant::now() < deadline {
-            let list = self.0.lock();
-            if let Some(found) = list.iter().skip(seen).find_map(|(s, e)| match e {
-                DebugEvent::Stopped { thread_id, .. } => Some((*s, *thread_id)),
-                _ => None,
-            }) {
-                return Some(found);
+            let (found, ended) = {
+                let list = self.0.lock();
+                let found = list.iter().skip(seen).find_map(|(s, e)| match e {
+                    DebugEvent::Stopped { thread_id, .. } => Some((*s, *thread_id)),
+                    _ => None,
+                });
+                (found, list.iter().skip(seen).any(|(_, e)| matches!(e, DebugEvent::Terminated)))
+            };
+            if found.is_some() || ended {
+                return found;
             }
-            if list.iter().skip(seen).any(|(_, e)| matches!(e, DebugEvent::Terminated)) {
-                return None;
-            }
-            drop(list);
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         None
@@ -162,7 +162,7 @@ impl Events {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs cargo and lldb-dap"]
 async fn rust_syntax_is_refused_under_lldb_dap() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _serial = SERIAL.lock().await;
     let dir = project("syntax");
     let source = dir.join("src/main.rs");
     let events: Arc<Mutex<Vec<(DebugSessionId, DebugEvent)>>> = Arc::default();
@@ -207,6 +207,80 @@ async fn rust_syntax_is_refused_under_lldb_dap() {
     println!("refused watch: {}", error.message);
     assert!(error.message.contains("CodeLLDB") && error.message.contains("Rust syntax"), "{}", error.message);
 
+    manager.stop(s).await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+const COLLECTIONS: &str = r#"use std::collections::HashMap;
+
+fn main() {
+    let v: Vec<String> = vec!["a".to_owned(), "b".to_owned()];
+    let mut m: HashMap<String, i32> = HashMap::new();
+    m.insert("one".to_owned(), 1);
+    let o: Option<i32> = Some(5);
+    let r: Result<i32, String> = Err("bad".to_owned());
+    println!("{} {} {:?} {:?}", v.len(), m.len(), o, r);
+}
+"#;
+
+async fn locals(manager: &DebugManager, s: DebugSessionId, thread: i64) -> Vec<Variable> {
+    let frame = manager.stack_trace(s, thread).await.unwrap().into_iter().next().unwrap();
+    let scopes = manager.scopes(s, frame.id).await.unwrap();
+    let local = scopes.iter().find(|sc| sc.name.to_lowercase().contains("local")).unwrap_or(&scopes[0]);
+    manager.variables(s, local.variables_reference).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo and lldb-dap"]
+async fn the_toolchains_formatters_show_rust_collections_and_raw_view_turns_them_off() {
+    let _serial = SERIAL.lock().await;
+    let dir = project("collections");
+    std::fs::write(dir.join("src/main.rs"), COLLECTIONS).unwrap();
+    let source = dir.join("src/main.rs");
+    let at = |line: u32| Breakpoint { line, condition: None, hit_condition: None, log_message: None, enabled: true };
+
+    let (manager, owner, events) = manager();
+    manager.set_breakpoints("test", source.clone(), vec![at(8)]).await.unwrap();
+    manager.start(launch(&dir), owner).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(0).await.expect("stops before println!");
+    let vars = locals(&manager, s, thread).await;
+    let get = |name: &str| vars.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("{name} in {vars:?}")).clone();
+    for v in &vars {
+        println!("{} = {} : {:?}", v.name, v.value, v.type_name);
+    }
+    let v = get("v");
+    assert!(v.value.contains("size=2"), "{}", v.value);
+    assert!(v.type_name.as_deref().is_some_and(|t| t.starts_with("alloc::vec::Vec<alloc::string::String")), "{v:?}");
+    let items = manager.variables(s, v.variables_reference).await.unwrap();
+    let items: Vec<_> = items.iter().map(|i| (i.name.as_str(), i.value.as_str())).collect();
+    println!("v: {items:?}");
+    assert_eq!(&items[..2], [("[0]", "\"a\""), ("[1]", "\"b\"")]);
+    let m = get("m");
+    assert!(m.value.contains("size=1"), "{}", m.value);
+    let entries = manager.variables(s, m.variables_reference).await.unwrap();
+    println!("m: {:?}", entries.iter().map(|e| (&e.name, &e.value, &e.type_name)).collect::<Vec<_>>());
+    assert_eq!(entries[0].value, "(\"one\", 1)");
+    let pair = manager.variables(s, entries[0].variables_reference).await.unwrap();
+    assert_eq!(pair.iter().map(|p| p.value.as_str()).collect::<Vec<_>>(), ["\"one\"", "1"]);
+    assert_eq!(get("o").value, "Some(5)");
+    assert_eq!(get("r").value, "Err(\"bad\")");
+    manager.stop(s).await.unwrap();
+
+    // Raw view: the IDE disables the formatters' category after the launch.
+    let (manager, owner, events) = self::manager();
+    manager.set_breakpoints("test", source.clone(), vec![at(8)]).await.unwrap();
+    let mut raw = launch(&dir);
+    let mut extra: serde_json::Value = serde_json::from_str(raw.extra_json.as_deref().unwrap()).unwrap();
+    extra["postRunCommands"] = serde_json::json!(["type category disable Rust"]);
+    raw.extra_json = Some(extra.to_string());
+    manager.start(raw, owner).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(0).await.expect("stops before println!");
+    let vars = locals(&manager, s, thread).await;
+    let v = vars.iter().find(|v| v.name == "v").unwrap();
+    let fields = manager.variables(s, v.variables_reference).await.unwrap();
+    println!("raw v = {} {:?}", v.value, fields.iter().map(|f| &f.name).collect::<Vec<_>>());
+    assert!(!v.value.contains("size="), "{}", v.value);
+    assert!(fields.iter().any(|f| f.name == "buf") && fields.iter().any(|f| f.name == "len"), "{fields:?}");
     manager.stop(s).await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

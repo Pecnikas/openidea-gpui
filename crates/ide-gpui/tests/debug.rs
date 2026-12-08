@@ -1172,3 +1172,99 @@ fn exception_choices_are_kept_and_sent_whole(cx: &mut TestAppContext) {
     assert_eq!(choices, [("caught".to_owned(), true), ("uncaught".to_owned(), false)].into());
     assert_eq!(dbg.read_with(&rig.cx, |d, _| d.exception_error().map(str::to_owned)), None);
 }
+
+const COLLECTIONS: &str = "use std::collections::HashMap;
+
+fn main() {
+    let v: Vec<String> = vec![\"a\".to_owned(), \"b\".to_owned()];
+    let mut m: HashMap<String, i32> = HashMap::new();
+    m.insert(\"one\".to_owned(), 1);
+    let o: Option<i32> = Some(5);
+    println!(\"{} {} {:?}\", v.len(), m.len(), o);
+}
+";
+
+fn row(d: &Debugger, name: &str) -> Option<ide_gpui::debug::VarRow> {
+    d.current_rows().into_iter().find(|r| r.name == name)
+}
+
+fn expand(rig: &mut Rig, dbg: &Entity<Debugger>, name: &str) -> Vec<(String, String)> {
+    let path = dbg.read_with(&rig.cx, |d, _| row(d, name).unwrap().path);
+    expand_at(rig, dbg, path, name)
+}
+
+fn expand_at(rig: &mut Rig, dbg: &Entity<Debugger>, path: Vec<usize>, name: &str) -> Vec<(String, String)> {
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.toggle_node(path.clone(), cx)));
+    let d = dbg.clone();
+    let depth = path.len();
+    let children = move |d: &Debugger| -> Vec<(String, String)> {
+        let rows = d.current_rows();
+        let Some(at) = rows.iter().position(|r| r.path == path) else { return Vec::new() };
+        rows[at + 1..].iter().take_while(|r| r.path.len() > depth).map(|r| (r.name.clone(), r.value.clone())).collect()
+    };
+    rig.until(&format!("the children of {name}"), |cx| d.read_with(cx, |d, _| !children(d).is_empty()));
+    dbg.read_with(&rig.cx, |d, _| children(d))
+}
+
+#[gpui_kit::test]
+fn rust_collections_show_their_items_and_short_types_and_raw_view_shows_their_fields(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, COLLECTIONS).unwrap();
+    open(&mut rig, &file);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, 7, cx)));
+    select(&mut rig, config(&["run", "--target-dir", "target"]));
+    let dbg = debugger(&mut rig);
+    rig.cx.run_until_parked();
+    let button = rig.cx.debug_bounds("run-debug").expect("the Debug button");
+    rig.cx.simulate_click(button.center(), Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the variables", |cx| d.read_with(cx, |d, _| row(d, "o").is_some_and(|r| !r.value.is_empty())));
+
+    let (v, m, o) = dbg.read_with(&rig.cx, |d, _| (row(d, "v").unwrap(), row(d, "m").unwrap(), row(d, "o").unwrap()));
+    println!(
+        "v = {} : {:?}\nm = {} : {:?}\no = {} : {:?}",
+        v.value, v.type_name, m.value, m.type_name, o.value, o.type_name
+    );
+    assert_eq!((v.value.as_str(), v.type_name.as_deref()), ("size=2", Some("Vec<String>")));
+    assert_eq!((m.value.as_str(), m.type_name.as_deref()), ("size=1", Some("HashMap<String, int>")));
+    assert_eq!((o.value.as_str(), o.type_name.as_deref()), ("Some(5)", Some("Option<i32>")));
+    let items = expand(&mut rig, &dbg, "v");
+    assert_eq!(&items[..2], [("[0]".to_owned(), "\"a\"".to_owned()), ("[1]".to_owned(), "\"b\"".to_owned())]);
+    assert_eq!(expand(&mut rig, &dbg, "m"), [("[0]".to_owned(), "(\"one\", 1)".to_owned())]);
+    let entry_path = [m.path.clone(), vec![0]].concat();
+    let entry = expand_at(&mut rig, &dbg, entry_path, "the entry of m");
+    assert_eq!(entry, [("key".to_owned(), "\"one\"".to_owned()), ("value".to_owned(), "1".to_owned())]);
+    // The type is a column of its own.
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let at = dbg.read_with(&rig.cx, |d, _| d.current_rows().iter().position(|r| r.name == "v").unwrap());
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let name_row = rig.cx.debug_bounds(leak(format!("dbg-var-{at}")));
+    let type_cell = rig.cx.debug_bounds(leak(format!("dbg-var-type-{at}")));
+    let (name_row, type_cell) = (name_row.expect("the row of v"), type_cell.expect("the type cell of v"));
+    assert!(
+        type_cell.right() <= name_row.right() && type_cell.left() > name_row.center().x,
+        "{type_cell:?} in {name_row:?}"
+    );
+
+    // Show Raw Rust Values: stored for the project, and the same stop shows the Vec's fields.
+    assert_eq!(dbg.read_with(&rig.cx, |d, cx| d.rust_raw_view(cx)), Some(false));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.toggle_rust_raw_view(cx)));
+    let d = dbg.clone();
+    rig.until("the raw value", |cx| d.read_with(cx, |d, _| row(d, "v").is_some_and(|r| !r.value.contains("size="))));
+    assert_eq!(dbg.read_with(&rig.cx, |d, cx| d.rust_raw_view(cx)), Some(true));
+    let fields: Vec<String> = expand(&mut rig, &dbg, "v").into_iter().map(|(n, _)| n).collect();
+    assert_eq!(fields, ["buf", "len"]);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.toggle_rust_raw_view(cx)));
+    let d = dbg.clone();
+    rig.until("the formatted value again", |cx| {
+        d.read_with(cx, |d, _| row(d, "v").is_some_and(|r| r.value == "size=2"))
+    });
+}

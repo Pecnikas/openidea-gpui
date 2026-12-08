@@ -308,6 +308,7 @@ pub const EVALUATE: usize = 7;
 const RESET_FRAME: usize = 8;
 const THREAD_DUMP: usize = 9;
 const JUMP_SOURCE: usize = 10;
+const RAW_VIEW: usize = 11;
 const TARGET: usize = 100;
 
 /// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
@@ -770,11 +771,20 @@ impl Debugger {
                     if s.epoch != epoch {
                         return;
                     }
+                    let entry = path.len() > 1
+                        && node_at(&mut s.scopes, &path[..path.len() - 1])
+                            .is_some_and(|p| p.type_name.as_deref().is_some_and(crate::dbgdata::is_map));
                     if let Some(node) = node_at(&mut s.scopes, &path) {
-                        node.children = Some(match result {
+                        let mut children: Vec<Node> = match result {
                             Ok(vars) => vars.into_iter().map(Node::from).collect(),
                             Err(e) => vec![Node::text("error", e.message)],
-                        });
+                        };
+                        // A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
+                        if entry && children.len() == 2 {
+                            children[0].name = "key".into();
+                            children[1].name = "value".into();
+                        }
+                        node.children = Some(children);
                     }
                     this.sync_values(cx);
                     cx.notify();
@@ -1234,6 +1244,46 @@ impl Debugger {
         self.report(task, cx);
     }
 
+    /// `Some(raw)` while the active session debugs a Cargo build: whether Rust values show without the toolchain's
+    /// formatters (`languages.rust.debugRawView`).
+    pub fn rust_raw_view(&self, _: &App) -> Option<bool> {
+        let rust = self.current()?.config.as_ref()?.kind == "cargo";
+        rust.then(|| ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust.debug_raw_view)
+    }
+
+    /// Show Raw Rust Values: stored for the project (later sessions start that way) and applied to this one at once,
+    /// by turning the formatters' lldb category off or on; the variables are then asked again.
+    pub fn toggle_rust_raw_view(&mut self, cx: &mut Context<Self>) {
+        let (Some(raw), Some(id)) = (self.rust_raw_view(cx), self.active) else { return };
+        let raw = !raw;
+        let verb = if raw { "disable" } else { "enable" };
+        let command = format!("`type category {verb} {}", ide_dap::rust_formatters::CATEGORY);
+        let frame = self.frame_id();
+        let task = self.backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Project;
+            ops::project::settings_set(&host, &w, Project, "languages.rust.debugRawView".into(), raw.to_string())?;
+            if let Err(e) = ops::debug::debug_evaluate(&host, id, frame, command).await {
+                tracing::debug!("cannot {verb} the Rust formatters now: {}", e.message);
+            }
+            Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.session_mut(id).say(Kind::Err, &format!("{}\n", e.message));
+                }
+                let index = this.current().filter(|s| s.stopped.is_some()).map(|s| s.frame);
+                if let Some(index) = index.filter(|_| this.active == Some(id)) {
+                    this.select_frame(index, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn thread_dump(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let task = self.backend.call_trusted(cx, move |host, window| async move {
@@ -1276,6 +1326,7 @@ impl Debugger {
             EXEC_POINT => self.show_execution_point(cx),
             RESET_FRAME => self.reset_frame(cx),
             THREAD_DUMP => self.thread_dump(cx),
+            RAW_VIEW => self.toggle_rust_raw_view(cx),
             JUMP_SOURCE => self.show_execution_point(cx),
             n if n >= TARGET => {
                 if let (Some((_, DbgMenu::Targets(list))), Some((id, thread))) = (menu, self.stopped())
@@ -1472,6 +1523,9 @@ impl Debugger {
                     config.debug_adapter = Some("lldb-dap".into());
                     launch = launch::launch_config(&config, &root).map_err(IdeError::unavailable)?;
                 }
+            }
+            if config.kind == "cargo" && ops::project::settings_get(&host, &w).languages.rust.debug_raw_view {
+                launch::raw_rust_values(&mut launch);
             }
             let adapter = launch.adapter.clone();
             // The session starts with exactly this window's list, even if a push is still on its way.
@@ -2332,7 +2386,12 @@ impl Render for DebugPanel {
             let d = self.debugger.read(cx);
             let has_path =
                 matches!(which, DbgMenu::Frame(i) if d.frame_list().get(i).is_some_and(|f| f.path.is_some()));
-            let rows = menu_rows(&which, stopped, has_path, &d.caps());
+            let mut rows = menu_rows(&which, stopped, has_path, &d.caps());
+            if matches!(which, DbgMenu::More)
+                && let Some(raw) = d.rust_raw_view(cx)
+            {
+                rows.extend([Row::Sep, Row::item(RAW_VIEW, "Show Raw Rust Values").active(raw)]);
+            }
             let (pick, close) = (self.debugger.clone(), self.debugger.clone());
             ctxpop::menu(
                 "dbg-menu",
@@ -2615,9 +2674,10 @@ impl Render for DebugPanel {
 
         let var_rows = variables.into_iter().enumerate().map(|(i, row)| {
             let debugger = self.debugger.clone();
-            let (path, depth, name, value, expandable, open) = row;
+            let VarRow { path, depth, name, value, type_name, expandable, open } = row;
             div()
                 .id(("dbg-var", i))
+                .debug_selector(move || format!("dbg-var-{i}"))
                 .pl(px(8. + 12. * depth as f32))
                 .flex()
                 .flex_row()
@@ -2632,7 +2692,17 @@ impl Render for DebugPanel {
                     "\u{25b8}"
                 }))
                 .child(div().child(name))
-                .child(div().flex_1().min_w_0().text_color(theme.muted_foreground).child(value))
+                .child(div().flex_1().min_w_0().truncate().text_color(theme.muted_foreground).child(value))
+                .children(type_name.map(|t| {
+                    div()
+                        .debug_selector(move || format!("dbg-var-type-{i}"))
+                        .flex_none()
+                        .max_w(relative(0.4))
+                        .pr_2()
+                        .truncate()
+                        .text_color(theme.muted_foreground)
+                        .child(t)
+                }))
                 .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.toggle_node(path.clone(), cx)))
         });
         let eval_rows = self.debugger.read(cx).eval_rows().into_iter().enumerate().map(
@@ -2872,18 +2942,32 @@ impl Render for DebugPanel {
     }
 }
 
+/// A row of the variables tree with what the panel needs to expand it.
+pub struct VarRow {
+    pub path: Vec<usize>,
+    pub depth: usize,
+    pub name: String,
+    pub value: String,
+    /// The type column: the adapter's type without paths and default arguments.
+    pub type_name: Option<String>,
+    pub expandable: bool,
+    pub open: bool,
+}
+
 impl Debugger {
     /// The variables tree rows with what the panel needs to expand them.
-    fn current_rows(&self) -> Vec<(Vec<usize>, usize, String, String, bool, bool)> {
+    pub fn current_rows(&self) -> Vec<VarRow> {
         self.current().map_or_else(Vec::new, |s| {
             flatten(&s.scopes)
                 .into_iter()
-                .map(|(p, d, n)| {
-                    let value = match &n.type_name {
-                        Some(t) if !n.value.is_empty() => format!("{}  ({t})", n.value),
-                        _ => n.value.clone(),
-                    };
-                    (p, d, n.name.clone(), value, n.reference > 0, n.open)
+                .map(|(path, depth, n)| VarRow {
+                    path,
+                    depth,
+                    name: n.name.clone(),
+                    value: n.value.clone(),
+                    type_name: n.type_name.as_deref().map(crate::dbgdata::short_type),
+                    expandable: n.reference > 0,
+                    open: n.open,
                 })
                 .collect()
         })

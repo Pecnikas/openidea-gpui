@@ -24,6 +24,7 @@ pub mod kotlin_lsp;
 mod memory;
 pub mod native;
 pub mod rebuild;
+pub mod rust_formatters;
 pub mod rust_syntax;
 mod session;
 mod stream_trace;
@@ -1130,6 +1131,15 @@ impl DebugManager {
             })
             .await?;
             arguments["program"] = json!(program);
+            if config.adapter == "lldb-dap" {
+                let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
+                if let Some(mut load) = rust_formatters::init_commands(&cwd, toolchain).await {
+                    if let Some(Value::Array(own)) = arguments.get("initCommands") {
+                        load.extend(own.iter().filter_map(|c| c.as_str().map(str::to_owned)));
+                    }
+                    arguments["initCommands"] = json!(load);
+                }
+            }
         }
         if let Some(spm) = arguments.as_object_mut().and_then(|o| o.remove("swiftpm")) {
             arguments["program"] = json!(swiftpm::program(&cwd, &spm, &cancel).await?);

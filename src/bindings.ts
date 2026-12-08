@@ -16095,6 +16095,11 @@ export type RustSettings = {
 	features?: string[],
 	/**  `dev` | `release`: the profile of the gutter, detected and Cargo window runs (`--release`). */
 	profile?: string,
+	/**
+	 *  The debugger shows Rust values as laid out in memory, without the toolchain's formatters for `Vec`, `String`,
+	 *  `HashMap`, `Option`… (Show Raw Rust Values in the Debug window's More menu).
+	 */
+	debugRawView?: boolean,
 };
 
 /**  Input payload for creating or updating an [`AgentAutomation`]. */

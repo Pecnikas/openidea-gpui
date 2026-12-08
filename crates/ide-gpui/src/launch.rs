@@ -118,6 +118,19 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     LaunchConfig { args: harness, extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
 }
 
+/// Rust values without the toolchain's formatters (Show Raw Rust Values): their lldb category is turned off once the
+/// program is launched, after lldb-dap or CodeLLDB loaded them.
+pub fn raw_rust_values(launch: &mut LaunchConfig) {
+    let mut extra: serde_json::Value =
+        launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_else(|| json!({}));
+    let command = json!(format!("type category disable {}", ide_dap::rust_formatters::CATEGORY));
+    match extra.get_mut("postRunCommands") {
+        Some(serde_json::Value::Array(list)) => list.push(command),
+        _ => extra["postRunCommands"] = json!([command]),
+    }
+    launch.extra_json = Some(extra.to_string());
+}
+
 fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let mut out = base(rc, adapter, cwd);
     out.program = Some(resolve_command(&rc.command, cwd));
@@ -474,6 +487,18 @@ mod tests {
                 "sourceLanguages": ["rust"],
             })
         );
+    }
+
+    #[test]
+    fn raw_rust_values_turn_the_formatters_off_after_the_launch() {
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("codelldb")));
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["type category disable Rust"]));
+        assert_eq!(extra(&l)["sourceLanguages"], json!(["rust"]));
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("lldb-dap")));
+        l.extra_json = Some(json!({ "postRunCommands": ["bt"] }).to_string());
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["bt", "type category disable Rust"]));
     }
 
     #[test]

@@ -1978,6 +1978,9 @@ pub struct RustSettings {
     pub features: Vec<String>,
     /// `dev` | `release`: the profile of the gutter, detected and Cargo window runs (`--release`).
     pub profile: String,
+    /// The debugger shows Rust values as laid out in memory, without the toolchain's formatters for `Vec`, `String`,
+    /// `HashMap`, `Option`… (Show Raw Rust Values in the Debug window's More menu).
+    pub debug_raw_view: bool,
 }
 
 impl Default for RustSettings {
@@ -1992,6 +1995,7 @@ impl Default for RustSettings {
             test_runner: "cargo".into(),
             features: Vec::new(),
             profile: "dev".into(),
+            debug_raw_view: false,
         }
     }
 }
