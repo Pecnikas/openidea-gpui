@@ -3091,7 +3091,11 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                this.rename_key(true, w, cx)
+                if this.rename.is_some() {
+                    this.rename_key(true, w, cx)
+                } else if crate::doccomment::enter(this, w, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Escape, w, cx| {
                 if !this.focused(w, cx) {

@@ -35,6 +35,7 @@ pub mod dialog;
 pub mod derive;
 pub mod difftab;
 pub mod dircompare;
+pub mod doccomment;
 pub mod docsync;
 pub mod editor;
 pub mod envdialog;

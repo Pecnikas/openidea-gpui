@@ -1424,3 +1424,36 @@ fn create_definition_writes_the_missing_function_into_the_source_file_and_genera
     );
     assert!(!text.contains("getH"), "{text}");
 }
+
+/// The text of `view` with `|` at the caret.
+fn with_caret(rig: &Rig, view: &Entity<DocView>) -> String {
+    view.read_with(&rig.cx, |v, cx| {
+        let s = v.state.read(cx);
+        let mut text = s.text().to_string();
+        text.insert(s.cursor(), '|');
+        text
+    })
+}
+
+#[gpui_kit::test]
+fn enter_after_a_doc_comment_opener_writes_the_functions_doxygen_stub(cx: &mut TestAppContext) {
+    let header = b"#pragma once\n\n/**\nint add(int a, int b = 2);\n";
+    let mut rig = rig_prepared(cx, &[("add.h", header)], false, |_| {});
+    let file = rig.project().join("add.h");
+    let view = open_focused(&mut rig, &file);
+    select_in(&mut rig, &view, "/**", 3, 0);
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(
+        with_caret(&rig, &view),
+        "#pragma once\n\n/**\n * |\n * @param a\n * @param b\n * @return\n */\nint add(int a, int b = 2);\n"
+    );
+    rig.cx.simulate_input("Adds two numbers.");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(
+        with_caret(&rig, &view),
+        "#pragma once\n\n/**\n * Adds two numbers.\n * |\n * @param a\n * @param b\n * @return\n */\nint add(int a, int b = 2);\n",
+        "Enter inside the comment continues its asterisks"
+    );
+}
