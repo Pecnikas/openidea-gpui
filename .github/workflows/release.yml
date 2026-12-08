@@ -149,6 +149,11 @@ jobs:
       - name: Create or update the release
         run: |
           set -euo pipefail
+          target=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)
+          if [ -n "$target" ] && [ "$target" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG is on $target, but this run built $GITHUB_SHA; run the workflow from the tag"
+            exit 1
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Hand-edited notes stay; only the files are replaced.
             gh release upload "$TAG" artifacts/* --clobber
@@ -159,11 +164,6 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             flags+=(--verify-tag)
           else
-            target=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)
-            if [ -n "$target" ] && [ "$target" != "$GITHUB_SHA" ]; then
-              echo "::error::tag $TAG is on $target, but this run built $GITHUB_SHA; run the workflow from the tag"
-              exit 1
-            fi
             flags+=(--draft --target "$GITHUB_SHA")
           fi
           gh release create "$TAG" "${flags[@]}" artifacts/*
