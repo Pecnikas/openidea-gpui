@@ -1,0 +1,1309 @@
+//! Agent setup (`AgentList.tsx`, `LocalCliUpdate.tsx`): the Agents page of Agent Settings. It lists the built-in,
+//! custom and ACP Registry agents with where their command comes from, tests one by starting it, edits a built-in
+//! agent's executable, additional arguments and environment (staged until Apply), adds, imports (`acp.json`) and
+//! removes custom agents, starts an agent's sign-in in a Terminal tab, checks npm-installed CLIs for updates, and picks
+//! the agent new tasks start with. Agents of the ACP Registry (`registry.ts`) are offered under Available, installed
+//! with their progress (and Cancel), updated when the registry has a newer version, and removed.
+
+use super::mcp::{join_args, split_args};
+use super::{AgentPanel, AgentPanelEvent};
+use crate::prompt::{Choice, Prompt};
+use crate::theme::{self, metrics};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_agent::registry::{AgentRegistry, RegistryAgent, RegistryDistribution};
+use ide_agent::{
+    AcpImportOutcome, AgentCliUpdateResult, AgentCommandReadOnlyReason, AgentProbe, AgentProvider, AgentSource,
+    CustomAgentInput,
+};
+use ide_core::{IdeResult, RequestId};
+use ide_host::ops;
+use std::collections::{BTreeMap, HashMap};
+
+/// The Agents page.
+pub struct AgentsPage {
+    /// Narrows the list by name and id.
+    pub search: Entity<InputState>,
+    /// Test results by agent; `None` while the agent starts.
+    pub probes: HashMap<String, Option<Result<AgentProbe, String>>>,
+    /// CLI update checks by agent.
+    pub updates: HashMap<String, Update>,
+    /// The launch settings of one built-in agent, while they are edited.
+    pub details: Option<Details>,
+    /// Add Custom Agent, while open.
+    pub custom: Option<CustomForm>,
+    /// The `acp.json` text to import, while Import from acp.json is open.
+    pub import: Option<Entity<TextareaState>>,
+    /// The last change's result, and whether it failed.
+    pub notice: Option<(String, bool)>,
+    /// The ACP Registry's agents, or why they could not be read; `None` while it loads.
+    pub registry: Option<Result<AgentRegistry, String>>,
+    /// Registry installs started here, by agent.
+    pub installs: HashMap<String, Install>,
+}
+
+/// A registry install in progress: its request (for Cancel) and its latest output.
+pub struct Install {
+    pub request: RequestId,
+    pub status: String,
+    pub fraction: Option<f64>,
+}
+
+/// An npm-installed CLI's update check.
+pub enum Update {
+    Checking,
+    Updating,
+    Done(AgentCliUpdateResult),
+    Failed(String),
+}
+
+/// A built-in agent's launch settings, applied together.
+pub struct Details {
+    pub id: String,
+    pub command: Entity<InputState>,
+    pub args: Entity<InputState>,
+    pub env: Entity<TextareaState>,
+    pub error: Option<String>,
+    pub saving: bool,
+}
+
+/// The fields of Add Custom Agent.
+pub struct CustomForm {
+    pub name: Entity<InputState>,
+    pub command: Entity<InputState>,
+    pub args: Entity<InputState>,
+    pub env: Entity<TextareaState>,
+    pub error: Option<String>,
+}
+
+/// The id a custom agent named `name` is saved under, as upstream's `slugifyId`.
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+/// `NAME=value` lines; a line without `=` or with a name that is not an environment variable's is refused.
+pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut env = BTreeMap::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (name, value) = line.split_once('=').ok_or_else(|| format!("Expected NAME=value: {line}"))?;
+        let (name, value) = (name.trim(), value.trim());
+        let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(format!("Expected NAME=value: {line}"));
+        }
+        env.insert(name.to_owned(), value.to_owned());
+    }
+    Ok(env)
+}
+
+pub fn format_env(env: &BTreeMap<String, String>) -> String {
+    env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether the agent can start: found, custom, from the registry, or given an executable (`runnable`).
+pub fn runnable(agent: &AgentProvider) -> bool {
+    agent.installed || agent.source != AgentSource::Builtin || agent.command_overridden
+}
+
+/// Whether every word of `query` is in the agent's name or id.
+pub fn matches(agent: &AgentProvider, query: &str) -> bool {
+    let text = format!("{} {}", agent.name, agent.id).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| text.contains(w))
+}
+
+/// Whether every word of `query` is in the registry agent's name, id or description.
+pub fn registry_matches(agent: &RegistryAgent, query: &str) -> bool {
+    let text = format!("{} {} {}", agent.name, agent.id, agent.description).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| text.contains(w))
+}
+
+/// An install's latest output, with its progress when known.
+pub fn install_text(install: &Install) -> String {
+    match install.fraction {
+        Some(f) => format!("{} ({}%)", install.status, (f.clamp(0.0, 1.0) * 100.0).round() as u32),
+        None => install.status.clone(),
+    }
+}
+
+/// Where the agent's command comes from (`providerStatus`).
+pub fn provider_status(agent: &AgentProvider) -> String {
+    match &agent.source {
+        AgentSource::Registry { version, .. } => format!("ACP Registry \u{b7} {version}"),
+        AgentSource::Custom => "Agent file".into(),
+        AgentSource::Builtin if agent.command_overridden => "Custom executable".into(),
+        AgentSource::Builtin if agent.installed => "Found on PATH".into(),
+        AgentSource::Builtin => "Not found on PATH".into(),
+    }
+}
+
+/// A test's result: the agent's own name and version and how it is driven, or why it could not start.
+pub fn probe_summary(probe: &AgentProbe) -> String {
+    if let Some(error) = &probe.error {
+        return error.clone();
+    }
+    let name = match (&probe.name, &probe.version) {
+        (Some(name), Some(version)) => format!("{name} {version}"),
+        (Some(name), None) => name.clone(),
+        (None, Some(version)) => version.clone(),
+        (None, None) => "Started".into(),
+    };
+    format!("{name} \u{b7} {}", probe.protocol)
+}
+
+/// What an update check found (`LocalCliUpdate.tsx`).
+pub fn update_text(update: &Update) -> (String, bool) {
+    match update {
+        Update::Checking => ("Checking\u{2026}".into(), false),
+        Update::Updating => ("Updating the npm installation\u{2026}".into(), false),
+        Update::Failed(e) => (e.clone(), true),
+        Update::Done(result) => match result {
+            AgentCliUpdateResult::Available(o) => (
+                format!("Installed: {} \u{b7} npm latest: {} \u{b7} {}", o.current, o.latest, o.prefix.display()),
+                false,
+            ),
+            AgentCliUpdateResult::Permission(o) => (
+                format!(
+                    "Installed: {} \u{b7} npm latest: {}. No write permission for the npm installation at {}.",
+                    o.current,
+                    o.latest,
+                    o.prefix.display()
+                ),
+                true,
+            ),
+            AgentCliUpdateResult::Current { current } => {
+                (format!("Installed: {current} \u{b7} No newer npm release."), false)
+            }
+            AgentCliUpdateResult::Channel { current } => {
+                (format!("Installed: {current}. Use your installer to manage this release channel."), false)
+            }
+            AgentCliUpdateResult::Updated { current } => {
+                (format!("Updated to {current}. New sessions will use this version."), false)
+            }
+            AgentCliUpdateResult::Unmanaged => {
+                ("This is not a global npm install OpenIDEA can update. Use its original installer.".into(), false)
+            }
+            AgentCliUpdateResult::Error { code } => (format!("npm could not complete the operation ({code})."), true),
+        },
+    }
+}
+
+/// What importing `acp.json` did.
+pub fn import_notice(outcomes: &[AcpImportOutcome]) -> String {
+    let saved: Vec<&str> = outcomes.iter().filter(|o| o.saved).map(|o| o.name.as_str()).collect();
+    let skipped: Vec<String> =
+        outcomes.iter().filter(|o| !o.saved).map(|o| format!("{} ({})", o.name, o.reason)).collect();
+    let mut text = if saved.is_empty() {
+        "Imported nothing from acp.json.".to_owned()
+    } else {
+        format!("Imported {} from acp.json.", saved.join(", "))
+    };
+    if !skipped.is_empty() {
+        text.push_str(&format!(" Skipped {}.", skipped.join(", ")));
+    }
+    text
+}
+
+fn read_only_text(reason: &AgentCommandReadOnlyReason) -> &'static str {
+    match reason {
+        AgentCommandReadOnlyReason::PackageRunner => {
+            "This agent runs through a package runner (npm or uv) and has no executable to choose."
+        }
+        AgentCommandReadOnlyReason::Registry => "This agent is installed from the ACP Registry, which launches it.",
+        AgentCommandReadOnlyReason::CustomAgent => "This agent is configured in its agent file.",
+    }
+}
+
+impl AgentPanel {
+    pub(super) fn open_agents_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agents.is_none() {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search agents"));
+            self._agents_search =
+                Some(cx.subscribe(&search, |_, _, _: &gpui_kit::component::input::InputEvent, cx| cx.notify()));
+            self.agents = Some(AgentsPage {
+                search,
+                probes: HashMap::new(),
+                updates: HashMap::new(),
+                details: None,
+                custom: None,
+                import: None,
+                notice: None,
+                registry: None,
+                installs: HashMap::new(),
+            });
+            self.load_registry(cx);
+        }
+        self.load_providers(cx);
+    }
+
+    /// Reads the ACP Registry (or the copy saved when it was last reached).
+    pub fn load_registry(&mut self, cx: &mut Context<Self>) {
+        let call = self
+            .backend
+            .call(cx, |host, _| async move { ops::agent::agent_registry_list(&host, RequestId::next()).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await.map_err(|e| e.message);
+            this.update(cx, |this, cx| {
+                if let Some(page) = this.agents_page() {
+                    page.registry = Some(result);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn registry_agent(&self, id: &str) -> Option<&RegistryAgent> {
+        self.agents.as_ref()?.registry.as_ref()?.as_ref().ok()?.agents.iter().find(|a| a.id == id)
+    }
+
+    /// Installs (or updates to) the registry's version of `id`, showing its output on the card.
+    pub fn registry_install(&mut self, id: &str, cx: &mut Context<Self>) {
+        let name = self
+            .registry_agent(id)
+            .map(|a| a.name.clone())
+            .or_else(|| self.providers.iter().find(|p| p.id == id).map(|p| p.name.clone()))
+            .unwrap_or_else(|| id.to_owned());
+        let Some(page) = self.agents_page() else { return };
+        if page.installs.contains_key(id) {
+            return;
+        }
+        let request = RequestId::next();
+        page.installs
+            .insert(id.to_owned(), Install { request, status: format!("Installing {name}\u{2026}"), fraction: None });
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<ide_tools::InstallEvent>();
+        let key = id.to_owned();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(event) = rx.next().await {
+                let (status, fraction) = match event {
+                    ide_tools::InstallEvent::Line { text } => (text, None),
+                    ide_tools::InstallEvent::Progress { fraction, message } => (message, fraction),
+                };
+                let ok = this.update(cx, |this, cx| {
+                    if let Some(install) = this.agents_page().and_then(|p| p.installs.get_mut(&key)) {
+                        if !status.trim().is_empty() {
+                            install.status = status.trim().to_owned();
+                        }
+                        install.fraction = fraction.or(install.fraction);
+                    }
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let (key, id) = (id.to_owned(), id.to_owned());
+        let call = self.backend.call(cx, move |host, _| async move {
+            let channel = ops::Channel::new(move |e| {
+                tx.unbounded_send(e).ok();
+            });
+            ops::agent::agent_registry_install(&host, id, request, channel).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                if let Some(page) = this.agents_page() {
+                    page.installs.remove(&key);
+                    page.notice = Some(match result {
+                        Ok(()) => (format!("Installed {name}."), false),
+                        Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {
+                            (format!("Cancelled installing {name}."), false)
+                        }
+                        Err(e) => (format!("Cannot install {name}: {}", e.message), true),
+                    });
+                }
+                this.load_registry(cx);
+                this.load_providers(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Stops an install started here.
+    pub fn registry_cancel(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(request) = self.agents.as_ref().and_then(|p| p.installs.get(id)).map(|i| i.request) else { return };
+        self.backend
+            .call(cx, move |host, _| async move {
+                ops::project::cancel_request(&host, request);
+                Ok(())
+            })
+            .detach();
+    }
+
+    fn agents_page(&mut self) -> Option<&mut AgentsPage> {
+        self.agents.as_mut()
+    }
+
+    fn agents_notice(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+        if let Some(page) = self.agents_page() {
+            page.notice = Some((text, failed));
+        }
+        cx.notify();
+    }
+
+    /// Runs a change, then re-reads the agents (the picker follows) and shows `done` or the error.
+    fn agents_change<T: 'static>(
+        &mut self,
+        call: Task<IdeResult<T>>,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> Option<String> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(value) => {
+                        let text = done(this, value, cx);
+                        if let Some(page) = this.agents_page() {
+                            page.notice = text.map(|t| (t, false));
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(page) = this.agents_page() {
+                            page.notice = Some((e.message, true));
+                        }
+                    }
+                }
+                this.load_providers(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts the agent and reads what it says about itself.
+    pub fn agent_test(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.agents_page() else { return };
+        page.probes.insert(id.to_owned(), None);
+        let (key, id) = (id.to_owned(), id.to_owned());
+        let call =
+            self.backend.call(cx, move |host, w| async move { ops::agent::agent_probe(&host, &w, id, true).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await.map_err(|e| e.message);
+            this.update(cx, |this, cx| {
+                if let Some(page) = this.agents_page() {
+                    page.probes.insert(key, Some(result));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// New tasks start with `id`.
+    pub fn agent_use_for_new_tasks(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.provider = Some(id.to_owned());
+        self.load_catalog(cx);
+        let name = self.providers.iter().find(|p| p.id == id).map_or_else(|| id.to_owned(), |p| p.name.clone());
+        self.agents_notice(format!("New tasks start with {name}."), false, cx);
+    }
+
+    pub fn agent_open_details(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(agent) = self.providers.iter().find(|p| p.id == id).cloned() else { return };
+        let command = if agent.command_overridden { agent.program.clone() } else { String::new() };
+        let placeholder = format!("Auto-detect ({})", agent.default_program.clone().unwrap_or_default());
+        let details = Details {
+            id: agent.id.clone(),
+            command: cx.new(|cx| {
+                let mut s = InputState::new(window, cx).placeholder(placeholder);
+                s.set_value(command, window, cx);
+                s
+            }),
+            args: cx.new(|cx| {
+                let mut s = InputState::new(window, cx).placeholder("--flag value");
+                s.set_value(join_args(agent.additional_args.as_deref().unwrap_or_default()), window, cx);
+                s
+            }),
+            env: cx.new(|cx| {
+                let mut s = TextareaState::new(window, cx).auto_grow(2, 10).placeholder("NAME=value");
+                s.set_value(format_env(&agent.env), window, cx);
+                s
+            }),
+            error: None,
+            saving: false,
+        };
+        if let Some(page) = self.agents_page() {
+            page.custom = None;
+            page.import = None;
+            page.details = Some(details);
+        }
+        cx.notify();
+    }
+
+    /// Empties the staged fields: Apply then launches the agent as it comes.
+    pub fn agent_reset_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(details) = self.agents.as_ref().and_then(|p| p.details.as_ref()) else { return };
+        let (command, args, env) = (details.command.clone(), details.args.clone(), details.env.clone());
+        command.update(cx, |s, cx| s.set_value("", window, cx));
+        args.update(cx, |s, cx| s.set_value("", window, cx));
+        env.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+
+    /// Saves the executable, additional arguments and environment together.
+    pub fn agent_apply_details(&mut self, cx: &mut Context<Self>) {
+        let Some(details) = self.agents.as_ref().and_then(|p| p.details.as_ref()) else { return };
+        let Some(agent) = self.providers.iter().find(|p| p.id == details.id).cloned() else { return };
+        let command = details.command.read(cx).value().trim().to_owned();
+        let args = split_args(details.args.read(cx).value().trim());
+        let env = match parse_env(&details.env.read(cx).value()) {
+            Ok(env) => env,
+            Err(e) => {
+                if let Some(d) = self.agents_page().and_then(|p| p.details.as_mut()) {
+                    d.error = Some(e);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let id = agent.id.clone();
+        let set_command = agent.command_editable.then_some(command);
+        let set_args = agent.additional_args.is_some();
+        let call = self.backend.call(cx, move |host, w| async move {
+            if let Some(command) = set_command {
+                ops::agent::agent_set_command(&host, &w, id.clone(), (!command.is_empty()).then_some(command))?;
+            }
+            if set_args {
+                ops::agent::agent_set_additional_args(&host, &w, id.clone(), args)?;
+            }
+            ops::agent::agent_set_env(&host, &w, id, env)
+        });
+        if let Some(d) = self.agents_page().and_then(|p| p.details.as_mut()) {
+            d.saving = true;
+            d.error = None;
+        }
+        let name = agent.name;
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                let Some(page) = this.agents_page() else { return };
+                match result {
+                    Ok(()) => {
+                        page.details = None;
+                        page.notice = Some((format!("Saved {name}'s launch settings."), false));
+                        page.probes.clear();
+                    }
+                    Err(e) => {
+                        if let Some(d) = page.details.as_mut() {
+                            d.saving = false;
+                            d.error = Some(e.message);
+                        }
+                    }
+                }
+                this.load_providers(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn agent_open_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        };
+        let form = CustomForm {
+            name: input("My agent", window, cx),
+            command: input("/path/to/agent-acp", window, cx),
+            args: input("--acp", window, cx),
+            env: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder("NAME=value")),
+            error: None,
+        };
+        if let Some(page) = self.agents_page() {
+            page.details = None;
+            page.import = None;
+            page.custom = Some(form);
+        }
+        cx.notify();
+    }
+
+    /// Saves Add Custom Agent's agent file.
+    pub fn agent_save_custom(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.agents.as_ref().and_then(|p| p.custom.as_ref()) else { return };
+        let name = form.name.read(cx).value().trim().to_owned();
+        let command = form.command.read(cx).value().trim().to_owned();
+        let args = split_args(form.args.read(cx).value().trim());
+        let checked = if name.is_empty() || slug(&name).is_empty() {
+            Err("Enter a name.".to_owned())
+        } else if command.is_empty() {
+            Err("Enter the command that starts the agent.".to_owned())
+        } else {
+            parse_env(&form.env.read(cx).value())
+        };
+        let env = match checked {
+            Ok(env) => env,
+            Err(e) => {
+                if let Some(form) = self.agents_page().and_then(|p| p.custom.as_mut()) {
+                    form.error = Some(e);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let input = CustomAgentInput { id: slug(&name), name: name.clone(), command, args, env };
+        let call = self.backend.call(cx, move |host, w| async move { ops::agent::save_custom_agent(&host, &w, input) });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                let Some(page) = this.agents_page() else { return };
+                match result {
+                    Ok(()) => {
+                        page.custom = None;
+                        page.notice = Some((format!("Added {name}."), false));
+                    }
+                    Err(e) => {
+                        if let Some(form) = page.custom.as_mut() {
+                            form.error = Some(e.message);
+                        }
+                    }
+                }
+                this.load_providers(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks, then removes the custom agent's file, or the registry agent and its installed files.
+    pub fn agent_remove(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(agent) = self.providers.iter().find(|p| p.id == id).cloned() else { return };
+        let panel = cx.entity();
+        let registry = matches!(agent.source, AgentSource::Registry { .. });
+        let (id, name) = (agent.id.clone(), agent.name.clone());
+        let run = move |_: Option<String>, _: &mut Window, cx: &mut App| {
+            panel.update(cx, |this, cx| {
+                let (id, name) = (id.clone(), name.clone());
+                let call = this.backend.call(cx, move |host, w| async move {
+                    if registry {
+                        ops::agent::agent_registry_remove(&host, id).await
+                    } else {
+                        ops::agent::remove_custom_agent(&host, &w, id)
+                    }
+                });
+                this.agents_change(
+                    call,
+                    move |this, (), cx| {
+                        if registry {
+                            this.load_registry(cx);
+                        }
+                        Some(format!("Removed {name}."))
+                    },
+                    cx,
+                );
+            })
+        };
+        let body = if registry {
+            format!(
+                "Remove {} from this computer? Its tasks stay, but can't continue until it is installed again.",
+                agent.name
+            )
+        } else {
+            format!("Remove \u{201c}{}\u{201d} and its agent file?", agent.name)
+        };
+        let prompt = Prompt {
+            title: format!("Remove {}", agent.name),
+            body,
+            input: None,
+            choices: vec![Choice::new("Remove", run).danger().primary(), Choice::cancel()],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    pub fn agent_open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(6, 16).placeholder("{ \"agent_servers\": { \u{2026} } }")
+        });
+        if let Some(page) = self.agents_page() {
+            page.details = None;
+            page.custom = None;
+            page.import = Some(text);
+        }
+        cx.notify();
+    }
+
+    /// Imports the `agent_servers` of the pasted `acp.json`.
+    pub fn agent_import(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.agents.as_ref().and_then(|p| p.import.as_ref()) else { return };
+        let text = text.read(cx).value().to_string();
+        let call = self.backend.call(cx, move |host, w| async move { ops::agent::import_acp_agents(&host, &w, text) });
+        self.agents_change(
+            call,
+            |this, outcomes, _| {
+                if let Some(page) = this.agents_page() {
+                    page.import = None;
+                }
+                Some(import_notice(&outcomes))
+            },
+            cx,
+        );
+    }
+
+    /// Runs the agent's sign-in in a Terminal tab.
+    pub fn agent_sign_in(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(agent) = self.providers.iter().find(|p| p.id == id) else { return };
+        cx.emit(AgentPanelEvent::SignIn { agent: agent.id.clone(), name: agent.name.clone() });
+    }
+
+    /// Checks npm for a newer CLI, or installs the `offer`ed one.
+    pub fn agent_cli_update(&mut self, id: &str, update: bool, cx: &mut Context<Self>) {
+        let offer = match self.agents.as_ref().and_then(|p| p.updates.get(id)) {
+            Some(Update::Checking | Update::Updating) => return,
+            Some(Update::Done(AgentCliUpdateResult::Available(offer))) if update => Some(offer.clone()),
+            _ => None,
+        };
+        let Some(page) = self.agents_page() else { return };
+        page.updates.insert(id.to_owned(), if offer.is_some() { Update::Updating } else { Update::Checking });
+        let (key, id) = (id.to_owned(), id.to_owned());
+        let call = self.backend.call(cx, move |host, w| async move {
+            let request = RequestId::next();
+            match offer {
+                Some(offer) => ops::agent::agent_cli_update(&host, &w, id, offer, request).await,
+                None => ops::agent::agent_cli_update_check(&host, &w, id, request).await,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                let updated = matches!(result, Ok(AgentCliUpdateResult::Updated { .. }));
+                if let Some(page) = this.agents_page() {
+                    page.updates.insert(
+                        key,
+                        match result {
+                            Ok(result) => Update::Done(result),
+                            Err(e) => Update::Failed(e.message),
+                        },
+                    );
+                }
+                if updated {
+                    this.load_providers(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn agents_view(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let page = self.agents.as_ref()?;
+        if let Some(details) = &page.details {
+            return self.agent_details_view(details, window, cx);
+        }
+        if let Some(form) = &page.custom {
+            return Some(self.agent_custom_view(form, cx));
+        }
+        if let Some(text) = &page.import {
+            return Some(self.agent_import_view(text, cx));
+        }
+        let p = *theme::palette(cx);
+        let toolbar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .child(
+                Button::new("agent-agents-add")
+                    .debug_selector(|| "agent-agents-add".into())
+                    .small()
+                    .primary()
+                    .label("Add Custom Agent\u{2026}")
+                    .on_click(cx.listener(|this, _, window, cx| this.agent_open_custom(window, cx))),
+            )
+            .child(
+                Button::new("agent-agents-import")
+                    .debug_selector(|| "agent-agents-import".into())
+                    .small()
+                    .ghost()
+                    .label("Import from acp.json\u{2026}")
+                    .on_click(cx.listener(|this, _, window, cx| this.agent_open_import(window, cx))),
+            );
+        let notice = page.notice.as_ref().map(|(text, failed)| {
+            div()
+                .debug_selector(|| "agent-agents-notice".into())
+                .text_size(metrics::fs_small())
+                .text_color(if *failed { p.danger } else { p.fg_secondary })
+                .child(text.clone())
+        });
+        let query = page.search.read(cx).value().to_string();
+        let shown: Vec<&AgentProvider> = self.providers.iter().filter(|a| matches(a, &query)).collect();
+        let header = |label: &'static str| {
+            div()
+                .pt_1()
+                .text_size(metrics::fs_small())
+                .text_color(p.fg_secondary)
+                .debug_selector(move || format!("agent-agents-section-{}", label.to_lowercase().replace(' ', "-")))
+                .child(label)
+                .into_any_element()
+        };
+        // The registry's agents not installed yet, after the built-ins not found.
+        let offered: Vec<&RegistryAgent> = match &page.registry {
+            Some(Ok(registry)) => registry
+                .agents
+                .iter()
+                .filter(|r| r.installed.is_none() && !self.providers.iter().any(|p| p.id == r.id))
+                .filter(|r| registry_matches(r, &query))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut cards: Vec<AnyElement> = Vec::new();
+        let installed: Vec<&AgentProvider> = shown.iter().copied().filter(|a| runnable(a)).collect();
+        if !installed.is_empty() {
+            cards.push(header("Installed"));
+            cards.extend(installed.into_iter().map(|agent| self.agent_card(agent, page, cx)));
+        }
+        let missing: Vec<&AgentProvider> = shown.iter().copied().filter(|a| !runnable(a)).collect();
+        if !missing.is_empty() || !offered.is_empty() {
+            cards.push(header("Available"));
+            cards.extend(missing.into_iter().map(|agent| self.agent_card(agent, page, cx)));
+            cards.extend(offered.into_iter().map(|agent| self.registry_card(agent, page, cx)));
+        }
+        let registry_line = match &page.registry {
+            None => Some(("Loading the ACP Registry\u{2026}".to_owned(), false)),
+            Some(Err(e)) => Some((format!("Cannot load the ACP Registry: {e}"), true)),
+            Some(Ok(registry)) => registry.warning.clone().map(|w| (w, false)),
+        };
+        let registry_line = registry_line.map(|(text, failed)| {
+            div()
+                .debug_selector(|| "agent-agents-registry-status".into())
+                .text_size(metrics::fs_small())
+                .text_color(if failed { p.danger } else { p.fg_muted })
+                .child(text)
+        });
+        let empty = if self.providers.is_empty() {
+            Some("Loading\u{2026}")
+        } else if cards.is_empty() {
+            Some("No agents match.")
+        } else {
+            None
+        };
+        Some(
+            div()
+                .id("agent-agents-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .child(toolbar)
+                .child(div().debug_selector(|| "agent-agents-search".into()).child(Input::new(&page.search).small()))
+                .children(notice)
+                .when_some(empty, |d, text| d.child(div().text_color(p.fg_muted).child(text)))
+                .children(cards)
+                .children(registry_line)
+                .into_any_element(),
+        )
+    }
+
+    fn agent_card(&self, agent: &AgentProvider, page: &AgentsPage, cx: &mut Context<Self>) -> AnyElement {
+        let mut pills = vec![
+            match agent.source {
+                AgentSource::Builtin => "Built-in",
+                AgentSource::Custom => "Custom",
+                AgentSource::Registry { .. } => "ACP Registry",
+            }
+            .to_owned(),
+        ];
+        let current = self.provider.as_deref() == Some(agent.id.as_str());
+        if current {
+            pills.push("New tasks".into());
+        }
+        if let AgentSource::Registry { update: Some(version), .. } = &agent.source {
+            pills.push(format!("{version} is available"));
+        }
+        let probe = page.probes.get(&agent.id);
+        let (status, failed) = match probe {
+            Some(None) => ("Starting the agent\u{2026}".to_owned(), None),
+            Some(Some(Ok(probe))) => (probe_summary(probe), Some(probe.error.is_some())),
+            Some(Some(Err(e))) => (e.clone(), Some(true)),
+            None => (provider_status(agent), Some(!agent.installed)),
+        };
+        let button = |kind: &str, label: &'static str, id: &str| {
+            let selector = format!("agent-agents-{kind}-{id}");
+            Button::new(SharedString::from(selector.clone())).debug_selector(move || selector).small().label(label)
+        };
+        let mut actions = Vec::new();
+        if agent.installed && !current {
+            let id = agent.id.clone();
+            actions.push(
+                button("use", "Use for New Tasks", &agent.id)
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, _, cx| this.agent_use_for_new_tasks(&id, cx)))
+                    .into_any_element(),
+            );
+        }
+        let id = agent.id.clone();
+        actions.push(
+            button("test", "Test Connection", &agent.id)
+                .ghost()
+                .disabled(probe.is_some_and(Option::is_none))
+                .on_click(cx.listener(move |this, _, _, cx| this.agent_test(&id, cx)))
+                .into_any_element(),
+        );
+        if agent.source == AgentSource::Builtin {
+            let id = agent.id.clone();
+            actions.push(
+                button("configure", "Configure\u{2026}", &agent.id)
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, window, cx| this.agent_open_details(&id, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        if agent.can_sign_in {
+            let id = agent.id.clone();
+            actions.push(
+                button("sign-in", "Sign In\u{2026}", &agent.id)
+                    .ghost()
+                    .when_some(agent.login_hint.clone(), |b, hint| b.tooltip(hint))
+                    .on_click(cx.listener(move |this, _, _, cx| this.agent_sign_in(&id, cx)))
+                    .into_any_element(),
+            );
+        }
+        let update = page.updates.get(&agent.id);
+        if agent.can_check_cli_update {
+            let id = agent.id.clone();
+            actions.push(
+                button("check-update", "Check for Updates", &agent.id)
+                    .ghost()
+                    .disabled(matches!(update, Some(Update::Checking | Update::Updating)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.agent_cli_update(&id, false, cx)))
+                    .into_any_element(),
+            );
+            if let Some(Update::Done(AgentCliUpdateResult::Available(offer))) = update {
+                let id = agent.id.clone();
+                let label = SharedString::from(format!("Update to {}", offer.latest));
+                let selector = format!("agent-agents-update-{}", agent.id);
+                actions.push(
+                    Button::new(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector)
+                        .small()
+                        .primary()
+                        .label(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.agent_cli_update(&id, true, cx)))
+                        .into_any_element(),
+                );
+            }
+        }
+        let install = page.installs.get(&agent.id);
+        if let AgentSource::Registry { update: Some(version), .. } = &agent.source
+            && install.is_none()
+        {
+            let id = agent.id.clone();
+            let selector = format!("agent-agents-registry-update-{}", agent.id);
+            actions.push(
+                Button::new(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .small()
+                    .primary()
+                    .label(SharedString::from(format!("Update to {version}")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.registry_install(&id, cx)))
+                    .into_any_element(),
+            );
+        }
+        if let Some(cancel) = install.map(|_| self.registry_cancel_button(&agent.id, cx)) {
+            actions.push(cancel);
+        }
+        if agent.source != AgentSource::Builtin && install.is_none() {
+            let id = agent.id.clone();
+            actions.push(
+                button("remove", "Remove", &agent.id)
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, window, cx| this.agent_remove(&id, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        let (status, failed) = match install {
+            Some(install) => (install_text(install), None),
+            None => (status, failed),
+        };
+        let (status, failed) = match update.map(update_text) {
+            Some((text, bad)) => (format!("{status}\n{text}"), Some(failed == Some(true) || bad)),
+            None => (status, failed),
+        };
+        self.mcp_card(
+            format!("agent-agents-agent-{}", agent.id),
+            agent.name.clone(),
+            pills,
+            agent.command.clone(),
+            status,
+            failed,
+            actions,
+            cx,
+        )
+    }
+
+    fn registry_cancel_button(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (id, selector) = (id.to_owned(), format!("agent-agents-registry-cancel-{id}"));
+        Button::new(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .small()
+            .ghost()
+            .label("Cancel")
+            .on_click(cx.listener(move |this, _, _, cx| this.registry_cancel(&id, cx)))
+            .into_any_element()
+    }
+
+    /// A registry agent not installed yet: what it is, and Install.
+    fn registry_card(&self, agent: &RegistryAgent, page: &AgentsPage, cx: &mut Context<Self>) -> AnyElement {
+        let mut pills = vec!["ACP Registry".to_owned(), agent.version.clone()];
+        pills.push(
+            match agent.distribution {
+                Some(RegistryDistribution::Binary) => "Binary",
+                Some(RegistryDistribution::Npx) => "npm",
+                Some(RegistryDistribution::Uvx) => "uv",
+                None => "Unavailable here",
+            }
+            .to_owned(),
+        );
+        if agent.no_checksum {
+            pills.push("No checksum".into());
+        }
+        let install = page.installs.get(&agent.id);
+        let status = match install {
+            Some(install) => install_text(install),
+            None if agent.installing => "Installing in the background\u{2026}".to_owned(),
+            None => "Not installed".to_owned(),
+        };
+        let mut actions = Vec::new();
+        if install.is_some() {
+            actions.push(self.registry_cancel_button(&agent.id, cx));
+        } else if agent.distribution.is_some() && !agent.installing {
+            let (id, selector) = (agent.id.clone(), format!("agent-agents-registry-install-{}", agent.id));
+            actions.push(
+                Button::new(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .small()
+                    .primary()
+                    .label("Install")
+                    .tooltip(SharedString::from(format!("Install {}", agent.name)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.registry_install(&id, cx)))
+                    .into_any_element(),
+            );
+        }
+        self.mcp_card(
+            format!("agent-agents-registry-{}", agent.id),
+            agent.name.clone(),
+            pills,
+            agent.description.clone(),
+            status,
+            None,
+            actions,
+            cx,
+        )
+    }
+
+    fn agent_details_view(
+        &self,
+        details: &Details,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let agent = self.providers.iter().find(|p| p.id == details.id)?;
+        let p = *theme::palette(cx);
+        let mut fields: Vec<AnyElement> = vec![
+            field(
+                "Command:",
+                "agent-agents-launch",
+                div().text_size(metrics::fs_small()).child(agent.command.clone()).into_any_element(),
+                None,
+                cx,
+            ),
+            match &agent.command_read_only_reason {
+                Some(reason) if !agent.command_editable => field(
+                    "Executable:",
+                    "agent-agents-details-command",
+                    div()
+                        .text_size(metrics::fs_small())
+                        .text_color(p.fg_muted)
+                        .child(read_only_text(reason))
+                        .into_any_element(),
+                    None,
+                    cx,
+                ),
+                _ => field(
+                    "Executable:",
+                    "agent-agents-details-command",
+                    Input::new(&details.command).small().into_any_element(),
+                    Some("Empty: found on PATH. Applies to new sessions."),
+                    cx,
+                ),
+            },
+        ];
+        if agent.additional_args.is_some() {
+            fields.push(field(
+                "Additional arguments:",
+                "agent-agents-details-args",
+                Input::new(&details.args).small().into_any_element(),
+                Some("Appended to the launch command. Quote values containing spaces."),
+                cx,
+            ));
+        }
+        fields.push(field(
+            "Environment variables:",
+            "agent-agents-details-env",
+            Textarea::new(&details.env).into_any_element(),
+            Some("Override the agent process environment. Applies to new sessions."),
+            cx,
+        ));
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .child(
+                Button::new("agent-agents-details-apply")
+                    .debug_selector(|| "agent-agents-details-apply".into())
+                    .small()
+                    .primary()
+                    .label("Apply")
+                    .disabled(details.saving)
+                    .on_click(cx.listener(|this, _, _, cx| this.agent_apply_details(cx))),
+            )
+            .child(
+                Button::new("agent-agents-details-reset")
+                    .debug_selector(|| "agent-agents-details-reset".into())
+                    .small()
+                    .ghost()
+                    .label("Reset to Defaults")
+                    .tooltip("Clear the executable, arguments and environment; Apply saves it")
+                    .on_click(cx.listener(|this, _, window, cx| this.agent_reset_details(window, cx))),
+            )
+            .child(
+                Button::new("agent-agents-details-cancel")
+                    .debug_selector(|| "agent-agents-details-cancel".into())
+                    .small()
+                    .ghost()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(page) = this.agents_page() {
+                            page.details = None;
+                        }
+                        cx.notify();
+                    })),
+            );
+        Some(form_page(agent.name.clone(), fields, details.error.clone(), "agent-agents-details-error", buttons, cx))
+    }
+
+    fn agent_custom_view(&self, form: &CustomForm, cx: &mut Context<Self>) -> AnyElement {
+        let fields = vec![
+            field("Name:", "agent-agents-custom-name", Input::new(&form.name).small().into_any_element(), None, cx),
+            field(
+                "Command:",
+                "agent-agents-custom-command",
+                Input::new(&form.command).small().into_any_element(),
+                Some("The executable that speaks the Agent Client Protocol on stdio."),
+                cx,
+            ),
+            field(
+                "Arguments:",
+                "agent-agents-custom-args",
+                Input::new(&form.args).small().into_any_element(),
+                None,
+                cx,
+            ),
+            field(
+                "Environment variables:",
+                "agent-agents-custom-env",
+                Textarea::new(&form.env).into_any_element(),
+                None,
+                cx,
+            ),
+        ];
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .gap_1()
+            .child(
+                Button::new("agent-agents-custom-save")
+                    .debug_selector(|| "agent-agents-custom-save".into())
+                    .small()
+                    .primary()
+                    .label("Add")
+                    .on_click(cx.listener(|this, _, _, cx| this.agent_save_custom(cx))),
+            )
+            .child(
+                Button::new("agent-agents-custom-cancel")
+                    .debug_selector(|| "agent-agents-custom-cancel".into())
+                    .small()
+                    .ghost()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(page) = this.agents_page() {
+                            page.custom = None;
+                        }
+                        cx.notify();
+                    })),
+            );
+        form_page("Add Custom Agent".into(), fields, form.error.clone(), "agent-agents-custom-error", buttons, cx)
+    }
+
+    fn agent_import_view(&self, text: &Entity<TextareaState>, cx: &mut Context<Self>) -> AnyElement {
+        let fields = vec![field(
+            "acp.json:",
+            "agent-agents-import-text",
+            Textarea::new(text).into_any_element(),
+            Some("Each entry of agent_servers becomes a custom agent. Agents with the same id are skipped."),
+            cx,
+        )];
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .gap_1()
+            .child(
+                Button::new("agent-agents-import-run")
+                    .debug_selector(|| "agent-agents-import-run".into())
+                    .small()
+                    .primary()
+                    .label("Import")
+                    .on_click(cx.listener(|this, _, _, cx| this.agent_import(cx))),
+            )
+            .child(
+                Button::new("agent-agents-import-cancel")
+                    .debug_selector(|| "agent-agents-import-cancel".into())
+                    .small()
+                    .ghost()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(page) = this.agents_page() {
+                            page.import = None;
+                        }
+                        cx.notify();
+                    })),
+            );
+        form_page("Import from acp.json".into(), fields, None, "agent-agents-import-error", buttons, cx)
+    }
+}
+
+/// A labelled field, with an optional hint under it.
+pub(super) fn field(
+    label: &'static str,
+    selector: &'static str,
+    child: AnyElement,
+    hint: Option<&'static str>,
+    cx: &App,
+) -> AnyElement {
+    let p = *theme::palette(cx);
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(label))
+        .child(div().debug_selector(move || selector.into()).child(child))
+        .when_some(hint, |d, hint| d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint)))
+        .into_any_element()
+}
+
+/// A form in place of the list: its title, fields, error and buttons.
+pub(super) fn form_page(
+    title: String,
+    fields: Vec<AnyElement>,
+    error: Option<String>,
+    error_selector: &'static str,
+    buttons: Div,
+    cx: &App,
+) -> AnyElement {
+    let p = *theme::palette(cx);
+    div()
+        .id("agent-agents-form")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .child(div().text_color(p.fg_strong).child(title))
+        .children(fields)
+        .when_some(error, |d, error| {
+            d.child(
+                div()
+                    .debug_selector(move || error_selector.into())
+                    .text_size(metrics::fs_small())
+                    .text_color(p.danger)
+                    .child(error),
+            )
+        })
+        .child(buttons)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_search_matches_every_word_of_name_or_id() {
+        let agent: AgentProvider = serde_json::from_value(serde_json::json!({
+            "id": "codex", "name": "Codex", "command": "codex", "program": "codex", "args": [],
+            "defaultProgram": "codex", "defaultArgs": [], "loginHint": null, "commandOverridden": false,
+            "commandEditable": true, "commandReadOnlyReason": null, "installed": false, "env": {},
+            "config": [], "commands": [], "source": { "kind": "builtin" }
+        }))
+        .unwrap();
+        assert!(matches(&agent, "") && matches(&agent, "COD") && matches(&agent, "codex co"));
+        assert!(!matches(&agent, "codex claude"));
+        assert!(!runnable(&agent));
+        assert!(runnable(&AgentProvider { command_overridden: true, ..agent.clone() }));
+        assert_eq!(provider_status(&agent), "Not found on PATH");
+    }
+
+    #[test]
+    fn custom_agent_ids_are_slugs() {
+        assert_eq!(slug("My Agent 2"), "my-agent-2");
+        assert_eq!(slug("  --Fancy__name!! "), "fancy-name");
+        assert_eq!(slug("!!!"), "");
+    }
+
+    #[test]
+    fn environment_lines_need_a_name_and_an_equals_sign() {
+        let env = parse_env("A=1\n\n B_2 = x=y \n").unwrap();
+        assert_eq!(env.get("A").map(String::as_str), Some("1"));
+        assert_eq!(env.get("B_2").map(String::as_str), Some("x=y"));
+        assert_eq!(parse_env("B_2=x=y").unwrap().get("B_2").map(String::as_str), Some("x=y"));
+        assert_eq!(parse_env("NOVALUE").unwrap_err(), "Expected NAME=value: NOVALUE");
+        assert!(parse_env("1A=b").is_err());
+        assert!(parse_env("A-B=c").is_err());
+        assert_eq!(format_env(&parse_env("B=2\nA=1").unwrap()), "A=1\nB=2");
+    }
+
+    #[test]
+    fn import_and_update_texts() {
+        let o = |name: &str, saved: bool, reason: &str| AcpImportOutcome {
+            name: name.into(),
+            id: name.into(),
+            saved,
+            reason: reason.into(),
+        };
+        assert_eq!(import_notice(&[]), "Imported nothing from acp.json.");
+        assert_eq!(
+            import_notice(&[o("a", true, ""), o("b", true, ""), o("c", false, "already exists")]),
+            "Imported a, b from acp.json. Skipped c (already exists)."
+        );
+        let (text, bad) = update_text(&Update::Done(AgentCliUpdateResult::Error { code: "EACCES".into() }));
+        assert!(bad && text.contains("EACCES"), "{text}");
+        let (text, bad) = update_text(&Update::Done(AgentCliUpdateResult::Current { current: "1.0.0".into() }));
+        assert!(!bad && text == "Installed: 1.0.0 \u{b7} No newer npm release.");
+    }
+}

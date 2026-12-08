@@ -56,6 +56,26 @@ pub fn bind(cx: &mut App) {
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
+        // agents.newTask
+        KeyBinding::new("cmd-shift-i", crate::agent::NewTask, ws),
+        KeyBinding::new("up", crate::agent::TaskUp, Some("AgentTasks")),
+        KeyBinding::new("down", crate::agent::TaskDown, Some("AgentTasks")),
+        KeyBinding::new("enter", crate::agent::OpenTask, Some("AgentTasks")),
+        KeyBinding::new("f2", crate::agent::RenameTask, Some("AgentTasks")),
+        KeyBinding::new("delete", crate::agent::DeleteTask, Some("AgentTasks")),
+        KeyBinding::new("cmd-backspace", crate::agent::DeleteTask, Some("AgentTasks")),
+        KeyBinding::new("up", crate::agent::CompletionUp, Some("AgentCompletion > Input")),
+        KeyBinding::new("down", crate::agent::CompletionDown, Some("AgentCompletion > Input")),
+        KeyBinding::new("enter", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
+        KeyBinding::new("tab", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
+        KeyBinding::new("escape", crate::agent::CompletionCancel, Some("AgentCompletion > Input")),
+        KeyBinding::new("up", crate::agent::RecallPrevious, Some("AgentComposer && recalling > Input")),
+        KeyBinding::new("down", crate::agent::RecallNext, Some("AgentComposer && recalling > Input")),
+        // agents.cycleEffort, agents.focusInput
+        KeyBinding::new("alt-t", crate::agent::CycleEffort, Some("AgentComposer")),
+        KeyBinding::new("cmd-l", crate::agent::FocusComposer, Some("AgentPanel")),
+        // agents.findInConversation
+        KeyBinding::new("cmd-f", crate::agent::FindInConversation, Some("AgentTimeline")),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine

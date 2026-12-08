@@ -193,8 +193,32 @@ pub fn parse_report(xml: &str) -> Vec<TestCaseReport> {
     out
 }
 
-/// Report directories of a module: Surefire, Failsafe and Gradle test results.
+/// Report directories of a module and of the projects nested below it (a root `gradle test` runs them all).
 pub fn report_dirs(module_dir: &Path) -> Vec<PathBuf> {
+    // shortcut: depth 3 and project dir == Gradle project path, a remapped projectDir is missed; take the dirs from the Gradle model.
+    let mut dirs = own_report_dirs(module_dir);
+    nested_report_dirs(module_dir, 3, &mut dirs);
+    dirs
+}
+
+fn nested_report_dirs(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut children: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    children.sort();
+    for child in children {
+        let name = child.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if name.starts_with('.') || matches!(name, "build" | "target" | "src" | "node_modules") {
+            continue;
+        }
+        out.extend(own_report_dirs(&child));
+        if depth > 1 {
+            nested_report_dirs(&child, depth - 1, out);
+        }
+    }
+}
+
+/// Surefire, Failsafe and Gradle test result directories of one module.
+fn own_report_dirs(module_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![module_dir.join("target/surefire-reports"), module_dir.join("target/failsafe-reports")];
     if let Ok(rd) = std::fs::read_dir(module_dir.join("build/test-results")) {
         let mut tasks: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -225,6 +249,7 @@ fn recent_reports(dirs: &[PathBuf], since: SystemTime) -> Vec<(PathBuf, SystemTi
         }
     }
     files.sort();
+    files.dedup();
     files
 }
 
@@ -398,5 +423,32 @@ mod tests {
         assert_eq!(all.len(), 5);
         let future = SystemTime::now() + std::time::Duration::from_secs(3600);
         assert!(read_reports(&dirs, future).is_empty());
+    }
+
+    #[test]
+    fn a_root_run_reads_the_reports_of_its_subprojects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for d in
+            ["app/build/test-results/test", "libs/core/build/test-results/test", "app/src/x/build/test-results/test"]
+        {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let dirs = report_dirs(root);
+        assert!(dirs.contains(&root.join("app/build/test-results/test")));
+        assert!(dirs.contains(&root.join("libs/core/build/test-results/test")));
+        assert!(!dirs.contains(&root.join("app/src/x/build/test-results/test")));
+    }
+
+    #[test]
+    fn nested_modules_read_each_report_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("libs/core/build/test-results/test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("TEST-c.D.xml"), r#"<testcase classname="c.D" name="g"/>"#).unwrap();
+        let mut dirs = report_dirs(&root.join("libs"));
+        dirs.extend(report_dirs(&root.join("libs/core")));
+        assert_eq!(read_reports(&dirs, SystemTime::UNIX_EPOCH).len(), 1);
     }
 }

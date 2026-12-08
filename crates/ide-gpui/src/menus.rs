@@ -137,6 +137,14 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.open_tool(ToolId::JupyterVariables, window, cx)
     });
     on!(true, crate::agent::ShowAgent, |this, window, cx| this.open_tool(ToolId::Agent, window, cx));
+    on!(project == Some(true), crate::agent::NewTask, |this, window, cx| {
+        this.show_tool(ToolId::Agent, cx);
+        this.agent_panel().update(cx, |a, cx| a.new_task(window, cx))
+    });
+    on!(project == Some(true), crate::agent::AgentSettings, |this, window, cx| {
+        this.show_tool(ToolId::Agent, cx);
+        this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
+    });
     on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
     on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
         this.upload_to_default_server(window, cx)
@@ -676,6 +684,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
                 MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
                 MenuItem::separator(),
+                MenuItem::action("Agent Settings\u{2026}", crate::agent::AgentSettings),
                 MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
                 MenuItem::separator(),
                 MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),

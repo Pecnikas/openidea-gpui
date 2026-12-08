@@ -32,7 +32,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeEvent, Pos};
 use ide_host::ops;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -431,9 +431,15 @@ pub struct Workspace {
     /// The MCP tool call waiting for Allow / Deny, and the ones queued behind it.
     mcp_confirm: Option<Entity<crate::mcp::Confirm>>,
     mcp_queue: Vec<(u32, ide_core::event::McpUiRequest)>,
+    /// The open editors the MCP server was last told, the report on its way, and the focused editor watched.
+    mcp_reported: Option<String>,
+    mcp_report: Option<Task<()>>,
+    mcp_watch: Option<(EntityId, Subscription)>,
     /// File › New Project, while open.
     new_project: Option<Entity<crate::newproject::NewProjectDialog>>,
     _subscriptions: Vec<Subscription>,
+    /// The subscriptions of the agent tasks open in editor tabs, by tab key.
+    agent_tabs: HashMap<String, Vec<Subscription>>,
     pub(crate) gfx: crate::gfx::Quiet,
     pub(crate) view_mode: crate::modes::Mode,
     pub(crate) presentation_zoom: Option<i32>,
@@ -536,6 +542,7 @@ impl Workspace {
         let database = cx.new(|cx| crate::db::DatabasePanel::new(backend.clone(), cx));
         let remote_host = cx.new(|cx| crate::deploy::RemoteHostPanel::new(backend.clone(), cx));
         let cargo = cx.new(|cx| crate::cargo::CargoPanel::new(backend.clone(), window, cx));
+        let agent = cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), overlay.clone(), window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Cargo, cargo.clone().into()),
             (ToolId::Project, tree.clone().into()),
@@ -620,7 +627,7 @@ impl Workspace {
             (ToolId::Database, database.clone().into()),
             (ToolId::RemoteHost, remote_host.clone().into()),
             (ToolId::JupyterVariables, cx.new(|cx| crate::notebook::VariablesPanel::new(backend.clone(), cx)).into()),
-            (ToolId::Agent, cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), window, cx)).into()),
+            (ToolId::Agent, agent.clone().into()),
             (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -633,6 +640,7 @@ impl Workspace {
         ];
         let rubies = status_bar.read(cx).rubies().clone();
         let subscriptions = vec![
+            cx.subscribe_in(&agent, window, |this, _, event, window, cx| this.agent_event(event, window, cx)),
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
                 match event {
@@ -799,10 +807,12 @@ impl Workspace {
                 let path = editors.read(cx).active().map(|v| v.read(cx).path.clone());
                 this.mark_recent(path.clone(), cx);
                 this.tree.update(cx, |t, cx| t.follow(path, window, cx));
+                this.schedule_mcp_report(window, cx);
                 cx.notify()
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.gfx.activation(window, cx);
+                this.schedule_mcp_report(window, cx);
                 if window.is_window_active() {
                     this.sync_from_disk(cx);
                 } else {
@@ -853,7 +863,11 @@ impl Workspace {
                             if v.diagnostic_current(line) {
                                 v.show_quick_fixes(window, cx)
                             } else {
-                                v.say(Level::Info, "The problem is out of date: the file changed since it was reported".into(), cx)
+                                v.say(
+                                    Level::Info,
+                                    "The problem is out of date: the file changed since it was reported".into(),
+                                    cx,
+                                )
                             }
                         })
                     })
@@ -991,6 +1005,9 @@ impl Workspace {
             mcp_confirm: None,
             mcp_queue: Vec::new(),
             python_project: None,
+            mcp_reported: None,
+            mcp_report: None,
+            mcp_watch: None,
             whats_new_pending: false,
             welcome_plugins: None,
             plugins_subscription: None,
@@ -1006,6 +1023,7 @@ impl Workspace {
             new_project: None,
             session_task: None,
             _subscriptions: subscriptions,
+            agent_tabs: HashMap::new(),
             gfx: crate::gfx::Quiet::default(),
             view_mode: crate::modes::Mode::Normal,
             presentation_zoom: None,
@@ -1284,8 +1302,8 @@ impl Workspace {
         self.panel(ToolId::Git).downcast().expect("the log panel")
     }
 
-    /// A request of the MCP server for this window: a confirmation waits in line for its dialog; opening a file
-    /// is done at once; what the window cannot do yet is refused with the reason.
+    /// A request of the MCP server for this window: a confirmation waits in line for its dialog; the rest is carried
+    /// out as the user's own action would be (`mcp/requests.ts`), and answered once it started or failed.
     fn mcp_request(
         &mut self,
         id: u32,
@@ -1307,13 +1325,148 @@ impl Workspace {
                 self.open_file(path.0.clone(), pos, window, cx);
                 crate::mcp::respond(&self.backend, id, true, None, cx).detach();
             }
-            R::FlushBreakpoints => crate::mcp::respond(&self.backend, id, true, None, cx).detach(),
-            other => {
-                let reason = crate::mcp::unsupported(other);
-                crate::mcp::respond(&self.backend, id, false, Some(reason), cx).detach();
+            R::RunConfiguration { config } => match serde_json::from_value::<ide_run::RunConfig>(config.clone()) {
+                Ok(mut config) => {
+                    // The server ran the before launch tasks already.
+                    config.extras.before_launch.clear();
+                    let backend = self.backend.clone();
+                    let run = self.run_bar.read(cx).run().clone();
+                    self.open_tool(ToolId::Run, window, cx);
+                    // Deferred: starting reads the workspace, which this update holds.
+                    cx.defer(move |cx| {
+                        run.update(cx, |r, cx| {
+                            r.start_reporting(
+                                config,
+                                Box::new(move |_, result, cx| answer(&backend, id, result, cx)),
+                                cx,
+                            )
+                        })
+                    });
+                }
+                Err(e) => answer(&self.backend, id, Err(format!("Not a run configuration: {e}")), cx),
+            },
+            R::DebugConfiguration { config } => match serde_json::from_value::<ide_run::RunConfig>(config.clone()) {
+                Ok(config) => {
+                    let backend = self.backend.clone();
+                    let report =
+                        Box::new(move |result: Result<Option<ide_core::DebugSessionId>, String>, cx: &mut App| {
+                            let (allow, error, value) = match result {
+                                Ok(session) => (true, None, session.map(|s| s.0.to_string())),
+                                Err(e) => (false, Some(e), None),
+                            };
+                            crate::mcp::respond_with(&backend, id, allow, error, value, cx).detach();
+                        });
+                    let debugger = self.debugger.clone();
+                    cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_reporting(config, report, cx)));
+                }
+                Err(e) => answer(&self.backend, id, Err(format!("Not a run configuration: {e}")), cx),
+            },
+            R::SetBreakpoint { path, breakpoint } => {
+                let bp = crate::breakpoints::Bp {
+                    line: breakpoint.line.saturating_sub(1),
+                    enabled: breakpoint.enabled,
+                    condition: breakpoint.condition.clone(),
+                    hit_condition: breakpoint.hit_condition.clone(),
+                    log_message: breakpoint.log_message.clone(),
+                    state: None,
+                };
+                let (path, backend) = (std::path::PathBuf::from(path), self.backend.clone());
+                self.breakpoints.update(cx, |b, cx| {
+                    b.put(&path, bp, cx);
+                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                });
+            }
+            R::RemoveBreakpoints { path, line } => {
+                let (path, line, backend) = (path.clone().map(std::path::PathBuf::from), *line, self.backend.clone());
+                self.breakpoints.update(cx, |b, cx| {
+                    match (&path, line) {
+                        (Some(path), Some(line)) => b.remove(path, line.saturating_sub(1), cx),
+                        (path, _) => b.clear(path.as_deref(), cx),
+                    }
+                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                });
+            }
+            R::FlushBreakpoints => {
+                let backend = self.backend.clone();
+                self.breakpoints.update(cx, |b, cx| b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx));
+            }
+            R::AgentRun { name, command, cwd, env, target } => {
+                let (name, command, cwd, env, target) =
+                    (name.clone(), command.clone(), cwd.clone(), env.clone(), target.clone());
+                let backend = self.backend.clone();
+                let run = self.run_bar.read(cx).run().clone();
+                if run.read(cx).is_running(&format!("mcp-agent:{name}")) {
+                    answer(&backend, id, Err(format!("{name} is still running")), cx);
+                    return;
+                }
+                self.open_tool(ToolId::Run, window, cx);
+                let terminal =
+                    self.backend.call(cx, |host, w| async move { Ok(ops::project::settings_get(&host, &w).terminal) });
+                cx.spawn(async move |_, cx| {
+                    let terminal = terminal.await.unwrap_or_default();
+                    let config = crate::mcp::agent_config(&name, &command, cwd, &env, &target, &terminal);
+                    run.update(cx, |r, cx| {
+                        r.start_reporting(config, Box::new(move |_, result, cx| answer(&backend, id, result, cx)), cx)
+                    });
+                })
+                .detach();
             }
         }
         cx.notify();
+    }
+
+    /// Tells the MCP server the open editors and the focused one's selection, once edits settle.
+    fn schedule_mcp_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp_report = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            this.update_in(cx, |this, window, cx| this.report_mcp_editors(window, cx)).ok();
+        }));
+    }
+
+    fn report_mcp_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp_report = None;
+        if !self.project().is_some_and(|p| p.trusted) {
+            return;
+        }
+        let area = self.editors.read(cx);
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for view in area.tabs() {
+            let path = view.read(cx).path.clone();
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        let active = area.active().cloned();
+        let focused = active.as_ref().map(|view| {
+            let v = view.read(cx);
+            let state = v.state.read(cx);
+            let text = state.text().to_string();
+            let sel = crate::actions::selections(state).first().map_or(0..0, |s| s.range());
+            crate::mcp::focused_editor(&v.path, &text, sel)
+        });
+        match &active {
+            Some(view) => {
+                let state = view.read(cx).state.clone();
+                if self.mcp_watch.as_ref().is_none_or(|(id, _)| *id != state.entity_id()) {
+                    let sub = cx.observe_in(&state, window, |this, _, window, cx| this.schedule_mcp_report(window, cx));
+                    self.mcp_watch = Some((state.entity_id(), sub));
+                }
+            }
+            None => self.mcp_watch = None,
+        }
+        let window_focused = window.is_window_active();
+        let key = serde_json::to_string(&(&paths, &focused, window_focused)).unwrap_or_default();
+        if self.mcp_reported.as_ref() == Some(&key) {
+            return;
+        }
+        self.mcp_reported = Some(key);
+        let task = crate::mcp::report_editors(&self.backend, paths, focused, window_focused, cx);
+        cx.spawn(async move |this, cx| {
+            if task.await.is_err() {
+                this.update(cx, |this, _| this.mcp_reported = None).ok();
+            }
+        })
+        .detach();
     }
 
     /// Shows the next queued confirmation.
@@ -2180,8 +2333,13 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(issues) => {
-                    let gone = crate::golint::remember(&issues);
+                Ok((issues, failed)) => {
+                    if !failed.is_empty() {
+                        let text: Vec<_> = failed.iter().map(|(_, m)| m.as_str()).collect();
+                        this.notify(Level::Error, text.join("; "), cx);
+                    }
+                    let dirs: Vec<_> = failed.into_iter().map(|(d, _)| d).collect();
+                    let gone = crate::golint::remember(&issues, &dirs);
                     let count: usize = issues.values().map(Vec::len).sum();
                     events.update(cx, |_, cx| {
                         let empty = gone.into_iter().map(|p| (p, Vec::new()));
@@ -2190,11 +2348,11 @@ impl Workspace {
                             cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }));
                         }
                     });
-                    if count == 0 {
-                        this.notify(Level::Info, "golangci-lint found no issues", cx);
-                    } else {
+                    if count > 0 {
                         this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
+                    } else if dirs.is_empty() {
+                        this.notify(Level::Info, "golangci-lint found no issues", cx);
                     }
                 }
                 Err(e) => this.notify(Level::Error, e.message, cx),
@@ -2292,6 +2450,19 @@ impl Workspace {
     pub fn open_shelf_diff(&mut self, path: PathBuf, before: String, after: String, cx: &mut Context<Self>) {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let tab = cx.new(|cx| crate::difftab::DiffTab::shelved(git, weak, path, (before, after), cx));
+        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
+    /// Opens a read-only diff of two texts of `path`, with the names of their sides, as a tab of the focused group.
+    pub fn open_texts_diff(
+        &mut self,
+        path: PathBuf,
+        sides: (String, String),
+        names: (String, String),
+        cx: &mut Context<Self>,
+    ) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::texts(git, weak, path, sides, names, cx));
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
@@ -2442,6 +2613,148 @@ impl Workspace {
     pub fn quick_open(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         self.quick.update(cx, |q, cx| q.show(mode, active, window, cx));
+    }
+
+    /// Whether `tool`'s window is on screen.
+    pub fn tool_shown(&self, tool: ToolId) -> bool {
+        [self.left, self.left_low, self.right, self.bottom].contains(&Some(tool))
+    }
+
+    /// Opens agent task `task` in the Agent window.
+    pub fn open_agent_task(&mut self, task: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tool(ToolId::Agent, cx);
+        self.agent_panel().update(cx, |a, cx| a.select(Some(task), cx));
+        let focus = self.agent_panel().read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// What the Agent window, or a task's editor tab, asks of the workspace.
+    fn agent_event(&mut self, event: &crate::agent::AgentPanelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::agent::AgentPanelEvent as E;
+        match event {
+            E::OpenFile { path, line, column } => {
+                let pos = line
+                    .map(|l| ide_core::Pos { line: l.saturating_sub(1), col: column.unwrap_or(1).saturating_sub(1) });
+                self.open_file(path.clone(), pos, window, cx);
+            }
+            E::Attention { task, title, reason, shown } => {
+                self.agent_attention(task.clone(), title, *reason, *shown, cx)
+            }
+            E::Counts => cx.notify(),
+            E::OpenDiff { path, sides, names } => self.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx),
+            E::Recovered { interrupted, resumed } => self.agent_recovered(interrupted.clone(), resumed.clone(), cx),
+            E::OpenInEditor { task } => self.open_agent_tab(task.clone(), window, cx),
+            E::Removed { task } => {
+                let key = crate::agent::tab::tab_key(task);
+                self.agent_tabs.remove(&key);
+                self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
+            }
+            E::SignIn { agent, name } => {
+                self.open_tool(ToolId::Terminal, window, cx);
+                let (agent, name, term) = (agent.clone(), name.clone(), self.term.clone());
+                // Deferred: the Terminal reads the workspace, which this update holds.
+                window.defer(cx, move |window, cx| term.update(cx, |t, cx| t.sign_in_tab(agent, &name, window, cx)));
+            }
+        }
+    }
+
+    /// Shows `task` in an editor tab: a panel of its own, kept in step with the Agent window through the backend. The
+    /// tab's title and dot follow the task.
+    pub fn open_agent_tab(&mut self, task: String, window: &mut Window, cx: &mut Context<Self>) {
+        let key = crate::agent::tab::tab_key(&task);
+        let title =
+            self.agent_panel().read(cx).task(&task).map_or_else(|| "Agent Task".to_owned(), |t| t.title.clone());
+        if self.editors.read(cx).extra(&key).is_none() {
+            let (backend, overlay) = (self.backend.clone(), self.overlay.clone());
+            let id = task.clone();
+            let panel = cx.new(|cx| crate::agent::AgentPanel::pinned(backend, overlay, id, window, cx));
+            panel.update(cx, |p, cx| p.attach(window, cx));
+            let tab_key = key.clone();
+            let subscriptions = vec![
+                cx.subscribe_in(&panel, window, |this, _, event, window, cx| this.agent_event(event, window, cx)),
+                cx.observe(&panel, move |this, panel, cx| {
+                    let Some((title, mark)) = panel.read(cx).tab_state() else { return };
+                    this.editors.update(cx, |a, cx| {
+                        a.set_extra_title(&tab_key, title, cx);
+                        a.set_extra_mark(&tab_key, mark, cx);
+                    });
+                }),
+            ];
+            self.agent_tabs.insert(key.clone(), subscriptions);
+            let view: AnyView = panel.into();
+            self.editors.update(cx, |a, cx| a.open_extra(&key, title, "toolwindow-agents", move |_| view, cx));
+        } else {
+            self.editors.update(cx, |a, cx| a.open_extra(&key, title, "toolwindow-agents", |_| unreachable!(), cx));
+        }
+        if let Some(view) = self.editors.read(cx).extra(&key)
+            && let Ok(panel) = view.downcast::<crate::agent::AgentPanel>()
+        {
+            let composer = panel.read(cx).composer().clone();
+            composer.update(cx, |c, cx| c.focus(window, cx));
+        }
+    }
+
+    /// A balloon for a task that finished, needs input or failed, unless the user is looking at it.
+    fn agent_attention(
+        &mut self,
+        task: String,
+        title: &str,
+        reason: ide_agent::AgentAttentionReason,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if shown && self.tool_shown(ToolId::Agent) {
+            return;
+        }
+        if self.editors.read(cx).front_extra() == Some(crate::agent::tab::tab_key(&task)) {
+            return;
+        }
+        let level = match reason {
+            ide_agent::AgentAttentionReason::Failed => Level::Error,
+            ide_agent::AgentAttentionReason::Input => Level::Warning,
+            ide_agent::AgentAttentionReason::Finished => Level::Info,
+        };
+        let text = crate::agent::organize::attention_text(title, reason);
+        let ws = cx.entity().downgrade();
+        let open = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+            ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
+        });
+        self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+    }
+
+    /// Reports the agent tasks a reopened project found interrupted (Resume / Resume All, Review), and those its
+    /// recovery policy resumed (View, Stop / Stop All).
+    fn agent_recovered(&mut self, interrupted: Vec<String>, resumed: Vec<String>, cx: &mut Context<Self>) {
+        let (stopped, resuming) = crate::agent::recovery::report_text(interrupted.len(), resumed.len());
+        let ws = cx.entity().downgrade();
+        let agent = self.agent_panel();
+        type Action = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+        let open = |task: String| -> Action {
+            let ws = ws.clone();
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
+            })
+        };
+        if let (Some(text), Some(first)) = (resuming, resumed.first()) {
+            let (panel, tasks) = (agent.clone(), resumed.clone());
+            let stop: Action = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                panel.update(cx, |p, cx| tasks.iter().for_each(|t| p.stop_task(t, cx)));
+            });
+            let label = if resumed.len() == 1 { "Stop" } else { "Stop All" };
+            self.overlay.update(cx, |o, cx| {
+                o.notify_with(Level::Info, text, vec![("View", open(first.clone())), (label, stop)], cx)
+            });
+        }
+        if let (Some(text), Some(first)) = (stopped, interrupted.first()) {
+            let panel = agent.clone();
+            let resume: Action = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                panel.update(cx, |p, cx| p.resume_all(cx));
+            });
+            let label = if interrupted.len() == 1 { "Resume" } else { "Resume All" };
+            self.overlay.update(cx, |o, cx| {
+                o.offer(Level::Info, text, vec![(label, resume), ("Review", open(first.clone()))], cx)
+            });
+        }
     }
 
     /// The tool windows shown on the left and at the bottom.
@@ -2890,6 +3203,9 @@ impl Workspace {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
+                    if *trusted {
+                        self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
+                    }
                     cx.notify();
                 }
             }
@@ -4131,6 +4447,7 @@ impl Workspace {
     pub fn badge(&self, tool: ToolId, cx: &App) -> Option<String> {
         let n = match tool {
             ToolId::Problems => crate::problems::counts(self.intel.read(cx)).0,
+            ToolId::Agent => self.agent_panel().read(cx).badge_count(),
             ToolId::Commit => {
                 let git = self.git_bar.read(cx).git().read(cx);
                 if git.repo == crate::git::RepoState::Repo { git.changes.len() } else { 0 }
@@ -5122,4 +5439,13 @@ mod bottom_tests {
         assert_eq!(bottom_max(px(500.)), px(500.) - metrics::titlebar() - px(188.));
         assert_eq!(bottom_max(px(100.)), px(80.));
     }
+}
+
+/// Answers MCP request `id`: done, or why not.
+fn answer(backend: &Backend, id: u32, result: Result<(), String>, cx: &App) {
+    let (allow, error) = match result {
+        Ok(()) => (true, None),
+        Err(e) => (false, Some(e)),
+    };
+    crate::mcp::respond(backend, id, allow, error, cx).detach();
 }

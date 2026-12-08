@@ -85,6 +85,9 @@ fn split_coordinate(s: &str) -> Option<(String, String, usize, usize)> {
 
 /// The value of `key = "…"` on `line`, as the byte range of its contents within `line`.
 fn toml_value(line: &str, key: &str) -> Option<(usize, usize)> {
+    if key.is_empty() {
+        return None;
+    }
     let mut search = 0;
     while let Some(found) = line[search..].find(key) {
         let at = search + found;
@@ -345,10 +348,24 @@ pub fn is_prerelease(version: &str) -> bool {
         .any(|q| qualifier(q))
 }
 
+/// The `-jre` / `-android` style suffix: a trailing alphabetic segment that is not a pre-release qualifier.
+fn flavour(version: &str) -> Option<&str> {
+    let (_, tail) = version.rsplit_once('-')?;
+    (tail.bytes().all(|b| b.is_ascii_alphabetic()) && !is_prerelease(tail)).then_some(tail)
+}
+
+/// Old Central artifacts versioned by date (`20030203.000550`).
+fn dated(version: &str) -> bool {
+    version.bytes().take_while(u8::is_ascii_digit).count() >= 8
+}
+
 /// The newest version above `current` among `versions`: stable ones only, unless `current` is itself a pre-release.
 pub fn update(current: &str, versions: &[String]) -> Option<DependencyUpdate> {
     let pre = is_prerelease(current);
-    let latest = versions.iter().filter(|v| pre || !is_prerelease(v)).max_by(|a, b| compare_versions(a, b))?;
+    let latest = versions
+        .iter()
+        .filter(|v| (pre || !is_prerelease(v)) && flavour(v) == flavour(current) && (dated(current) || !dated(v)))
+        .max_by(|a, b| compare_versions(a, b))?;
     (compare_versions(latest, current) == Ordering::Greater)
         .then(|| DependencyUpdate { latest: latest.clone(), replacement: latest.clone() })
 }
@@ -439,5 +456,20 @@ mod tests {
         assert_eq!(update("2.1.0-alpha0", &versions).map(|u| u.latest), Some("2.1.0-alpha1".into()));
         let guava: Vec<String> = ["33.0.0-jre", "33.0.0-android", "32.1.3-jre"].map(String::from).to_vec();
         assert_eq!(update("32.1.3-jre", &guava).map(|u| u.latest.starts_with("33.0.0")), Some(true));
+    }
+
+    #[test]
+    fn an_update_keeps_the_flavour_and_skips_date_stamped_versions() {
+        let guava: Vec<String> = ["33.0.0-jre", "33.0.0-android", "32.1.3-jre"].map(String::from).to_vec();
+        assert_eq!(update("32.1.3-android", &guava).map(|u| u.latest), Some("33.0.0-android".into()));
+        let io: Vec<String> = ["20030203.000550", "2.16.1", "2.17.0"].map(String::from).to_vec();
+        assert_eq!(update("2.16.1", &io).map(|u| u.latest), Some("2.17.0".into()));
+        assert_eq!(update("20030203.000550", &io).map(|u| u.latest), None);
+    }
+
+    #[test]
+    fn an_empty_catalog_key_does_not_hang() {
+        let text = "[versions]\n\"\" = \"1\"\n";
+        assert!(dependencies("libs.versions.toml", text).is_empty());
     }
 }

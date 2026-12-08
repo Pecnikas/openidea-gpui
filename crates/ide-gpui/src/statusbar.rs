@@ -207,6 +207,9 @@ pub struct StatusBar {
     schema: Option<SchemaInfo>,
     /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
     typescript: Option<String>,
+    /// Projects the MCP server holds open without a window, and where their menu is open.
+    pub background: Vec<ide_host::mcp::McpBackgroundProject>,
+    background_menu: Option<Point<Pixels>>,
     _subscription: Subscription,
 }
 
@@ -235,6 +238,9 @@ impl StatusBar {
                 && this.schema.as_ref().is_some_and(|s| s.doc == view.read(cx).doc)
             {
                 this.fetch_schema(cx);
+            }
+            if let BackendEvent::Ide(IdeEvent::McpBackgroundProjectsChanged) = event {
+                this.load_background(cx);
             }
             if let BackendEvent::Ide(IdeEvent::Task { id, title, message, fraction, done, cancellable }) = event {
                 this.upsert(
@@ -300,9 +306,12 @@ impl StatusBar {
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
             }
         });
+        cx.defer_in(window, |this: &mut Self, _, cx| this.load_background(cx));
         let mut bar = Self {
             mcp: None,
             _mcp_poll: poll,
+            background: Vec::new(),
+            background_menu: None,
             search,
             workspace,
             editors,
@@ -1515,6 +1524,9 @@ impl Render for StatusBar {
             .child(crumb_row)
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| div().px(px(4.)).flex_none().text_color(p.warning).child("Restricted mode")))
+            .children(self.agents(cx))
+            .children(self.background_item(cx))
+            .children(self.background_menu(cx))
             .children(self.mcp.clone().map(|state| {
                 let (label, tip) = match state {
                     Ok(port) => ("MCP".to_owned(), format!("MCP server: listening on port {port}. Click to stop it.")),
@@ -1545,6 +1557,152 @@ impl Render for StatusBar {
     }
 }
 
+impl StatusBar {
+    /// Reads the projects the MCP server holds without a window.
+    pub fn load_background(&mut self, cx: &mut Context<Self>) {
+        let task = crate::mcp::background_projects(&self.backend, cx);
+        cx.spawn(async move |this, cx| {
+            let Ok(list) = task.await else { return };
+            this.update(cx, |this, cx| {
+                if list.is_empty() {
+                    this.background_menu = None;
+                }
+                this.background = list;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// How many projects the MCP server serves without a window (`BackgroundStatus.tsx`); a click lists them.
+    fn background_item(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.background.is_empty() {
+            return None;
+        }
+        let p = *theme::palette(cx);
+        let count = self.background.len();
+        Some(
+            div()
+                .id("status-mcp-background")
+                .debug_selector(|| "status-mcp-background".into())
+                .h(px(22.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .flex_none()
+                .rounded(metrics::control_radius())
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .tooltip(theme::tooltip("Projects the MCP server holds open without a window".to_owned()))
+                .child(icons::icon("layers", px(14.), cx))
+                .child(count.to_string())
+                .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                    this.background_menu = match this.background_menu {
+                        Some(_) => None,
+                        None => Some(e.position()),
+                    };
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn background_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.background_menu?;
+        let n = self.background.len();
+        let mut rows: Vec<crate::ctxpop::Row> = self
+            .background
+            .iter()
+            .enumerate()
+            .map(|(i, project)| {
+                let name = project
+                    .root
+                    .0
+                    .file_name()
+                    .map_or_else(|| project.root.0.display().to_string(), |n| n.to_string_lossy().into_owned());
+                crate::ctxpop::Row::item(i, format!("Unload {name}")).hint(&background_state(project))
+            })
+            .collect();
+        rows.push(crate::ctxpop::Row::Sep);
+        rows.push(crate::ctxpop::Row::item(n, "Unload All"));
+        let roots: Vec<ide_core::IpcPath> = self.background.iter().map(|p| p.root.clone()).collect();
+        let (pick, close) = (cx.entity(), cx.entity());
+        Some(
+            crate::ctxpop::menu(
+                "status-mcp-background-menu",
+                at,
+                &rows,
+                move |item| {
+                    let (bar, roots) = (pick.clone(), roots.clone());
+                    Box::new(move |_, _, cx| {
+                        bar.update(cx, |this, cx| {
+                            this.background_menu = None;
+                            let chosen: Vec<_> =
+                                if item < roots.len() { vec![roots[item].clone()] } else { roots.clone() };
+                            for root in chosen {
+                                crate::mcp::unload_background(&this.backend, root, cx).detach();
+                            }
+                            cx.notify();
+                        })
+                    })
+                },
+                move |_, cx| {
+                    close.update(cx, |this, cx| {
+                        this.background_menu = None;
+                        cx.notify()
+                    })
+                },
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// Agent tasks waiting for the user and running (`AgentsStatus.tsx`); a click opens the one that needs the user most.
+    fn agents(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let p = *theme::palette(cx);
+        let ws = self.workspace.upgrade()?;
+        let (waiting, running) = ws.read(cx).agent_panel().read(cx).activity();
+        if waiting == 0 && running == 0 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        if waiting > 0 {
+            parts.push(format!("{waiting} waiting"));
+        }
+        if running > 0 {
+            parts.push(format!("{running} running"));
+        }
+        Some(
+            div()
+                .id("status-agents")
+                .debug_selector(|| "status-agents".into())
+                .h(px(22.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .flex_none()
+                .rounded(metrics::control_radius())
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .when(waiting > 0, |d| d.text_color(p.warning))
+                .tooltip(theme::tooltip("Agent tasks. Click to open the one that needs you."))
+                .child(icons::icon("toolwindow-agents", px(13.), cx))
+                .child(parts.join(" \u{b7} "))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.workspace
+                        .update(cx, |w, cx| match w.agent_panel().read(cx).attention_target() {
+                            Some(task) => w.open_agent_task(task, window, cx),
+                            None => w.open_tool(ToolId::Agent, window, cx),
+                        })
+                        .ok();
+                })),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1569,5 +1727,17 @@ mod tests {
         assert!(overflowing(&items, 400., 4., 30.).is_empty());
         let out = overflowing(&items, 250., 4., 30.);
         assert!(out.contains(&Item::Tasks) && !out.contains(&Item::Branch) && !out.contains(&Item::Indent), "{out:?}");
+    }
+}
+
+/// What a background project is doing: kept open by something, unloading soon, or idle.
+pub fn background_state(project: &ide_host::mcp::McpBackgroundProject) -> String {
+    if project.kept_open_by.is_some() {
+        return "In use".to_owned();
+    }
+    match project.unloads_in_seconds {
+        Some(s) if s < 60 => format!("Unloads in {s}s"),
+        Some(s) => format!("Unloads in {}m", s.div_ceil(60)),
+        None => format!("Idle {}", crate::nav::ago(u64::from(project.idle_seconds))),
     }
 }
