@@ -123,32 +123,45 @@ fn busy(task: &AgentTask) -> bool {
     matches!(task.status, AgentStatus::Starting | AgentStatus::Running | AgentStatus::NeedsInput)
 }
 
-/// `shown` with `text`, which follows its first `from` UTF-16 units, added; `None` when `shown` is too short to take
-/// it (the conversation is read again).
-pub fn grown(shown: &str, from: u32, text: &str) -> Option<String> {
-    let have = shown.encode_utf16().count();
+/// Adds `text`, which follows the first `from` UTF-16 units of the message, to `shown` in place; the new UTF-16
+/// length, or `None` when `shown` is too short to take it (the conversation is read again). `have` is the length
+/// `shown` is known to have, which saves counting it again on every chunk.
+pub fn grow(shown: &mut String, have: Option<usize>, from: u32, text: &str) -> Option<usize> {
+    let have = have.unwrap_or_else(|| shown.encode_utf16().count());
     let (from, len) = (from as usize, text.encode_utf16().count());
     if have < from {
         return None;
     }
     if have >= from + len {
-        return Some(shown.to_owned());
+        return Some(have);
     }
     let skip = have - from;
+    if skip == 0 {
+        shown.push_str(text);
+        return Some(have + len);
+    }
     let tail: Vec<u16> = text.encode_utf16().skip(skip).collect();
-    Some(format!("{shown}{}", String::from_utf16_lossy(&tail)))
+    shown.push_str(&String::from_utf16_lossy(&tail));
+    Some(shown.encode_utf16().count())
 }
 
-/// `entries` with `text` appended to the message (or tool output) at `index`; `false` when it can't take it.
-pub fn append(entries: &mut [AgentEntry], index: u32, from: u32, text: &str) -> bool {
+/// Adds `text` to the message (or tool output) at `index` of `entries`; its new UTF-16 length, or `None` when it
+/// can't take it.
+pub fn append(entries: &mut [AgentEntry], index: u32, from: u32, text: &str, have: Option<usize>) -> Option<usize> {
     match entries.get_mut(index as usize) {
         Some(AgentEntry::Agent { text: shown } | AgentEntry::Thought { text: shown, .. }) => {
-            grown(shown, from, text).map(|t| *shown = t).is_some()
+            grow(shown, have, from, text)
         }
         Some(AgentEntry::Tool { output, .. }) => {
-            grown(output.as_deref().unwrap_or_default(), from, text).map(|t| *output = Some(t)).is_some()
+            let present = output.is_some();
+            let mut shown = output.take().unwrap_or_default();
+            let grown = grow(&mut shown, have, from, text);
+            if present || grown.is_some() {
+                *output = Some(shown);
+            }
+            grown
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -247,6 +260,8 @@ pub struct AgentPanel {
     dirty: Vec<usize>,
     /// Tool calls and thoughts opened to show everything, by task and entry.
     pub expanded: HashSet<(String, usize)>,
+    /// The UTF-16 length of the streaming message or tool output at (task, entry), as last appended to.
+    utf16_len: HashMap<(String, u32), usize>,
     /// Whether a path a reply mentions is a file, so it reads as a link.
     files_seen: HashMap<PathBuf, bool>,
     /// Links clicked in replies (the Markdown view's handler must be `Send`).
@@ -395,6 +410,7 @@ impl AgentPanel {
             dirty: Vec::new(),
             expanded: HashSet::new(),
             files_seen: HashMap::new(),
+            utf16_len: HashMap::new(),
             links,
             find: None,
             overlay,
@@ -570,11 +586,13 @@ impl AgentPanel {
                 }
                 self.tasks.retain(|t| t.id != id);
                 self.entries.remove(&id);
+                self.utf16_len.retain(|(t, _), _| *t != id);
                 if self.selected.as_deref() == Some(&id) {
                     self.selected = None;
                 }
             }
             AgentEvent::Truncated { task, length } => {
+                self.utf16_len.retain(|(t, i), _| *t != task || *i < length);
                 if let Some(entries) = self.entries.get_mut(&task) {
                     entries.truncate(length as usize);
                 }
@@ -583,6 +601,7 @@ impl AgentPanel {
                 if self.selected.as_deref() == Some(&task) {
                     self.dirty.push(index as usize);
                 }
+                self.utf16_len.remove(&(task.clone(), index));
                 let Some(entries) = self.entries.get_mut(&task) else { return };
                 let index = index as usize;
                 if index < entries.len() {
@@ -599,8 +618,15 @@ impl AgentPanel {
                     self.dirty.push(index as usize);
                 }
                 let Some(entries) = self.entries.get_mut(&task) else { return };
-                if !append(entries, index, from, &text) {
-                    self.load_entries(&task, cx);
+                let key = (task.clone(), index);
+                match append(entries, index, from, &text, self.utf16_len.get(&key).copied()) {
+                    Some(len) => {
+                        self.utf16_len.insert(key, len);
+                    }
+                    None => {
+                        self.utf16_len.remove(&key);
+                        self.load_entries(&task, cx);
+                    }
                 }
             }
             AgentEvent::Limits { provider, limits } => {
@@ -634,6 +660,7 @@ impl AgentPanel {
                         if this.selected.as_deref() == Some(&id) {
                             this.rows.0 = None;
                         }
+                        this.utf16_len.retain(|(t, _), _| *t != id);
                         this.entries.insert(id, entries);
                     }
                     Err(e) => this.error = Some(e.message),
@@ -2060,14 +2087,19 @@ mod tests {
 
     #[test]
     fn appends_by_utf16_units() {
+        let grown = |shown: &str, from, text| {
+            let mut shown = shown.to_owned();
+            grow(&mut shown, None, from, text).map(|_| shown)
+        };
         assert_eq!(grown("Hé", 2, " 👋 there").as_deref(), Some("Hé 👋 there"));
         assert_eq!(grown("Hé 👋", 2, " 👋 there").as_deref(), Some("Hé 👋 there"), "a copy read mid-stream");
         assert_eq!(grown("Hé 👋 there", 2, " 👋").as_deref(), Some("Hé 👋 there"), "already holds it");
         assert_eq!(grown("H", 2, "x"), None, "a gap: read again");
         let mut entries = vec![AgentEntry::Agent { text: "Hel".into() }];
-        assert!(append(&mut entries, 0, 3, "lo"));
-        assert_eq!(entries[0], AgentEntry::Agent { text: "Hello".into() });
-        assert!(!append(&mut entries, 1, 0, "x"));
+        assert_eq!(append(&mut entries, 0, 3, "lo", None), Some(5));
+        assert_eq!(append(&mut entries, 0, 5, "👋", Some(5)), Some(7), "a known length is trusted");
+        assert_eq!(entries[0], AgentEntry::Agent { text: "Hello👋".into() });
+        assert_eq!(append(&mut entries, 1, 0, "x", None), None);
     }
 
     #[test]
