@@ -351,6 +351,12 @@ fn build_flags(args: &[String]) -> Vec<String> {
     out
 }
 
+/// A flag as one shell word: quoted only when it holds more than path-safe characters.
+fn quote_flag(flag: &str) -> String {
+    let plain = !flag.is_empty() && flag.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:+@%,".contains(c));
+    if plain { flag.to_owned() } else { crate::testtree::shell_quote(flag) }
+}
+
 /// The package name in `Package.swift`: the test bundle is `<name>PackageTests.xctest`.
 fn package_name(manifest: &str) -> Option<String> {
     let at = manifest.find("Package(")?;
@@ -364,7 +370,7 @@ pub fn for_debug(mut config: RunConfig) -> RunConfig {
         return config;
     }
     let mut line = vec!["swift".to_owned(), "build".to_owned(), "--build-tests".to_owned()];
-    line.extend(build_flags(&config.args));
+    line.extend(build_flags(&config.args).iter().map(|f| quote_flag(f)));
     config.extras.before_launch.push(ide_run::BeforeLaunchTask {
         kind: "command".into(),
         target: line.join(" "),
@@ -612,6 +618,10 @@ mod tests {
         let mut release = st.clone();
         release.args.extend(["-c".to_owned(), "release".to_owned()]);
         assert_eq!(for_debug(release).extras.before_launch[0].target, "swift build --build-tests -c release");
+        let mut spaced = st.clone();
+        spaced.args.extend(["--scratch-path".to_owned(), "/my dir/.b".to_owned()]);
+        let spaced = for_debug(spaced);
+        assert_eq!(spaced.extras.before_launch[0].target, "swift build --build-tests --scratch-path '/my dir/.b'");
     }
 
     #[cfg(target_os = "macos")]
