@@ -575,6 +575,12 @@ pub fn test_runner(backend: &Backend) -> String {
     ops::project::settings_get(&backend.host, &backend.window).languages.python.test_runner
 }
 
+/// A saved member configuration is listed as detected, with its own interpreter already in `command`: another
+/// pass would replace that choice with the project's.
+fn names_an_interpreter(config: &RunConfig) -> bool {
+    config.detected && Path::new(&config.command).components().count() > 1
+}
+
 /// `config` ready to launch: a gutter test on the Default test runner, then the project interpreter in
 /// place of a bare `python3` (and a detected pytest's), as the host applies it to the configurations it
 /// lists. Other kinds are returned as they are.
@@ -583,7 +589,7 @@ pub async fn with_project_interpreter(
     window: &str,
     config: RunConfig,
 ) -> RunConfig {
-    if !ide_run::is_python_kind(&config.kind) {
+    if !ide_run::is_python_kind(&config.kind) || names_an_interpreter(&config) {
         return config;
     }
     let runner = ops::project::settings_get(host, window).languages.python.test_runner;
@@ -1299,6 +1305,15 @@ mod tests {
         let d = with_reporter(pytest_config("python3", &["-m", "doctest", "-v", "calc.py"]));
         assert!(d.args[1].contains(DOCTEST_VAR) && d.env.contains_key(DOCTEST_VAR));
         assert!(!reports_records(&pytest_config("python3", &["-m", "pytest"])));
+    }
+
+    #[test]
+    fn a_listed_configuration_keeps_its_interpreter_path() {
+        let mut saved = pytest_config("/opt/b/bin/python", &["app.py"]);
+        saved.detected = true;
+        assert!(names_an_interpreter(&saved));
+        saved.command = "python3".into();
+        assert!(!names_an_interpreter(&saved));
     }
 
     #[test]
