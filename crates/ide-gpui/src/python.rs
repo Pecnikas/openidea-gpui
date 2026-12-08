@@ -424,6 +424,8 @@ fn class_header(t: &str) -> Option<(&str, &str)> {
 
 fn is_main_guard(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("if") else { return false };
+    // `#` cannot occur in the guard itself: what follows it is a comment.
+    let rest = rest.split('#').next().unwrap_or(rest);
     let rest: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
     rest == "__name__=='__main__':" || rest == "__name__==\"__main__\":"
 }
@@ -1296,6 +1298,13 @@ mod tests {
         );
         let c = target_config(&found[2], Path::new("/p/test_orders.py"), "test_orders.py", text).unwrap();
         assert_eq!(c.args, ["-m", "unittest", "test_orders.Orders.test_total"]);
+    }
+
+    #[test]
+    fn a_main_guard_with_a_trailing_comment_is_a_target() {
+        let found = targets("if __name__ == \"__main__\":  # pragma: no cover\n    main()\n");
+        assert_eq!(summary(&found), [(0, Kind::Main, "".into())]);
+        assert!(!is_main_guard("if __name__ == '__main__' or x:"));
     }
 
     fn pytest_config(command: &str, args: &[&str]) -> RunConfig {
