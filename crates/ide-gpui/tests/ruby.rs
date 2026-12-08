@@ -14,7 +14,7 @@ use ide_gpui::run::Run;
 use ide_gpui::targets;
 use ide_gpui::testtree::Status::{Failed, Passed};
 use ide_gpui::testtree::{self, RECORD_MARK};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -246,4 +246,65 @@ fn rdbg_stops_in_a_minitest_test_and_an_rspec_example_from_the_gutter(cx: &mut T
     rig.until("the evaluation", move |cx| d.read_with(cx, |d, _| d.console_text().contains("\"Dune\"")));
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
     wait_end(&mut rig, &dbg);
+}
+
+fn rubies(rig: &Rig) -> Entity<ide_gpui::rubies::Rubies> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.status_bar().read(cx).rubies().clone())
+}
+
+fn ruby_label(rig: &mut Rig, rubies: &Entity<ide_gpui::rubies::Rubies>) -> String {
+    let r = rubies.clone();
+    rig.until("the project Ruby", move |cx| r.read_with(cx, |r, _| !r.busy() && r.status().is_some()));
+    rubies.read_with(&rig.cx, |r, _| r.status().unwrap().label())
+}
+
+#[gpui_kit::test]
+#[ignore = "needs ruby"]
+fn the_status_bar_names_the_project_ruby_and_a_chosen_one_runs_the_project(cx: &mut TestAppContext) {
+    let mut fake = None;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ruby-app");
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        copy_dir(&fixture, project);
+        let bin = project.parent().unwrap().join("fake-ruby/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'ruby 3.9.9 (2030-01-01 revision 0) [x86_64-linux]'; else echo \"fake ruby ran $*\"; fi\n";
+        std::fs::write(bin.join("ruby"), script).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(bin.join("ruby"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake = Some(bin.join("ruby"));
+    });
+    let fake = fake.unwrap();
+    rig.trust();
+    let rubies = rubies(&rig);
+    let first = ruby_label(&mut rig, &rubies);
+    assert!(first.starts_with("Ruby 3"), "the Ruby on PATH: {first}");
+
+    rig.cx.update(|_, cx| rubies.update(cx, |r, cx| r.select(fake.clone(), cx)));
+    let settings = rig.project().join(".openidea/settings.toml");
+    let want = fake.to_string_lossy().into_owned();
+    rig.until("the setting", |_| std::fs::read_to_string(&settings).is_ok_and(|s| s.contains(&want)));
+    let r = rubies.clone();
+    rig.until("the label follows", move |cx| {
+        r.read_with(cx, |r, _| r.status().is_some_and(|s| s.label() == "Ruby 3.9"))
+    });
+
+    let root = rig.project().canonicalize().unwrap();
+    let mut script = config("ruby", "ruby", &["bin/shelf"], &root, false);
+    script.env.clear();
+    let (_, out) = run_ended(&mut rig, script);
+    assert!(out.contains("fake ruby ran bin/shelf"), "the run uses the chosen Ruby: {out}");
+
+    std::fs::remove_dir_all(fake.parent().unwrap().parent().unwrap()).unwrap();
+    rig.cx.update(|_, cx| rubies.update(cx, |r, cx| r.refresh(cx)));
+    let r = rubies.clone();
+    rig.until("the invalid Ruby", move |cx| {
+        r.read_with(cx, |r, _| !r.busy() && r.status().is_some_and(|s| s.label() == "Invalid Ruby"))
+    });
+
+    // Auto clears the setting.
+    rig.cx.update(|_, cx| rubies.update(cx, |r, cx| r.select(PathBuf::new(), cx)));
+    let r = rubies.clone();
+    rig.until("Auto", move |cx| {
+        r.read_with(cx, |r, _| r.status().is_some_and(|s| s.configured.is_empty() && s.label().starts_with("Ruby 3.")))
+    });
 }

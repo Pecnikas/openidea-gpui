@@ -72,6 +72,7 @@ pub mod quickdoc;
 pub mod rainbow;
 pub mod recovery;
 pub mod rename;
+pub mod rubies;
 pub mod run;
 pub mod runtypes;
 pub mod search;
