@@ -16,6 +16,7 @@ mod python_exports;
 mod python_facts;
 mod python_fixtures;
 mod python_imports;
+mod python_intentions;
 mod rearrange;
 mod rst;
 mod selection;
@@ -41,6 +42,7 @@ pub use python_fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
     resolve_fixture, visible_fixtures,
 };
+pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;

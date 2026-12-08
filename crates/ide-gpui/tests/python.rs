@@ -1944,3 +1944,95 @@ fn click(rig: &mut Rig, selector: &'static str) {
     rig.cx.simulate_click(at, Modifiers::default());
     rig.cx.run_until_parked();
 }
+
+const INTENT_TASKS: &str = "class Task:\n    def __init__(self, title, priority):\n        self.title = title\n        self.priority = priority\n\n\nclass Tasks:\n    def add(self, title: str, priority: int = 1) -> Task:\n        return Task(title, priority)\n\n\ndef main(tasks, limit=10):\n    print(build_report(tasks))\n";
+
+/// Alt+Enter at `caret`, then the item titled `title` once it is listed.
+fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, caret: usize, title: &str) {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.dismiss_lsp_overlays(cx);
+        s.set_selected_range(caret..caret, cx);
+        s.focus(window, cx);
+    });
+    let s = state.clone();
+    let want = title.to_owned();
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    rig.until(title, move |cx| {
+        if asked.elapsed() > std::time::Duration::from_secs(3) {
+            cx.simulate_keystrokes("escape alt-enter");
+            asked = std::time::Instant::now();
+        }
+        s.read_with(cx, |s, _| s.code_action_menu_state().items.iter().any(|i| i.action.title == want))
+    });
+    let titles: Vec<String> = state
+        .read_with(&rig.cx, |s, _| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect());
+    eprintln!("Alt+Enter at {caret}: {titles:?}");
+    let at = titles.iter().position(|t| t == title).unwrap();
+    assert!(
+        titles.iter().take_while(|t| *t != title).all(|t| !t.starts_with("Extract")),
+        "ahead of the refactorings: {titles:?}"
+    );
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+#[ignore = "needs basedpyright-langserver"]
+fn alt_enter_offers_the_docstring_stub_create_function_from_usage_and_type_hints(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"intent\"\nversion = \"0\"\n"),
+        (".openidea/settings.toml", b"[editor]\ndocstringFormat = \"google\"\n"),
+        ("tasks.py", INTENT_TASKS.as_bytes()),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let file = root.join("tasks.py");
+    let view = open_focused(&mut rig, &file);
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    rig.until("basedpyright's undefined build_report", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.intel().read(cx).diagnostics_for(&f).iter().any(|d| d.message.contains("\"build_report\" is not defined"))
+        })
+    });
+
+    // On the method's name: the docstring stub in the configured Google format.
+    let add = INTENT_TASKS.find("def add").unwrap() + 5;
+    context_action(&mut rig, &view, add, "Insert a documentation string stub");
+    let text = rig_text(&mut rig.cx, &view);
+    assert!(
+        text.contains(
+            "    def add(self, title: str, priority: int = 1) -> Task:\n        \"\"\"\n        \n\n        Args:\n            title:\n            priority:\n\n        Returns:\n\n        \"\"\"\n        return Task(title, priority)\n"
+        ),
+        "{text}"
+    );
+    let caret = view.read_with(&rig.cx, |v, cx| v.cursor(cx));
+    assert_eq!((caret.line, caret.character), (9, 8), "the caret on the summary line");
+
+    // On the undefined call: the function goes above the statement that calls it.
+    let call = text.find("build_report").unwrap() + 3;
+    context_action(&mut rig, &view, call, "Create function 'build_report'");
+    let text = rig_text(&mut rig.cx, &view);
+    assert!(text.contains("\n\n\ndef build_report(tasks):\n    pass\n\n\ndef main(tasks, limit=10):\n"), "{text}");
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    rig.until("basedpyright resolves build_report", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            !w.intel().read(cx).diagnostics_for(&f).iter().any(|d| d.message.contains("\"build_report\""))
+        })
+    });
+
+    // On the function header: the defaulted parameter gets the type of its default.
+    let main = text.find("def main").unwrap() + 5;
+    context_action(&mut rig, &view, main, "Add type hints for function 'main'");
+    assert!(rig_text(&mut rig.cx, &view).contains("def main(tasks, limit: int = 10):\n"));
+
+    // One undo step each.
+    rig.cx.dispatch_action(gpui_kit::component::input::Undo);
+    rig.cx.run_until_parked();
+    assert!(rig_text(&mut rig.cx, &view).contains("def main(tasks, limit=10):\n"));
+}

@@ -309,6 +309,16 @@ impl DocView {
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
+        if provider.is_some() && crate::pyintent::applies(&info.path) {
+            let intentions = crate::pyintent::Intentions {
+                backend: backend.clone(),
+                intel: intel.clone(),
+                path: info.path.to_path_buf(),
+                view: cx.weak_entity(),
+            };
+            // Ahead of the servers' actions, as PyCharm lists Create function before a suppression comment.
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(intentions)));
+        }
         let hints = Hints::new();
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
