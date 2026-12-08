@@ -1207,6 +1207,25 @@ fn new_python_project_dialog_loads_its_offer_with_no_project_open(cx: &mut TestA
     assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error.clone()), None);
 }
 
+#[gpui_kit::test]
+fn a_name_typed_while_interpreters_load_stays(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("main.py", b"print(1)\n")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let dialog = rig.cx.update(|window, cx| {
+        let dialog = ws.update(cx, |w, cx| {
+            w.new_python_project(window, cx);
+            w.python_project_dialog().cloned().expect("the dialog")
+        });
+        dialog.update(cx, |d, cx| d.name.update(cx, |s, cx| s.set_value("billing", window, cx)));
+        dialog
+    });
+    let d = dialog.clone();
+    rig.until("the environments and interpreters", move |cx| d.read_with(cx, |d, _| !d.loading()));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error.clone()), None);
+    assert_eq!(dialog.read_with(&rig.cx, |d, cx| d.name.read(cx).value().to_string()), "billing");
+}
+
 /// Names the project and its folder, creates it, and waits until it is the open project.
 fn create_project(
     rig: &mut Rig,
