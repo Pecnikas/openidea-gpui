@@ -64,6 +64,7 @@ pub fn normalize_server(input: &str) -> IdeResult<String> {
 pub struct Client {
     server: String,
     http: reqwest::Client,
+    insecure: bool,
     credential: Option<Credential>,
 }
 
@@ -86,7 +87,7 @@ impl Client {
         } else {
             ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), same_origin_redirects())?
         };
-        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, credential: conn.credential.clone() })
+        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, insecure: conn.insecure, credential: conn.credential.clone() })
     }
 
     pub fn server(&self) -> &str {
@@ -231,7 +232,8 @@ impl Client {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|l| url::Url::parse(url).ok()?.join(l).ok())
                 .ok_or_else(|| status_error(resp.status().as_u16(), ""))?;
-            resp = ide_http::client::shared()?
+            let plain = if self.insecure { insecure_client()? } else { ide_http::client::shared()? };
+            resp = plain
                 .get(next)
                 .timeout(TIMEOUT)
                 .send()
@@ -334,10 +336,19 @@ pub(crate) fn status_error(status: u16, text: &str) -> IdeError {
     }
 }
 
-/// reqwest keeps custom headers (`PRIVATE-TOKEN`) across a redirect to another host, so only same-origin ones are followed.
+/// Same origin, or the same host upgraded from http to https on the same (or default) port.
+fn redirect_keeps_origin(prev: &url::Url, next: &url::Url) -> bool {
+    prev.origin() == next.origin()
+        || (prev.scheme() == "http"
+            && next.scheme() == "https"
+            && prev.host() == next.host()
+            && (prev.port() == next.port() || (prev.port().is_none() && next.port().is_none())))
+}
+
+/// reqwest keeps custom headers (`PRIVATE-TOKEN`) across a redirect to another host, so only same-host ones are followed.
 fn same_origin_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| match attempt.previous().last() {
-        Some(prev) if prev.origin() == attempt.url().origin() && attempt.previous().len() < 10 => attempt.follow(),
+        Some(prev) if redirect_keeps_origin(prev, attempt.url()) && attempt.previous().len() < 10 => attempt.follow(),
         _ => attempt.stop(),
     })
 }
@@ -418,6 +429,17 @@ mod tests {
         assert_eq!(normalize_server("https://user:pw@gl.example?x=1").unwrap(), "https://gl.example");
         assert!(normalize_server("").is_err());
         assert!(normalize_server("ftp://gl.example").is_err());
+    }
+
+    #[test]
+    fn redirects_may_upgrade_to_https_on_the_same_host_only() {
+        let ok = |a: &str, b: &str| redirect_keeps_origin(&a.parse().unwrap(), &b.parse().unwrap());
+        assert!(ok("http://gitlab.corp/api", "https://gitlab.corp/api"));
+        assert!(ok("http://gitlab.corp:8080/a", "https://gitlab.corp:8080/a"));
+        assert!(ok("https://gitlab.corp/a", "https://gitlab.corp/b"));
+        assert!(!ok("https://gitlab.corp/a", "http://gitlab.corp/a"));
+        assert!(!ok("http://gitlab.corp/a", "https://evil.corp/a"));
+        assert!(!ok("http://gitlab.corp/a", "https://gitlab.corp:8443/a"));
     }
 
     #[test]
