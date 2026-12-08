@@ -143,8 +143,12 @@ fn in_progress(op: &Option<String>) -> Option<&str> {
     op.as_deref().filter(|o| matches!(*o, "rebase" | "merge" | "cherry-pick" | "revert" | "am"))
 }
 
+pub(super) fn effective_settings(host: &Host, w: &str) -> ide_core::settings::Settings {
+    host.project(w).map_or_else(|_| host.global_settings.effective(), |p| p.settings.effective())
+}
+
 async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Option<String>> {
-    let patterns = host.global_settings.effective().vcs.git.protected_branches.clone();
+    let patterns = effective_settings(host, w).vcs.git.protected_branches;
     let protected: Vec<String> = vcs::vcs_branches(host, w, None)
         .await?
         .into_iter()
@@ -162,8 +166,7 @@ async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Op
 }
 
 async fn head_of(host: &Host, w: &str) -> IdeResult<Option<String>> {
-    let query = LogQuery { limit: 1, ..Default::default() };
-    Ok(vcs::vcs_log(host, w, None, query).await?.into_iter().next().map(|c| c.id))
+    Ok(vcs::vcs_branch_info(host, w, None).await?.head_commit)
 }
 
 async fn history(host: &Host, w: &str, tip: &str, base: Option<&str>) -> IdeResult<Vec<Commit>> {
@@ -242,7 +245,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         branch: info.head,
         tip,
         pushed,
-        confirm_drop: host.global_settings.effective().vcs.confirmation.confirm_drop_commits,
+        confirm_drop: effective_settings(host, w).vcs.confirmation.confirm_drop_commits,
         messages,
     }))
 }
@@ -425,19 +428,26 @@ impl Git {
             return;
         }
         let base = prep.range.base.clone();
+        let (before, branch) = (Some(prep.tip.clone()), prep.branch.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             recheck(&host, &w, &prep).await?;
-            let before = head_of(&host, &w).await?;
             let sink = Channel::new(|_: String| {});
             let op = GitOperation::InteractiveRebase { base, entries: plan };
             vcs::vcs_operation(&host, &w, None, RequestId::next(), op, sink).await?;
-            Ok((before, head_of(&host, &w).await?))
+            head_of(&host, &w).await
         });
-        self.exec(label, task, cx, move |this, (before, after), cx| this.done_with_undo(notice, before, after, cx));
+        self.exec(label, task, cx, move |this, after, cx| this.done_with_undo(notice, before, after, branch, cx));
     }
 
     /// The web's balloon of a rewrite: Undo goes back to the old HEAD while HEAD is still the new one.
-    fn done_with_undo(&self, text: String, before: Option<String>, after: Option<String>, cx: &mut Context<Self>) {
+    fn done_with_undo(
+        &self,
+        text: String,
+        before: Option<String>,
+        after: Option<String>,
+        branch: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(before), Some(after), Ok(overlay)) =
             (before, after, self.workspace.read_with(cx, |w, _| w.overlay().clone()))
         else {
@@ -445,17 +455,17 @@ impl Git {
         };
         let git = cx.entity();
         let undo = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-            git.update(cx, |g, cx| g.restore_head(before.clone(), after.clone(), cx))
+            git.update(cx, |g, cx| g.restore_head(before.clone(), after.clone(), branch.clone(), cx))
         });
         overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Undo", undo)], cx));
     }
 
-    fn restore_head(&mut self, before: String, after: String, cx: &mut Context<Self>) {
+    fn restore_head(&mut self, before: String, after: String, branch: Option<String>, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            vcs::vcs_restore_head(&host, &w, None, before, after, None, None).await
+            vcs::vcs_restore_head(&host, &w, None, before, after, branch, None).await
         });
         self.exec("Undoing\u{2026}", task, cx, |this, (), cx| this.done("Undone".into(), cx));
     }

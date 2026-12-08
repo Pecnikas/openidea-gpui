@@ -718,7 +718,7 @@ impl Git {
                 target: target.selection.target,
                 set_upstream: target.set_upstream,
                 commits,
-                protected: host.global_settings.effective().vcs.git.protected_branches.clone(),
+                protected: rewrite::effective_settings(&host, &w).vcs.git.protected_branches,
             })
         })
     }
