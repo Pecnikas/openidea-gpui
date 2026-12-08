@@ -3010,15 +3010,26 @@ pub async fn vcs_create_patch(
         match source {
             PatchSource::Changes { paths, reverse } => {
                 let paths: Vec<PathBuf> = paths.into_iter().map(Into::into).collect();
-                if repo.is_some() || base.is_none() {
+                let groups = if repo.is_some() { Vec::new() } else { project.repos().group(&paths) };
+                let complete =
+                    !groups.is_empty() && groups.iter().map(|(_, paths)| paths.len()).sum::<usize>() == paths.len();
+                if let ([(owner, _)], None, true) = (groups.as_slice(), base, complete) {
+                    return project.with_repo_at(Some(owner.root()), |r| r.create_patch(&paths, reverse));
+                }
+                if repo.is_some() || (base.is_none() && !complete) {
                     return project.with_repo_at(repo.as_deref(), |r| {
                         export_patch(r.create_patch(&paths, reverse)?, r.root(), base)
                     });
                 }
-                let groups = project.repos().group(&paths);
-                if groups.is_empty() || groups.iter().map(|(_, paths)| paths.len()).sum::<usize>() != paths.len() {
+                if !complete {
                     return Err(ide_core::IdeError::invalid("The selected files must belong to Git repositories"));
                 }
+                let common =
+                    project.root.ancestors().find(|dir| groups.iter().all(|(repo, _)| repo.root().starts_with(dir)));
+                let base = base
+                    .or(common)
+                    .ok_or_else(|| ide_core::IdeError::invalid("The selected repositories have no common directory"))?;
+                let base = Some(base);
                 let mut patch = String::new();
                 for (repo, paths) in groups {
                     patch.push_str(&project.with_repo_at(Some(repo.root()), |r| {

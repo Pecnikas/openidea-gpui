@@ -178,7 +178,15 @@ fn edit_stops_after_the_commit_and_abort_goes_back(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the stop", |g| g.rebasing());
     assert_eq!(subjects(&dir), ["b", "first"], "stopped after b");
 
-    git.update(&mut rig.cx, |g, cx| g.rebase_step(GitOperation::Abort { expected: None, expected_rebase: None }, cx));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let abort = || GitOperation::Abort { expected: None, expected_rebase: None };
+    rig.cx.update(|window, cx| git.update(cx, |g, cx| g.confirm_rebase_step(abort(), window, cx)));
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.labels(), ["Abort Rebase", "Cancel"]));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.cx.run_until_parked();
+    assert!(git.read_with(&rig.cx, |g, _| g.rebasing()), "Cancel keeps the rebase");
+    rig.cx.update(|window, cx| git.update(cx, |g, cx| g.confirm_rebase_step(abort(), window, cx)));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Abort Rebase", window, cx)));
     wait(&mut rig, &git, "the abort", |g| !g.rebasing());
     assert_eq!(git_cli(&dir, &["rev-parse", "HEAD"]), head);
 }

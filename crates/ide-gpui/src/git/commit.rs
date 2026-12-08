@@ -946,15 +946,11 @@ impl CommitPanel {
             .border_color(p.border)
             .text_size(metrics::fs_small())
             .child(div().flex_1().min_w_0().truncate().child(text))
-            .child(
-                div().debug_selector(|| "commit-abort-merge".to_owned()).child(
-                    Button::new("commit-abort-merge")
-                        .ghost()
-                        .small()
-                        .label("Abort Merge")
-                        .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.abort_merge(cx)))),
+            .child(div().debug_selector(|| "commit-abort-merge".to_owned()).child(
+                Button::new("commit-abort-merge").ghost().small().label("Abort Merge").on_click(
+                    cx.listener(|this, _, window, cx| this.git.update(cx, |g, cx| g.abort_merge(window, cx))),
                 ),
-            )
+            ))
     }
 
     /// The rebase that stopped on a conflict or to edit a commit: Continue, Skip or Abort.
@@ -971,14 +967,13 @@ impl CommitPanel {
         } else {
             format!("{text} \u{b7} stopped")
         };
-        let step =
-            |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
-                div().debug_selector(move || id.to_owned()).child(
-                    Button::new(id).ghost().small().label(label).on_click(
-                        cx.listener(move |this, _, _, cx| this.git.update(cx, |g, cx| g.rebase_step(op(), cx))),
-                    ),
-                )
-            };
+        let step = |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
+            div().debug_selector(move || id.to_owned()).child(Button::new(id).ghost().small().label(label).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.git.update(cx, |g, cx| g.confirm_rebase_step(op(), window, cx))
+                }),
+            ))
+        };
         div()
             .id("commit-rebase-banner")
             .debug_selector(|| "commit-rebase-banner".to_owned())

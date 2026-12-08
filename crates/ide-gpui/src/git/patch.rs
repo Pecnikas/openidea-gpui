@@ -15,7 +15,7 @@ use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
 use ide_host::Host;
 use ide_host::ops::vcs::commands::{self as vcs, PatchSource};
-use ide_vcs::{ApplyOutcome, PatchDiffContent, PatchFile, ShelvedChangeList};
+use ide_vcs::{ApplyOutcome, PatchDiffContent, PatchFile, PatchPathMapping, ShelvedChangeList};
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -50,6 +50,11 @@ pub fn patch_section(patch: &str, path: &str) -> String {
     out
 }
 
+thread_local! {
+    /// The file the user agreed to replace, for the next `save_patch` on it.
+    static REPLACING: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(super) type MakePatch = Rc<dyn Fn(&mut Git, Option<PathBuf>, &mut Context<Git>)>;
 
 impl Git {
@@ -69,14 +74,43 @@ impl Git {
             body: format!("{body}\nSave to file:"),
             input: Some(file.to_string_lossy().into_owned()),
             choices: vec![
-                Choice::new("Create", move |path, _, cx| {
+                Choice::new("Create", move |path, window, cx| {
                     let path = PathBuf::from(path.unwrap_or_default().trim());
-                    to_file.update(cx, |g, cx| make(g, Some(path), cx));
+                    to_file.update(cx, |g, cx| g.write_patch_unless_there(path, make, window, cx));
                 })
                 .primary(),
                 Choice::new("Copy to Clipboard", move |_, _, cx| {
                     to_clip.update(cx, |g, cx| make_clip(g, None, cx));
                 }),
+                Choice::cancel(),
+            ],
+        };
+        self.ask(prompt, window, cx);
+    }
+
+    /// Runs `make` for `path`, after a question when a file is already there.
+    fn write_patch_unless_there(
+        &mut self,
+        path: PathBuf,
+        make: MakePatch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !path.exists() {
+            return make(self, Some(path), cx);
+        }
+        let git = cx.entity();
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let prompt = Prompt {
+            title: format!("Replace {name}?"),
+            body: format!("{} already exists; its contents are lost.", path.display()),
+            input: None,
+            choices: vec![
+                Choice::new("Replace", move |_, _, cx| {
+                    REPLACING.set(Some(path.clone()));
+                    git.update(cx, |g, cx| make(g, Some(path), cx))
+                })
+                .danger(),
                 Choice::cancel(),
             ],
         };
@@ -92,6 +126,7 @@ impl Git {
     ) where
         Fut: Future<Output = IdeResult<String>> + Send + 'static,
     {
+        let replace = REPLACING.take().is_some_and(|p| file.as_ref() == Some(&p));
         if self.busy.is_some() || file.as_ref().is_some_and(|f| f.as_os_str().is_empty()) {
             return;
         }
@@ -102,6 +137,9 @@ impl Git {
                 return Err(IdeError::invalid("There are no changes to put in a patch"));
             }
             if let Some(path) = target {
+                if !replace && path.exists() {
+                    return Err(IdeError::invalid(format!("{} already exists", path.display())));
+                }
                 vcs::vcs_write_patch(&host, &w, path, patch.clone(), None).await?;
             }
             Ok(patch)
@@ -210,6 +248,10 @@ pub struct ApplyPatchDialog {
     files: Vec<PatchFile>,
     /// The folder the paths of the patch start from when it spans repositories.
     base: Option<PathBuf>,
+    /// The mappings the preview found for files that moved; Apply carries them.
+    mappings: Vec<PatchPathMapping>,
+    /// Counts source changes; a read or preview of an older source is dropped.
+    seq: u64,
     /// Files that do not apply as they are but merge three-way.
     merging: Vec<String>,
     failing: Vec<Failing>,
@@ -245,11 +287,13 @@ pub fn open_apply_patch(
 impl ApplyPatchDialog {
     fn new(git: Entity<Git>, clipboard: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = cx.new(|cx| InputState::new(window, cx).placeholder("Path to a .patch or .diff file"));
-        let sub = cx.subscribe(&path, |this, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+        let sub = cx.subscribe(&path, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::PressEnter { .. } => {
                 let path = input.read(cx).value().trim().to_owned();
                 this.load_file(PathBuf::from(path), cx);
             }
+            InputEvent::Change => this.invalidate(cx),
+            _ => {}
         });
         Self {
             git,
@@ -258,6 +302,8 @@ impl ApplyPatchDialog {
             patch: None,
             files: Vec::new(),
             base: None,
+            mappings: Vec::new(),
+            seq: 0,
             merging: Vec::new(),
             failing: Vec::new(),
             loading: false,
@@ -327,11 +373,18 @@ impl ApplyPatchDialog {
     }
 
     fn reset(&mut self, cx: &mut Context<Self>) {
+        self.invalidate(cx);
+        self.loading = true;
+    }
+
+    fn invalidate(&mut self, cx: &mut Context<Self>) {
+        self.seq += 1;
         (self.patch, self.base, self.error) = (None, None, None);
         self.files.clear();
+        self.mappings.clear();
         self.merging.clear();
         self.failing.clear();
-        self.loading = true;
+        self.loading = false;
         cx.notify();
     }
 
@@ -340,6 +393,7 @@ impl ApplyPatchDialog {
             return;
         }
         self.reset(cx);
+        let seq = self.seq;
         let task = self
             .git
             .read(cx)
@@ -348,6 +402,7 @@ impl ApplyPatchDialog {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
+                _ if this.seq != seq => {}
                 Ok(text) => this.load_text(text, cx),
                 Err(e) => this.failed(e.message, cx),
             })
@@ -368,16 +423,25 @@ impl ApplyPatchDialog {
         if text.trim().is_empty() {
             return self.failed("The patch is empty".into(), cx);
         }
+        let seq = self.seq;
         let patch = text.clone();
         let task = self.git.read(cx).backend.call(cx, move |host, w| async move {
             let preview = vcs::vcs_patch_preview(&host, &w, None, patch.clone(), None, None).await?;
             let base: Option<PathBuf> = preview.base.map(Into::into);
+            let mappings = preview.automatic_mappings;
             let (mut merging, mut failing) = (Vec::new(), Vec::new());
             for file in preview.files.iter().filter(|f| !f.applies) {
-                let diff =
-                    vcs::vcs_patch_file_diff(&host, &w, None, base.clone(), patch.clone(), file.path.clone(), None)
-                        .await
-                        .map(|d| d.content);
+                let diff = vcs::vcs_patch_file_diff(
+                    &host,
+                    &w,
+                    None,
+                    base.clone(),
+                    patch.clone(),
+                    file.path.clone(),
+                    (!mappings.is_empty()).then(|| mappings.clone()),
+                )
+                .await
+                .map(|d| d.content);
                 match diff {
                     Ok(PatchDiffContent::Conflict { .. }) => merging.push(file.path.clone()),
                     Ok(PatchDiffContent::Raw { patch, .. }) => {
@@ -386,17 +450,18 @@ impl ApplyPatchDialog {
                     _ => failing.push(Failing { path: file.path.clone(), hunks: patch_section(&patch, &file.path) }),
                 }
             }
-            Ok((preview.files, base, merging, failing))
+            Ok((preview.files, base, mappings, merging, failing))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok((files, base, merging, failing)) => {
+                _ if this.seq != seq => {}
+                Ok((files, base, mappings, merging, failing)) => {
                     this.loading = false;
                     if files.is_empty() {
                         return this.failed("No file changes found in the patch".into(), cx);
                     }
-                    (this.patch, this.files, this.base) = (Some(text), files, base);
+                    (this.patch, this.files, this.base, this.mappings) = (Some(text), files, base, mappings);
                     (this.merging, this.failing) = (merging, failing);
                     cx.notify();
                 }
@@ -415,18 +480,22 @@ impl ApplyPatchDialog {
         };
         let partial = paths.len() < self.files.len();
         let base = self.base.clone();
+        let mappings = self.mappings.clone();
         self.applying = true;
         self.error = None;
         cx.notify();
         let task = self.git.read(cx).backend.call_trusted(cx, move |host, w| async move {
+            let project = |out: vcs::ProjectPatchOutcome| match out.failures.into_iter().next() {
+                Some(failure) => Err(failure.error),
+                None => Ok(out.outcome),
+            };
+            if !mappings.is_empty() {
+                return project(
+                    vcs::vcs_apply_mapped_patch(&host, &w, None, base, patch, Some(paths), mappings).await?,
+                );
+            }
             match base {
-                Some(base) => {
-                    let out = vcs::vcs_apply_project_patch(&host, &w, base, patch, Some(paths)).await?;
-                    match out.failures.into_iter().next() {
-                        Some(failure) => Err(failure.error),
-                        None => Ok(out.outcome),
-                    }
-                }
+                Some(base) => project(vcs::vcs_apply_project_patch(&host, &w, base, patch, Some(paths)).await?),
                 None => vcs::vcs_apply_patch(&host, &w, None, patch, partial.then_some(paths)).await,
             }
         });

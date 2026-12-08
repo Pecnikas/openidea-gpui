@@ -47,9 +47,25 @@ impl Git {
     }
 
     /// Abort Merge: back to the state before the merge started.
-    pub fn abort_merge(&mut self, cx: &mut Context<Self>) {
-        let op = GitOperation::Abort { expected: None, expected_rebase: None };
-        self.operation("Aborting the merge\u{2026}", op, "Merge aborted".into(), cx);
+    pub fn abort_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let git = cx.entity();
+        let prompt = Prompt {
+            title: "Abort the merge?".into(),
+            body: "The branch goes back to where it was before the merge and the changes of the working tree are discarded.\nUnsaved edits stay in their editors."
+                .into(),
+            input: None,
+            choices: vec![
+                Choice::new("Abort Merge", move |_, _, cx| {
+                    git.update(cx, |g, cx| {
+                        let op = GitOperation::Abort { expected: None, expected_rebase: None };
+                        g.run_operation("Aborting the merge\u{2026}", op, "Merge aborted".into(), cx)
+                    })
+                })
+                .danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.ask(prompt, window, cx);
     }
 
     /// Asks for git's prepared message once per merge and offers it to the Commit window.
