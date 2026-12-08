@@ -5,6 +5,7 @@ pub mod bookmarks;
 pub mod bpdialog;
 pub mod breakpoints;
 pub mod build;
+pub mod bundler;
 pub mod carets;
 pub mod commands;
 pub mod ctxmenu;

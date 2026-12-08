@@ -353,3 +353,50 @@ fn the_status_bar_names_the_project_ruby_and_a_chosen_one_runs_the_project(cx: &
         r.read_with(cx, |r, _| r.status().is_some_and(|s| s.configured.is_empty() && s.label().starts_with("Ruby 3.")))
     });
 }
+#[gpui_kit::test]
+#[ignore = "needs ruby, gem and bundle"]
+fn a_gemfile_with_missing_gems_offers_install_and_shows_the_locked_versions(cx: &mut TestAppContext) {
+    let spec = "Gem::Specification.new do |s|\n  s.name = \"oi_shelf_fixture\"\n  s.version = \"0.1.0\"\n  s.summary = \"t\"\n  s.authors = [\"t\"]\n  s.files = [\"lib/oi_shelf_fixture.rb\"]\nend\n";
+    let files: &[(&str, &[u8])] = &[
+        ("Gemfile", b"gem \"oi_shelf_fixture\", \"0.1.0\"\n"),
+        (".bundle/config", b"---\nBUNDLE_PATH: \"vendor/bundle\"\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        // A gem only the project's cache has: `bundle install` needs no network.
+        let gem = project.parent().unwrap().join("gem");
+        std::fs::create_dir_all(gem.join("lib")).unwrap();
+        std::fs::write(gem.join("oi.gemspec"), spec).unwrap();
+        std::fs::write(gem.join("lib/oi_shelf_fixture.rb"), "module OiShelfFixture; end\n").unwrap();
+        let built = std::process::Command::new("gem").args(["build", "oi.gemspec"]).current_dir(&gem).output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        std::fs::create_dir_all(project.join("vendor/cache")).unwrap();
+        std::fs::copy(gem.join("oi_shelf_fixture-0.1.0.gem"), project.join("vendor/cache/oi_shelf_fixture-0.1.0.gem"))
+            .unwrap();
+    });
+    rig.trust();
+    let gemfile = rig.project().join("Gemfile");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(gemfile.clone(), None, window, cx)));
+    let (ws, want) = (rig.ws.clone(), gemfile.clone());
+    rig.until("the Gemfile", move |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().unwrap().clone());
+    let bundle = view.read_with(&rig.cx, |v, _| v.bundle.clone().expect("a Gemfile has its bundle"));
+    let b = bundle.clone();
+    rig.until("the banner", move |cx| b.read_with(cx, |b, _| b.banner().is_some()));
+    let missing = bundle.read_with(&rig.cx, |b, _| b.banner().unwrap().to_owned());
+    assert!(missing.contains("missing"), "{missing}");
+    assert!(rig.cx.debug_bounds("bundler-banner").is_some(), "the banner is shown above the Gemfile");
+
+    rig.cx.update(|_, cx| bundle.update(cx, |b, cx| b.install(cx)));
+    let b = bundle.clone();
+    rig.until("the installed bundle", move |cx| {
+        b.read_with(cx, |b, _| !b.busy() && b.check().is_some_and(|c| c.missing.is_none()))
+    });
+    assert!(rig.project().join("vendor/bundle").is_dir());
+    assert!(rig.cx.debug_bounds("bundler-banner").is_none());
+    let locked = bundle.read_with(&rig.cx, |b, _| b.check().unwrap().locked.clone());
+    assert_eq!(locked.get("oi_shelf_fixture").map(String::as_str), Some("0.1.0"));
+    let v = view.clone();
+    rig.until("the version after the gem line", move |cx| v.read_with(cx, |v, _| v.hints().has_values()));
+}

@@ -150,6 +150,8 @@ pub struct DocView {
     note: Option<&'static str>,
     /// A library class opened from a language server: its origin and what the banner offers.
     pub library: Option<Library>,
+    /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
+    pub bundle: Option<Entity<crate::bundler::Bundle>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     edits: u64,
     /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
@@ -338,7 +340,9 @@ impl DocView {
             )
         });
         let events = backend.events.clone();
-        let subscriptions = vec![
+        let bundle = crate::bundler::is_gemfile(&info.path)
+            .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
+        let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&debugger, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -365,6 +369,12 @@ impl DocView {
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.observe_global::<gpui_kit::component::Theme>(|this, cx| Self::fold_chip(&this.state, cx)),
         ];
+        if let Some(b) = &bundle {
+            subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
+            subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
+                crate::bundler::BundleEvent::Failed(text) => this.say(Level::Error, text.clone(), cx),
+            }));
+        }
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
@@ -379,6 +389,7 @@ impl DocView {
             line_ending: info.line_ending.name().to_owned(),
             read_only: info.read_only || info.too_large,
             library: None,
+            bundle,
             edits: 0,
             edits_at_save: 0,
             tidy_due: false,
@@ -540,6 +551,27 @@ impl DocView {
 
     pub(crate) fn provider(&self) -> Option<Rc<Provider>> {
         self.provider.clone()
+    }
+
+    /// The version Gemfile.lock resolved, after each `gem` line of a Gemfile.
+    fn show_locked_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(check) = self.bundle.as_ref().and_then(|b| b.read(cx).check().cloned()) else { return };
+        let state = self.state.clone();
+        let text = state.read(cx).text().clone();
+        let values: Vec<gpui_kit::component::input::InlayHint> =
+            crate::bundler::line_versions(&text.to_string(), &check.locked)
+                .into_iter()
+                .filter(|(row, _)| (*row as usize) < text.lines_len())
+                .map(|(row, version)| gpui_kit::component::input::InlayHint {
+                    offset: text.line_end_offset(row as usize),
+                    label: format!(" {version}").into(),
+                })
+                .collect();
+        self.hints_mut().set_values(values, &state, cx);
+    }
+
+    pub fn hints(&self) -> &Hints {
+        &self.hints
     }
 
     pub fn hints_mut(&mut self) -> &mut Hints {
@@ -2344,6 +2376,9 @@ impl DocView {
                             self.tidy_due = true;
                         }
                         self.edits_at_save = self.edits;
+                        if let Some(b) = &self.bundle {
+                            b.update(cx, |b, cx| b.recheck(cx));
+                        }
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
@@ -2833,13 +2868,13 @@ impl Render for DocView {
             }))
             .children(note)
             .children(gone)
+            .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)
             .map(|d| crate::actions::attach(d, cx))
             .child(
                 div().flex_1().min_h_0().flex().flex_row().children(crate::blame::Blame::strip(&self.blame, cx)).child(
-                    div()
                         .flex_1()
                         .min_w_0()
                         .h_full()
