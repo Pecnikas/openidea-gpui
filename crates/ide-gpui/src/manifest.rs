@@ -28,6 +28,8 @@ pub struct Outdated {
     pub to: u32,
     pub latest: String,
     pub replacement: String,
+    /// The requirement as the checked text writes it (escapes and all), which the fix replaces.
+    pub source: String,
 }
 
 /// The answer for one text of the manifest.
@@ -99,21 +101,38 @@ pub fn fixes_at(provider: &Provider, text: &str, range: std::ops::Range<usize>) 
     fixes(&checked.items, units(text, range.start), units(text, range.end))
 }
 
+/// The text between the UTF-16 offsets `from` and `to`.
+fn between(text: &str, from: u32, to: u32) -> Option<&str> {
+    let byte = |units: u32| {
+        let mut seen = 0;
+        text.char_indices()
+            .find(|(_, c)| {
+                let at = seen >= units;
+                seen += c.len_utf16() as u32;
+                at
+            })
+            .map_or(text.len(), |(i, _)| i)
+    };
+    text.get(byte(from)..byte(to))
+}
+
+/// `items` with the requirements as `text`, the checked text, writes them.
+fn with_source(text: &str, items: Vec<Outdated>) -> Vec<Outdated> {
+    items
+        .into_iter()
+        .map(|o| Outdated { source: between(text, o.from, o.to).unwrap_or_default().to_owned(), ..o })
+        .collect()
+}
+
+/// Whether `text` still holds the requirement `fix` was made for.
+fn holds(text: &str, fix: &Outdated) -> bool {
+    between(text, fix.from, fix.to) == Some(fix.source.as_str())
+}
+
 /// Replaces the requirement with the fix's, when it is still what was checked.
 pub fn apply(fix: &Outdated, state: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
     state.update(cx, |s, cx| {
-        let text = s.text().to_string();
-        let byte = |units: u32| {
-            let mut seen = 0;
-            text.char_indices()
-                .find(|(_, c)| {
-                    let at = seen >= units;
-                    seen += c.len_utf16() as u32;
-                    at
-                })
-                .map_or(text.len(), |(i, _)| i)
-        };
-        if text.get(byte(fix.from)..byte(fix.to)) != Some(fix.requirement.as_str()) {
+        if !holds(&s.text().to_string(), fix) {
             return;
         }
         s.replace_text_in_range(Some(fix.from as usize..fix.to as usize), &fix.replacement, window, cx);
@@ -166,6 +185,7 @@ impl Check {
                 if *state.read(cx).text() != text {
                     return;
                 }
+                let items = with_source(&text, items);
                 let found = diagnostics(&text, &items);
                 *provider.outdated.borrow_mut() = Checked { text, items };
                 intel.update(cx, |i, cx| i.publish(path, PRODUCER, found, cx));
@@ -202,6 +222,7 @@ fn outdated(found: Vec<ide_workspace::dependencies::DependencyVersions>) -> Vec<
                 to: d.dependency.to,
                 latest,
                 replacement,
+                source: String::new(),
             })
         })
         .collect()
@@ -245,7 +266,7 @@ pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Outdated, behind, diagnostics, fixes, title, units};
+    use super::{Outdated, behind, diagnostics, fixes, holds, title, units, with_source};
     use ide_core::{Pos, Severity};
 
     fn anyhow(text: &str) -> Outdated {
@@ -257,7 +278,27 @@ mod tests {
             to: from + 5,
             latest: "1.0.98".into(),
             replacement: "1.0.98".into(),
+            source: "1.0.1".into(),
         }
+    }
+
+    #[test]
+    fn an_escaped_requirement_is_updated_as_the_text_writes_it() {
+        let text = "[dependencies]\ntokio = \"0.\\u0032\"\n";
+        let from = units(text, text.find("0.").unwrap());
+        let item = Outdated {
+            package: "tokio".into(),
+            requirement: "0.2".into(),
+            from,
+            to: from + "0.\\u0032".len() as u32,
+            latest: "1.40.0".into(),
+            replacement: "1.40.0".into(),
+            source: String::new(),
+        };
+        let checked = with_source(text, vec![item]);
+        assert_eq!(checked[0].source, "0.\\u0032");
+        assert!(holds(text, &checked[0]));
+        assert!(!holds(&text.replace("0.\\u0032", "0.\\u0033"), &checked[0]));
     }
 
     #[test]
