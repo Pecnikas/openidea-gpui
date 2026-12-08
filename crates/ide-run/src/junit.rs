@@ -195,6 +195,7 @@ pub fn parse_report(xml: &str) -> Vec<TestCaseReport> {
 
 /// Report directories of a module and of the projects nested below it (a root `gradle test` runs them all).
 pub fn report_dirs(module_dir: &Path) -> Vec<PathBuf> {
+    // shortcut: depth 3 and project dir == Gradle project path, a remapped projectDir is missed; take the dirs from the Gradle model.
     let mut dirs = own_report_dirs(module_dir);
     nested_report_dirs(module_dir, 3, &mut dirs);
     dirs
@@ -248,6 +249,7 @@ fn recent_reports(dirs: &[PathBuf], since: SystemTime) -> Vec<(PathBuf, SystemTi
         }
     }
     files.sort();
+    files.dedup();
     files
 }
 
@@ -436,5 +438,17 @@ mod tests {
         assert!(dirs.contains(&root.join("app/build/test-results/test")));
         assert!(dirs.contains(&root.join("libs/core/build/test-results/test")));
         assert!(!dirs.contains(&root.join("app/src/x/build/test-results/test")));
+    }
+
+    #[test]
+    fn nested_modules_read_each_report_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("libs/core/build/test-results/test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("TEST-c.D.xml"), r#"<testcase classname="c.D" name="g"/>"#).unwrap();
+        let mut dirs = report_dirs(&root.join("libs"));
+        dirs.extend(report_dirs(&root.join("libs/core")));
+        assert_eq!(read_reports(&dirs, SystemTime::UNIX_EPOCH).len(), 1);
     }
 }

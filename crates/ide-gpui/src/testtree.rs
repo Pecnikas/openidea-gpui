@@ -526,7 +526,8 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
             }
             args.push(arg.clone());
         }
-        if !args.iter().any(|a| a == "--no-build-cache") {
+        let kotest = config.env.keys().any(|k| k.starts_with("kotest_filter_"));
+        if kotest && !args.iter().any(|a| a == "--no-build-cache") {
             args.push("--no-build-cache".into());
         }
         config.args = args;
@@ -2553,13 +2554,16 @@ mod tests {
                 "cleanIntegrationTest",
                 "integrationTest",
                 "-x",
-                "lintTest",
-                "--no-build-cache"
+                "lintTest"
             ]
         );
-        let again = cfg("gradle", "gradle", &["cleanTest", "test", "--tests", "a.B", "--no-build-cache"]);
+        let mut again = cfg("gradle", "gradle", &["cleanTest", "test", "--tests", "a.B", "--no-build-cache"]);
+        again.env.insert("kotest_filter_specs".into(), "a.B".into());
         assert_eq!(with_reporting(again.clone()).args, again.args);
-        assert_eq!(with_reporting(cfg("gradle", "gradle", &["test"])).args, ["cleanTest", "test", "--no-build-cache"]);
+        assert_eq!(with_reporting(cfg("gradle", "gradle", &["test"])).args, ["cleanTest", "test"]);
+        let mut kotest = cfg("gradle", "gradle", &["test"]);
+        kotest.env.insert("kotest_filter_specs".into(), "a.B".into());
+        assert_eq!(with_reporting(kotest).args, ["cleanTest", "test", "--no-build-cache"]);
         // A task run that is no test run stays as it is.
         let build = RunConfig { is_test: false, ..cfg("gradle", "gradle", &["test"]) };
         assert_eq!(with_reporting(build).args, ["test"]);
