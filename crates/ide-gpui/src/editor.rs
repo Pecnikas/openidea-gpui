@@ -1759,7 +1759,7 @@ impl DocView {
             this.update(cx, |this, cx| match result {
                 Ok(()) if this.text(cx) == text => cx.emit(DocEvent::SavedAs(path)),
                 Ok(()) => cx.emit(DocEvent::SaveFailed(format!(
-                    "{}: written, but the text changed meanwhile; Save As again to keep the new edits",
+                    "the text changed while it was written to {}; the tab keeps the newer text",
                     path.display()
                 ))),
                 Err(e) => cx.emit(DocEvent::SaveFailed(format!("{}: {}", path.display(), e.message))),
