@@ -6,6 +6,7 @@ use crate::icons;
 use crate::theme::{self, metrics};
 use crate::toolbar;
 use crate::workspace::Workspace;
+use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -40,11 +41,60 @@ pub struct ToolbarDialog {
     layout: MainToolbarSettings,
     selected: (usize, usize),
     adding: bool,
+    pick: usize,
+    focus: FocusHandle,
 }
 
 impl ToolbarDialog {
-    pub fn new(saved: Option<&MainToolbarSettings>) -> Self {
-        Self { layout: toolbar::layout(saved), selected: (0, 0), adding: false }
+    pub fn new(saved: Option<&MainToolbarSettings>, cx: &mut Context<Self>) -> Self {
+        Self { layout: toolbar::layout(saved), selected: (0, 0), adding: false, pick: 0, focus: cx.focus_handle() }
+    }
+
+    fn confirm(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.adding {
+            return false;
+        }
+        match toolbar::addable(&self.layout).get(self.pick) {
+            Some(id) => self.add(id, cx),
+            None => self.adding = false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Arrows select entries and groups, Alt+Up/Down move the entry, Delete removes it, Insert opens the list to add from (Enter adds).
+    pub fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let (z, i) = self.selected;
+        let alt = e.keystroke.modifiers.alt;
+        if self.adding {
+            let addable = toolbar::addable(&self.layout);
+            match e.keystroke.key.as_str() {
+                "up" => self.pick = self.pick.saturating_sub(1),
+                "down" => self.pick = (self.pick + 1).min(addable.len().saturating_sub(1)),
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        match e.keystroke.key.as_str() {
+            "up" if alt => self.move_by(-1, cx),
+            "down" if alt => self.move_by(1, cx),
+            "up" => self.selected.1 = i.saturating_sub(1),
+            "down" => self.selected.1 = (i + 1).min(toolbar::zone(&self.layout, z).len().saturating_sub(1)),
+            "left" | "right" => {
+                let z = if e.keystroke.key == "left" { z.saturating_sub(1) } else { (z + 1).min(2) };
+                self.selected = (z, i.min(toolbar::zone(&self.layout, z).len().saturating_sub(1)));
+            }
+            "delete" | "backspace" => self.remove(cx),
+            "insert" => {
+                self.adding = true;
+                self.pick = 0;
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub fn layout(&self) -> &MainToolbarSettings {
@@ -229,6 +279,7 @@ impl Render for ToolbarDialog {
                         .items_center()
                         .rounded(px(4.))
                         .cursor_pointer()
+                        .when(n == self.pick, |d| d.bg(p.selection))
                         .hover(move |d| d.bg(p.hover))
                         .child(toolbar::label(id))
                         .on_click(cx.listener(move |this, _, _, cx| this.add(id, cx)))
@@ -236,6 +287,13 @@ impl Render for ToolbarDialog {
         });
         div()
             .debug_selector(|| "customize-toolbar".into())
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e, _, cx| this.key(e, cx)))
+            .on_action(cx.listener(|this, _: &Confirm, _, cx| {
+                if !this.confirm(cx) {
+                    cx.propagate();
+                }
+            }))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -246,6 +304,7 @@ impl Render for ToolbarDialog {
                     .gap(px(2.))
                     .child(self.tool("toolbar-add", "plus", "Add\u{2026}", true, cx, |this, cx| {
                         this.adding = !this.adding;
+                        this.pick = 0;
                         cx.notify();
                     }))
                     .child(self.tool("toolbar-remove", "minus", "Remove", any, cx, |this, cx| this.remove(cx)))
@@ -272,7 +331,9 @@ impl Workspace {
         self.gear = None;
         self.toolbar_menu = None;
         let saved = cx.global::<theme::Setting>().main_toolbar.clone();
-        let dialog = cx.new(|_| ToolbarDialog::new(saved.as_ref()));
+        let dialog = cx.new(|cx| ToolbarDialog::new(saved.as_ref(), cx));
+        let focus = dialog.read(cx).focus.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
         self.toolbar_dialog = Some(dialog.downgrade());
         let ws = cx.entity().downgrade();
         window.open_dialog(cx, move |d, _, _| {
