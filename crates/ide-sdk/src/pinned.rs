@@ -119,6 +119,55 @@ pub fn pinned_install(root: &Path, tool: Tool) -> Option<(PathBuf, &'static str)
     install_for(&version_managers::managers(), tool, &version)
 }
 
+/// The Node.js version `.nvmrc` or `.node-version` names, in the closest directory from `root` up:
+/// `20`, `v20.11.1`, `node` / `latest` (the newest install). An alias such as `lts/*` is not read.
+pub fn node_version_file(root: &Path) -> Option<String> {
+    let files = root.ancestors().flat_map(|dir| [dir.join(".nvmrc"), dir.join(".node-version")]);
+    let text = files.into_iter().find_map(|f| std::fs::read_to_string(f).ok())?;
+    let line = text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).find(|l| !l.is_empty())?;
+    match line {
+        "node" | "latest" | "current" | "stable" => Some("latest".into()),
+        v => {
+            let v = v.strip_prefix('v').unwrap_or(v);
+            v.starts_with(|c: char| c.is_ascii_digit()).then(|| v.to_owned())
+        }
+    }
+}
+
+/// Node installs of nvm, fnm and Volta below `home` (or `NVM_DIR`, `FNM_DIR`): each install's `bin` folder and
+/// its version.
+fn node_manager_installs(home: &Path, var: &dyn Fn(&str) -> Option<PathBuf>) -> Vec<(PathBuf, String)> {
+    let nvm = var("NVM_DIR").unwrap_or_else(|| home.join(".nvm")).join("versions/node");
+    let fnm = var("FNM_DIR").unwrap_or_else(|| home.join(".local/share/fnm")).join("node-versions");
+    let volta = home.join(".volta/tools/image/node");
+    let mut out = Vec::new();
+    for (dir, bin) in [(nvm, "bin"), (fnm, "installation/bin"), (volta, "bin")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let bin = e.path().join(bin);
+            if bin.join(crate::exe("node")).is_file() {
+                out.push((bin, name.trim_start_matches('v').to_owned()));
+            }
+        }
+    }
+    out
+}
+
+/// The `bin` folder of the installed Node that `.nvmrc` / `.node-version` selects for `root`.
+pub fn node_for_version_file(root: &Path) -> Option<PathBuf> {
+    let home = crate::home_dir()?;
+    let var = |k: &str| ide_core::process::host_var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    node_for_version_file_in(root, &home, &var)
+}
+
+fn node_for_version_file_in(root: &Path, home: &Path, var: &dyn Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let wanted = node_version_file(root)?;
+    let installs = node_manager_installs(home, var);
+    let fits = |v: &String| wanted == "latest" || matches(v, &wanted);
+    installs.into_iter().filter(|(_, v)| fits(v)).max_by_key(|(_, v)| version_key(v)).map(|(bin, _)| bin)
+}
+
 /// The pinned Python's executable.
 pub(crate) fn pinned_python(root: &Path) -> Option<PathBuf> {
     let (dir, _) = pinned_install(root, Tool::Python)?;
@@ -203,6 +252,44 @@ mod tests {
         assert_eq!(pinned_version_in(&app, &g, Tool::Gradle), None);
         write(&repo.join("mise.local.toml"), "[tools]\nnode = '21'\n");
         assert_eq!(pinned_version_in(&repo, &g, Tool::Node).as_deref(), Some("21"));
+    }
+
+    #[test]
+    fn nvmrc_and_node_version_select_the_matching_nvm_fnm_or_volta_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let node = |bin: PathBuf| {
+            write(&bin.join(crate::exe("node")), "");
+            bin
+        };
+        let nvm18 = node(home.join(".nvm/versions/node/v18.19.0/bin"));
+        let nvm20 = node(home.join(".nvm/versions/node/v20.11.1/bin"));
+        let nvm209 = node(home.join(".nvm/versions/node/v20.9.0/bin"));
+        let fnm22 = node(home.join(".local/share/fnm/node-versions/v22.1.0/installation/bin"));
+        let no_vars = |_: &str| None;
+        let project = tmp.path().join("app");
+        let pick = |vars: &dyn Fn(&str) -> Option<PathBuf>| node_for_version_file_in(&project.join("src"), &home, vars);
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        assert_eq!(pick(&no_vars), None, "no version file");
+        write(&project.join(".nvmrc"), "v18\n");
+        assert_eq!(pick(&no_vars), Some(nvm18.clone()));
+        write(&project.join(".nvmrc"), "20 # comment\n");
+        assert_eq!(pick(&no_vars), Some(nvm20.clone()), "the newest 20.x, not {nvm209:?}");
+        write(&project.join(".nvmrc"), "node\n");
+        assert_eq!(pick(&no_vars), Some(fnm22.clone()));
+        write(&project.join(".nvmrc"), "lts/*\n");
+        assert_eq!(pick(&no_vars), None, "an alias is not resolved");
+        std::fs::remove_file(project.join(".nvmrc")).unwrap();
+        write(&project.join(".node-version"), "22.1.0\n");
+        assert_eq!(pick(&no_vars), Some(fnm22));
+        write(&project.join("src/.nvmrc"), "16\n");
+        assert_eq!(pick(&no_vars), None, "the closest file wins, and 16 is not installed");
+        std::fs::remove_file(project.join("src/.nvmrc")).unwrap();
+        write(&project.join(".node-version"), "18.19.0\n");
+        let elsewhere = tmp.path().join("nvm");
+        let moved = node(elsewhere.join("versions/node/v18.19.0/bin"));
+        let nvm_dir = |k: &str| (k == "NVM_DIR").then(|| elsewhere.clone());
+        assert_eq!(pick(&nvm_dir), Some(moved), "NVM_DIR");
     }
 
     #[test]

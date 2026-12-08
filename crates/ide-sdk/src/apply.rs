@@ -176,7 +176,8 @@ pub(crate) fn node_dir(root: &Path, s: &Settings) -> Option<PathBuf> {
         Some(p) => p.parent().map(Path::to_path_buf),
         None => pinned::pinned_install(root, Tool::Node)
             .map(|(dir, _)| dir.join("bin"))
-            .filter(|bin| bin.join(exe("node")).is_file()),
+            .filter(|bin| bin.join(exe("node")).is_file())
+            .or_else(|| pinned::node_for_version_file(root)),
     }
 }
 
