@@ -82,7 +82,8 @@ impl GitLab {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
                 IdeError::invalid(format!("{} cannot be read, fix or remove it first: {e}", self.file.display()))
             })?,
-            Err(_) => Stored::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored::default(),
+            Err(e) => return Err(e.into()),
         };
         let out = f(&mut stored);
         if let Some(dir) = self.file.parent() {
@@ -414,6 +415,14 @@ pub struct ShareRequest {
     pub remote: String,
 }
 
+fn committer_known(root: &Path) -> bool {
+    std::process::Command::new("git")
+        .args(["var", "GIT_COMMITTER_IDENT"])
+        .current_dir(root)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
 /// Creates the project on the server, adds it as `remote` and pushes the current branch with its
 /// upstream set. A folder that is not a repository yet becomes one, and a repository without
 /// commits gets an initial commit of its files (those `.gitignore` does not exclude). A folder
@@ -440,21 +449,41 @@ pub async fn share(
     let prepared = project.clone();
     let check = remote.clone();
     let existing = crate::ops::blocking(move || {
-        let Some(repo) = prepared.repos().primary().cloned() else { return Ok(None) };
-        let same = dunce::canonicalize(repo.root()).ok() == dunce::canonicalize(&prepared.root).ok();
-        if !same {
-            return Err(IdeError::invalid(format!(
-                "This folder is inside the repository at {}; open that folder to share it",
-                repo.root().display()
-            )));
+        let existing = prepared.repos().primary().cloned();
+        if let Some(repo) = &existing {
+            let (repo_root, project_root) =
+                (dunce::canonicalize(repo.root()).ok(), dunce::canonicalize(&prepared.root).ok());
+            if repo_root != project_root {
+                let inside = repo_root.zip(project_root).is_some_and(|(r, p)| p.starts_with(r));
+                return Err(IdeError::invalid(if inside {
+                    format!(
+                        "This folder is inside the repository at {}; open that folder to share it",
+                        repo.root().display()
+                    )
+                } else {
+                    format!(
+                        "This folder contains the repository at {}; open that folder to share it",
+                        repo.root().display()
+                    )
+                }));
+            }
+            if repo.remotes()?.iter().any(|r| r.name == check) {
+                return Err(IdeError::invalid(format!("the repository already has a remote named {check}")));
+            }
+            if repo.head()?.0.is_none() {
+                return Err(IdeError::invalid("check out a branch to share"));
+            }
         }
-        if repo.remotes()?.iter().any(|r| r.name == check) {
-            return Err(IdeError::invalid(format!("the repository already has a remote named {check}")));
+        if existing.as_ref().is_none_or(|r| r.head().is_ok_and(|(_, c)| c.is_none())) {
+            if !committer_known(&prepared.root) {
+                return Err(IdeError::invalid("Set user.name and user.email in Git first: sharing makes the first commit"));
+            }
+            let has_files = std::fs::read_dir(&prepared.root)?.flatten().any(|e| e.file_name() != ".git");
+            if !has_files {
+                return Err(IdeError::invalid("the folder is empty: add a file to share"));
+            }
         }
-        if repo.head()?.0.is_none() {
-            return Err(IdeError::invalid("check out a branch to share"));
-        }
-        Ok(Some(repo))
+        Ok(existing)
     })
     .await?;
     if cancel.is_cancelled() {
@@ -544,12 +573,13 @@ fn merge_request_refspec(remote: &str, iid: u64, source_branch: &str, from_fork:
 
 /// Merge requests › Apply Suggestion: replaces the commented lines of `path` (relative to the
 /// repository, as the server names it) in the working tree with `suggestion`. The merge
-/// request's branch has to be checked out at `head_sha`, the commented lines have to be unchanged
-/// there, and the path has to stay inside the repository once symlinks are resolved.
+/// request's head (`head_sha`) has to be checked out, the commented lines have to be unchanged since
+/// the commit the note was written on (`note_sha`), and the path has to stay inside the repository once symlinks are resolved.
 pub async fn apply_suggestion(
     host: &Host,
     window: &str,
     head_sha: String,
+    note_sha: String,
     path: String,
     line: u32,
     suggestion: ide_gitlab::Suggestion,
@@ -581,9 +611,13 @@ pub async fn apply_suggestion(
         }
         let text = std::fs::read_to_string(&file).map_err(|e| IdeError::not_found(format!("{path}: {e}")))?;
         let reviewed = repo
-            .file_bytes_at(&wanted, Some(&head_sha))?
+            .file_bytes_at(&wanted, Some(&note_sha))
+            .ok()
+            .flatten()
             .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .ok_or_else(|| IdeError::not_found(format!("{path} is not in the reviewed commit")))?;
+            .ok_or_else(|| {
+                IdeError::not_found(format!("{path} at the commented commit is not available locally; fetch the merge request"))
+            })?;
         let changed = ide_gitlab::apply_reviewed_suggestion(&text, Some(&reviewed), line, &suggestion)?;
         std::fs::write(&file, changed).map_err(|e| IdeError::internal(format!("{path}: {e}")))
     })
@@ -888,9 +922,23 @@ mod tests {
         assert!(s.requests_to("POST", "/api/v4/projects").is_empty());
 
         host.open_project("main", &plain).unwrap();
+        let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("folder is empty") || err.message.contains("user.email"), "{}", err.message);
+        assert!(s.requests_to("POST", "/api/v4/projects").is_empty());
+        std::fs::write(plain.join("a.txt"), "a\n").unwrap();
+        if committer_known(&plain) {
+            let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+            assert!(err.message.contains("has already been taken"), "{}", err.message);
+            assert!(!plain.join(".git").exists());
+        }
+
+        let parent = base.join("parent");
+        std::fs::create_dir_all(parent.join("child")).unwrap();
+        git(&parent.join("child"), &["init", "-q", "-b", "main"]);
+        host.trust.inherit(&parent).unwrap();
+        host.open_project("main", &parent).unwrap();
         let err = share(&host, "main", request, CancellationToken::new(), |_| {}).await.unwrap_err();
-        assert!(err.message.contains("has already been taken"), "{}", err.message);
-        assert!(!plain.join(".git").exists());
+        assert!(err.message.contains("contains the repository"), "{}", err.message);
     }
 
     #[test]
@@ -902,6 +950,10 @@ mod tests {
         std::fs::write(&file, r#"{"accounts":[{"id":"a","auth":"bogus"}]}"#).unwrap();
         assert!(gl.set_default("a").is_err());
         assert!(std::fs::read_to_string(&file).unwrap().contains("bogus"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(gl.set_default("a").is_err());
+        assert!(file.is_dir());
     }
 
     #[test]
@@ -1034,7 +1086,7 @@ mod tests {
         .trim()
         .to_owned();
         let apply = |sha: &str, path: &str| {
-            apply_suggestion(&host, "main", sha.into(), path.into(), 2, suggestion())
+            apply_suggestion(&host, "main", sha.into(), sha.into(), path.into(), 2, suggestion())
         };
 
         let err = apply(&head, "../outside.rs").await.unwrap_err();
@@ -1067,5 +1119,23 @@ mod tests {
         std::fs::write(project.join("src/a.rs"), "one\ntwo\nthree\n").unwrap();
         apply(&head, "src/a.rs").await.unwrap();
         assert_eq!(std::fs::read_to_string(project.join("src/a.rs")).unwrap(), "one\nTWO\nthree\n");
+
+        git(&project, &["checkout", "-q", "--", "src/a.rs"]);
+        std::fs::write(project.join("src/a.rs"), "zero\none\ntwo\nthree\n").unwrap();
+        git(&project, &["commit", "-qam", "v2"]);
+        let v2 = String::from_utf8(
+            std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&project).output().unwrap().stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        let moved = apply_suggestion(&host, "main", v2.clone(), head.clone(), "src/a.rs".into(), 2, suggestion())
+            .await
+            .unwrap_err();
+        assert!(moved.message.contains("changed since the review"), "{}", moved.message);
+        let missing = apply_suggestion(&host, "main", v2, "1".repeat(40), "src/a.rs".into(), 2, suggestion())
+            .await
+            .unwrap_err();
+        assert!(missing.message.contains("not available locally"), "{}", missing.message);
     }
 }

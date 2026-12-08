@@ -210,24 +210,33 @@ impl Review {
             cx.notify();
             return;
         };
+        let note_sha = pos.head_sha.clone();
         let editors = self.gitlab.read(cx).editors.clone();
         if editors.read(cx).dirty(cx).is_empty() {
-            return self.apply_saved(head_sha, path, line, suggestion, cx);
+            return self.apply_saved(head_sha, note_sha, path, line, suggestion, cx);
         }
         let review = cx.entity();
         editors.update(cx, |a, cx| {
             a.save_all_then(
                 move |_, cx| {
-                    review.update(cx, |this, cx| this.apply_saved(head_sha, path, line, suggestion, cx));
+                    review.update(cx, |this, cx| this.apply_saved(head_sha, note_sha, path, line, suggestion, cx));
                 },
                 cx,
             )
         });
     }
 
-    fn apply_saved(&mut self, head_sha: String, path: String, line: u32, suggestion: Suggestion, cx: &mut Context<Self>) {
+    fn apply_saved(
+        &mut self,
+        head_sha: String,
+        note_sha: String,
+        path: String,
+        line: u32,
+        suggestion: Suggestion,
+        cx: &mut Context<Self>,
+    ) {
         let task = self.gitlab.read(cx).backend.call_trusted(cx, move |host, w| async move {
-            ide_host::gitlab::apply_suggestion(&host, &w, head_sha, path, line, suggestion).await
+            ide_host::gitlab::apply_suggestion(&host, &w, head_sha, note_sha, path, line, suggestion).await
         });
         self.tasks.push(cx.spawn(async move |this, cx| {
             let result = task.await;
