@@ -57,11 +57,23 @@ fn job_keys(dialect: YamlDialect) -> &'static [&'static str] {
     }
 }
 
+const MAX_LINKED_BYTES: u64 = 4 << 20;
+
+/// The text of the regular file `path` when it is no larger than [`MAX_LINKED_BYTES`]: a link may
+/// name a device or a pipe.
+fn read_linked(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_LINKED_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 /// The text of YAML file `path`: as open in the editor, else as saved.
 fn text_of(project: &crate::Project, path: &Path) -> Option<String> {
     match project.documents.by_path(path) {
         Some(doc) => project.documents.text_snapshot(doc).ok().map(|s| s.text.to_string()),
-        None => std::fs::read_to_string(path).ok(),
+        None => read_linked(path),
     }
 }
 
@@ -105,7 +117,8 @@ fn resolve(
     Some((target, Range::default()))
 }
 
-async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(PathBuf, Found)> {
+/// `links`: also resolve a local link, which reads its target.
+async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos, links: bool) -> Option<(PathBuf, Found)> {
     let project = host.project(window).ok()?;
     let syntax = host.syntax();
     blocking(move || {
@@ -130,7 +143,7 @@ async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(Pa
             .ok()
             .flatten();
         let found = match found {
-            Some(Found::Link(dialect, written)) => {
+            Some(Found::Link(dialect, written)) if links => {
                 resolve(dialect, &project, &syntax, &path, &written).map(|(target, range)| Found::Path(target, range))
             }
             found => found,
@@ -143,7 +156,7 @@ async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(Pa
 }
 
 pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Location>> {
-    let (path, found) = found_at(host, window, doc, pos).await?;
+    let (path, found) = found_at(host, window, doc, pos, true).await?;
     Some(match found {
         Found::Anchor(anchor) => vec![Location::file(path, anchor.definition)],
         Found::Name(names, name) => {
@@ -155,7 +168,7 @@ pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) 
 }
 
 pub(crate) async fn highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Highlight>> {
-    let (definitions, uses) = match found_at(host, window, doc, pos).await?.1 {
+    let (definitions, uses) = match found_at(host, window, doc, pos, false).await?.1 {
         Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
         Found::Name(names, name) => (
             names.declarations_of(&name).map(|d| d.range).collect(),
@@ -174,7 +187,7 @@ pub(crate) async fn references(
     pos: Pos,
     include_declaration: bool,
 ) -> Option<References> {
-    let (path, found) = found_at(host, window, doc, pos).await?;
+    let (path, found) = found_at(host, window, doc, pos, false).await?;
     let (definitions, uses): (Vec<Range>, Vec<Range>) = match found {
         Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
         Found::Name(names, name) => (
@@ -467,7 +480,7 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
 
 #[cfg(test)]
 mod tests {
-    use super::{SchemaChoice, compose_completion, dialect, entry_word, with_choice};
+    use super::{SchemaChoice, compose_completion, dialect, entry_word, read_linked, with_choice};
     use ide_core::settings::JsonSchemaMapping;
     use ide_core::{Pos, Range};
     use ide_language::YamlDialect;
@@ -535,6 +548,19 @@ mod tests {
         assert_eq!(offered("    volumes:\n      - source: \n", 4, 16), ["data"]);
         assert_eq!(offered("    extends:\n      service: \n", 4, 15), ["db"]);
         assert!(offered("    environment:\n      - \n", 4, 8).is_empty());
+    }
+
+    #[test]
+    fn a_link_reads_only_a_regular_file_of_a_sane_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("common.yaml");
+        std::fs::write(&small, "Pet: {}\n").unwrap();
+        assert_eq!(read_linked(&small).as_deref(), Some("Pet: {}\n"));
+        let big = dir.path().join("big.yaml");
+        std::fs::File::create(&big).unwrap().set_len(super::MAX_LINKED_BYTES + 1).unwrap();
+        assert_eq!(read_linked(&big), None);
+        assert_eq!(read_linked(dir.path()), None);
+        assert_eq!(read_linked(Path::new("/dev/zero")), None);
     }
 
     #[test]
