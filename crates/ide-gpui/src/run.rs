@@ -630,7 +630,7 @@ impl Run {
                 let build = self.workspace.read_with(cx, |w, _| w.build().clone());
                 let Ok(build) = build else { return };
                 let then: Box<dyn FnOnce(bool, &mut Context<crate::build::BuildPanel>)> =
-                    Box::new(move |ok, cx| run.update(cx, |r, cx| then(r, ok, cx)));
+                    Box::new(move |ok, cx| cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx))));
                 return build.update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, then, cx));
             }
             "run" => match self.configs.iter().find(|c| c.id == target).cloned() {
