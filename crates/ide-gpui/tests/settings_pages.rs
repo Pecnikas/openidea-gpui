@@ -298,3 +298,26 @@ fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAp
     assert!(main.body.contains("edited"), "{}", main.body);
     assert!(!rig.cx.update(|_, cx| draft.read(cx).modified()));
 }
+
+#[gpui_kit::test]
+fn switching_tabs_saves_the_edited_file_only_with_save_on_tab_switch(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n"), ("b.txt", b"b\n"), ("c.txt", b"c\n")]);
+    let edit = |rig: &mut common::Rig, view: &Entity<ide_gpui::editor::DocView>| {
+        let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x".to_owned(), window, cx)));
+        rig.until("the edit", |cx| view.read_with(cx, |v, _| v.is_dirty()));
+    };
+    let a = open(&mut rig, "a.txt");
+    edit(&mut rig, &a);
+    open(&mut rig, "b.txt");
+    let file = rig.project().join("a.txt");
+    rig.until("a.txt saved", |_| std::fs::read_to_string(&file).unwrap().starts_with('x'));
+
+    apply(&mut rig, &[("files.autoSave", json!(false))]);
+    let c = open(&mut rig, "c.txt");
+    edit(&mut rig, &c);
+    open(&mut rig, "b.txt");
+    rig.cx.run_until_parked();
+    assert!(c.read_with(&rig.cx, |v, _| v.is_dirty()), "c.txt keeps its edit unsaved");
+    assert_eq!(std::fs::read_to_string(rig.project().join("c.txt")).unwrap(), "c\n");
+}
