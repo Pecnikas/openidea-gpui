@@ -981,3 +981,130 @@ fn interrupted_tasks_are_reported_resumed_and_dismissed(cx: &mut TestAppContext)
     assert_eq!(panel.read_with(&cx2, |p, _| p.entries[&dismissed].len()), kept.len());
     assert_eq!(panel.read_with(&cx2, |p, _| p.task(&dismissed).map(|t| t.status)), Some(AgentStatus::Ready));
 }
+
+/// The files under `dir`.
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() { out.extend(walk(&path)) } else { out.push(path) }
+    }
+    out
+}
+
+/// A Claude Code transcript of session `id` in `cwd`, titled `title`: one prompt and its reply.
+fn claude_transcript(
+    config: &std::path::Path,
+    cwd: &std::path::Path,
+    id: &str,
+    title: &str,
+    prompt: &str,
+    reply: &str,
+) {
+    let escaped: String =
+        cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let dir = config.join("projects").join(escaped);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cwd = cwd.display().to_string();
+    let lines = [
+        serde_json::json!({"type": "user", "uuid": "u1", "parentUuid": null, "sessionId": id, "cwd": cwd,
+            "message": {"role": "user", "content": prompt}}),
+        serde_json::json!({"type": "assistant", "uuid": "a1", "parentUuid": "u1", "sessionId": id, "cwd": cwd,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}),
+        serde_json::json!({"type": "ai-title", "aiTitle": title, "sessionId": id}),
+    ];
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(dir.join(format!("{id}.jsonl")), text).unwrap();
+}
+
+/// #254: Claude Code sessions run outside OpenIDEA are listed under Import Sessions, newest first, and filtered.
+/// Import turns one into a task that holds its conversation, and it leaves the list. Fork copies another into a new
+/// task. A session another app has open offers Fork only.
+#[gpui_kit::test]
+fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let config = a.rig.dir.path().join("claude-config");
+    let root = std::fs::canonicalize(a.rig.project()).unwrap();
+    let (older, newer) = ("0b7f6a52-3c1e-4d8a-9f21-6c5e2a1d4b01", "6d2e9c41-8a7b-4f3e-b2d1-9e8f7a6b5c02");
+    claude_transcript(&config, &root, older, "Fix the parser", "Fix the parser please", "The parser is fixed.");
+    claude_transcript(&config, &root, newer, "Write the docs", "Write the docs", "The docs are written.");
+    let old_file = std::fs::read_dir(config.join("projects")).unwrap().next().unwrap().unwrap().path();
+    let old_file = old_file.join(format!("{older}.jsonl"));
+    let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&old_file).unwrap().set_modified(earlier).unwrap();
+    // The built-in Claude Code runs the scripted agent here (over ACP), which reads its transcripts from `config`: its
+    // agent file, next to the scripted agent's own, names the driver.
+    let scripted = walk(a.rig.dir.path()).into_iter().find(|p| p.ends_with("agents/scripted.toml")).unwrap();
+    let mut table: toml::Table = std::fs::read_to_string(&scripted).unwrap().parse().unwrap();
+    table.insert("name".into(), "Claude Code".into());
+    table.insert("driver".into(), "acp".into());
+    let mut env = toml::Table::new();
+    env.insert("CLAUDE_CONFIG_DIR".into(), config.display().to_string().into());
+    table.insert("env".into(), env.into());
+    std::fs::write(scripted.with_file_name("claude.toml"), toml::to_string(&table).unwrap()).unwrap();
+    a.update(|p, _, cx| p.load_providers(cx));
+    a.wait("Claude Code runs the scripted agent", |p| {
+        p.providers.iter().any(|pr| pr.id == "claude" && pr.env.contains_key("CLAUDE_CONFIG_DIR"))
+    });
+
+    // Both sessions are listed, newest first; the filter narrows them.
+    click(a.cx(), "agent-import-sessions");
+    a.wait("the sessions", |p| p.import.as_ref().is_some_and(|i| i.sessions.is_some()));
+    let titles = |a: &AgentRig| a.read(|p, cx| p.import_rows(cx).iter().map(|s| s.title.clone()).collect::<Vec<_>>());
+    assert_eq!(titles(&a), ["Write the docs", "Fix the parser"]);
+    let filter = a.read(|p, _| p.import.as_ref().unwrap().filter.clone());
+    a.cx().update(|window, cx| filter.update(cx, |f, cx| f.set_value("parser", window, cx)));
+    assert_eq!(titles(&a), ["Fix the parser"]);
+    a.cx().update(|window, cx| filter.update(cx, |f, cx| f.set_value("", window, cx)));
+    rig::refresh(a.cx());
+
+    // Import: the task holds the session's conversation and opens.
+    click(a.cx(), "agent-import-1");
+    click(a.cx(), "agent-import-run");
+    a.wait("the imported task", |p| {
+        p.import.is_none()
+            && p.selected_task().is_some_and(|t| t.title == "Fix the parser" && t.provider == "claude")
+            && p.selected.as_ref().and_then(|id| p.entries.get(id)).is_some_and(|e| {
+                e.iter().any(|e| matches!(e, AgentEntry::User { text, .. } if text == "Fix the parser please"))
+                    && replies(e).iter().any(|r| r == "The parser is fixed.")
+            })
+    });
+
+    // The imported session leaves the list; Fork copies the other one into a new task.
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-import-sessions");
+    a.wait("the sessions", |p| p.import.as_ref().is_some_and(|i| i.sessions.is_some()));
+    assert_eq!(titles(&a), ["Write the docs"]);
+    let tasks = a.read(|p, _| p.tasks.len());
+    click(a.cx(), "agent-import-fork");
+    a.wait("the forked task", |p| {
+        p.import.is_none()
+            && p.tasks.len() == tasks + 1
+            && p.selected_task().is_some_and(|t| t.title == "Write the docs" && t.provider == "claude")
+    });
+
+    // The original of a fork stays listed. A session another app has open: Fork is the default and Import is off.
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-import-sessions");
+    a.wait("the sessions", |p| p.import.as_ref().is_some_and(|i| i.sessions.is_some()));
+    assert_eq!(titles(&a), ["Write the docs"], "a fork leaves the original session as it was");
+    a.update(|p, _, cx| {
+        p.import.as_mut().unwrap().sessions = Some(Ok(vec![ide_agent::ExternalSession {
+            provider: "copilot".into(),
+            session_id: "in-use".into(),
+            title: "Open elsewhere".into(),
+            cwd: None,
+            updated_ms: 0.,
+            in_use: true,
+        }]));
+        cx.notify();
+    });
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-import-in-use-0"));
+    click(a.cx(), "agent-import-run");
+    assert!(a.read(|p, _| p.import.as_ref().is_some_and(|i| i.progress.is_none())), "Import is off for it");
+    click(a.cx(), "agent-import-close");
+    assert!(a.read(|p, _| p.import.is_none()));
+}

@@ -60,6 +60,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("docker-containers", "expui/docker/containersList"),
     ("docker-service-stopped", "expui/docker/dockerComposeServiceStopped"),
     ("docker-service-up", "expui/docker/dockerComposeServiceUp"),
+    ("download", "openidea/general/download"),
     ("editor-preview", "expui/general/editorPreview"),
     ("error", "expui/status/error"),
     ("evaluate-expression", "expui/run/evaluateExpression"),

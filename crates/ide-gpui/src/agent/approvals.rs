@@ -183,6 +183,7 @@ impl AgentPanel {
             cx.notify();
             return;
         }
+        self.import = None;
         let input = |placeholder: &'static str, list: RuleList, window: &mut Window, cx: &mut Context<Self>| {
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let sub = cx.subscribe_in(&state, window, move |this, _, e: &InputEvent, window, cx| {

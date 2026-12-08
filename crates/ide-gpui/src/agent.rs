@@ -7,6 +7,7 @@ mod ask;
 pub mod changes;
 mod compose;
 pub mod composer;
+mod external;
 pub mod organize;
 pub mod recovery;
 pub mod replies;
@@ -285,6 +286,8 @@ pub struct AgentPanel {
     focused_permission: Option<(String, u32)>,
     /// Command Rules, while open in place of the task list.
     pub rules: Option<approvals::Rules>,
+    /// Import Sessions, while open in place of the task list.
+    pub import: Option<external::ImportState>,
     /// The task being resumed, the open recovery window menu, and the backend incarnation last reconciled.
     resuming: Option<String>,
     pub recovery_menu: Option<(String, Point<Pixels>)>,
@@ -393,6 +396,7 @@ impl AgentPanel {
             permission_focus: cx.focus_handle(),
             focused_permission: None,
             rules: None,
+            import: None,
             resuming: None,
             recovery_menu: None,
             recovery_instance: None,
@@ -1636,6 +1640,8 @@ impl Render for AgentPanel {
                     None => d
                         .child(div().flex_1().text_color(p.fg_strong).child(if self.rules.is_some() {
                             "Command Rules"
+                        } else if self.import.is_some() {
+                            "Import Sessions"
                         } else {
                             "Agent tasks"
                         }))
@@ -1646,6 +1652,11 @@ impl Render for AgentPanel {
                                 .ghost()
                                 .label(format!("{provider_name} \u{25be}"))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Providers, cx))),
+                        )
+                        .child(
+                            icon_button("agent-import-sessions", "download", "Import Sessions\u{2026}", cx)
+                                .when(self.import.is_some(), |d| d.bg(p.toolbar_hover))
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_import(window, cx))),
                         )
                         .child(
                             icon_button("agent-settings", "settings", "Command Rules", cx)
@@ -1692,7 +1703,10 @@ impl Render for AgentPanel {
             }
             None => match self.rules_view(cx) {
                 Some(rules) => rules,
-                None => self.task_list(cx),
+                None => match self.import_view(window, cx) {
+                    Some(import) => import,
+                    None => self.task_list(cx),
+                },
             },
         };
         let picker = self.picker.map(|_| {

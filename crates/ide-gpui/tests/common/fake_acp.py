@@ -20,6 +20,7 @@ The first word of a prompt picks what the agent does:
 - `retry [s]`: reports a pending API retry (attempt 2/5, Overloaded), waits `s` seconds (2), then replies.
 - `limits`: reports the account's usage limits (5-hour at 85%, weekly at 12%).
 - `fail`: the prompt fails with an error.
+- `session/load` replays the Claude Code transcript of the session found under CLAUDE_CONFIG_DIR, if any.
 - The continuation prompt a resumed task sends (it opens with "The previous turn was interrupted") is answered
   "Picked up where I left off.".
 
@@ -27,6 +28,7 @@ Every session offers slash commands (`/review`, `/explain <topic>`) and three se
 mode, effort). It can fork a session, roll back turns, and take messages into a running turn (an
 `echo` one is answered there). Every message it receives goes to the file named by its first argument (or FAKE_ACP_LOG) when given.
 """
+import glob
 import json
 import os
 import select
@@ -158,6 +160,8 @@ def answer(message):
     elif method == "session/fork":
         result = {"sessionId": "scripted-fork", "configOptions": config_options()}
     elif method in ("session/load", "session/resume"):
+        if method == "session/load":
+            replay(message["params"]["sessionId"])
         result = {"configOptions": config_options()}
     elif method == "session/set_config_option":
         params = message["params"]
@@ -333,6 +337,24 @@ def ask_async(session, rest):
         "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cool"}],
     }]})
     return slow(session, rest)
+
+
+def replay(session):
+    """Replays a Claude Code transcript of `session` under CLAUDE_CONFIG_DIR, as an agent loading it does."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not config:
+        return
+    for path in glob.glob(os.path.join(config, "projects", "*", session + ".jsonl")):
+        with open(path) as f:
+            for line in f:
+                entry = json.loads(line)
+                content = (entry.get("message") or {}).get("content")
+                if isinstance(content, list):
+                    content = "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
+                if not content or entry.get("type") not in ("user", "assistant"):
+                    continue
+                kind = "user_message_chunk" if entry["type"] == "user" else "agent_message_chunk"
+                update(session, {"sessionUpdate": kind, "content": {"type": "text", "text": content}})
 
 
 CONTINUATION = "The previous turn was interrupted"
