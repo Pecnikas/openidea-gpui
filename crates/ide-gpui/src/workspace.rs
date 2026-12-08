@@ -1149,6 +1149,12 @@ impl Workspace {
         (trusted && selected.is_some(), selected.is_some(), selected.is_some_and(|id| run.is_running(&id)))
     }
 
+    /// The CMake build of the selected run configuration (a target's), which Build Project runs (web: `run.cmakeBuild`).
+    pub fn selected_cmake_build(&self, cx: &App) -> Option<String> {
+        let run = self.run_bar.read(cx).run().read(cx);
+        crate::cmake::build_id(run.selected_config(), run.configs())
+    }
+
     pub fn in_repo(&self, cx: &App) -> bool {
         self.git(cx).read(cx).branch_name().is_some()
     }
@@ -2951,7 +2957,8 @@ impl Workspace {
                     .when(!building, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
                             this.show_tool(ToolId::Build, cx);
-                            this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+                            let cmake = this.selected_cmake_build(cx);
+                            this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cmake, cx));
                         }))
                     })
                     .into_any_element()

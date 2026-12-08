@@ -126,7 +126,7 @@ fn show_for(
                         })
                         .ok();
                 });
-                w.build().update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, then, cx));
+                w.build().update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, None, then, cx));
             }
             Err(e) if e.kind == ide_core::error::ErrorKind::NotFound => {
                 let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

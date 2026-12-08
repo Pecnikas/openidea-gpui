@@ -11,6 +11,27 @@ pub fn is_build(config: &RunConfig) -> bool {
     config.kind == "cmake" && matches!(config.args.first().map(String::as_str), Some("-S" | "--build"))
 }
 
+/// The CMake build behind `config` (web: `cmakeBuildId`): itself for a build, the build of the same project for its
+/// configure, or the build its before launch steps run (a CMake Application, CTest, a saved configuration).
+pub fn build_id(config: Option<&RunConfig>, configs: &[RunConfig]) -> Option<String> {
+    let config = config?;
+    if is_build(config) {
+        if config.args.first().is_some_and(|a| a == "--build") {
+            return Some(config.id.clone());
+        }
+        let id = config.id.strip_suffix(":configure").map(|p| format!("{p}:build"))?;
+        return configs.iter().find(|c| c.id != config.id && c.id == id && is_build(c)).map(|c| c.id.clone());
+    }
+    config
+        .extras
+        .before_launch
+        .iter()
+        .filter(|t| t.kind == "run" || t.kind == "build")
+        .filter_map(|t| configs.iter().find(|c| c.id == t.target))
+        .find(|c| is_build(c))
+        .map(|c| c.id.clone())
+}
+
 /// What identifies one automatic configure: a failed one runs again only once its command changes.
 pub fn configure_key(root: &str, config: &RunConfig) -> String {
     serde_json::json!([root, config.id, config.command, config.args, config.env]).to_string()
@@ -145,6 +166,29 @@ mod tests {
         for path in no {
             assert!(!is_project_file(std::path::Path::new(path), &dirs), "{path}");
         }
+    }
+
+    #[test]
+    fn the_build_of_a_selection_is_its_target_build() {
+        let configure = cmake("cmake:build:configure", &["-S", ".", "-B", "build"], Some("build"));
+        let build = cmake("cmake:build:build", &["--build", "build"], None);
+        let target = cmake("cmake:build:target:app:build", &["--build", "build", "--target", "app"], None);
+        let mut app = cmake("cmake:build:target:app", &[], None);
+        app.kind = "cmake-application".into();
+        app.extras.before_launch.push(ide_run::BeforeLaunchTask {
+            kind: "build".into(),
+            target: target.id.clone(),
+            ..Default::default()
+        });
+        let mut shell = app.clone();
+        shell.kind = "shell".into();
+        shell.extras.before_launch.clear();
+        let configs = [configure.clone(), build.clone(), target.clone(), app.clone(), shell.clone()];
+        assert_eq!(build_id(Some(&app), &configs).as_deref(), Some("cmake:build:target:app:build"));
+        assert_eq!(build_id(Some(&target), &configs).as_deref(), Some("cmake:build:target:app:build"));
+        assert_eq!(build_id(Some(&configure), &configs).as_deref(), Some("cmake:build:build"));
+        assert_eq!(build_id(Some(&shell), &configs), None);
+        assert_eq!(build_id(None, &configs), None);
     }
 
     #[test]

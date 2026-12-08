@@ -36,6 +36,7 @@ actions!(
         BuildProject,
         SwiftResolvePackages,
         SwiftUpdatePackages,
+        RebuildProject,
         ReloadCMakeProject,
         ResetCMakeCache,
         NewConfiguration,
@@ -217,7 +218,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(project == Some(true), BuildProject, |this, _, cx| {
         this.show_tool(ToolId::Build, cx);
-        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+        let cmake = this.selected_cmake_build(cx);
+        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cmake, cx));
+    });
+    on!(project == Some(true), RebuildProject, |this, _, cx| {
+        this.show_tool(ToolId::Build, cx);
+        let cmake = this.selected_cmake_build(cx);
+        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Rebuild, cmake, cx));
     });
     on!(configured, crate::coverage::RunWithCoverage, |this, _, cx| crate::coverage::run_selected(this, cx));
     on!(configured, crate::profiler::RunWithProfiler, |this, _, cx| {
@@ -495,6 +502,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
+        MenuItem::action("Rebuild Project", RebuildProject),
         MenuItem::Submenu(Menu {
             name: "Swift Packages".into(),
             items: vec![

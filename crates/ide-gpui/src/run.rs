@@ -852,21 +852,12 @@ impl Run {
         let label = step_label(&task, &self.configs);
         let target = task.target.clone();
         let sub = match task.kind.as_str() {
+            "run" if self.configs.iter().any(|c| c.id == target && cmake::is_build(c)) => {
+                return self.build_step(config, at, Some(target), label, job, cx);
+            }
             "build" => {
-                let (name, next) = (config.name.clone(), config.clone());
-                let then = move |this: &mut Run, ok: bool, cx: &mut Context<Run>| {
-                    if ok {
-                        this.steps(next, at + 1, job, cx);
-                    } else {
-                        this.step_failed(&name, &label, "Build failed", job, cx);
-                    }
-                };
-                let run = cx.entity();
-                let build = self.workspace.read_with(cx, |w, _| w.build().clone());
-                let Ok(build) = build else { return };
-                let then: Box<dyn FnOnce(bool, &mut Context<crate::build::BuildPanel>)> =
-                    Box::new(move |ok, cx| cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx))));
-                return build.update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, then, cx));
+                let cmake = Some(target).filter(|t| !t.is_empty());
+                return self.build_step(config, at, cmake, label, job, cx);
             }
             "run" => match self.configs.iter().find(|c| c.id == target).cloned() {
                 _ if job.chain.contains(&target) => Err("The before launch tasks run in a cycle".to_owned()),
@@ -904,6 +895,33 @@ impl Run {
                 self.start_job(sub, Job { chain, done: Some(done), ..Job::default() }, cx);
             }
         }
+    }
+
+    /// A before launch build in the Build tool window: the CMake build configuration `cmake` (a target's) or the
+    /// whole project; the next step starts when it succeeds.
+    fn build_step(
+        &mut self,
+        config: RunConfig,
+        at: usize,
+        cmake: Option<String>,
+        label: String,
+        job: Job,
+        cx: &mut Context<Self>,
+    ) {
+        let name = config.name.clone();
+        let then = move |this: &mut Run, ok: bool, cx: &mut Context<Run>| {
+            if ok {
+                this.steps(config, at + 1, job, cx);
+            } else {
+                this.step_failed(&name, &label, "Build failed", job, cx);
+            }
+        };
+        let run = cx.entity();
+        let Ok(build) = self.workspace.read_with(cx, |w, _| w.build().clone()) else { return };
+        let then = move |ok: bool, cx: &mut Context<crate::build::BuildPanel>| {
+            cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx)))
+        };
+        build.update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, cmake, Box::new(then), cx));
     }
 
     fn step_failed(&mut self, name: &str, label: &str, why: &str, job: Job, cx: &mut Context<Self>) {
@@ -1376,6 +1394,7 @@ fn step_label(task: &ide_run::BeforeLaunchTask, configs: &[RunConfig]) -> String
     let name = |id: &str| configs.iter().find(|c| c.id == id).map_or(id.to_owned(), |c| c.name.clone());
     match task.kind.as_str() {
         "run" => format!("Run '{}'", name(&task.target)),
+        "build" if !task.target.is_empty() => name(&task.target),
         "build" => "Build Project".to_owned(),
         "command" => format!("Run '{}'", task.target),
         "maven" => format!("Run Maven Goal: {}", task.target),

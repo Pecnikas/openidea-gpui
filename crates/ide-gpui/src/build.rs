@@ -101,6 +101,14 @@ fn group(messages: &[BuildMessage]) -> (Vec<Group>, Vec<usize>) {
     (by_file, general)
 }
 
+/// The files of `messages`, once each: their problems are cleared when the next build starts.
+fn message_files(messages: &[BuildMessage]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = messages.iter().filter_map(|m| m.path.as_ref().map(|p| p.to_path_buf())).collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
 fn counts(errors: usize, warnings: usize) -> String {
     let word = |n: usize, w: &str| (n > 0).then(|| format!("{n} {w}{}", if n == 1 { "" } else { "s" }));
     [word(errors, "error"), word(warnings, "warning")].into_iter().flatten().collect::<Vec<_>>().join(", ")
@@ -123,6 +131,10 @@ pub struct BuildPanel {
     request: Option<RequestId>,
     cancelling: bool,
     last: BuildKind,
+    /// The CMake build configuration the last build ran (a target), for Rebuild Last.
+    last_cmake: Option<String>,
+    /// The files of the last build's messages: the next build clears their problems first.
+    files: Vec<PathBuf>,
     then: Option<Box<dyn FnOnce(bool, &mut Context<BuildPanel>)>>,
     window: Option<AnyWindowHandle>,
     _events: Option<Task<()>>,
@@ -147,6 +159,8 @@ impl BuildPanel {
             request: None,
             cancelling: false,
             last: BuildKind::Build,
+            last_cmake: None,
+            files: Vec::new(),
             then: None,
             window: None,
             _events: None,
@@ -206,23 +220,28 @@ impl BuildPanel {
         cx.notify();
     }
 
-    pub fn start(&mut self, kind: BuildKind, cx: &mut Context<Self>) {
-        self.begin(kind, None, cx);
+    /// Build / Rebuild Project: `cmake` names the CMake build configuration to run (the selected target's, see
+    /// [`Workspace::selected_cmake_build`]), else the whole project builds.
+    pub fn start(&mut self, kind: BuildKind, cmake: Option<String>, cx: &mut Context<Self>) {
+        self.begin(kind, cmake, None, cx);
     }
 
-    /// Starts a build and tells `then` whether it succeeded (false when one is running already).
+    /// Starts a build and tells `then` whether it succeeded (false when one is running already). `cmake` names the
+    /// CMake build configuration to run (a target's), else the whole project builds.
     pub fn start_then(
         &mut self,
         kind: BuildKind,
+        cmake: Option<String>,
         then: Box<dyn FnOnce(bool, &mut Context<Self>)>,
         cx: &mut Context<Self>,
     ) {
-        self.begin(kind, Some(then), cx);
+        self.begin(kind, cmake, Some(then), cx);
     }
 
     fn begin(
         &mut self,
         kind: BuildKind,
+        cmake: Option<String>,
         then: Option<Box<dyn FnOnce(bool, &mut Context<Self>)>>,
         cx: &mut Context<Self>,
     ) {
@@ -236,6 +255,8 @@ impl BuildPanel {
         self.running = true;
         self.cancelling = false;
         self.last = kind;
+        self.last_cmake = cmake.clone();
+        let clear = std::mem::take(&mut self.files);
         self.outcome = Some(Outcome::Running);
         self.duration_ms = None;
         let request = RequestId::next();
@@ -246,7 +267,7 @@ impl BuildPanel {
             let channel = Channel::new(move |e: BuildEvent| {
                 tx.unbounded_send(e).ok();
             });
-            ops::build::build_run(&host, &w, kind, None, None, request, Vec::new(), channel).await
+            ops::build::build_run(&host, &w, kind, None, cmake, request, clear, channel).await
         });
         self._events = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = rx.next().await {
@@ -262,6 +283,7 @@ impl BuildPanel {
                 let ok = result.as_ref().is_ok_and(|r| r.success);
                 this.request = None;
                 this.duration_ms = result.as_ref().ok().map(|r| r.duration_ms);
+                this.files = message_files(result.as_ref().map_or(&[][..], |r| &r.messages));
                 this.outcome = Some(match &result {
                     _ if this.cancelling => Outcome::Cancelled,
                     Ok(r) if r.success => Outcome::Success,
@@ -348,7 +370,7 @@ impl Render for BuildPanel {
         self.window = Some(window.window_handle());
         self.regroup();
         let p = *theme::palette(cx);
-        let (running, last) = (self.running, self.last);
+        let (running, last, last_cmake) = (self.running, self.last, self.last_cmake.clone());
         let button = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool, cx: &App| {
             div()
                 .id(id)
@@ -373,10 +395,9 @@ impl Render for BuildPanel {
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(
-                button("build-run", "rerun", "Rebuild Last", !running, cx)
-                    .when(!running, |d| d.on_click(cx.listener(move |this, _, _, cx| this.start(last, cx)))),
-            )
+            .child(button("build-run", "rerun", "Rebuild Last", !running, cx).when(!running, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| this.begin(last, last_cmake.clone(), None, cx)))
+            }))
             .child(
                 button("build-stop", "stop", "Stop Build", running, cx)
                     .when(running, |d| d.on_click(cx.listener(|this, _, _, cx| this.stop(cx)))),
