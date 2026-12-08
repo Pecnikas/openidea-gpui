@@ -301,6 +301,7 @@ pub struct AgentPanel {
     /// The pinned request the agent waits for, and which one took the focus.
     permission_focus: FocusHandle,
     focused_permission: Option<(String, u32)>,
+    permission_shown: Option<std::time::Instant>,
     /// Agent Settings, while open in place of the task list: its tab, and the pages read so far.
     pub settings: Option<mcp::SettingsTab>,
     pub agents: Option<agents::AgentsPage>,
@@ -426,6 +427,7 @@ impl AgentPanel {
             changes: None,
             permission_focus: cx.focus_handle(),
             focused_permission: None,
+            permission_shown: None,
             settings: None,
             agents: None,
             _agents_search: None,

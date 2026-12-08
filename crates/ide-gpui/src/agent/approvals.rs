@@ -13,6 +13,10 @@ use ide_agent::{AgentEntry, AgentPermissionOption};
 use ide_core::settings::AgentSecuritySettings;
 use ide_host::ops;
 use ide_workspace::SettingsScope;
+use std::time::{Duration, Instant};
+
+/// Keys pressed just before a request appeared must not answer it.
+const KEY_GRACE: Duration = Duration::from_millis(400);
 
 /// The plain request the shown task waits for: its entry, id, title, command and options.
 pub struct Pending {
@@ -23,13 +27,10 @@ pub struct Pending {
     pub options: Vec<AgentPermissionOption>,
 }
 
-/// The option a key answers with: `1`–`9` the nth, Enter the first allow, Escape the first reject.
+/// The option a key answers with: `1`–`9` the nth, Enter the allow-once option (never an "always" one), Escape the first reject.
 pub fn option_for_key<'a>(options: &'a [AgentPermissionOption], key: &str) -> Option<&'a AgentPermissionOption> {
     match key {
-        "enter" => options
-            .iter()
-            .find(|o| o.kind == "allow_once")
-            .or_else(|| options.iter().find(|o| o.kind.starts_with("allow"))),
+        "enter" => options.iter().find(|o| o.kind == "allow_once"),
         "escape" => options
             .iter()
             .find(|o| o.kind == "reject_once")
@@ -85,12 +86,15 @@ impl AgentPanel {
     /// Answers the pending request with the option `key` names; whether it did.
     pub fn answer_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let (Some(task), Some(pending)) = (self.selected.clone(), self.pending()) else { return false };
+        if self.permission_shown.is_some_and(|at| at.elapsed() < KEY_GRACE) {
+            return false;
+        }
         let Some(option) = option_for_key(&pending.options, key) else { return false };
         self.respond(&task, pending.id, Some(option.id.clone()), cx);
         true
     }
 
-    /// Gives a newly pending request the focus (unless a message is being typed), and the composer the focus back once
+    /// Gives a newly pending request the focus (only from an empty composer, never from the editor or terminal), and the composer the focus back once
     /// it is answered.
     pub(super) fn focus_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.selected.clone().zip(self.pending().map(|p| p.id));
@@ -99,8 +103,10 @@ impl AgentPanel {
         }
         let had = self.permission_focus.is_focused(window);
         self.focused_permission = now.clone();
+        self.permission_shown = now.as_ref().map(|_| Instant::now());
         if now.is_some() {
-            if self.composer.read(cx).value().trim().is_empty() {
+            let typing_here = self.composer.read(cx).focus_handle(cx).is_focused(window);
+            if typing_here && self.composer.read(cx).value().trim().is_empty() {
                 self.permission_focus.focus(window, cx);
             }
         } else if had {
@@ -385,6 +391,7 @@ mod tests {
         let option = |id: &str, kind: &str| AgentPermissionOption { id: id.into(), name: id.into(), kind: kind.into() };
         let options = [option("always", "allow_always"), option("once", "allow_once"), option("no", "reject_once")];
         assert_eq!(option_for_key(&options, "enter").map(|o| o.id.as_str()), Some("once"));
+        assert_eq!(option_for_key(&options[..1], "enter"), None);
         assert_eq!(option_for_key(&options, "escape").map(|o| o.id.as_str()), Some("no"));
         assert_eq!(option_for_key(&options, "1").map(|o| o.id.as_str()), Some("always"));
         assert_eq!(option_for_key(&options, "4"), None);
