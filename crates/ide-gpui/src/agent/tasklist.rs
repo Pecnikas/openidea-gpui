@@ -6,6 +6,8 @@ use super::{AgentPanel, AgentPanelEvent, status_label};
 use crate::ctxpop;
 use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{AgentStatus, AgentTask, Isolation};
@@ -340,6 +342,16 @@ impl AgentPanel {
                             }))
                     })
                     .child(format!("{} \u{b7} {}", group.label(), members.len()))
+                    .when(*group == Group::Interrupted, |d| {
+                        d.child(div().flex_1()).child(
+                            Button::new("agent-resume-all")
+                                .debug_selector(|| "agent-resume-all".into())
+                                .xsmall()
+                                .ghost()
+                                .label("Resume All")
+                                .on_click(cx.listener(|this, _, _, cx| this.resume_all(cx))),
+                        )
+                    })
                     .into_any_element(),
             );
             if !folded {

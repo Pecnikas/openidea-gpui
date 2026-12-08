@@ -8,6 +8,7 @@ pub mod changes;
 mod compose;
 pub mod composer;
 pub mod organize;
+pub mod recovery;
 pub mod replies;
 pub mod status;
 mod tasklist;
@@ -70,6 +71,8 @@ pub enum AgentPanelEvent {
     Counts,
     /// Open a read-only diff of two texts of `path`, with the names of their sides.
     OpenDiff { path: PathBuf, sides: (String, String), names: (String, String) },
+    /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
+    Recovered { interrupted: Vec<String>, resumed: Vec<String> },
 }
 
 /// Image types the composer attaches as images rather than as file references.
@@ -282,6 +285,10 @@ pub struct AgentPanel {
     focused_permission: Option<(String, u32)>,
     /// Command Rules, while open in place of the task list.
     pub rules: Option<approvals::Rules>,
+    /// The task being resumed, the open recovery window menu, and the backend incarnation last reconciled.
+    resuming: Option<String>,
+    pub recovery_menu: Option<(String, Point<Pixels>)>,
+    recovery_instance: Option<String>,
     _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
@@ -386,6 +393,9 @@ impl AgentPanel {
             permission_focus: cx.focus_handle(),
             focused_permission: None,
             rules: None,
+            resuming: None,
+            recovery_menu: None,
+            recovery_instance: None,
             _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
@@ -431,6 +441,7 @@ impl AgentPanel {
                         .update(cx, |this, cx| {
                             this.tasks = tasks;
                             this.error = None;
+                            this.reconcile(cx);
                             cx.notify();
                         })
                         .is_err()
@@ -588,6 +599,7 @@ impl AgentPanel {
             self.context = None;
             self.message_menu = None;
             self.changes = None;
+            self.recovery_menu = None;
         }
         self.menu = None;
         if let Some(id) = &task {
@@ -876,7 +888,14 @@ impl AgentPanel {
 
     /// Stops the selected task's turn.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        let Some(task) = self.selected.clone() else { return };
+        if let Some(task) = self.selected.clone() {
+            self.stop_task(&task, cx);
+        }
+    }
+
+    /// Cancels the turn `task` runs.
+    pub fn stop_task(&mut self, task: &str, cx: &mut Context<Self>) {
+        let task = task.to_owned();
         let call = self.backend.call(cx, move |host, w| async move { ops::agent::agent_cancel(&host, &w, task, None) });
         self.after(call, |_, _, _| {}, cx);
     }
@@ -1182,6 +1201,9 @@ impl AgentPanel {
         let expanded = self.expanded.contains(&(task.to_owned(), index));
         let now = now_ms();
         match entry {
+            AgentEntry::User { recovery: Some(reason), .. } => {
+                base.child(self.recovery_divider(*reason, cx)).into_any_element()
+            }
             AgentEntry::User { text, attachments, images, .. } => base
                 .child(
                     div()
@@ -1664,6 +1686,8 @@ impl Render for AgentPanel {
                     .children(self.background_rows(task, cx))
                     .children(self.context_popover(cx))
                     .children(self.status_line(task, cx))
+                    .children(self.interrupted_banner(task, cx))
+                    .children(self.recovery_window_menu(cx))
                     .into_any_element()
             }
             None => match self.rules_view(cx) {

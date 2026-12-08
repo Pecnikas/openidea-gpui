@@ -173,6 +173,7 @@ impl AgentPanel {
                 }
                 (out, true)
             }
+            Some(AgentEntry::User { recovery: Some(_), .. }) => (Vec::new(), false),
             Some(AgentEntry::User { text, steered, .. }) => {
                 let mut out = Vec::new();
                 if !text.trim().is_empty() {

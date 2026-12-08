@@ -871,3 +871,113 @@ fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAp
     click(a.cx(), "agent-rules-allowed-remove-0");
     until(a.cx(), "no allow rule", |_| security(&backend).allowed_commands.is_empty());
 }
+
+/// #255: turns cut off by closing the window are reported when the project opens again. A balloon offers Resume All
+/// and Review, the Interrupted section offers Resume All, and the task shows a banner with the reason. The banner sets
+/// the task's recovery window; Resume finishes the turn after a divider; Dismiss clears the banner and keeps the
+/// conversation.
+#[gpui_kit::test]
+fn interrupted_tasks_are_reported_resumed_and_dismissed(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let mut slow = Vec::new();
+    for _ in 0..2 {
+        a.update(|p, _, cx| p.select(None, cx));
+        a.send("slow 400");
+        a.wait("running", |p| p.selected_task().is_some_and(|t| t.status == AgentStatus::Running));
+        slow.push(a.task().unwrap().id);
+    }
+    let (resumed, dismissed) = (slow[0].clone(), slow[1].clone());
+    a.update(|p, _, cx| p.select(Some(dismissed.clone()), cx));
+    a.wait("ticks", |p| p.entries.get(&dismissed).is_some_and(|e| replies(e).iter().any(|r| r.contains("tick"))));
+
+    // Close the window during the turns, then open the project again.
+    let project = a.rig.project();
+    a.cx().update(|window, _| window.remove_window());
+    a.cx().run_until_parked();
+    let AgentRig { rig, panel, .. } = a;
+    let common::Rig { dir: _dir, ws: closed, cx: _closed } = rig;
+    drop((closed, panel));
+    let (handle, ws) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Workspace::new(Some(project), window, cx))
+        })
+        .unwrap()
+    });
+    let mut cx2 = VisualTestContext::from_window(handle, cx);
+    let panel = ws.read_with(&cx2, |w, _| w.agent_panel());
+    let overlay = ws.read_with(&cx2, |w, _| w.overlay().clone());
+    let probe = overlay.clone();
+    until(&mut cx2, "the balloon", |cx| probe.read_with(cx, |o, _| !o.balloons().is_empty()));
+    let balloon = overlay.read_with(&cx2, |o, _| {
+        let b = o.balloons()[0];
+        (b.id, b.text.clone(), b.actions.iter().map(|(l, _)| *l).collect::<Vec<_>>())
+    });
+    assert_eq!(balloon.1, "2 agent tasks were interrupted");
+    assert_eq!(balloon.2, ["Resume All", "Review"]);
+    let interrupted = |cx: &VisualTestContext, id: &str| {
+        panel.read_with(cx, |p, _| p.task(id).and_then(|t| t.interrupted.as_ref().map(|i| i.reason)))
+    };
+    assert_eq!(interrupted(&cx2, &resumed), Some(ide_agent::InterruptionReason::WindowClose));
+    assert_eq!(panel.read_with(&cx2, |p, _| p.task(&resumed).map(|t| t.status)), Some(AgentStatus::Ready));
+    cx2.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Agent, window, cx)));
+    rig::refresh(&mut cx2);
+    assert!(rig::shown(&mut cx2, "agent-group-interrupted"));
+    assert!(rig::shown(&mut cx2, "agent-resume-all"));
+
+    // Review shows a task with its banner.
+    let review = overlay.update(&mut cx2, |o, _| o.take_action(balloon.0, 1)).unwrap();
+    cx2.update(|window, cx| review(window, cx));
+    let first = panel.read_with(&cx2, |p, _| p.selected.clone()).expect("Review shows a task");
+    assert!(slow.contains(&first));
+    let probe = panel.clone();
+    until(&mut cx2, "the conversation", |cx| probe.read_with(cx, |p, _| p.entries.contains_key(&first)));
+    rig::refresh(&mut cx2);
+    assert!(rig::shown(&mut cx2, "agent-interrupted"));
+
+    // The banner's window picker sets the task's recovery window.
+    cx2.update(|_, cx| panel.update(cx, |p, cx| p.select(Some(resumed.clone()), cx)));
+    let probe = panel.clone();
+    until(&mut cx2, "the conversation", |cx| probe.read_with(cx, |p, _| p.entries.contains_key(&resumed)));
+    rig::refresh(&mut cx2);
+    click(&mut cx2, "agent-recovery-window");
+    click(&mut cx2, "agent-recovery-window-menu-3");
+    let probe = panel.clone();
+    let id = resumed.clone();
+    until(&mut cx2, "the 1h window", |cx| {
+        probe.read_with(cx, |p, _| p.task(&id).is_some_and(|t| t.recovery_window_mins == Some(60)))
+    });
+
+    // Resume sends the continuation turn, shown as a divider, and the agent finishes it.
+    let before = panel.read_with(&cx2, |p, _| p.entries[&resumed].len());
+    click(&mut cx2, "agent-resume");
+    let probe = panel.clone();
+    let id = resumed.clone();
+    until(&mut cx2, "the resumed turn", |cx| {
+        probe.read_with(cx, |p, _| {
+            p.task(&id).is_some_and(|t| t.status == AgentStatus::Ready && t.interrupted.is_none())
+                && p.entries[&id].len() > before + 1
+        })
+    });
+    let entries = panel.read_with(&cx2, |p, _| p.entries[&resumed].clone());
+    let divider = entries
+        .iter()
+        .position(|e| matches!(e, AgentEntry::User { recovery: Some(ide_agent::InterruptionReason::WindowClose), .. }));
+    let divider = divider.unwrap_or_else(|| panic!("{entries:?}"));
+    assert_eq!(replies(&entries[divider..]), ["Picked up where I left off."]);
+    rig::refresh(&mut cx2);
+    assert!(!rig::shown(&mut cx2, "agent-interrupted"));
+
+    // Dismiss clears the other task's banner and keeps its conversation.
+    cx2.update(|_, cx| panel.update(cx, |p, cx| p.select(Some(dismissed.clone()), cx)));
+    let probe = panel.clone();
+    until(&mut cx2, "the conversation", |cx| probe.read_with(cx, |p, _| p.entries.contains_key(&dismissed)));
+    let kept = panel.read_with(&cx2, |p, _| p.entries[&dismissed].clone());
+    assert!(replies(&kept).iter().any(|r| r.contains("tick")), "{kept:?}");
+    rig::refresh(&mut cx2);
+    click(&mut cx2, "agent-dismiss");
+    let probe = panel.clone();
+    let id = dismissed.clone();
+    until(&mut cx2, "dismissed", |cx| probe.read_with(cx, |p, _| p.task(&id).is_some_and(|t| t.interrupted.is_none())));
+    assert_eq!(panel.read_with(&cx2, |p, _| p.entries[&dismissed].len()), kept.len());
+    assert_eq!(panel.read_with(&cx2, |p, _| p.task(&dismissed).map(|t| t.status)), Some(AgentStatus::Ready));
+}

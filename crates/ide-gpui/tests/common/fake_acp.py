@@ -20,6 +20,8 @@ The first word of a prompt picks what the agent does:
 - `retry [s]`: reports a pending API retry (attempt 2/5, Overloaded), waits `s` seconds (2), then replies.
 - `limits`: reports the account's usage limits (5-hour at 85%, weekly at 12%).
 - `fail`: the prompt fails with an error.
+- The continuation prompt a resumed task sends (it opens with "The previous turn was interrupted") is answered
+  "Picked up where I left off.".
 
 Every session offers slash commands (`/review`, `/explain <topic>`) and three settings (model,
 mode, effort). It can fork a session, roll back turns, and take messages into a running turn (an
@@ -333,6 +335,9 @@ def ask_async(session, rest):
     return slow(session, rest)
 
 
+CONTINUATION = "The previous turn was interrupted"
+
+
 def prompt(message):
     session = message["params"]["sessionId"]
     blocks = message["params"].get("prompt") or []
@@ -387,6 +392,8 @@ def prompt(message):
         update(session, {"sessionUpdate": "usage_update", "used": 150000, "size": 200000,
                          "cost": {"amount": 0.42, "currency": "USD"}})
         say(session, "Counted.")
+    elif text.startswith(CONTINUATION):
+        say(session, "Picked up where I left off.")
     elif word == "fail":
         send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": "scripted failure"}})
         return

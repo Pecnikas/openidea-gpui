@@ -649,6 +649,9 @@ impl Workspace {
                 crate::agent::AgentPanelEvent::OpenDiff { path, sides, names } => {
                     this.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx)
                 }
+                crate::agent::AgentPanelEvent::Recovered { interrupted, resumed } => {
+                    this.agent_recovered(interrupted.clone(), resumed.clone(), cx)
+                }
             }),
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
@@ -2510,6 +2513,41 @@ impl Workspace {
             ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
         });
         self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+    }
+
+    /// Reports the agent tasks a reopened project found interrupted (Resume / Resume All, Review), and those its
+    /// recovery policy resumed (View, Stop / Stop All).
+    fn agent_recovered(&mut self, interrupted: Vec<String>, resumed: Vec<String>, cx: &mut Context<Self>) {
+        let (stopped, resuming) = crate::agent::recovery::report_text(interrupted.len(), resumed.len());
+        let ws = cx.entity().downgrade();
+        let agent = self.agent_panel();
+        type Action = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+        let open = |task: String| -> Action {
+            let ws = ws.clone();
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
+            })
+        };
+        if let (Some(text), Some(first)) = (resuming, resumed.first()) {
+            let (panel, tasks) = (agent.clone(), resumed.clone());
+            let stop: Action = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                panel.update(cx, |p, cx| tasks.iter().for_each(|t| p.stop_task(t, cx)));
+            });
+            let label = if resumed.len() == 1 { "Stop" } else { "Stop All" };
+            self.overlay.update(cx, |o, cx| {
+                o.notify_with(Level::Info, text, vec![("View", open(first.clone())), (label, stop)], cx)
+            });
+        }
+        if let (Some(text), Some(first)) = (stopped, interrupted.first()) {
+            let panel = agent.clone();
+            let resume: Action = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                panel.update(cx, |p, cx| p.resume_all(cx));
+            });
+            let label = if interrupted.len() == 1 { "Resume" } else { "Resume All" };
+            self.overlay.update(cx, |o, cx| {
+                o.offer(Level::Info, text, vec![(label, resume), ("Review", open(first.clone()))], cx)
+            });
+        }
     }
 
     /// The tool windows shown on the left and at the bottom.
