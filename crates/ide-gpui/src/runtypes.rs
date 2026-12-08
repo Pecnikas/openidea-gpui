@@ -1464,7 +1464,9 @@ impl Type {
             let q = &config.extras.params;
             config.is_test = matches!(p(q, "command"), "test" | "nextest" | "bench");
             match p(q, "backtrace") {
-                "" => {}
+                "" => {
+                    config.env.remove("RUST_BACKTRACE");
+                }
                 value => {
                     config.env.insert("RUST_BACKTRACE".into(), value.to_owned());
                 }
@@ -1660,6 +1662,14 @@ mod tests {
         );
         assert_eq!(line(&JAR, &[("jarPath", "app.jar")]).1, ["-jar", "app.jar"]);
         assert_eq!(line(&GRADLE, &[("tasks", "build"), ("wrapper", "true")]).0, "./gradlew");
+    }
+
+    #[test]
+    fn cargo_backtrace_as_in_the_environment_drops_the_variable() {
+        let mut before = config("cargo", "cargo", &[]);
+        before.env.insert("RUST_BACKTRACE".into(), "1".into());
+        let q = [("command", "run"), ("backtrace", "")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        assert!(!CARGO.apply(before, q).env.contains_key("RUST_BACKTRACE"));
     }
 
     #[test]
