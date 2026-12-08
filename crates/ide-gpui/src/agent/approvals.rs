@@ -177,13 +177,8 @@ impl AgentPanel {
         )
     }
 
-    /// Opens (or closes) Command Rules, reading the rules in force.
-    pub fn toggle_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.rules.take().is_some() {
-            cx.notify();
-            return;
-        }
-        self.import = None;
+    /// Reads the rules in force for the Command Rules tab of Agent Settings.
+    pub(super) fn load_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = |placeholder: &'static str, list: RuleList, window: &mut Window, cx: &mut Context<Self>| {
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let sub = cx.subscribe_in(&state, window, move |this, _, e: &InputEvent, window, cx| {

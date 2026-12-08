@@ -842,6 +842,7 @@ fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAp
     // An allow rule approves `echo hi` without asking.
     a.update(|p, _, cx| p.select(None, cx));
     click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-settings-tab-rules");
     a.wait("the rules", |p| p.rules.as_ref().is_some_and(|r| r.security.is_some()));
     click(a.cx(), "agent-rules-allowed-input");
     a.cx().simulate_input("echo *");
@@ -1160,4 +1161,99 @@ fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppC
     drop(probe);
     rig::refresh(a.cx());
     assert!(tab_gone.upgrade().is_none(), "the closed tab's panel is released");
+}
+
+/// The names of the MCP servers the last `session/new` handed the agent.
+fn session_servers(a: &AgentRig) -> Vec<String> {
+    let sessions = a.received("session/new");
+    let last = sessions.last().expect("a session/new");
+    last["params"]["mcpServers"]
+        .as_array()
+        .map(|s| s.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
+
+fn probe(a: &AgentRig, id: &str) -> Option<ide_agent::McpProbeResult> {
+    a.read(|p, _| p.mcp.as_ref().and_then(|m| m.probes.get(id).cloned().flatten()))
+}
+
+/// #257: Agent Settings lists a Project server written into `.openidea/settings.toml` by hand as needing approval,
+/// and a server added from the form; Test lists the scripted server's tools, and is refused until the hand-written one
+/// is turned on. The composer's MCP picker turns a server off for the next task, whose `session/new` leaves it out,
+/// and back on for that task.
+#[gpui_kit::test]
+fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut TestAppContext) {
+    let fake = rig::script("fake_mcp.py");
+    let settings = format!(
+        "[agents.mcpServers.hand]\ntransport = \"stdio\"\nenabled = true\ncommand = \"python3\"\nargs = [{fake:?}]\n"
+    );
+    let mut a = agent_rig(cx, &[(".openidea/settings.toml", settings.as_bytes())], false);
+
+    click(a.cx(), "agent-settings");
+    a.wait("the MCP servers", |p| p.mcp.as_ref().is_some_and(|m| matches!(m.servers, Some(Ok(_)))));
+    let hand = |a: &AgentRig| a.read(|p, _| p.mcp_servers().iter().find(|s| s.name == "hand").cloned());
+    assert!(hand(&a).is_some_and(|s| s.unapproved), "{:?}", hand(&a));
+    assert!(rig::shown(a.cx(), "agent-mcp-server-workspace::hand"));
+
+    // Added from the form, then tested.
+    click(a.cx(), "agent-mcp-add");
+    click(a.cx(), "agent-mcp-form-name");
+    a.cx().simulate_input("fake");
+    click(a.cx(), "agent-mcp-form-command");
+    a.cx().simulate_input("python3");
+    click(a.cx(), "agent-mcp-form-args");
+    a.cx().simulate_input(&ide_gpui::agent::mcp::join_args(&[fake]));
+    click(a.cx(), "agent-mcp-form-save");
+    a.wait("the added server", |p| p.mcp.as_ref().is_some_and(|m| m.form.is_none()));
+    let added = a.read(|p, _| p.mcp_servers().iter().find(|s| s.id == "user::fake").cloned()).expect("the server");
+    assert_eq!((added.command.as_deref(), added.args.len(), added.enabled), (Some("python3"), 1, true));
+    click(a.cx(), "agent-mcp-test-user::fake");
+    a.wait("the probe", |p| p.mcp.as_ref().is_some_and(|m| m.probes.get("user::fake").is_some_and(Option::is_some)));
+    let result = probe(&a, "user::fake").unwrap();
+    assert!(result.ok, "{result:?}");
+    let tools: Vec<_> = result.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tools, ["echo", "add"]);
+
+    // The hand-written server is tested only once turned on, which approves it.
+    click(a.cx(), "agent-mcp-test-workspace::hand");
+    a.wait("the refused probe", |p| {
+        p.mcp.as_ref().is_some_and(|m| m.probes.get("workspace::hand").is_some_and(Option::is_some))
+    });
+    assert!(probe(&a, "workspace::hand").is_some_and(|r| !r.ok), "{:?}", probe(&a, "workspace::hand"));
+    click(a.cx(), "agent-mcp-toggle-workspace::hand");
+    a.wait("the approval", |p| p.mcp_servers().iter().any(|s| s.name == "hand" && !s.unapproved && s.enabled));
+    click(a.cx(), "agent-mcp-test-workspace::hand");
+    a.wait("the second probe", |p| {
+        p.mcp.as_ref().and_then(|m| m.probes.get("workspace::hand")).is_some_and(|r| r.as_ref().is_some_and(|r| r.ok))
+    });
+
+    // Both servers start with a new task.
+    click(a.cx(), "agent-settings");
+    a.new_task("echo one");
+    let servers = session_servers(&a);
+    assert!(servers.iter().any(|s| s == "fake") && servers.iter().any(|s| s == "hand"), "{servers:?}");
+
+    // Turned off in the picker, `fake` is left out of the next task's session.
+    a.update(|p, _, cx| p.select(None, cx));
+    click(a.cx(), "agent-mcp");
+    a.wait("the session's servers", |p| p.session_mcp().is_some());
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-mcp-session-fake");
+    assert_eq!(a.read(|p, _| p.mcp_overrides()), [("fake".to_owned(), false)].into());
+    click(a.cx(), "agent-mcp");
+    a.turn("echo two");
+    let servers = session_servers(&a);
+    assert!(!servers.iter().any(|s| s == "fake") && servers.iter().any(|s| s == "hand"), "{servers:?}");
+    assert_eq!(a.task().unwrap().mcp_overrides, [("fake".to_owned(), false)].into());
+
+    // Back on for that task, and Reset is the defaults again.
+    click(a.cx(), "agent-mcp");
+    a.wait("the session's servers", |p| p.session_mcp().is_some());
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-mcp-session-fake");
+    a.wait("the cleared override", |p| {
+        p.task(p.selected.as_deref().unwrap()).is_some_and(|t| t.mcp_overrides.is_empty())
+    });
+    let (on, all) = a.read(|p, _| ide_gpui::agent::mcp::session_counts(&p.session_mcp().unwrap()));
+    assert_eq!((on, a.read(|p, _| p.mcp_button_label())), (all, format!("MCP {all}/{all}")));
 }

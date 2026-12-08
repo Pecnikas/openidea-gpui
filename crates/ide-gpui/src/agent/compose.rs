@@ -294,6 +294,7 @@ impl AgentPanel {
             base: (self.isolation == Isolation::Worktree).then(|| self.base.clone()).flatten(),
             skill_overrides: std::mem::take(&mut self.new_skills),
             memory_overrides: Some(std::mem::take(&mut self.new_memory)).filter(|m| !m.is_empty()),
+            mcp_overrides: std::mem::take(&mut self.new_mcp),
             idle,
             ..Default::default()
         }

@@ -8,6 +8,7 @@ pub mod changes;
 mod compose;
 pub mod composer;
 mod external;
+pub mod mcp;
 pub mod organize;
 pub mod recovery;
 pub mod replies;
@@ -202,6 +203,8 @@ pub enum Picker {
     Config(usize),
     /// The branch a worktree task starts from.
     Branch,
+    /// The MCP servers of the session.
+    Mcp,
 }
 
 pub struct AgentPanel {
@@ -224,6 +227,9 @@ pub struct AgentPanel {
     /// Skill and memory choices for the next new task.
     new_skills: BTreeMap<String, AgentSkillMode>,
     new_memory: AgentMemoryOverrides,
+    new_mcp: BTreeMap<String, bool>,
+    /// The configured MCP servers and whether the IDE's own runs, for the composer's MCP picker.
+    pub mcp_catalog: Option<(Vec<ide_agent::McpServer>, bool)>,
     /// The window's subscription to the project's agent events.
     subscriber: Option<String>,
     _events: Option<Task<()>>,
@@ -289,7 +295,9 @@ pub struct AgentPanel {
     /// The pinned request the agent waits for, and which one took the focus.
     permission_focus: FocusHandle,
     focused_permission: Option<(String, u32)>,
-    /// Command Rules, while open in place of the task list.
+    /// Agent Settings, while open in place of the task list: its tab, and the pages read so far.
+    pub settings: Option<mcp::SettingsTab>,
+    pub mcp: Option<mcp::McpPage>,
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
     pub import: Option<external::ImportState>,
@@ -362,6 +370,8 @@ impl AgentPanel {
             memory: None,
             new_skills: BTreeMap::new(),
             new_memory: AgentMemoryOverrides::default(),
+            new_mcp: BTreeMap::new(),
+            mcp_catalog: None,
             subscriber: None,
             _events: None,
             focus: cx.focus_handle(),
@@ -402,6 +412,8 @@ impl AgentPanel {
             changes: None,
             permission_focus: cx.focus_handle(),
             focused_permission: None,
+            settings: None,
+            mcp: None,
             rules: None,
             import: None,
             pinned: None,
@@ -971,6 +983,7 @@ impl AgentPanel {
         match picker {
             Picker::Providers => self.load_providers(cx),
             Picker::Config(_) | Picker::Branch => {}
+            Picker::Mcp => self.load_mcp(cx),
             Picker::Skills => {
                 let call =
                     self.backend.call(cx, |host, w| async move { ops::agent::agent_skills_list(&host, &w).await });
@@ -1170,6 +1183,7 @@ impl AgentPanel {
                     })
                     .collect(),
             },
+            Some(Picker::Mcp) => self.mcp_picker_rows(cx),
             Some(Picker::Branch) => {
                 let current = self.base.clone().or_else(|| self.branches.as_ref().and_then(|b| b.first().cloned()));
                 self.branches
@@ -1663,8 +1677,8 @@ impl Render for AgentPanel {
                         }),
                     None if self.pinned.is_some() => d.child(div().flex_1().text_color(p.fg_muted).child("Agent task")),
                     None => d
-                        .child(div().flex_1().text_color(p.fg_strong).child(if self.rules.is_some() {
-                            "Command Rules"
+                        .child(div().flex_1().text_color(p.fg_strong).child(if self.settings.is_some() {
+                            "Agent Settings"
                         } else if self.import.is_some() {
                             "Import Sessions"
                         } else {
@@ -1684,9 +1698,9 @@ impl Render for AgentPanel {
                                 .on_click(cx.listener(|this, _, window, cx| this.toggle_import(window, cx))),
                         )
                         .child(
-                            icon_button("agent-settings", "settings", "Command Rules", cx)
-                                .when(self.rules.is_some(), |d| d.bg(p.toolbar_hover))
-                                .on_click(cx.listener(|this, _, window, cx| this.toggle_rules(window, cx))),
+                            icon_button("agent-settings", "settings", "Agent Settings", cx)
+                                .when(self.settings.is_some(), |d| d.bg(p.toolbar_hover))
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
                         ),
                 }
             });
@@ -1732,8 +1746,8 @@ impl Render for AgentPanel {
                 .text_color(p.fg_muted)
                 .child(if self.tasks.is_empty() { "Loading\u{2026}" } else { "This task was deleted." })
                 .into_any_element(),
-            None => match self.rules_view(cx) {
-                Some(rules) => rules,
+            None => match self.settings_view(window, cx) {
+                Some(settings) => settings,
                 None => match self.import_view(window, cx) {
                     Some(import) => import,
                     None => self.task_list(cx),
@@ -1836,31 +1850,49 @@ impl Render for AgentPanel {
                     .items_center()
                     .gap_1()
                     .child(
-                        Button::new("agent-attach")
-                            .debug_selector(|| "agent-attach".into())
-                            .small()
-                            .ghost()
-                            .label("Attach\u{2026}")
-                            .tooltip("Reference files or attach images")
-                            .on_click(cx.listener(|this, _, window, cx| this.pick_attachments(window, cx))),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Button::new("agent-attach")
+                                    .debug_selector(|| "agent-attach".into())
+                                    .small()
+                                    .ghost()
+                                    .label("Attach\u{2026}")
+                                    .tooltip("Reference files or attach images")
+                                    .on_click(cx.listener(|this, _, window, cx| this.pick_attachments(window, cx))),
+                            )
+                            .child(
+                                Button::new("agent-skills")
+                                    .debug_selector(|| "agent-skills".into())
+                                    .small()
+                                    .ghost()
+                                    .label("Skills")
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Skills, cx))),
+                            )
+                            .child(
+                                Button::new("agent-memory")
+                                    .debug_selector(|| "agent-memory".into())
+                                    .small()
+                                    .ghost()
+                                    .label("Memory")
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Memory, cx))),
+                            )
+                            .child(
+                                Button::new("agent-mcp")
+                                    .debug_selector(|| "agent-mcp".into())
+                                    .small()
+                                    .ghost()
+                                    .label(self.mcp_button_label())
+                                    .tooltip("MCP servers for this session")
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Mcp, cx))),
+                            ),
                     )
-                    .child(
-                        Button::new("agent-skills")
-                            .debug_selector(|| "agent-skills".into())
-                            .small()
-                            .ghost()
-                            .label("Skills")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Skills, cx))),
-                    )
-                    .child(
-                        Button::new("agent-memory")
-                            .debug_selector(|| "agent-memory".into())
-                            .small()
-                            .ghost()
-                            .label("Memory")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Memory, cx))),
-                    )
-                    .child(div().flex_1())
                     .when(shell, |d| {
                         d.child(
                             Button::new("agent-shell-stop")
