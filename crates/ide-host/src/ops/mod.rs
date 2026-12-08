@@ -56,6 +56,7 @@ pub mod web;
 pub mod xcode_bsp;
 pub mod xcode_clean;
 pub mod xcode_files;
+pub mod yaml;
 
 use crate::Host;
 use ide_core::{IdeError, IdeResult};

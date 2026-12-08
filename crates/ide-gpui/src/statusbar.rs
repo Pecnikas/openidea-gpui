@@ -17,7 +17,9 @@ use crate::workspace::Workspace;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{IdeEvent, TaskId};
+use ide_core::{DocId, IdeEvent, TaskId};
+use ide_host::ops::yaml::SchemaChoice;
+use ide_lsp::{NO_SCHEMA_URL, YamlSchema};
 use ide_text::LineEnding;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -25,6 +27,11 @@ use std::time::Duration;
 const DONE_LINGER: Duration = Duration::from_millis(600);
 /// A task that ends sooner (a language server's work per keystroke) never reaches the bar.
 const SHOW_DELAY: Duration = Duration::from_millis(500);
+/// The YAML server may still be starting: the schema widget asks again this often, this many times.
+const SCHEMA_RETRY: Duration = Duration::from_secs(2);
+const SCHEMA_TRIES: u32 = 30;
+/// Rows of the schema popup; the filter finds the rest.
+const SCHEMA_ROWS: usize = 60;
 const ENCODINGS: [(&str, &str); 12] = [
     ("utf-8", "UTF-8"),
     ("utf-16le", "UTF-16LE"),
@@ -53,6 +60,7 @@ pub enum Item {
     LineEnding,
     Encoding,
     Indent,
+    Schema,
     ReadOnly,
     Branch,
 }
@@ -67,18 +75,20 @@ impl Item {
             Item::LineEnding => 30,
             Item::Encoding => 40,
             Item::Indent => 50,
+            Item::Schema => 52,
             Item::ReadOnly => 55,
             Item::Branch => 60,
         }
     }
 
-    const ALL: [Item; 8] = [
+    const ALL: [Item; 9] = [
         Item::Servers,
         Item::Tasks,
         Item::Caret,
         Item::LineEnding,
         Item::Encoding,
         Item::Indent,
+        Item::Schema,
         Item::ReadOnly,
         Item::Branch,
     ];
@@ -91,6 +101,7 @@ impl Item {
             Item::LineEnding => "line-ending",
             Item::Encoding => "encoding",
             Item::Indent => "indent",
+            Item::Schema => "schema",
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
         }
@@ -119,6 +130,18 @@ pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -
     out
 }
 
+/// The JSON Schema widget of a YAML document: the schemas yaml-language-server validates it with.
+struct SchemaInfo {
+    doc: DocId,
+    /// `None` until the server answers.
+    label: Option<String>,
+    /// Every schema the server knows (the document's first) and the file's own choice, read when
+    /// the popup opens.
+    all: Vec<YamlSchema>,
+    chosen: Option<String>,
+    tries: u32,
+}
+
 struct Task {
     id: TaskId,
     title: String,
@@ -140,6 +163,7 @@ pub struct StatusBar {
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    schema: Option<SchemaInfo>,
     /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
     typescript: Option<String>,
     _subscription: Subscription,
@@ -157,6 +181,14 @@ impl StatusBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, _, cx| {
+            // Diagnostics follow a schema the server just loaded or a changed choice.
+            if let BackendEvent::Ide(IdeEvent::Diagnostics { path, .. }) = event
+                && let Some(view) = this.view(cx)
+                && &**path == view.read(cx).path.as_path()
+                && this.schema.as_ref().is_some_and(|s| s.doc == view.read(cx).doc)
+            {
+                this.fetch_schema(cx);
+            }
             if let BackendEvent::Ide(IdeEvent::Task { id, title, message, fraction, done, cancellable }) = event {
                 this.upsert(
                     Task {
@@ -190,6 +222,7 @@ impl StatusBar {
             tasks: Vec::new(),
             open: None,
             more: false,
+            schema: None,
             typescript: None,
             _subscription: subscription,
         }
@@ -336,6 +369,11 @@ impl StatusBar {
             Item::Indent => {
                 v.map(|v| crate::outline::indent_label(v.indent.tab_size.min(255) as u8, v.indent.insert_spaces))
             }
+            Item::Schema => {
+                let v = v?;
+                let info = self.schema.as_ref().filter(|s| s.doc == v.doc && v.language == "yaml")?;
+                info.label.clone()
+            }
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
@@ -449,6 +487,110 @@ impl StatusBar {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Asks the YAML server for the schemas of the active document when it is a new one.
+    fn follow_schema(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else { return };
+        let (doc, yaml) = {
+            let v = view.read(cx);
+            (v.doc, v.language == "yaml")
+        };
+        if !yaml || self.schema.as_ref().is_some_and(|s| s.doc == doc) {
+            return;
+        }
+        self.schema = Some(SchemaInfo { doc, label: None, all: Vec::new(), chosen: None, tries: 0 });
+        self.fetch_schema(cx);
+    }
+
+    fn fetch_schema(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.schema.as_ref().map(|s| s.doc) else { return };
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ide_host::ops::yaml::schemas(&host, &w, doc, false).await });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let retry = this
+                .update(cx, |this, cx| {
+                    let Some(info) = this.schema.as_mut().filter(|s| s.doc == doc) else { return false };
+                    match found {
+                        Ok(Some(schemas)) => {
+                            info.label = Some(schema_label(&schemas));
+                            cx.notify();
+                            false
+                        }
+                        // The server is not running yet.
+                        Ok(None) if info.tries < SCHEMA_TRIES => {
+                            info.tries += 1;
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+                .unwrap_or(false);
+            if retry {
+                cx.background_executor().timer(SCHEMA_RETRY).await;
+                this.update(cx, |this, cx| this.fetch_schema(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Reads every schema and the file's own choice for the popup.
+    fn open_schemas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else { return };
+        let (doc, path) = {
+            let v = view.read(cx);
+            (v.doc, v.path.clone())
+        };
+        self.search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.toggle(Item::Schema, cx);
+        if self.open != Some(Item::Schema) {
+            return;
+        }
+        let task = self.backend.call(cx, move |host, w| async move {
+            let chosen = ide_host::ops::yaml::chosen_schema(&host, &w, &path);
+            let all = ide_host::ops::yaml::schemas(&host, &w, doc, true).await?.unwrap_or_default();
+            Ok((all, chosen))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((all, chosen)) = task.await {
+                this.update(cx, |this, cx| {
+                    if let Some(info) = this.schema.as_mut().filter(|s| s.doc == doc) {
+                        info.all = all;
+                        info.chosen = chosen;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn choose_schema(&mut self, choice: SchemaChoice, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+        let Some(view) = self.view(cx) else { return };
+        let path = view.read(cx).path.clone();
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ide_host::ops::yaml::choose_schema(&host, &w, &path, choice) });
+        let overlay = self.overlay.clone();
+        cx.spawn(async move |this, cx| match task.await {
+            // The server reads its settings again; the widget follows its next diagnostics.
+            Ok(()) => {
+                cx.background_executor().timer(SCHEMA_RETRY).await;
+                this.update(cx, |this, cx| this.fetch_schema(cx)).ok();
+            }
+            Err(e) => overlay.update(cx, |o, cx| {
+                o.notify(Level::Error, format!("Cannot change the JSON schema: {}", e.message), cx)
+            }),
+        })
+        .detach();
+    }
+
     fn set_indent(&mut self, indent: Indent, cx: &mut Context<Self>) {
         self.open = None;
         if let Some(view) = self.view(cx) {
@@ -543,6 +685,7 @@ impl StatusBar {
                     });
                     this.toggle(item, cx)
                 }
+                Item::Schema => this.open_schemas(window, cx),
                 _ => this.toggle(item, cx),
             }))
     }
@@ -679,6 +822,47 @@ impl StatusBar {
                     }))
                     .into_any_element()
             }
+            Item::Schema => {
+                let info = self.schema.as_ref().filter(|s| Some(s.doc) == v.map(|v| v.doc))?;
+                let query = self.search.read(cx).value().trim().to_lowercase();
+                let none = info.chosen.as_deref() == Some(NO_SCHEMA_URL);
+                let matching: Vec<&YamlSchema> = info
+                    .all
+                    .iter()
+                    .filter(|s| s.label().to_lowercase().contains(&query) || s.uri.to_lowercase().contains(&query))
+                    .collect();
+                let more = matching.len().saturating_sub(SCHEMA_ROWS);
+                frame(320., cx)
+                    .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
+                    .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
+                    .when(info.chosen.is_some(), |d| {
+                        d.child(
+                            row("schema-automatic".into(), "Automatic".into(), false, cx).on_click(
+                                cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::Automatic, cx)),
+                            ),
+                        )
+                    })
+                    .child(
+                        row("schema-none".into(), "No JSON Schema".into(), none, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::NoSchema, cx))),
+                    )
+                    .child(popup_rule(cx))
+                    .children(matching.into_iter().take(SCHEMA_ROWS).enumerate().map(|(i, s)| {
+                        let choice = SchemaChoice::Schema { name: s.label(), uri: s.uri.clone() };
+                        row(format!("schema-{i}"), s.label(), s.used_for_current_file && !none, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose_schema(choice.clone(), cx)))
+                    }))
+                    .when(more > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(8.))
+                                .py(px(4.))
+                                .text_color(p.fg_muted)
+                                .child(format!("{more} more: type to filter")),
+                        )
+                    })
+                    .into_any_element()
+            }
             Item::Tasks => {
                 let rows: Vec<_> = self
                     .tasks
@@ -764,8 +948,18 @@ fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
         .child(div().h_full().w(width * fraction.clamp(0., 1.)).rounded(px(2.)).bg(p.accent))
 }
 
+/// The widget's text for the schemas a document is validated with.
+fn schema_label(schemas: &[YamlSchema]) -> String {
+    match schemas {
+        [] => "No JSON schema".to_owned(),
+        [one] => format!("Schema: {}", one.label()),
+        [first, rest @ ..] => format!("Schema: {} +{}", first.label(), rest.len()),
+    }
+}
+
 impl Render for StatusBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_schema(cx);
         let p = *theme::palette(cx);
         let view = self.view(cx);
         let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
@@ -897,6 +1091,18 @@ impl Render for StatusBar {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn the_schema_widget_names_the_first_schema() {
+        let schema = |name: &str| YamlSchema {
+            uri: format!("https://x/{name}.json"),
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        assert_eq!(schema_label(&[]), "No JSON schema");
+        assert_eq!(schema_label(&[schema("GitHub Workflow")]), "Schema: GitHub Workflow");
+        assert_eq!(schema_label(&[schema("Kubernetes"), schema("Other")]), "Schema: Kubernetes +1");
+    }
 
     #[test]
     fn the_lowest_priorities_overflow_first_and_empty_items_take_no_room() {

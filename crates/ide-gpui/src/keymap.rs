@@ -142,6 +142,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-u", ToggleCase, ed),
         KeyBinding::new("shift-enter", StartNewLine, ed),
         KeyBinding::new("cmd-shift-v", PasteFromHistory, ed),
+        // editor.copyReference
+        KeyBinding::new("cmd-alt-shift-c", CopyReference, ed),
         // code.addCaretNextOccurrence, selectAllOccurrences, addCaretsToLineEnds
         KeyBinding::new("ctrl-g", AddNextOccurrence, ed),
         KeyBinding::new("ctrl-cmd-g", SelectAllOccurrences, ed),
