@@ -224,7 +224,6 @@ impl Bundle {
                     done,
                     cancellable: !done,
                 };
-                sink.emit(progress(Some("bundle install".into()), false));
                 let mut c = command(&bundle, &env, &dir, &gemfile, &["install"]);
                 // Its own process group, so Cancel also stops the compilers a native extension runs.
                 ide_core::process::own_group(&mut c);
@@ -233,6 +232,8 @@ impl Bundle {
                     .stderr(Stdio::piped())
                     .spawn()
                     .map_err(|e| ide_core::IdeError::internal(format!("Cannot run {}: {e}", bundle.display())))?;
+                // The task shows once Bundler runs: a failed start leaves no task behind.
+                sink.emit(progress(Some("bundle install".into()), false));
                 let child_id = child.id();
                 let cancelled = Arc::new(AtomicBool::new(false));
                 let flag = cancelled.clone();

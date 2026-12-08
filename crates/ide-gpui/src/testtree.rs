@@ -948,7 +948,7 @@ impl LineParser for JvmParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         let mut events = Vec::new();
         let totals = |run: u32, failed: u32, skipped: u32| Event::Summary {
-            passed: run.saturating_sub(failed + skipped),
+            passed: run.saturating_sub(failed.saturating_add(skipped)),
             failed,
             skipped,
             ms: None,
@@ -1330,16 +1330,24 @@ fn seconds_ms(d: Option<f64>) -> Option<f64> {
     d.map(|d| (d * 1_000_000.).round() / 1000.)
 }
 
+/// The most a reporter record may hold: a test's path is nested groups, a record one line of JSON.
+const MAX_RECORD: usize = 1 << 20;
+const MAX_PATH_DEPTH: usize = 64;
+
 fn from_record(json: &str) -> Vec<Event> {
+    if json.len() > MAX_RECORD {
+        return Vec::new();
+    }
     let Ok(r) = serde_json::from_str::<Record>(json) else { return Vec::new() };
     if r.t == "summary" {
-        let failed = r.failures.unwrap_or(0) + r.errors.unwrap_or(0);
+        let failed = r.failures.unwrap_or(0).saturating_add(r.errors.unwrap_or(0));
         let skipped = r.skips.unwrap_or(0);
-        let passed = r.passed.unwrap_or_else(|| r.runs.unwrap_or(0).saturating_sub(failed + skipped));
+        let passed = r.passed.unwrap_or_else(|| r.runs.unwrap_or(0).saturating_sub(failed.saturating_add(skipped)));
         return vec![Event::Summary { passed, failed, skipped, ms: seconds_ms(r.d) }];
     }
     let path = match (r.p, r.c, r.n) {
-        (Some(p), ..) if !p.is_empty() => p,
+        (Some(p), ..) if !p.is_empty() && p.len() <= MAX_PATH_DEPTH => p,
+        (Some(_), ..) => return Vec::new(),
         (None, Some(c), Some(n)) => vec![c, n],
         _ => return Vec::new(),
     };
@@ -1458,8 +1466,8 @@ impl LineParser for RubyParser {
             self.section = None;
             let n = |i: usize| m[i].parse::<u32>().unwrap_or(0);
             let (runs, failures, errors, skips) = (n(1), n(2), n(3), n(4));
-            let failed = failures + errors;
-            let passed = runs.saturating_sub(failed + skips);
+            let failed = failures.saturating_add(errors);
+            let passed = runs.saturating_sub(failed.saturating_add(skips));
             events.push(Event::Summary { passed, failed, skipped: skips, ms: self.finished });
             return events;
         }
@@ -3096,6 +3104,18 @@ RuntimeError: boom
         assert_eq!(args(cfg("rake", "rake", &["test", "TESTOPTS=--verbose"])), ["test", "TESTOPTS=--verbose"]);
         assert_eq!(args(cfg("ruby", "ruby", &["-Itest", "t.rb"])), ["-Itest", "t.rb", "-v"]);
         assert_eq!(args(cfg("rspec", "rspec", &[])), Vec::<String>::new());
+    }
+
+    #[test]
+    fn malformed_records_neither_overflow_nor_nest_without_end() {
+        let big =
+            format!("{{\"t\":\"summary\",\"runs\":1,\"failures\":{},\"errors\":1,\"skips\":{}}}", u32::MAX, u32::MAX);
+        match from_record(&big).as_slice() {
+            [Event::Summary { passed, failed, .. }] => assert_eq!((*passed, *failed), (0, u32::MAX)),
+            other => panic!("{}", other.len()),
+        }
+        let deep = format!("{{\"t\":\"start\",\"p\":{:?}}}", vec!["g"; 10_000]);
+        assert!(from_record(&deep).is_empty());
     }
 
     #[test]
