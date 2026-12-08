@@ -1372,3 +1372,93 @@ const RUBY: Checks = Checks {
 async fn ruby() {
     smoke("ruby", RUBY).await;
 }
+
+const C: Checks = Checks {
+    fixture: "c-app",
+    files: &[],
+    warm_up: Duration::from_secs(60),
+    definition: (
+        at("src/main.c", "hashes[i] = hash(1469598103934665603ULL", "hash"),
+        at("src/main.c", "static uint64_t hash(uint64_t h", "hash"),
+    ),
+    references: (at("src/main.c", "static uint64_t mix(", "mix"), &["src/main.c"]),
+    hover: (at("src/main.c", "h = mix(h,", "mix"), "static uint64_t mix(uint64_t h, unsigned char byte)"),
+    completion: (typed("src/main.c", "uint64_t value = hashes[0];", "    value = mi"), "mix"),
+    quick_fix: QuickFix {
+        // clang's own fix-it, as clangd publishes it.
+        typed: typed("src/main.c", "uint64_t value = hashes[0];", "    value = value + 1"),
+        diagnostic: "Expected ';' after expression",
+        fix: Some(("insert ';'", "value = value + 1;")),
+    },
+    intention: Some((
+        // Not a whole initializer or right-hand side: clangd offers no extraction there.
+        at("src/main.c", "int environment_ok = getenv(\"PATH\")", "getenv(\"PATH\") != NULL"),
+        "Extract subexpression to variable",
+    )),
+    // c-app has no `.clang-format`: clangd falls back to LLVM style, two-space indents.
+    format: (typed("src/main.c", "uint64_t value = hashes[0];", "    value  =value+1;"), "  value = value + 1;"),
+    indent: Indent::Spaces(4),
+    rename: Some((at("src/main.c", "static uint64_t mix(", "mix"), "mix_byte", &["src/main.c"])),
+    signature: Some((typed("src/main.c", "uint64_t value = hashes[0];", "    hash("), "const char *s")),
+    outline: ("src/main.c", &["mix", "hash", "main"]),
+    // The app starts clangd with `--header-insertion=never`: completion adds no `#include`.
+    auto_import: None,
+    organize_imports: None,
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs clangd"]
+async fn c() {
+    smoke("c", C).await;
+}
+
+const CPP: Checks = Checks {
+    fixture: "cpp-cmake",
+    // The flags CMake's `compile_commands.json` would give, without configuring the project.
+    files: &[("compile_flags.txt", "-std=c++17\n-Iinclude\n")],
+    warm_up: Duration::from_secs(90),
+    definition: (
+        at("src/main.cpp", "double length = square.perimeter();", "perimeter"),
+        at("src/shapes.cpp", "double Polygon::perimeter() const", "perimeter"),
+    ),
+    references: (
+        at("include/shapes/shapes.h", "void add(Point point);", "add"),
+        &["include/shapes/shapes.h", "src/main.cpp", "src/shapes.cpp"],
+    ),
+    hover: (at("src/main.cpp", "double length = square.perimeter();", "perimeter"), "double perimeter() const"),
+    completion: (typed("src/main.cpp", "double length = square.perimeter();", "    square."), "size"),
+    quick_fix: QuickFix {
+        // clang's typo correction, as clangd publishes it.
+        typed: typed("src/main.cpp", "double length = square.perimeter();", "    double other = lenght;"),
+        diagnostic: "Use of undeclared identifier 'lenght'",
+        fix: Some(("change 'lenght' to 'length'", "double other = length;")),
+    },
+    intention: Some((
+        // Not a whole initializer or right-hand side: clangd offers no extraction there.
+        at("src/shapes.cpp", "return std::hypot(a.x - b.x", "a.x - b.x"),
+        "Extract subexpression to variable",
+    )),
+    format: (
+        typed("src/main.cpp", "double length = square.perimeter();", "    double  doubled=length*2;"),
+        "    double doubled = length * 2;",
+    ),
+    indent: Indent::Spaces(4),
+    rename: Some((
+        at("include/shapes/shapes.h", "double perimeter() const;", "perimeter"),
+        "circumference",
+        &["include/shapes/shapes.h", "src/main.cpp", "src/shapes.cpp"],
+    )),
+    signature: Some((typed("src/main.cpp", "double length = square.perimeter();", "    shapes::distance("), "Point a")),
+    outline: ("include/shapes/shapes.h", &["shapes", "Point", "Polygon", "add", "perimeter"]),
+    auto_import: None,
+    organize_imports: None,
+    // clangd does not update `#include`s when a file moves.
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs clangd"]
+async fn cpp() {
+    smoke("cpp", CPP).await;
+}

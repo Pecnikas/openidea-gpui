@@ -1,7 +1,7 @@
-//! C and C++ with the real tools: CMake projects that configure and reload by themselves, and builds of the
-//! selected target with their problems.
+//! C and C++ with the real tools: CMake projects that configure and reload by themselves, builds of the
+//! selected target with their problems, and clangd's code intelligence on `fixtures/cpp-cmake`.
 //!
-//! Needs `cmake` and a C++ compiler on PATH; the tests that use them are ignored by default:
+//! Needs `cmake`, a C++ compiler and `clangd` on PATH; the tests that use them are ignored by default:
 //! `cargo test -p ide-gpui --test cpp -- --ignored --test-threads 1`.
 
 mod common;
@@ -10,8 +10,11 @@ use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
 use ide_build::compile::BuildKind;
 use ide_gpui::build::BuildPanel;
+use ide_gpui::editor::DocView;
 use ide_gpui::run::Run;
 use ide_run::RunConfig;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp)\n";
 const MAIN: &[u8] = b"#include <cstdio>\n\nint main() {\n    std::puts(\"hello from app\");\n    return 0;\n}\n";
@@ -148,4 +151,320 @@ fn running_a_target_builds_only_it_and_fixed_problems_go_away(cx: &mut TestAppCo
     assert!(!outcome.contains("error"), "{outcome}");
     assert!(std::fs::metadata(&object).unwrap().modified().unwrap() > before, "recompiled");
     let _ = run_text(&rig, 0);
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if from.is_dir() {
+            std::fs::create_dir_all(&to).unwrap();
+            copy_dir(&from, &to);
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
+/// A copy of `fixtures/cpp-cmake`, trusted, with the keymap bound.
+fn fixture_project(cx: &mut TestAppContext) -> (Rig, PathBuf) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cpp-cmake");
+    let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    (rig, root)
+}
+
+fn open_focused(rig: &mut Rig, file: &Path) -> Entity<DocView> {
+    let f = file.to_path_buf();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(f.clone(), None, window, cx)));
+    let (ws, want) = (rig.ws.clone(), file.to_path_buf());
+    until(rig, "the file", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    view
+}
+
+fn text_of(rig: &Rig, view: &Entity<DocView>) -> String {
+    view.read_with(&rig.cx, |v, cx| v.text(cx))
+}
+
+/// Selects `len` bytes `into` bytes after the first `text` in `view`.
+fn select_in(rig: &mut Rig, view: &Entity<DocView>, text: &str, into: usize, len: usize) {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = text_of(rig, view).find(text).unwrap_or_else(|| panic!("{text:?} not in the file")) + into;
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.dismiss_lsp_overlays(cx);
+        s.set_selected_range(at..at + len, cx);
+        s.focus(window, cx);
+    });
+}
+
+/// Types `text` after the first line of `view` containing `after`.
+fn type_line(rig: &mut Rig, view: &Entity<DocView>, after: &str, text: &str) {
+    let current = text_of(rig, view);
+    let start = current.find(after).unwrap_or_else(|| panic!("{after:?} not in the file"));
+    let end = start + current[start..].find('\n').unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.dismiss_lsp_overlays(cx);
+        s.set_selected_range(end..end, cx);
+        s.insert(format!("\n{text}"), window, cx);
+    });
+    rig.cx.run_until_parked();
+}
+
+/// Deletes the first line of `view` that is exactly `line`.
+fn delete_line(rig: &mut Rig, view: &Entity<DocView>, line: &str) {
+    let current = text_of(rig, view);
+    let start = current.find(&format!("\n{line}\n")).unwrap_or_else(|| panic!("{line:?} not in the file"));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(start..start + line.len() + 1, cx);
+        s.replace("", window, cx);
+    });
+    rig.cx.run_until_parked();
+}
+
+fn diagnostics(rig: &Rig, file: &Path) -> Vec<String> {
+    rig.ws.read_with(&rig.cx, |w, cx| {
+        w.intel().read(cx).diagnostics_for(file).iter().map(|d| d.message.clone()).collect()
+    })
+}
+
+fn wait_diagnostic(rig: &mut Rig, file: &Path, message: &'static str) -> ide_core::Pos {
+    let (ws, f) = (rig.ws.clone(), file.to_path_buf());
+    until(rig, message, move |cx| {
+        ws.read_with(cx, |w, cx| w.intel().read(cx).diagnostics_for(&f).iter().any(|d| d.message.contains(message)))
+    });
+    rig.ws.read_with(&rig.cx, |w, cx| {
+        w.intel().read(cx).diagnostics_for(file).iter().find(|d| d.message.contains(message)).unwrap().range.start
+    })
+}
+
+/// Dispatches `action` every few seconds (the server may still be indexing) until `done`.
+fn ask_until(
+    rig: &mut Rig,
+    what: &str,
+    action: impl gpui_kit::Action + Clone,
+    mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool,
+) {
+    let mut asked = Instant::now() - Duration::from_secs(60);
+    until(rig, what, move |cx| {
+        if asked.elapsed() > Duration::from_secs(3) {
+            cx.dispatch_action(action.clone());
+            asked = Instant::now();
+        }
+        done(cx)
+    });
+}
+
+fn caret_line(rig: &Rig) -> Option<(PathBuf, u32)> {
+    rig.ws.read_with(&rig.cx, |w, cx| {
+        let v = w.active_editor(cx)?;
+        let v = v.read(cx);
+        let s = v.state.read(cx);
+        Some((v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1))
+    })
+}
+
+/// Runs `f` on the host and waits for its answer.
+fn ask<T: Send + 'static, F: std::future::Future<Output = ide_core::IdeResult<T>> + Send + 'static>(
+    rig: &mut Rig,
+    f: impl FnOnce(std::sync::Arc<ide_host::Host>, std::sync::Arc<str>) -> F + Send + 'static,
+) -> ide_core::IdeResult<T> {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sink = answer.clone();
+    rig.cx.update(|_, cx| {
+        let task = backend.call_trusted(cx, f);
+        cx.spawn(async move |_| *sink.borrow_mut() = Some(task.await)).detach();
+    });
+    until(rig, "the host's answer", |_| answer.borrow().is_some());
+    answer.borrow_mut().take().unwrap()
+}
+
+#[gpui_kit::test]
+#[ignore = "needs clangd, cmake and a C++ compiler"]
+fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_project(cx: &mut TestAppContext) {
+    use ide_core::{Pos, RequestId};
+    use ide_gpui::lsp::IntelEvent;
+    let (mut rig, root) = fixture_project(cx);
+    let (main, header, shapes) =
+        (root.join("src/main.cpp"), root.join("include/shapes/shapes.h"), root.join("src/shapes.cpp"));
+    // The project configures itself: clangd reads build/compile_commands.json.
+    wait_config(&mut rig, "cmake-application", "app");
+    assert!(root.join("build/compile_commands.json").is_file());
+
+    // A compile error is a problem of its file, and goes away once fixed.
+    let view = open_focused(&mut rig, &main);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    type_line(&mut rig, &view, "double length = square.perimeter();", "    int broken = undefined_name;");
+    wait_diagnostic(&mut rig, &main, "undeclared identifier 'undefined_name'");
+    delete_line(&mut rig, &view, "    int broken = undefined_name;");
+    let (ws, m) = (rig.ws.clone(), main.clone());
+    until(&mut rig, "the error is gone", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.intel().read(cx).diagnostics_for(&m).iter().all(|d| !d.message.contains("undefined_name"))
+        })
+    });
+    // clang-tidy's warning comes from `.clang-tidy`; the header is found through the compilation database.
+    let at = wait_diagnostic(&mut rig, &main, "Use range-based for loop instead");
+    assert!(!diagnostics(&rig, &main).iter().any(|d| d.contains("not found")), "{:?}", diagnostics(&rig, &main));
+
+    // Show Quick Fixes on it lists clang-tidy's fix, which applies.
+    let (backend, intel, editors) =
+        rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
+    let panel = rig.cx.update(|_, cx| {
+        gpui_kit::AppContext::new(cx, |cx| ide_gpui::problems::ProblemsPanel::new(backend, intel, editors, cx))
+    });
+    let m = main.clone();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(m, at, cx)));
+    let st = state.clone();
+    until(&mut rig, "the fixes", move |cx| st.read_with(cx, |s, _| s.code_action_menu_state().open));
+    let titles: Vec<String> = state
+        .read_with(&rig.cx, |s, _| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect());
+    let at = titles.iter().position(|t| t.contains("range-based for loop")).unwrap_or_else(|| panic!("{titles:?}"));
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let v = view.clone();
+    until(&mut rig, "the fix", move |cx| v.read_with(cx, |v, cx| v.text(cx).contains(" : corners) {")));
+    let (ws, m) = (rig.ws.clone(), main.clone());
+    until(&mut rig, "the fixed warning is gone", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.intel().read(cx).diagnostics_for(&m).iter().all(|d| !d.message.contains("range-based"))
+        })
+    });
+
+    let shapes_view = open_focused(&mut rig, &shapes);
+    let shapes_state = shapes_view.read_with(&rig.cx, |v, _| v.state.clone());
+    // Refactor This on a selected expression lists clangd's Extract Variable.
+    select_in(&mut rig, &shapes_view, "a.x - b.x", 0, "a.x - b.x".len());
+    let st = shapes_state.clone();
+    ask_until(&mut rig, "clangd's refactorings", ide_gpui::lsp::RefactorThis, move |cx| {
+        st.read_with(cx, |s, _| {
+            s.code_action_menu_state().items.iter().any(|i| i.action.title == "Extract subexpression to variable")
+        })
+    });
+
+    // Completion of a member of a class from the header.
+    let view = open_focused(&mut rig, &main);
+    type_line(&mut rig, &view, "double length = square.perimeter();", "    square.si");
+    let end = text_of(&rig, &view).find("square.si").unwrap() + "square.si".len();
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_selected_range(end..end, cx));
+    let s = state.clone();
+    let mut asked = Instant::now() - Duration::from_secs(60);
+    until(&mut rig, "the completion", move |cx| {
+        if asked.elapsed() > Duration::from_secs(3) {
+            s.update_in(cx, |s, window, cx| {
+                s.dismiss_lsp_overlays(cx);
+                s.show_completions(window, cx)
+            });
+            asked = Instant::now();
+        }
+        s.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label.contains("size")))
+    });
+    let item = state.read_with(&rig.cx, |s, _| {
+        s.completion_menu_state().items.iter().find(|i| i.label.contains("size")).cloned().unwrap()
+    });
+    let start = end - "si".len();
+    state.update_in(&mut rig.cx, |s, window, cx| s.insert_completion(&item, start..end, window, cx));
+    rig.cx.run_until_parked();
+    let text = text_of(&rig, &view);
+    assert!(text.contains("    square.size()"), "{text}");
+    let line = text.lines().find(|l| l.contains("square.size(")).unwrap().to_owned();
+    delete_line(&mut rig, &view, &line);
+
+    // Hover shows the member's declaration.
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let text = text_of(&rig, &view);
+    let line = text.lines().position(|l| l.contains("double length = square.perimeter();")).unwrap() as u32;
+    let col = text.lines().nth(line as usize).unwrap().find("perimeter").unwrap() as u32;
+    let hover = ask(&mut rig, move |host, w| async move {
+        ide_host::ops::lsp::lsp_hover(&host, &w, RequestId::next(), doc, Pos::new(line, col)).await
+    });
+    let hover = format!("{:?}", hover.unwrap().expect("a hover"));
+    assert!(hover.contains("double perimeter() const"), "{hover}");
+
+    // Go to Declaration: into the project's header, and into the standard library's `<vector>`.
+    select_in(&mut rig, &view, "shapes::Polygon square;", "shapes::".len(), 0);
+    let (ws, h) = (rig.ws.clone(), header.clone());
+    ask_until(&mut rig, "the header", gpui_kit::component::input::GoToDefinition, move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == h))
+    });
+    assert_eq!(caret_line(&rig), Some((header.clone(), 16)), "class Polygon");
+    let header_view = open_focused(&mut rig, &header);
+    select_in(&mut rig, &header_view, "std::vector<Point>", "std::".len(), 0);
+    let ws = rig.ws.clone();
+    ask_until(&mut rig, "<vector>", gpui_kit::component::input::GoToDefinition, move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| {
+                let p = v.read(cx).path.to_string_lossy().into_owned();
+                p.contains("vector") && !p.ends_with("shapes.h")
+            })
+        })
+    });
+
+    // Reformat Code follows the project's `.clang-format`.
+    let view = open_focused(&mut rig, &main);
+    type_line(&mut rig, &view, "double length = square.perimeter();", "    double  doubled=length*2;");
+    rig.cx.dispatch_action(ide_gpui::lsp::FormatDocument);
+    let v = view.clone();
+    until(&mut rig, "the formatted line", move |cx| {
+        v.read_with(cx, |v, cx| v.text(cx).contains("\n    double doubled = length * 2;\n"))
+    });
+    assert!(text_of(&rig, &view).contains("\n    shapes::Polygon square;\n"), "four-space indents kept");
+    delete_line(&mut rig, &view, "    double doubled = length * 2;");
+
+    // Find Usages of a method declared in the header lists its calls in the other files.
+    let found = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let sink = found.clone();
+    let _listen = rig.cx.update(|_, cx| {
+        cx.subscribe(&intel, move |_, e: &IntelEvent, _| {
+            if let IntelEvent::References(_, places, ..) = e {
+                *sink.borrow_mut() = Some(places.clone());
+            }
+        })
+    });
+    let header_view = open_focused(&mut rig, &header);
+    select_in(&mut rig, &header_view, "void add(Point point);", "void ".len(), 0);
+    let test = root.join("tests/shapes_test.cpp");
+    let (f, m, t) = (found.clone(), main.clone(), test.clone());
+    ask_until(&mut rig, "the usages", ide_gpui::lsp::FindReferences, move |_| {
+        f.borrow().as_ref().is_some_and(|p: &Vec<(PathBuf, ide_core::Range)>| {
+            [&m, &t].iter().all(|file| p.iter().any(|(path, _)| path == *file))
+        })
+    });
+    let mut files: Vec<PathBuf> = found.borrow().clone().unwrap().into_iter().map(|(p, _)| p).collect();
+    files.sort();
+    files.dedup();
+    // Usages, as in CLion: the declaration and the definition are not among them.
+    assert_eq!(files, vec![main.clone(), test.clone()]);
+
+    // Rename in the header renames the definition and the call too.
+    select_in(&mut rig, &header_view, "double perimeter() const;", "double ".len(), 0);
+    let v = header_view.clone();
+    ask_until(&mut rig, "the rename session", ide_gpui::lsp::RenameSymbol, move |cx| {
+        v.read_with(cx, |v, _| v.rename_active())
+    });
+    let header_state = header_view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.simulate_input("circumference");
+    header_state.update_in(&mut rig.cx, |s, _, cx| s.dismiss_lsp_overlays(cx));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("enter");
+    let files = [header.clone(), main.clone(), shapes.clone()];
+    until(&mut rig, "the renamed files", move |cx| {
+        // The rename waits on a timer for the host to have the restored text.
+        cx.executor().advance_clock(Duration::from_millis(100));
+        files.iter().all(|f| {
+            std::fs::read_to_string(f).is_ok_and(|t| t.contains("circumference()") && !t.contains("perimeter()"))
+        })
+    });
 }
