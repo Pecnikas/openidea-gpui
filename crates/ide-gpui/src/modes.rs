@@ -188,7 +188,6 @@ impl Workspace {
     }
 }
 
-/// Windows in Presentation mode and the zoom from before the first one entered.
 fn enter_presentation() -> i32 {
     let (windows, saved) = PRESENTING.get();
     let saved = if windows == 0 { crate::viewopts::editor_zoom() } else { saved };
@@ -199,7 +198,7 @@ fn enter_presentation() -> i32 {
     saved
 }
 
-fn leave_presentation() {
+pub(crate) fn leave_presentation() {
     let (windows, saved) = PRESENTING.get();
     PRESENTING.set((windows.saturating_sub(1), saved));
     if windows == 1 {
@@ -208,6 +207,7 @@ fn leave_presentation() {
 }
 
 thread_local! {
+    /// Windows in Presentation mode and the zoom from before the first one entered.
     static PRESENTING: std::cell::Cell<(usize, i32)> = const { std::cell::Cell::new((0, 0)) };
     static MODE: std::cell::Cell<Mode> = const { std::cell::Cell::new(Mode::Normal) };
     static ASSISTANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

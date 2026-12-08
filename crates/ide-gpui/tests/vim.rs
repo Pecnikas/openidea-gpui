@@ -148,3 +148,37 @@ fn a_pending_command_does_not_follow_the_focus_to_another_file(cx: &mut TestAppC
     assert_eq!(text(&rig), "one two three");
     assert_eq!(caret(&rig), 4);
 }
+
+#[gpui_kit::test]
+fn a_held_insert_prefix_is_typed_before_a_shortcut(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".ideavimrc"), "inoremap jk <Esc>\n").unwrap();
+    vim_on(&mut rig);
+    rig.cx.update(|_, cx| ide_gpui::vim::load_rc(home.path(), cx));
+    put_caret(&mut rig, 0);
+    press(&mut rig, "i j cmd-s");
+    assert!(text(&rig).starts_with("jfn main"), "{}", text(&rig));
+}
+
+#[gpui_kit::test]
+fn insert_mode_stays_when_focus_moves_to_another_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"one"), ("b.txt", b"two")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    vim_on(&mut rig);
+    for (n, name) in ["a.txt", "b.txt"].into_iter().enumerate() {
+        let file = rig.project().join(name);
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+        let ws = rig.ws.clone();
+        rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == n + 1));
+        rig.cx.run_until_parked();
+        let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+        put_caret(&mut rig, 0);
+        if n == 0 {
+            press(&mut rig, "i");
+        }
+    }
+    press(&mut rig, "d d");
+    assert_eq!(text(&rig), "ddtwo");
+}

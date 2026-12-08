@@ -1061,7 +1061,13 @@ impl Workspace {
         let windows = cx.default_global::<Windows>();
         windows.list.retain(|(_, w)| w.upgrade().is_some());
         windows.list.push(me);
-        cx.on_release(|this, cx| this.backend.close_window(cx)).detach();
+        cx.on_release(|this, cx| {
+            if this.presentation_zoom.is_some() {
+                crate::modes::leave_presentation();
+            }
+            this.backend.close_window(cx)
+        })
+        .detach();
         cx.on_app_quit(|this, cx| {
             this.save_session(cx);
             this.editors.update(cx, |a, cx| a.flush_recovery(cx));

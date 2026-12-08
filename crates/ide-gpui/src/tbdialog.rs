@@ -6,7 +6,7 @@ use crate::icons;
 use crate::theme::{self, metrics};
 use crate::toolbar;
 use crate::workspace::Workspace;
-use gpui_kit::base::actions::Confirm;
+use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -62,7 +62,7 @@ impl ToolbarDialog {
         true
     }
 
-    /// Arrows select entries and groups, Alt+Up/Down move the entry, Delete removes it, Insert opens the list to add from (Enter adds).
+    /// Arrows select entries and groups, Alt+Up/Down move the entry, Delete removes it, Insert or Cmd+N opens the list to add from (Enter adds, Escape closes it).
     pub fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let (z, i) = self.selected;
         let alt = e.keystroke.modifiers.alt;
@@ -87,7 +87,7 @@ impl ToolbarDialog {
                 self.selected = (z, i.min(toolbar::zone(&self.layout, z).len().saturating_sub(1)));
             }
             "delete" | "backspace" => self.remove(cx),
-            "insert" => {
+            "insert" | "n" if e.keystroke.key == "insert" || e.keystroke.modifiers.platform => {
                 self.adding = true;
                 self.pick = 0;
             }
@@ -289,6 +289,14 @@ impl Render for ToolbarDialog {
             .debug_selector(|| "customize-toolbar".into())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e, _, cx| this.key(e, cx)))
+            .on_action(cx.listener(|this, _: &Cancel, _, cx| {
+                if this.adding {
+                    this.adding = false;
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Confirm, _, cx| {
                 if !this.confirm(cx) {
                     cx.propagate();

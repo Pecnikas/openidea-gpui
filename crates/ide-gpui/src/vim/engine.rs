@@ -205,6 +205,30 @@ impl Vim {
         self.finish(text, handled)
     }
 
+    /// Types the keys held for an Insert mode mapping that will not come now.
+    pub fn flush(&mut self, text: &str, selection: Range<usize>) -> Option<Outcome> {
+        if self.typed.is_empty() {
+            return None;
+        }
+        self.text = text.to_owned();
+        self.cur = selection.start.min(text.len());
+        self.history = None;
+        self.action = None;
+        for k in std::mem::take(&mut self.typed) {
+            if k.chars().count() == 1 {
+                self.insert_text(&k);
+            }
+        }
+        Some(self.finish(text, false))
+    }
+
+    /// Focus moved to another editor: what was being typed is dropped, Insert mode stays.
+    pub fn leave_editor(&mut self) {
+        let mode = if self.mode == Mode::Insert { Mode::Insert } else { Mode::Normal };
+        self.reset();
+        self.mode = mode;
+    }
+
     fn map_mode(&self) -> Option<MapMode> {
         // Mappings apply to whole commands, not to the keys of one being typed.
         if self.cmdline.is_some() || !self.pending.is_empty() && self.mode != Mode::Insert {
@@ -1261,6 +1285,24 @@ mod tests {
         assert!(!out.handled);
         assert_eq!(out.edit, Some((0..0, "j".into())));
         assert_eq!(out.selection, Some((1..1, false)));
+    }
+
+    #[test]
+    fn held_keys_are_flushed_and_insert_mode_survives_leaving_an_editor() {
+        let mut vim = Vim::new();
+        vim.set_maps(mapped("jk", "<Esc>", MapMode::Insert));
+        vim.mode = Mode::Insert;
+        assert!(vim.key("j", "", 0..0, false).handled);
+        let out = vim.flush("", 0..0).unwrap();
+        assert_eq!(out.edit, Some((0..0, "j".into())));
+        assert!(vim.flush("j", 1..1).is_none());
+        vim.key("j", "j", 1..1, false);
+        vim.leave_editor();
+        assert_eq!(vim.mode, Mode::Insert);
+        assert!(vim.flush("j", 1..1).is_none());
+        vim.mode = Mode::Visual;
+        vim.leave_editor();
+        assert_eq!(vim.mode, Mode::Normal);
     }
 
     #[test]

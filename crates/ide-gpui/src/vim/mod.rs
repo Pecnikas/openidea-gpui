@@ -10,6 +10,7 @@ pub mod text;
 use crate::backend::Backend;
 use crate::workspace::Workspace;
 use engine::{Mode, Vim};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
@@ -21,7 +22,7 @@ struct State {
     engine: Vim,
     rc: Option<PathBuf>,
     loaded: bool,
-    focused: Option<EntityId>,
+    focused: Option<Entity<EditorState>>,
     _intercept: Option<Subscription>,
 }
 
@@ -150,6 +151,31 @@ pub fn key_name(k: &Keystroke) -> Option<String> {
     })
 }
 
+fn apply(out: &engine::Outcome, state: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        let after = out.selection.clone().map_or_else(Vec::new, |(r, rev)| vec![(r, rev)]);
+        match &out.edit {
+            Some((range, with)) => s.edit_atomic(&[(range.clone(), with.clone())], &after, window, cx),
+            None => {
+                if let Some((r, rev)) = out.selection.clone() {
+                    s.set_selected_range_with_direction(r, rev, cx);
+                }
+            }
+        }
+    });
+}
+
+/// Writes the keys held for an Insert mode mapping into `state`.
+fn flush(state: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
+    let (text, selection) = {
+        let s = state.read(cx);
+        (s.text().to_string(), s.selected_range())
+    };
+    if let Some(out) = cx.global_mut::<State>().engine.flush(&text, selection) {
+        apply(&out, state, window, cx);
+    }
+}
+
 fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if !enabled(cx) {
         return;
@@ -163,12 +189,15 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if !state.read(cx).focus_handle(cx).is_focused(window) {
         return;
     }
-    let Some(key) = key_name(&event.keystroke) else { return };
-    let global = cx.global_mut::<State>();
-    if global.focused.replace(state.entity_id()).is_some_and(|was| was != state.entity_id()) {
-        global.engine.reset();
+    if let Some(was) = cx.global_mut::<State>().focused.replace(state.clone()).filter(|was| *was != state) {
+        flush(&was, window, cx);
+        cx.global_mut::<State>().engine.leave_editor();
     }
-    let vim = &global.engine;
+    let Some(key) = key_name(&event.keystroke) else {
+        flush(&state, window, cx);
+        return;
+    };
+    let vim = &cx.global::<State>().engine;
     // Typing in Insert mode stays with the editor, unless it may start an Insert mode mapping.
     if vim.mode == Mode::Insert && key.chars().count() == 1 && !vim.has_insert_maps() {
         return;
@@ -184,17 +213,7 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     if out.handled {
         cx.stop_propagation();
     }
-    state.update(cx, |s, cx| {
-        let after = out.selection.clone().map_or_else(Vec::new, |(r, rev)| vec![(r, rev)]);
-        match &out.edit {
-            Some((range, with)) => s.edit_atomic(&[(range.clone(), with.clone())], &after, window, cx),
-            None => {
-                if let Some((r, rev)) = out.selection.clone() {
-                    s.set_selected_range_with_direction(r, rev, cx);
-                }
-            }
-        }
-    });
+    apply(&out, &state, window, cx);
     if let Some((undo, times)) = out.history {
         for _ in 0..times.min(1000) {
             let action: Box<dyn Action> =

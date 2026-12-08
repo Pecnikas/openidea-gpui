@@ -100,6 +100,9 @@ fn the_keyboard_selects_moves_removes_and_adds_entries(cx: &mut TestAppContext) 
     assert_eq!(left(&rig), [toolbar::PROJECT, toolbar::VCS]);
     rig.cx.simulate_keystrokes("delete");
     assert_eq!(left(&rig), [toolbar::PROJECT]);
-    rig.cx.simulate_keystrokes("insert enter");
+    rig.cx.simulate_keystrokes("cmd-n escape");
+    assert!(rig.cx.debug_bounds("customize-toolbar").is_some(), "Escape closes the list, not the dialog");
+    assert_eq!(left(&rig).len(), 1);
+    rig.cx.simulate_keystrokes("cmd-n enter");
     assert_eq!(left(&rig).len(), 2);
 }
