@@ -1902,7 +1902,11 @@ impl Debugger {
             }
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = task.await.map_err(|mut e| {
+                let scope = std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok();
+                e.message.push_str(attach_hint(&e.message, scope.as_deref()));
+                e
+            });
             this.update(cx, |this, cx| this.started(result, None, cx)).ok();
         })
         .detach();
@@ -2354,6 +2358,25 @@ impl Debugger {
         })
         .detach();
         cx.notify();
+    }
+}
+
+/// What to change when the system refused an attach: Yama's `ptrace_scope` on Linux (`scope`: the file's text),
+/// Developer Mode on macOS.
+fn attach_hint(message: &str, scope: Option<&str>) -> &'static str {
+    let m = message.to_lowercase();
+    if !["not permitted", "ptrace", "permission", "denied"].iter().any(|w| m.contains(w)) {
+        return "";
+    }
+    if cfg!(target_os = "macos") {
+        return " Enable Developer Mode for debugging: sudo DevToolsSecurity -enable.";
+    }
+    match scope.map(str::trim) {
+        Some(s) if s != "0" => {
+            " The kernel allows tracing only child processes (/proc/sys/kernel/yama/ptrace_scope is not 0): \
+             run sudo sysctl kernel.yama.ptrace_scope=0, or debug the program from the IDE."
+        }
+        _ => " The process may belong to another user.",
     }
 }
 
@@ -3906,6 +3929,16 @@ pub fn thread_title(name: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_attach_names_ptrace_scope_only_when_it_restricts() {
+        use super::attach_hint;
+        let refused = "error: attach failed: Operation not permitted";
+        assert!(attach_hint(refused, Some("1\n")).contains("ptrace_scope"));
+        assert!(attach_hint(refused, Some("0\n")).contains("another user"));
+        assert_eq!(attach_hint("process 4242 not found", Some("1")), "");
+    }
+
     #[test]
     fn gdbs_locals_open_with_its_arguments_and_other_adapters_open_their_first_scope() {
         let scopes = |names: &[&str]| names.iter().map(|n| Node::text(n, String::new())).collect::<Vec<_>>();

@@ -1034,3 +1034,85 @@ fn the_cmake_profile_switcher_moves_the_build_directory_and_clangd_follows_it(cx
     assert!(command.contains(&format!("--compile-commands-dir={}", release.display())), "{command}");
     assert!(run.read_with(&rig.cx, |r, _| r.clangd_restarts()) >= 1);
 }
+
+const LOOP_C: &str = "int main(void) {\n    volatile unsigned long n = 0;\n    for (;;) {\n        n++;\n    }\n}\n";
+
+/// The state letter of `/proc/<pid>/stat` and the pid of its tracer.
+fn proc_state(pid: u32) -> (String, String) {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let state = stat.rsplit_once(") ").unwrap().1.split(' ').next().unwrap().to_owned();
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let tracer = status.lines().find_map(|l| l.strip_prefix("TracerPid:")).unwrap().trim().to_owned();
+    (state, tracer)
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a C compiler and lldb-dap (or gdb)"]
+fn attach_to_process_pauses_a_running_program_in_its_source_and_stop_detaches(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("loop.c", LOOP_C.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let dir = rig.project().canonicalize().unwrap();
+    let exe = dir.join("spinner");
+    let built = std::process::Command::new("cc").args(["-g", "-O0", "-o"]).arg(&exe).arg(dir.join("loop.c")).status();
+    assert!(built.unwrap().success());
+    let mut child = std::process::Command::new(&exe).spawn().unwrap();
+    let pid = child.id();
+
+    let dbg = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    rig.cx.simulate_input(&pid.to_string());
+    let d = dialog.clone();
+    until(&mut rig, "the process listed", move |cx| {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        d.read_with(cx, |d, cx| d.rows(cx).iter().any(|p| p.pid == pid))
+    });
+    let row = dialog.read_with(&rig.cx, |d, cx| d.rows(cx).iter().position(|p| p.pid == pid).unwrap());
+    let process = dialog.read_with(&rig.cx, |d, cx| d.rows(cx).remove(row));
+    assert_eq!(process.kind, ide_dap::attach::AttachKind::Native);
+    for _ in 0..row {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+
+    let d = dbg.clone();
+    until(&mut rig, "the attached session", move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_live()
+        })
+    });
+    let names: Vec<String> = dbg.read_with(&rig.cx, |d, _| d.sessions().into_iter().map(|s| s.1).collect());
+    assert_eq!(names, [format!("spinner ({pid})")]);
+    // The session is listed before the adapter has attached: its threads tell when it has.
+    let id = dbg.read_with(&rig.cx, |d, _| d.active().unwrap());
+    let start = Instant::now();
+    while ask(&mut rig, move |host, _| async move { ide_host::ops::debug::debug_threads(&host, id).await })
+        .unwrap_or_default()
+        .is_empty()
+    {
+        assert!(start.elapsed() < Duration::from_secs(60), "the attached process's threads");
+    }
+    // The debug actions are registered by the frame drawn while the session is live.
+    rig.cx.update(|window, cx| _ = window.draw(cx));
+    rig.cx.dispatch_action(ide_gpui::debug::PauseDebug);
+    let d = dbg.clone();
+    until(&mut rig, "the pause in loop.c", move |cx| {
+        d.read_with(cx, |d, _| d.location().is_some_and(|(path, _)| path.ends_with("loop.c")))
+    });
+    let line = dbg.read_with(&rig.cx, |d, _| d.location().unwrap().1);
+    assert!((1..=3).contains(&line), "paused in the loop, not on line {line}");
+    assert!(dbg.read_with(&rig.cx, |d, _| d.frames()[0].0.contains("main")));
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the detach", move |cx| d.read_with(cx, |d, _| !d.is_live()));
+    let start = Instant::now();
+    while proc_state(pid).1 != "0" && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(child.try_wait().unwrap().is_none(), "Stop detached: the program still runs");
+    assert_eq!(proc_state(pid), ("R".to_owned(), "0".to_owned()), "running and no longer traced");
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
