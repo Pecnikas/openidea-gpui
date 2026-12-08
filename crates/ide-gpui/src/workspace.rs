@@ -488,7 +488,7 @@ impl Workspace {
                     this.save_session(cx);
                 }
             }),
-            cx.observe_keystrokes(|this, _, _, _| this.double_shift.key()),
+            cx.observe_keystrokes(|this, ev, _, _| this.double_shift.key(&ev.keystroke.key)),
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
