@@ -876,8 +876,117 @@ static JAR: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 14] =
-    [&SHELL, &PROGRAM, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN, &RUBY, &RAKE, &RSPEC];
+/// Builds an Android app module, installs its APK on the device `ANDROID_SERIAL` names (adb's own variable) and
+/// starts it, then runs while the app does. Arguments: Gradle, its task, the APK folder, the package, the launch
+/// (`default`, `activity` or `none`), the activity, adb.
+pub const ANDROID_SCRIPT: &str = r#"gradle=$1 task=$2 apks=$3 package=$4 launch=$5 activity=$6 adb=$7
+if [ -f "$gradle" ] && [ ! -x "$gradle" ]; then sh "$gradle" "$task"; else "$gradle" "$task"; fi || exit
+apk=$(find "$apks" -maxdepth 1 -name '*.apk' -exec ls -t {} + 2>/dev/null | head -n 1)
+if [ -z "$apk" ]; then echo "No APK in $apks" >&2; exit 1; fi
+echo "Installing $apk"
+"$adb" install -r -t "$apk" || exit
+case $launch in
+  none) exit 0 ;;
+  activity) component=$package/$activity ;;
+  *) component=$("$adb" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" 2>/dev/null | tail -n 1 | tr -d '\r') ;;
+esac
+case $component in
+  */*) started=$("$adb" shell am start -n "$component" 2>&1) ;;
+  *) started=$("$adb" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 2>&1) ;;
+esac
+echo "$started"
+case $started in *Error*|*"No activities found"*) exit 1 ;; esac
+sleep 1
+# Until the app ends, or the IDE that started this is gone.
+while kill -0 "$PPID" 2>/dev/null && "$adb" shell pidof "$package" >/dev/null 2>&1; do sleep 1; done
+echo "$package is no longer running""#;
+
+/// `freeDebug` → `free/debug`: where the Android Gradle plugin puts a variant's APKs under `build/outputs/apk`.
+pub fn apk_dir(variant: &str) -> String {
+    let split = variant.rfind(|c: char| c.is_ascii_uppercase());
+    match split {
+        Some(i) if i > 0 => format!("{}/{}", &variant[..i], variant[i..].to_ascii_lowercase()),
+        _ => variant.to_ascii_lowercase(),
+    }
+}
+
+/// `:app` and `freeDebug` → `:app:assembleFreeDebug`.
+pub fn assemble_task(module: &str, variant: &str) -> String {
+    let mut chars = variant.chars();
+    let variant = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
+    format!("{}:assemble{variant}", module.trim_end_matches(':'))
+}
+
+fn android_variant(q: &Params) -> &str {
+    Some(p(q, "variant").trim()).filter(|v| !v.is_empty()).unwrap_or("debug")
+}
+
+/// The adb the IDE uses (the SDK's, found the way Logcat finds it), or `adb` from `PATH`.
+pub fn adb() -> String {
+    ide_android::adb_executable().map_or_else(|| "adb".to_owned(), |p| p.display().to_string())
+}
+
+static ANDROID: Type = Type {
+    id: "android",
+    label: "Android App",
+    owns_cwd: true,
+    defaults: &[("variant", "debug"), ("launch", "default"), ("wrapper", "true")],
+    fields: &[
+        f("projectDir", "Gradle project"),
+        req("module", "Module"),
+        req("package", "Application ID"),
+        f("variant", "Build variant"),
+        sel(
+            "launch",
+            "Launch",
+            &[("default", "Default Activity"), ("activity", "Specified Activity"), ("none", "Nothing")],
+        ),
+        only(req("activity", "Activity"), |q| p(q, "launch") == "activity"),
+        f("device", "Device serial"),
+        check("wrapper", "Use the Gradle wrapper"),
+    ],
+    line: |q| {
+        let gradle = if p(q, "wrapper") == "true" { "./gradlew" } else { "gradle" };
+        let module = p(q, "module").trim();
+        let folder = module.trim_matches(':').replace(':', "/");
+        let apks = format!(
+            "{}build/outputs/apk/{}",
+            if folder.is_empty() { String::new() } else { folder + "/" },
+            apk_dir(android_variant(q))
+        );
+        let args = [
+            "-c",
+            ANDROID_SCRIPT,
+            "android-run",
+            gradle,
+            &assemble_task(module, android_variant(q)),
+            &apks,
+            p(q, "package").trim(),
+            p(q, "launch"),
+            p(q, "activity").trim(),
+            &adb(),
+        ];
+        Line {
+            command: "sh".into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: cwd_of(q, "projectDir"),
+        }
+    },
+    from: |_| None,
+};
+
+/// What the console shows for an Android run in place of its script.
+pub fn android_display(q: &Params) -> String {
+    let gradle = if p(q, "wrapper") == "true" { "./gradlew" } else { "gradle" };
+    format!(
+        "{gradle} {}, adb install, start {}",
+        assemble_task(p(q, "module").trim(), android_variant(q)),
+        p(q, "package").trim()
+    )
+}
+
+pub static TYPES: [&Type; 15] =
+    [&SHELL, &PROGRAM, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN, &RUBY, &RAKE, &RSPEC, &ANDROID];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
     TYPES.iter().copied().find(|t| t.id == kind)
@@ -922,6 +1031,11 @@ impl Type {
             config.cwd = line.cwd.map(Into::into);
         }
         config.extras.params = params;
+        if self.id == "android" {
+            let q = &config.extras.params;
+            let stop = vec![adb(), "shell".into(), "am".into(), "force-stop".into(), p(q, "package").trim().to_owned()];
+            config.extras.stop_command = Some(join_args(&stop));
+        }
         if self.id == "go" {
             let q = &mut config.extras.params;
             q.insert("programArgv".into(), serde_json::to_string(&split_args(p(q, "programArgs"))).unwrap_or_default());
@@ -1057,6 +1171,25 @@ mod tests {
         assert_eq!(RUBY.form_params(&detected[5]).unwrap()["command"], "/opt/ruby/bin/ruby");
         assert!(RUBY.form_params(&config("ruby", "ruby", &["-e", "puts 1"])).is_none(), "no script: a command");
         assert!(RUBY.form_params(&config("ruby", "ruby", &[])).is_some(), "a new configuration");
+    }
+
+    #[test]
+    fn an_android_variant_names_its_task_and_its_apk_folder() {
+        assert_eq!(assemble_task(":app", "debug"), ":app:assembleDebug");
+        assert_eq!(assemble_task(":feature:demo", "freeRelease"), ":feature:demo:assembleFreeRelease");
+        assert_eq!(apk_dir("debug"), "debug");
+        assert_eq!(apk_dir("freeRelease"), "free/release");
+        assert_eq!(apk_dir("freeArmDebug"), "freeArm/debug");
+    }
+
+    #[test]
+    fn an_android_run_shows_its_console_without_a_test_tree() {
+        let mut params = Params::new();
+        params.insert("module".into(), ":app".into());
+        params.insert("package".into(), "com.example.app".into());
+        let app = ANDROID.apply(config("android", "", &[]), params);
+        assert!(app.command.contains("gradle") || app.args.iter().any(|a| a.contains("gradle")));
+        assert!(!crate::testtree::recognised(&app));
     }
 
     #[test]

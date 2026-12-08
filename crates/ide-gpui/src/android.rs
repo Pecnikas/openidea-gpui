@@ -1,5 +1,6 @@
 //! The Android application modules of a Gradle project: where they are, their Gradle path and their application id,
-//! read from `build.gradle(.kts)` (the Android Gradle plugin is not run for this).
+//! read from `build.gradle(.kts)` (the Android Gradle plugin is not run for this), and the "Android App" run
+//! configuration detected for each.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -87,6 +88,39 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AppModule>) {
     for sub in dirs {
         walk(root, &sub, depth + 1, out);
     }
+}
+
+/// The detected "Android App" configuration of `module`: it builds the debug variant with the project's Gradle
+/// (its wrapper when it has one), installs it and starts its launcher activity.
+pub fn run_config(root: &Path, module: &AppModule) -> Option<ide_run::RunConfig> {
+    let package = module.package()?;
+    let mut params = crate::runtypes::Params::new();
+    params.insert("module".into(), module.path.clone());
+    params.insert("package".into(), package.to_owned());
+    params.insert("variant".into(), "debug".into());
+    params.insert("launch".into(), "default".into());
+    let wrapper = root.join("gradlew").is_file();
+    params.insert("wrapper".into(), wrapper.to_string());
+    let config = ide_run::RunConfig {
+        id: format!("android:{}", module.path),
+        name: module.name().to_owned(),
+        kind: "android".into(),
+        command: String::new(),
+        args: Vec::new(),
+        cwd: Some(root.to_path_buf().into()),
+        env: Default::default(),
+        detected: true,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    Some(crate::runtypes::type_for("android")?.apply(config, params))
+}
+
+/// The detected configurations of the app modules under `root`.
+pub fn run_configs(root: &Path) -> Vec<ide_run::RunConfig> {
+    app_modules(root).iter().filter_map(|m| run_config(root, m)).collect()
 }
 
 #[cfg(test)]

@@ -418,15 +418,25 @@ impl Run {
         }
         self.message = None;
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
+        let root = self.key.as_ref().map(|k| k.0.clone());
+        let android =
+            cx.background_spawn(async move { root.map(|r| crate::android::run_configs(&r)).unwrap_or_default() });
         let asked = self.key.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let android = android.await;
             this.update(cx, |this, cx| {
                 if this.key != asked {
                     return;
                 }
                 match result {
-                    Ok(configs) => {
+                    Ok(mut configs) => {
+                        // A saved configuration of the same id stands in for the detected one.
+                        for config in android {
+                            if !configs.iter().any(|c| c.id == config.id) {
+                                configs.push(config);
+                            }
+                        }
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
                         this.configs = configs;
@@ -552,7 +562,31 @@ impl Run {
         self.start_job(config, Job { ports, ..Job::default() }, cx);
     }
 
+    /// An Android run goes to the device its configuration names (the Device field, else `ANDROID_SERIAL` in its
+    /// environment), else to the one the Logcat window watches; the console shows what it does rather than its script.
+    fn for_device(&self, mut config: RunConfig, cx: &App) -> RunConfig {
+        if config.kind != "android" {
+            return config;
+        }
+        // From its fields: a saved configuration runs the script and adb of this version.
+        if let Some(kind) = crate::runtypes::type_for("android") {
+            let params = config.extras.params.clone();
+            config = kind.apply(config, params);
+        }
+        config.extras.display = Some(crate::runtypes::android_display(&config.extras.params));
+        let named = config.extras.params.get("device").map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
+        let serial = named.or_else(|| config.env.get("ANDROID_SERIAL").cloned()).or_else(|| {
+            let logcat = self.workspace.upgrade().map(|w| w.read(cx).logcat())?;
+            logcat.read(cx).serial().filter(|s| crate::logcat::simulator_udid(s).is_none()).map(str::to_owned)
+        });
+        if let Some(serial) = serial {
+            config.env.insert("ANDROID_SERIAL".into(), serial);
+        }
+        config
+    }
+
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        let config = self.for_device(config, cx);
         if !self.trusted(cx) {
             self.message = Some(RESTRICTED.into());
             self.tell(RESTRICTED.into(), cx);
@@ -1465,6 +1499,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "deno" => "file-ts",
         "cargo" => "file-cargo",
         "gradle" => "file-gradle",
+        "android" => "file-kotlin",
         "maven" => "file-maven",
         "dotnet" | "dotnet-test" => "file-csharp",
         "go" => "file-go",
