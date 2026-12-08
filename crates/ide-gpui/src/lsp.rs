@@ -47,6 +47,7 @@ actions!(
         PrevProblem,
         ApplyQuickFix,
         GenerateCode,
+        ExpandMacroRecursively,
         RefactorThis,
         RefactorMove,
         RefactorVariable,
@@ -285,6 +286,12 @@ pub struct Provider {
     pub templates_only: Cell<bool>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
+    /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
+    pub outdated: RefCell<crate::manifest::Checked>,
+    /// The document is a `Cargo.toml`: completion asks crates.io first.
+    pub cargo_manifest: Cell<bool>,
+    /// The document is Rust source that can be edited: Generate and Alt+Enter offer derives.
+    pub rust: Cell<bool>,
     /// A Python document: pytest fixtures are asked for besides the server.
     python: bool,
 }
@@ -400,8 +407,15 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             only: Cell::new(None),
+            outdated: RefCell::default(),
+            cargo_manifest: Cell::new(false),
+            rust: Cell::new(false),
             python,
         })
+    }
+
+    pub fn intel(&self) -> &Entity<Intel> {
+        &self.intel
     }
 
     /// Hands the providers to the editor. Cmd-click and F12 end in `show_document`.
@@ -865,9 +879,17 @@ impl CompletionProvider for Provider {
             .and_then(|t| t.chars().last().map(String::from))
             .filter(|t| !t.chars().all(|c| c.is_alphanumeric() || c == '_'));
         let only_templates = self.templates_only.get();
+        let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
-                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await
+                // A Cargo.toml completes crate names, versions and features from crates.io, in the host's order.
+                let cargo = ide_host::ops::dependencies::cargo_completion;
+                if let Some(offset) = manifest
+                    && let Ok(Some(found)) = cargo(&host, &w, doc, offset, id).await
+                {
+                    return Ok((crate::manifest::completion_list(found), true));
+                }
+                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await.map(|list| (list, false))
             })
         });
         let at_fixture = self.python && crate::python::maybe_fixture_slot(&text_before(&text, offset));
@@ -885,8 +907,10 @@ impl CompletionProvider for Provider {
         cx.spawn(async move |cx| {
             let asked = match ask {
                 Some(task) => task.await,
-                None => Ok(ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }),
+                None => Ok((ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }, false)),
             };
+            let own_order = asked.as_ref().is_ok_and(|(_, own)| *own);
+            let asked = asked.map(|(list, _)| list);
             let rows = template_rows(&view, &config, &text, offset, only_templates, cx);
             let fixtures = match fixtures {
                 Some(task) => task.await.unwrap_or_default(),
@@ -902,7 +926,8 @@ impl CompletionProvider for Provider {
             list.items
                 .retain(|i| i.kind != Some(ide_lsp::types::CompletionKind::Snippet) || !own.contains(i.label.as_str()));
             without_duplicates(&mut list.items);
-            let typed = text.slice(word_start(&text, offset)..offset).to_string();
+            let typed =
+                if own_order { String::new() } else { text.slice(word_start(&text, offset)..offset).to_string() };
             let mut all: Vec<(i32, String, CompletionItem)> =
                 std::mem::take(&mut list.items).into_iter().map(|i| (0, typed.clone(), i)).collect();
             all.extend(rows.iter().map(|r| (r.boost, r.typed.clone(), template_item(r, &text, offset))));
@@ -1332,7 +1357,9 @@ impl Intel {
     pub fn publish(&mut self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut Context<Self>) {
         let by_source = self.diagnostics.entry(path.clone()).or_default();
         if items.is_empty() {
-            by_source.remove(source);
+            if by_source.remove(source).is_none() && !by_source.is_empty() {
+                return;
+            }
         } else {
             by_source.insert(source.to_owned(), items);
         }

@@ -26,6 +26,23 @@ pub trait DependencyVersionSource: Send + Sync {
     fn fetch(&self, package: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>>;
 }
 
+/// Completion items of a `Cargo.toml`: crate names, versions or features, each replacing `range`.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CargoCompletion {
+    pub range: ide_core::Range,
+    pub items: Vec<CargoCompletionItem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CargoCompletionItem {
+    pub label: String,
+    /// The text that replaces the range: a crate name item adds `= "<latest>"`.
+    pub insert: String,
+    pub detail: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyUpdate {

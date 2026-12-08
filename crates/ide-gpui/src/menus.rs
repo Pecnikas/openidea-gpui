@@ -60,6 +60,8 @@ actions!(
         LocalHistoryPutLabel,
         RecentChanges,
         ToggleCompactMode,
+        RustTestRunner,
+        RustExternalLinter,
     ]
 );
 
@@ -202,6 +204,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.swift_package(crate::swift::PackageOperation::Update, None, cx)
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
+    on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
+    on!(project == Some(true), RustExternalLinter, |this, window, cx| this.choose_rust_linter(window, cx));
     on!(project == Some(true), NewConfiguration, |this, window, cx| {
         let bar = this.run_bar().clone();
         window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)))
@@ -311,6 +315,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(project.is_some(), crate::viewopts::ToggleCodeVision, |this, _, cx| this.toggle_code_vision(cx));
     on!(true, crate::modes::ToggleDistractionFreeMode, |this, window, cx| {
         this.toggle_view_mode(crate::modes::Mode::DistractionFree, window, cx)
     });
@@ -378,6 +383,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
         MenuItem::action("Show Whitespaces", crate::viewopts::ToggleWhitespaces).checked(crate::viewopts::checks()[1]),
+        MenuItem::action("Code Vision", crate::viewopts::ToggleCodeVision).checked(crate::viewopts::checks()[3]),
         MenuItem::action("Rainbow Brackets", crate::rainbow::ToggleRainbowBrackets)
             .checked(crate::rainbow::look().brackets),
         MenuItem::action("Rainbow Indent Guides", crate::rainbow::ToggleRainbowIndentGuides)
@@ -398,11 +404,12 @@ fn tools() -> Vec<MenuItem> {
 /// Items of the Debug menu; the debugger fills it.
 pub fn debug_items() -> Vec<MenuItem> {
     use crate::debug::{
-        PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut, StepOver, StopDebug,
-        ToggleBreakpoint, ViewBreakpoints,
+        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut, StepOver,
+        StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ViewBreakpoints,
     };
     vec![
         MenuItem::action("Debug", StartDebug),
+        MenuItem::action("Attach to Process\u{2026}", AttachToProcess),
         MenuItem::action("Resume", Resume),
         MenuItem::action("Pause", PauseDebug),
         MenuItem::action("Step Over", StepOver),
@@ -413,6 +420,7 @@ pub fn debug_items() -> Vec<MenuItem> {
         MenuItem::action("Reload Changed Classes", ReloadChangedClasses),
         MenuItem::separator(),
         MenuItem::action("Toggle Breakpoint", ToggleBreakpoint),
+        MenuItem::action("Toggle Field Watchpoint", ToggleFieldWatchpoint),
         MenuItem::action("View Breakpoints\u{2026}", ViewBreakpoints),
     ]
 }
@@ -435,6 +443,8 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
+        MenuItem::separator(),
+        MenuItem::action("Rust Test Runner\u{2026}", RustTestRunner),
     ];
     let debug = debug_items();
     if !debug.is_empty() {
@@ -504,6 +514,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Go to Definition", GoToDefinition),
                 MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
                 MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
                 MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
                 MenuItem::action("Related Symbol\u{2026}", crate::lsp::GotoRelated),
@@ -542,6 +553,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Shrink Selection", ShrinkSelection),
                 MenuItem::action("Add Selection for Next Occurrence", AddNextOccurrence),
                 MenuItem::action("Select All Occurrences", SelectAllOccurrences),
+                MenuItem::separator(),
+                MenuItem::action("Rust External Linter\u{2026}", RustExternalLinter),
             ],
         ),
         menu("Run", run),

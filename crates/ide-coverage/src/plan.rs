@@ -104,16 +104,64 @@ fn cargo(config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
         return missing(
             "cargo-llvm-cov",
             "Rust coverage needs cargo-llvm-cov (and the llvm-tools-preview rustup component).",
-            Some((vec![s("cargo"), s("install"), s("cargo-llvm-cov")], dir)),
+            Some((vec![s("cargo"), s("install"), s("--locked"), s("cargo-llvm-cov")], dir)),
+        );
+    }
+    if let Some(name) = llvm_tools_missing(config, &toolchain, dir) {
+        return missing(
+            "llvm-tools-preview",
+            format!("cargo-llvm-cov needs the llvm-tools-preview component of the {name} toolchain."),
+            Some((vec![s("rustup"), s("component"), s("add"), s("llvm-tools-preview"), s("--toolchain"), name], dir)),
         );
     }
     let lcov = out.join("lcov.info");
     let mut args = toolchain;
     args.extend([s("llvm-cov"), sub.clone(), s("--lcov"), s("--output-path"), path(&lcov)]);
-    args.extend(rest[1..].iter().cloned());
+    // `cargo nextest run …` becomes `cargo llvm-cov nextest …`, which runs `nextest run` itself: a `run` left in
+    // would be read as a test filter.
+    let tail = &rest[1..];
+    let tail = match tail.first() {
+        Some(a) if sub == "nextest" && (a == "run" || a == "r") => &tail[1..],
+        _ => tail,
+    };
+    args.extend(tail.iter().cloned());
     let report =
         CoverageReportSpec::Lcov { runner: s("cargo-llvm-cov"), path: lcov.into(), base: dir.to_path_buf().into() };
-    ready("cargo-llvm-cov", config, config.command.clone(), args, report)
+    // Never a "Proceed? [Y/n]" on the Run window's stdin: a missing component fails with its install command.
+    let mut config = config.clone();
+    config.env.entry(s("CARGO_LLVM_COV_SETUP")).or_insert_with(|| s("no"));
+    ready("cargo-llvm-cov", &config, config.command.clone(), args, report)
+}
+
+/// The rustup toolchain `cargo llvm-cov` would use when it lacks llvm-cov and llvm-profdata (the llvm-tools-preview
+/// component). `None` when they are there, when the configuration names its own (`LLVM_COV` and `LLVM_PROFDATA`), when
+/// the toolchain is not rustup's (cargo-llvm-cov then looks on the PATH), or when rustc cannot be asked.
+fn llvm_tools_missing(config: &RunConfig, toolchain: &[String], dir: &Path) -> Option<String> {
+    let set = |k: &str| config.env.contains_key(k) || std::env::var_os(k).is_some();
+    if set("LLVM_COV") && set("LLVM_PROFDATA") {
+        return None;
+    }
+    let rustc = config.env.get("RUSTC").cloned().unwrap_or_else(|| {
+        // An absolute cargo has its rustc beside it.
+        let beside =
+            Path::new(&config.command).parent().map(|d| d.join(format!("rustc{}", std::env::consts::EXE_SUFFIX)));
+        beside.filter(|r| r.is_file()).map_or_else(|| s("rustc"), |r| path(&r))
+    });
+    let print = |what: &str| {
+        let argv: Vec<String> =
+            std::iter::once(rustc.clone()).chain(toolchain.iter().cloned()).chain([s("--print"), s(what)]).collect();
+        wrap::probe_output(&argv, dir, config)
+    };
+    // `--print target-libdir` is `<sysroot>/lib/rustlib/<host>/lib`; the tools are in its sibling `bin`.
+    let bin = Path::new(&print("target-libdir")?).parent()?.join("bin");
+    let exe = std::env::consts::EXE_SUFFIX;
+    if bin.join(format!("llvm-cov{exe}")).is_file() && bin.join(format!("llvm-profdata{exe}")).is_file() {
+        return None;
+    }
+    let sysroot = print("sysroot")?;
+    let name = Path::new(&sysroot).file_name()?.to_string_lossy().into_owned();
+    let list = wrap::probe_output(&[s("rustup"), s("toolchain"), s("list")], dir, config)?;
+    list.lines().any(|l| l.split_whitespace().next() == Some(name.as_str())).then_some(name)
 }
 
 fn go(config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
@@ -570,7 +618,7 @@ mod tests {
         match prepare(dir.path(), &config, dir.path()) {
             CoveragePrepared::MissingTool { tool, install: Some(i), .. } => {
                 assert_eq!(tool, "cargo-llvm-cov");
-                assert_eq!(i.args, ["install", "cargo-llvm-cov"]);
+                assert_eq!(i.args, ["install", "--locked", "cargo-llvm-cov"]);
             }
             other => panic!("{other:?}"),
         }

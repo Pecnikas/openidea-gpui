@@ -61,12 +61,39 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
+    let (sub, rest) = match (sub, rest.split_first()) {
+        // `cargo +nightly …`: the toolchain stays in front.
+        (toolchain, Some((s, r))) if toolchain.starts_with('+') => (s.as_str(), r),
+        _ => (sub, rest),
+    };
+    let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
+    let mut harness: Vec<String> = Vec::new();
     let cargo = if sub == "test" || sub == "nextest" {
-        let args: Vec<&str> = ["test", "--no-run"]
+        // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
+        let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
+        let args: Vec<&str> = toolchain
             .into_iter()
+            .chain(["test", "--no-run"])
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         json!({ "args": args })
+    } else if sub == "bench" {
+        // Built without optimisation unless a profile is chosen, so breakpoints bind; the harness benchmarks only
+        // with `--bench`, which `cargo bench` passes it.
+        let profile = rest.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile="));
+        let args: Vec<&str> = toolchain
+            .into_iter()
+            .chain(["bench", "--no-run"])
+            .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
+            .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
+            .collect();
+        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
+        let filter = match name {
+            Some(name) => json!({ "name": name, "kind": "bench" }),
+            None => json!({ "kind": "lib" }),
+        };
+        harness.push("--bench".to_owned());
+        json!({ "args": args, "filter": filter })
     } else {
         let after = |flag: &str| rest.iter().position(|a| a == flag).and_then(|i| rest.get(i + 1));
         let filter = if let Some(name) = after("--bin") {
@@ -76,7 +103,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         } else {
             json!({ "kind": "bin" })
         };
-        let args: Vec<&str> = ["build"].into_iter().chain(rest.iter().map(String::as_str)).collect();
+        let args: Vec<&str> =
+            toolchain.into_iter().chain(["build"]).chain(rest.iter().map(String::as_str)).collect();
         json!({ "args": args, "filter": filter })
     };
     let mut extra = json!({ "cargo": cargo });
@@ -86,7 +114,21 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     if adapter == "lldb-dap" {
         extra["env"] = json!(env_strings(rc));
     }
-    LaunchConfig { args: program_args.to_vec(), extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+    harness.extend(program_args.iter().cloned());
+    LaunchConfig { args: harness, extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+}
+
+/// Rust values without the toolchain's formatters (Show Raw Rust Values): their lldb category is turned off once the
+/// program is launched, after lldb-dap or CodeLLDB loaded them.
+pub fn raw_rust_values(launch: &mut LaunchConfig) {
+    let mut extra: serde_json::Value =
+        launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_else(|| json!({}));
+    let command = json!(format!("type category disable {}", ide_dap::rust_formatters::CATEGORY));
+    match extra.get_mut("postRunCommands") {
+        Some(serde_json::Value::Array(list)) => list.push(command),
+        _ => extra["postRunCommands"] = json!([command]),
+    }
+    launch.extra_json = Some(extra.to_string());
 }
 
 fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
@@ -659,6 +701,18 @@ mod tests {
     }
 
     #[test]
+    fn raw_rust_values_turn_the_formatters_off_after_the_launch() {
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("codelldb")));
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["type category disable Rust"]));
+        assert_eq!(extra(&l)["sourceLanguages"], json!(["rust"]));
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("lldb-dap")));
+        l.extra_json = Some(json!({ "postRunCommands": ["bt"] }).to_string());
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["bt", "type category disable Rust"]));
+    }
+
+    #[test]
     fn cargo_under_lldb_dap_passes_the_environment_as_strings() {
         let mut config = rc("cargo", "cargo", &["run"], Some("lldb-dap"));
         config.env.insert("RUST_LOG".into(), "debug".into());
@@ -674,6 +728,30 @@ mod tests {
         assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "--workspace"] }));
         let l = launch(&rc("cargo", "cargo", &["run", "--example", "demo"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["filter"], json!({ "name": "demo", "kind": "example" }));
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "--", "tests::a", "--exact"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run"] }), vec![
+            "tests::a".to_owned(),
+            "--exact".to_owned()
+        ]));
+        let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
+    }
+
+    #[test]
+    fn a_benchmark_is_debugged_unoptimised_with_the_harness_in_bench_mode() {
+        let args = ["bench", "--bench", "fib", "--", "small/fib 5", "--exact"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"],
+            json!({
+                "args": ["bench", "--no-run", "--profile", "dev", "--bench", "fib"],
+                "filter": { "name": "fib", "kind": "bench" },
+            })
+        );
+        assert_eq!(l.args, ["--bench", "small/fib 5", "--exact"]);
+        let l = launch(&rc("cargo", "cargo", &["bench", "--release", "--", "tests::b", "--exact"], Some("lldb-dap")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["bench", "--no-run", "--release"]));
+        assert_eq!(extra(&l)["cargo"]["filter"], json!({ "kind": "lib" }));
     }
 
     #[test]

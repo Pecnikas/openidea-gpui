@@ -108,6 +108,10 @@ impl Inventory {
 }
 
 /// Formats cents as `$12.34`.
+///
+/// ```
+/// assert_eq!(inventory::format_price(1234), "$12.34");
+/// ```
 pub fn format_price(cents: u64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
 }

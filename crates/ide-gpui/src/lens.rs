@@ -1,6 +1,8 @@
-//! Code lens: a row above each declaration with its number of usages and the author of its lines, as the web
-//! editor draws them. The rows are blank spacer rows of the editor, the text is painted over them; counts and
-//! blame are asked 900 ms after an edit or a scroll, for the declarations in view only.
+//! Code lens: a row above each declaration with its number of usages, the author of its lines and the language
+//! server's lenses (rust-analyzer's Run, Debug and implementations), as the web editor draws them. The rows are
+//! blank spacer rows of the editor, the text is painted over them; counts and blame are asked 900 ms after an
+//! edit or a scroll, for the declarations in view only, the server's lenses once per text. `editor.inlay.codeVision`
+//! turns them all off.
 
 use crate::breakpoints::RowEdit;
 use crate::decor::fetch;
@@ -38,12 +40,25 @@ pub struct Row {
     pub name: String,
     pub usages: Option<usize>,
     pub author: Option<String>,
+    /// The language server's lenses on the declaration's line.
+    pub server: Vec<ServerLens>,
+}
+
+/// A lens of the language server: its place (the name it stands for) and its command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerLens {
+    pub at: Pos,
+    pub title: String,
+    pub command: String,
+    pub arguments: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
     Usages,
     Author,
+    /// The row's server lens at this index.
+    Server(usize),
 }
 
 pub struct Hit {
@@ -54,12 +69,16 @@ pub struct Hit {
 
 #[derive(Default)]
 pub struct Lens {
+    /// Code vision is on (`editor.inlay.codeVision`), as last read.
+    pub on: bool,
     pub rows: Rc<RefCell<Vec<Row>>>,
     pub hits: Rc<RefCell<Vec<Hit>>>,
     counts: HashMap<(u32, u32, String), usize>,
     counts_rev: u64,
     retries: u8,
     blame: Option<(u64, Option<Rc<Vec<BlameLine>>>)>,
+    /// The server's lenses of the whole text, and the revision they belong to.
+    server: Option<(u64, Vec<ServerLens>)>,
     seen: Option<(Range<usize>, u64)>,
     task: Option<Task<()>>,
 }
@@ -128,6 +147,36 @@ pub fn declaration_start(line: impl Fn(usize) -> String, row: usize) -> usize {
     n
 }
 
+/// A count of references or usages ("3 references", csharp-ls's "3 Reference(s)"): the usages lens shows it
+/// already.
+fn reference_count(title: &str) -> bool {
+    let t = title.trim().to_ascii_lowercase();
+    let Some((n, word)) = t.split_once(char::is_whitespace) else { return false };
+    !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+        && matches!(word.trim_start(), "reference" | "references" | "reference(s)" | "usage" | "usages")
+}
+
+/// The server's lenses worth a place: with a command, not a reference count, titles without their leading
+/// symbols (rust-analyzer's `▶︎ Run`).
+pub fn server_lenses(lenses: Vec<ide_lsp::types::CodeLens>) -> Vec<ServerLens> {
+    let mut out: Vec<ServerLens> = lenses
+        .into_iter()
+        .filter_map(|l| {
+            let c = l.command?;
+            let title = c.title.trim_start_matches(|ch: char| !ch.is_alphanumeric()).trim_end().to_owned();
+            (!title.is_empty() && !reference_count(&title)).then(|| ServerLens {
+                at: l.range.start,
+                title,
+                command: c.command,
+                arguments: c.arguments,
+            })
+        })
+        .collect();
+    out.sort_by_key(|l| (l.at.line, l.at.col));
+    out
+}
+
 pub fn usages_label(n: usize) -> String {
     match n {
         0 => "no usages".into(),
@@ -185,7 +234,9 @@ struct Target {
 struct Ask {
     targets: Vec<Target>,
     path: PathBuf,
+    usages: bool,
     blame: bool,
+    server: bool,
     rev: u64,
 }
 
@@ -193,6 +244,7 @@ struct Answer {
     targets: Vec<Target>,
     counts: Vec<Option<usize>>,
     blame: Option<Option<Vec<BlameLine>>>,
+    server: Option<Vec<ide_lsp::types::CodeLens>>,
     rev: u64,
 }
 
@@ -219,120 +271,176 @@ fn targets(view: &DocView, rows: Range<usize>) -> Vec<Target> {
 pub fn recount(view: &mut DocView, cx: &mut Context<DocView>) {
     view.lens.counts.clear();
     view.lens.retries = 0;
+    view.lens.server = None;
     later(view, AFTER, cx);
+}
+
+/// Settings changed: code vision on or off, or one of its parts, shows at once.
+pub fn reconfigured(view: &mut DocView, cx: &mut Context<DocView>) {
+    view.lens.blame = None;
+    recount(view, cx);
+    view.lens.on = vision(view).code_vision;
+    if !view.lens.on {
+        clear(view, cx);
+    }
+}
+
+fn vision(view: &DocView) -> ide_core::editor_settings::InlayHintsSettings {
+    ide_host::ops::project::settings_get(&view.backend.host, &view.backend.window).editor.inlay
+}
+
+fn clear(view: &mut DocView, cx: &mut Context<DocView>) {
+    view.lens.task = None;
+    if !view.lens.rows.borrow().is_empty() {
+        view.lens.rows.borrow_mut().clear();
+        view.state.update(cx, |s, cx| s.refresh_spacers(cx));
+    }
 }
 
 /// Schedules a pass after `delay`: the declarations in view get a usages count and an author.
 pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    let settings = vision(view);
+    view.lens.on = settings.code_vision;
     if !view.has_provider() {
         return;
     }
-    let task =
-        fetch(
-            cx,
-            delay,
-            false,
-            |v, cx| {
-                let rev = v.decor.rev;
-                let rows = visible(v.state.read(cx));
-                let mut targets = targets(v, rows);
-                if v.lens.counts_rev == rev {
-                    for t in &mut targets {
-                        t.known = v.lens.counts.get(&key(t)).copied();
+    if !settings.code_vision {
+        return clear(view, cx);
+    }
+    let (usages, author) = (settings.code_vision_usages, settings.code_vision_author);
+    let task = fetch(
+        cx,
+        delay,
+        false,
+        move |v, cx| {
+            let rev = v.decor.rev;
+            let rows = visible(v.state.read(cx));
+            let mut targets = targets(v, rows);
+            if v.lens.counts_rev == rev {
+                for t in &mut targets {
+                    t.known = v.lens.counts.get(&key(t)).copied();
+                }
+            }
+            let blame = author && v.lens.blame.as_ref().is_none_or(|(r, _)| *r != rev);
+            let server = v.lens.server.as_ref().is_none_or(|(r, _)| *r != rev);
+            Ask { targets, path: v.path.clone(), usages, blame, server, rev }
+        },
+        |host, w, doc, ask: Ask| async move {
+            let Ask { targets, path, usages, blame, server, rev } = ask;
+            let counts = async {
+                let mut out = Vec::new();
+                if !usages {
+                    return vec![None; targets.len()];
+                }
+                for chunk in targets.chunks(CONCURRENCY) {
+                    out.extend(
+                        futures::future::join_all(chunk.iter().map(|t| async {
+                            if t.known.is_some() {
+                                return t.known;
+                            }
+                            let sink = ide_host::ops::Channel::new(|_| {});
+                            let found = ide_host::ops::lsp::lsp_references(
+                                &host,
+                                &w,
+                                RequestId::next(),
+                                doc,
+                                t.at,
+                                false,
+                                false,
+                                false,
+                                sink,
+                            )
+                            .await
+                            .ok()?;
+                            found.incomplete.is_none().then_some(found.locations.len())
+                        }))
+                        .await,
+                    );
+                }
+                out
+            };
+            let blamed = async {
+                if blame {
+                    Some(ide_host::ops::vcs::commands::vcs_blame(&host, &w, path, None, None).await.ok())
+                } else {
+                    None
+                }
+            };
+            let lenses =
+                async { if server { ide_host::ops::lsp::lsp_code_lens(&host, &w, doc).await.ok() } else { None } };
+            let (counts, blame, server) = futures::future::join3(counts, blamed, lenses).await;
+            Ok(Answer { targets, counts, blame, server, rev })
+        },
+        move |v, answer, cx| {
+            let Some(answer) = answer else { return };
+            let lens = &mut v.lens;
+            if lens.counts_rev != answer.rev {
+                lens.counts.clear();
+                lens.counts_rev = answer.rev;
+                lens.retries = 0;
+            }
+            if let Some(found) = answer.server {
+                let found = server_lenses(found);
+                if !found.is_empty() || lens.server.as_ref().is_none_or(|(r, _)| *r != answer.rev) {
+                    lens.server = Some((answer.rev, found));
+                }
+            }
+            let missing = answer.counts.iter().any(Option::is_none) && usages;
+            if missing && lens.retries < RETRIES {
+                lens.retries += 1;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(RETRY).await;
+                    this.update(cx, |v, cx| later(v, Duration::ZERO, cx)).ok();
+                })
+                .detach();
+            }
+            for (t, n) in answer.targets.iter().zip(&answer.counts) {
+                if let Some(n) = n {
+                    lens.counts.insert(key(t), *n);
+                }
+            }
+            if let Some(blame) = answer.blame {
+                lens.blame = Some((answer.rev, blame.map(Rc::new)));
+            }
+            let blame = lens.blame.as_ref().and_then(|(_, b)| b.clone());
+            let text = v.state.read(cx).text().clone();
+            let line = |n: usize| text.slice(text.line_start_offset(n)..text.line_end_offset(n)).to_string();
+            let last = text.lines_len().saturating_sub(1);
+            let before = v.lens.rows.borrow().clone();
+            let mut rows = Vec::new();
+            for t in &answer.targets {
+                let usages = v
+                    .lens
+                    .counts
+                    .get(&key(t))
+                    .copied()
+                    .or_else(|| before.iter().find(|r| r.at == t.at && r.name == t.name).and_then(|r| r.usages));
+                let author = blame.as_ref().and_then(|b| author_label(b, t.start as usize, t.end as usize));
+                if usages.is_none() && author.is_none() {
+                    continue;
+                }
+                let anchor = declaration_start(&line, (t.at.line as usize).min(last)) as u32;
+                rows.push(Row { anchor, at: t.at, name: t.name.clone(), usages, author, server: Vec::new() });
+            }
+            let lenses = v.lens.server.as_ref().map(|(_, l)| l.clone()).unwrap_or_default();
+            for l in lenses.into_iter().filter(|l| (l.at.line as usize) <= last) {
+                match rows.iter_mut().find(|r| r.at.line == l.at.line) {
+                    Some(row) => row.server.push(l),
+                    None => {
+                        let anchor = declaration_start(line, l.at.line as usize) as u32;
+                        let row =
+                            Row { anchor, at: l.at, name: String::new(), usages: None, author: None, server: vec![] };
+                        rows.push(Row { server: vec![l], ..row });
                     }
                 }
-                let blame = v.lens.blame.as_ref().is_none_or(|(r, _)| *r != rev);
-                Ask { targets, path: v.path.clone(), blame, rev }
-            },
-            |host, w, doc, ask: Ask| async move {
-                let Ask { targets, path, blame, rev } = ask;
-                let counts = async {
-                    let mut out = Vec::new();
-                    for chunk in targets.chunks(CONCURRENCY) {
-                        out.extend(
-                            futures::future::join_all(chunk.iter().map(|t| async {
-                                if t.known.is_some() {
-                                    return t.known;
-                                }
-                                let sink = ide_host::ops::Channel::new(|_| {});
-                                let found = ide_host::ops::lsp::lsp_references(
-                                    &host,
-                                    &w,
-                                    RequestId::next(),
-                                    doc,
-                                    t.at,
-                                    false,
-                                    false,
-                                    false,
-                                    sink,
-                                )
-                                .await
-                                .ok()?;
-                                found.incomplete.is_none().then_some(found.locations.len())
-                            }))
-                            .await,
-                        );
-                    }
-                    out
-                };
-                let blamed = async {
-                    if blame {
-                        Some(ide_host::ops::vcs::commands::vcs_blame(&host, &w, path, None, None).await.ok())
-                    } else {
-                        None
-                    }
-                };
-                let (counts, blame) = futures::future::join(counts, blamed).await;
-                Ok(Answer { targets, counts, blame, rev })
-            },
-            |v, answer, cx| {
-                let Some(answer) = answer else { return };
-                let lens = &mut v.lens;
-                if lens.counts_rev != answer.rev {
-                    lens.counts.clear();
-                    lens.counts_rev = answer.rev;
-                    lens.retries = 0;
-                }
-                if answer.counts.iter().any(Option::is_none) && lens.retries < RETRIES {
-                    lens.retries += 1;
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(RETRY).await;
-                        this.update(cx, |v, cx| later(v, Duration::ZERO, cx)).ok();
-                    })
-                    .detach();
-                }
-                for (t, n) in answer.targets.iter().zip(&answer.counts) {
-                    if let Some(n) = n {
-                        lens.counts.insert(key(t), *n);
-                    }
-                }
-                if let Some(blame) = answer.blame {
-                    lens.blame = Some((answer.rev, blame.map(Rc::new)));
-                }
-                let blame = lens.blame.as_ref().and_then(|(_, b)| b.clone());
-                let text = v.state.read(cx).text().clone();
-                let line = |n: usize| text.slice(text.line_start_offset(n)..text.line_end_offset(n)).to_string();
-                let last = text.lines_len().saturating_sub(1);
-                let before = v.lens.rows.borrow().clone();
-                let mut rows = Vec::new();
-                for t in &answer.targets {
-                    let usages =
-                        v.lens.counts.get(&key(t)).copied().or_else(|| {
-                            before.iter().find(|r| r.at == t.at && r.name == t.name).and_then(|r| r.usages)
-                        });
-                    let author = blame.as_ref().and_then(|b| author_label(b, t.start as usize, t.end as usize));
-                    if usages.is_none() && author.is_none() {
-                        continue;
-                    }
-                    let anchor = declaration_start(&line, (t.at.line as usize).min(last)) as u32;
-                    rows.push(Row { anchor, at: t.at, name: t.name.clone(), usages, author });
-                }
-                if *v.lens.rows.borrow() != rows {
-                    *v.lens.rows.borrow_mut() = rows;
-                    v.state.update(cx, |s, cx| s.refresh_spacers(cx));
-                }
-            },
-        );
+            }
+            rows.sort_by_key(|r| (r.anchor, r.at.line));
+            if *v.lens.rows.borrow() != rows {
+                *v.lens.rows.borrow_mut() = rows;
+                v.state.update(cx, |s, cx| s.refresh_spacers(cx));
+            }
+        },
+    );
     view.lens.task = Some(task);
 }
 
@@ -383,7 +491,9 @@ pub fn paint(view: &DocView, cx: &App) -> impl IntoElement {
             window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
                 for (i, row, origin) in spots {
                     let mut x = origin.x;
-                    let parts = [(row.usages.map(usages_label), Part::Usages), (row.author.clone(), Part::Author)];
+                    let parts = [(row.usages.map(usages_label), Part::Usages), (row.author.clone(), Part::Author)]
+                        .into_iter()
+                        .chain(row.server.iter().enumerate().map(|(n, l)| (Some(l.title.clone()), Part::Server(n))));
                     for (label, part) in parts {
                         let Some(label) = label else { continue };
                         let run = TextRun {
@@ -411,21 +521,80 @@ pub fn paint(view: &DocView, cx: &App) -> impl IntoElement {
     .size_full()
 }
 
-/// A click on a lens: the usages open, the author does nothing yet. Returns whether it landed on one.
+/// A click on a lens: the usages open, a server lens runs, the author does nothing yet. Returns whether it landed
+/// on one.
 pub fn click(view: &mut DocView, position: Point<Pixels>, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let hit = view.lens.hits.borrow().iter().find(|h| h.bounds.contains(&position)).map(|h| (h.row, h.part));
     let Some((row, part)) = hit else { return false };
-    let at = view.lens.rows.borrow().get(row).map(|r| r.at);
+    let row = view.lens.rows.borrow().get(row).cloned();
     view.state.update(cx, |s, cx| s.clear_hover_state(cx));
-    if let (Part::Usages, Some(at)) = (part, at) {
-        view.show_usages(at, window, cx);
+    match (part, row) {
+        (Part::Usages, Some(row)) => view.show_usages(row.at, window, cx),
+        (Part::Server(n), Some(row)) => {
+            if let Some(lens) = row.server.get(n).cloned() {
+                run_server_lens(view, lens, window, cx);
+            }
+        }
+        _ => {}
     }
     true
 }
 
+/// rust-analyzer's client commands run here: Run and Debug start the gutter's target of the line, the
+/// implementations lens lists them; any other command goes back to the server.
+pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window, cx: &mut Context<DocView>) {
+    match lens.command.as_str() {
+        "rust-analyzer.runSingle" | "rust-analyzer.debugSingle" => {
+            let Some(config) = line_config(view, lens.at.line, cx) else {
+                return view.say(
+                    crate::prompt::Level::Info,
+                    format!("Nothing to run at line {}", lens.at.line + 1),
+                    cx,
+                );
+            };
+            let config = Box::new(config);
+            cx.emit(if lens.command.ends_with("debugSingle") {
+                crate::editor::DocEvent::Debug(config)
+            } else {
+                crate::editor::DocEvent::Run(config)
+            });
+        }
+        "rust-analyzer.showReferences" if lens.title.contains("implementation") => {
+            view.show_implementations(lens.at, window, cx)
+        }
+        "rust-analyzer.showReferences" => view.show_usages(lens.at, window, cx),
+        _ => {
+            let command =
+                ide_lsp::types::Command { title: lens.title, command: lens.command, arguments: lens.arguments };
+            let doc = view.doc;
+            view.backend
+                .call(cx, move |host, w| async move {
+                    ide_host::ops::lsp::lsp_execute_command(&host, &w, doc, command).await
+                })
+                .detach();
+        }
+    }
+}
+
+/// The run configuration of the gutter's play icon on the declaration at `line`.
+fn line_config(view: &DocView, line: u32, cx: &App) -> Option<ide_run::RunConfig> {
+    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
+    let rel = rel.to_string_lossy();
+    let text = view.state.read(cx).text().clone();
+    let start = declaration_start(
+        |n| text.slice(text.line_start_offset(n)..text.line_end_offset(n)).to_string(),
+        line as usize,
+    );
+    let found = crate::targets::find(&rel, &text.to_string());
+    let target = found.iter().find(|t| (start as u32..=line).contains(&t.row))?;
+    crate::targets::config(target, &view.path, &rel)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{author_label, day, declaration_start, usages_label};
+    use super::{author_label, day, declaration_start, server_lenses, usages_label};
+    use ide_core::{Pos, Range};
+    use ide_lsp::types::{CodeLens, Command};
     use ide_vcs::BlameLine;
 
     #[test]
@@ -453,5 +622,24 @@ mod tests {
         assert_eq!(author_label(&blame, 0, 2).as_deref(), Some("Bob +1 2026-11-06"));
         assert_eq!(author_label(&blame, 2, 2), None);
         assert_eq!(day(0), "1970-01-01");
+    }
+
+    #[test]
+    fn server_lenses_keep_commands_and_drop_reference_counts() {
+        let lens = |line: u32, title: &str, command: Option<&str>| CodeLens {
+            range: Range::new(Pos::new(line, 3), Pos::new(line, 7)),
+            command: command.map(|c| Command { title: title.into(), command: c.into(), arguments: vec![] }),
+        };
+        let found = server_lenses(vec![
+            lens(4, "\u{25b6}\u{fe0e} Run", Some("rust-analyzer.runSingle")),
+            lens(1, "2 implementations", Some("rust-analyzer.showReferences")),
+            lens(4, "3 references", Some("rust-analyzer.showReferences")),
+            lens(4, "1 Reference(s)", Some("csharp.showReferences")),
+            lens(4, "2 usages", Some("fake.usages")),
+            lens(6, "unresolved", None),
+            lens(4, "\u{2699}\u{fe0e} Debug", Some("rust-analyzer.debugSingle")),
+        ]);
+        let titles: Vec<(u32, &str)> = found.iter().map(|l| (l.at.line, l.title.as_str())).collect();
+        assert_eq!(titles, [(1, "2 implementations"), (4, "Run"), (4, "Debug")]);
     }
 }

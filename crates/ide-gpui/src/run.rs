@@ -615,6 +615,14 @@ impl Run {
     }
 
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        // A gutter run follows the project's Rust test runner.
+        let config = if config.id.starts_with("gutter:") {
+            let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);
+            crate::targets::with_rust_test_runner(config, nextest)
+        } else {
+            config
+        };
+        let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
         if !self.trusted(cx) {
             self.message = Some(RESTRICTED.into());
             self.tell(RESTRICTED.into(), cx);
@@ -884,7 +892,8 @@ impl Run {
                 TestEvt::RerunFailed => {
                     let failed = panel.read(cx).failed();
                     if let Some(config) = testtree::rerun_failed(&rerun_of, &failed) {
-                        this.start(config, cx);
+                        let nextest = crate::targets::nextest(&this.backend.host, &this.backend.window);
+                        this.start(crate::targets::with_rust_test_runner(config, nextest), cx);
                     }
                 }
             });
@@ -2448,6 +2457,13 @@ impl ConfigForm {
 
     pub fn set_kind(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.kind = kind.to_owned();
+        // CodeLLDB evaluates Rust; it is installed on the first Debug when missing.
+        if kind == "cargo" && self.adapter.read(cx).selected_value().is_none_or(|a| a.is_empty()) {
+            self.adapter.update(cx, |s, cx| {
+                s.set_items(adapter_items("codelldb"), window, cx);
+                s.set_selected_value(&"codelldb".to_owned(), window, cx)
+            });
+        }
         let stored = self.templates.iter().find(|t| t.kind == kind).cloned();
         match stored {
             Some(t) => self.fill(&t, window, cx),

@@ -9,7 +9,7 @@
 //! | Node.js (scripts, npm scripts) | `node --cpu-prof` (via `NODE_OPTIONS`) | `.cpuprofile` JSON |
 //! | Python | cProfile (`python_profile.py`), or `py-spy record --format raw` | pstats, or collapsed stacks |
 //! | JVM applications | async-profiler agent (`JAVA_TOOL_OPTIONS`) | collapsed stacks |
-//! | native / `cargo run` (Linux) | `perf record -g`, then `perf script` | perf script text |
+//! | native / `cargo run` (Linux) | `perf record --call-graph dwarf`, then `perf script` | perf script text |
 //! | Go tests | `go test -cpuprofile` / `-memprofile` | pprof protobuf |
 //!
 //! Saved snapshots open too: V8 `.cpuprofile` files, cProfile / profile `pstats` files and Go pprof profiles.
@@ -17,6 +17,7 @@
 mod formats;
 mod jvm;
 mod live;
+mod native;
 mod plan;
 mod pprof;
 mod pstats;
@@ -128,6 +129,10 @@ pub struct Profile {
     /// Exact caller → callee totals of a call-graph profile; its call tree is then rebuilt
     /// from them, so below the first level it is an estimate. Empty for sampled profiles.
     pub calls: Vec<CallEdge>,
+    /// The program's own binaries (perf) that were built without debug info: their frames have names but no source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub without_debug_info: Vec<IpcPath>,
 }
 
 /// Where a prepared run's profile will be, and how to read it.
@@ -282,7 +287,9 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
                 return Err(nothing_recorded("perf wrote no data"));
             }
             let out = ide_core::process::prepare(&mut Command::new(perf))
-                .args(["script", "-i"])
+                // Names as the binaries have them, to find them in their symbol tables; demangled here. Inlined
+                // functions are added from the debug info here too.
+                .args(["script", "--no-demangle", "--no-inline", "-i"])
                 .arg(data.as_ref() as &Path)
                 .current_dir(cwd)
                 .envs(env)
@@ -294,11 +301,14 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
                     String::from_utf8_lossy(&out.stderr).trim()
                 )));
             }
-            formats::add_perf_script(&mut b, &String::from_utf8_lossy(&out.stdout));
+            let mut symbols = native::Symbols::default();
+            formats::add_perf_script(&mut b, &String::from_utf8_lossy(&out.stdout), &mut symbols);
             if b.is_empty() {
                 return Err(nothing_recorded("perf recorded no samples"));
             }
-            Ok(b.finish("perf", "samples", ProfileMode::Cpu))
+            let mut profile = b.finish("perf", "samples", ProfileMode::Cpu);
+            profile.without_debug_info = symbols.without_debug_info.into_iter().map(IpcPath::from).collect();
+            Ok(profile)
         }
     }
 }

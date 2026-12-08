@@ -165,7 +165,10 @@ Things that live outside these folders are shared with any other tool, as usual:
 - Releases so far are ad-hoc signed and not notarized; `packaging/macos/bundle.sh` can sign with a Developer ID and notarize (see Build from source).
 - On Linux the shortcuts are still the macOS ones: the app's own shortcuts use the Super key where macOS uses Cmd, text editing uses Ctrl, and menus show macOS symbols.
 - The six manual-only rows and two partial rows listed under Status.
-- Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
+- Without CodeLLDB, Rust is debugged with lldb-dap, which evaluates C: Rust conditions and watches are refused with a message, and CodeLLDB is offered for installation.
+- Run while the same configuration runs opens a second tab instead of replacing it.
+- A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
+- A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
 - Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.

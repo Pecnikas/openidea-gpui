@@ -386,7 +386,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                 cx.notify();
             }))
             .child(item("run-item", format!("Run '{name}'"), false, config.clone(), cx))
-            .when(config.debug_adapter.is_some(), |m| {
+            .when(crate::targets::can_debug(&target, &config), |m| {
                 m.child(item("debug-item", format!("Debug '{name}'"), true, config.clone(), cx))
             })
             .children(
