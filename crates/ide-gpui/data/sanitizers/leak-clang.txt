@@ -1,0 +1,21 @@
+
+=================================================================
+==28784==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x55e1ca2b1193 in malloc (/home/dev/demo/leak-clang+0xc7193) (BuildId: bd8baa05267d5f1a6b3df6c1a801a85d39da5d84)
+    #1 0x55e1ca2f1b3d in keep() /home/dev/demo/leak.cpp:2:23
+    #2 0x55e1ca2f1b58 in main /home/dev/demo/leak.cpp:3:22
+    #3 0x7f414da2a1c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #4 0x7f414da2a28a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #5 0x55e1ca216344 in _start (/home/dev/demo/leak-clang+0x2c344) (BuildId: bd8baa05267d5f1a6b3df6c1a801a85d39da5d84)
+
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x55e1ca2b1193 in malloc (/home/dev/demo/leak-clang+0xc7193) (BuildId: bd8baa05267d5f1a6b3df6c1a801a85d39da5d84)
+    #1 0x55e1ca2f1b3d in keep() /home/dev/demo/leak.cpp:2:23
+    #2 0x55e1ca2f1b53 in main /home/dev/demo/leak.cpp:3:14
+    #3 0x7f414da2a1c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #4 0x7f414da2a28a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #5 0x55e1ca216344 in _start (/home/dev/demo/leak-clang+0x2c344) (BuildId: bd8baa05267d5f1a6b3df6c1a801a85d39da5d84)
+
+SUMMARY: AddressSanitizer: 64 byte(s) leaked in 2 allocation(s).

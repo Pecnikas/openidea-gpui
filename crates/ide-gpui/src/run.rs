@@ -5,6 +5,7 @@
 //! into the same view, stderr in red. Starting needs a trusted project.
 
 use crate::backend::{Backend, BackendEvent};
+use crate::cmake;
 use crate::debug::Debugger;
 use crate::envdialog::EnvEditor;
 use crate::findbar::{Closed, FindBar};
@@ -12,6 +13,7 @@ use crate::icons;
 use crate::links::{self, Link};
 use crate::prompt::{Choice, Prompt};
 use crate::runtypes::{self, Control, Params};
+use crate::sanitizers::{self, SanitizerEvent, SanitizerPanel};
 use crate::serial::Serial;
 use crate::term::{Feed, TermView, pipe};
 use crate::testtree::{self, TestEvt, TestPanel};
@@ -37,6 +39,23 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+/// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
+static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|package\.json|deno\.jsonc?|Cargo\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|(?:GNU)?[Mm]akefile|justfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json|meson\.build|intro-targets\.json)$",
+    )
+    .unwrap()
+});
+const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
+const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+const CMAKE_RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
+
+/// Whether a change of `path` can change the detected configurations.
+pub fn is_config_file(path: &Path) -> bool {
+    CONFIG_FILES.is_match(&path.to_string_lossy().replace('\\', "/"))
+}
+
 const RESTRICTED: &str = "Running is off in restricted mode. Trust the project to run configurations.";
 
 struct RunTab {
@@ -48,6 +67,9 @@ struct RunTab {
     stopping: bool,
     started: std::time::SystemTime,
     tests: Option<(testtree::Feed, Entity<TestPanel>, Subscription)>,
+    sanitizers: (sanitizers::Feed, Entity<SanitizerPanel>, Subscription),
+    /// The Sanitizers view is shown instead of the console.
+    show_sanitizers: bool,
 }
 
 /// Called when a before launch step or a launch is over: whether it succeeded.
@@ -68,11 +90,15 @@ pub type Started = Box<dyn FnOnce(&mut Run, Result<(), String>, &mut Context<Run
 struct Job {
     chain: Vec<String>,
     done: Option<Done>,
+    /// A before launch step: it runs whatever else runs.
+    step: bool,
     /// Where the debug ports the output announces go, and the watch that finds them.
     ports: Option<(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch)>,
     /// The steps end in a debug session of the configuration, not a run.
     debug: bool,
     started: Option<Started>,
+    /// Started by the IDE itself (a CMake project's first configure): its tab does not take over the tool window.
+    quiet: bool,
 }
 
 impl Job {
@@ -128,6 +154,21 @@ pub struct Run {
     find: Option<(Entity<FindBar>, Subscription)>,
     find_open: bool,
     more_at: Option<Point<Pixels>>,
+    /// Bumped by each `schedule_reload`; only the last one of a burst reloads.
+    reload_serial: u64,
+    cmake_serial: u64,
+    /// When a CMake configure last ended: the files it wrote do not configure again.
+    configure_ended: Option<std::time::Instant>,
+    /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
+    configured: std::collections::HashSet<String>,
+    /// The compilation database clangd reads (the active CMake profile's build directory).
+    clangd_db: cmake::Database,
+    /// How many times this window's clangd was started again for another database.
+    clangd_restarts: usize,
+    /// The CMake profiles and toolchains the configurations were detected with ([`Self::cmake_settings`]).
+    cmake_settings: Option<String>,
+    /// The next reload configures every CMake project of the active profile again.
+    reconfigure: bool,
     _events: Subscription,
     /// How the process whose waiter is being called ended.
     last_exit: Option<Exit>,
@@ -155,8 +196,23 @@ impl Run {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
-            // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
-            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
+            // Changed CMake profiles or toolchains configure again; the listed configurations carry the selected
+            // toolchains (interpreter, JDK, Maven home).
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
+                if !this.cmake_settings_changed(cx) && toolchain_setting(key) {
+                    this.reload(cx);
+                }
+            }
+            BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
+                let changed = || created.iter().chain(modified).chain(removed);
+                if changed().any(|p| is_config_file(p)) {
+                    this.schedule_reload(cx);
+                }
+                let dirs = this.cmake_build_dirs();
+                if !dirs.is_empty() && !this.configuring() && changed().any(|p| cmake::is_project_file(p, &dirs)) {
+                    this.schedule_cmake_reload(cx);
+                }
+            }
             _ => {}
         });
         let wrap =
@@ -193,6 +249,14 @@ impl Run {
             find: None,
             find_open: false,
             more_at: None,
+            reload_serial: 0,
+            cmake_serial: 0,
+            configure_ended: None,
+            configured: Default::default(),
+            clangd_db: cmake::Database::default(),
+            clangd_restarts: 0,
+            cmake_settings: None,
+            reconfigure: false,
             _events: events,
         }
     }
@@ -328,6 +392,23 @@ impl Run {
         self.tabs.get(tab).and_then(|t| t.tests.as_ref()).map(|t| &t.1)
     }
 
+    /// The sanitizer reports of the tab's run.
+    pub fn sanitizers(&self, tab: usize) -> Option<&Entity<SanitizerPanel>> {
+        self.tabs.get(tab).map(|t| &t.sanitizers.1)
+    }
+
+    pub fn shows_sanitizers(&self, tab: usize) -> bool {
+        self.tabs.get(tab).is_some_and(|t| t.show_sanitizers)
+    }
+
+    /// Shows the tab's Sanitizers view, or its console.
+    pub fn show_sanitizers(&mut self, tab: usize, show: bool, cx: &mut Context<Self>) {
+        if let Some(t) = self.tabs.get_mut(tab) {
+            t.show_sanitizers = show;
+            cx.notify();
+        }
+    }
+
     /// The last test result of the gutter target at `path` (module path of a Rust test), over every test run.
     pub fn test_state(&self, path: &[String], cx: &App) -> Option<testtree::Status> {
         let mut state = None;
@@ -444,6 +525,7 @@ impl Run {
         let project_changed = self.key.as_ref().map(|k| &k.0) != key.as_ref().map(|k| &k.0);
         self.key = key;
         if project_changed {
+            self.clangd_db = cmake::Database::default();
             self.configs.clear();
             self.templates.clear();
             self.selected = None;
@@ -464,6 +546,7 @@ impl Run {
             return;
         }
         self.message = None;
+        self.cmake_settings = self.cmake_settings();
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
         let android =
@@ -486,13 +569,243 @@ impl Run {
                         }
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
+                        let database = cmake::Database::of(&configs);
+                        if this.clangd_db.restarts_clangd(&database) {
+                            this.restart_clangd(cx);
+                        }
+                        this.clangd_db = database;
                         this.configs = configs;
+                        if std::mem::take(&mut this.reconfigure) {
+                            this.configure_all_cmake_projects(cx);
+                        } else {
+                            this.configure_cmake_projects(cx);
+                        }
                     }
                     Err(e) => this.message = Some(e.message),
                 }
                 this.load_templates(cx);
                 cx.emit(());
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// CLion loads a CMake project by itself: each configure whose build directory CMake never described runs once
+    /// in the background (web: `reloadCMakeProjects`), and its targets show up when it is done. A failed configure
+    /// is not repeated until its command changes.
+    fn configure_cmake_projects(&mut self, cx: &mut Context<Self>) {
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        let pending: Vec<RunConfig> = self
+            .configs
+            .iter()
+            .filter(|c| c.extras.params.get(cmake::NEEDS_CONFIGURE).is_some_and(|v| v == "true"))
+            .filter(|c| !self.tabs.iter().any(|t| t.config.id == c.id && t.exit.is_none()))
+            .filter(|c| self.configured.insert(cmake::configure_key(&root, c)))
+            .cloned()
+            .collect();
+        for config in pending {
+            // Meson's introspection files are not reported by the file watcher: the targets are read again once
+            // the setup is done.
+            let done: Option<Done> = (config.kind == "meson").then(|| {
+                Box::new(|this: &mut Run, ok: bool, cx: &mut Context<Run>| {
+                    if ok {
+                        this.reload(cx);
+                    }
+                }) as Done
+            });
+            self.start_job(config, Job { quiet: true, done, ..Job::default() }, cx);
+        }
+    }
+
+    /// Settings › CMake and › Toolchains as the configurations were last detected with: the profiles, presets
+    /// and toolchains, not the active profile (the switcher reloads by itself).
+    fn cmake_settings(&self) -> Option<String> {
+        let settings = self.backend.host.project(&self.backend.window).ok()?.settings.effective();
+        let cmake = &settings.cmake;
+        serde_json::to_string(&(&cmake.profiles, cmake.ignore_presets, &cmake.enabled_presets, &settings.toolchains))
+            .ok()
+    }
+
+    /// A change of the CMake profiles or toolchains (Settings, or a hand edit of `settings.toml`) detects the
+    /// configurations again and configures the active profile's CMake projects with the new options.
+    /// Whether they changed (and the configurations are being detected again).
+    fn cmake_settings_changed(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(before) = self.cmake_settings.clone() else { return false };
+        if self.cmake_settings() == Some(before) {
+            return false;
+        }
+        self.reconfigure = true;
+        self.reload(cx);
+        true
+    }
+
+    fn configure_all_cmake_projects(&mut self, cx: &mut Context<Self>) {
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        let configures: Vec<RunConfig> =
+            cmake::configure_configs(&self.configs).into_iter().filter(|c| !self.is_running(&c.id)).cloned().collect();
+        for config in configures {
+            self.configured.insert(cmake::configure_key(&root, &config));
+            self.start_job(config, Job { quiet: true, ..Job::default() }, cx);
+        }
+    }
+
+    /// A CMake configure runs or has just ended.
+    fn configuring(&self) -> bool {
+        let running = self.tabs.iter().any(|t| {
+            t.exit.is_none() && !cmake::configure_configs(std::slice::from_ref(&t.config)).is_empty()
+        });
+        running || self.configure_ended.is_some_and(|at| at.elapsed() < CONFIGURE_SETTLE)
+    }
+
+    fn cmake_build_dirs(&self) -> Vec<String> {
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        cmake::configure_configs(&self.configs).into_iter().map(|c| cmake::build_directory(c, &root)).collect()
+    }
+
+    /// An edit of a `CMakeLists.txt` configures the project again in the background, once for a burst of saves,
+    /// as CLion reloads a CMake project on its changes.
+    fn schedule_cmake_reload(&mut self, cx: &mut Context<Self>) {
+        self.cmake_serial += 1;
+        let serial = self.cmake_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CMAKE_RELOAD_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.cmake_serial != serial || !this.trusted(cx) {
+                    return;
+                }
+                let configures: Vec<RunConfig> = cmake::configure_configs(&this.configs)
+                    .into_iter()
+                    .filter(|c| !this.is_running(&c.id))
+                    .cloned()
+                    .collect();
+                for config in configures {
+                    this.start_job(config, Job { quiet: true, ..Job::default() }, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// clangd reads the active CMake profile's `compile_commands.json` (`--compile-commands-dir`, given when it starts):
+    /// another profile, or the first configure of the active one, starts this window's clangd again.
+    fn restart_clangd(&mut self, cx: &mut Context<Self>) {
+        self.clangd_restarts += 1;
+        let task = self.backend.call_trusted(cx, |host, w| async move {
+            for server in ops::lsp::lsp_servers(&host, &w)?.into_iter().filter(|s| s.name == "clangd") {
+                ops::lsp::lsp_restart(&host, &w, server.id).await.ok();
+            }
+            Ok(())
+        });
+        cx.spawn(async move |_, _| task.await.ok()).detach();
+    }
+
+    pub fn clangd_restarts(&self) -> usize {
+        self.clangd_restarts
+    }
+
+    /// The CMake profile the configurations come from, when the project has profiles or presets.
+    pub fn cmake_profile(&self) -> Option<&str> {
+        cmake::active_profile(&self.configs)
+    }
+
+    /// Makes `name` the active CMake profile (CLion's profile switcher): the configurations are detected again from it.
+    pub fn select_cmake_profile(&mut self, name: String, cx: &mut Context<Self>) {
+        let value = serde_json::Value::String(name).to_string();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let scope = ide_workspace::settings::SettingsScope::Project;
+            ops::project::settings_set(&host, &w, scope, "cmake.activeProfile".into(), value).map(drop)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.reload(cx),
+                Err(e) => this.tell(format!("Cannot change the CMake profile: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether the project has a Makefile (its targets are detected as `make` configurations).
+    pub fn has_makefile(&self) -> bool {
+        self.configs.iter().any(|c| c.kind == "make")
+    }
+
+    /// Build › Generate Compilation Database (CLion's Makefile project import): the project's `compile_commands.json`
+    /// for clangd, which the host restarts on it.
+    pub fn generate_compile_database(&mut self, cx: &mut Context<Self>) {
+        let task = self.backend.call_trusted(cx, |host, w| async move {
+            ops::build::build_compile_database(&host, &w, ide_core::RequestId::next()).await
+        });
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |_, cx| {
+            let (level, text) = match task.await {
+                Ok(db) => (
+                    crate::prompt::Level::Info,
+                    format!("Compilation database written: {} ({} files)", db.path.display(), db.entries),
+                ),
+                Err(e) => {
+                    (crate::prompt::Level::Error, format!("Cannot generate the compilation database: {}", e.message))
+                }
+            };
+            workspace.update(cx, |w, cx| w.notify(level, text, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Whether the project has CMake projects to reload (the configure configurations of the active profile).
+    pub fn has_cmake(&self) -> bool {
+        !cmake::configure_configs(&self.configs).is_empty()
+    }
+
+    /// Build › CMake › Reload CMake Project, and Reset Cache and Reload Project with `reset` (web: `reloadCMakeProject`):
+    /// configures each CMake project again, which refreshes its targets and `compile_commands.json`. A reset first
+    /// deletes `CMakeCache.txt` and `CMakeFiles` and keeps the build type the cache held.
+    pub fn reload_cmake(&mut self, reset: bool, cx: &mut Context<Self>) {
+        let configures: Vec<RunConfig> = cmake::configure_configs(&self.configs).into_iter().cloned().collect();
+        if configures.is_empty() {
+            return self.tell("There is no CMake project to reload.".into(), cx);
+        }
+        if !reset {
+            return configures.into_iter().for_each(|c| self.start(c, cx));
+        }
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        let dirs: Vec<String> = configures.iter().map(|c| cmake::build_directory(c, &root)).collect();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let mut types = Vec::new();
+            for dir in dirs {
+                types.push(ops::build::cmake_reset_cache(&host, &w, dir).await?);
+            }
+            Ok(types)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(types) => {
+                    for (config, build_type) in configures.into_iter().zip(types) {
+                        this.start(cmake::with_build_type(config, &build_type), cx);
+                    }
+                }
+                Err(e) => this.tell(format!("Cannot reset the CMake cache: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reloads the list shortly, once for a burst of calls (a build or a save writes several files).
+    pub fn schedule_reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_serial += 1;
+        let serial = self.reload_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RELOAD_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.reload_serial == serial {
+                    this.reload(cx);
+                }
             })
             .ok();
         })
@@ -580,6 +893,28 @@ impl Run {
             .ok();
         })
         .detach();
+    }
+
+    /// Run with Valgrind Memcheck: the selected native configuration runs under Valgrind (its before launch steps
+    /// first), and Memcheck's errors fill the run's Sanitizers tab when it ends.
+    pub fn run_with_valgrind(&mut self, cx: &mut Context<Self>) {
+        let Some(config) = self.selected_config().cloned() else {
+            return self.tell("No run configuration selected.".into(), cx);
+        };
+        if !crate::valgrind::supports(&config) {
+            return self.tell(format!("Valgrind Memcheck runs native programs; \"{}\" is not one.", config.name), cx);
+        }
+        let root = self.key.as_ref().map(|k| k.0.clone()).unwrap_or_default();
+        let Some(valgrind) = ide_dap::adapter::resolve_binary("valgrind", &root) else {
+            return self.tell("Valgrind is not installed: install it with your package manager (valgrind).".into(), cx);
+        };
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let xml = std::env::temp_dir().join(format!("openidea-memcheck-{}-{stamp}.xml", std::process::id()));
+        std::fs::remove_file(&xml).ok();
+        let mut config = crate::valgrind::wrap(config, &valgrind.to_string_lossy(), &xml);
+        config.id = format!("{}:valgrind", config.id);
+        config.name = format!("{} (Valgrind Memcheck)", config.name);
+        self.start(config, cx);
     }
 
     pub fn run_selected(&mut self, cx: &mut Context<Self>) {
@@ -672,7 +1007,8 @@ impl Run {
         }
         job.chain.push(config.id.clone());
         let editors = self.workspace.read_with(cx, |w, _| w.editors().clone()).ok();
-        let Some(editors) = editors.filter(|e| !e.read(cx).dirty(cx).is_empty()) else {
+        // A background configure does not save the user's files.
+        let Some(editors) = editors.filter(|e| !job.quiet && !e.read(cx).dirty(cx).is_empty()) else {
             return self.steps(config, 0, job, cx);
         };
         let run = cx.entity();
@@ -712,21 +1048,12 @@ impl Run {
         let label = step_label(&task, &self.configs);
         let target = task.target.clone();
         let sub = match task.kind.as_str() {
+            "run" if self.configs.iter().any(|c| c.id == target && cmake::is_build(c)) => {
+                return self.build_step(config, at, Some(target), label, job, cx);
+            }
             "build" => {
-                let (name, next) = (config.name.clone(), config.clone());
-                let then = move |this: &mut Run, ok: bool, cx: &mut Context<Run>| {
-                    if ok {
-                        this.steps(next, at + 1, job, cx);
-                    } else {
-                        this.step_failed(&name, &label, "Build failed", job, cx);
-                    }
-                };
-                let run = cx.entity();
-                let build = self.workspace.read_with(cx, |w, _| w.build().clone());
-                let Ok(build) = build else { return };
-                let then: Box<dyn FnOnce(bool, &mut Context<crate::build::BuildPanel>)> =
-                    Box::new(move |ok, cx| cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx))));
-                return build.update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, then, cx));
+                let cmake = Some(target).filter(|t| !t.is_empty());
+                return self.build_step(config, at, cmake, label, job, cx);
             }
             "run" => match self.configs.iter().find(|c| c.id == target).cloned() {
                 _ if job.chain.contains(&target) => Err("The before launch tasks run in a cycle".to_owned()),
@@ -761,9 +1088,36 @@ impl Run {
                         this.step_failed(&name, &label, &format!("'{failed}' failed"), job, cx);
                     }
                 });
-                self.start_job(sub, Job { chain, done: Some(done), ..Job::default() }, cx);
+                self.start_job(sub, Job { chain, done: Some(done), step: true, ..Job::default() }, cx);
             }
         }
+    }
+
+    /// A before launch build in the Build tool window: the CMake build configuration `cmake` (a target's) or the
+    /// whole project; the next step starts when it succeeds.
+    fn build_step(
+        &mut self,
+        config: RunConfig,
+        at: usize,
+        cmake: Option<String>,
+        label: String,
+        job: Job,
+        cx: &mut Context<Self>,
+    ) {
+        let name = config.name.clone();
+        let then = move |this: &mut Run, ok: bool, cx: &mut Context<Run>| {
+            if ok {
+                this.steps(config, at + 1, job, cx);
+            } else {
+                this.step_failed(&name, &label, "Build failed", job, cx);
+            }
+        };
+        let run = cx.entity();
+        let Ok(build) = self.workspace.read_with(cx, |w, _| w.build().clone()) else { return };
+        let then = move |ok: bool, cx: &mut Context<crate::build::BuildPanel>| {
+            cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx)))
+        };
+        build.update(cx, |b, cx| b.start_then(ide_build::compile::BuildKind::Build, cmake, Box::new(then), cx));
     }
 
     fn step_failed(&mut self, name: &str, label: &str, why: &str, job: Job, cx: &mut Context<Self>) {
@@ -779,8 +1133,9 @@ impl Run {
 
     fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
         if job.debug {
+            // The steps have run: the session starts without running them again.
             if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
-                cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+                cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_after_steps(config, cx)));
             }
             return job.finish(self, true, cx);
         }
@@ -825,7 +1180,7 @@ impl Run {
         if job.started.is_some() && !config.allow_parallel && self.is_running(&config.id) {
             return job.fail(self, format!("{} is still running", config.name), cx);
         }
-        if job.done.is_none() && !config.allow_parallel && self.is_running(&config.id) {
+        if !job.step && !config.allow_parallel && self.is_running(&config.id) {
             let confirm = self
                 .backend
                 .call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).run.confirm_rerun) });
@@ -910,8 +1265,9 @@ impl Run {
     }
 
     fn launch_on(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
-        let config = testtree::with_reporting(config);
+        let config = sanitizers::with_defaults(testtree::with_reporting(config));
         let pty = config.extras.emulate_terminal;
+        let watch_sanitizers = sanitizers::watches(&config);
         let id = Rc::new(Cell::new(None::<RunId>));
         let (sink, feed) = pipe();
         let cwd = config.cwd.clone().map(|p| p.0);
@@ -945,6 +1301,21 @@ impl Run {
             (feed, panel, sub)
         });
         let feed = tests.as_ref().map(|t| t.0.clone());
+        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
+        let run_dir = config.cwd.clone().map(|p| match (&root, p.0.is_absolute()) {
+            (Some(root), false) => root.join(&p.0),
+            _ => p.0,
+        });
+        let (san_feed, wake, woken) = sanitizers::feed(root, run_dir.clone());
+        let san_panel = cx.new(|cx| SanitizerPanel::new(san_feed.clone(), woken, cx));
+        let san_sub = cx.subscribe(&san_panel, move |this, _, event: &SanitizerEvent, cx| match event {
+            SanitizerEvent::Changed => cx.notify(),
+            SanitizerEvent::Jump(target) => {
+                let link = Link::File { start: 0, end: 0, target: target.clone() };
+                open_link(link, &this.workspace, this.window.get(), &this.backend, run_dir.clone(), cx);
+            }
+        });
+        let san = (san_feed.clone(), wake);
         let tab = RunTab {
             view: view.clone(),
             id: id.clone(),
@@ -954,17 +1325,24 @@ impl Run {
             stopping: false,
             started: std::time::SystemTime::now(),
             tests,
+            sanitizers: (san_feed, san_panel, san_sub),
+            show_sanitizers: false,
         };
         // A finished run of the same configuration is replaced; a running one is left alone.
         let reuse = self.tabs.iter().position(|t| t.config.id == config.id && t.exit.is_some());
+        let keep_active = job.quiet && !self.tabs.is_empty();
         match reuse {
             Some(i) => {
                 self.tabs[i] = tab;
-                self.active = i;
+                if !keep_active {
+                    self.active = i;
+                }
             }
             None => {
                 self.tabs.push(tab);
-                self.active = self.tabs.len() - 1;
+                if !keep_active {
+                    self.active = self.tabs.len() - 1;
+                }
             }
         }
         let output = sink.clone();
@@ -981,6 +1359,16 @@ impl Run {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
                     feed.lock().unwrap().push(text);
+                }
+                // The sanitizers write to stderr; a terminal merges the streams.
+                let report_text = match &chunk {
+                    OutputChunk::Stderr { text } => Some(text),
+                    OutputChunk::Stdout { text } if pty => Some(text),
+                    _ => None,
+                }
+                .filter(|_| watch_sanitizers);
+                if report_text.is_some_and(|text| san.0.lock().unwrap().push(text)) {
+                    san.1.wake();
                 }
                 if let (Some(records), OutputChunk::Stdout { text }) = (&records, &mut chunk) {
                     *text = records.lock().unwrap().filter(text);
@@ -1118,6 +1506,25 @@ impl Run {
             return;
         };
         tab.exit = Some(code);
+        if !cmake::configure_configs(std::slice::from_ref(&tab.config)).is_empty() {
+            self.configure_ended = Some(std::time::Instant::now());
+        }
+        if tab.sanitizers.0.lock().unwrap().finish() {
+            cx.notify();
+        }
+        if let Some(xml) = crate::valgrind::xml_of(&tab.config) {
+            let root = self.key.as_ref().map(|k| k.0.clone());
+            let found = std::fs::read_to_string(&xml).map(|x| crate::valgrind::parse(&x, root.as_deref()));
+            std::fs::remove_file(&xml).ok();
+            if let Some(found) = found.ok().filter(|f| !f.is_empty()) {
+                tab.sanitizers.0.lock().unwrap().reports.extend(found);
+                tab.show_sanitizers = true;
+                tab.sanitizers.1.update(cx, |_, cx| {
+                    cx.emit(SanitizerEvent::Changed);
+                    cx.notify();
+                });
+            }
+        }
         if let Some((feed, ..)) = &tab.tests {
             feed.lock().unwrap().finish(code);
             let cwd = tab.config.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1142,6 +1549,10 @@ impl Run {
             }
         }
         let (id, serial, stopped) = (tab.config.id.clone(), tab.serial, tab.stopping);
+        // A configure (or a CMake build that configured) changes the targets.
+        if tab.config.kind == "cmake" {
+            self.schedule_reload(cx);
+        }
         if let Some(at) = self.restarting.iter().position(|(c, _)| c.id == id).filter(|_| !self.is_running(&id)) {
             let (config, job) = self.restarting.remove(at);
             self.launch(config, job, cx);
@@ -1227,6 +1638,7 @@ fn step_label(task: &ide_run::BeforeLaunchTask, configs: &[RunConfig]) -> String
     let name = |id: &str| configs.iter().find(|c| c.id == id).map_or(id.to_owned(), |c| c.name.clone());
     match task.kind.as_str() {
         "run" => format!("Run '{}'", name(&task.target)),
+        "build" if !task.target.is_empty() => name(&task.target),
         "build" => "Build Project".to_owned(),
         "command" => format!("Run '{}'", task.target),
         "maven" => format!("Run Maven Goal: {}", task.target),
@@ -1464,6 +1876,15 @@ impl Render for Run {
                     .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| this.move_tab(d.0, i, cx)))
                     .child(icons::icon(icon, px(14.), cx))
                     .child(name)
+                    .when(tab.sanitizers.1.read(cx).count() > 0, |d| {
+                        d.child(
+                            div()
+                                .id(("run-tab-sanitizers", i))
+                                .debug_selector(move || format!("run-tab-sanitizers-{i}"))
+                                .child(icons::icon("warning", px(12.), cx))
+                                .tooltip(theme::tooltip("Sanitizer reports".to_owned())),
+                        )
+                    })
                     .child(
                         div()
                             .id(("run-close", i))
@@ -1487,6 +1908,42 @@ impl Render for Run {
             })
             .collect();
         let active = self.tabs.get(self.active);
+        // CLion's Sanitizers tab, next to the console once the run reported something.
+        let reports = active.map_or(0, |t| t.sanitizers.1.read(cx).count());
+        let showing_reports = reports > 0 && active.is_some_and(|t| t.show_sanitizers);
+        let panes = (reports > 0).then(|| {
+            let pane = |id: &'static str, label: String, sanitizers: bool| {
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .px_2()
+                    .py_0p5()
+                    .cursor_pointer()
+                    .rounded(px(4.))
+                    .when(showing_reports == sanitizers, |d| d.bg(p.tab_selected))
+                    .when(showing_reports != sanitizers, |d| d.hover(|d| d.bg(p.tab_hover)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_sanitizers(this.active, sanitizers, cx);
+                        if let Some(tab) = this.tabs.get(this.active).filter(|_| sanitizers) {
+                            let focus = tab.sanitizers.1.read(cx).focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
+                    }))
+            };
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_0p5()
+                .px_1()
+                .py(px(2.))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(pane("run-pane-console", "Console".into(), false))
+                .child(pane("run-pane-sanitizers", format!("{} ({reports})", reports_label(active, cx)), true))
+        });
         let running = active.is_some_and(|t| t.exit.is_none());
         let has = active.is_some();
         let at_end = active.is_some_and(|t| t.view.read(cx).following());
@@ -1630,10 +2087,10 @@ impl Render for Run {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .when_some(find, |d, input| {
-                                d.child(input)
-                            })
+                            .children(panes)
+                            .when_some(find.filter(|_| !showing_reports), |d, input| d.child(input))
                             .child(div().flex_1().min_h_0().p_1().map(|d| match active {
+                                Some(tab) if showing_reports => d.child(tab.sanitizers.1.clone()),
                                 Some(_) if output_el.is_some() => d.child(output_el.unwrap()),
                                 Some(tab) => d.child(tab.view.clone()),
                                 None => d.text_color(theme.muted_foreground).child(empty),
@@ -1648,6 +2105,8 @@ impl Render for Run {
 pub enum Menu {
     Chooser,
     More,
+    /// CLion's CMake profile switcher.
+    Profiles,
 }
 
 /// The icon of a configuration kind in the chooser (`configIcon` of the web version).
@@ -1675,7 +2134,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "application" => "class",
         "java-file" => "file-java",
         "rustc" => "file-rust",
-        "cc" | "cmake-application" => "file-cpp",
+        "cc" | "cmake-application" | "meson-application" => "file-cpp",
         "shell" => "file-shell",
         "ruby" => "file-ruby",
         "php" => "file-php",
@@ -1704,6 +2163,8 @@ pub struct RunBar {
     debugger: Entity<Debugger>,
     form: Option<Entity<ConfigForm>>,
     menu: Option<Menu>,
+    /// The enabled CMake profiles, read when their menu opens; the error when they cannot be read.
+    profiles: Option<Result<Vec<String>, String>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1716,7 +2177,7 @@ impl RunBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![cx.observe(&run, |_, _, cx| cx.notify())];
-        Self { run, workspace, debugger, form: None, menu: None, _subscriptions: subscriptions }
+        Self { run, workspace, debugger, form: None, menu: None, profiles: None, _subscriptions: subscriptions }
     }
 
     pub fn menu_open(&self) -> bool {
@@ -1725,7 +2186,35 @@ impl RunBar {
 
     pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
+        if self.menu == Some(Menu::Profiles) {
+            self.load_profiles(cx);
+        }
         cx.notify();
+    }
+
+    /// Lists the enabled profiles afresh (saved ones, then presets), as the web chooser does when it opens.
+    fn load_profiles(&mut self, cx: &mut Context<Self>) {
+        self.profiles = None;
+        let backend = self.workspace.read_with(cx, |w, _| w.backend().clone());
+        let Ok(backend) = backend else { return };
+        let task = backend.call(cx, |host, w| async move { ops::build::cmake_profiles(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.profiles = Some(
+                    result
+                        .map(|list| list.profiles.into_iter().filter(|p| p.enabled).map(|p| p.name).collect())
+                        .map_err(|e| e.message),
+                );
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn profile_names(&self) -> Option<&[String]> {
+        self.profiles.as_ref().and_then(|p| p.as_ref().ok()).map(Vec::as_slice)
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -1780,6 +2269,29 @@ impl RunBar {
     pub fn edit(&mut self, blank: bool, window: &mut Window, cx: &mut Context<Self>) {
         let base = if blank { None } else { self.run.read(cx).selected_config().cloned() };
         self.edit_base(base, window, cx);
+    }
+
+    /// Run > Open Core Dump: the Run/Debug Configurations dialog with a new Core Dump configuration, whose Debug opens
+    /// the dump.
+    pub fn open_core_dump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ty) = runtypes::type_for("core-dump") else { return };
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let blank = RunConfig {
+            id: format!("user:{stamp:x}"),
+            name: "Core Dump".into(),
+            kind: "core-dump".into(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let config = ty.apply(blank, ty.new_params());
+        self.edit_base(Some(config), window, cx);
     }
 
     /// The Run/Debug Configurations dialog with `config` (new or saved) in the form, as the Gradle and test trees'
@@ -2014,7 +2526,30 @@ impl Render for RunBar {
         let has_any = !run.configs().is_empty();
         let configs: Vec<(String, String)> = run.configs().iter().map(|c| (c.id.clone(), c.name.clone())).collect();
         let name = selected.as_ref().map(|c| c.name.clone());
+        let profile = run.cmake_profile().map(str::to_owned);
         let enabled = |on: bool, d: Stateful<Div>| if on { d } else { d.opacity(0.4).cursor_default() };
+        // CLion's CMake profile switcher, in projects whose configurations come from a profile.
+        let profiles = profile.clone().map(|active| {
+            div()
+                .id("cmake-profile")
+                .debug_selector(|| "cmake-profile".into())
+                .h(metrics::toolbar_widget())
+                .max_w(px(160.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .rounded(metrics::toolbar_button_radius())
+                .cursor_pointer()
+                .when(self.menu == Some(Menu::Profiles), |d| d.bg(p.toolbar_hover))
+                .hover(|d| d.bg(p.toolbar_hover))
+                .child(icons::icon("settings", px(16.), cx))
+                .child(div().truncate().child(active))
+                .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
+                .tooltip(theme::tooltip("CMake Profile"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Profiles, cx)))
+        });
         let chooser = div()
             .id("run-chooser")
             .debug_selector(|| "run-chooser".into())
@@ -2128,7 +2663,7 @@ impl Render for RunBar {
             .icon_button("run-more", "more", "More Actions".into(), None, cx)
             .debug_selector(|| "run-more".into())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::More, cx)));
-        let popup = self.menu.map(|menu| {
+        let mut popup = self.menu.map(|menu| {
             let frame = crate::titlebar::popup_frame("run-popup", false, px(260.), cx)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                 .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, _, cx| this.close_menu(cx)));
@@ -2166,6 +2701,54 @@ impl Render for RunBar {
                             this.edit(false, window, cx)
                         })),
                     ),
+                Menu::Profiles => {
+                    let active = profile.clone().unwrap_or_default();
+                    let header = div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("CMake Profile");
+                    let names = match &self.profiles {
+                        Some(Ok(names)) => names.clone(),
+                        _ => Vec::new(),
+                    };
+                    let note = match &self.profiles {
+                        None => Some("Loading\u{2026}".to_owned()),
+                        Some(Err(problem)) => Some(problem.clone()),
+                        Some(Ok(_)) => None,
+                    };
+                    frame
+                        .child(header)
+                        .children(names.into_iter().enumerate().map(|(i, name)| {
+                            let checked = name == active;
+                            let chosen = name.clone();
+                            crate::titlebar::popup_row(("cmake-profile-row", i), None, name, None, cx)
+                                .debug_selector(move || format!("cmake-profile-{i}"))
+                                .child(
+                                    div()
+                                        .size(metrics::ICON)
+                                        .flex_none()
+                                        .when(checked, |d| d.child(icons::icon("check", metrics::ICON, cx))),
+                                )
+                                .when(checked, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.menu = None;
+                                    let name = chosen.clone();
+                                    this.run.update(cx, |r, cx| r.select_cmake_profile(name, cx));
+                                    cx.notify();
+                                }))
+                        }))
+                        .children(note.map(|n| div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(n)))
+                        .child(crate::titlebar::popup_rule(cx))
+                        .child(row("cmake-reload", "Reload CMake Project", true, cx).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.menu = None;
+                                this.run.update(cx, |r, cx| r.reload_cmake(false, cx));
+                            },
+                        )))
+                        .child(row("cmake-reset", "Reset Cache and Reload Project", true, cx).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.menu = None;
+                                this.run.update(cx, |r, cx| r.reload_cmake(true, cx));
+                            },
+                        )))
+                }
                 Menu::More => frame
                     .when_some(
                         selected.clone().filter(crate::coverage::supports).filter(|_| go && !running),
@@ -2226,13 +2809,21 @@ impl Render for RunBar {
             };
             deferred(frame)
         });
+        // Each menu opens under its own button.
+        let (mut profile_popup, mut chooser_popup) = (None, None);
+        match self.menu {
+            Some(Menu::Profiles) => profile_popup = popup.take(),
+            Some(Menu::Chooser) => chooser_popup = popup.take(),
+            _ => {}
+        }
         div()
             .relative()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(2.))
-            .child(chooser)
+            .children(profiles.map(|d| div().relative().child(d).children(profile_popup)))
+            .child(div().relative().child(chooser).children(chooser_popup))
             .children(resume_button)
             .child(run_button)
             .child(debug_button)
@@ -2242,7 +2833,15 @@ impl Render for RunBar {
     }
 }
 
-const KINDS: [&str; 17] = [
+/// The name of a run's reports pane: CLion's Valgrind tab for a run under Memcheck, else Sanitizers.
+fn reports_label(tab: Option<&RunTab>, cx: &App) -> &'static str {
+    let memcheck = tab.is_some_and(|t| {
+        t.sanitizers.1.read(cx).reports().iter().any(|r| r.sanitizer == sanitizers::Sanitizer::Valgrind)
+    });
+    if memcheck { "Memcheck" } else { "Sanitizers" }
+}
+
+const KINDS: [&str; 19] = [
     "shell",
     "program",
     "cargo",
@@ -2259,6 +2858,8 @@ const KINDS: [&str; 17] = [
     "ruby",
     "rake",
     "rspec",
+    "remote-debug",
+    "core-dump",
     "compound",
 ];
 
@@ -3284,6 +3885,24 @@ mod tests {
             [("A", "1"), ("B", "two words"), ("C", "q\"uote\\"), ("D", "")].map(|(k, v)| (k.into(), v.into())).into();
         assert_eq!(parse_env(&format_env(&env)), env);
         assert_eq!(split_args("-c \"echo hi\" 'x y'"), ["-c", "echo hi", "x y"]);
+    }
+
+    #[test]
+    fn build_files_and_cmake_replies_reload_the_list() {
+        for path in [
+            "/p/CMakeLists.txt",
+            "/p/sub/CMakeLists.txt",
+            "/p/build/CMakeCache.txt",
+            "/p/build/.cmake/api/v1/reply/index-2026-12-08T10-00-00-0000.json",
+            "/p/Cargo.toml",
+            "/p/.openidea/run.toml",
+            "C:\\p\\Makefile",
+        ] {
+            assert!(is_config_file(Path::new(path)), "{path}");
+        }
+        for path in ["/p/src/main.cpp", "/p/CMakeLists.txt.bak", "/p/notCargo.toml", "/p/build/index.json"] {
+            assert!(!is_config_file(Path::new(path)), "{path}");
+        }
     }
 }
 

@@ -49,6 +49,13 @@ pub const BUILTINS: &[Builtin] = &[
     builtin("builtin:file-references", "file-references", "Unresolved file references", "General", None),
     builtin("builtin:build", "build", "Build problems", "General", None),
     builtin("builtin:spelling", "spelling", "Typo", "Proofreading", Some(InspectionLevel::Typo)),
+    builtin(
+        "builtin:cpp-unimplemented",
+        crate::cppcode::PRODUCER,
+        "Function declared but never defined",
+        "C/C++",
+        Some(InspectionLevel::WeakWarning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

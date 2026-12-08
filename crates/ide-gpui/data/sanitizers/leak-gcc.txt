@@ -1,0 +1,21 @@
+
+=================================================================
+==28643==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x7f7be1efd9c7 in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:69
+    #1 0x55a6c802b19a in keep() /home/dev/demo/leak.cpp:2
+    #2 0x55a6c802b1ae in main /home/dev/demo/leak.cpp:3
+    #3 0x7f7be162a1c9 in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58
+    #4 0x7f7be162a28a in __libc_start_main_impl ../csu/libc-start.c:360
+    #5 0x55a6c802b0c4 in _start (/home/dev/demo/leak-gcc+0x10c4) (BuildId: 14693b0a6326d1b3c5d48aad80516541323122dc)
+
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x7f7be1efd9c7 in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:69
+    #1 0x55a6c802b19a in keep() /home/dev/demo/leak.cpp:2
+    #2 0x55a6c802b1a9 in main /home/dev/demo/leak.cpp:3
+    #3 0x7f7be162a1c9 in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58
+    #4 0x7f7be162a28a in __libc_start_main_impl ../csu/libc-start.c:360
+    #5 0x55a6c802b0c4 in _start (/home/dev/demo/leak-gcc+0x10c4) (BuildId: 14693b0a6326d1b3c5d48aad80516541323122dc)
+
+SUMMARY: AddressSanitizer: 64 byte(s) leaked in 2 allocation(s).

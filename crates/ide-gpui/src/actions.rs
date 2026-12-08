@@ -1609,6 +1609,7 @@ pub fn file_structure(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
                         pos: Some(i.selection_range.start),
                         find: None,
                         run: None,
+                        pinned: false,
                     };
                     out.push((item, crate::deco_ui::symbol_icon(i.kind)));
                     walk(&i.children, path, depth + 1, out);

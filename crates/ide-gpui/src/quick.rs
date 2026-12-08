@@ -53,6 +53,8 @@ pub struct Item {
     pub find: Option<(String, Vec<(PathBuf, ide_core::Range)>)>,
     /// An item that runs this instead of opening `path`, as Create New Test… in the Go to Test chooser.
     pub run: Option<ItemRun>,
+    /// Stays in a typed list whatever the query.
+    pub pinned: bool,
 }
 
 /// What a chooser item does when picked.
@@ -75,6 +77,11 @@ impl PartialEq for ItemRun {
     fn eq(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
+}
+
+/// Whether the item stays in a typed list: the Find window item and pinned ones always, the others by label or detail.
+fn listed(i: &Item, q: &str) -> bool {
+    i.find.is_some() || i.pinned || i.label.to_lowercase().contains(q) || i.detail.to_lowercase().contains(q)
 }
 
 /// `name:12` is the file `name` at line 12.
@@ -314,16 +321,7 @@ impl QuickOpen {
         let query = self.input.read(cx).value().to_string();
         if self.mode == Mode::List {
             let q = query.trim().to_lowercase();
-            let file = |i: &Item| i.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            self.items = self
-                .all
-                .iter()
-                .map(|(i, _)| i)
-                .filter(|i| {
-                    i.find.is_some() || i.run.is_some() || i.label.to_lowercase().contains(&q) || file(i).contains(&q)
-                })
-                .cloned()
-                .collect();
+            self.items = self.all.iter().map(|(i, _)| i).filter(|i| listed(i, &q)).cloned().collect();
             self.load_preview(cx);
             return cx.notify();
         }
@@ -367,7 +365,7 @@ impl QuickOpen {
                             };
                             let label =
                                 path.file_name().map_or_else(|| rel.clone(), |n| n.to_string_lossy().into_owned());
-                            Item { label, detail: rel, path, pos, find: None, run: None }
+                            Item { label, detail: rel, path, pos, find: None, run: None, pinned: false }
                         })
                         .collect::<Vec<_>>())
                 });
@@ -386,6 +384,7 @@ impl QuickOpen {
                             pos: Some(m.range.start),
                             find: None,
                             run: None,
+                            pinned: false,
                         })
                         .collect::<Vec<_>>())
                 });
@@ -663,8 +662,30 @@ impl Render for QuickOpen {
 
 #[cfg(test)]
 mod tests {
-    use super::{preview_lines, split_line};
+    use super::{Item, ItemRun, listed, preview_lines, split_line};
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_typed_list_filters_the_items_that_run_something() {
+        let item = |label: &str| Item {
+            label: label.to_owned(),
+            detail: String::new(),
+            path: "/p".into(),
+            pos: None,
+            find: None,
+            run: Some(ItemRun::new(|_, _| {})),
+            pinned: false,
+        };
+        assert!(listed(&item("kotlin(UNUSED_VARIABLE)"), "unused"));
+        assert!(!listed(&item("java(UNUSED_IMPORT)"), "unused_var"));
+        let mut pinned = item("Create New Test\u{2026}");
+        assert!(!listed(&pinned, "zzz"));
+        pinned.pinned = true;
+        assert!(listed(&pinned, "zzz"));
+        let mut inspect = item("kotlin(UNUSED_VARIABLE)");
+        inspect.path = "/zzzproject".into();
+        assert!(!listed(&inspect, "zzzproject"));
+    }
 
     #[test]
     fn the_preview_takes_the_lines_around_the_usage() {

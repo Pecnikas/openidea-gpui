@@ -36,6 +36,12 @@ actions!(
         BuildProject,
         SwiftResolvePackages,
         SwiftUpdatePackages,
+        RebuildProject,
+        ReloadCMakeProject,
+        ResetCMakeCache,
+        GenerateCompilationDatabase,
+        RunWithValgrindMemcheck,
+        OpenCoreDump,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -215,7 +221,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(project == Some(true), BuildProject, |this, _, cx| {
         this.show_tool(ToolId::Build, cx);
-        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+        let cmake = this.selected_cmake_build(cx);
+        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cmake, cx));
+    });
+    on!(project == Some(true), RebuildProject, |this, _, cx| {
+        this.show_tool(ToolId::Build, cx);
+        let cmake = this.selected_cmake_build(cx);
+        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Rebuild, cmake, cx));
     });
     on!(configured, crate::coverage::RunWithCoverage, |this, _, cx| crate::coverage::run_selected(this, cx));
     on!(configured, crate::profiler::RunWithProfiler, |this, _, cx| {
@@ -244,6 +256,31 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(project == Some(true), SwiftUpdatePackages, |this, _, cx| {
         this.swift_package(crate::swift::PackageOperation::Update, None, cx)
+    });
+    let cmake = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_cmake();
+    on!(cmake, ReloadCMakeProject, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(false, cx));
+    });
+    on!(cmake, ResetCMakeCache, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(true, cx));
+    });
+    let makefile = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_makefile();
+    on!(makefile, GenerateCompilationDatabase, |this, _, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.generate_compile_database(cx));
+    });
+    // Valgrind does not run on current macOS.
+    let native = cfg!(target_os = "linux")
+        && project == Some(true)
+        && ws.run_bar().read(cx).run().read(cx).selected_config().is_some_and(crate::valgrind::supports);
+    on!(native, RunWithValgrindMemcheck, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.run_with_valgrind(cx));
+    });
+    on!(project == Some(true), OpenCoreDump, |this, window, cx| {
+        let bar = this.run_bar().clone();
+        window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.open_core_dump(window, cx)))
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
@@ -439,6 +476,7 @@ fn tools() -> Vec<MenuItem> {
             .checked(crate::rainbow::look().guides),
         MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
             .checked(crate::rainbow::look().separators),
+        MenuItem::action("Show Macro Expansion", crate::lsp::ShowMacroExpansion),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),
@@ -484,6 +522,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
+        MenuItem::action("Rebuild Project", RebuildProject),
         MenuItem::Submenu(Menu {
             name: "Swift Packages".into(),
             items: vec![
@@ -492,6 +531,16 @@ pub fn menus() -> Vec<Menu> {
             ],
             disabled: false,
         }),
+        MenuItem::Submenu(Menu {
+            name: "CMake".into(),
+            items: vec![
+                MenuItem::action("Reload CMake Project", ReloadCMakeProject),
+                MenuItem::action("Reset Cache and Reload Project", ResetCMakeCache),
+            ],
+            disabled: false,
+        }),
+        MenuItem::action("Generate Compilation Database", GenerateCompilationDatabase),
+        MenuItem::action("Open Core Dump\u{2026}", OpenCoreDump),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
@@ -503,6 +552,10 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Open Profiler Snapshot\u{2026}", crate::profiler::OpenProfilerSnapshot),
         MenuItem::action("Rust Test Runner\u{2026}", RustTestRunner),
     ];
+    // Valgrind does not run on current macOS: after Profile Allocations on Linux only.
+    if cfg!(target_os = "linux") {
+        run.insert(5, MenuItem::action("Run with Valgrind Memcheck", RunWithValgrindMemcheck));
+    }
     let debug = debug_items();
     if !debug.is_empty() {
         run.push(MenuItem::separator());
@@ -579,6 +632,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Test", crate::gototest::GotoTest),
                 MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
+                MenuItem::action("Switch Header/Source", crate::lsp::SwitchHeaderSource),
                 MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
                 MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
                 MenuItem::action("Related Symbol\u{2026}", crate::lsp::GotoRelated),
@@ -668,7 +722,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
                 MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
                 MenuItem::separator(),
-                MenuItem::submenu(Menu {
+                MenuItem::Submenu(Menu {
                     name: "Deployment".into(),
                     items: vec![
                         MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),

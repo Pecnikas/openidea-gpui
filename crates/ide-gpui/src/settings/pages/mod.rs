@@ -4,6 +4,7 @@
 
 mod appearance;
 mod build;
+pub mod cmake;
 mod code_style;
 mod editor;
 mod files;
@@ -43,6 +44,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(files::pages());
     builtins.extend(vcs::pages());
     builtins.extend(build::pages());
+    builtins.extend(cmake::pages());
     builtins.extend(java::pages());
     builtins.extend(rust::pages());
     builtins.extend(go::pages());

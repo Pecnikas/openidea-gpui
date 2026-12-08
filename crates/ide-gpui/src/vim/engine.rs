@@ -192,19 +192,42 @@ impl Vim {
     /// One key (`"d"`, `"<Esc>"`, `"<C-r>"`) with the text and the editor's selection now.
     pub fn key(&mut self, key: &str, text: &str, selection: Range<usize>, reversed: bool) -> Outcome {
         self.text = text.to_owned();
-        self.cur = if self.mode.visual() {
-            if reversed { selection.start } else { prev(text, selection.end.max(selection.start + 1).min(text.len())) }
-        } else {
-            selection.start.min(text.len())
-        };
+        let (start, end) = (selection.start.min(text.len()), selection.end.min(text.len()));
+        let last = prev(text, end.max(next(text, start)));
+        self.cur = if self.mode.visual() && !reversed { last } else { start };
         if self.mode.visual() {
-            self.cur = self.cur.min(text.len());
+            self.anchor = if reversed { last } else { start };
         }
         self.history = None;
         self.action = None;
         let mode = self.map_mode();
         let handled = self.mapped(key.to_owned(), mode, 0);
         self.finish(text, handled)
+    }
+
+    /// Types the keys held for an Insert mode mapping that will not come now.
+    pub fn flush(&mut self, text: &str, selection: Range<usize>) -> Option<Outcome> {
+        if self.typed.is_empty() {
+            return None;
+        }
+        self.text = text.to_owned();
+        self.cur = selection.start.min(text.len());
+        self.history = None;
+        self.action = None;
+        let insert = self.mode == Mode::Insert;
+        for k in std::mem::take(&mut self.typed) {
+            if insert && k.chars().count() == 1 {
+                self.insert_text(&k);
+            }
+        }
+        Some(self.finish(text, false))
+    }
+
+    /// Focus moved to another editor: what was being typed is dropped, Insert mode stays.
+    pub fn leave_editor(&mut self) {
+        let mode = if self.mode == Mode::Insert { Mode::Insert } else { Mode::Normal };
+        self.reset();
+        self.mode = mode;
     }
 
     fn map_mode(&self) -> Option<MapMode> {
@@ -235,7 +258,9 @@ impl Vim {
                 Rhs::Keys(keys) => {
                     for k in keys {
                         let next = if m.noremap { None } else { self.map_mode() };
-                        self.mapped(k.clone(), next, depth + 1);
+                        if !self.mapped(k.clone(), next, depth + 1) && self.mode == Mode::Insert && k.chars().count() == 1 {
+                            self.insert_text(k);
+                        }
                     }
                 }
             }
@@ -251,7 +276,6 @@ impl Vim {
                 // Keys held for an Insert mode mapping that did not come are typed now.
                 if k.chars().count() == 1 {
                     self.insert_text(k);
-                    handled = true;
                     continue;
                 }
             }
@@ -274,7 +298,7 @@ impl Vim {
     fn finish(&mut self, before: &str, handled: bool) -> Outcome {
         let edit = diff(before, &self.text);
         let t = &self.text;
-        let selection = if !handled {
+        let selection = if !handled && edit.is_none() {
             None
         } else if self.mode.visual() {
             let (a, c) = (self.anchor.min(t.len()), self.cur.min(t.len()));
@@ -438,7 +462,7 @@ impl Vim {
                 return Parsed::Done;
             }
             let rest: Vec<String> = keys[i..].to_vec();
-            return match self.motion(&rest, total, Some(&op)) {
+            return match self.motion(&rest, total, count1.is_some() || count2.is_some(), Some(&op)) {
                 Some(Ok((to, kind))) => {
                     let mut range = self.span(self.cur, to, kind);
                     if op == "c" && matches!(rest[0].as_str(), "w" | "W") {
@@ -471,7 +495,7 @@ impl Vim {
         if let Some(done) = self.command(&keys[i..], count, reg, count1.is_some()) {
             return done;
         }
-        match self.motion(&keys[i..], count, None) {
+        match self.motion(&keys[i..], count, count1.is_some(), None) {
             Some(Ok((to, kind))) => {
                 self.cur = if kind == Kind::Linewise && !matches!(keys[i].as_str(), "j" | "k" | "<Down>" | "<Up>") {
                     first_non_blank(&self.text, to)
@@ -632,7 +656,7 @@ impl Vim {
     }
 
     /// A motion with its count: `None` while it needs more keys, `Err` when it is not one.
-    fn motion(&mut self, keys: &[String], n: usize, op: Option<&str>) -> Option<Result<(usize, Kind), ()>> {
+    fn motion(&mut self, keys: &[String], n: usize, counted: bool, op: Option<&str>) -> Option<Result<(usize, Kind), ()>> {
         let t = self.text.clone();
         let t = t.as_str();
         let cur = self.cur;
@@ -676,18 +700,13 @@ impl Vim {
             "w" | "W" => {
                 let big = k == "W";
                 let mut at = cur;
-                for _ in 0..n {
+                for i in 0..n {
                     let line = line_of(t, at);
                     let next_at = word_forward(t, at, big);
-                    if op.is_some()
-                        && line_of(t, next_at) > line
-                        && (next_at >= t.len() || next_at == line_start(t, next_at))
-                    {
+                    if op.is_some() && line_of(t, next_at) > line && (i + 1 == n || next_at >= t.len()) {
                         // An operator stops at the end of the line, as Vim's `dw` on the last word.
-                        at = if n == 1 || next_at >= t.len() { line_end(t, at) } else { next_at };
-                        if next_at >= t.len() {
-                            break;
-                        }
+                        at = line_end(t, at);
+                        break;
                     } else {
                         at = next_at;
                     }
@@ -722,7 +741,7 @@ impl Vim {
                 }
             }
             "G" => {
-                let line = if n > 1 || keys.len() > 1 { n - 1 } else { line_count(t) - 1 };
+                let line = if counted { n - 1 } else { line_count(t) - 1 };
                 ok(start_of_line(t, line.min(line_count(t) - 1)), Kind::Linewise)
             }
             "g" => match keys.get(1).map(String::as_str) {
@@ -911,7 +930,7 @@ impl Vim {
                     let old = t[range.clone()].to_owned();
                     self.text.replace_range(range.clone(), &text);
                     self.cur = range.start;
-                    self.store('"', old, linewise, true);
+                    self.store('"', if linewise { old + "\n" } else { old }, linewise, true);
                     return done;
                 }
                 let body = r.text.repeat(n);
@@ -1235,6 +1254,78 @@ mod tests {
 
     fn run(text: &str, at: usize, keys: &str) -> (String, usize) {
         play(&mut Vim::new(), text, at, keys)
+    }
+
+    #[test]
+    fn visual_anchor_follows_the_editor_selection() {
+        let mut vim = Vim::new();
+        vim.key("v", "aaa", 2..2, false);
+        let out = vim.key("l", "a\u{e9}", 1..1, false);
+        assert_eq!(out.selection, Some((1..3, false)));
+    }
+
+    fn mapped(lhs: &str, rhs: &str, mode: MapMode) -> HashMap<MapMode, Vec<Mapping>> {
+        let m = Mapping { lhs: parse_keys(lhs), rhs: Rhs::Keys(parse_keys(rhs)), noremap: true };
+        HashMap::from([(mode, vec![m])])
+    }
+
+    #[test]
+    fn a_mapping_types_its_text_in_insert_mode() {
+        let mut vim = Vim::new();
+        vim.set_maps(mapped("Q", "ciwTODO<Esc>", MapMode::Normal));
+        assert_eq!(play(&mut vim, "foo bar", 0, "Q").0, "TODO bar");
+    }
+
+    #[test]
+    fn a_held_insert_prefix_is_typed_before_a_special_key() {
+        let mut vim = Vim::new();
+        vim.set_maps(mapped("jk", "<Esc>", MapMode::Insert));
+        vim.mode = Mode::Insert;
+        assert!(vim.key("j", "", 0..0, false).handled);
+        let out = vim.key("<CR>", "", 0..0, false);
+        assert!(!out.handled);
+        assert_eq!(out.edit, Some((0..0, "j".into())));
+        assert_eq!(out.selection, Some((1..1, false)));
+    }
+
+    #[test]
+    fn held_keys_are_flushed_and_insert_mode_survives_leaving_an_editor() {
+        let mut vim = Vim::new();
+        vim.set_maps(mapped("jk", "<Esc>", MapMode::Insert));
+        vim.mode = Mode::Insert;
+        assert!(vim.key("j", "", 0..0, false).handled);
+        let out = vim.flush("", 0..0).unwrap();
+        assert_eq!(out.edit, Some((0..0, "j".into())));
+        assert!(vim.flush("j", 1..1).is_none());
+        vim.key("j", "j", 1..1, false);
+        vim.leave_editor();
+        assert_eq!(vim.mode, Mode::Insert);
+        assert!(vim.flush("j", 1..1).is_none());
+        vim.set_maps(mapped("gd", "x", MapMode::Normal));
+        vim.mode = Mode::Normal;
+        assert!(vim.key("g", "abc", 0..0, false).handled);
+        assert_eq!(vim.flush("abc", 0..0).unwrap().edit, None);
+        assert!(vim.flush("abc", 0..0).is_none());
+        vim.mode = Mode::Visual;
+        vim.leave_editor();
+        assert_eq!(vim.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn dw_stops_at_the_line_end_before_an_indented_line() {
+        assert_eq!(run("one\n  two", 0, "dw"), ("\n  two".into(), 0));
+    }
+
+    #[test]
+    fn a_count_of_one_goes_to_the_first_line() {
+        let t = "a\nb\nc";
+        assert_eq!(run(t, 2, "d1G"), ("c".into(), 0));
+        assert_eq!(run(t, 4, "1G").1, 0);
+    }
+
+    #[test]
+    fn visual_line_paste_keeps_the_displaced_line_linewise() {
+        assert_eq!(run("one\ntwo\nthree", 0, "yyjVpp").0, "one\none\ntwo\nthree");
     }
 
     #[test]

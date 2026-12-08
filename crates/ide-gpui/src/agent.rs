@@ -5,6 +5,7 @@
 pub mod agents;
 mod approvals;
 mod ask;
+pub mod automations;
 pub mod changes;
 mod compose;
 pub mod composer;
@@ -21,7 +22,7 @@ pub mod tab;
 mod tasklist;
 pub mod timeline;
 
-use crate::backend::Backend;
+use crate::backend::{Backend, BackendEvent};
 use crate::theme::{self, metrics};
 use base64::Engine as _;
 use futures::StreamExt as _;
@@ -225,6 +226,8 @@ pub enum Picker {
     Branch,
     /// The MCP servers of the session.
     Mcp,
+    /// Send the draft later, or repeat it.
+    Schedule,
 }
 
 pub struct AgentPanel {
@@ -332,6 +335,11 @@ pub struct AgentPanel {
     _memory_search: Option<Subscription>,
     pub plugins_page: Option<plugins::PluginsPage>,
     _plugins_search: Option<Subscription>,
+    /// The project's automations, their runs and the session schedules, kept current by `AutomationsChanged`.
+    pub automation_snapshot: Option<Result<ide_agent::AutomationSnapshot, String>>,
+    /// The Automations page, while open in place of the task list.
+    pub automations_page: Option<automations::AutomationsPage>,
+    _automation_events: Subscription,
     pub mcp: Option<mcp::McpPage>,
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
@@ -388,8 +396,14 @@ impl AgentPanel {
             }
         })
         .detach();
+        let automation_events =
+            cx.subscribe(&backend.events.clone(), |this: &mut Self, _, event: &BackendEvent, cx| {
+                if let BackendEvent::Ide(ide_core::event::IdeEvent::AutomationsChanged) = event {
+                    this.load_automations(cx);
+                }
+            });
         let (links, mut clicked) = unbounded::<String>();
-        Self {
+        let mut this = Self {
             backend,
             tasks: Vec::new(),
             providers: Vec::new(),
@@ -459,6 +473,9 @@ impl AgentPanel {
             _memory_search: None,
             plugins_page: None,
             _plugins_search: None,
+            automation_snapshot: None,
+            automations_page: None,
+            _automation_events: automation_events,
             mcp: None,
             rules: None,
             import: None,
@@ -476,7 +493,9 @@ impl AgentPanel {
                     }
                 }
             }),
-        }
+        };
+        this.load_automations(cx);
+        this
     }
 
     pub fn composer(&self) -> &Entity<TextareaState> {
@@ -943,6 +962,11 @@ impl AgentPanel {
         if !text.is_empty() && self.sent.last() != Some(&text) {
             self.sent.push(text.clone());
         }
+        if self.files.is_empty() && self.images.is_empty() && self.run_schedule_command(&text, window, cx) {
+            self.error = None;
+            cx.notify();
+            return;
+        }
         if self.files.is_empty()
             && self.images.is_empty()
             && let Some(command) = composer::shell_command(&raw)
@@ -1129,6 +1153,7 @@ impl AgentPanel {
             Picker::Providers => self.load_providers(cx),
             Picker::Config(_) | Picker::Branch => {}
             Picker::Mcp => self.load_mcp(cx),
+            Picker::Schedule => {}
             Picker::Skills => {
                 let call =
                     self.backend.call(cx, |host, w| async move { ops::agent::agent_skills_list(&host, &w).await });
@@ -1386,6 +1411,7 @@ impl AgentPanel {
                     .collect(),
             },
             Some(Picker::Mcp) => self.mcp_picker_rows(cx),
+            Some(Picker::Schedule) => self.schedule_picker_rows(cx),
             Some(Picker::Branch) => {
                 let current = self.base.clone().or_else(|| self.branches.as_ref().and_then(|b| b.first().cloned()));
                 self.branches
@@ -1897,6 +1923,8 @@ impl Render for AgentPanel {
                                 "Agent Settings"
                             } else if self.import.is_some() {
                                 "Import Sessions"
+                            } else if self.automations_page.is_some() {
+                                "Agent Automations"
                             } else {
                                 "Agent tasks"
                             },
@@ -1908,6 +1936,11 @@ impl Render for AgentPanel {
                                 .ghost()
                                 .label(format!("{provider_name} \u{25be}"))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Providers, cx))),
+                        )
+                        .child(
+                            icon_button("agent-automations", "clock", "Automations", cx)
+                                .when(self.automations_page.is_some(), |d| d.bg(p.toolbar_hover))
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_automations(window, cx))),
                         )
                         .child(
                             icon_button("agent-import-sessions", "download", "Import Sessions\u{2026}", cx)
@@ -1935,6 +1968,7 @@ impl Render for AgentPanel {
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .children(self.automation_banner(task, cx))
                     .children(self.find_bar(cx))
                     .children(self.message_menu(cx))
                     .child(if loaded {
@@ -1967,7 +2001,10 @@ impl Render for AgentPanel {
                 Some(settings) => settings,
                 None => match self.import_view(window, cx) {
                     Some(import) => import,
-                    None => self.task_list(cx),
+                    None => match self.automations_view(window, cx) {
+                        Some(automations) => automations,
+                        None => self.task_list(cx),
+                    },
                 },
             },
         };
@@ -2049,6 +2086,7 @@ impl Render for AgentPanel {
             .p_2()
             .border_t_1()
             .border_color(p.border)
+            .children(self.schedule_strip(cx))
             .children(queue)
             .children(completion)
             .when(!chips.is_empty(), |d| d.child(div().flex().flex_row().flex_wrap().gap_1().children(chips)))
@@ -2108,7 +2146,8 @@ impl Render for AgentPanel {
                                     .label(self.mcp_button_label())
                                     .tooltip("MCP servers for this session")
                                     .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Mcp, cx))),
-                            ),
+                            )
+                            .children(self.schedule_button(cx)),
                     )
                     .when(shell, |d| {
                         d.child(

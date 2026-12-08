@@ -481,6 +481,7 @@ impl Workspace {
         tree.update(cx, |t, _| t.set_bookmarks(bookmarks.clone()));
         let welcome = cx.new(|cx| Welcome::new(backend.clone(), cx));
         let run = cx.new(|cx| Run::new(weak.clone(), backend.clone(), cx));
+        tree.update(cx, |t, _| t.set_runs(&run));
         let term = cx.new(|cx| TermPanel::new(weak.clone(), backend.clone(), cx));
         let build = cx.new(|cx| crate::build::BuildPanel::new(weak.clone(), backend.clone(), cx));
         let gradle = cx.new(|cx| crate::gradle::GradlePanel::new(weak.clone(), backend.clone(), cx));
@@ -804,6 +805,10 @@ impl Workspace {
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
+                if let Some(view) = editors.read(cx).active().cloned() {
+                    let run = this.run_bar.read(cx).run().clone();
+                    view.update(cx, |v, cx| crate::decor::adopt_runs(v, &run, cx));
+                }
                 let path = editors.read(cx).active().map(|v| v.read(cx).path.clone());
                 this.mark_recent(path.clone(), cx);
                 this.tree.update(cx, |t, cx| t.follow(path, window, cx));
@@ -1056,7 +1061,13 @@ impl Workspace {
         let windows = cx.default_global::<Windows>();
         windows.list.retain(|(_, w)| w.upgrade().is_some());
         windows.list.push(me);
-        cx.on_release(|this, cx| this.backend.close_window(cx)).detach();
+        cx.on_release(|this, cx| {
+            if this.presentation_zoom.is_some() {
+                crate::modes::leave_presentation();
+            }
+            this.backend.close_window(cx)
+        })
+        .detach();
         cx.on_app_quit(|this, cx| {
             this.save_session(cx);
             this.editors.update(cx, |a, cx| a.flush_recovery(cx));
@@ -1147,6 +1158,12 @@ impl Workspace {
         let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
         let selected = run.selected_config().map(|c| c.id.clone());
         (trusted && selected.is_some(), selected.is_some(), selected.is_some_and(|id| run.is_running(&id)))
+    }
+
+    /// The CMake build of the selected run configuration (a target's), which Build Project runs (web: `run.cmakeBuild`).
+    pub fn selected_cmake_build(&self, cx: &App) -> Option<String> {
+        let run = self.run_bar.read(cx).run().read(cx);
+        crate::cmake::build_id(run.selected_config(), run.configs())
     }
 
     pub fn in_repo(&self, cx: &App) -> bool {
@@ -2084,6 +2101,15 @@ impl Workspace {
         .detach();
     }
 
+    fn reset_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editors.update(cx, |a, cx| {
+            for key in a.extra_keys().into_iter().filter(|k| k.starts_with("db-")) {
+                a.close_extra_asking(&key, window, cx);
+            }
+        });
+        self.database_panel().update(cx, |d, cx| d.reset(cx));
+    }
+
     pub fn database_panel(&self) -> Entity<crate::db::DatabasePanel> {
         self.panel(ToolId::Database).downcast().expect("the database panel")
     }
@@ -2956,7 +2982,8 @@ impl Workspace {
                     .when(!building, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
                             this.show_tool(ToolId::Build, cx);
-                            this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+                            let cmake = this.selected_cmake_build(cx);
+                            this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cmake, cx));
                         }))
                     })
                     .into_any_element()
@@ -3702,6 +3729,7 @@ impl Workspace {
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
+                        this.reset_database(window, cx);
                         this.restore_session(&root, window, cx);
                         // As in IDEA, a Gradle project shows the Gradle stripe button.
                         if crate::backend::is_gradle(&root) {
@@ -5326,10 +5354,8 @@ impl Render for Workspace {
         }
         if self.view_mode.hides_chrome() {
             // The layout state is left alone, so leaving the mode brings back what it hid.
-            let columns = ide_host::ops::project::settings_get_global(&self.backend.host)
-                .editor
-                .appearance
-                .distraction_free_width;
+            let columns =
+                self.backend.host.global_settings.read_effective(|s| s.editor.appearance.distraction_free_width);
             let column = crate::modes::column_width(columns);
             return root
                 .child(crate::titlebar::bar(window, name.as_deref(), cx))
@@ -5358,6 +5384,13 @@ impl Render for Workspace {
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
+                .child(self.sync_dialog.clone())
+                .child(self.gitlab_accounts.clone())
+                .child(self.gitlab_clone.clone())
+                .child(self.gitlab_share.clone())
+                .child(self.gitlab_create_mr.clone())
+                .child(self.gitlab_snippet.clone())
+                .child(self.conflicts.clone())
                 .children(self.assistant_popup(cx))
                 .child(self.overlay.clone());
         }

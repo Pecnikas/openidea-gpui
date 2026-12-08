@@ -151,3 +151,15 @@ fn an_edit_outside_the_name_ends_the_session_and_undo_stays_consistent(cx: &mut 
     rig.cx.run_until_parked();
     assert_eq!(text(&rig), after, "undo does not replay a step at stale offsets");
 }
+
+#[gpui_kit::test]
+fn vim_normal_mode_leaves_the_keys_of_a_rename_to_the_editor(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", BODY)]);
+    open(&mut rig, BODY.len());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_vim(cx)));
+    start(&mut rig);
+    rig.cx.simulate_keystrokes("b a r");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), "let bar = 1;\nuse(bar);\n");
+}
