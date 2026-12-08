@@ -1274,3 +1274,100 @@ fn cmd_f_on_a_reused_find_bar_focuses_it_instead_of_typing_into_the_program(cx: 
     assert!(!text(&rig, &run, 0).contains("zzq"), "nothing reached the program");
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
 }
+
+fn confirm_rerun_off(rig: &Rig) {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        "run.confirmRerun".into(),
+        "false".into(),
+    )
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn rerun_before_the_first_process_started_stops_it_and_restarts_in_the_same_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    confirm_rerun_off(&rig);
+    let run = run(&rig);
+    let log = rig.project().join("starts.log");
+    let config = sh("srv", &format!("echo $$ >> '{}'; exec sleep 300", log.display()));
+    saved(&mut rig, config.clone());
+    // Rerun while the host has not given the first process its id yet.
+    rig.cx.update(|_, cx| {
+        run.update(cx, |r, cx| {
+            r.start(config, cx);
+            assert!(r.is_starting("test:srv"));
+            r.rerun_selected(cx)
+        })
+    });
+    let asked = std::time::Instant::now();
+    let r = run.clone();
+    rig.until("the restarted run", |cx| {
+        r.read_with(cx, |r, _| r.launches() == 2 && r.run_id(0).is_some() && r.exit_code(0).is_none())
+    });
+    assert!(asked.elapsed() < std::time::Duration::from_secs(20), "the first run was stopped, not waited for");
+    let alive = |pid: &str| {
+        let status = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status();
+        status.unwrap().success()
+    };
+    rig.until("the restarted process", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.lines().last().is_some_and(alive))
+    });
+    let pids: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    let (last, earlier) = pids.split_last().unwrap();
+    rig.until("the first process to end", |_| earlier.iter().all(|p| !alive(p)));
+    assert_eq!(tabs(&rig), 1);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+    rig.until("the closed tab's process to end", |_| !alive(last));
+}
+
+#[gpui_kit::test]
+fn run_on_a_running_terminal_configuration_restarts_it_in_the_same_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    confirm_rerun_off(&rig);
+    let run = run(&rig);
+    let mut config = sh("pty-srv", "echo started; exec sleep 30");
+    config.extras.emulate_terminal = true;
+    start(&mut rig, config.clone());
+    rig.until("the first run", |cx| run.read_with(cx, |r, _| r.run_id(0).is_some()));
+    let first = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    start(&mut rig, config.clone());
+    let r = run.clone();
+    rig.until("the second run", |cx| r.read_with(cx, |r, _| r.run_id(0).is_some_and(|id| Some(id) != first)));
+    assert_eq!(tabs(&rig), 1);
+    start(&mut rig, config);
+    let second = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    rig.until("the third run", |cx| r.read_with(cx, |r, _| r.run_id(0).is_some_and(|id| Some(id) != second)));
+    assert_eq!(tabs(&rig), 1);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+}
+
+#[gpui_kit::test]
+fn closing_the_tab_of_a_run_that_is_still_starting_stops_its_process(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let run = run(&rig);
+    let log = rig.project().join("starts.log");
+    let config = sh("early", &format!("echo $$ >> '{}'; exec sleep 300", log.display()));
+    rig.cx.update(|_, cx| {
+        run.update(cx, |r, cx| {
+            r.start(config, cx);
+            assert!(r.is_starting("test:early"));
+            r.close_tab(0, cx)
+        })
+    });
+    assert_eq!(tabs(&rig), 0);
+    let alive = |pid: &str| {
+        let status = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status();
+        status.unwrap().success()
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    rig.until("a moment for the process to start", |_| std::time::Instant::now() > end);
+    let pids = std::fs::read_to_string(&log).unwrap_or_default();
+    rig.until("no process left", |_| pids.lines().all(|p| !alive(p)));
+}

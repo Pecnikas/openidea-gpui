@@ -11,6 +11,7 @@ use crate::breakpoints::{Breakpoints, Verified};
 use crate::ctxpop::{self, Row};
 use crate::dbgdata::{self, Frame, Saved};
 use crate::exprfield::{ExprEvent, ExprField};
+use crate::goroutines;
 use crate::icons;
 use crate::launch;
 use crate::links::{self, Link};
@@ -21,6 +22,7 @@ use crate::theme;
 use crate::workspace::{ToolId, Workspace};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState, LineDecoration, LineDecorationProvider};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
@@ -182,6 +184,9 @@ struct Session {
     module: Option<String>,
     /// Answers that arrive for a stop or frame the user has moved on from are dropped.
     epoch: u64,
+    /// Stops so far; the goroutines' wait reasons are those of stop `waits.0`.
+    stops: u64,
+    waits: (u64, BTreeMap<i64, &'static str>),
 }
 
 impl Session {
@@ -204,6 +209,8 @@ impl Session {
             config: None,
             module: None,
             epoch: 0,
+            stops: 0,
+            waits: (0, BTreeMap::new()),
         }
     }
 
@@ -301,6 +308,8 @@ pub struct Debugger {
     shown_tab: DebugTab,
     /// Names of the programs attached to (Attach to Process), the last first.
     attach_history: Vec<String>,
+    /// The Goroutines tab's filter text and Show user code only.
+    goroutine_filter: (String, bool),
     _events: Subscription,
 }
 
@@ -408,6 +417,7 @@ impl Debugger {
             disassembly: Default::default(),
             shown_tab: DebugTab::Threads,
             attach_history: Vec::new(),
+            goroutine_filter: (String::new(), false),
             _events: events,
         }
     }
@@ -627,6 +637,7 @@ impl Debugger {
                 let s = self.session_mut(id);
                 s.clear_stop();
                 s.running = false;
+                s.stops += 1;
                 s.thread = Some(*thread_id);
                 s.stopped = Some((*thread_id, reason.clone(), *all_threads_stopped));
                 s.reason = description.clone().unwrap_or_else(|| reason.clone());
@@ -709,8 +720,14 @@ impl Debugger {
             return;
         }
         s.threads = threads;
-        // The top frame can be library code without a source: start at the first one that has a file.
-        let first = frames.iter().position(|f| f.path.is_some()).unwrap_or(0);
+        // The top frame can be library code without a source: start at the first one that has a file. In Go, past
+        // the runtime's frames too: a panic or a core dump stops inside them, below the code that failed.
+        let go = s.adapter == "delve";
+        let first = frames
+            .iter()
+            .position(|f| f.path.is_some() && !(go && goroutines::is_runtime(&f.name)))
+            .or_else(|| frames.iter().position(|f| f.path.is_some()))
+            .unwrap_or(0);
         s.frames = frames;
         self.select_frame(first, cx);
     }
@@ -779,6 +796,83 @@ impl Debugger {
         s.thread = Some(thread);
         s.epoch += 1;
         self.fetch_stack(id, thread, cx);
+    }
+
+    /// Delve's session: its threads are goroutines.
+    pub fn is_go(&self) -> bool {
+        self.current().is_some_and(|s| s.adapter == "delve")
+    }
+
+    /// The goroutines of the paused Go session with their status: the reason of the stop for the goroutine that
+    /// stopped, `running` for one that was on a thread, else why it waits (once [`Self::fetch_waits`] has looked).
+    pub fn goroutines(&self) -> Vec<(goroutines::Goroutine, String)> {
+        let Some(s) = self.current().filter(|s| s.adapter == "delve" && !s.running) else { return Vec::new() };
+        let waits = (s.waits.0 == s.stops).then_some(&s.waits.1);
+        s.threads
+            .iter()
+            .filter_map(|t| goroutines::parse(&t.name))
+            .map(|g| {
+                let status = match &s.stopped {
+                    Some((id, reason, _)) if *id == g.id => reason.clone(),
+                    _ if g.thread.is_some() => "running".to_owned(),
+                    _ => waits.and_then(|w| w.get(&g.id)).copied().unwrap_or("waiting").to_owned(),
+                };
+                (g, status)
+            })
+            .collect()
+    }
+
+    /// [`Self::goroutines`] as the Goroutines tab lists them: matching its filter text and Show user code only.
+    pub fn goroutine_rows(&self) -> Vec<(goroutines::Goroutine, String)> {
+        let all = self.goroutines();
+        let (query, user_only) = &self.goroutine_filter;
+        let list: Vec<goroutines::Goroutine> = all.iter().map(|(g, _)| g.clone()).collect();
+        let keep: Vec<i64> = goroutines::filter(&list, query, *user_only).iter().map(|g| g.id).collect();
+        all.into_iter().filter(|(g, _)| keep.contains(&g.id)).collect()
+    }
+
+    pub fn goroutine_filter(&self) -> (&str, bool) {
+        (&self.goroutine_filter.0, self.goroutine_filter.1)
+    }
+
+    pub fn set_goroutine_filter(&mut self, query: String, user_only: bool, cx: &mut Context<Self>) {
+        self.goroutine_filter = (query, user_only);
+        cx.notify();
+    }
+
+    /// Looks at the stacks of the paused goroutines (once a stop) for why each one waits.
+    pub fn fetch_waits(&mut self, cx: &mut Context<Self>) {
+        const MOST: usize = 500;
+        let Some(id) = self.active else { return };
+        let s = self.session_mut(id);
+        if s.running || s.adapter != "delve" || s.threads.is_empty() || s.waits.0 == s.stops {
+            return;
+        }
+        let stop = s.stops;
+        s.waits = (stop, BTreeMap::new());
+        let ids: Vec<i64> = s.threads.iter().map(|t| t.id).take(MOST).collect();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            let mut out = BTreeMap::new();
+            for g in ids {
+                let Ok(frames) = ops::debug::debug_stack_trace(&host, id, g).await else { continue };
+                if let Some(reason) = goroutines::wait_reason(frames.iter().map(|f| f.name.as_str())) {
+                    out.insert(g, reason);
+                }
+            }
+            Ok(out)
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(waits) = task.await else { return };
+            this.update(cx, |this, cx| {
+                let s = this.session_mut(id);
+                if s.stops == stop && !s.running {
+                    s.waits.1 = waits;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn select_session(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
@@ -1833,7 +1927,7 @@ impl Debugger {
         let launched = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
-            let mut config = config;
+            let mut config = crate::python::with_project_interpreter(&host, &w, config).await;
             let env_files: Vec<PathBuf> =
                 config.extras.env_files.iter().filter(|f| !f.trim().is_empty()).map(|f| root.join(f)).collect();
             if !env_files.is_empty() {
@@ -1882,6 +1976,7 @@ impl Debugger {
             if config.kind == "cargo" && ops::project::settings_get(&host, &w).languages.rust.debug_raw_view {
                 launch::raw_rust_values(&mut launch);
             }
+            crate::python::apply_debugger_settings(&mut launch, &ops::project::settings_get(&host, &w).debugger);
             let adapter = launch.adapter.clone();
             // The session starts with exactly this window's list, even if a push is still on its way.
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
@@ -1893,7 +1988,10 @@ impl Debugger {
                 Err(e) => {
                     let tool = match codelldb_missing {
                         Some(info) => e.message.starts_with(ide_dap::native::NO_NATIVE_DEBUGGER).then_some(info),
-                        None => missing_tool(&host, &w, &adapter).await,
+                        None => match crate::python::missing_debugpy(&host, &w, &e.message).await {
+                            Some(info) => Some(info),
+                            None => missing_tool(&host, &w, &adapter).await,
+                        },
                     };
                     tool.map_or(Err(e), |info| Ok(Started::Missing(Box::new(info))))
                 }
@@ -2426,6 +2524,7 @@ impl LineDecorationProvider for Gutter {
                     (crate::icons::GUTTER_IMPLEMENTED, theme::palette(cx).fg_icon)
                 }
                 crate::decor::MarkKind::Overrides(_) => (crate::icons::GUTTER_OVERRIDING, theme::palette(cx).fg_icon),
+                crate::decor::MarkKind::Stub { .. } => (crate::icons::GUTTER_STUB, theme::palette(cx).fg_icon),
             };
             put(&mut out, m.row as usize, icon, color);
         });
@@ -2559,6 +2658,7 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DebugTab {
     Threads,
+    Goroutines,
     Console,
     Breakpoints,
     Memory,
@@ -2573,6 +2673,7 @@ pub struct DebugPanel {
     console_eval: Entity<ExprField>,
     /// The Memory tab's address field.
     memory_field: Entity<InputState>,
+    goroutine_query: Entity<InputState>,
     show_all: bool,
     threads_open: bool,
     editing: Option<(usize, Entity<InputState>)>,
@@ -2598,7 +2699,17 @@ impl DebugPanel {
         });
         let memory_field =
             cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
+        let goroutine_query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter goroutines"));
         let subscriptions = vec![
+            cx.subscribe(&goroutine_query, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.debugger.update(cx, |d, cx| {
+                        let user_only = d.goroutine_filter().1;
+                        d.set_goroutine_filter(text, user_only, cx)
+                    });
+                }
+            }),
             // The workspace decides which debug actions exist from the debugger's state.
             cx.observe(&debugger, |this, _, cx| {
                 let workspace = this.workspace.clone();
@@ -2633,6 +2744,7 @@ impl DebugPanel {
             eval,
             console_eval,
             memory_field,
+            goroutine_query,
             show_all: false,
             threads_open: false,
             editing: None,
@@ -2676,6 +2788,78 @@ impl DebugPanel {
                 .tooltip(theme::tooltip(tip.to_owned()))
                 .child(icons::icon_tinted(icon, px(16.), tint, cx)),
         )
+    }
+
+    /// The Goroutines tab's list: a filter field, Show user code only, and a row per goroutine (id, status, user
+    /// frame, labels); a click shows that goroutine's frames.
+    fn goroutines_pane(&self, selected: Option<i64>, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let d = self.debugger.read(cx);
+        let rows = d.goroutine_rows();
+        let (total, user_only) = (d.goroutines().len(), d.goroutine_filter().1);
+        let debugger = self.debugger.clone();
+        let user_box = Checkbox::new("dbg-goroutines-user").label("Show user code only").checked(user_only).on_click(
+            move |_, _, cx| {
+                debugger.update(cx, |d, cx| {
+                    let query = d.goroutine_filter().0.to_owned();
+                    d.set_goroutine_filter(query, !user_only, cx)
+                })
+            },
+        );
+        let icon = |status: &str| match status {
+            "running" => "thread-running",
+            "waiting" => "thread-suspended",
+            s if goroutines::is_wait_reason(s) => "thread-suspended",
+            _ => "thread-breakpoint",
+        };
+        let shown = rows.len();
+        let list = rows.into_iter().map(|(g, status)| {
+            let (debugger, id) = (self.debugger.clone(), g.id);
+            div()
+                .debug_selector(move || format!("dbg-goroutine-{id}"))
+                .id(("dbg-goroutine", id as usize))
+                .px_2()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .when(Some(id) == selected, |d| d.bg(theme.list_active))
+                .hover(|s| s.bg(theme.list_hover))
+                .child(icons::icon(icon(&status), px(16.), cx))
+                .child(div().whitespace_nowrap().child(format!("Goroutine {id}")))
+                .child(div().whitespace_nowrap().text_color(theme.muted_foreground).child(status))
+                .child(div().flex_1().min_w_0().truncate().child(g.function))
+                .when(!g.label.is_empty(), |d| {
+                    d.child(div().whitespace_nowrap().text_color(theme.muted_foreground).child(g.label))
+                })
+                .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.select_thread(id, cx)))
+        });
+        let count = if shown == total { format!("{total} goroutines") } else { format!("{shown} of {total} goroutines") };
+        self.pane("Goroutines", cx)
+            .child(
+                div()
+                    .px_2()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .debug_selector(|| "dbg-goroutines-filter".into())
+                            .child(Input::new(&self.goroutine_query).small()),
+                    )
+                    .child(div().debug_selector(|| "dbg-goroutines-user".into()).child(user_box)),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(count),
+            )
+            .child(div().id("dbg-goroutines").flex_1().overflow_y_scroll().children(list))
     }
 
     fn pane(&self, title: &'static str, cx: &Context<Self>) -> Div {
@@ -2929,6 +3113,14 @@ impl Render for DebugPanel {
         if let Some(tab) = self.debugger.update(cx, |d, _| d.tab_request.take()) {
             self.tab = tab;
         }
+        let go = self.debugger.read(cx).is_go();
+        if self.tab == DebugTab::Goroutines {
+            if go {
+                self.debugger.update(cx, |d, cx| d.fetch_waits(cx));
+            } else {
+                self.tab = DebugTab::Threads;
+            }
+        }
         let p = *theme::palette(cx);
         let muted = self.breakpoints.read(cx).is_muted();
         let sep = || div().w(px(1.)).h(px(16.)).mx_1().bg(p.border_popup);
@@ -2954,6 +3146,7 @@ impl Render for DebugPanel {
         let caps = self.debugger.read(cx).caps();
         let tabs = [
             Some(tab("dbg-tab-threads", "Threads & Variables", DebugTab::Threads)),
+            go.then(|| tab("dbg-tab-goroutines", "Goroutines", DebugTab::Goroutines)),
             Some(tab("dbg-tab-console", "Console", DebugTab::Console)),
             (caps.read_memory || self.tab == DebugTab::Memory)
                 .then(|| tab("dbg-tab-memory", "Memory", DebugTab::Memory)),
@@ -3389,6 +3582,10 @@ impl Render for DebugPanel {
             DebugTab::Disassembly => self.disassembly_body(caps.instruction_stepping, cx),
             DebugTab::Threads => {
                 div().flex_1().min_w_0().flex().flex_row().child(frames_pane).child(vars_pane).into_any_element()
+            }
+            DebugTab::Goroutines => {
+                let pane = self.goroutines_pane(selected_thread, cx);
+                div().flex_1().min_w_0().flex().flex_row().child(pane).child(frames_pane).into_any_element()
             }
             DebugTab::Console => {
                 let lines = console.iter().rev().take(MAX_ROWS).rev().enumerate().map(|(i, l)| {

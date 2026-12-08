@@ -227,9 +227,11 @@ fn the_empty_editor_lists_six_hints_and_the_strip_has_split_and_menu_buttons(cx:
 fn the_empty_editor_hints_run_their_actions_and_a_dropped_file_opens(cx: &mut TestAppContext) {
     let all = names(1);
     let mut rig = rig(cx, &all);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.click("empty-hint-3");
     assert!(rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()), "Recent Files");
     rig.cx.simulate_keystrokes("escape");
+    assert!(!rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()), "Escape closes it");
     rig.ws.update(&mut rig.cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Project, cx));
     rig.click("empty-hint-1");
     assert!(rig.cx.debug_bounds("empty-hint-1").is_none(), "Project opened its window and left the list");
@@ -499,4 +501,27 @@ fn the_empty_editor_keeps_its_first_hints_in_a_short_window(cx: &mut TestAppCont
     let area = rig.bounds("empty-editor");
     assert!(first.bottom() <= height, "the first hint {first:?} fits in {height:?}");
     assert!(first.top() >= area.top() && first.bottom() <= area.bottom(), "the first hint {first:?} is inside {area:?}");
+}
+
+#[gpui_kit::test]
+fn a_tab_dragged_slowly_with_the_mouse_onto_another_lands_before_it(cx: &mut TestAppContext) {
+    let all = names(3);
+    let mut rig = rig(cx, &all);
+    for n in &all {
+        rig.open(n);
+    }
+    let from = rig.bounds("tab-2").center();
+    let onto = rig.bounds("tab-0");
+    let to = gpui_kit::point(onto.origin.x + onto.size.width / 4., onto.center().y);
+    rig.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for step in 1..=10 {
+        let f = step as f32 / 10.;
+        let at = gpui_kit::point(from.x + (to.x - from.x) * f, from.y);
+        rig.cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert_eq!(names_of(&rig)[0], [all[2].clone(), all[0].clone(), all[1].clone()]);
+    assert_eq!(rig.tabs(), 3);
 }

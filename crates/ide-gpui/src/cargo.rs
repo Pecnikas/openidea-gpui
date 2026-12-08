@@ -589,7 +589,7 @@ impl CargoPanel {
             .when_some(checked, |d, on| d.child(Checkbox::new(("cargo-feature", i)).checked(on)))
             .when_some(icon, |d, icon| d.child(icons::icon(icon, metrics::ICON, cx)))
             .child(div().flex_none().child(label))
-            .children(note.map(|t| div().flex_none().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(t)))
+            .children(note.map(|t| div().flex_none().text_color(p.fg_muted).text_size(metrics::fs_small()).child(t)))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.selected = Some(row);
                 window.focus(&this.focus, cx);
@@ -699,7 +699,7 @@ impl Render for CargoPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(body))
             .child(

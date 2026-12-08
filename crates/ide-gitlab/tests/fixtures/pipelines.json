@@ -1,0 +1,54 @@
+[
+ {
+  "id": 3165575414,
+  "iid": 57369,
+  "project_id": 250833,
+  "sha": "3b20b6dbcb79b3314b9c620e2de3b07b57c45714",
+  "ref": "main",
+  "status": "running",
+  "source": "push",
+  "created_at": "2026-12-07T17:23:09.521Z",
+  "updated_at": "2026-12-07T17:23:13.261Z",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3165575414",
+  "name": null
+ },
+ {
+  "id": 3165572003,
+  "iid": 57368,
+  "project_id": 250833,
+  "sha": "60c89aba0bd5db5687663a7f239e76154e4b835c",
+  "ref": "main",
+  "status": "running",
+  "source": "push",
+  "created_at": "2026-12-07T17:22:16.845Z",
+  "updated_at": "2026-12-07T17:22:19.350Z",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3165572003",
+  "name": null
+ },
+ {
+  "id": 3165201105,
+  "iid": 57367,
+  "project_id": 250833,
+  "sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+  "ref": "main",
+  "status": "success",
+  "source": "schedule",
+  "created_at": "2026-12-07T16:04:54.611Z",
+  "updated_at": "2026-12-07T18:29:29.076Z",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3165201105",
+  "name": null
+ },
+ {
+  "id": 3165035250,
+  "iid": 57366,
+  "project_id": 250833,
+  "sha": "e5ab91d4e41da60acc0cb6b4a831217a03303af9",
+  "ref": "refs/merge-requests/8121/train",
+  "status": "success",
+  "source": "merge_request_event",
+  "created_at": "2026-12-07T15:33:34.454Z",
+  "updated_at": "2026-12-07T17:21:29.885Z",
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3165035250",
+  "name": null
+ }
+]

@@ -601,7 +601,7 @@ pub fn bar(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             div()
                 .min_w(px(48.))
                 .px(px(4.))
-                .text_size(theme::metrics::FS_SMALL)
+                .text_size(theme::metrics::fs_small())
                 .text_color(if none { p.danger } else { p.fg_subtle })
                 .child(counter),
         )

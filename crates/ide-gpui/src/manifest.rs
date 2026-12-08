@@ -151,7 +151,7 @@ impl Check {
         let intel = provider.intel().clone();
         self.task = Some(cx.spawn(async move |_, cx| {
             if stale {
-                cx.update(|cx| intel.update(cx, |i, cx| i.set_diagnostics(path.clone(), PRODUCER, Vec::new(), cx)));
+                cx.update(|cx| intel.update(cx, |i, cx| i.publish(path.clone(), PRODUCER, Vec::new(), cx)));
             }
             cx.background_executor().timer(DELAY).await;
             let ask = cx.update(|cx| {
@@ -168,7 +168,7 @@ impl Check {
                 }
                 let found = diagnostics(&text, &items);
                 *provider.outdated.borrow_mut() = Checked { text, items };
-                intel.update(cx, |i, cx| i.set_diagnostics(path, PRODUCER, found, cx));
+                intel.update(cx, |i, cx| i.publish(path, PRODUCER, found, cx));
             });
         }));
     }
@@ -240,7 +240,7 @@ pub fn completion_list(found: ide_workspace::dependencies::CargoCompletion) -> i
 
 /// Takes the file's problems away once its last tab is gone.
 pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
-    intel.update(cx, |i, cx| i.set_diagnostics(path, PRODUCER, Vec::new(), cx));
+    intel.update(cx, |i, cx| i.publish(path, PRODUCER, Vec::new(), cx));
 }
 
 #[cfg(test)]

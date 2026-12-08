@@ -291,6 +291,28 @@ impl Repo {
         cli::run_streaming(self.root(), &args, cancel, on_output)
     }
 
+    /// `git fetch <remote> <refspecs>` with extra environment for git (`GIT_CONFIG_*` entries that
+    /// authenticate one server for this fetch only); the refspecs name their destinations, e.g.
+    /// `+refs/merge-requests/4/head:refs/remotes/origin/merge-requests/4`.
+    pub fn fetch_refspecs_with_env(
+        &self,
+        remote: &str,
+        refspecs: &[String],
+        env: &[(String, String)],
+        cancel: &CancellationToken,
+        on_output: &dyn Fn(String),
+    ) -> IdeResult<()> {
+        let _scope = self.execution_scope();
+        check_rev(remote)?;
+        if refspecs.iter().any(|r| r.trim().is_empty() || r.starts_with('-') || r.contains(char::is_whitespace)) {
+            return Err(IdeError::invalid("invalid refspec"));
+        }
+        let mut args = vec!["fetch", "--progress", "--no-tags", "--", remote];
+        args.extend(refspecs.iter().map(String::as_str));
+        let env: Vec<(&str, &std::ffi::OsStr)> = env.iter().map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v))).collect();
+        cli::run_streaming_env(self.root(), &args, &env, cancel, on_output)
+    }
+
     /// The best common ancestor of two revisions, if any.
     pub fn merge_base(&self, a: &str, b: &str) -> IdeResult<Option<String>> {
         let _scope = self.execution_scope();

@@ -6757,10 +6757,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-gitlab"
+version = "0.1.56"
+dependencies = [
+ "base64 0.22.1",
+ "ide-core",
+ "ide-gitlab",
+ "ide-http",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ide-gpui"
 version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
+ "base64 0.22.1",
  "dirs 6.0.0",
  "futures",
  "gpui-kit",
@@ -6768,20 +6788,24 @@ dependencies = [
  "ide-core",
  "ide-dap",
  "ide-github",
+ "ide-gitlab",
  "ide-gpui",
  "ide-host",
  "ide-index",
  "ide-language",
  "ide-lsp",
  "ide-run",
+ "ide-scaffold",
  "ide-sdk",
  "ide-search",
+ "ide-ssh",
  "ide-terminal",
  "ide-text",
  "ide-tools",
  "ide-vcs",
  "ide-vfs",
  "ide-workspace",
+ "imagesize",
  "jiff 0.2.38",
  "libc",
  "lsp-types",
@@ -6851,6 +6875,7 @@ dependencies = [
  "ide-extension",
  "ide-flutter",
  "ide-github",
+ "ide-gitlab",
  "ide-heap",
  "ide-http",
  "ide-index",
@@ -7160,6 +7185,7 @@ name = "ide-profiler"
 version = "0.1.56"
 dependencies = [
  "addr2line 0.27.1",
+ "flate2",
  "gimli 0.34.0",
  "ide-core",
  "ide-jvm-attach",

@@ -52,6 +52,7 @@ impl Git {
     }
 
     fn open_history(&mut self, path: &Path, lines: Option<(u32, u32)>, cx: &mut Context<Self>) {
+        self.worktrees_shown = false;
         if let Some(i) = self.histories.iter().position(|t| t.path == path && t.lines == lines) {
             self.history_shown = Some(i);
             return cx.notify();
@@ -127,13 +128,13 @@ impl Git {
     }
 
     pub fn show_log_tab(&mut self, cx: &mut Context<Self>) {
-        self.history_shown = None;
+        (self.history_shown, self.worktrees_shown) = (None, false);
         cx.notify();
     }
 
     pub fn show_history_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         if i < self.histories.len() {
-            self.history_shown = Some(i);
+            (self.history_shown, self.worktrees_shown) = (Some(i), false);
             cx.notify();
         }
     }

@@ -29,20 +29,27 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: None,
+        tabbing_identifier: crate::wintabs::tabbing_identifier(),
         ..gpui_kit::component::TitleBar::window_options()
     }
 }
 
+/// The two colours of a project's avatar gradient.
+pub fn project_colors(name: &str) -> (Hsla, Hsla) {
+    let (a, b) = COLORS[color_slot(name)];
+    (rgb(a).into(), rgb(b).into())
+}
+
 /// The one bar of a window: draggable, zooms on double click, and leaves room for the traffic lights
-/// except in full screen, where there are none.
-pub fn bar(window: &Window, cx: &App) -> gpui_kit::component::TitleBar {
+/// except in full screen, where there are none. The project colour washes in from the left.
+pub fn bar(window: &Window, project: Option<&str>, cx: &App) -> gpui_kit::component::TitleBar {
     let lights = if cfg!(target_os = "macos") && !window.is_fullscreen() { LIGHTS / window.ui_zoom() } else { px(0.) };
     gpui_kit::component::TitleBar::new()
         .h(metrics::titlebar())
         .pl(lights)
         .pr(px(0.))
         .border_b_0()
-        .bg(theme::palette(cx).frame)
+        .bg(crate::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
 }
 
 /// IDEA's avatar initials (`projectInitials` of the web version).
@@ -103,7 +110,7 @@ pub fn popup_frame(id: &'static str, up: bool, width: Pixels, cx: &App) -> State
         .bg(p.popup)
         .shadow(theme::popup_shadow(theme::is_dark(cx)))
         .text_color(p.fg)
-        .text_size(metrics::FS_UI)
+        .text_size(metrics::fs_ui())
 }
 
 /// A row of a popup: icon, text, optional detail.
@@ -128,7 +135,7 @@ pub fn popup_row(
         .hover(|d| d.bg(p.hover))
         .children(icon.map(|i| icons::icon(i, metrics::ICON, cx)))
         .child(div().flex_1().truncate().child(text))
-        .children(detail.map(|d| div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(d)))
+        .children(detail.map(|d| div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(d)))
 }
 
 pub fn popup_rule(cx: &App) -> Div {
@@ -148,7 +155,7 @@ pub fn avatar(name: &str, size: Pixels, cx: &App) -> Div {
         .rounded(px(5.))
         .bg(linear_gradient(135., linear_color_stop(rgb(a), 0.), linear_color_stop(rgb(b), 1.)))
         .text_color(p.on_accent)
-        .text_size(metrics::FS_TINY)
+        .text_size(metrics::fs_tiny())
         .font_weight(FontWeight::SEMIBOLD)
         .child(initials(name))
 }

@@ -14,6 +14,8 @@ pub enum Kind {
     Bench,
     /// Rust: a code block of a `///` comment; `path` holds its name in rustdoc's output.
     Doctest,
+    /// Go: a `//go:generate` directive; its name is the directive's source line.
+    Generate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,41 +300,11 @@ fn rust(text: &str, rel: &str) -> Vec<Target> {
     out
 }
 
-fn go(text: &str) -> Vec<Target> {
-    let main = text.lines().any(|l| l.trim() == "package main");
-    text.lines()
-        .enumerate()
-        .filter_map(|(row, l)| {
-            let rest = l.strip_prefix("func ")?;
-            let name = ident(rest)?;
-            let row = row as u32;
-            let test = (name.starts_with("Test") || name.starts_with("Example")) && rest[name.len()..].starts_with('(');
-            if test && rest.contains("testing.T") {
-                Some(Target { row, kind: Kind::Test, name: name.into(), path: Vec::new() })
-            } else if name == "main" && main && rest.starts_with("main()") {
-                Some(Target { row, kind: Kind::Main, name: "main".into(), path: Vec::new() })
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-fn python(text: &str) -> Vec<Target> {
-    let mut out = Vec::new();
-    for (row, l) in text.lines().enumerate() {
-        let t = l.trim_start();
-        let row = row as u32;
-        let t = t.strip_prefix("async ").unwrap_or(t);
-        if let Some(name) = t.strip_prefix("def ").and_then(ident).filter(|n| n.starts_with("test")) {
-            out.push(Target { row, kind: Kind::Test, name: name.into(), path: Vec::new() });
-        } else if let Some(name) = t.strip_prefix("class ").and_then(ident).filter(|n| n.starts_with("Test")) {
-            out.push(Target { row, kind: Kind::Suite, name: name.into(), path: Vec::new() });
-        } else if l.starts_with("if __name__") && l.contains("__main__") {
-            out.push(Target { row, kind: Kind::Main, name: "main".into(), path: Vec::new() });
-        }
-    }
-    out
+/// Go: tests, benchmarks, fuzz targets, examples and their subtests in `_test.go` files, `main`, and
+/// `//go:generate` directives.
+fn go(text: &str, rel: &str) -> Vec<Target> {
+    let test_file = rel.ends_with("_test.go");
+    crate::gotargets::targets(text).into_iter().filter(|t| t.kind != Kind::Test || test_file).collect()
 }
 
 fn indent_of(line: &str) -> usize {
@@ -669,8 +641,8 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
-        Some("go") => go(text),
-        Some("py") => python(text),
+        Some("go") => go(text, rel),
+        Some("py") => crate::python::targets(text),
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) => js(text),
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
         Some("rb")
@@ -689,18 +661,128 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
 }
 
 pub fn label(t: &Target) -> String {
-    if t.kind == Kind::Main { "main".into() } else { t.name.clone() }
+    match t.kind {
+        Kind::Main if is_script(t) => t.name.clone(),
+        Kind::Main => "main".into(),
+        Kind::Generate => "go generate".into(),
+        _ => t.name.clone(),
+    }
 }
 
 pub fn title(t: &Target) -> String {
     match t.kind {
+        Kind::Main if is_script(t) => format!("Run '{}'", t.name),
         Kind::Main => "Run 'main'".into(),
+        Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
         Kind::Test => format!("Run '{}'", t.name),
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
     }
+}
+
+/// A TypeScript file that is not a test or a declaration file runs as a script (`Run 'index.ts'`).
+pub fn script(rel: &str) -> Option<Target> {
+    let name = Path::new(rel).file_name()?.to_str()?;
+    let ext = Path::new(rel).extension()?.to_str()?;
+    let declaration = [".d.ts", ".d.mts", ".d.cts"].iter().any(|d| name.ends_with(d));
+    (matches!(ext, "ts" | "mts" | "cts") && !declaration && !js_is_test_file(rel)).then(|| Target {
+        row: 0,
+        kind: Kind::Main,
+        name: name.to_owned(),
+        path: Vec::new(),
+    })
+}
+
+fn is_script(t: &Target) -> bool {
+    t.kind == Kind::Main && t.path.is_empty() && script(&t.name).is_some()
+}
+
+/// How a TypeScript file runs, as the web version picks it (`jsRuntime` of `features/run/producers.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TsRuntime {
+    /// Node.js strips the types itself (23.6+, 22.18+).
+    Node,
+    /// Node.js 22.6-22.17 and 23.0-23.5: `--experimental-strip-types`.
+    NodeFlag,
+    /// The project's (or the PATH's) tsx or ts-node.
+    Runner(std::path::PathBuf),
+    /// Nothing that runs TypeScript was found: `npx tsx`.
+    Npx,
+}
+
+/// `node`'s `--version` (`v22.23.5`), whether it strips types: natively, behind the flag, or not at all.
+pub fn node_type_stripping(version: &str) -> Option<TsRuntime> {
+    let mut parts = version.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
+    let (major, minor) = (parts.next()??, parts.next()??);
+    if major > 23 || (major == 23 && minor >= 6) || (major == 22 && minor >= 18) {
+        Some(TsRuntime::Node)
+    } else if (major == 22 && minor >= 6) || major == 23 {
+        Some(TsRuntime::NodeFlag)
+    } else {
+        None
+    }
+}
+
+/// Node.js with type stripping first, then tsx and ts-node; with the Node version unknown yet, a runner the project
+/// has before the flag.
+pub fn ts_runtime(
+    node: Option<&str>,
+    tsx: Option<std::path::PathBuf>,
+    ts_node: Option<std::path::PathBuf>,
+) -> TsRuntime {
+    if let Some(strip) = node.and_then(node_type_stripping) {
+        return strip;
+    }
+    match tsx.or(ts_node) {
+        Some(runner) => TsRuntime::Runner(runner),
+        None if node.is_none() => TsRuntime::NodeFlag,
+        None => TsRuntime::Npx,
+    }
+}
+
+static NODE_VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Asks `node --version` once, on a thread of its own; [`script_config`] reads the answer when it is there.
+pub fn warm_node_version() {
+    if NODE_VERSION.get().is_none() {
+        std::thread::spawn(|| {
+            NODE_VERSION.get_or_init(|| {
+                let out = std::process::Command::new("node").arg("--version").output().ok()?;
+                out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            });
+        });
+    }
+}
+
+/// Runs a TypeScript file from the folder of its nearest `package.json`, with the runtime of [`ts_runtime`].
+pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    let dir = file.parent()?;
+    let package = file.ancestors().skip(1).find(|d| d.join("package.json").is_file()).unwrap_or(dir);
+    let arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
+    let bin = |name: &str| package.ancestors().map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file());
+    let node = NODE_VERSION.get().and_then(|v| v.as_deref());
+    let (command, args) = match ts_runtime(node, bin("tsx"), bin("ts-node")) {
+        TsRuntime::Node => ("node".to_owned(), vec![arg]),
+        TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
+        TsRuntime::Runner(path) => (path.to_string_lossy().into_owned(), vec![arg]),
+        TsRuntime::Npx => ("npx".to_owned(), vec!["tsx".to_owned(), arg]),
+    };
+    Some(RunConfig {
+        id: format!("gutter:{rel}:{}", target.name),
+        name: target.name.clone(),
+        kind: "node".into(),
+        command,
+        args,
+        cwd: Some(package.to_path_buf().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: Some("js-debug".into()),
+        allow_parallel: false,
+        extras: Default::default(),
+    })
 }
 
 /// Whether the target can be debugged: rustdoc builds and runs a doctest itself, without an executable to debug.
@@ -860,6 +942,9 @@ pub fn nextest(host: &ide_host::Host, window: &str) -> bool {
 
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    if target.kind == Kind::Generate {
+        return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
+    }
     let dir = file.parent()?;
     let mut command_override = None::<String>;
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
@@ -878,7 +963,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                 Kind::Suite => {
                     ("cargo", "cargo", vec!["test".into(), "--".into(), target.path.join("::") + "::"], true, None)
                 }
-                Kind::Test => (
+                Kind::Test | Kind::Generate => (
                     "cargo",
                     "cargo",
                     vec!["test".into(), "--".into(), target.path.join("::"), "--exact".into()],
@@ -903,24 +988,16 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
             },
             "go" => match target.kind {
                 Kind::Main => ("go", "go", vec!["run".into(), ".".into()], false, Some(dir)),
-                _ => ("go", "go", vec!["test".into(), "-run".into(), format!("^{}$", target.name)], true, Some(dir)),
+                _ => {
+                    let args = [vec!["test".to_owned()], crate::gotargets::selection(target)].concat();
+                    ("go", "go", args, true, Some(dir))
+                }
             },
-            "py" => match target.kind {
-                Kind::Main => ("python", "python3", vec![file.to_string_lossy().into_owned()], false, Some(dir)),
-                _ => (
-                    "pytest",
-                    "python3",
-                    vec![
-                        "-m".into(),
-                        "pytest".into(),
-                        file.to_string_lossy().into_owned(),
-                        "-k".into(),
-                        target.name.clone(),
-                    ],
-                    true,
-                    Some(dir),
-                ),
-            },
+            "py" => {
+                let text = std::fs::read_to_string(file).unwrap_or_default();
+                return crate::python::target_config(target, file, rel, &text);
+            }
+            "ts" | "mts" | "cts" if is_script(target) => return script_config(target, file, rel),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
                 let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
                 let mut args = vec![if vitest { "vitest" } else { "jest" }.to_owned()];
@@ -1032,6 +1109,53 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typescript_file_that_is_no_test_runs_as_a_script() {
+        let t = script("src/index.ts").unwrap();
+        assert_eq!((t.kind, t.name.as_str(), title(&t).as_str()), (Kind::Main, "index.ts", "Run 'index.ts'"));
+        assert!(script("src/a.mts").is_some() && script("src/a.cts").is_some());
+        for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.tsx", "src/a.js", "src/a.rs"] {
+            assert!(script(no).is_none(), "{no}");
+        }
+        let main = Target { row: 1, kind: Kind::Main, name: "main".into(), path: Vec::new() };
+        assert_eq!((title(&main).as_str(), label(&main).as_str()), ("Run 'main'", "main"));
+    }
+
+    #[test]
+    fn the_typescript_runtime_follows_the_node_version_then_the_project_runners() {
+        use std::path::PathBuf;
+        assert_eq!(node_type_stripping("v22.23.5"), Some(TsRuntime::Node));
+        assert_eq!(node_type_stripping("v23.6.0"), Some(TsRuntime::Node));
+        assert_eq!(node_type_stripping("v24.1.0"), Some(TsRuntime::Node));
+        assert_eq!(node_type_stripping("v22.6.0"), Some(TsRuntime::NodeFlag));
+        assert_eq!(node_type_stripping("v23.5.1"), Some(TsRuntime::NodeFlag));
+        assert_eq!(node_type_stripping("v20.11.0"), None);
+        assert_eq!(node_type_stripping("garbage"), None);
+        let tsx = PathBuf::from("/p/node_modules/.bin/tsx");
+        assert_eq!(ts_runtime(Some("v22.18.0"), Some(tsx.clone()), None), TsRuntime::Node);
+        assert_eq!(ts_runtime(Some("v20.0.0"), Some(tsx.clone()), None), TsRuntime::Runner(tsx.clone()));
+        let ts_node = PathBuf::from("/p/node_modules/.bin/ts-node");
+        assert_eq!(ts_runtime(Some("v20.0.0"), None, Some(ts_node.clone())), TsRuntime::Runner(ts_node));
+        assert_eq!(ts_runtime(Some("v20.0.0"), None, None), TsRuntime::Npx);
+        assert_eq!(ts_runtime(None, Some(tsx.clone()), None), TsRuntime::Runner(tsx));
+        assert_eq!(ts_runtime(None, None, None), TsRuntime::NodeFlag);
+    }
+
+    #[test]
+    fn a_script_runs_from_its_package_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("packages/app");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::write(pkg.join("package.json"), "{}").unwrap();
+        let file = pkg.join("src/main.ts");
+        std::fs::write(&file, "console.log(1)\n").unwrap();
+        let target = script("packages/app/src/main.ts").unwrap();
+        let c = config(&target, &file, "packages/app/src/main.ts").unwrap();
+        assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(pkg.clone()));
+        assert_eq!(c.args.last().map(String::as_str), Some("src/main.ts"));
+        assert_eq!((c.kind.as_str(), c.debug_adapter.as_deref(), c.is_test), ("node", Some("js-debug"), false));
+    }
 
     fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {
         t.iter().map(|t| (t.row, t.kind, t.path.join("::"))).collect()
@@ -1214,12 +1338,21 @@ criterion_main!(benches);
     #[test]
     fn go_and_python_targets() {
         let go = find("a_test.go", "package main\n\nfunc TestAdd(t *testing.T) {\n}\nfunc main() {\n}\n");
-        assert_eq!(summary(&go), [(2, Kind::Test, "".into()), (4, Kind::Main, "".into())]);
+        assert_eq!(summary(&go), [(2, Kind::Test, "TestAdd".into()), (4, Kind::Main, "".into())]);
+        assert!(find("a.go", "package a\n\nfunc TestAdd(t *testing.T) {\n}\n").is_empty(), "only test files");
+        let generate = find("tools/gen.go", "package tools\n//go:generate go run gen.go -out=$GOFILE\nfunc helper() {}\n// go:generate ignored\n//go:generate   \n\t//go:generate indented\n");
+        assert_eq!(generate.iter().map(|t| (t.row, t.kind, t.name.as_str())).collect::<Vec<_>>(), [(1, Kind::Generate, "//go:generate go run gen.go -out=$GOFILE")]);
+        let c = config(&generate[0], Path::new("/p/tools/gen.go"), "tools/gen.go").unwrap();
+        assert_eq!(c.args, ["generate", "-run", r"^//go:generate go run gen\.go -out=\$GOFILE$", "gen.go"]);
+        assert_eq!(c.cwd.unwrap().0, Path::new("/p/tools"));
         let py = find(
             "t.py",
             "class TestX:\n    def test_a(self):\n        pass\n\nif __name__ == \"__main__\":\n    pass\n",
         );
-        assert_eq!(summary(&py), [(0, Kind::Suite, "".into()), (1, Kind::Test, "".into()), (4, Kind::Main, "".into())]);
+        assert_eq!(
+            summary(&py),
+            [(0, Kind::Suite, "TestX".into()), (1, Kind::Test, "TestX::test_a".into()), (4, Kind::Main, "".into())]
+        );
         assert!(find("a.txt", "fn main() {}").is_empty());
     }
 
@@ -1330,5 +1463,16 @@ criterion_main!(benches);
         let go = find("a_test.go", "package main\n\nfunc TestAdd(t *testing.T) {\n}\n");
         let go = config(&go[0], Path::new("/p/a_test.go"), "a_test.go").unwrap();
         assert_eq!(go.debug_adapter.as_deref(), Some("delve"));
+    }
+
+    #[test]
+    fn go_benchmarks_and_subtests_run_only_themselves() {
+        let text = "package calc\n\nimport \"testing\"\n\nfunc BenchmarkSum(b *testing.B) {}\n\nfunc TestSum(t *testing.T) {\n\tfor _, tc := range []struct{ name string }{\n\t\t{name: \"two items\"},\n\t} {\n\t\tt.Run(tc.name, func(t *testing.T) {})\n\t}\n}\n";
+        let found = find("calc/sum_test.go", text);
+        let args = |t: &Target| config(t, Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap().args;
+        assert_eq!(args(&found[0]), ["test", "-run", "^$", "-bench", "^BenchmarkSum$"]);
+        assert_eq!((found[2].row, args(&found[2])), (8, vec!["test".into(), "-run".into(), "^TestSum$/^two_items$".into()]));
+        let c = config(&found[2], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap();
+        assert_ne!(c.id, config(&found[1], Path::new("/p/calc/sum_test.go"), "calc/sum_test.go").unwrap().id);
     }
 }

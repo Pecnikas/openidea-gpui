@@ -587,3 +587,41 @@ fn a_menu_of_one_window_does_not_take_the_keys_of_another(cx: &mut TestAppContex
     t.b.cx.run_until_parked();
     assert!(t.b.text().starts_with('z'), "a letter typed in window B reaches its editor: {:?}", t.b.text());
 }
+
+/// What a second launch of the binary hands over: (root, tab count) of every window once `count` windows show.
+fn forwarded(cx: &mut TestAppContext, args: Vec<PathBuf>, count: usize, tabs: usize) -> Vec<(PathBuf, usize)> {
+    cx.update(|cx| ide_gpui::commands::open_forwarded(args, cx));
+    let mut waited = 0;
+    loop {
+        cx.run_until_parked();
+        let all = cx.update(|cx| Workspace::open_windows(cx));
+        let shown: Vec<(PathBuf, usize)> = all
+            .iter()
+            .filter_map(|w| {
+                w.read_with(cx, |w, cx| w.project().map(|p| (p.root.clone(), w.editors().read(cx).tabs().len())))
+                    .ok()
+                    .flatten()
+            })
+            .collect();
+        if all.len() == count && shown.len() == count && shown.iter().map(|s| s.1).sum::<usize>() >= tabs {
+            return shown;
+        }
+        waited += 1;
+        assert!(waited < 4000, "windows: {} {shown:?}", all.len());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[gpui_kit::test]
+fn a_second_launch_opens_its_folder_as_a_window_and_its_file_in_the_window_that_has_it(cx: &mut TestAppContext) {
+    let (_dir, pa, pb) = setup(cx);
+    cx.update(|cx| ide_gpui::commands::open_arguments(vec![pa.clone()], cx));
+    forwarded(cx, vec![], 1, 0);
+    let shown = forwarded(cx, vec![pb.clone()], 2, 0);
+    assert!(shown.iter().any(|s| s.0 == pb), "{shown:?}");
+    let shown = forwarded(cx, vec![pa.join("only_a.txt")], 2, 1);
+    let tabs = |root: &Path| shown.iter().find(|s| s.0 == root).map(|s| s.1);
+    assert_eq!(tabs(&pa), Some(1), "the file opens in the window of its folder: {shown:?}");
+    assert_eq!(tabs(&pb), Some(0));
+    forwarded(cx, vec![pb.clone()], 2, 1);
+}

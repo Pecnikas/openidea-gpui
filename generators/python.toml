@@ -2,11 +2,37 @@ id = "python"
 name = "Python"
 group = "Python"
 icon = "project-python"
-description = "A Python project managed by uv."
+description = "A Python project with a uv, venv or Poetry environment and a main.py."
 
 [[requires]]
 program = "uv"
 hint = "Install uv: https://docs.astral.sh/uv/getting-started/installation/"
+when = { environment = "uv" }
+
+[[requires]]
+program = "poetry"
+hint = "Install Poetry: https://python-poetry.org/docs/#installation"
+when = { environment = "poetry" }
+
+[[requires]]
+program = "{{interpreter}}"
+min = "3.8"
+hint = "Choose an installed Python 3 as the base interpreter."
+when = { environment = ["venv", "poetry", "none"] }
+
+[[fields]]
+id = "environment"
+label = "Environment:"
+type = "choice"
+segmented = true
+options = [
+    { value = "uv", label = "uv" },
+    { value = "venv", label = "Virtualenv" },
+    { value = "poetry", label = "Poetry" },
+    { value = "none", label = "None" },
+]
+default = "uv"
+remember = true
 
 [[fields]]
 id = "kind"
@@ -19,6 +45,7 @@ options = [
     { value = "--lib", label = "Library" },
 ]
 default = "--app"
+visible = { environment = "uv" }
 
 [[fields]]
 id = "python"
@@ -26,6 +53,15 @@ label = "Python version:"
 type = "text"
 placeholder = "Latest installed"
 hint = "A version such as 3.13; uv downloads it when missing."
+visible = { environment = "uv" }
+
+[[fields]]
+id = "interpreter"
+label = "Base interpreter:"
+type = "text"
+default = "python3"
+hint = "A Python executable, or a command on PATH; the environment is made from it."
+visible = { environment = ["venv", "poetry", "none"] }
 
 [[steps]]
 label = "Running uv init"
@@ -34,8 +70,75 @@ args = [
     "init", "{{kind}}", "--name", "{{name|kebab}}", "--vcs", "none", "--no-workspace",
     { if-set = "python", args = ["--python", "{{python}}"] },
 ]
+when = { environment = "uv" }
+
+# `uv init --app` writes the same sample.
+[[files]]
+path = "main.py"
+content = '''
+def main():
+    print("Hello from {{name|kebab}}!")
+
+
+if __name__ == "__main__":
+    main()
+'''
+when = { environment = ["venv", "poetry", "none"] }
+
+[[files]]
+path = "pyproject.toml"
+content = '''
+[project]
+name = "{{name|kebab}}"
+version = "0.1.0"
+description = ""
+dependencies = []
+
+[tool.poetry]
+package-mode = false
+'''
+when = { environment = "poetry" }
+
+[[files]]
+path = ".gitignore"
+content = '''
+__pycache__/
+*.py[cod]
+.venv/
+'''
 
 [[after]]
 label = "Creating the virtual environment"
 program = "uv"
 args = ["sync"]
+when = { environment = "uv" }
+
+[[after]]
+label = "Creating the virtual environment"
+program = "{{interpreter}}"
+args = ["-m", "venv", ".venv"]
+when = { environment = "venv" }
+
+[[after]]
+label = "Choosing the base interpreter"
+program = "poetry"
+args = ["env", "use", "{{interpreter}}"]
+env = { POETRY_VIRTUALENVS_IN_PROJECT = "true" }
+when = { environment = "poetry" }
+
+[[after]]
+label = "Creating the virtual environment"
+program = "poetry"
+args = ["install", "--no-root", "--no-interaction"]
+env = { POETRY_VIRTUALENVS_IN_PROJECT = "true" }
+when = { environment = "poetry" }
+
+# Without an environment the project uses the base interpreter, recorded as the path it resolves to.
+[[after]]
+label = "Choosing the project interpreter"
+program = "{{interpreter}}"
+args = [
+    "-c",
+    "import json, os, sys; os.makedirs('.openidea', exist_ok=True); open('.openidea/settings.toml', 'w').write('[languages.python]\\ninterpreter = ' + json.dumps(sys.executable) + '\\n')",
+]
+when = { environment = "none" }

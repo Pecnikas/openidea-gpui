@@ -342,6 +342,25 @@ impl Repo {
         })
     }
 
+    /// `git push --set-upstream <remote> <branch>` with extra environment for git (`GIT_CONFIG_*`
+    /// entries that authenticate one server for this push only): the first push to a remote just
+    /// created on a forge.
+    pub fn push_upstream_with_env(
+        &self,
+        remote: &str,
+        branch: &str,
+        env: &[(String, String)],
+        cancel: &CancellationToken,
+        on_output: &dyn Fn(String),
+    ) -> IdeResult<()> {
+        let _scope = self.execution_scope();
+        let (remote, branch) = (arg(remote, "remote name")?, arg(branch, "branch")?);
+        let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let args = ["push", "--progress", "--set-upstream", "--", remote.as_str(), refspec.as_str()];
+        let env: Vec<(&str, &std::ffi::OsStr)> = env.iter().map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v))).collect();
+        cli::run_streaming_env(self.root(), &args, &env, cancel, on_output)
+    }
+
     /// Manage Remotes: adds, removes or edits a remote.
     pub fn edit_remote(&self, edit: &RemoteEdit) -> IdeResult<()> {
         let _scope = self.execution_scope();

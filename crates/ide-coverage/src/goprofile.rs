@@ -71,9 +71,81 @@ impl Accumulator {
     }
 }
 
+/// Statement coverage of one Go package, as `go test -cover` prints it (`coverage: 66.7% of statements`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackageCoverage {
+    /// Import path, e.g. `example.com/m/calc`.
+    pub package: String,
+    /// The package folder.
+    pub dir: PathBuf,
+    pub statements: u64,
+    pub covered: u64,
+}
+
+impl PackageCoverage {
+    /// Covered statements in percent (0 for a package without statements).
+    pub fn percent(&self) -> f64 {
+        if self.statements == 0 { 0.0 } else { self.covered as f64 * 100.0 / self.statements as f64 }
+    }
+}
+
+/// Per-package statement coverage of a cover profile, sorted by import path. A block that several
+/// test binaries report (`-coverpkg`) counts once, covered when any of them ran it.
+pub fn packages(text: &str, module: &str, module_dir: &Path) -> Vec<PackageCoverage> {
+    let mut blocks: std::collections::BTreeMap<(&str, &str), (u64, bool)> = Default::default();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("mode:") {
+            continue;
+        }
+        let mut fields = line.rsplitn(3, ' ');
+        let (Some(count), Some(stmts), Some(loc)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let (Ok(count), Ok(stmts)) = (count.parse::<u64>(), stmts.parse::<u64>()) else { continue };
+        let Some((file, range)) = loc.rsplit_once(':') else { continue };
+        let block = blocks.entry((file, range)).or_insert((stmts, false));
+        block.1 |= count > 0;
+    }
+    let mut out: std::collections::BTreeMap<&str, PackageCoverage> = Default::default();
+    for ((file, _), (stmts, hit)) in blocks {
+        let package = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let entry = out.entry(package).or_insert_with(|| PackageCoverage {
+            package: package.to_owned(),
+            dir: resolve(package, module, module_dir),
+            statements: 0,
+            covered: 0,
+        });
+        entry.statements += stmts;
+        if hit {
+            entry.covered += stmts;
+        }
+    }
+    out.into_values().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_percentages_count_statements_once() {
+        let text = "mode: set\n\
+                    example.com/m/calc/calc.go:3.24,5.2 1 1\n\
+                    example.com/m/calc/calc.go:5.2,7.3 2 0\n\
+                    example.com/m/calc/calc.go:5.2,7.3 2 1\n\
+                    example.com/m/calc/more.go:1.1,2.1 1 0\n\
+                    example.com/m/main.go:1.1,2.1 4 0\n";
+        let p = packages(text, "example.com/m", Path::new("/proj"));
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            (p[0].package.as_str(), p[0].dir.as_path(), p[0].statements, p[0].covered),
+            ("example.com/m", Path::new("/proj"), 4, 0)
+        );
+        assert_eq!(
+            (p[1].package.as_str(), p[1].dir.as_path(), p[1].statements, p[1].covered),
+            ("example.com/m/calc", Path::new("/proj/calc"), 4, 3)
+        );
+        assert_eq!(p[1].percent(), 75.0);
+    }
 
     #[test]
     fn maps_import_paths_and_marks_mixed_lines_partial() {

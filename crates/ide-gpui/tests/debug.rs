@@ -1711,3 +1711,297 @@ fn attach_to_process_tags_a_go_program_and_stops_it_with_delve(cx: &mut TestAppC
     assert_eq!(tagged, (ide_dap::attach::AttachKind::Go, "Go", "delve"));
     attach_and_stop(&mut rig, pid, "goserve", &file, 5, "tick");
 }
+
+const WORKERS: &str = "package main
+
+import (
+	\"context\"
+	\"runtime/pprof\"
+	\"sync\"
+)
+
+func worker(n int, ready, done *sync.WaitGroup, ch chan int) {
+	defer done.Done()
+	ready.Done()
+	<-ch
+}
+
+func main() {
+	ch := make(chan int)
+	var ready, done sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		ready.Add(1)
+		done.Add(1)
+		go worker(i, &ready, &done, ch)
+	}
+	pprof.Do(context.Background(), pprof.Labels(\"job\", \"report\"), func(context.Context) {
+		ready.Add(1)
+		done.Add(1)
+		go worker(-1, &ready, &done, ch)
+	})
+	ready.Wait()
+	close(ch)
+	done.Wait()
+}
+";
+
+fn goroutine_rows(rig: &Rig, dbg: &Entity<Debugger>) -> Vec<(i64, String, String, String)> {
+    dbg.read_with(&rig.cx, |d, _| {
+        d.goroutine_rows().into_iter().map(|(g, status)| (g.id, status, g.function, g.label)).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn goroutines_are_listed_filtered_and_switch_the_frames(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") {
+        println!("SKIPPED: needs delve and go");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module workers\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, WORKERS).unwrap();
+    open(&mut rig, &main);
+    let bps = breakpoints(&mut rig);
+    let close_line = WORKERS.lines().position(|l| l.contains("close(ch)")).unwrap() as u32;
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&main, close_line, cx)));
+    let mut config = config(&["run", "."]);
+    (config.id, config.kind, config.command, config.debug_adapter) =
+        ("go:workers".into(), "go".into(), "go".into(), Some("delve".into()));
+    config.cwd = Some(dir.clone().into());
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some()));
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "debugging refused: {refused:?}");
+    assert!(dbg.read_with(&rig.cx, |d, _| d.is_go()));
+
+    // The Goroutines tab: every goroutine with its status, user frame and pprof labels.
+    show_debug(&mut rig);
+    let tab = rig.cx.debug_bounds("dbg-tab-goroutines").expect("the Goroutines tab").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the wait reasons", |cx| {
+        d.read_with(cx, |d, _| d.goroutine_rows().iter().filter(|(_, s)| s == "chan receive").count() >= 40)
+    });
+    let all = goroutine_rows(&rig, &dbg);
+    let workers = all.iter().filter(|g| g.2 == "main.worker").count();
+    assert_eq!(workers, 51, "{all:#?}");
+    assert!(all.iter().any(|g| g.2 == "main.main" && g.1 == "breakpoint"), "{all:#?}");
+    assert!(all.iter().any(|g| g.2 == "main.worker" && g.3 == "job:report"), "{all:#?}");
+    assert!(all.iter().any(|g| g.2.starts_with("runtime.")), "the runtime's own goroutines: {all:#?}");
+
+    // Filtering by text narrows the list.
+    let field = rig.cx.debug_bounds("dbg-goroutines-filter").expect("the filter").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("worker");
+    rig.cx.run_until_parked();
+    let found = goroutine_rows(&rig, &dbg);
+    assert_eq!(found.len(), 51, "{found:#?}");
+    assert!(found.iter().all(|g| g.2.contains("worker")));
+    for _ in 0.."worker".len() {
+        rig.cx.simulate_keystrokes("backspace");
+    }
+    rig.cx.simulate_input("report");
+    rig.cx.run_until_parked();
+    let found = goroutine_rows(&rig, &dbg);
+    assert_eq!(found.iter().map(|g| g.3.as_str()).collect::<Vec<_>>(), ["job:report"], "by label");
+    for _ in 0.."report".len() {
+        rig.cx.simulate_keystrokes("backspace");
+    }
+    rig.cx.run_until_parked();
+    assert_eq!(goroutine_rows(&rig, &dbg).len(), all.len());
+
+    // Show user code only hides the runtime's goroutines.
+    let user = rig.cx.debug_bounds("dbg-goroutines-user").expect("Show user code only").center();
+    rig.cx.simulate_click(user, Modifiers::default());
+    rig.cx.run_until_parked();
+    let user = goroutine_rows(&rig, &dbg);
+    assert!(user.len() < all.len() && user.len() >= 52, "{user:#?}");
+    assert!(!user.iter().any(|g| g.2.starts_with("runtime.")), "{user:#?}");
+
+    // A click on a goroutine shows its frames.
+    let (id, ..) = user.iter().find(|g| g.2 == "main.worker").cloned().unwrap();
+    let row = rig.cx.debug_bounds(leak(format!("dbg-goroutine-{id}"))).expect("the goroutine's row").center();
+    rig.cx.simulate_click(row, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the goroutine's frames", |cx| {
+        d.read_with(cx, |d, _| {
+            d.selected_thread() == Some(id) && d.frame_list().iter().any(|f| f.name == "main.worker")
+        })
+    });
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+fn go_config(id: &str, params: &[(&str, &str)]) -> RunConfig {
+    let ty = ide_gpui::runtypes::type_for("go").unwrap();
+    let mut q = ty.new_params();
+    q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    let mut config = config(&[]);
+    (config.id, config.name, config.kind, config.debug_adapter) = (id.into(), id.into(), "go".into(), None);
+    ty.apply(config, q)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+const LOOP: &str = "package main
+
+import (
+	\"fmt\"
+	\"time\"
+)
+
+func main() {
+	for i := 0; ; i++ {
+		fmt.Println(\"tick\", i)
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+";
+
+#[gpui_kit::test]
+fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoint(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") {
+        println!("SKIPPED: needs delve and go");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module ticker\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, LOOP).unwrap();
+    let port = free_port();
+    let mut server = std::process::Command::new("dlv")
+        .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
+        .arg(format!("--listen=127.0.0.1:{port}"))
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(std::time::Instant::now() < end, "the Delve server did not start");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    open(&mut rig, &main);
+    let bps = breakpoints(&mut rig);
+    let tick = LOOP.lines().position(|l| l.contains("fmt.Println")).unwrap() as u32;
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&main, tick, cx)));
+    let config = go_config("go:remote", &[("goKind", "remote"), ("host", "127.0.0.1"), ("port", &port.to_string())]);
+    assert_eq!(config.debug_adapter.as_deref(), Some("delve"));
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the stop", |cx| {
+        d.read_with(cx, |d, _| (d.is_stopped() && !d.frame_list().is_empty()) || d.message().is_some())
+    });
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "{refused:?}");
+    let top = dbg.read_with(&rig.cx, |d, _| d.frame_list().first().map(|f| (f.name.clone(), f.line)));
+    assert_eq!(top, Some(("main.main".to_owned(), tick)));
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+    server.kill().ok();
+    server.wait().ok();
+}
+
+#[gpui_kit::test]
+fn a_go_remote_configuration_without_a_server_shows_the_connection_error(cx: &mut TestAppContext) {
+    if !on_path("dlv") {
+        println!("SKIPPED: needs delve");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let port = free_port();
+    let config = go_config("go:remote", &[("goKind", "remote"), ("host", "127.0.0.1"), ("port", &port.to_string())]);
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    show_debug(&mut rig);
+    let d = dbg.clone();
+    rig.until("the failure", |cx| d.read_with(cx, |d, _| d.message().is_some()));
+    let message = dbg.read_with(&rig.cx, |d, _| d.message().unwrap().to_owned());
+    assert!(message.contains(&format!("127.0.0.1:{port}")), "{message}");
+    assert!(!dbg.read_with(&rig.cx, |d, _| d.is_live()), "no session is left behind");
+}
+
+const CRASH: &str = "package main
+
+import \"fmt\"
+
+func crash(xs []int) int {
+	return xs[3]
+}
+
+func main() {
+	fmt.Println(crash([]int{1}))
+}
+";
+
+#[gpui_kit::test]
+fn a_go_core_dump_configuration_opens_the_dump_at_the_crash(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") || !cfg!(target_os = "linux") {
+        println!("SKIPPED: needs delve, go and Linux core dumps");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module crash\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, CRASH).unwrap();
+    let built = std::process::Command::new("go")
+        .args(["build", "-gcflags=all=-N -l", "-o", "crash", "."])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    std::process::Command::new("sh")
+        .args(["-c", "ulimit -c unlimited && GOTRACEBACK=crash ./crash"])
+        .current_dir(&dir)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    let Some(core) = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n == "core" || n.starts_with("core."))
+    else {
+        println!("SKIPPED: the system keeps core dumps elsewhere (kernel.core_pattern)");
+        return;
+    };
+
+    let config = go_config("go:core", &[("goKind", "core"), ("binary", "crash"), ("coreFile", &core)]);
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the dump", |cx| {
+        d.read_with(cx, |d, _| (d.is_stopped() && !d.frame_list().is_empty()) || d.message().is_some())
+    });
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "{refused:?}");
+    let (frames, at) = dbg.read_with(&rig.cx, |d, _| {
+        let frames: Vec<(String, u32)> = d.frame_list().iter().map(|f| (f.name.clone(), f.line)).collect();
+        (frames, d.frame_index())
+    });
+    let line = CRASH.lines().position(|l| l.contains("xs[3]")).unwrap() as u32;
+    assert_eq!(frames.get(at), Some(&("main.crash".to_owned(), line)), "the crash frame is selected: {frames:#?}");
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}

@@ -206,7 +206,7 @@ pub enum Only {
 
 static GENERATE_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(
-        r"(?i)^(generate|implement|override|declare missing methods\b|declare implicit (copy|move)\b|add (test for\b|methods to .+ implement\b|missing|derive|impl|getter|setter|constructor)|create (constructor|getter|setter))",
+        r"(?i)^(generate|implement|override|declare missing methods\b|declare implicit (copy|move)\b|add (test for\b|methods to .+ implement\b|missing|derive|impl|getter|setter|constructor)|create (constructor|getter|setter)|(add|remove) struct tags$)",
     )
     .expect("a valid pattern")
 });
@@ -314,7 +314,17 @@ impl CodeActionProvider for Fixes {
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
-            ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await
+            let found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
+            let suppress = match ide_host::ops::doc::doc_snapshot(&host, &w, doc).await {
+                Ok(snap) => crate::golint::suppress_actions(&snap.path, &snap.text, range, Some(snap.version as i32)),
+                Err(_) => Vec::new(),
+            };
+            match found {
+                Ok(actions) => Ok(actions.into_iter().chain(suppress).collect()),
+                // golangci-lint's issues need no language server.
+                Err(_) if !suppress.is_empty() => Ok(suppress),
+                Err(e) => Err(e),
+            }
         });
         let (cache, updates_cache, derives_cache) = (self.cache.clone(), self.updates.clone(), self.derives.clone());
         cx.spawn(async move |_| {
@@ -383,6 +393,7 @@ impl CodeActionProvider for Fixes {
         let wanted = self.cache.borrow().iter().find(|a| a.title == action.title).cloned();
         let Some(wanted) = wanted else { return Task::ready(Ok(())) };
         let (provider, slot) = (self.provider.clone(), self.slot.clone());
+        let suppressed = crate::golint::suppressing(&wanted);
         // The kit calls this inside `state.update`, so the state is read only once the task runs.
         cx.spawn(async move |cx| {
             let ask = cx.update(|cx| {
@@ -391,7 +402,12 @@ impl CodeActionProvider for Fixes {
                     ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
                 })
             });
-            ask.await
+            ask.await?;
+            // The `//nolint` comment silences the issue: it leaves Problems and the editor until the next run.
+            if let Some((path, items)) = suppressed.map(|(path, d)| crate::golint::forget(&path, &d)) {
+                cx.update(|cx| provider.publish(path, crate::golint::SOURCE, items, cx));
+            }
+            Ok(())
         })
     }
 }
@@ -417,6 +433,18 @@ pub struct Hints {
     lsp: Vec<InlayHint>,
     values: Vec<InlayHint>,
     shown: Option<Shown>,
+}
+
+/// Whether Settings › Editor › Inlay Hints shows hints of `kind` (`editor.inlayHints` and the kinds under it).
+pub fn shown(editor: &ide_core::settings::EditorSettings, kind: ide_lsp::types::InlayKind) -> bool {
+    use ide_lsp::types::InlayKind;
+    editor.inlay_hints
+        && match kind {
+            InlayKind::Type => editor.inlay.types,
+            InlayKind::Parameter => editor.inlay.parameters,
+            InlayKind::Other => editor.inlay.other,
+            InlayKind::ClosingLabel => editor.inlay.closing_labels,
+        }
 }
 
 /// The lines around `row`; the end never passes the document, rust-analyzer rejects such a range.
@@ -527,7 +555,7 @@ impl Hints {
         lsp.completion_menu.kind_icon = Some(crate::lsp::kind_icon);
         lsp.completion_menu.match_color = Some(|cx| crate::theme::palette(cx).completion_match);
         lsp.code_action_menu.font_family = Some(crate::theme::UI_FONT);
-        lsp.code_action_menu.text_size = crate::theme::metrics::FS_UI;
+        lsp.code_action_menu.text_size = crate::theme::metrics::fs_ui();
         lsp.code_action_menu.icon = Some(action_icon);
     }
 
@@ -579,7 +607,9 @@ impl Hints {
             let range = inlay_range(&text, row);
             let ask = cx.update(|cx| {
                 provider.ask(&slot, text.len(), cx, move |host, w, _, doc| async move {
-                    ide_host::ops::lsp::lsp_inlay_hints(&host, &w, doc, range).await
+                    let hints = ide_host::ops::lsp::lsp_inlay_hints(&host, &w, doc, range).await?;
+                    let editor = ide_host::ops::project::settings_get(&host, &w).editor;
+                    Ok(hints.into_iter().filter(|h| shown(&editor, h.kind)).collect::<Vec<_>>())
                 })
             });
             let Ok(found) = ask.await else {

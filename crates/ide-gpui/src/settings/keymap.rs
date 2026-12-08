@@ -1,0 +1,587 @@
+//! Settings › Keymap (web: `features/settings/keymap/KeymapPage.tsx`): the actions with their
+//! shortcuts, a filter by name or shortcut, a shortcut recorder with a conflict prompt, and Reset to
+//! Default. Changes are stored as `keymapOverrides` (action id → shortcuts in the web's spelling,
+//! `Meta+Shift+O`), the same table the web version reads, and applied to the live key bindings.
+
+use super::{Draft, Opt, PageScope, PageSpec, Section};
+use crate::keymap::{KeymapAction, keymap_actions};
+use crate::theme::{self, metrics};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::Value as Json;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// The settings key of the overrides.
+pub const KEY: &str = "keymapOverrides";
+
+type Overrides = BTreeMap<String, Vec<String>>;
+
+/// The default bindings of `keymap::bind`, and the overrides now in force.
+#[derive(Default)]
+struct State {
+    defaults: Vec<KeyBinding>,
+    applied: Overrides,
+}
+
+impl Global for State {}
+
+/// Remembers the default bindings, before `keymap::bind` installs them.
+pub fn set_defaults(defaults: &[KeyBinding], cx: &mut App) {
+    cx.default_global::<State>().defaults = defaults.to_vec();
+}
+
+/// The overrides the settings hold now.
+fn saved_overrides(cx: &App) -> Overrides {
+    crate::backend::Backend::settings(cx).map(|s| s.keymap_overrides).unwrap_or_default()
+}
+
+/// Brings the live key bindings in line with the saved overrides (after Apply or a hand edit).
+pub fn sync(cx: &mut App) {
+    let overrides = saved_overrides(cx);
+    apply(&overrides, cx);
+}
+
+/// The overrides as JSON (`keymapOverrides`).
+fn parse(value: &Json) -> Overrides {
+    serde_json::from_value(value.clone()).unwrap_or_default()
+}
+
+/// Rebinds the actions whose override changed since the last call: their present keys are unbound
+/// (`Unbind`, which only disables bindings added before it) and the new keys, or the defaults, bound
+/// in the contexts the defaults use.
+pub fn apply(overrides: &Overrides, cx: &mut App) {
+    let state = cx.default_global::<State>();
+    if &state.applied == overrides {
+        return;
+    }
+    let previous = std::mem::replace(&mut state.applied, overrides.clone());
+    let defaults = state.defaults.clone();
+    let os = cx.platform_info().os;
+    let mut bindings = Vec::new();
+    for entry in keymap_actions() {
+        if previous.get(entry.id) == overrides.get(entry.id) {
+            continue;
+        }
+        let name = entry.action.name();
+        let protos: Vec<&KeyBinding> = defaults.iter().filter(|b| b.action().name() == name).collect();
+        let mut contexts: Vec<Option<Rc<KeyBindingContextPredicate>>> = Vec::new();
+        for proto in &protos {
+            if !contexts.iter().any(|c| c.as_deref().map(|p| p.to_string()) == proto.predicate().map(|p| p.to_string()))
+            {
+                contexts.push(proto.predicate());
+            }
+        }
+        if contexts.is_empty() {
+            contexts.push(KeyBindingContextPredicate::parse("Workspace").ok().map(Rc::new));
+        }
+        let active: Vec<KeyBinding> =
+            cx.key_bindings().borrow().bindings_for_action(entry.action.as_ref()).cloned().collect();
+        for binding in active {
+            let keys = strokes(&binding, os);
+            if let Ok(unbind) =
+                KeyBinding::load(&keys, Box::new(Unbind(name.into())), binding.predicate(), false, None, cx)
+            {
+                bindings.push(unbind);
+            }
+        }
+        match overrides.get(entry.id) {
+            Some(keys) => {
+                for key in keys.iter().filter_map(|k| web_to_gpui(k)) {
+                    for context in &contexts {
+                        if let Ok(b) =
+                            KeyBinding::load(&key, entry.action.boxed_clone(), context.clone(), false, None, cx)
+                        {
+                            bindings.push(b);
+                        }
+                    }
+                }
+            }
+            None => bindings.extend(protos.into_iter().cloned()),
+        }
+    }
+    cx.bind_keys(bindings);
+}
+
+fn strokes(binding: &KeyBinding, os: OperatingSystem) -> String {
+    binding.keystrokes().iter().map(|k| k.inner().unparse(os)).collect::<Vec<_>>().join(" ")
+}
+
+/// The default shortcuts of an action, in the web's spelling.
+fn default_keys(entry: &KeymapAction, cx: &App) -> Vec<String> {
+    let name = entry.action.name();
+    let mut keys: Vec<String> = Vec::new();
+    for b in cx.try_global::<State>().map(|s| s.defaults.as_slice()).unwrap_or_default() {
+        if b.action().name() == name {
+            let key = b.keystrokes().iter().map(|k| keystroke_to_web(k.inner())).collect::<Vec<_>>().join(" ");
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+/// The shortcuts of `entry` under `overrides`.
+fn keys_of(entry: &KeymapAction, overrides: &Overrides, cx: &App) -> Vec<String> {
+    overrides.get(entry.id).cloned().unwrap_or_else(|| default_keys(entry, cx))
+}
+
+/// `cmd-shift-o` → `Meta+Shift+O`.
+pub fn keystroke_to_web(k: &Keystroke) -> String {
+    let m = &k.modifiers;
+    let mut parts: Vec<String> = Vec::new();
+    for (on, name) in [(m.control, "Ctrl"), (m.platform, "Meta"), (m.alt, "Alt"), (m.shift, "Shift")] {
+        if on {
+            parts.push(name.into());
+        }
+    }
+    let key = match k.key.as_str() {
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "enter" => "Enter".into(),
+        "escape" => "Escape".into(),
+        "backspace" => "Backspace".into(),
+        "delete" => "Delete".into(),
+        "tab" => "Tab".into(),
+        "space" => "Space".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
+        "insert" => "Insert".into(),
+        f if f.len() > 1 && f.starts_with('f') && f[1..].chars().all(|c| c.is_ascii_digit()) => f.to_uppercase(),
+        other => other.to_uppercase(),
+    };
+    parts.push(key);
+    parts.join("+")
+}
+
+/// `Meta+Shift+O` (chords space-separated) → `cmd-shift-o`; `None` for mouse buttons, gestures and
+/// double presses, which have no key binding here.
+pub fn web_to_gpui(web: &str) -> Option<String> {
+    let strokes: Option<Vec<String>> = web.split_whitespace().map(stroke_to_gpui).collect();
+    strokes.filter(|s| !s.is_empty()).map(|s| s.join(" "))
+}
+
+fn stroke_to_gpui(stroke: &str) -> Option<String> {
+    // `Meta+-` and `Meta++`: the last `+` that is not the key itself separates the key.
+    let (mods, key) = match stroke.strip_suffix("++") {
+        Some(rest) => (rest, "+"),
+        None => match stroke.rsplit_once('+') {
+            Some((m, "")) => (m, "+"),
+            Some((m, k)) => (m, k),
+            None => ("", stroke),
+        },
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for m in mods.split('+').filter(|m| !m.is_empty()) {
+        out.push(match m {
+            "Meta" | "Cmd" => "cmd",
+            "Ctrl" => "ctrl",
+            "Alt" => "alt",
+            "Shift" => "shift",
+            _ => return None,
+        });
+    }
+    let key = match key {
+        k if k.starts_with("Button") || k.starts_with("Swipe") || k.starts_with("Wheel") => return None,
+        "Up" | "Down" | "Left" | "Right" | "Enter" | "Escape" | "Backspace" | "Delete" | "Tab" | "Space" | "Home"
+        | "End" | "Insert" => key.to_lowercase(),
+        "PageUp" => "pageup".into(),
+        "PageDown" => "pagedown".into(),
+        "Shift" | "Alt" | "Ctrl" | "Meta" => return None,
+        k => k.to_lowercase(),
+    };
+    let mut text = out.join("-");
+    if !text.is_empty() {
+        text.push('-');
+    }
+    text.push_str(&key);
+    Some(text)
+}
+
+/// Two shortcuts in the web's spelling are the same keys, whatever the modifier order.
+pub fn same_keys(a: &str, b: &str) -> bool {
+    let norm = |s: &str| -> Option<Vec<Keystroke>> {
+        web_to_gpui(s)?.split_whitespace().map(|k| Keystroke::parse_with_os(k, OperatingSystem::Mac).ok()).collect()
+    };
+    match (norm(a), norm(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// How a shortcut is shown: `⌘⇧O` on macOS, `Ctrl+Shift+O` elsewhere.
+pub fn display(web: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return web.replace("Meta+", "Super+");
+    }
+    web.split_whitespace()
+        .map(|stroke| {
+            let Some(g) = stroke_to_gpui(stroke) else { return stroke.to_owned() };
+            let Ok(k) = Keystroke::parse_with_os(&g, OperatingSystem::Mac) else { return stroke.to_owned() };
+            k.display(OperatingSystem::Mac).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The Keymap page.
+pub(super) fn page() -> PageSpec {
+    PageSpec::new("keymap", super::groups::KEYMAP, "Keymap")
+        .keywords(&["shortcut", "key binding", "hotkey", "keyboard"])
+        .section(Section::plain(vec![Opt::custom(
+            "Shortcuts",
+            &["assign shortcut", "reset to default", "conflict"],
+            |draft, _, window, cx| {
+                let view = window.use_keyed_state("settings-keymap-view", cx, |window, cx| {
+                    KeymapView::new(draft.clone(), window, cx)
+                });
+                view.into_any_element()
+            },
+        )]))
+}
+
+/// A shortcut that is already assigned elsewhere, waiting for the user's choice.
+struct Conflict {
+    action: &'static str,
+    key: String,
+    others: Vec<&'static str>,
+}
+
+pub struct KeymapView {
+    draft: Entity<Draft>,
+    filter: Entity<InputState>,
+    actions: Vec<KeymapAction>,
+    /// The action whose new shortcut is being recorded.
+    recording: Option<&'static str>,
+    conflict: Option<Conflict>,
+    recorder: FocusHandle,
+    _subs: Vec<Subscription>,
+}
+
+impl KeymapView {
+    pub fn new(draft: Entity<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name or shortcut"));
+        let me = cx.entity().downgrade();
+        let intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(me) = me.upgrade() else { return };
+            if me.read(cx).recording.is_none() || !me.read(cx).recorder.is_focused(window) {
+                return;
+            }
+            if event.keystroke.is_modifier_key() {
+                return;
+            }
+            cx.stop_propagation();
+            me.update(cx, |v, cx| v.recorded(&event.keystroke, window, cx));
+        });
+        let subs = vec![
+            cx.observe(&draft, |_, _, cx| cx.notify()),
+            cx.subscribe(&filter, |_, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            intercept,
+        ];
+        Self {
+            draft,
+            filter,
+            actions: keymap_actions(),
+            recording: None,
+            conflict: None,
+            recorder: cx.focus_handle(),
+            _subs: subs,
+        }
+    }
+
+    /// The overrides the dialog holds now (applied or not).
+    pub fn overrides(&self, cx: &App) -> Overrides {
+        parse(&self.draft.read(cx).get(KEY, PageScope::Global))
+    }
+
+    fn entry(&self, id: &str) -> Option<&KeymapAction> {
+        self.actions.iter().find(|a| a.id == id)
+    }
+
+    fn set_keys(&self, overrides: &mut Overrides, id: &str, keys: Vec<String>, cx: &App) {
+        let Some(entry) = self.entry(id) else { return };
+        if keys == default_keys(entry, cx) {
+            overrides.remove(id);
+        } else {
+            overrides.insert(id.to_owned(), keys);
+        }
+    }
+
+    fn store(&self, overrides: Overrides, cx: &mut Context<Self>) {
+        let value = serde_json::to_value(overrides).unwrap_or_default();
+        self.draft.update(cx, |d, cx| d.set(KEY, value, PageScope::Global, cx));
+    }
+
+    /// Starts recording a shortcut for `id`.
+    pub fn record(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording = Some(id);
+        self.conflict = None;
+        window.focus(&self.recorder, cx);
+        cx.notify();
+    }
+
+    /// A key was pressed while recording: Escape cancels, anything else is the new shortcut.
+    pub fn recorded(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.recording.take() else { return };
+        cx.notify();
+        if keystroke.key == "escape" && keystroke.modifiers == Modifiers::none() {
+            return;
+        }
+        let key = keystroke_to_web(keystroke);
+        self.assign(id, key, window, cx);
+    }
+
+    /// Adds `key` to `id`, or asks first when other actions use it.
+    pub fn assign(&mut self, id: &'static str, key: String, _: &mut Window, cx: &mut Context<Self>) {
+        let overrides = self.overrides(cx);
+        let others: Vec<&'static str> = self
+            .actions
+            .iter()
+            .filter(|a| a.id != id && keys_of(a, &overrides, cx).iter().any(|k| same_keys(k, &key)))
+            .map(|a| a.id)
+            .collect();
+        if others.is_empty() {
+            self.add_key(id, &key, &[], cx);
+        } else {
+            self.conflict = Some(Conflict { action: id, key, others });
+            cx.notify();
+        }
+    }
+
+    fn add_key(&mut self, id: &str, key: &str, remove_from: &[&'static str], cx: &mut Context<Self>) {
+        let mut overrides = self.overrides(cx);
+        for other in remove_from {
+            if let Some(entry) = self.entry(other) {
+                let keys = keys_of(entry, &overrides, cx).into_iter().filter(|k| !same_keys(k, key)).collect();
+                self.set_keys(&mut overrides, other, keys, cx);
+            }
+        }
+        if let Some(entry) = self.entry(id) {
+            let mut keys = keys_of(entry, &overrides, cx);
+            if !keys.iter().any(|k| same_keys(k, key)) {
+                keys.push(key.to_owned());
+            }
+            self.set_keys(&mut overrides, id, keys, cx);
+        }
+        self.conflict = None;
+        self.store(overrides, cx);
+    }
+
+    /// The conflict prompt's choice: `Some(true)` removes the shortcut from the other actions,
+    /// `Some(false)` leaves it there too, `None` cancels.
+    pub fn resolve(&mut self, remove: Option<bool>, cx: &mut Context<Self>) {
+        let Some(c) = self.conflict.take() else { return };
+        match remove {
+            Some(true) => self.add_key(c.action, &c.key, &c.others, cx),
+            Some(false) => self.add_key(c.action, &c.key, &[], cx),
+            None => cx.notify(),
+        }
+    }
+
+    pub fn has_conflict(&self) -> bool {
+        self.conflict.is_some()
+    }
+
+    /// Removes the shortcut `key` from `id`.
+    pub fn remove_key(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+        let mut overrides = self.overrides(cx);
+        if let Some(entry) = self.entry(id) {
+            let keys = keys_of(entry, &overrides, cx).into_iter().filter(|k| k != key).collect();
+            self.set_keys(&mut overrides, id, keys, cx);
+        }
+        self.store(overrides, cx);
+    }
+
+    /// Reset to Default of one action.
+    pub fn reset(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mut overrides = self.overrides(cx);
+        overrides.remove(id);
+        self.store(overrides, cx);
+    }
+
+    fn matches(entry: &KeymapAction, keys: &[String], query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let q = query.to_lowercase();
+        entry.label.to_lowercase().contains(&q)
+            || entry.id.to_lowercase().contains(&q)
+            || entry.group.to_lowercase().contains(&q)
+            || keys
+                .iter()
+                .any(|k| k.to_lowercase().contains(&q) || display(k).to_lowercase().contains(&q) || same_keys(k, query))
+    }
+
+    fn row(&self, entry: &KeymapAction, keys: Vec<String>, modified: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let p = theme::palette(cx);
+        let id = entry.id;
+        let recording = self.recording == Some(id);
+        let chips = keys.into_iter().enumerate().map(|(i, key)| {
+            let label = display(&key);
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .rounded_sm()
+                .bg(theme.secondary)
+                .text_size(metrics::fs_small())
+                .child(label.clone())
+                .child(
+                    Button::new(SharedString::from(format!("keymap-remove-{id}-{i}")))
+                        .icon(gpui_kit::component::IconName::Close)
+                        .xsmall()
+                        .ghost()
+                        .tooltip(format!("Remove {label}"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_key(id, &key, cx))),
+                )
+        });
+        div()
+            .id(SharedString::from(format!("keymap-row-{id}")))
+            .debug_selector(move || format!("keymap-row-{id}"))
+            .flex()
+            .items_center()
+            .gap_2()
+            .py_0p5()
+            .child(
+                div()
+                    .w(px(240.))
+                    .flex_none()
+                    .truncate()
+                    .when(modified, |d| d.text_color(p.accent))
+                    .child(entry.label)
+                    .child(div().text_size(metrics::fs_tiny()).text_color(theme.muted_foreground).child(entry.group)),
+            )
+            .child(div().flex().flex_1().flex_wrap().gap_1().children(chips).when(recording, |d| {
+                d.child(
+                    div()
+                        .track_focus(&self.recorder)
+                        .px_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(theme.ring)
+                        .text_size(metrics::fs_small())
+                        .child("Press a shortcut\u{2026}"),
+                )
+            }))
+            .child(
+                Button::new(SharedString::from(format!("keymap-add-{id}")))
+                    .label("Add Shortcut")
+                    .xsmall()
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, window, cx| this.record(id, window, cx))),
+            )
+            .child(
+                Button::new(SharedString::from(format!("keymap-reset-{id}")))
+                    .label("Reset")
+                    .xsmall()
+                    .ghost()
+                    .disabled(!modified)
+                    .on_click(cx.listener(move |this, _, _, cx| this.reset(id, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn conflict_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let c = self.conflict.as_ref()?;
+        let theme = cx.theme();
+        let names: Vec<&str> = c.others.iter().filter_map(|o| self.entry(o)).map(|e| e.label).collect();
+        let me = self.entry(c.action).map(|e| e.label).unwrap_or_default();
+        Some(
+            div()
+                .debug_selector(|| "keymap-conflict".into())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.warning)
+                .child(format!(
+                    "The shortcut {} is already assigned to {}. Assign it to {me} as well, or remove it from the other actions?",
+                    display(&c.key),
+                    names.join(", ")
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("keymap-conflict-remove")
+                                .label("Remove")
+                                .small()
+                                .primary()
+                                .on_click(cx.listener(|this, _, _, cx| this.resolve(Some(true), cx))),
+                        )
+                        .child(
+                            Button::new("keymap-conflict-leave")
+                                .label("Leave")
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.resolve(Some(false), cx))),
+                        )
+                        .child(
+                            Button::new("keymap-conflict-cancel")
+                                .label("Cancel")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.resolve(None, cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for KeymapView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let overrides = self.overrides(cx);
+        let query = self.filter.read(cx).value().trim().to_owned();
+        let rows: Vec<(usize, Vec<String>, bool)> = self
+            .actions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| {
+                let keys = keys_of(a, &overrides, cx);
+                Self::matches(a, &keys, &query).then(|| (i, keys, overrides.contains_key(a.id)))
+            })
+            .collect();
+        let count = rows.len();
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|(i, keys, modified)| {
+                let entry = KeymapAction {
+                    id: self.actions[i].id,
+                    label: self.actions[i].label,
+                    group: self.actions[i].group,
+                    action: self.actions[i].action.boxed_clone(),
+                };
+                self.row(&entry, keys, modified, cx)
+            })
+            .collect();
+        let conflict = self.conflict_prompt(cx);
+        div().flex().flex_col().gap_2().w_full().child(Input::new(&self.filter).small()).children(conflict).child(
+            div()
+                .id("keymap-rows")
+                .flex()
+                .flex_col()
+                .max_h(px(420.))
+                .overflow_y_scroll()
+                .children(rows)
+                .when(count == 0, |d| d.child("No actions match the filter")),
+        )
+    }
+}

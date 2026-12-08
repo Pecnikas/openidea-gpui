@@ -49,10 +49,13 @@ pub fn prepare(
 ) -> ProfilePrepared {
     let dir = wrap::run_dir(root, config);
     let program = program_name(&config.command);
-    if mode != ProfileMode::Cpu && program != "java" {
-        return unsupported("Allocation profiling is available for JVM applications.");
+    let go_test = program == "go" && config.args.first().is_some_and(|a| a == "test");
+    if mode != ProfileMode::Cpu && program != "java" && !go_test {
+        return unsupported("Allocation profiling is available for JVM applications and Go tests.");
     }
     match program.as_str() {
+        "go" if go_test => go(config, out, mode),
+        "go" => unsupported("Go programs are profiled through their tests: profile a Go test configuration."),
         "node" | "npx" | "tsx" | "ts-node" | "npm" | "pnpm" | "yarn" => node(root, config, out),
         "java" => jvm(root, config, &dir, out, mode),
         "cargo" => cargo(config, &dir, out),
@@ -327,10 +330,50 @@ fn cargo(config: &RunConfig, dir: &Path, out: &Path) -> ProfilePrepared {
     ready("perf", launch, perf_spec(&perf, data, dir, config))
 }
 
+/// `go test` writes the profile itself: `-cpuprofile`, or `-memprofile` for allocations. The test binary
+/// it keeps beside the profile goes to `out` too (`-o`), not the package folder.
+fn go(config: &RunConfig, out: &Path, mode: ProfileMode) -> ProfilePrepared {
+    if mode == ProfileMode::LiveObjects {
+        return unsupported("Go tests record CPU time or allocations.");
+    }
+    if config.args.iter().any(|a| a == "./..." || a.ends_with("/...")) {
+        return unsupported("A Go profile covers the tests of one package: profile a package or a single test.");
+    }
+    let (flag, file) =
+        if mode == ProfileMode::Cpu { ("-cpuprofile", "cpu.pprof") } else { ("-memprofile", "mem.pprof") };
+    let profile = out.join(file);
+    let mut args = vec![s("test"), format!("{flag}={}", path(&profile)), format!("-o={}", path(&out.join("go.test")))];
+    args.extend(config.args[1..].iter().cloned());
+    let launch = RunConfig { args, ..config.clone() };
+    ready(&format!("go test {flag}"), launch, ProfileSpec::SnapshotFile { path: profile.into(), root: None })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn go_tests_write_their_own_profile_into_the_output_folder() {
+        let out = Path::new("/tmp/p");
+        let c = cfg("go", "go", &["test", "-run", "^TestA$"]);
+        let ProfilePrepared::Ready { launch, spec, .. } = prepare(out, &c, out, ProfileMode::Cpu, "auto") else {
+            panic!()
+        };
+        assert_eq!(launch.args, ["test", "-cpuprofile=/tmp/p/cpu.pprof", "-o=/tmp/p/go.test", "-run", "^TestA$"]);
+        assert!(matches!(spec, ProfileSpec::SnapshotFile { path, .. } if path.ends_with("cpu.pprof")));
+        let ProfilePrepared::Ready { launch, .. } = prepare(out, &c, out, ProfileMode::Allocations, "auto") else {
+            panic!()
+        };
+        assert_eq!(launch.args[1], "-memprofile=/tmp/p/mem.pprof");
+        for (c, mode) in [
+            (cfg("go", "go", &["test", "./..."]), ProfileMode::Cpu),
+            (cfg("go", "go", &["run", "."]), ProfileMode::Cpu),
+            (c.clone(), ProfileMode::LiveObjects),
+        ] {
+            assert!(matches!(prepare(out, &c, out, mode, "auto"), ProfilePrepared::Unsupported { .. }));
+        }
+    }
 
     fn cfg(kind: &str, command: &str, args: &[&str]) -> RunConfig {
         RunConfig {

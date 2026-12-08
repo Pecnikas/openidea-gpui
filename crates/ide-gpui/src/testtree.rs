@@ -195,7 +195,8 @@ impl Results {
     /// The last result of a gutter target: failed when any test whose path ends with `path` failed, else passed.
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
         let mut passed = false;
-        for n in self.nodes.iter().filter(|n| n.children.is_empty() && n.path.ends_with(path)) {
+        let covers = |p: &[String]| p.ends_with(path) || crate::python::pytest_group_of(p, path);
+        for n in self.nodes.iter().filter(|n| n.children.is_empty() && covers(&n.path)) {
             match n.own {
                 Some(Status::Failed) => return Some(Status::Failed),
                 Some(Status::Passed) => passed = true,
@@ -429,6 +430,8 @@ pub enum Framework {
     Pytest,
     Jvm,
     Js,
+    /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::python::RecordsParser`).
+    Records,
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -449,9 +452,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "pytest" => return Some(Framework::Pytest),
         "go" => return Some(Framework::Go),
         "gradle" | "maven" => return Some(Framework::Jvm),
-        "python" if !cmd.contains("-m unittest") && !cmd.contains("-m doctest") && !cmd.contains("manage.py test") => {
-            return Some(Framework::Pytest);
-        }
+        "unittest" | "doctest" => return Some(Framework::Records),
+        "python" if crate::python::reports_records(config) => return Some(Framework::Records),
+        "python" if !cmd.contains("manage.py test") => return Some(Framework::Pytest),
         _ => {}
     }
     if cmd.contains("cargo") && cmd.split_whitespace().any(|a| matches!(a, "test" | "nextest" | "t")) {
@@ -471,6 +474,11 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 
 /// `go test` prints a line per test only with `-v`; without it a passing package is the only node in the tree.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
+    match framework_of(&config) {
+        Some(Framework::Pytest) => return crate::python::pytest_verbose(config),
+        Some(Framework::Records) => return crate::python::with_reporter(config),
+        _ => {}
+    }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
     let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
     if go_test && !tool_args.clone().any(|a| a == "-v" || a == "-json" || a.starts_with("-v=")) {
@@ -509,6 +517,7 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Pytest) => Box::<PytestParser>::default(),
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
         Some(Framework::Js) => Box::<JsParser>::default(),
+        Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -543,6 +552,9 @@ static GO_RESULT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").unwrap());
 static GO_PKG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").unwrap());
+/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS).
+static GO_BENCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+\s+[\d.]+ ns/op").unwrap());
 static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
@@ -592,6 +604,13 @@ impl LineParser for GoParser {
                     Status::Failed => self.totals.1 += 1,
                     _ => self.totals.2 += 1,
                 }
+            }
+            self.current = Some(path);
+        } else if let Some(m) = GO_BENCH.captures(line) {
+            let path: Vec<String> = m[1].split('/').map(str::to_owned).collect();
+            self.buffer.push(result(path.clone(), Status::Passed, None));
+            if path.len() == 1 {
+                self.totals.0 += 1;
             }
             self.current = Some(path);
         } else if let Some(m) = GO_PKG.captures(line) {
@@ -1209,6 +1228,7 @@ pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunCon
         }
         Framework::Jvm => jvm_args(config, &failed)?,
         Framework::Js => js_args(config, &failed)?,
+        Framework::Records => crate::python::rerun_args(&config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
 }
@@ -1546,7 +1566,12 @@ impl TestPanel {
     }
 
     fn jump(&mut self, i: usize, cx: &mut Context<Self>) {
-        let target = self.feed.lock().unwrap().results.get(i).and_then(|n| n.location.clone());
+        let target = {
+            let feed = self.feed.lock().unwrap();
+            let node = feed.results.get(i);
+            // A pytest test that did not fail has no line in the output: its `def`.
+            node.and_then(|n| n.location.clone().or_else(|| crate::python::pytest_declaration(&n.path, &feed.cwd)))
+        };
         if let Some(target) = target {
             cx.emit(TestEvt::Jump(target));
         }
@@ -2069,6 +2094,17 @@ mod tests {
         assert_eq!(own(&r, &["example.com/calc", "TestTable", "one"]), Some(Status::Skipped));
         assert_eq!(own(&r, &["example.com/util"]), Some(Status::Passed));
         assert_eq!(rerun_args(&c, &r), ["test", "-run", "^TestSub$", "-v", "./..."]);
+    }
+
+    #[test]
+    fn go_benchmark_results_become_nodes() {
+        let c = cfg("go", "go", &["test", "-v", "-run", "^$", "-bench", "^BenchmarkSum$"]);
+        let r = parse(
+            &c,
+            "goos: linux\nBenchmarkSum\nBenchmarkSum-4   \t     100\t        45.50 ns/op\nBenchmarkSum/small\nBenchmarkSum/small-4         \t      10\t        45.50 ns/op\nPASS\nok  \texample.com/calc\t0.016s\n",
+        );
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum", "small"]), Some(Status::Passed));
     }
 
     #[test]

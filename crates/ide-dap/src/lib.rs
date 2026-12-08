@@ -1055,6 +1055,10 @@ impl DebugManager {
         // Delve looks up Go before applying the debuggee's launch environment.
         if config.adapter == "delve" {
             spec.env.extend(config.env.iter().map(|(key, value)| (key.clone(), value.clone())));
+            // The goroutines' pprof labels in their thread names, for the Goroutines tab.
+            if let Some(o) = arguments.as_object_mut() {
+                o.entry("showPprofLabels").or_insert_with(|| json!(["*"]));
+            }
         }
         if config.adapter == "rdbg" {
             rdbg_command_line(&mut spec, &config, &cwd)?;

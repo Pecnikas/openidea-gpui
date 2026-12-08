@@ -504,7 +504,7 @@ pub fn paint(view: &DocView, cx: &App) -> impl IntoElement {
                             underline: None,
                             strikethrough: None,
                         };
-                        let line = window.text_system().shape_line(label.into(), metrics::FS_SMALL, &[run], None);
+                        let line = window.text_system().shape_line(label.into(), metrics::fs_small(), &[run], None);
                         let width = line.width;
                         line.paint(point(x, origin.y), lh, TextAlign::Left, None, window, cx).ok();
                         let bounds = Bounds::new(point(x, origin.y), size(width, lh)).intersect(&area);

@@ -2045,6 +2045,10 @@ pub struct GoSettings {
     pub gopath: String,
     /// Format with gofumpt, a stricter gofmt (gopls `gofumpt`).
     pub gofumpt: bool,
+    /// Run staticcheck's analyzers in gopls (gopls `staticcheck`).
+    pub staticcheck: bool,
+    /// gopls analyzers turned on or off by name, e.g. `unusedresult = false`; the others keep gopls' default.
+    pub analyses: BTreeMap<String, bool>,
     pub build_tags: GoBuildTags,
     pub modules: GoModules,
 }

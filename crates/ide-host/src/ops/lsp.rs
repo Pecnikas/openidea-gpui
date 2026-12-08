@@ -106,6 +106,15 @@ pub async fn lsp_completion(
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
     let result = lsp.completion(target, pos, trigger.clone(), cancel).await;
     host.end_request(request);
+    // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
+    let jobs = super::yaml::completion(host, window, doc, pos).await;
+    let result = if jobs.is_empty() {
+        result
+    } else {
+        let mut list = result.unwrap_or(CompletionList { is_incomplete: false, items: Vec::new() });
+        list.items.extend(jobs);
+        Ok(list)
+    };
     // Plugin providers (`[[contributes.providers]]`) add theirs.
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) else { return result };
     let answer = plugin_call(move || plugins.provide_completion_for_editor(&d, pos, trigger.as_deref(), None))
@@ -248,7 +257,7 @@ fn merge_language_highlights(
 
 /// Items from plugins (and the host's own Ruff Optimize Imports) carry no server: commands don't apply, and a code
 /// action is resolved by the plugin named in its `data` ([`PluginActionRef`]).
-const PLUGIN_SERVER: ServerId = ServerId(0);
+pub(super) const PLUGIN_SERVER: ServerId = ServerId(0);
 
 /// `data` of a plugin's code action whose edits it computes when picked.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -457,6 +466,12 @@ pub async fn lsp_edit_argument(
 #[command(trust = trusted)]
 pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
     let target = position_document(host, window, doc, pos).await?;
+    if target == doc
+        && kind == GotoKind::Definition
+        && let Some(anchor) = super::yaml::definition(host, window, doc, pos).await
+    {
+        return Ok(anchor);
+    }
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
     // editor to tell.
@@ -1008,6 +1023,9 @@ pub async fn lsp_references(
     on_partial: super::Channel<References>,
 ) -> IdeResult<References> {
     // Java: without `libraries`, the dependencies and the JDK are not searched.
+    if let Some(anchor) = super::yaml::references(host, window, doc, pos, include_declaration).await {
+        return Ok(anchor);
+    }
     let project = host.project(window)?;
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
@@ -1150,6 +1168,11 @@ fn merge_indexed_references(mut server: References, symbol: &crate::plugins::nav
 #[command(trust = trusted)]
 pub async fn lsp_document_highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Vec<Highlight>> {
     let target = position_document(host, window, doc, pos).await?;
+    if target == doc
+        && let Some(anchor) = super::yaml::highlights(host, window, doc, pos).await
+    {
+        return Ok(anchor);
+    }
     let server = host.project(window)?.lsp.document_highlights(target, pos).await;
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::DocumentHighlights) else {
         return server;

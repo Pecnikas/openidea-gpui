@@ -315,6 +315,21 @@ fn python_configurations_run_on_the_interpreters_target() {
 }
 
 #[test]
+fn a_chosen_interpreter_is_saved_even_when_it_is_the_project_interpreter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let python = fake_venv(tmp.path(), ".venv").to_string_lossy().into_owned();
+    let s = Settings::default();
+    let mut listed = run("python", "python3", &["main.py"]);
+    listed.detected = false;
+    apply_to_run_configs(std::slice::from_mut(&mut listed), tmp.path(), &s);
+    assert_eq!(listed.command, python);
+    assert_eq!(without_derived(&listed, tmp.path(), &s).command, "python", "Project default stays derived");
+
+    listed.extras.params = [("interpreter".to_owned(), python.clone()), ("command".to_owned(), python.clone())].into();
+    assert_eq!(without_derived(&listed, tmp.path(), &s).command, python);
+}
+
+#[test]
 fn jdtls_vm_args() {
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();
@@ -3275,7 +3290,7 @@ fn go_constraints_change_only_protocol_settings() {
     configure_server(&mut defaults, tmp.path(), tmp.path(), &settings);
     assert_eq!(
         defaults.settings,
-        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false}))
+        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false, "staticcheck":false}))
     );
     defaults.settings = original.settings.clone();
     assert_eq!(defaults, original);
@@ -3287,7 +3302,7 @@ fn go_constraints_change_only_protocol_settings() {
         configured.settings.take(),
         Some(json!({
             "analyses":{"unusedparams":true}, "buildFlags":["-tags=integration"], "env":{"GOOS":"linux"},
-            "gofumpt":false
+            "gofumpt":false, "staticcheck":false
         }))
     );
     configured.settings = original.settings.clone();
@@ -3307,7 +3322,25 @@ fn go_empty_constraints_preserve_explicit_server_defaults() {
             .unwrap(),
     );
     configure_server(&mut cfg, tmp.path(), tmp.path(), &Settings::default());
-    assert_eq!(cfg.settings, Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true})));
+    assert_eq!(
+        cfg.settings,
+        Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true, "staticcheck":false}))
+    );
+}
+
+#[test]
+fn go_staticcheck_and_analyses_reach_gopls_over_the_language_definition() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut settings = Settings::default();
+    settings.languages.go.staticcheck = true;
+    settings.languages.go.analyses = [("unusedresult".to_owned(), false), ("shadow".to_owned(), true)].into();
+    let mut cfg = server("gopls");
+    cfg.settings = Some(json!({"analyses":{"unusedparams":true, "shadow":false}}));
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &settings);
+    let got = cfg.settings.unwrap();
+    assert_eq!(got["staticcheck"], json!(true));
+    assert_eq!(got["analyses"], json!({"unusedparams":true, "shadow":true, "unusedresult":false}));
 }
 
 #[test]

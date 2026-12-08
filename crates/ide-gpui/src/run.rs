@@ -107,12 +107,19 @@ impl Render for DraggedTab {
     }
 }
 
+/// A setting the listed configurations are resolved with; `settings.toml` is the file edited by hand.
+fn toolchain_setting(key: &str) -> bool {
+    let under = |root: &str| key == root || key.strip_prefix(root).is_some_and(|rest| rest.starts_with('.'));
+    key.is_empty() || key == "settings.toml" || ["languages", "cmake", "toolchains"].into_iter().any(under)
+}
+
 impl Run {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| {
-            if let BackendEvent::Ide(IdeEvent::RunExited { run, code }) = event {
-                this.exited(*run, *code, cx);
-            }
+        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
+            BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
+            // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
+            _ => {}
         });
         let wrap =
             backend.call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).console.soft_wrap) });
@@ -300,6 +307,11 @@ impl Run {
 
     pub fn exit_code(&self, tab: usize) -> Option<Option<i32>> {
         self.tabs.get(tab).and_then(|t| t.exit)
+    }
+
+    /// How many processes this window launched (each tab's run and every restart count).
+    pub fn launches(&self) -> usize {
+        self.serial
     }
 
     pub fn run_id(&self, tab: usize) -> Option<RunId> {
@@ -721,6 +733,7 @@ impl Run {
     }
 
     fn launch(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        let config = crate::python::with_test_runner(config, &crate::python::test_runner(&self.backend));
         let config = testtree::with_reporting(config);
         let pty = config.extras.emulate_terminal;
         let id = Rc::new(Cell::new(None::<RunId>));
@@ -777,6 +790,8 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
+        let records = crate::python::reports_records(&config)
+            .then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
@@ -786,8 +801,15 @@ impl Run {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
+                let chunk = match (&records, chunk) {
+                    (Some(f), OutputChunk::Stdout { text }) => {
+                        OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) }
+                    }
+                    (_, chunk) => chunk,
+                };
                 output.send(render_chunk(chunk, pty))
             });
+            let config = crate::python::with_project_interpreter(&host, &w, config).await;
             ops::run::run_start(&host, &w, config, channel, None).await
         });
         cx.spawn(async move |this, cx| {
@@ -795,6 +817,12 @@ impl Run {
             this.update(cx, |this, cx| match result {
                 Ok(info) => {
                     id.set(Some(info.id));
+                    // Stop was asked while it started (Rerun, or its tab was closed). An interrupt this early can
+                    // reach the process before it is ready for it, so the second stop, which kills, follows.
+                    if this.tabs.iter().find(|t| t.serial == serial).is_none_or(|t| t.stopping) {
+                        this.send_stop(info.id, cx);
+                        this.send_stop(info.id, cx);
+                    }
                     if let Some(i) = this.early.iter().position(|(run, _)| *run == info.id) {
                         let (run, code) = this.early.remove(i);
                         this.exited(run, code, cx);
@@ -919,12 +947,18 @@ impl Run {
         cx.notify();
     }
 
+    /// A process still starting is stopped once the host gives its id.
     pub fn stop(&mut self, tab: usize, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.get(tab).filter(|t| t.exit.is_none()).and_then(|t| t.id.get()) {
-            self.tabs[tab].stopping = true;
-            self.backend.call(cx, move |host, w| async move { ops::run::run_stop(&host, &w, id) }).detach();
-            cx.notify();
+        let Some(t) = self.tabs.get_mut(tab).filter(|t| t.exit.is_none()) else { return };
+        t.stopping = true;
+        if let Some(id) = t.id.get() {
+            self.send_stop(id, cx);
         }
+        cx.notify();
+    }
+
+    fn send_stop(&self, id: RunId, cx: &mut Context<Self>) {
+        self.backend.call(cx, move |host, w| async move { ops::run::run_stop(&host, &w, id) }).detach();
     }
 
     pub fn stop_selected(&mut self, cx: &mut Context<Self>) {
@@ -2073,6 +2107,9 @@ pub struct ConfigForm {
     is_test: bool,
     watch: bool,
     local: bool,
+    /// The Interpreter field's choices of a Python configuration: (path, label).
+    pub interpreters: Vec<(String, String)>,
+    interpreters_load: Option<Task<()>>,
 }
 
 impl ConfigForm {
@@ -2161,6 +2198,8 @@ impl ConfigForm {
             is_test: b.is_some_and(|c| c.is_test),
             watch: x.is_some_and(|x| x.watch),
             local: x.is_some_and(|x| x.local),
+            interpreters: Vec::new(),
+            interpreters_load: None,
             root: None,
             launch_kind: LAUNCH_KINDS[0],
             members: x.map(|x| x.compound.clone()).unwrap_or_default(),
@@ -2338,6 +2377,9 @@ impl ConfigForm {
         self.typed = params.is_some();
         self.params = params.unwrap_or_default();
         let Some(ty) = runtypes::type_for(&self.kind).filter(|_| self.typed) else { return };
+        if ty.fields.iter().any(|f| f.control == Control::Interpreter) {
+            self.load_interpreters(cx);
+        }
         for field in ty.fields.iter().filter(|f| matches!(f.control, Control::Text | Control::Area)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
@@ -2378,6 +2420,38 @@ impl ConfigForm {
 
     pub fn param(&self, key: &str, cx: &App) -> String {
         self.current_params(cx).get(key).cloned().unwrap_or_default()
+    }
+
+    fn load_interpreters(&mut self, cx: &mut Context<Self>) {
+        let chosen = crate::python::interpreter_choice(&self.params);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            Ok(crate::python::interpreter_options(&host, &w, &chosen).await)
+        });
+        self.interpreters_load = Some(cx.spawn(async move |this, cx| {
+            let options = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.interpreters = options;
+                this.interpreters_load = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// The Interpreter field's choice: `""` (Project default), an interpreter's path, or Custom command.
+    pub fn interpreter(&self, cx: &App) -> String {
+        crate::python::interpreter_choice(&self.current_params(cx))
+    }
+
+    pub fn loading_interpreters(&self) -> bool {
+        self.interpreters_load.is_some()
+    }
+
+    pub fn choose_interpreter(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let params = crate::python::choose_interpreter(choice, &self.current_params(cx));
+        let chosen = params.get("interpreter").cloned().unwrap_or_default();
+        self.set_param("interpreter", &chosen, window, cx);
+        self.set_param("command", params.get("command").map_or("", String::as_str), window, cx);
     }
 
     pub fn set_param(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2626,7 +2700,7 @@ impl Render for ConfigForm {
                     .debug_selector(move || format!("cfg-error-{key}"))
                     .pl(px(138.))
                     .text_color(danger)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(m.clone())
             })
         };
@@ -2689,6 +2763,33 @@ impl Render for ConfigForm {
                             )
                         }))
                         .into_any_element(),
+                    Control::Interpreter => {
+                        let current = crate::python::interpreter_choice(&params);
+                        let choices = std::iter::once((String::new(), "Project default".to_owned()))
+                            .chain(self.interpreters.iter().cloned())
+                            .chain(std::iter::once((
+                                crate::python::CUSTOM_INTERPRETER.to_owned(),
+                                "Custom command".to_owned(),
+                            )));
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(div().w(px(130.)).flex_none().text_color(muted).child(field.label))
+                            .children(choices.enumerate().map(|(i, (value, label))| {
+                                let on = value == current;
+                                chip(format!("{id}-{i}"), &label, on)
+                                    .when(i > 0 && value != crate::python::CUSTOM_INTERPRETER, |d| {
+                                        d.tooltip(theme::tooltip(value.clone()))
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_interpreter(&value, window, cx)
+                                    }))
+                            }))
+                            .into_any_element()
+                    }
                     Control::Check => {
                         let on = params.get(key).is_some_and(|v| v == "true");
                         check_dyn(id.clone(), field.label, on)
@@ -2776,7 +2877,7 @@ impl Render for ConfigForm {
                         .debug_selector(|| "cfg-preview".into())
                         .pl(px(138.))
                         .text_color(muted)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .child(format!("Command line: {preview}")),
                 )
             })

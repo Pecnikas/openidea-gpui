@@ -9,6 +9,7 @@ use crate::icons;
 use crate::indent::Indent;
 use crate::lsp::Intel;
 use crate::prompt::{Choice, Level, Overlay, Prompt};
+use crate::python::{Interpreters, InterpretersEvent};
 use crate::quick::Mode;
 use crate::theme::{self, metrics};
 use crate::titlebar::{popup_frame, popup_row, popup_rule};
@@ -17,7 +18,9 @@ use crate::workspace::Workspace;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{IdeEvent, TaskId};
+use ide_core::{DocId, IdeEvent, TaskId};
+use ide_host::ops::yaml::SchemaChoice;
+use ide_lsp::{NO_SCHEMA_URL, YamlSchema};
 use ide_text::LineEnding;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -25,6 +28,11 @@ use std::time::Duration;
 const DONE_LINGER: Duration = Duration::from_millis(600);
 /// A task that ends sooner (a language server's work per keystroke) never reaches the bar.
 const SHOW_DELAY: Duration = Duration::from_millis(500);
+/// The YAML server may still be starting: the schema widget asks again this often, this many times.
+const SCHEMA_RETRY: Duration = Duration::from_secs(2);
+const SCHEMA_TRIES: u32 = 30;
+/// Rows of the schema popup; the filter finds the rest.
+const SCHEMA_ROWS: usize = 60;
 const ENCODINGS: [(&str, &str); 12] = [
     ("utf-8", "UTF-8"),
     ("utf-16le", "UTF-16LE"),
@@ -47,14 +55,18 @@ const LINE_ENDINGS: [(&str, &str, LineEnding); 3] = [
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
+    Memory,
+    Vim,
     Servers,
     Tasks,
     Caret,
     LineEnding,
     Encoding,
     Indent,
+    Schema,
     ReadOnly,
     Branch,
+    Interpreter,
 }
 
 impl Item {
@@ -62,39 +74,56 @@ impl Item {
     pub fn priority(self) -> u32 {
         match self {
             Item::Tasks => 0,
+            Item::Memory => 10,
+            Item::Vim => 45,
             Item::Servers => 90,
             Item::Caret => 20,
             Item::LineEnding => 30,
             Item::Encoding => 40,
             Item::Indent => 50,
+            Item::Schema => 52,
             Item::ReadOnly => 55,
             Item::Branch => 60,
+            Item::Interpreter => 58,
         }
     }
 
-    const ALL: [Item; 8] = [
+    const ALL: [Item; 12] = [
+        Item::Memory,
+        Item::Vim,
         Item::Servers,
         Item::Tasks,
         Item::Caret,
         Item::LineEnding,
         Item::Encoding,
         Item::Indent,
+        Item::Schema,
         Item::ReadOnly,
+        Item::Interpreter,
         Item::Branch,
     ];
 
     fn name(self) -> &'static str {
         match self {
+            Item::Memory => "memory",
+            Item::Vim => "vim",
             Item::Servers => "servers",
             Item::Tasks => "tasks",
             Item::Caret => "caret",
             Item::LineEnding => "line-ending",
             Item::Encoding => "encoding",
             Item::Indent => "indent",
+            Item::Schema => "schema",
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
+            Item::Interpreter => "python-interpreter",
         }
     }
+}
+
+/// Whether `appearance.statusBarWidgets` shows the memory indicator (hidden by default, as on the web).
+fn memory_shown(cx: &App) -> bool {
+    Backend::appearance(cx).and_then(|a| a.status_bar_widgets.get(crate::memory::WIDGET).copied()).unwrap_or(false)
 }
 
 /// The items that go into the overflow popup: the lowest priorities first, until the rest and the
@@ -119,6 +148,18 @@ pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -
     out
 }
 
+/// The JSON Schema widget of a YAML document: the schemas yaml-language-server validates it with.
+struct SchemaInfo {
+    doc: DocId,
+    /// `None` until the server answers.
+    label: Option<String>,
+    /// Every schema the server knows (the document's first) and the file's own choice, read when
+    /// the popup opens.
+    all: Vec<YamlSchema>,
+    chosen: Option<String>,
+    tries: u32,
+}
+
 struct Task {
     id: TaskId,
     title: String,
@@ -135,11 +176,23 @@ pub struct StatusBar {
     overlay: Entity<Overlay>,
     intel: Entity<Intel>,
     branch: Entity<GitBar>,
+    python: Entity<Interpreters>,
     backend: Backend,
     tasks: Vec<Task>,
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    venv: Option<Entity<crate::venv::VenvDialog>>,
+    /// The memory indicator: shown, its last reading and the task that keeps reading.
+    memory_shown: bool,
+    memory: Option<crate::memory::Sample>,
+    memory_poll: Option<gpui_kit::Task<()>>,
+    collected: usize,
+    /// The status bar menu (right click): where it opened.
+    menu: Option<Point<Pixels>>,
+    schema: Option<SchemaInfo>,
+    /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
+    typescript: Option<String>,
     _subscription: Subscription,
 }
 
@@ -155,6 +208,20 @@ impl StatusBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, _, cx| {
+            if let BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) = event {
+                let shown = memory_shown(cx);
+                if shown != this.memory_shown {
+                    this.show_memory(shown, cx);
+                }
+            }
+            // Diagnostics follow a schema the server just loaded or a changed choice.
+            if let BackendEvent::Ide(IdeEvent::Diagnostics { path, .. }) = event
+                && let Some(view) = this.view(cx)
+                && &**path == view.read(cx).path.as_path()
+                && this.schema.as_ref().is_some_and(|s| s.doc == view.read(cx).doc)
+            {
+                this.fetch_schema(cx);
+            }
             if let BackendEvent::Ide(IdeEvent::Task { id, title, message, fraction, done, cancellable }) = event {
                 this.upsert(
                     Task {
@@ -171,25 +238,124 @@ impl StatusBar {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let python = cx.new(|cx| Interpreters::new(backend.clone(), cx));
+        cx.observe(&python, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&python, |this, _, event: &InterpretersEvent, cx| {
+            let (level, text) = match event {
+                InterpretersEvent::Selected(text) => (Level::Info, text.clone()),
+                InterpretersEvent::Failed(text) => (Level::Error, text.clone()),
+            };
+            this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+        })
+        .detach();
         cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
         })
         .detach();
-        Self {
+        let mut bar = Self {
             search,
             workspace,
             editors,
             overlay,
             intel,
             branch,
+            python,
             backend,
             tasks: Vec::new(),
             open: None,
             more: false,
+            venv: None,
+            memory_shown: false,
+            memory: None,
+            memory_poll: None,
+            collected: 0,
+            menu: None,
+            schema: None,
+            typescript: None,
             _subscription: subscription,
+        };
+        bar.show_memory(memory_shown(cx), cx);
+        bar
+    }
+
+    /// Shows or hides the memory indicator; while shown it reads the memory every few seconds.
+    fn show_memory(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.memory_shown = shown;
+        self.memory_poll = shown.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let sample = cx.background_executor().spawn(async { crate::memory::sample() }).await;
+                    if this
+                        .update(cx, |this, cx| {
+                            this.memory = sample;
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    cx.background_executor().timer(crate::memory::INTERVAL).await;
+                }
+            })
+        });
+        if !shown {
+            self.memory = None;
         }
+        cx.notify();
+    }
+
+    /// The memory indicator's click: frees what the allocator holds back and reads again.
+    pub fn collect_memory(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async { crate::memory::collect() });
+        cx.spawn(async move |this, cx| {
+            let sample = task.await;
+            this.update(cx, |this, cx| {
+                this.collected += 1;
+                if this.memory_shown {
+                    this.memory = sample.or(this.memory);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn memory(&self) -> Option<crate::memory::Sample> {
+        self.memory.filter(|_| self.memory_shown)
+    }
+
+    /// How many times a click freed memory.
+    pub fn collected(&self) -> usize {
+        self.collected
+    }
+
+    pub fn memory_shown(&self) -> bool {
+        self.memory_shown
+    }
+
+    /// The status bar menu's "Memory Indicator": shows or hides it and stores `appearance.statusBarWidgets`.
+    pub fn toggle_memory_widget(&mut self, cx: &mut Context<Self>) {
+        let shown = !self.memory_shown;
+        self.menu = None;
+        self.show_memory(shown, cx);
+        let mut widgets = Backend::appearance(cx).map(|a| a.status_bar_widgets).unwrap_or_default();
+        widgets.insert(crate::memory::WIDGET.to_owned(), shown);
+        let json = serde_json::to_string(&widgets).unwrap_or_else(|_| "{}".into());
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Global;
+                ide_host::ops::project::settings_set(&host, &w, Global, "appearance.statusBarWidgets".into(), json)
+                    .map(drop)
+            })
+            .detach();
+    }
+
+    pub fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some(at);
+        cx.notify();
     }
 
     fn upsert(&mut self, task: Task, cx: &mut Context<Self>) {
@@ -242,7 +408,34 @@ impl StatusBar {
 
     pub fn toggle(&mut self, item: Item, cx: &mut Context<Self>) {
         self.open = if self.open == Some(item) { None } else { Some(item) };
+        if self.open == Some(Item::Servers) {
+            self.ask_typescript_version(cx);
+        }
         cx.notify();
+    }
+
+    /// The TypeScript version shown in the servers popup, when the active file is served by vtsls.
+    pub fn typescript_version(&self) -> Option<&str> {
+        self.typescript.as_deref()
+    }
+
+    fn ask_typescript_version(&mut self, cx: &mut Context<Self>) {
+        self.typescript = None;
+        let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
+        let doc = view.read(cx).doc;
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(version) = task.await {
+                this.update(cx, |this, cx| {
+                    this.typescript = Some(version);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn set_bom(&mut self, has_bom: bool, cx: &mut Context<Self>) {
@@ -270,6 +463,97 @@ impl StatusBar {
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.open.take().is_some() | std::mem::take(&mut self.more) {
             cx.notify();
+        }
+    }
+
+    pub fn interpreters(&self) -> &Entity<Interpreters> {
+        &self.python
+    }
+
+    /// A Python executable or virtualenv folder picked from disk becomes the project interpreter.
+    fn add_interpreter(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Interpreter".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.python.update(cx, |p, cx| p.add(path, cx))).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The Create Virtual Environment dialog while it is open.
+    pub fn venv_dialog(&self) -> Option<&Entity<crate::venv::VenvDialog>> {
+        self.venv.as_ref()
+    }
+
+    /// Opens Create Virtual Environment; the environment it creates becomes the project interpreter.
+    pub fn create_venv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::venv::{VenvDialog, VenvEvent};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::dialog::DialogFooter;
+        let Some(root) = self.python.read(cx).status().map(|s| s.root.clone()).filter(|r| !r.as_os_str().is_empty())
+        else {
+            return;
+        };
+        let (backend, python) = (self.backend.clone(), self.python.clone());
+        let dialog = cx.new(|cx| VenvDialog::new(backend, root, python, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &VenvEvent, window, cx| match event {
+            VenvEvent::Created(_) => {
+                this.venv = None;
+                window.close_dialog(cx);
+            }
+        })
+        .detach();
+        self.venv = Some(dialog.clone());
+        let bar = cx.entity().downgrade();
+        window.open_dialog(cx, move |d, _, cx| {
+            let (create, cancel, close) = (dialog.clone(), dialog.clone(), bar.clone());
+            let busy = dialog.read(cx).busy();
+            d.title("Create Virtual Environment")
+                .child(dialog.clone())
+                .on_close(move |_, _, cx| {
+                    cancel.update(cx, |d, cx| d.cancel(cx));
+                    close.update(cx, |b, _| b.venv = None).ok();
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("venv-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("venv-create")
+                                .primary()
+                                .label(if busy { "Creating\u{2026}" } else { "Create" })
+                                .on_click(move |_, _, cx| create.update(cx, |d, cx| d.create(cx))),
+                        ),
+                )
+        });
+    }
+
+    /// The project settings file, where the interpreter is stored, until the Settings window has its page.
+    pub(crate) fn interpreter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.backend.host.clone();
+        let file = host
+            .project(&self.backend.window)
+            .ok()
+            .and_then(|p| p.settings.file(ide_workspace::SettingsScope::Project).map(|f| f.to_path_buf()));
+        match file.filter(|f| f.is_file()) {
+            Some(file) => {
+                self.workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)).ok();
+            }
+            None => self.overlay.update(cx, |o, cx| {
+                o.notify(Level::Info, "The project has no settings file yet: choose an interpreter to create it.", cx)
+            }),
         }
     }
 
@@ -306,9 +590,20 @@ impl StatusBar {
             Item::Indent => {
                 v.map(|v| crate::outline::indent_label(v.indent.tab_size.min(255) as u8, v.indent.insert_spaces))
             }
+            Item::Schema => {
+                let v = v?;
+                let info = self.schema.as_ref().filter(|s| s.doc == v.doc && v.language == "yaml")?;
+                info.label.clone()
+            }
             Item::ReadOnly => v.map(|_| String::new()),
             Item::Servers => Some(String::new()),
+            Item::Memory => self.memory().map(|m| m.label()),
+            Item::Vim => crate::vim::status(cx),
             Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
+            Item::Interpreter => {
+                let python = self.python.read(cx);
+                python.status().map(|s| s.label(&python.hidden()))
+            }
         }
     }
 
@@ -329,6 +624,9 @@ impl StatusBar {
         match item {
             Item::ReadOnly | Item::Servers => 30.,
             Item::Branch => self.branch_width(window, cx),
+            Item::Interpreter if self.python.read(cx).status().is_some_and(|s| s.warns()) => {
+                text_width(window, label) + 16. + 6. + 14.
+            }
             _ => text_width(window, label) + 16.,
         }
     }
@@ -419,6 +717,110 @@ impl StatusBar {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Asks the YAML server for the schemas of the active document when it is a new one.
+    fn follow_schema(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else { return };
+        let (doc, yaml) = {
+            let v = view.read(cx);
+            (v.doc, v.language == "yaml")
+        };
+        if !yaml || self.schema.as_ref().is_some_and(|s| s.doc == doc) {
+            return;
+        }
+        self.schema = Some(SchemaInfo { doc, label: None, all: Vec::new(), chosen: None, tries: 0 });
+        self.fetch_schema(cx);
+    }
+
+    fn fetch_schema(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.schema.as_ref().map(|s| s.doc) else { return };
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ide_host::ops::yaml::schemas(&host, &w, doc, false).await });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let retry = this
+                .update(cx, |this, cx| {
+                    let Some(info) = this.schema.as_mut().filter(|s| s.doc == doc) else { return false };
+                    match found {
+                        Ok(Some(schemas)) => {
+                            info.label = Some(schema_label(&schemas));
+                            cx.notify();
+                            false
+                        }
+                        // The server is not running yet.
+                        Ok(None) if info.tries < SCHEMA_TRIES => {
+                            info.tries += 1;
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+                .unwrap_or(false);
+            if retry {
+                cx.background_executor().timer(SCHEMA_RETRY).await;
+                this.update(cx, |this, cx| this.fetch_schema(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Reads every schema and the file's own choice for the popup.
+    fn open_schemas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.view(cx) else { return };
+        let (doc, path) = {
+            let v = view.read(cx);
+            (v.doc, v.path.clone())
+        };
+        self.search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.toggle(Item::Schema, cx);
+        if self.open != Some(Item::Schema) {
+            return;
+        }
+        let task = self.backend.call(cx, move |host, w| async move {
+            let chosen = ide_host::ops::yaml::chosen_schema(&host, &w, &path);
+            let all = ide_host::ops::yaml::schemas(&host, &w, doc, true).await?.unwrap_or_default();
+            Ok((all, chosen))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((all, chosen)) = task.await {
+                this.update(cx, |this, cx| {
+                    if let Some(info) = this.schema.as_mut().filter(|s| s.doc == doc) {
+                        info.all = all;
+                        info.chosen = chosen;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn choose_schema(&mut self, choice: SchemaChoice, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+        let Some(view) = self.view(cx) else { return };
+        let path = view.read(cx).path.clone();
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ide_host::ops::yaml::choose_schema(&host, &w, &path, choice) });
+        let overlay = self.overlay.clone();
+        cx.spawn(async move |this, cx| match task.await {
+            // The server reads its settings again; the widget follows its next diagnostics.
+            Ok(()) => {
+                cx.background_executor().timer(SCHEMA_RETRY).await;
+                this.update(cx, |this, cx| this.fetch_schema(cx)).ok();
+            }
+            Err(e) => overlay.update(cx, |o, cx| {
+                o.notify(Level::Error, format!("Cannot change the JSON schema: {}", e.message), cx)
+            }),
+        })
+        .detach();
+    }
+
     fn set_indent(&mut self, indent: Indent, cx: &mut Context<Self>) {
         self.open = None;
         if let Some(view) = self.view(cx) {
@@ -496,7 +898,13 @@ impl StatusBar {
                 };
                 d.child(icons::icon_tinted(name, px(14.), tint, cx))
             })
+            .when(item == Item::Interpreter, |d| {
+                let status = self.python.read(cx).status().cloned().unwrap_or_default();
+                d.when(status.warns(), |d| d.child(icons::icon_tinted("warning", px(14.), Some(p.warning), cx)))
+                    .tooltip(theme::tooltip(status.tooltip()))
+            })
             .when(!matches!(item, Item::ReadOnly | Item::Tasks | Item::Servers), |d| d.child(label))
+            .when_some(self.memory().filter(|_| item == Item::Memory), |d, m| d.tooltip(theme::tooltip(m.tooltip())))
             .on_click(cx.listener(move |this, _, window, cx| match item {
                 Item::Caret => {
                     this.close(cx);
@@ -506,6 +914,8 @@ impl StatusBar {
                     });
                 }
                 Item::ReadOnly => this.toggle_read_only(window, cx),
+                Item::Memory => this.collect_memory(cx),
+                Item::Vim => {}
                 Item::Encoding => {
                     this.search.update(cx, |s, cx| {
                         s.set_value("", window, cx);
@@ -513,6 +923,7 @@ impl StatusBar {
                     });
                     this.toggle(item, cx)
                 }
+                Item::Schema => this.open_schemas(window, cx),
                 _ => this.toggle(item, cx),
             }))
     }
@@ -532,7 +943,9 @@ impl StatusBar {
                 .debug_selector(move || sel.clone())
         };
         Some(match item {
+            Item::Memory | Item::Vim => return None,
             Item::Servers => {
+                let is_typescript = self.view(cx).is_some_and(|v| v.read(cx).is_typescript());
                 let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
                 frame(260., cx)
@@ -551,6 +964,36 @@ impl StatusBar {
                             .py(px(4.))
                             .child(text)
                     }))
+                    .when(is_typescript, |d| {
+                        let version = match &self.typescript {
+                            Some(version) => format!("TypeScript {version}"),
+                            None => "TypeScript".to_owned(),
+                        };
+                        d.child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(version))
+                            .child(
+                                row("servers-ts-restart".into(), "Restart TypeScript Service".into(), false, cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close(cx);
+                                        if let Some(view) = this.view(cx) {
+                                            view.update(cx, |v, cx| v.restart_typescript(window, cx));
+                                        }
+                                    })),
+                            )
+                            .child(row("servers-ts-log".into(), "Open TS Server Log".into(), false, cx).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.close(cx);
+                                    if let Some(view) = this.view(cx) {
+                                        view.update(cx, |v, cx| {
+                                            v.open_typescript_file(
+                                                ide_lsp::types::TypeScriptFile::ServerLog,
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                }),
+                            ))
+                    })
                     .into_any_element()
             }
             Item::LineEnding => {
@@ -618,6 +1061,47 @@ impl StatusBar {
                     }))
                     .into_any_element()
             }
+            Item::Schema => {
+                let info = self.schema.as_ref().filter(|s| Some(s.doc) == v.map(|v| v.doc))?;
+                let query = self.search.read(cx).value().trim().to_lowercase();
+                let none = info.chosen.as_deref() == Some(NO_SCHEMA_URL);
+                let matching: Vec<&YamlSchema> = info
+                    .all
+                    .iter()
+                    .filter(|s| s.label().to_lowercase().contains(&query) || s.uri.to_lowercase().contains(&query))
+                    .collect();
+                let more = matching.len().saturating_sub(SCHEMA_ROWS);
+                frame(320., cx)
+                    .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
+                    .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
+                    .when(info.chosen.is_some(), |d| {
+                        d.child(
+                            row("schema-automatic".into(), "Automatic".into(), false, cx).on_click(
+                                cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::Automatic, cx)),
+                            ),
+                        )
+                    })
+                    .child(
+                        row("schema-none".into(), "No JSON Schema".into(), none, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::NoSchema, cx))),
+                    )
+                    .child(popup_rule(cx))
+                    .children(matching.into_iter().take(SCHEMA_ROWS).enumerate().map(|(i, s)| {
+                        let choice = SchemaChoice::Schema { name: s.label(), uri: s.uri.clone() };
+                        row(format!("schema-{i}"), s.label(), s.used_for_current_file && !none, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose_schema(choice.clone(), cx)))
+                    }))
+                    .when(more > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(8.))
+                                .py(px(4.))
+                                .text_color(p.fg_muted)
+                                .child(format!("{more} more: type to filter")),
+                        )
+                    })
+                    .into_any_element()
+            }
             Item::Tasks => {
                 let rows: Vec<_> = self
                     .tasks
@@ -636,7 +1120,7 @@ impl StatusBar {
                             .children(
                                 t.message
                                     .clone()
-                                    .map(|m| div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(m)),
+                                    .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
                             .child(
                                 div()
@@ -674,6 +1158,58 @@ impl StatusBar {
                     })
                     .into_any_element()
             }
+            Item::Interpreter => {
+                let python = self.python.read(cx);
+                let status = python.status()?.clone();
+                let choices = status.choices(&python.hidden());
+                frame(300., cx)
+                    .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("Python Interpreter"))
+                    .children(choices.into_iter().enumerate().map(|(i, c)| {
+                        let checked = status.is_current(&c);
+                        let path = c.path.clone();
+                        popup_row(
+                            SharedString::from(format!("python-interpreter-{i}")),
+                            Some(if checked { "check" } else { "" }),
+                            c.name,
+                            c.detail,
+                            cx,
+                        )
+                        .debug_selector(move || format!("python-interpreter-{i}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close(cx);
+                            let path = path.clone();
+                            this.python.update(cx, |p, cx| p.select(path, cx));
+                        }))
+                    }))
+                    .child(popup_rule(cx))
+                    .child(row("python-add".into(), "Add Interpreter\u{2026}".into(), false, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.close(cx);
+                            this.add_interpreter(cx);
+                        },
+                    )))
+                    .child(
+                        row("python-create-venv".into(), "Create Virtual Environment\u{2026}".into(), false, cx)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close(cx);
+                                this.create_venv(window, cx);
+                            })),
+                    )
+                    .child(row("python-settings".into(), "Interpreter Settings\u{2026}".into(), false, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.close(cx);
+                            this.interpreter_settings(window, cx);
+                        }),
+                    ))
+                    .child(row("python-packages".into(), "Manage Packages\u{2026}".into(), false, cx).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.close(cx);
+                            let tool = crate::workspace::ToolId::PythonPackages;
+                            this.workspace.update(cx, |w, cx| w.open_tool(tool, window, cx)).ok();
+                        }),
+                    ))
+                    .into_any_element()
+            }
             Item::Caret | Item::ReadOnly | Item::Branch => return None,
         })
     }
@@ -690,7 +1226,7 @@ pub fn text_width(window: &Window, text: &str) -> f32 {
         underline: None,
         strikethrough: None,
     };
-    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::FS_UI, &[run], None).width)
+    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::fs_ui(), &[run], None).width)
 }
 
 fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
@@ -703,12 +1239,23 @@ fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
         .child(div().h_full().w(width * fraction.clamp(0., 1.)).rounded(px(2.)).bg(p.accent))
 }
 
+/// The widget's text for the schemas a document is validated with.
+fn schema_label(schemas: &[YamlSchema]) -> String {
+    match schemas {
+        [] => "No JSON schema".to_owned(),
+        [one] => format!("Schema: {}", one.label()),
+        [first, rest @ ..] => format!("Schema: {} +{}", first.label(), rest.len()),
+    }
+}
+
 impl Render for StatusBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_schema(cx);
         let p = *theme::palette(cx);
         let view = self.view(cx);
         let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let restricted = self.workspace.read_with(cx, |w, _| w.project().is_some_and(|p| !p.trusted)).unwrap_or(false);
+        self.python.update(cx, |py, cx| py.sync(root.as_deref(), !restricted, cx));
         let crumbs = view.as_ref().map(|v| crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx)).unwrap_or_default();
         let crumb_width: f32 = crumbs.iter().map(|c| text_width(window, &c.label) + 36.).sum();
         let last = crumbs.len().saturating_sub(1);
@@ -813,7 +1360,35 @@ impl Render for StatusBar {
                     ))
                 })
         });
+        let menu = self.menu.map(|at| {
+            let me = cx.entity();
+            let (pick, close) = (me.clone(), me);
+            crate::ctxpop::menu(
+                "status-menu",
+                at,
+                &[crate::ctxpop::Row::item(0, "Memory Indicator").active(self.memory_shown)],
+                move |_| {
+                    let bar = pick.clone();
+                    Box::new(move |_, _, cx| bar.update(cx, |b, cx| b.toggle_memory_widget(cx)))
+                },
+                move |_, cx| {
+                    close.update(cx, |b, cx| {
+                        b.menu = None;
+                        cx.notify();
+                    })
+                },
+                cx,
+            )
+            .into_any_element()
+        });
         div()
+            .id("status-bar")
+            .debug_selector(|| "status-bar".into())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| this.open_menu(e.position, cx)),
+            )
+            .children(menu)
             .flex()
             .flex_row()
             .items_center()
@@ -821,7 +1396,7 @@ impl Render for StatusBar {
             .h(metrics::statusbar())
             .px(px(10.))
             .gap(px(4.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_muted)
             .child(crumb_row)
             .child(div().flex_1().min_w_0())
@@ -836,6 +1411,18 @@ impl Render for StatusBar {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn the_schema_widget_names_the_first_schema() {
+        let schema = |name: &str| YamlSchema {
+            uri: format!("https://x/{name}.json"),
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        assert_eq!(schema_label(&[]), "No JSON schema");
+        assert_eq!(schema_label(&[schema("GitHub Workflow")]), "Schema: GitHub Workflow");
+        assert_eq!(schema_label(&[schema("Kubernetes"), schema("Other")]), "Schema: Kubernetes +1");
+    }
 
     #[test]
     fn the_lowest_priorities_overflow_first_and_empty_items_take_no_room() {

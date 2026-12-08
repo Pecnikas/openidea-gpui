@@ -1,0 +1,54 @@
+[
+ {
+  "diff": "@@ -785,9 +785,14 @@ func (n *GitLabClient) UpdateJob(\n \n \tlog.Info(\"Updating job...\")\n \n+\tctx := context.Background()\n+\tif jobInfo.FailureReason == common.JobCanceled {\n+\t\tctx = withoutRateLimitRetry(ctx)\n+\t}\n+\n \t//nolint:bodyclose\n \tstatusCode, statusText, response := n.doMeasuredJSON(\n-\t\tcontext.Background(),\n+\t\tctx,\n \t\tconfig.Log(),\n \t\trunnerRequestLabels(config, apiEndpointUpdateJob),\n \t\tdoJSONParams{\n",
+  "collapsed": false,
+  "too_large": false,
+  "new_path": "network/gitlab.go",
+  "old_path": "network/gitlab.go",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false
+ },
+ {
+  "diff": "@@ -4510,3 +4510,24 @@ func TestGitLabClient_JobScopedRunnerTokenHeader(t *testing.T) {\n \t\t})\n \t}\n }\n+\n+func TestUpdateJob_CanceledDoesNotSleepOn429(t *testing.T) {\n+\tvar attempts atomic.Int32\n+\ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n+\t\tattempts.Add(1)\n+\t\tw.Header().Set(\"Retry-After\", \"3600\")\n+\t\tw.WriteHeader(http.StatusTooManyRequests)\n+\t}))\n+\tdefer s.Close()\n+\n+\tconfig := RunnerConfig{RunnerCredentials: RunnerCredentials{URL: s.URL}, SystemID: testSystemID}\n+\tcreds := &JobCredentials{ID: 201, Token: \"token\"}\n+\n+\tc := NewGitLabClient()\n+\tstart := time.Now()\n+\tres := c.UpdateJob(config, creds, UpdateJobInfo{ID: 201, State: Failed, FailureReason: JobCanceled})\n+\n+\tassert.Equal(t, UpdateFailed, res.State)\n+\tassert.Equal(t, int32(1), attempts.Load())\n+\tassert.Less(t, time.Since(start), 2*time.Second)\n+}\n",
+  "collapsed": false,
+  "too_large": false,
+  "new_path": "network/gitlab_test.go",
+  "old_path": "network/gitlab_test.go",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false
+ },
+ {
+  "diff": "@@ -201,16 +201,16 @@ func (c *clientJobTrace) start() {\n \tgo c.watch()\n }\n \n+var errTraceAborted = errors.New(\"trace aborted or not found\")\n+\n func (c *clientJobTrace) ensureAllTraceSent() error {\n \tfor c.anyTraceToSend() {\n \t\tswitch c.sendPatch().State {\n \t\tcase common.PatchSucceeded:\n \t\t\t// we continue sending till we succeed\n \t\t\tcontinue\n-\t\tcase common.PatchAbort:\n-\t\t\treturn nil\n-\t\tcase common.PatchNotFound:\n-\t\t\treturn nil\n+\t\tcase common.PatchAbort, common.PatchNotFound:\n+\t\t\treturn errTraceAborted\n \t\tcase common.PatchRangeMismatch:\n \t\t\ttime.Sleep(c.getUpdateInterval())\n \t\tcase common.PatchFailed:\n@@ -235,6 +235,12 @@ func (c *clientJobTrace) finalUpdate(ignoreTraceFailure bool) error {\n \t\t// Before sending update to ensure that trace is sent\n \t\t// as `sendUpdate()` can force Runner to rewind trace\n \t\ttraceErr := c.ensureAllTraceSent()\n+\t\tif errors.Is(traceErr, errTraceAborted) {\n+\t\t\tif c.failureReason == common.JobCanceled {\n+\t\t\t\treturn nil\n+\t\t\t}\n+\t\t\ttraceErr = nil\n+\t\t}\n \t\tif traceErr != nil && !ignoreTraceFailure {\n \t\t\treturn traceErr\n \t\t}\n",
+  "collapsed": false,
+  "too_large": false,
+  "new_path": "network/trace.go",
+  "old_path": "network/trace.go",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false
+ },
+ {
+  "diff": "@@ -986,3 +986,23 @@ func TestDynamicForceSendUpdate(t *testing.T) {\n \t\t})\n \t}\n }\n+\n+func TestFinalUpdateSkipsUpdateJobWhenCanceledTraceAborted(t *testing.T) {\n+\tfor _, state := range []common.PatchState{common.PatchAbort, common.PatchNotFound} {\n+\t\tt.Run(fmt.Sprintf(\"patchState=%d\", state), func(t *testing.T) {\n+\t\t\tclient := common.NewMockNetwork(t)\n+\t\t\tclient.On(\"PatchTrace\", jobConfig, jobCredentials, []byte(\"log line\"), 0, false).\n+\t\t\t\tReturn(common.NewPatchTraceResult(0, state, 0)).Once()\n+\n+\t\t\ttrace, err := newTestJobTrace(client, jobConfig)\n+\t\t\trequire.NoError(t, err)\n+\n+\t\t\ttrace.start()\n+\t\t\t_, err = fmt.Fprint(trace, \"log line\")\n+\t\t\trequire.NoError(t, err)\n+\n+\t\t\tassert.NoError(t, trace.Fail(common.ErrJobCanceled, common.JobFailureData{Reason: common.JobCanceled}))\n+\t\t\tclient.AssertNotCalled(t, \"UpdateJob\", mock.Anything, mock.Anything, mock.Anything)\n+\t\t})\n+\t}\n+}\n",
+  "collapsed": false,
+  "too_large": false,
+  "new_path": "network/trace_test.go",
+  "old_path": "network/trace_test.go",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false
+ }
+]

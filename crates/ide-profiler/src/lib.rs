@@ -10,14 +10,16 @@
 //! | Python | cProfile (`python_profile.py`), or `py-spy record --format raw` | pstats, or collapsed stacks |
 //! | JVM applications | async-profiler agent (`JAVA_TOOL_OPTIONS`) | collapsed stacks |
 //! | native / `cargo run` (Linux) | `perf record --call-graph dwarf`, then `perf script` | perf script text |
+//! | Go tests | `go test -cpuprofile` / `-memprofile` | pprof protobuf |
 //!
-//! Saved snapshots open too: V8 `.cpuprofile` files and cProfile / profile `pstats` files.
+//! Saved snapshots open too: V8 `.cpuprofile` files, cProfile / profile `pstats` files and Go pprof profiles.
 
 mod formats;
 mod jvm;
 mod live;
 mod native;
 mod plan;
+mod pprof;
 mod pstats;
 mod tree;
 
@@ -220,6 +222,10 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
             // The content decides (`node --cpu-prof-name=cpu.prof` writes JSON); the extension only
             // names what a file that is neither failed to be.
             let json = bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+            if pprof::looks_like_pprof(&bytes) || (!json && pprof::named_like_pprof(path)) {
+                return pprof::read(&bytes, "pprof")
+                    .map_err(|e| IdeError::invalid(format!("{name} is not a Go pprof profile ({e}).")));
+            }
             if pstats::looks_like_pstats(&bytes) || (!json && matches!(ext.as_str(), "pstats" | "pstat" | "prof")) {
                 let bases: Vec<&Path> = root.iter().map(|r| r.as_ref()).chain(path.parent()).collect();
                 let profile = pstats::read(&bytes, &bases, "cProfile")
@@ -401,7 +407,7 @@ mod tests {
         let bad = dir.path().join("bad.prof");
         std::fs::write(&bad, b"\x1f\x8b\x08\x00").unwrap();
         let err = collect(&ProfileSpec::SnapshotFile { path: bad.into(), root: None }).unwrap_err();
-        assert!(err.message.starts_with("bad.prof is not a cProfile snapshot"), "{}", err.message);
+        assert!(err.message.starts_with("bad.prof is not a Go pprof profile"), "{}", err.message);
 
         // `node --cpu-prof --cpu-prof-name=cpu.prof`.
         let v8 = dir.path().join("cpu.prof");

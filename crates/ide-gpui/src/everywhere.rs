@@ -191,8 +191,12 @@ pub struct DoubleShift {
 }
 
 impl DoubleShift {
-    pub fn key(&mut self) {
-        self.last = None;
+    /// A key pressed between the two presses cancels the gesture. GPUI also reports a modifier
+    /// released alone as a keystroke named after it, which is the gesture itself, not a key.
+    pub fn key(&mut self, key: &str) {
+        if !matches!(key, "shift" | "control" | "alt" | "platform" | "function") {
+            self.last = None;
+        }
     }
 
     /// `shift` is whether Shift alone is held now; true when this press completes the gesture.
@@ -944,7 +948,7 @@ impl Everywhere {
             .border_color(p.border_popup)
             .bg(p.popup)
             .shadow_lg()
-            .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(title))
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(title))
             .when(self.tab == Tab::Text, |d| d.child(Input::new(&self.mask)))
             .children(rows.into_iter().enumerate().map(|(i, (label, on))| {
                 div()
@@ -1069,7 +1073,7 @@ impl Render for Everywhere {
                             .px_2()
                             .flex()
                             .items_center()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(sec.title())
                             .into_any_element(),
@@ -1116,7 +1120,7 @@ impl Render for Everywhere {
                                 .child(StyledText::new(e.label.clone()).with_highlights(marks))
                                 .child(
                                     div()
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
                                         .child(e.detail.clone()),
                                 )
@@ -1124,7 +1128,7 @@ impl Render for Everywhere {
                                     div()
                                         .ml_auto()
                                         .debug_selector(|| "entry-keys".to_owned())
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
                                         .child(keys)
                                 }))
@@ -1189,7 +1193,7 @@ impl Render for Everywhere {
                                     div()
                                         .flex_none()
                                         .debug_selector(|| "se-hint".to_owned())
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_subtle)
                                         .child("Type / to see commands"),
                                 )
@@ -1245,10 +1249,21 @@ mod tests {
         assert!(d.modifiers(true, false, at(100)));
         assert!(!d.modifiers(false, false, at(150)));
         assert!(!d.modifiers(true, false, at(200)));
-        d.key();
+        d.key("a");
         assert!(!d.modifiers(false, false, at(210)));
         assert!(!d.modifiers(true, false, at(220)));
         assert!(!d.modifiers(false, false, at(230)));
         assert!(!d.modifiers(true, false, at(800)));
+    }
+
+    #[test]
+    fn the_release_of_shift_reported_as_a_keystroke_does_not_cancel_the_gesture() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut d = DoubleShift::default();
+        assert!(!d.modifiers(true, false, at(0)));
+        assert!(!d.modifiers(false, false, at(50)));
+        d.key("shift");
+        assert!(d.modifiers(true, false, at(100)));
     }
 }

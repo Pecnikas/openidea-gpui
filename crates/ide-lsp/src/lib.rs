@@ -52,7 +52,10 @@ mod vue_navigation;
 mod vue_refs;
 mod xml_catalog;
 mod xml_comment;
+mod yaml_schema;
 
+pub use compose::{is_compose_content, is_named_compose_file};
+pub use yaml_schema::{NO_SCHEMA_URL, YamlSchema};
 pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
 pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
 pub use jdtls::exception_breakpoints::JdtExceptionBreakpoints;
@@ -166,8 +169,9 @@ struct DocState {
     version: i32,
     text: Arc<DocText>,
     servers: Vec<Attached>,
-    /// Open YAML document whose filename does not match a Compose glob and whose content is Compose.
-    compose_detected: bool,
+    /// `yaml.schemas` key this YAML document is associated with by its content (Compose,
+    /// Kubernetes, OpenAPI) or its Helm chart (`values.schema.json`).
+    detected_schema: Option<std::borrow::Cow<'static, str>>,
     /// The notebook a code cell belongs to: synced through `notebookDocument/*`, not as a file.
     notebook: Option<PathBuf>,
     /// When the servers last got new text (open or change): diagnostics published before are stale.
@@ -1458,7 +1462,7 @@ impl LspManager {
     ) {
         let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let canonical_path = canonical.clone();
-        let compose_detected = language.as_str() == "yaml" && compose::is_content_detected_compose_file(&path, text);
+        let detected_schema = if language.as_str() == "yaml" { compose::detected_schema(&path, text) } else { None };
         let mut state = DocState {
             path,
             canonical,
@@ -1467,7 +1471,7 @@ impl LspManager {
             version: version as i32,
             text: Arc::new(DocText::new(text)),
             servers: servers.iter().map(|s| Attached { server: s.clone(), opened_gen: None }).collect(),
-            compose_detected,
+            detected_schema: detected_schema.clone(),
             notebook: None,
             changed: std::time::Instant::now(),
             flutter_outline: None,
@@ -1475,8 +1479,8 @@ impl LspManager {
         };
         let compose_added = {
             let mut docs = self.docs.lock();
-            let already_detected =
-                compose_detected && docs.values().any(|d| d.compose_detected && d.path == state.path);
+            let already_detected = detected_schema.is_some()
+                && docs.values().any(|d| d.detected_schema == detected_schema && d.path == state.path);
             let params = state.did_open_params();
             for a in &mut state.servers {
                 if let Some(run) = a.server.running() {
@@ -1487,7 +1491,7 @@ impl LspManager {
                 }
             }
             docs.insert(doc, state);
-            compose_detected && !already_detected
+            detected_schema.is_some() && !already_detected
         };
         self.schedule_pull(doc, None, Duration::ZERO);
         for s in &servers {
@@ -1577,10 +1581,12 @@ impl LspManager {
             }
         }
         let compose_changed = if d.language.as_str() == "yaml" && !compose::is_named_compose_file(&d.path) {
-            let now = compose::is_compose_content(text.as_str());
-            let changed = std::mem::replace(&mut d.compose_detected, now) != now;
-            let closed_path = d.path.clone();
-            changed && !docs.iter().any(|(id, other)| *id != doc && other.compose_detected && other.path == closed_path)
+            let now = compose::detected_schema(&d.path, text.as_str());
+            let was = std::mem::replace(&mut d.detected_schema, now.clone());
+            let path = d.path.clone();
+            // Another open copy of the same file keeps the association it had.
+            was != now
+                && !docs.iter().any(|(id, other)| *id != doc && other.path == path && other.detected_schema == was)
         } else {
             false
         };
@@ -1652,8 +1658,8 @@ impl LspManager {
         let (d, compose_removed) = {
             let mut docs = self.docs.lock();
             let Some(d) = docs.remove(&doc) else { return };
-            let removed =
-                d.compose_detected && !docs.values().any(|other| other.compose_detected && other.path == d.path);
+            let removed = d.detected_schema.is_some()
+                && !docs.values().any(|other| other.detected_schema == d.detected_schema && other.path == d.path);
             (d, removed)
         };
         if compose_removed && let Some(me) = self.me.upgrade() {
@@ -3275,6 +3281,19 @@ impl LspManager {
         Ok(locs.iter().filter_map(|l| conv.location(l)).collect())
     }
 
+    /// The version of the TypeScript that vtsls runs for `doc` (tsserver's `status`).
+    pub async fn typescript_version(&self, doc: DocId) -> IdeResult<String> {
+        let (_, result) = self
+            .vtsls_command(
+                doc,
+                "typescript.tsserverRequest",
+                |_, _| Some(json!(["status", {}, { "expectsResult": true }])),
+                None,
+            )
+            .await?;
+        typescript_status_version(&result).ok_or_else(|| IdeError::internal("tsserver did not report its version"))
+    }
+
     /// Opens the `tsconfig.json` / `jsconfig.json` of `doc`'s project, or the TS Server log:
     /// vtsls answers with `window/showDocument` (or a message when there is none).
     pub async fn open_typescript_file(&self, doc: DocId, what: TypeScriptFile) -> IdeResult<()> {
@@ -4793,7 +4812,7 @@ impl LspManager {
             hook(&mut cfg, &server.root);
         }
         if cfg.name == compose::SERVER {
-            compose::configure_yaml_compose_schemas(&mut cfg, &self.open_compose_files());
+            compose::configure_detected_schemas(&mut cfg, &self.open_detected_schemas());
         }
         if cfg.name == xml_catalog::SERVER {
             xml_catalog::configure_lemminx_catalogs(&mut cfg);
@@ -4801,9 +4820,9 @@ impl LspManager {
         cfg
     }
 
-    fn open_compose_files(&self) -> Vec<PathBuf> {
-        let mut files: Vec<PathBuf> =
-            self.docs.lock().values().filter(|d| d.compose_detected).map(|d| d.path.clone()).collect();
+    fn open_detected_schemas(&self) -> Vec<(std::borrow::Cow<'static, str>, PathBuf)> {
+        let mut files: Vec<_> =
+            self.docs.lock().values().filter_map(|d| Some((d.detected_schema.clone()?, d.path.clone()))).collect();
         files.sort();
         files.dedup();
         files
@@ -5237,6 +5256,12 @@ fn no_hierarchy_target() -> IdeError {
     IdeError::not_found("No symbol to show the hierarchy of at the caret")
 }
 
+/// The version in tsserver's answer to `status`, as vtsls passes it on (the response, or only its body).
+fn typescript_status_version(result: &Value) -> Option<String> {
+    let body = result.get("body").unwrap_or(result);
+    body.get("version").and_then(Value::as_str).map(str::to_owned)
+}
+
 #[cfg(test)]
 mod send_check {
     use super::*;
@@ -5441,5 +5466,19 @@ mod kotlin_mention_tests {
         let open = std::collections::HashMap::from([(file.clone(), Arc::new(DocText::new("// x\nfun a() = taxFor()\n")))]);
         let found = kotlin_mentions(dir.path(), "taxFor", &open);
         assert_eq!(found, vec![(file, 1, 10, 6)]);
+    }
+}
+
+#[cfg(test)]
+mod typescript_status_tests {
+    use super::typescript_status_version;
+    use serde_json::json;
+
+    #[test]
+    fn the_version_of_a_status_answer() {
+        let full = json!({ "success": true, "body": { "version": "6.0.3" } });
+        assert_eq!(typescript_status_version(&full).as_deref(), Some("6.0.3"));
+        assert_eq!(typescript_status_version(&json!({ "version": "5.9.2" })).as_deref(), Some("5.9.2"));
+        assert_eq!(typescript_status_version(&json!({ "success": false })), None);
     }
 }
