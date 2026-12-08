@@ -96,6 +96,7 @@ fn rig_with(cx: &mut TestAppContext, layout: impl FnOnce(&std::path::Path)) -> R
     layout(&project);
     let project = project.canonicalize().unwrap();
     let (start, base) = (project.clone(), dir.path().to_path_buf());
+    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         ide_gpui::keymap::bind(cx);
@@ -272,6 +273,14 @@ fn clicking_a_submenu_row_opens_it_and_kotlin_class_creates_a_file(cx: &mut Test
     let mut rig = rig(cx);
     let name = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let kotlin = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "Kotlin Class/File").unwrap();
+    // The class template includes "File Header", which the user's file template settings fill.
+    let config = Dirs::under(rig._dir.path()).config;
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join(ide_gpui::newfile::SETTINGS_FILE),
+        r#"{"includes": {"File Header": "/** $NAME$ of $PROJECT_NAME$ */"}}"#,
+    )
+    .unwrap();
     right_click(&mut rig, "tree-row-0");
     rig.click("tree-menu-sub-0");
     let from = (2..40)
@@ -287,7 +296,8 @@ fn clicking_a_submenu_row_opens_it_and_kotlin_class_creates_a_file(cx: &mut Test
     rig.cx.simulate_input("Thing");
     rig.cx.simulate_keystrokes("enter");
     rig.until("the new file", |r| r.project.join("sub/Thing.kt").is_file());
-    assert!(std::fs::read_to_string(rig.project.join("sub/Thing.kt")).unwrap().contains("class Thing"));
+    let text = std::fs::read_to_string(rig.project.join("sub/Thing.kt")).unwrap();
+    assert!(text.contains("/** Thing of project */\nclass Thing"), "{text}");
 }
 
 fn right_click(rig: &mut Rig, selector: &'static str) {

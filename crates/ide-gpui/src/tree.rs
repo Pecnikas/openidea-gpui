@@ -1445,7 +1445,9 @@ impl Tree {
             nf::Needs::Go => nf::go_package(&target_dir, self.root.as_deref().unwrap_or(&dir)),
             _ => String::new(),
         };
-        let text = nf::render(k.body, &name, &file, &package);
+        let includes = nf::includes(&self.backend.dirs.config.join(nf::SETTINGS_FILE));
+        let project = self.root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let text = nf::render_with(k.body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
         let path = target_dir.join(&file);
         let task = self.backend.call(cx, {
             let path = path.clone();

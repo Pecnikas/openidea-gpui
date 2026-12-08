@@ -1,0 +1,101 @@
+//! The Services tool window against the local Docker daemon: containers and a Compose project list, a log streams,
+//! Stop and Start work and the list follows. Skipped (passes) when no daemon answers.
+
+mod common;
+
+use common::rig_with;
+use gpui_kit::{Entity, Modifiers, TestAppContext};
+use ide_gpui::services::ServicesPanel;
+use ide_gpui::workspace::ToolId;
+use std::process::Command;
+
+const SOLO: &str = "openidea-svc-test-solo";
+const PROJECT: &str = "openidea-svc-test";
+
+fn docker(args: &[&str]) -> bool {
+    Command::new("docker").args(args).output().is_ok_and(|o| o.status.success())
+}
+
+/// Removes what the test started, also when it fails.
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        docker(&["rm", "-f", SOLO]);
+        let file = self.0.join("compose.yaml");
+        docker(&["compose", "-p", PROJECT, "-f", file.to_str().unwrap(), "down", "-t", "0"]);
+    }
+}
+
+fn click(rig: &mut common::Rig, selector: String) {
+    let selector: &'static str = Box::leak(selector.into_boxed_str());
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    rig.cx.simulate_click(at, Modifiers::default());
+    rig.cx.run_until_parked();
+}
+
+fn state(panel: &Entity<ServicesPanel>, cx: &mut gpui_kit::VisualTestContext, name: &str) -> Option<String> {
+    panel.read_with(cx, |p, _| p.container_named(name).map(|c| c.state.clone()))
+}
+
+#[gpui_kit::test]
+fn containers_and_compose_services_list_logs_stream_and_stop_and_start_work(cx: &mut TestAppContext) {
+    if !docker(&["info"]) {
+        eprintln!("no Docker daemon: skipped");
+        return;
+    }
+    let loop_cmd = "i=0; while true; do echo tick $i; i=$((i+1)); sleep 0.2; done";
+    let mut rig = rig_with(
+        cx,
+        &[(
+            "compose.yaml",
+            format!("services:\n  web:\n    image: busybox\n    command: [\"sh\", \"-c\", \"{loop_cmd}\"]\n")
+                .as_bytes(),
+        )],
+    );
+    let _cleanup = Cleanup(rig.project());
+    docker(&["rm", "-f", SOLO]);
+    assert!(docker(&["run", "-d", "--name", SOLO, "busybox", "sh", "-c", loop_cmd]), "docker run");
+    let file = rig.project().join("compose.yaml");
+    assert!(docker(&["compose", "-p", PROJECT, "-f", file.to_str().unwrap(), "up", "-d"]), "compose up");
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Services, window, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.services_panel());
+
+    // The list: the single container, and the compose project › service › container.
+    let p = panel.clone();
+    rig.until("the containers", |cx| {
+        p.read_with(cx, |p, _| {
+            p.container_named(SOLO).is_some()
+                && p.containers().iter().any(|c| c.compose_project.as_deref() == Some(PROJECT))
+        })
+    });
+    let labels = panel.read_with(&rig.cx, |p, _| p.labels());
+    let at = |l: &str| labels.iter().position(|x| x.trim() == l).unwrap_or_else(|| panic!("{l} in {labels:?}"));
+    let web = format!("{PROJECT}-web-1");
+    assert!(at(PROJECT) < at("web") && at("web") < at(&web), "{labels:?}");
+    assert!(labels[at(&web)].starts_with("      "), "the container sits under its service: {labels:?}");
+    let ids = panel.read_with(&rig.cx, |p, _| p.ids(&ide_gpui::services::Node::Service(PROJECT.into(), "web".into())));
+    assert_eq!(ids.len(), 1, "the service lists its container");
+
+    // The log streams.
+    click(&mut rig, format!("svc-container-{SOLO}"));
+    let p = panel.clone();
+    rig.until("log lines", |cx| {
+        p.read_with(cx, |p, _| {
+            p.log.as_ref().is_some_and(|(_, lines)| lines.iter().filter(|l| l.text.contains("tick")).count() >= 3)
+        })
+    });
+    assert!(rig.cx.debug_bounds("svc-logs").is_some());
+
+    // Stop, then Start: the list follows.
+    click(&mut rig, "svc-stop".into());
+    let p = panel.clone();
+    rig.until("the stop", |cx| state(&p, cx, SOLO).is_some_and(|s| s != "running"));
+    click(&mut rig, "svc-start".into());
+    let p = panel.clone();
+    rig.until("the start", |cx| state(&p, cx, SOLO).as_deref() == Some("running"));
+}

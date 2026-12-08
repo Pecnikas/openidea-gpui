@@ -49,6 +49,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-]", NavForward, ws),
         KeyBinding::new("cmd-alt-left", NavBack, ws),
         KeyBinding::new("cmd-alt-right", NavForward, ws),
+        // scratch.new
+        KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
+        KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer")),
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
@@ -217,6 +221,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-8", crate::bookmarks::GotoMnemonic8, ws),
         KeyBinding::new("ctrl-shift-9", crate::bookmarks::ToggleMnemonic9, ws),
         KeyBinding::new("ctrl-9", crate::bookmarks::GotoMnemonic9, ws),
+        KeyBinding::new("cmd-8", crate::services::ViewServices, ws),
         KeyBinding::new("cmd-9", ViewGit, ws),
         KeyBinding::new("alt-f12", ViewTerminal, ws),
         // run.run, run.debug, run.stop; a terminal keeps ctrl-r and ctrl-d for the shell

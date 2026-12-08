@@ -60,6 +60,8 @@ pub enum DocEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// The play icon of the request on this line of an `.http` file.
+    HttpRequest(u32),
     Saved,
     SaveFailed(String),
     /// The text was written to this other file (Save As of a recovered file that no longer exists): open it there.
@@ -3132,6 +3134,14 @@ pub enum AreaEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// Send request `index` of `text`, the buffer of the `.http` file `path`.
+    Http {
+        path: PathBuf,
+        text: String,
+        index: u32,
+    },
+    /// Open the notebook `path` in the notebook editor.
+    Notebook(PathBuf),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3184,12 +3194,44 @@ struct Group {
     diff_front: bool,
     /// The second view of the file the diff shows side by side: while the diff is in front it is the active editor.
     diff_doc: Option<Entity<DocView>>,
+    /// Tabs that show a view of their own (What's New, an HTTP response, a SQL console); `extra_front` is the shown one.
+    extras: Vec<ExtraTab>,
+    extra_front: Option<usize>,
 }
 
 impl Group {
     fn new(id: usize) -> Self {
-        Self { id, tabs: Vec::new(), active: 0, scroll: ScrollHandle::new(), diff: None, diff_front: false, diff_doc: None }
+        Self {
+            id,
+            tabs: Vec::new(),
+            active: 0,
+            scroll: ScrollHandle::new(),
+            diff: None,
+            diff_front: false,
+            diff_doc: None,
+            extras: Vec::new(),
+            extra_front: None,
+        }
     }
+
+    /// Nothing but file tabs is in front.
+    fn show_files(&mut self) {
+        self.diff_front = false;
+        self.extra_front = None;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tabs.is_empty() && self.diff.is_none() && self.extras.is_empty()
+    }
+}
+
+/// A tab that is not a file: `key` names it, so opening the same key again shows the tab it has.
+#[derive(Clone)]
+pub struct ExtraTab {
+    pub key: String,
+    pub title: SharedString,
+    pub icon: &'static str,
+    pub view: AnyView,
 }
 
 /// What a session restore still waits for: the opens in flight and the order the tabs had.
@@ -3438,7 +3480,7 @@ impl EditorArea {
                     g.tabs.push(view.clone());
                 }
                 g.active = g.tabs.iter().position(|t| *t == view).unwrap_or(0);
-                g.diff_front = false;
+                g.show_files();
             }
             view.update(cx, |v, cx| v.request_focus(cx));
             return self.changed(cx);
@@ -3586,6 +3628,16 @@ impl EditorArea {
         self.tabs.iter().filter(|t| t.read(cx).is_dirty()).cloned().collect()
     }
 
+    pub fn dirty_notebooks(&self, cx: &App) -> Vec<Entity<crate::notebook::NotebookView>> {
+        let notebooks = self.groups.iter().flat_map(|g| &g.extras).filter_map(|x| x.view.clone().downcast().ok());
+        notebooks.filter(|n: &Entity<crate::notebook::NotebookView>| n.read(cx).is_dirty(cx)).collect()
+    }
+
+    /// Files and notebooks with unsaved work.
+    pub fn unsaved(&self, cx: &App) -> usize {
+        self.dirty(cx).len() + self.dirty_notebooks(cx).len()
+    }
+
     pub fn dirty_under(&self, path: &Path, cx: &App) -> bool {
         self.tabs.iter().any(|t| t.read(cx).path.starts_with(path) && t.read(cx).is_dirty())
     }
@@ -3607,12 +3659,136 @@ impl EditorArea {
     pub fn open_diff(&mut self, tab: Entity<DiffTab>, cx: &mut Context<Self>) {
         let g = self.cur_mut();
         (g.diff, g.diff_front, g.diff_doc) = (Some(tab), true, None);
+        g.extra_front = None;
+        self.changed(cx);
+    }
+
+    /// Shows the tab `key` in the focused group, adding `make()` as a new tab when no group has it.
+    pub fn open_extra(
+        &mut self,
+        key: &str,
+        title: impl Into<SharedString>,
+        icon: &'static str,
+        make: impl FnOnce(&mut Context<Self>) -> AnyView,
+        cx: &mut Context<Self>,
+    ) -> AnyView {
+        if let Some((gi, i)) = self.find_extra(key) {
+            let g = &mut self.groups[gi];
+            (g.extra_front, g.diff_front) = (Some(i), false);
+            g.extras[i].title = title.into();
+            let view = g.extras[i].view.clone();
+            self.focus = g.id;
+            self.changed(cx);
+            return view;
+        }
+        let view = make(cx);
+        let g = self.cur_mut();
+        g.extras.push(ExtraTab { key: key.to_owned(), title: title.into(), icon, view: view.clone() });
+        (g.extra_front, g.diff_front) = (Some(g.extras.len() - 1), false);
+        self.changed(cx);
+        view
+    }
+
+    fn find_extra(&self, key: &str) -> Option<(usize, usize)> {
+        self.groups.iter().enumerate().find_map(|(gi, g)| g.extras.iter().position(|e| e.key == key).map(|i| (gi, i)))
+    }
+
+    pub fn set_extra_title(&mut self, key: &str, title: impl Into<SharedString>, cx: &mut Context<Self>) {
+        if let Some((gi, i)) = self.find_extra(key) {
+            self.groups[gi].extras[i].title = title.into();
+            cx.notify();
+        }
+    }
+
+    /// The view of the tab `key`, wherever it is open.
+    pub fn extra(&self, key: &str) -> Option<AnyView> {
+        self.find_extra(key).map(|(gi, i)| self.groups[gi].extras[i].view.clone())
+    }
+
+    /// The keys of the open tabs that are not files, groups in creation order.
+    pub fn extra_keys(&self) -> Vec<String> {
+        self.groups.iter().flat_map(|g| g.extras.iter().map(|e| e.key.clone())).collect()
+    }
+
+    /// The key of the tab in front of the focused group, when it is not a file.
+    pub fn front_extra(&self) -> Option<String> {
+        let g = self.cur();
+        g.extra_front.and_then(|i| g.extras.get(i)).map(|e| e.key.clone())
+    }
+
+    /// Closes an extra tab; a notebook with unsaved edits asks Save / Don't Save / Cancel first.
+    pub fn close_extra_asking(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let notebook = self.extra(key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
+        let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
+        let (area, area2, key, key2) = (cx.entity(), cx.entity(), key.to_owned(), key.to_owned());
+        let prompt = Prompt {
+            title: format!("Save changes to {}?", notebook.read(cx).path.file_name().unwrap_or_default().to_string_lossy()),
+            body: "Your changes will be lost if you do not save them.".into(),
+            input: None,
+            choices: vec![
+                Choice::new("Save", move |_, window, cx| {
+                    let saved = notebook.update(cx, |n, cx| n.save_task(window, cx));
+                    area.update(cx, |_, cx| {
+                        cx.spawn(async move |this, cx| {
+                            if saved.await {
+                                this.update(cx, |a, cx| a.close_extra(&key, cx)).ok();
+                            }
+                        })
+                        .detach()
+                    })
+                })
+                .primary(),
+                Choice::new("Don't Save", move |_, _, cx| area2.update(cx, |a, cx| a.close_extra(&key2, cx))).danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Saves every unsaved notebook and file, then runs `then`; nothing runs when a save fails.
+    pub fn save_everything_then(
+        &mut self,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saves: Vec<_> =
+            self.dirty_notebooks(cx).into_iter().map(|n| n.update(cx, |n, cx| n.save_task(window, cx))).collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut ok = true;
+            for save in saves {
+                ok &= save.await;
+            }
+            if ok {
+                this.update_in(cx, |a, window, cx| match a.dirty(cx).is_empty() {
+                    true => window.defer(cx, then),
+                    false => a.save_all_then(then, cx),
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn close_extra(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some((gi, i)) = self.find_extra(key) else { return };
+        let g = &mut self.groups[gi];
+        g.extras.remove(i);
+        g.extra_front = match g.extra_front {
+            Some(f) if f == i => None,
+            Some(f) if f > i => Some(f - 1),
+            other => other,
+        };
+        if g.is_empty() {
+            let id = g.id;
+            self.drop_group(id);
+        }
         self.changed(cx);
     }
 
     /// Whether tab `i` of group `gi` is the one on screen: a diff tab in front hides the active file tab.
     fn shows(&self, gi: usize, i: usize) -> bool {
-        self.groups[gi].active == i && !self.groups[gi].diff_front
+        self.groups[gi].active == i && !self.groups[gi].diff_front && self.groups[gi].extra_front.is_none()
     }
 
     pub fn tab_is_shown(&self, i: usize) -> bool {
@@ -3627,7 +3803,7 @@ impl EditorArea {
     pub fn close_diff(&mut self, gid: usize, cx: &mut Context<Self>) {
         if let Some(gi) = self.at(gid) {
             (self.groups[gi].diff, self.groups[gi].diff_front, self.groups[gi].diff_doc) = (None, false, None);
-            if self.groups[gi].tabs.is_empty() {
+            if self.groups[gi].is_empty() {
                 self.drop_group(gid);
             }
             self.changed(cx);
@@ -3708,7 +3884,7 @@ impl EditorArea {
                 });
             }
             self.cur_mut().active = index;
-            self.cur_mut().diff_front = false;
+            self.cur_mut().show_files();
             self.reveal = true;
             self.cur().tabs[index].clone().update(cx, |v, cx| v.request_focus(cx));
             self.changed(cx);
@@ -3781,7 +3957,7 @@ impl EditorArea {
             self.diff_opened.retain(|t| t != view);
             let group = &mut self.groups[gi];
             group.active = i;
-            group.diff_front = false;
+            group.show_files();
             self.focus = target;
             self.reveal = true;
             view.update(cx, |v, cx| v.request_focus(cx));
@@ -3910,6 +4086,14 @@ impl EditorArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A notebook shows its cells; the diff viewer still reads it as text.
+        if crate::notebook::is_notebook(&path) && (activate || restore) && !self.diff_wanted.contains(&path) {
+            if restore {
+                self.restored_one(&path, None, cx);
+            }
+            cx.emit(AreaEvent::Notebook(path));
+            return;
+        }
         if activate {
             self.wanted = Some(path.clone());
         }
@@ -4020,8 +4204,7 @@ impl EditorArea {
         }
         let focus = self.restoring.focus.take();
         self.restoring = Restoring::default();
-        for id in self.groups.iter().filter(|g| g.tabs.is_empty() && g.diff.is_none()).map(|g| g.id).collect::<Vec<_>>()
-        {
+        for id in self.groups.iter().filter(|g| g.is_empty()).map(|g| g.id).collect::<Vec<_>>() {
             self.drop_group(id);
         }
         if let Some(id) = focus.filter(|id| self.at(*id).is_some()) {
@@ -4078,6 +4261,13 @@ impl EditorArea {
             }
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
+            DocEvent::HttpRequest(row) => {
+                let text = view.read(cx).text(cx);
+                let index = ide_http::parse::requests(&text).iter().position(|r| r.line == *row);
+                if let Some(index) = index {
+                    cx.emit(AreaEvent::Http { path: view.read(cx).path.clone(), text, index: index as u32 });
+                }
+            }
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
             DocEvent::Refactoring { id, redo } => {
                 let (id, redo) = (*id, *redo);
@@ -4240,7 +4430,7 @@ impl EditorArea {
         let Some(t) = g.tabs.iter().position(|x| x == view) else { return };
         g.tabs.remove(t);
         g.active = g.active.saturating_sub(usize::from(t <= g.active && g.active > 0));
-        if g.tabs.is_empty() && g.diff.is_none() {
+        if g.is_empty() {
             self.drop_group(gid);
         }
     }
@@ -4432,6 +4622,8 @@ impl EditorArea {
                 self.groups[to].tabs.push(view);
             }
         }
+        let extras = std::mem::take(&mut self.groups[from].extras);
+        self.groups[to].extras.extend(extras);
         self.drop_group(id);
         self.focus_group(into, cx);
         self.changed(cx);
@@ -4985,6 +5177,59 @@ impl EditorArea {
             .into_any_element()
     }
 
+    fn render_extra_tab(&self, id: usize, gi: usize, i: usize, extra: ExtraTab, cx: &mut Context<Self>) -> AnyElement {
+        let p = *theme::palette(cx);
+        let front = self.groups[gi].extra_front == Some(i);
+        let (key, close_key) = (extra.key.clone(), extra.key.clone());
+        let selector = format!("extra-tab-{}", extra.key);
+        let close_selector = format!("extra-tab-close-{}", extra.key);
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .h(metrics::tab())
+            .px(px(10.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .rounded(metrics::TAB_RADIUS)
+            .cursor_pointer()
+            .when(front, |d| d.bg(p.tab_selected))
+            .when(!front, |d| d.hover(|d| d.bg(p.tab_hover)))
+            .child(icons::icon(extra.icon, metrics::ICON, cx))
+            .child(extra.title.clone())
+            .child(
+                div()
+                    .id(SharedString::from(close_selector.clone()))
+                    .debug_selector(move || close_selector.clone())
+                    .size(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(metrics::control_radius())
+                    .hover(|d| d.bg(p.toolbar_hover))
+                    .child(icons::icon("close", px(12.), cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_extra_asking(&close_key, window, cx)
+                    })),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| this.close_extra_asking(&extra.key, window, cx)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some((gi, i)) = this.find_extra(&key) {
+                    let g = &mut this.groups[gi];
+                    (g.extra_front, g.diff_front) = (Some(i), false);
+                    this.focus = id;
+                    this.changed(cx);
+                }
+            }))
+            .into_any_element()
+    }
+
     fn render_group(&mut self, id: usize, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(gi) = self.at(id) else { return div().into_any_element() };
         let p = *theme::palette(cx);
@@ -5040,12 +5285,16 @@ impl EditorArea {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(gi) = this.at(id) {
                             this.groups[gi].diff_front = true;
+                            this.groups[gi].extra_front = None;
                             this.focus = id;
                             this.changed(cx);
                         }
                     }))
                     .into_any_element(),
             );
+        }
+        for (i, extra) in self.groups[gi].extras.clone().into_iter().enumerate() {
+            tabs.push(self.render_extra_tab(id, gi, i, extra, cx));
         }
         let overflow = self.groups[gi].scroll.max_offset().x > px(0.);
         let more = overflow.then(|| {
@@ -5134,7 +5383,10 @@ impl EditorArea {
             })
             .unwrap_or_default();
         let diff_body = self.groups[gi].diff.clone().filter(|_| self.groups[gi].diff_front);
+        let extra_body =
+            self.groups[gi].extra_front.and_then(|i| self.groups[gi].extras.get(i)).map(|e| e.view.clone());
         let body = match views.get(self.groups[gi].active) {
+            _ if extra_body.is_some() => div().size_full().children(extra_body).into_any_element(),
             _ if diff_body.is_some() => div().size_full().child(diff_body.unwrap()).into_any_element(),
             Some(view) if live => {
                 let shown = self.mirrors.get(&(id, view.entity_id())).unwrap_or(view).clone();

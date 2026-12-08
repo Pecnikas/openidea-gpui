@@ -78,6 +78,22 @@ pub fn rig_prepared(
     fake: bool,
     prepare: impl FnOnce(&std::path::Path),
 ) -> Rig {
+    rig_opened(cx, files, fake, true, prepare)
+}
+
+/// A rig whose project nobody decided about yet: opening it asks whether to trust it.
+pub fn rig_undecided(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
+    rig_opened(cx, files, false, false, |_| {})
+}
+
+/// `decided`: the project is recorded as restricted before it opens, so no trust question covers the window.
+pub fn rig_opened(
+    cx: &mut TestAppContext,
+    files: &[(&str, &[u8])],
+    fake: bool,
+    decided: bool,
+    prepare: impl FnOnce(&std::path::Path),
+) -> Rig {
     ide_gpui::signals::restore_defaults();
     cx.executor().allow_parking();
     // Not under a `.tmpXYZ` folder: yaml-language-server's file globs skip dot segments.
@@ -112,6 +128,9 @@ pub fn rig_prepared(
     }
     prepare(&project);
     let base = dir.path().to_path_buf();
+    if decided {
+        ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+    }
     let start = project.clone();
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);

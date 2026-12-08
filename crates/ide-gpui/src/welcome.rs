@@ -14,6 +14,8 @@ pub enum WelcomeEvent {
     /// Clone Repository: Get from Version Control.
     Clone,
     Open(PathBuf),
+    TrustedLocations,
+    NewProject,
 }
 
 impl EventEmitter<WelcomeEvent> for Welcome {}
@@ -97,6 +99,12 @@ impl Render for Welcome {
                     .flex_row()
                     .gap_2()
                     .child(
+                        Button::new("welcome-new-project")
+                            .debug_selector(|| "welcome-new-project".into())
+                            .label("New Project\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewProject))),
+                    )
+                    .child(
                         Button::new("open-folder")
                             .primary()
                             .label("Open\u{2026}")
@@ -132,6 +140,16 @@ impl Render for Welcome {
                         d.child(div().text_color(p.fg_secondary).px_3().pb_1().child("Recent projects"))
                     })
                     .children(rows),
+            )
+            .child(
+                div()
+                    .id("welcome-trusted-locations")
+                    .debug_selector(|| "welcome-trusted-locations".into())
+                    .cursor_pointer()
+                    .text_color(p.link)
+                    .hover(|d| d.underline())
+                    .child("Trusted Locations\u{2026}")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::TrustedLocations))),
             )
     }
 }

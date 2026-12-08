@@ -24,6 +24,15 @@ ide-dap.workspace = true
 ide-github.workspace = true
 ide-gitlab.workspace = true
 ide-host.workspace = true
+ide-http.workspace = true
+ide-db.workspace = true
+ide-scaffold.workspace = true
+ide-docker = { path = "../ide-docker" }
+ide-remote.workspace = true
+ide-ssh.workspace = true
+ide-agent.workspace = true
+ide-notebook.workspace = true
+ide-plugin.workspace = true
 ide-index.workspace = true
 ide-language.workspace = true
 ide-run.workspace = true
@@ -36,7 +45,6 @@ libc = "0.2"
 jiff.workspace = true
 ide-tools = { path = "../ide-tools" }
 ide-sdk.workspace = true
-ide-scaffold.workspace = true
 ide-vcs.workspace = true
 ide-vfs.workspace = true
 ide-workspace.workspace = true

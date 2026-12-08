@@ -10,6 +10,8 @@ pub enum Kind {
     Main,
     Test,
     Suite,
+    /// A request of an `.http` file: the HTTP client sends it.
+    Http,
     /// Rust: a `#[bench]` function or a criterion benchmark (`path` its filter), or a whole bench target (no path).
     Bench,
     /// Rust: a code block of a `///` comment; `path` holds its name in rustdoc's output.
@@ -630,8 +632,23 @@ pub fn has_language(path: &Path) -> bool {
                 | "kt"
                 | "kts"
                 | "cs"
+                | "http"
+                | "rest"
         )
     )
+}
+
+/// One play icon per request of an `.http` file, on its request line.
+fn http(text: &str) -> Vec<Target> {
+    ide_http::parse::requests(text)
+        .into_iter()
+        .map(|r| Target {
+            row: r.line,
+            kind: Kind::Http,
+            name: r.name.unwrap_or_else(|| format!("{} {}", r.method, r.url)),
+            path: Vec::new(),
+        })
+        .collect()
 }
 
 /// The targets of `text`, a file at `rel` (relative to the project); empty for languages without any.
@@ -656,6 +673,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("java") => jvm(text, false),
         Some("kt" | "kts") => jvm(text, true),
         Some("cs") => csharp(text),
+        Some("http" | "rest") => http(text),
         _ => Vec::new(),
     }
 }
@@ -675,7 +693,7 @@ pub fn title(t: &Target) -> String {
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test => format!("Run '{}'", t.name),
+        Kind::Test | Kind::Http => format!("Run '{}'", t.name),
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
@@ -970,6 +988,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                     true,
                     None,
                 ),
+                Kind::Http => return None,
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
                     if let Some(bench) = bench_target(rel) {

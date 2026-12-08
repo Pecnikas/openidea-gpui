@@ -1,277 +1,226 @@
-//! File › New Python Project (PyCharm's New Project › Pure Python; the `python` generator of the web version's
-//! New Project wizard): the name and location, the environment (uv, Virtualenv, Poetry or none) with uv's project
-//! type and Python version or the base interpreter, and a Git repository. The host creates the project with
-//! `scaffold_create` (the environment inside the project, as `.venv`), its tools' output shows in the dialog, and
-//! the workspace then opens the project, whose interpreter is that environment.
+//! File › New Project (`features/app/NewProject.tsx`): the generators of `generators/*.toml` on the left, the chosen
+//! one's name, location and options on the right with the programs it needs; Create writes the project (trusted) and
+//! opens it.
 
 use crate::backend::Backend;
-use crate::theme;
-use crate::venv::chip;
+use crate::dialog;
+use crate::icons;
+use crate::theme::{self, metrics};
 use futures::StreamExt as _;
-use futures::channel::mpsc::unbounded;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::RequestId;
 use ide_host::ops::{self, Channel};
-use ide_scaffold::{CreateRequest, ScaffoldEvent, Values};
-use ide_sdk::python::VenvTool;
+use ide_scaffold::{CreateRequest, Field, FieldKind, GeneratorInfo, Requirement, ScaffoldEvent, Values};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-actions!(python, [NewPythonProject]);
+actions!(new_project, [NewProject, EditFileTemplates]);
 
-/// Where the project's interpreter comes from: the generator's `environment` values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Environment {
-    Uv,
-    Venv,
-    Poetry,
-    None,
-}
-
-impl Environment {
-    pub const ALL: [Environment; 4] = [Self::Uv, Self::Venv, Self::Poetry, Self::None];
-
-    pub fn value(self) -> &'static str {
-        match self {
-            Self::Uv => "uv",
-            Self::Venv => "venv",
-            Self::Poetry => "poetry",
-            Self::None => "none",
+/// The value a field starts with: its default when that is plain text (templates are filled by the generator).
+pub fn initial(field: &Field) -> String {
+    match &field.kind {
+        FieldKind::Choice { options, .. } if !options.iter().any(|o| o.value == field.default) => {
+            options.first().map(|o| o.value.clone()).unwrap_or_default()
         }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Uv => "uv",
-            Self::Venv => "Virtualenv",
-            Self::Poetry => "Poetry",
-            Self::None => "No environment",
-        }
-    }
-
-    /// The tool that must be installed; venv and no environment need only Python.
-    fn tool(self) -> Option<VenvTool> {
-        match self {
-            Self::Uv => Some(VenvTool::Uv),
-            Self::Poetry => Some(VenvTool::Poetry),
-            Self::Venv | Self::None => None,
-        }
-    }
-
-    /// uv picks (or downloads) the Python itself; the others are made from a base interpreter.
-    pub fn needs_base(self) -> bool {
-        self != Self::Uv
+        _ if field.default.contains("{{") => String::new(),
+        _ => field.default.clone(),
     }
 }
 
-/// uv's project types.
-pub const KINDS: [(&str, &str); 3] =
-    [("--app", "Application"), ("--package", "Packaged application"), ("--lib", "Library")];
-
-/// How many output lines the dialog keeps.
-const LOG_LINES: usize = 12;
+/// Whether `field` shows for `values` (a missing value counts as the field's initial one).
+pub fn visible(field: &Field, fields: &[Field], values: &Values) -> bool {
+    field.visible.iter().all(|(id, allowed)| {
+        let value =
+            values.get(id).cloned().or_else(|| fields.iter().find(|f| &f.id == id).map(initial)).unwrap_or_default();
+        allowed.contains(&value)
+    })
+}
 
 pub enum NewProjectEvent {
-    /// The project exists; the workspace opens it.
+    Close,
     Created(PathBuf),
-}
-
-pub struct NewProjectDialog {
-    backend: Backend,
-    pub name: Entity<InputState>,
-    pub location: Entity<InputState>,
-    pub version: Entity<InputState>,
-    pub environments: Vec<Environment>,
-    pub environment: Environment,
-    pub kind: &'static str,
-    pub bases: Vec<(PathBuf, String)>,
-    pub base: Option<PathBuf>,
-    pub git: bool,
-    pub log: Vec<String>,
-    pub error: Option<String>,
-    request: Option<RequestId>,
-    loading: Option<Task<()>>,
-    _events: Option<Task<()>>,
 }
 
 impl EventEmitter<NewProjectEvent> for NewProjectDialog {}
 
+pub struct NewProjectDialog {
+    backend: Backend,
+    pub generators: Vec<GeneratorInfo>,
+    pub selected: usize,
+    name: Entity<InputState>,
+    location: Entity<InputState>,
+    /// The text fields of the chosen generator.
+    inputs: HashMap<String, Entity<InputState>>,
+    /// Choices and check boxes.
+    pub values: Values,
+    pub git: bool,
+    pub requirements: Option<Vec<Requirement>>,
+    pub running: bool,
+    pub progress: Vec<String>,
+    pub error: Option<String>,
+    focus: FocusHandle,
+    _requirements: Option<Task<()>>,
+}
+
 impl NewProjectDialog {
-    /// `location` is the folder the project goes in (the open project's parent, else the home folder).
-    pub fn new(backend: Backend, location: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name").default_value("untitled"));
-        let location_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Location").default_value(location.display().to_string())
-        });
-        let version = cx.new(|cx| InputState::new(window, cx).placeholder("Latest installed"));
-        let task = backend.call_trusted(cx, move |host, w| async move {
-            let offer = crate::venv::offer(&host, &w).await?;
-            let free = ops::scaffold::scaffold_free_name(location, "untitled".into()).await?;
-            Ok((offer, free))
-        });
-        let loading = cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok((offer, free)) => {
-                        this.environments = Environment::ALL
-                            .into_iter()
-                            .filter(|e| e.tool().is_none_or(|t| offer.tools.contains(&t)))
-                            .collect();
-                        this.environment = if this.environments.contains(&Environment::Uv) {
-                            Environment::Uv
-                        } else {
-                            Environment::Venv
-                        };
-                        this.base = offer.bases.first().map(|(p, _)| p.clone());
-                        this.bases = offer.bases;
-                        this.name.update(cx, |s, cx| s.set_value(free, window, cx));
-                    }
-                    Err(e) => this.error = Some(e.message),
-                }
-                this.loading = None;
-                cx.notify();
-            })
-            .ok();
-        });
-        Self {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let name = cx.new(|cx| InputState::new(window, cx).default_value("untitled"));
+        let location = cx.new(|cx| InputState::new(window, cx).default_value(home.display().to_string()));
+        let generators = ops::scaffold::scaffold_catalog();
+        let mut this = Self {
             backend,
+            generators,
+            selected: 0,
             name,
-            location: location_input,
-            version,
-            environments: vec![Environment::Venv, Environment::None],
-            environment: Environment::Venv,
-            kind: KINDS[0].0,
-            bases: Vec::new(),
-            base: None,
-            git: true,
-            log: Vec::new(),
+            location,
+            inputs: HashMap::new(),
+            values: Values::new(),
+            git: false,
+            requirements: None,
+            running: false,
+            progress: Vec::new(),
             error: None,
-            request: None,
-            loading: Some(loading),
-            _events: None,
+            focus: cx.focus_handle(),
+            _requirements: None,
+        };
+        this.select(0, window, cx);
+        this.name.update(cx, |n, cx| n.focus(window, cx));
+        this
+    }
+
+    pub fn generator(&self) -> &GeneratorInfo {
+        &self.generators[self.selected]
+    }
+
+    pub fn select_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.generators.iter().position(|g| g.id == id) {
+            self.select(i, window, cx);
         }
     }
 
-    pub fn loading(&self) -> bool {
-        self.loading.is_some()
-    }
-
-    pub fn busy(&self) -> bool {
-        self.request.is_some()
-    }
-
-    pub fn set_environment(&mut self, environment: Environment, cx: &mut Context<Self>) {
-        self.environment = environment;
-        cx.notify();
-    }
-
-    pub fn set_kind(&mut self, kind: &'static str, cx: &mut Context<Self>) {
-        self.kind = kind;
-        cx.notify();
-    }
-
-    pub fn set_base(&mut self, base: PathBuf, cx: &mut Context<Self>) {
-        self.base = Some(base);
-        cx.notify();
-    }
-
-    pub fn set_git(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.git = on;
-        cx.notify();
-    }
-
-    fn location_path(&self, cx: &App) -> PathBuf {
-        let text = self.location.read(cx).value().trim().to_owned();
-        match text.strip_prefix("~/").and_then(|rest| dirs::home_dir().map(|h| h.join(rest))) {
-            Some(home) => home,
-            None => PathBuf::from(text),
-        }
-    }
-
-    /// The project folder the dialog would create.
-    pub fn target(&self, cx: &App) -> PathBuf {
-        self.location_path(cx).join(self.name.read(cx).value().trim())
-    }
-
-    /// The generator's values for the current choices.
-    pub fn values(&self, cx: &App) -> Values {
-        let mut values = Values::new();
-        values.insert("environment".into(), self.environment.value().into());
-        if self.environment.needs_base() {
-            if let Some(base) = &self.base {
-                values.insert("interpreter".into(), base.display().to_string());
+    pub fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = index.min(self.generators.len().saturating_sub(1));
+        self.values.clear();
+        self.inputs.clear();
+        self.error = None;
+        let g = self.generator().clone();
+        self.git = g.git;
+        for f in &g.fields {
+            match &f.kind {
+                FieldKind::Text { placeholder, .. } => {
+                    let shown = if f.default.contains("{{") { placeholder.clone() } else { String::new() };
+                    let value = initial(f);
+                    let input = cx.new(|cx| InputState::new(window, cx).placeholder(shown).default_value(value));
+                    self.inputs.insert(f.id.clone(), input);
+                }
+                FieldKind::Choice { .. } | FieldKind::Checkbox => {
+                    self.values.insert(f.id.clone(), initial(f));
+                }
+                _ => {}
             }
-        } else {
-            values.insert("kind".into(), self.kind.into());
-            values.insert("python".into(), self.version.read(cx).value().trim().to_owned());
+        }
+        self.check_requirements(cx);
+        cx.notify();
+    }
+
+    pub fn set_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.name.update(cx, |n, cx| n.set_value(name.to_owned(), window, cx));
+    }
+
+    pub fn set_location(&mut self, dir: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.location.update(cx, |n, cx| n.set_value(dir.to_owned(), window, cx));
+    }
+
+    /// The values sent to the generator: what the fields hold, empty text left to the generator's default.
+    pub fn collect(&self, cx: &App) -> Values {
+        let mut values = self.values.clone();
+        for (id, input) in &self.inputs {
+            let v = input.read(cx).value().trim().to_owned();
+            if !v.is_empty() {
+                values.insert(id.clone(), v);
+            }
         }
         values
     }
 
-    /// Creates the project; on success [`NewProjectEvent::Created`] is emitted, on failure the error and the tools'
-    /// output stay in the dialog (and nothing is left on disk).
+    fn check_requirements(&mut self, cx: &mut Context<Self>) {
+        let generator = self.generator().id.clone();
+        let values = self.collect(cx);
+        self.requirements = None;
+        let task = cx.background_spawn(async move { ide_scaffold::requirements(&generator, &values) });
+        self._requirements = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.requirements = Some(result.unwrap_or_default());
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// The programs the generator needs that are missing.
+    pub fn missing(&self) -> Vec<&Requirement> {
+        self.requirements.iter().flatten().filter(|r| !r.satisfied).collect()
+    }
+
     pub fn create(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.loading() {
+        if self.running {
             return;
         }
-        let location = self.location_path(cx);
         let name = self.name.read(cx).value().trim().to_owned();
+        let location = PathBuf::from(self.location.read(cx).value().trim());
         if let Some(e) = ide_scaffold::name_error(&name) {
-            self.error = Some(e.into());
-            cx.notify();
-            return;
+            self.error = Some(e.to_owned());
+            return cx.notify();
         }
-        if !location.is_absolute() {
-            self.error = Some("Enter the folder the project goes in.".into());
-            cx.notify();
-            return;
-        }
-        if self.environment.needs_base() && self.base.is_none() {
-            self.error = Some("Choose the base interpreter.".into());
-            cx.notify();
-            return;
+        if ide_scaffold::target_taken(&location.join(&name)) {
+            self.error = Some(format!("{} already exists and is not empty", location.join(&name).display()));
+            return cx.notify();
         }
         let req = CreateRequest {
-            generator: "python".into(),
+            generator: self.generator().id.clone(),
             location: location.into(),
             name,
             git: self.git,
-            values: self.values(cx),
+            values: self.collect(cx),
         };
-        let request = RequestId::next();
-        self.request = Some(request);
+        self.running = true;
         self.error = None;
-        self.log.clear();
-        let (tx, mut rx) = unbounded::<String>();
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            let channel = Channel::new(move |event: ScaffoldEvent| {
-                let (ScaffoldEvent::Step { text } | ScaffoldEvent::Line { text }) = event;
-                tx.unbounded_send(text).ok();
+        self.progress.clear();
+        cx.notify();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<ScaffoldEvent>();
+        let task = self.backend.call(cx, move |host, _| async move {
+            let sink = Channel::new(move |e| {
+                tx.unbounded_send(e).ok();
             });
-            ops::scaffold::scaffold_create(&host, req, request, channel).await
+            ops::scaffold::scaffold_create(&host, req, RequestId::next(), sink).await
         });
-        self._events = Some(cx.spawn(async move |this, cx| {
-            while let Some(line) = rx.next().await {
-                let kept = this.update(cx, |this, cx| {
-                    this.log.push(line);
-                    let over = this.log.len().saturating_sub(LOG_LINES);
-                    this.log.drain(..over);
-                    cx.notify();
-                });
-                if kept.is_err() {
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.next().await {
+                let text = match event {
+                    ScaffoldEvent::Step { text } | ScaffoldEvent::Line { text } => text,
+                };
+                if this
+                    .update(cx, |this, cx| {
+                        this.progress.push(text);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
                     return;
                 }
             }
-        }));
-        cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.request = None;
+                this.running = false;
                 match result {
-                    Ok(dir) => cx.emit(NewProjectEvent::Created(dir.to_path_buf())),
+                    Ok(dir) => cx.emit(NewProjectEvent::Created(dir.0)),
                     Err(e) => this.error = Some(e.message),
                 }
                 cx.notify();
@@ -279,96 +228,249 @@ impl NewProjectDialog {
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
-    /// Stops a creation in progress; the host removes what it made.
-    pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.request {
-            self.backend.host.cancel_request(request);
-        }
-        cx.notify();
+    fn field_row(&self, f: &Field, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = *theme::palette(cx);
+        let label = div().w(px(150.)).flex_none().text_color(p.fg_secondary).child(f.label.clone());
+        let control: AnyElement = match &f.kind {
+            FieldKind::Text { .. } => Input::new(self.inputs.get(&f.id)?).small().into_any_element(),
+            FieldKind::Checkbox => {
+                let id = f.id.clone();
+                let checked = self.values.get(&f.id).is_some_and(|v| v == "true");
+                Checkbox::new(SharedString::from(format!("np-field-{}", f.id)))
+                    .checked(checked)
+                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                        this.values.insert(id.clone(), checked.to_string());
+                        this.check_requirements(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
+            FieldKind::Choice { options, .. } => {
+                let current = self.values.get(&f.id).cloned().unwrap_or_default();
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(options.iter().enumerate().map(|(i, o)| {
+                        let (id, value) = (f.id.clone(), o.value.clone());
+                        let selector = format!("np-choice-{}-{}", f.id, o.value);
+                        Button::new(SharedString::from(format!("np-choice-{}-{i}", f.id)))
+                            .debug_selector(move || selector.clone())
+                            .small()
+                            .label(o.label.clone())
+                            .when(o.value == current, |b| b.primary())
+                            .when(o.value != current, |b| b.ghost())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.values.insert(id.clone(), value.clone());
+                                this.check_requirements(cx);
+                                cx.notify();
+                            }))
+                    }))
+                    .into_any_element()
+            }
+            // SDKs and dependency lists keep the generator's defaults here.
+            _ => return None,
+        };
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(label)
+                .child(div().flex_1().min_w_0().child(control))
+                .when(!f.hint.is_empty(), |d| {
+                    d.child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(f.hint.clone()))
+                })
+                .into_any_element(),
+        )
     }
 }
 
 impl Render for NewProjectDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let label = |text: &'static str| div().w(px(130.)).flex_none().text_color(p.fg_muted).child(text);
-        let row = || div().flex().flex_row().flex_wrap().items_center().gap_1();
-        let environments = self.environments.iter().map(|&environment| {
-            chip(
-                format!("newproject-environment-{}", environment.value()),
-                environment.label().into(),
-                environment == self.environment,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.set_environment(environment, cx)))
-        });
-        let kinds = KINDS.iter().map(|&(kind, text)| {
-            chip(format!("newproject-kind{kind}"), text.into(), kind == self.kind, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
-        });
-        let bases = self.bases.iter().enumerate().map(|(i, (path, name))| {
-            let path = path.clone();
-            chip(format!("newproject-base-{i}"), name.clone(), self.base.as_ref() == Some(&path), cx)
-                .tooltip(theme::tooltip(path.display().to_string()))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_base(path.clone(), cx)))
-        });
-        let git = self.git;
-        let target = self.target(cx);
-        div()
+        let mut list: Vec<AnyElement> = Vec::new();
+        let mut group = String::new();
+        for (i, g) in self.generators.iter().enumerate() {
+            if g.group != group {
+                group = g.group.clone();
+                list.push(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .text_size(metrics::fs_small())
+                        .text_color(p.fg_muted)
+                        .child(group.clone())
+                        .into_any_element(),
+                );
+            }
+            let selected = i == self.selected;
+            let selector = format!("np-gen-{}", g.id);
+            list.push(
+                div()
+                    .id(("np-gen", i))
+                    .debug_selector(move || selector)
+                    .h(px(26.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(metrics::control_radius())
+                    .when(selected, |d| d.bg(p.selected))
+                    .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
+                    .child(icons::icon(if icons::known(&g.icon) { &g.icon } else { "folder" }, px(16.), cx))
+                    .child(g.name.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        let g = self.generator().clone();
+        let values = self.collect(cx);
+        let fields: Vec<AnyElement> =
+            g.fields.iter().filter(|f| visible(f, &g.fields, &values)).filter_map(|f| self.field_row(f, cx)).collect();
+        let row = |label: &str, control: AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(150.)).flex_none().text_color(p.fg_secondary).child(label.to_owned()))
+                .child(div().flex_1().min_w_0().child(control))
+        };
+        let requirements = match &self.requirements {
+            None => div().text_color(p.fg_muted).child("Checking the programs it needs\u{2026}").into_any_element(),
+            Some(list) if list.is_empty() => div().into_any_element(),
+            Some(list) => div()
+                .debug_selector(|| "np-requirements".into())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(list.iter().map(|r| {
+                    let program = r.program.clone();
+                    let text = match (&r.found, r.satisfied) {
+                        (Some(v), true) => format!("{} {v}", r.program),
+                        (Some(v), false) => format!(
+                            "{} {v} is too old{}",
+                            r.program,
+                            r.min.as_ref().map(|m| format!(" (needs {m})")).unwrap_or_default()
+                        ),
+                        (None, _) => format!("{} is not installed", r.program),
+                    };
+                    div()
+                        .debug_selector(move || format!("np-req-{program}"))
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .items_center()
+                        .child(icons::icon(if r.satisfied { "success" } else { "error" }, px(14.), cx))
+                        .child(div().text_color(if r.satisfied { p.fg } else { p.danger }).child(text))
+                        .when(!r.satisfied && !r.hint.is_empty(), |d| {
+                            d.child(div().text_color(p.fg_muted).child(r.hint.clone()))
+                        })
+                }))
+                .into_any_element(),
+        };
+        let blocked = !self.missing().is_empty();
+        let right = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(580.))
-            .child(row().flex_nowrap().child(label("Name")).child(div().flex_1().child(Input::new(&self.name))))
-            .child(row().flex_nowrap().child(label("Location")).child(div().flex_1().child(Input::new(&self.location))))
-            .child(
-                div()
-                    .debug_selector(|| "newproject-target".into())
-                    .pl(px(134.))
-                    .text_size(theme::metrics::fs_small())
-                    .text_color(p.fg_muted)
-                    .child(format!("Project folder: {}", target.display())),
-            )
-            .child(row().child(label("Environment")).children(environments))
-            .when(!self.environment.needs_base(), |d| {
-                d.child(row().child(label("Type")).children(kinds)).child(
-                    row()
-                        .flex_nowrap()
-                        .child(label("Python version"))
-                        .child(div().flex_1().child(Input::new(&self.version))),
-                )
+            .child(div().text_color(p.fg_muted).child(g.description.clone()))
+            .child(row("Name:", Input::new(&self.name).small().into_any_element()))
+            .child(row("Location:", Input::new(&self.location).small().into_any_element()))
+            .when(g.git, |d| {
+                d.child(row(
+                    "",
+                    Checkbox::new("np-git")
+                        .label("Create Git repository")
+                        .checked(self.git)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.git = *checked;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ))
             })
-            .when(self.environment.needs_base(), |d| {
-                d.child(
-                    row()
-                        .child(label("Base interpreter"))
-                        .children(bases)
-                        .when(self.bases.is_empty() && !self.loading(), |d| {
-                            d.child(div().text_color(p.fg_muted).child("No Python found"))
-                        }),
-                )
+            .children(fields)
+            .child(requirements)
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().debug_selector(|| "np-error".into()).text_color(p.danger).child(e))
             })
-            .child(
-                div()
-                    .debug_selector(|| "newproject-git".into())
-                    .child(Checkbox::new("newproject-git").label("Create Git repository").checked(git))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.set_git(!git, cx))),
-            )
-            .when(!self.log.is_empty(), |d| {
+            .when(self.running, |d| {
                 d.child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .text_size(theme::metrics::fs_small())
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
-                        .children(self.log.iter().map(|line| div().child(line.clone()))),
+                        .font_family(theme::CODE_FONT)
+                        .children(self.progress.iter().rev().take(4).rev().map(|l| div().child(l.clone()))),
                 )
-            })
-            .when_some(self.error.clone(), |d, error| {
-                d.child(div().debug_selector(|| "newproject-error".into()).text_color(p.danger).child(error))
-            })
+            });
+        let body = div()
+            .flex()
+            .flex_row()
+            .gap_3()
+            .h(px(440.))
+            .child(
+                div()
+                    .id("np-generators")
+                    .w(px(200.))
+                    .flex_none()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .border_color(p.border)
+                    .pr_1()
+                    .children(list),
+            )
+            .child(div().id("np-options").flex_1().min_w_0().overflow_y_scroll().child(right));
+        let cancel = Button::new("np-cancel")
+            .debug_selector(|| "np-cancel".into())
+            .small()
+            .label("Cancel")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(NewProjectEvent::Close)))
+            .into_any_element();
+        let create = Button::new("np-create")
+            .debug_selector(|| "np-create".into())
+            .small()
+            .primary()
+            .label(if self.running { "Creating\u{2026}" } else { "Create" })
+            .disabled(self.running || blocked)
+            .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
+            .into_any_element();
+        let me = cx.weak_entity();
+        dialog::modal(
+            "new-project",
+            "New Project",
+            px(820.),
+            &self.focus,
+            body,
+            vec![cancel, create],
+            move |_, cx| {
+                me.update(cx, |_, cx| cx.emit(NewProjectEvent::Close)).ok();
+            },
+            cx,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn every_generator_shows_its_fields_with_usable_initial_values() {
+        for g in ide_scaffold::catalog() {
+            for f in &g.fields {
+                if let FieldKind::Choice { options, .. } = &f.kind {
+                    assert!(options.iter().any(|o| o.value == initial(f)), "{}.{}", g.id, f.id);
+                }
+            }
+        }
     }
 }
