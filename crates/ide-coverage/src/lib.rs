@@ -14,6 +14,7 @@
 //! | Go (`go test`) | `-coverprofile` | Go cover profile |
 //! | Maven / Gradle tests | JaCoCo (plugin goals / an init script) | JaCoCo XML |
 //! | Xcode tests (`xcodebuild test`) | `-enableCodeCoverage YES` | the result bundle, read with `xccov` |
+//! | Swift packages (`swift test`) | `--enable-code-coverage` | SwiftPM's llvm-cov JSON export |
 //!
 //! Lines in the model are 0-based, like every IPC coordinate.
 
@@ -23,6 +24,7 @@ mod goprofile;
 mod import;
 mod jacoco;
 mod lcov;
+mod llvmcov;
 mod plan;
 mod simplecov;
 mod xccov;
@@ -99,6 +101,9 @@ pub enum CoverageReportSpec {
     Exported { runner: String, argv: Vec<String>, cwd: IpcPath, env: BTreeMap<String, String>, lcov: IpcPath },
     /// An Xcode result bundle, read with `xcrun xccov`; only files under `root` are kept.
     Xccov { bundle: IpcPath, root: IpcPath },
+    /// An llvm-cov JSON export (SwiftPM's `--show-codecov-path`); only files under `root` and
+    /// outside `exclude` (test targets) are kept.
+    LlvmCov { runner: String, path: IpcPath, root: IpcPath, exclude: Vec<IpcPath> },
 }
 
 /// A command line that installs a missing tool (run in the Run tool window).
@@ -238,6 +243,16 @@ pub fn collect(spec: &CoverageReportSpec) -> IdeResult<CoverageSuite> {
             }
             let text = read_report(lcov)?;
             Ok(lcov::parse(&text, cwd).finish(runner))
+        }
+        CoverageReportSpec::LlvmCov { runner, path, root, exclude } => {
+            let text = read_report(path)?;
+            let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            let keep = |file: &Path| {
+                xccov::in_project(file, root, &real_root).filter(|p| !exclude.iter().any(|e| p.starts_with(e)))
+            };
+            Ok(llvmcov::parse(&text, keep)
+                .map_err(|e| IdeError::invalid(format!("unexpected llvm-cov export: {e}")))?
+                .finish(runner))
         }
         CoverageReportSpec::Xccov { bundle, root } => {
             if !bundle.exists() {
