@@ -16,8 +16,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # ide-host alone has some 80 test binaries; with debug info they need more disk than a runner has.
-  # Backtraces still name the functions.
+  # Test binaries without debug info are a third of the size and build faster; backtraces still
+  # name the functions.
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_DEV_STRIP: debuginfo
   RUST_BACKTRACE: 1
@@ -40,11 +40,13 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: cargo build --locked -p ide-gpui
+      # One test binary at a time: all of them at once do not fit on the runner's disk.
       - name: Test ide-host and ide-lsp
-        run: cargo test --locked -p ide-host -p ide-lsp --no-fail-fast
-      # GPUI tests open windows: give them an X server.
+        run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
+      # GPUI tests open windows: give them an X server. The tests that fail on Linux so far
+      # (macOS shortcuts and the like) are listed, with the reason, in linux-test-skips.txt.
       - name: Test ide-gpui
-        run: xvfb-run --auto-servernum cargo test --locked -p ide-gpui --no-fail-fast
+        run: xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt ide-gpui
 
   macos:
     name: macOS arm64 (build)

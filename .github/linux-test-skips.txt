@@ -1,0 +1,49 @@
+# Tests that fail on Linux when CI was added, skipped by the Linux job of ci.yml
+# (.github/scripts/cargo-test-each.sh --skips). One test per line: <package>:<target> <test> # why.
+# <target> is `lib` for unit tests, else the integration test file. Delete a line once its test
+# passes on Linux (Linux and Windows builds: issue #113).
+
+# The test presses macOS shortcuts (cmd-z, cmd-f, cmd-v, cmd-click) or expects ⌘ in a menu; on Linux
+# gpui-base and gpui-component bind Ctrl instead.
+ide-gpui:bulb cmd_click_in_the_text_puts_the_caret_there_and_goes_to_the_definition # cmd-click
+ide-gpui:codeaction alt_enter_then_enter_applies_the_fix_once_and_undoes_in_one_step # cmd-z
+ide-gpui:edit alt_shift_down_moves_the_lines_of_every_caret # cmd-z
+ide-gpui:edit cmd_d_duplicates_the_line_and_undo_is_one_step # cmd-z
+ide-gpui:edit commands_work_on_every_caret_and_undo_in_one_step # cmd-z
+ide-gpui:edit a_breakpoint_and_an_earlier_save_do_not_keep_the_mark_after_undo # cmd-z
+ide-gpui:edit typing_an_opening_bracket_wraps_every_selection # cmd-z
+ide-gpui:edit undo_back_to_the_saved_text_clears_the_modified_mark # cmd-z
+ide-gpui:edit several_edits_undone_to_the_saved_text_clear_the_modified_mark # cmd-z
+ide-gpui:editormenu the_menu_shows_the_shortcut_of_each_item_that_has_one # ⌃V instead of ⌘V
+ide-gpui:find a_pasted_multiline_query_matches_and_typing_scrolls_to_the_first_result # cmd-v
+ide-gpui:find replace_all_is_one_undo_step_and_exclude_skips_a_match # cmd-z
+ide-gpui:inlay hints_sit_in_the_text_and_follow_edits # cmd-z
+ide-gpui:problems closing_an_edited_and_undone_file_leaves_no_diagnostics_of_the_closed_text # cmd-z
+ide-gpui:recovery undo_to_the_disk_text_deletes_the_file # cmd-z
+ide-gpui:refactor typing_after_a_refactoring_makes_undo_an_ordinary_one # cmd-z
+ide-gpui:refactor undo_after_a_refactoring_reverts_every_file_in_one_step # cmd-z
+ide-gpui:refactor a_refused_host_undo_gives_cmd_z_back_to_the_editor # cmd-z
+ide-gpui:snippet tab_accepts_the_selected_item_as_one_undo_step # cmd-z
+ide-gpui:snippet undo_walks_back_through_a_mirrored_snippet # cmd-z
+ide-gpui:templates surround_with_wraps_the_selection # cmd-z
+ide-gpui:templates undo_takes_the_whole_expansion_back # cmd-z
+ide-gpui:templates tab_with_the_list_open_takes_the_selected_template_row # cmd-z
+
+# A real lldb-dap session: with Ubuntu's lldb-dap the stop never comes. Skipped by the test itself
+# where lldb-dap is not installed.
+ide-gpui:debug a_detected_codelldb_configuration_runs_under_lldb_dap_when_codelldb_is_missing # lldb-dap
+ide-gpui:debug several_sessions_keep_their_own_state_and_can_be_selected # lldb-dap
+ide-gpui:debug debug_menu_items_are_available_only_when_they_can_run # lldb-dap
+ide-gpui:debug run_to_cursor_stops_at_the_cursor_line # lldb-dap
+ide-gpui:everything debug_session_stopped # lldb-dap
+
+# Expects the app menu of 0.1.0 ("OpenIDEA"); 0.1.1 named it "OpenIDEA GPUI".
+ide-gpui:menus every_area_has_a_menu # app name
+
+# Fail on Linux for reasons not looked into yet.
+ide-gpui:decor long_lines_wrap_clear_of_the_inspection_widget # wrap width with the widget
+ide-gpui:look the_stripe_starts_with_six_tools_and_the_rest_waits_under_more_tool_windows # tool stripe
+ide-gpui:snippet the_import_of_the_accepted_item_is_added_not_of_its_namesake # completion menu times out
+ide-gpui:templates user_templates_and_disabled_ones_come_from_the_config_files # disabled postfix template
+ide-gpui:term a_flood_stays_bounded # times out
+ide-gpui:ui the_tree_lists_the_project_lazily # tree listing

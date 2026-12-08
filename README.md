@@ -120,7 +120,7 @@ cargo build --release -p ide-gpui
 packaging/linux/package.sh         # dist/OpenIDEA-GPUI-<version>-linux-<arch>.tar.gz and its .sha256
 ```
 
-Tests: `cargo test -p ide-host -p ide-lsp -p ide-gpui`. The GPUI tests open windows, so on a Linux machine without a display run them under `xvfb-run`. The tests that need real language servers are `#[ignore]`d; the Real-server e2e workflow runs them.
+Tests: `cargo test -p ide-host -p ide-lsp -p ide-gpui`. The GPUI tests open windows, so on a Linux machine without a display run them under `xvfb-run`. On Linux some GPUI tests still fail, mostly because they press macOS shortcuts; they are listed with the reason in `.github/linux-test-skips.txt`, which CI skips. The tests that need real language servers are `#[ignore]`d; the Real-server e2e workflow runs them.
 
 CI (`.github/workflows/ci.yml`) builds and tests every push and pull request to `main` on Linux and builds on macOS arm64. The Real-server e2e workflow (`.github/workflows/e2e.yml`) runs nightly and by hand: rust-analyzer, gopls, jdtls, kotlin-lsp and Gradle against the projects in `fixtures/`.
 
@@ -161,6 +161,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 
 - Tested on macOS (Apple Silicon) only. The Linux x86_64 build is compiled and its tests run in CI, but it has not been tried on a Linux desktop. There is no Windows or Intel Mac build.
 - Releases so far are ad-hoc signed and not notarized; `packaging/macos/bundle.sh` can sign with a Developer ID and notarize (see Build from source).
+- On Linux the shortcuts are still the macOS ones: the app's own shortcuts use the Super key where macOS uses Cmd, text editing uses Ctrl, and menus show macOS symbols.
 - The six manual-only rows and two partial rows listed under Status.
 - Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
