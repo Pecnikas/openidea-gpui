@@ -1,0 +1,1283 @@
+//! The Gradle tool window, as the web's `BuildToolView` (`GradleView`) and `build-tools/model.ts`: each linked build with
+//! its projects (included builds nested under the project that includes them), their tasks by group, the dependencies the
+//! build script declares and the Gradle run configurations of the build. A task runs in the Run window; the toolbar reloads
+//! the build, links and unlinks builds, and keeps the Offline and Skip Tests toggles of the project.
+
+use crate::backend::Backend;
+use crate::icons;
+use crate::theme::{self, metrics};
+use crate::workspace::Workspace;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_build::{BuildModel, BuildTool, GradleModel, GradleProject, GradleTask, SyncProgress};
+use ide_core::{IdeEvent, RequestId};
+use ide_host::ops::{self, Channel};
+use ide_run::RunConfig;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+actions!(gradle, [ReloadGradle, ToggleGradleOffline, ToggleGradleSkipTests]);
+
+/// The toggles of the Gradle tool window, kept per project like the web's `settings.gradle`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Options {
+    pub offline: bool,
+    pub skip_tests: bool,
+}
+
+const OPTIONS_KEY: &str = "gradle-options";
+
+pub fn load_options(data: &Path, root: &Path) -> Options {
+    let all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    all.get(&root.display().to_string()).copied().unwrap_or_default()
+}
+
+pub fn store_options(data: &Path, root: &Path, options: Options) {
+    let mut all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    all.insert(root.display().to_string(), options);
+    crate::session::ui_store(data, OPTIONS_KEY, &all);
+}
+
+/// What a row of the tree stands for; `build` and `project` index the models and their projects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Node {
+    Project { build: usize, project: usize },
+    Tasks { build: usize, project: usize },
+    Group { build: usize, project: usize, group: String },
+    Task { build: usize, project: usize, task: String },
+    Dependencies { build: usize, project: usize },
+    Dependency { build: usize, project: usize, label: String },
+    Runs { build: usize },
+    Run { id: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub key: String,
+    pub depth: usize,
+    pub node: Node,
+    pub label: String,
+    pub detail: Option<String>,
+    pub icon: &'static str,
+    pub expandable: bool,
+}
+
+/// Identity of a project within one independently linked build (`gradleProjectKey`).
+pub fn project_key(build: &GradleModel, project: &GradleProject) -> String {
+    format!("gradle:{}|{}", build.dir, project.path)
+}
+
+fn parent_path(path: &str) -> &str {
+    match path.rfind(':') {
+        Some(0) | None => ":",
+        Some(i) => &path[..i],
+    }
+}
+
+/// Direct subprojects of `path` (`:a` and `:b` under `:`, `:a:x` under `:a`); an `include(":a:b")` without `:a` stands
+/// under the root (`gradleSubprojects`). The root of an included build (`:lib`) stands under the root of the build that
+/// includes it.
+pub fn subprojects<'a>(model: &'a GradleModel, path: &str) -> Vec<(usize, &'a GradleProject)> {
+    model
+        .projects
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            if p.path == path || p.path == ":" {
+                return false;
+            }
+            let parent = parent_path(&p.path);
+            parent == path || (path == ":" && !model.projects.iter().any(|q| q.path == parent))
+        })
+        .collect()
+}
+
+/// Groups in alphabetical order with "other" last, tasks alphabetical (`gradleTaskGroups`).
+pub fn task_groups(project: &GradleProject) -> Vec<(String, Vec<&GradleTask>)> {
+    let mut groups: BTreeMap<String, Vec<&GradleTask>> = BTreeMap::new();
+    for t in &project.tasks {
+        let g = if t.group.is_empty() { "other".to_owned() } else { t.group.clone() };
+        groups.entry(g).or_default().push(t);
+    }
+    let mut out: Vec<(String, Vec<&GradleTask>)> = groups.into_iter().collect();
+    out.sort_by(|(a, _), (b, _)| match (a == "other", b == "other") {
+        (true, false) => std::cmp::Ordering::Greater,
+        (false, true) => std::cmp::Ordering::Less,
+        _ => a.cmp(b),
+    });
+    for (_, tasks) in &mut out {
+        tasks.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    out
+}
+
+fn root_project(model: &GradleModel) -> Option<usize> {
+    model.projects.iter().position(|p| p.path == ":").or((!model.projects.is_empty()).then_some(0))
+}
+
+/// The Gradle configurations of `build`: those whose folder is inside it and not inside a nested linked build
+/// (`gradleRunConfigs`).
+pub fn run_configs<'a>(
+    build: usize,
+    models: &[GradleModel],
+    configs: &'a [RunConfig],
+    root: &Path,
+) -> Vec<&'a RunConfig> {
+    let absolute = |dir: &str| if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { root.join(dir) };
+    configs
+        .iter()
+        .filter(|c| c.kind == "gradle")
+        .filter(|c| {
+            let cwd = absolute(c.cwd.as_ref().map(|p| p.0.to_string_lossy().into_owned()).as_deref().unwrap_or(""));
+            let owner = models
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| {
+                    std::iter::once(m.dir.as_str())
+                        .chain(m.projects.iter().map(|p| p.dir.as_str()))
+                        .any(|dir| cwd.starts_with(absolute(dir)))
+                })
+                .max_by_key(|(_, m)| absolute(&m.dir).components().count());
+            owner.is_some_and(|(i, _)| i == build)
+        })
+        .collect()
+}
+
+/// The rows on screen: the projects of each build, with what is under each open row.
+pub fn rows(
+    models: &[GradleModel],
+    configs: &[RunConfig],
+    root: &Path,
+    open: &HashSet<String>,
+    dependencies: &HashMap<String, Vec<String>>,
+) -> Vec<Row> {
+    let mut out = Vec::new();
+    for (b, model) in models.iter().enumerate() {
+        if let Some(p) = root_project(model) {
+            project_rows(&mut out, models, configs, root, open, dependencies, b, p, 0);
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_rows(
+    out: &mut Vec<Row>,
+    models: &[GradleModel],
+    configs: &[RunConfig],
+    root: &Path,
+    open: &HashSet<String>,
+    dependencies: &HashMap<String, Vec<String>>,
+    b: usize,
+    p: usize,
+    depth: usize,
+) {
+    let model = &models[b];
+    let project = &model.projects[p];
+    let key = project_key(model, project);
+    let included = project.build.as_ref().is_some_and(|build| *build == project.path);
+    let detail = if included {
+        Some("included build".to_owned())
+    } else if project.path == ":" && !model.dir.is_empty() {
+        Some(model.dir.clone())
+    } else {
+        None
+    };
+    out.push(Row {
+        key: key.clone(),
+        depth,
+        node: Node::Project { build: b, project: p },
+        label: project.name.clone(),
+        detail,
+        icon: if included { "toolwindow-gradle" } else { "file-gradle" },
+        expandable: true,
+    });
+    if !open.contains(&key) {
+        return;
+    }
+    let depth = depth + 1;
+    let tasks_key = format!("{key}:tasks");
+    out.push(Row {
+        key: tasks_key.clone(),
+        depth,
+        node: Node::Tasks { build: b, project: p },
+        label: "Tasks".into(),
+        detail: None,
+        icon: "folder",
+        expandable: !project.tasks.is_empty(),
+    });
+    if open.contains(&tasks_key) {
+        for (group, tasks) in task_groups(project) {
+            let group_key = format!("{tasks_key}:{group}");
+            out.push(Row {
+                key: group_key.clone(),
+                depth: depth + 1,
+                node: Node::Group { build: b, project: p, group: group.clone() },
+                label: group.clone(),
+                detail: None,
+                icon: "folder",
+                expandable: true,
+            });
+            if open.contains(&group_key) {
+                for t in tasks {
+                    out.push(Row {
+                        key: format!("{group_key}:{}", t.name),
+                        depth: depth + 2,
+                        node: Node::Task { build: b, project: p, task: t.name.clone() },
+                        label: t.name.clone(),
+                        detail: t.description.clone(),
+                        icon: "build-task",
+                        expandable: false,
+                    });
+                }
+            }
+        }
+    }
+    if project.build_file.is_some() {
+        let deps_key = format!("{key}:deps");
+        let deps = dependencies.get(&deps_key);
+        out.push(Row {
+            key: deps_key.clone(),
+            depth,
+            node: Node::Dependencies { build: b, project: p },
+            label: "Dependencies".into(),
+            detail: None,
+            icon: "folder-library",
+            expandable: deps.is_none_or(|d| !d.is_empty()),
+        });
+        if open.contains(&deps_key) {
+            for (i, label) in deps.into_iter().flatten().enumerate() {
+                out.push(Row {
+                    key: format!("{deps_key}:{i}"),
+                    depth: depth + 1,
+                    node: Node::Dependency { build: b, project: p, label: label.clone() },
+                    label: label.clone(),
+                    detail: None,
+                    icon: "folder-library",
+                    expandable: false,
+                });
+            }
+        }
+    }
+    if project.path == ":" {
+        let runs = run_configs(b, models, configs, root);
+        if !runs.is_empty() {
+            let runs_key = format!("{key}:runs");
+            out.push(Row {
+                key: runs_key.clone(),
+                depth,
+                node: Node::Runs { build: b },
+                label: "Run Configurations".into(),
+                detail: None,
+                icon: "folder",
+                expandable: true,
+            });
+            if open.contains(&runs_key) {
+                for c in runs {
+                    out.push(Row {
+                        key: format!("{runs_key}:{}", c.id),
+                        depth: depth + 1,
+                        node: Node::Run { id: c.id.clone() },
+                        label: c.name.clone(),
+                        detail: None,
+                        icon: "build-task",
+                        expandable: false,
+                    });
+                }
+            }
+        }
+    }
+    for (s, _) in subprojects(model, &project.path) {
+        project_rows(out, models, configs, root, open, dependencies, b, s, depth);
+    }
+}
+
+/// Every key that can be opened, for Expand All.
+pub fn all_keys(models: &[GradleModel], configs: &[RunConfig], root: &Path) -> HashSet<String> {
+    let mut open = HashSet::new();
+    loop {
+        let before = open.len();
+        for row in rows(models, configs, root, &open, &HashMap::new()) {
+            if row.expandable && !matches!(row.node, Node::Dependencies { .. }) {
+                open.insert(row.key);
+            }
+        }
+        if open.len() == before {
+            return open;
+        }
+    }
+}
+
+/// `:app:test` for a task of `:app`, `test` for one of the root project (`gradleTaskPath`).
+pub fn task_path(project: &GradleProject, task: &str) -> String {
+    if project.path == ":" { task.to_owned() } else { format!("{}:{task}", project.path) }
+}
+
+/// Whether one of the builds has a task named `test`: `-x test` fails a build without one (`gradleHasTestTask`).
+pub fn has_test_task(models: &[GradleModel]) -> bool {
+    models.iter().any(|m| m.projects.iter().any(|p| p.tasks.iter().any(|t| t.name == "test")))
+}
+
+/// Whether the command line already excludes the `test` task (`-x test`, `-xtest`, `--exclude-task test`).
+fn excludes_test(args: &[String]) -> bool {
+    args.iter().enumerate().any(|(i, a)| {
+        let value = if a == "-x" || a == "--exclude-task" {
+            args.get(i + 1).map(String::as_str)
+        } else if let Some(v) = a.strip_prefix("--exclude-task=") {
+            Some(v)
+        } else {
+            a.strip_prefix("-x")
+        };
+        value == Some("test")
+    })
+}
+
+/// The configuration that runs `tasks` of `project` (`gradleTaskConfig`): task names are made project paths, Offline adds
+/// `--offline` and Skip Tests `-x test`.
+pub fn task_config(
+    root: &Path,
+    model: &GradleModel,
+    project: &GradleProject,
+    tasks: &[String],
+    options: Options,
+    has_test: bool,
+) -> RunConfig {
+    let mut args: Vec<String> = tasks
+        .iter()
+        .map(|t| if t.starts_with('-') || t.starts_with(':') { t.clone() } else { task_path(project, t) })
+        .collect();
+    if options.offline && !args.iter().any(|a| a == "--offline") {
+        args.push("--offline".into());
+    }
+    if options.skip_tests && has_test && !excludes_test(tasks) {
+        args.extend(["-x".into(), "test".into()]);
+    }
+    let names: Vec<&str> = tasks.iter().filter(|t| !t.starts_with('-')).map(String::as_str).collect();
+    let is_test = !options.skip_tests
+        && names.iter().any(|t| {
+            let last = t.rsplit(':').next().unwrap_or(t);
+            matches!(last, "test" | "check" | "build" | "integrationTest")
+        });
+    let id = serde_json::to_string(&[&model.dir, &project.path]).unwrap_or_default();
+    RunConfig {
+        id: format!("gradle:task:{id}:{}", tasks.join(" ")),
+        name: format!("{} [{}]", project.name, names.join(",")),
+        kind: "gradle".into(),
+        command: if model.command.is_empty() { "gradle".into() } else { model.command.clone() },
+        args,
+        cwd: Some(root.join(&model.dir).into()),
+        env: BTreeMap::new(),
+        detected: false,
+        is_test,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    }
+}
+
+/// A saved configuration started from the tree, with the toggles applied (`withGradleOptions`).
+pub fn with_options(mut config: RunConfig, options: Options, has_test: bool) -> RunConfig {
+    if options.offline && !config.args.iter().any(|a| a == "--offline") {
+        config.args.push("--offline".into());
+    }
+    if options.skip_tests && has_test && !excludes_test(&config.args) {
+        config.args.extend(["-x".into(), "test".into()]);
+    }
+    config
+}
+
+/// What the Dependencies node of a project lists: the coordinates its build script declares and its catalog aliases.
+pub fn declared_dependencies(build_file: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(build_file) else { return Vec::new() };
+    let properties = ide_build::gradle::script_properties(&text);
+    let mut out: Vec<String> = ide_build::gradle::script_dependencies(&text, &properties)
+        .into_iter()
+        .map(|(g, a, v)| format!("{g}:{a}:{v}"))
+        .collect();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("//") {
+            continue;
+        }
+        let Some(open) = line.find('(') else { continue };
+        let config = &line[..open];
+        if config.is_empty()
+            || !config.chars().all(|c| c.is_ascii_alphanumeric())
+            || !config.ends_with(char::is_alphabetic)
+        {
+            continue;
+        }
+        let inner = line[open + 1..].trim_start();
+        let inner = inner.strip_prefix("platform(").unwrap_or(inner);
+        if let Some(alias) = inner.strip_prefix("libs.") {
+            let alias: String =
+                alias.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_')).collect();
+            if !alias.is_empty() {
+                out.push(format!("libs.{alias}"));
+            }
+        } else if let Some(rest) = inner.strip_prefix("project(") {
+            let path: String = rest
+                .trim_start_matches(['"', '\'', ':'])
+                .chars()
+                .take_while(|c| !matches!(c, '"' | '\'' | ')'))
+                .collect();
+            out.push(format!("project :{path}"));
+        }
+    }
+    let mut seen = HashSet::new();
+    out.retain(|d| seen.insert(d.clone()));
+    out
+}
+
+enum Sync {
+    Idle,
+    Running { request: RequestId, message: String },
+}
+
+pub struct GradlePanel {
+    workspace: WeakEntity<Workspace>,
+    backend: Backend,
+    root: Option<PathBuf>,
+    models: Vec<GradleModel>,
+    loaded: bool,
+    open: HashSet<String>,
+    selected: Option<String>,
+    dependencies: HashMap<String, Vec<String>>,
+    options: Options,
+    sync: Sync,
+    error: Option<String>,
+    menu: Option<(String, Point<Pixels>)>,
+    focus: FocusHandle,
+    _events: Subscription,
+}
+
+const MENU_RUN: usize = 0;
+const MENU_EDIT: usize = 1;
+const MENU_OPEN: usize = 2;
+const MENU_RELOAD: usize = 3;
+const MENU_UNLINK: usize = 4;
+
+impl GradlePanel {
+    pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
+        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &crate::backend::BackendEvent, cx| {
+            if let crate::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) = event {
+                this.load(cx);
+            }
+        });
+        Self {
+            workspace,
+            backend,
+            root: None,
+            models: Vec::new(),
+            loaded: false,
+            open: HashSet::new(),
+            selected: None,
+            dependencies: HashMap::new(),
+            options: Options::default(),
+            sync: Sync::Idle,
+            error: None,
+            menu: None,
+            focus: cx.focus_handle(),
+            _events: events,
+        }
+    }
+
+    /// The project is open: reads its builds and its toggles.
+    pub fn project_opened(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.options = load_options(&self.backend.dirs.data, &root);
+        self.root = Some(root);
+        self.models.clear();
+        self.open.clear();
+        self.dependencies.clear();
+        self.loaded = false;
+        self.load(cx);
+    }
+
+    /// The project became trusted: its builds can be read now.
+    pub fn trusted(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.load(cx);
+    }
+
+    pub fn options(&self) -> Options {
+        self.options
+    }
+
+    pub fn models(&self) -> &[GradleModel] {
+        &self.models
+    }
+
+    pub fn is_syncing(&self) -> bool {
+        matches!(self.sync, Sync::Running { .. })
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// The labels of the rows on screen, indented by two spaces a level.
+    pub fn visible_rows(&self, cx: &App) -> Vec<String> {
+        self.rows(cx).iter().map(|r| format!("{}{}", "  ".repeat(r.depth), r.label)).collect()
+    }
+
+    /// The key of the row of `task` of the project at `gradle_path`, once it is on screen.
+    pub fn task_key(&self, gradle_path: &str, task: &str, cx: &App) -> Option<String> {
+        self.rows(cx).into_iter().find_map(|r| match &r.node {
+            Node::Task { build, project, task: t }
+                if t == task && self.models[*build].projects[*project].path == gradle_path =>
+            {
+                Some(r.key)
+            }
+            _ => None,
+        })
+    }
+
+    fn configs(&self, cx: &App) -> Vec<RunConfig> {
+        self.workspace
+            .upgrade()
+            .map(|w| w.read(cx).run_bar().read(cx).run().read(cx).configs().to_vec())
+            .unwrap_or_default()
+    }
+
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        let root = self.root.clone().unwrap_or_default();
+        rows(&self.models, &self.configs(cx), &root, &self.open, &self.dependencies)
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        if self.root.is_none() {
+            return;
+        }
+        let task = self.backend.call_trusted(cx, |host, w| async move { ops::build::build_model(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(model) => this.set_model(model),
+                    Err(e) if this.models.is_empty() => this.error = Some(e.message),
+                    Err(_) => {}
+                }
+                this.loaded = true;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_model(&mut self, model: BuildModel) {
+        let first = self.models.is_empty();
+        self.models = model.gradle;
+        self.error = self.models.iter().find_map(|m| m.sync_error.clone());
+        self.dependencies.clear();
+        if first {
+            // The roots of the builds start open, as in IDEA.
+            for m in &self.models {
+                if let Some(p) = root_project(m) {
+                    self.open.insert(project_key(m, &m.projects[p]));
+                }
+            }
+        }
+    }
+
+    /// Reload Gradle Project: Gradle reads the builds again (`gradle.reload`); `build_dir` limits it to one build.
+    pub fn reload(&mut self, build_dir: Option<String>, cx: &mut Context<Self>) {
+        if self.is_syncing() {
+            return;
+        }
+        let request = RequestId::next();
+        let offline = self.options.offline;
+        self.sync = Sync::Running { request, message: "Reloading Gradle project\u{2026}".into() };
+        cx.notify();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<SyncProgress>();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(p) = rx.next().await {
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if let Sync::Running { message, .. } = &mut this.sync {
+                            *message = p.message;
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let progress = Channel::new(move |p| {
+                tx.unbounded_send(p).ok();
+            });
+            ops::build::build_sync(&host, &w, BuildTool::Gradle, request, offline, Vec::new(), build_dir, progress)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.sync = Sync::Idle;
+                match result {
+                    Ok(model) => this.set_model(model),
+                    Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                    Err(e) => this.error = Some(e.message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn cancel_reload(&mut self, cx: &mut Context<Self>) {
+        if let Sync::Running { request, .. } = self.sync {
+            ops::project::cancel_request(&self.backend.host, request);
+        }
+        cx.notify();
+    }
+
+    pub fn set_offline(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.options.offline = on;
+        self.save_options(cx);
+    }
+
+    pub fn set_skip_tests(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.options.skip_tests = on;
+        self.save_options(cx);
+    }
+
+    fn save_options(&mut self, cx: &mut Context<Self>) {
+        if let Some(root) = &self.root {
+            store_options(&self.backend.dirs.data, root, self.options);
+        }
+        cx.notify();
+    }
+
+    pub fn expand_all(&mut self, cx: &mut Context<Self>) {
+        let root = self.root.clone().unwrap_or_default();
+        self.open = all_keys(&self.models, &self.configs(cx), &root);
+        cx.notify();
+    }
+
+    pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.open.clear();
+        cx.notify();
+    }
+
+    /// Opens or closes the row `key`; the Dependencies of a project are read from its build script when first opened.
+    pub fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.open.remove(key) {
+            self.open.insert(key.to_owned());
+            if let Some(Row { node: Node::Dependencies { build, project }, .. }) =
+                self.rows(cx).into_iter().find(|r| r.key == key)
+                && !self.dependencies.contains_key(key)
+                && let Some(file) = self.build_file(build, project)
+            {
+                self.dependencies.insert(key.to_owned(), declared_dependencies(&file));
+            }
+        }
+        cx.notify();
+    }
+
+    fn build_file(&self, build: usize, project: usize) -> Option<PathBuf> {
+        let root = self.root.as_ref()?;
+        let p = self.models.get(build)?.projects.get(project)?;
+        Some(root.join(p.build_file.as_ref()?))
+    }
+
+    /// The configuration a row runs: a task, a task group's tasks are not run, a saved configuration with the toggles.
+    pub fn config_of(&self, key: &str, cx: &App) -> Option<RunConfig> {
+        let row = self.rows(cx).into_iter().find(|r| r.key == key)?;
+        let root = self.root.clone().unwrap_or_default();
+        let has_test = has_test_task(&self.models);
+        match row.node {
+            Node::Task { build, project, task } => {
+                let model = self.models.get(build)?;
+                Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options, has_test))
+            }
+            Node::Run { id } => {
+                let config = self.configs(cx).into_iter().find(|c| c.id == id)?;
+                Some(with_options(config, self.options, has_test))
+            }
+            _ => None,
+        }
+    }
+
+    /// Double-click or Run: the task (or configuration) of the row runs in the Run window.
+    pub fn run_row(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(config) = self.config_of(key, cx) else { return };
+        let Some(ws) = self.workspace.upgrade() else { return };
+        let run = ws.read(cx).run_bar().read(cx).run().clone();
+        run.update(cx, |r, cx| r.start(config, cx));
+        ws.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Run, cx));
+    }
+
+    /// Runs `line` (`build --info`) in the selected project, as Execute Gradle Task does.
+    pub fn run_line(&mut self, line: &str, cx: &mut Context<Self>) {
+        let tasks = crate::run::split_args(line);
+        if tasks.is_empty() {
+            return;
+        }
+        let (b, p) = self.selected_project(cx).unwrap_or((0, 0));
+        let Some(model) = self.models.get(b) else { return };
+        let Some(project) = model.projects.get(p) else { return };
+        let root = self.root.clone().unwrap_or_default();
+        let config = task_config(&root, model, project, &tasks, self.options, has_test_task(&self.models));
+        let Some(ws) = self.workspace.upgrade() else { return };
+        let run = ws.read(cx).run_bar().read(cx).run().clone();
+        run.update(cx, |r, cx| r.start(config, cx));
+        ws.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Run, cx));
+    }
+
+    fn selected_project(&self, cx: &App) -> Option<(usize, usize)> {
+        let key = self.selected.as_ref()?;
+        self.rows(cx).into_iter().find(|r| &r.key == key).and_then(|r| match r.node {
+            Node::Project { build, project }
+            | Node::Tasks { build, project }
+            | Node::Group { build, project, .. }
+            | Node::Task { build, project, .. }
+            | Node::Dependencies { build, project }
+            | Node::Dependency { build, project, .. } => Some((build, project)),
+            Node::Runs { build } => Some((build, root_project(self.models.get(build)?)?)),
+            Node::Run { .. } => None,
+        })
+    }
+
+    /// Edit Run Configuration of a task: the Run/Debug Configurations dialog with a new Gradle configuration for it.
+    pub fn edit_row(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut config) = self.config_of(key, cx) else { return };
+        if !config.id.starts_with("user:") && config.id.starts_with("gradle:task:") {
+            config.id = format!(
+                "user:{:x}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+            );
+        }
+        let Some(ws) = self.workspace.upgrade() else { return };
+        let bar = ws.read(cx).run_bar().clone();
+        bar.update(cx, |b, cx| b.edit_with(config, window, cx));
+    }
+
+    fn open_build_file(&mut self, build: usize, project: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.build_file(build, project) else { return };
+        if let Some(ws) = self.workspace.upgrade() {
+            ws.update(cx, |w, cx| w.open_file(file, None, window, cx));
+        }
+    }
+
+    /// Link Gradle Project: a folder with a Gradle build is imported next to the others.
+    pub fn link(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let path = dir.display().to_string();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ops::build::gradle_link_projects(&host, &w, vec![path]).await
+        });
+        self.apply_model(task, cx);
+    }
+
+    /// Unlink Gradle Project: the build is no longer imported; its files and saved configurations stay.
+    pub fn unlink(&mut self, build: usize, cx: &mut Context<Self>) {
+        let Some(model) = self.models.get(build) else { return };
+        let root = self.root.clone().unwrap_or_default();
+        let path = root.join(&model.dir).display().to_string();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ops::build::gradle_unlink_projects(&host, &w, vec![path]).await
+        });
+        self.apply_model(task, cx);
+    }
+
+    fn apply_model(&mut self, task: Task<ide_core::IdeResult<BuildModel>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(model) => this.set_model(model),
+                    Err(e) => this.error = Some(e.message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn pick_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Link".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.link(path, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn on_menu(&mut self, id: usize, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let node = self.rows(cx).into_iter().find(|r| r.key == key).map(|r| r.node);
+        match (id, node) {
+            (MENU_RUN, _) => self.run_row(&key, cx),
+            (MENU_EDIT, _) => self.edit_row(&key, window, cx),
+            (MENU_OPEN, Some(Node::Project { build, project })) => self.open_build_file(build, project, window, cx),
+            (MENU_RELOAD, Some(Node::Project { build, .. })) => {
+                let dir = self.models.get(build).map(|m| m.dir.clone());
+                self.reload(dir, cx)
+            }
+            (MENU_UNLINK, Some(Node::Project { build, .. })) => self.unlink(build, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
+        use crate::ctxpop::Row as R;
+        let Some(row) = self.rows(cx).into_iter().find(|r| r.key == key) else { return Vec::new() };
+        match row.node {
+            Node::Task { .. } | Node::Run { .. } => {
+                vec![R::item(MENU_RUN, "Run"), R::item(MENU_EDIT, "Modify Run Configuration\u{2026}")]
+            }
+            Node::Project { build, project } => {
+                let is_root = self.models.get(build).and_then(root_project) == Some(project);
+                let mut rows = vec![R::item(MENU_OPEN, "Open Gradle Config")];
+                if is_root {
+                    rows.push(R::item(MENU_RELOAD, "Reload Gradle Project"));
+                }
+                if is_root {
+                    rows.push(R::Sep);
+                    rows.push(R::item(MENU_UNLINK, "Unlink Gradle Project"));
+                }
+                rows
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn row_element(&self, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let p = *theme::palette(cx);
+        let key = row.key.clone();
+        let selected = self.selected.as_deref() == Some(key.as_str());
+        let open = self.open.contains(&key);
+        let label = row.label.clone();
+        let runnable = matches!(row.node, Node::Task { .. } | Node::Run { .. });
+        let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key.clone());
+        div()
+            .id(SharedString::from(format!("gradle-row-{key}")))
+            .debug_selector(move || format!("gradle-row-{label}"))
+            .w_full()
+            .h(metrics::row())
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .pl(px(6. + 16. * row.depth as f32))
+            .pr(px(8.))
+            .rounded(metrics::control_radius())
+            .cursor_pointer()
+            .when(selected, |d| d.bg(p.selected))
+            .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
+            .child(div().id(SharedString::from(format!("gradle-fold-{key}"))).size(px(14.)).flex_none().when(
+                row.expandable,
+                |d| {
+                    d.child(icons::icon_tinted(
+                        if open { "chevron-down" } else { "chevron-right" },
+                        px(12.),
+                        Some(p.fg_muted),
+                        cx,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle(&k1, cx);
+                        cx.stop_propagation();
+                    }))
+                },
+            ))
+            .child(icons::icon(row.icon, metrics::ICON, cx))
+            .child(div().flex_none().child(row.label.clone()))
+            .children(
+                row.detail
+                    .clone()
+                    .map(|d| div().truncate().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(d)),
+            )
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                this.selected = Some(k2.clone());
+                window.focus(&this.focus, cx);
+                if e.click_count() >= 2 {
+                    if runnable {
+                        this.run_row(&k2, cx);
+                    } else {
+                        this.toggle(&k2, cx);
+                    }
+                }
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.selected = Some(k3.clone());
+                    if !this.menu_rows(&k3, cx).is_empty() {
+                        this.menu = Some((k4.clone(), e.position));
+                    }
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rows(cx);
+        let at = self.selected.as_ref().and_then(|k| rows.iter().position(|r| &r.key == k));
+        match e.keystroke.key.as_str() {
+            "down" => {
+                let next = at.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1)));
+                self.selected = rows.get(next).map(|r| r.key.clone());
+            }
+            "up" => {
+                let next = at.map_or(0, |i| i.saturating_sub(1));
+                self.selected = rows.get(next).map(|r| r.key.clone());
+            }
+            "right" => {
+                if let Some(r) = at.and_then(|i| rows.get(i)).filter(|r| r.expandable && !self.open.contains(&r.key)) {
+                    let key = r.key.clone();
+                    self.toggle(&key, cx);
+                }
+            }
+            "left" => {
+                if let Some(r) = at.and_then(|i| rows.get(i)) {
+                    if self.open.contains(&r.key) {
+                        let key = r.key.clone();
+                        self.toggle(&key, cx);
+                    } else if let Some(parent) = rows[..at.unwrap_or(0)].iter().rev().find(|p| p.depth < r.depth) {
+                        self.selected = Some(parent.key.clone());
+                    }
+                }
+            }
+            "enter" => {
+                if let Some(r) = at.and_then(|i| rows.get(i)) {
+                    let key = r.key.clone();
+                    if matches!(r.node, Node::Task { .. } | Node::Run { .. }) {
+                        self.run_row(&key, cx);
+                    } else {
+                        self.toggle(&key, cx);
+                    }
+                }
+            }
+            _ => return,
+        }
+        let _ = window;
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl Focusable for GradlePanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for GradlePanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let syncing = self.is_syncing();
+        let options = self.options;
+        let has_run = self.selected.as_ref().is_some_and(|k| self.config_of(k, cx).is_some());
+        let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool, enabled: bool| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .size(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(metrics::control_radius())
+                .when(on, |d| d.bg(p.selected))
+                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.toolbar_hover)))
+                .when(!enabled, |d| d.opacity(0.4))
+                .child(icons::icon(icon, metrics::ICON, cx))
+                .tooltip(theme::tooltip(tip.to_owned()))
+        };
+        let sep = || div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(cx.theme().border);
+        let toolbar = div()
+            .flex_none()
+            .h(px(28.))
+            .px_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(if syncing {
+                button("gradle-cancel", "stop", "Cancel Reload", false, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_reload(cx)))
+            } else {
+                button("gradle-reload", "refresh", "Reload All Gradle Projects", false, self.root.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.reload(None, cx)))
+            })
+            .child(
+                button("gradle-link", "plus", "Link Gradle Project\u{2026}", false, true)
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_link(window, cx))),
+            )
+            .child(sep())
+            .child(button("gradle-run", "run", "Run Gradle Task", false, has_run).when(has_run, |d| {
+                d.on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(key) = this.selected.clone() {
+                        this.run_row(&key, cx);
+                    }
+                }))
+            }))
+            .child(
+                button("gradle-offline", "build-offline", "Toggle Offline Mode", options.offline, true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_offline(!options.offline, cx))),
+            )
+            .child(
+                button("gradle-skip-tests", "skip-tests", "Toggle 'Skip Tests' Mode", options.skip_tests, true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_skip_tests(!options.skip_tests, cx))),
+            )
+            .child(sep())
+            .child(
+                button("gradle-expand", "expand-all", "Expand All", false, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.expand_all(cx))),
+            )
+            .child(
+                button("gradle-collapse", "collapse-all", "Collapse All", false, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+            );
+        let banner = match &self.sync {
+            Sync::Running { message, .. } => Some((message.clone(), false)),
+            Sync::Idle => self.error.clone().map(|e| (e, true)),
+        };
+        let banner = banner.map(|(text, error)| {
+            div()
+                .id("gradle-banner")
+                .debug_selector(|| "gradle-banner".into())
+                .flex_none()
+                .px_2()
+                .py_1()
+                .text_size(metrics::FS_SMALL)
+                .when(error, |d| d.text_color(p.danger))
+                .when(!error, |d| d.text_color(p.fg_muted))
+                .max_h(px(80.))
+                .overflow_y_scroll()
+                .child(text.lines().next().unwrap_or_default().to_owned())
+        });
+        let rows = self.rows(cx);
+        let body = if rows.is_empty() {
+            let text = if !self.loaded {
+                "Loading\u{2026}"
+            } else {
+                "There are no linked Gradle projects. Use Link Gradle Project to import a build."
+            };
+            div().id("gradle-empty").p(px(12.)).text_color(p.fg_muted).child(text).into_any_element()
+        } else {
+            div()
+                .id("gradle-rows")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .children(rows.iter().map(|r| self.row_element(r, cx)))
+                .into_any_element()
+        };
+        let menu = self.menu.clone().map(|(key, at)| {
+            let rows = self.menu_rows(&key, cx);
+            let panel = cx.entity();
+            let close = cx.entity();
+            crate::ctxpop::menu(
+                "gradle-menu",
+                at,
+                &rows,
+                move |id| {
+                    let (panel, key) = (panel.clone(), key.clone());
+                    Box::new(move |_, window, cx| {
+                        panel.update(cx, |this, cx| this.on_menu(id, key.clone(), window, cx))
+                    })
+                },
+                move |_, cx| {
+                    close.update(cx, |this, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    })
+                },
+                cx,
+            )
+            .into_any_element()
+        });
+        div()
+            .id("gradle-panel")
+            .key_context("GradlePanel")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|this, _: &ReloadGradle, _, cx| this.reload(None, cx)))
+            .on_action(cx.listener(|this, _: &ToggleGradleOffline, _, cx| {
+                let on = !this.options.offline;
+                this.set_offline(on, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleGradleSkipTests, _, cx| {
+                let on = !this.options.skip_tests;
+                this.set_skip_tests(on, cx)
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .children(banner)
+            .child(body)
+            .children(menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn task(group: &str, name: &str) -> GradleTask {
+        GradleTask { name: name.into(), group: group.into(), description: None }
+    }
+
+    fn project(path: &str, name: &str, build: Option<&str>) -> GradleProject {
+        GradleProject {
+            path: path.into(),
+            name: name.into(),
+            dir: name.into(),
+            build_file: Some(format!("{name}/build.gradle.kts")),
+            tasks: vec![task("verification", "test"), task("build", "build"), task("", "custom")],
+            resolvable_configurations: None,
+            build: build.map(Into::into),
+        }
+    }
+
+    fn model() -> GradleModel {
+        GradleModel {
+            dir: String::new(),
+            projects: vec![
+                GradleProject {
+                    dir: String::new(),
+                    build_file: Some("build.gradle.kts".into()),
+                    ..project(":", "shop", None)
+                },
+                project(":app", "app", None),
+                project(":core:model", "model", None),
+                project(":lib", "lib", Some(":lib")),
+                project(":lib:util", "util", Some(":lib")),
+            ],
+            command: "/p/gradlew".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modules_nest_by_path_and_an_included_build_is_a_nested_node() {
+        let m = model();
+        let open: HashSet<String> = all_keys(std::slice::from_ref(&m), &[], Path::new("/p"))
+            .into_iter()
+            .filter(|k| !k.ends_with(":tasks"))
+            .collect();
+        let got: Vec<(usize, String, Option<String>)> =
+            rows(std::slice::from_ref(&m), &[], Path::new("/p"), &open, &HashMap::new())
+                .into_iter()
+                .filter(|r| matches!(r.node, Node::Project { .. }))
+                .map(|r| (r.depth, r.label, r.detail))
+                .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, "shop".into(), None),
+                (1, "app".into(), None),
+                (1, "model".into(), None),
+                (1, "lib".into(), Some("included build".into())),
+                (2, "util".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn task_groups_are_alphabetical_with_other_last() {
+        let m = model();
+        let groups: Vec<String> = task_groups(&m.projects[1]).into_iter().map(|(g, _)| g).collect();
+        assert_eq!(groups, ["build", "verification", "other"]);
+    }
+
+    #[test]
+    fn a_module_task_runs_by_its_path_with_the_toggles() {
+        let m = model();
+        let plain = task_config(Path::new("/p"), &m, &m.projects[1], &["test".into()], Options::default(), true);
+        assert_eq!(plain.args, ["app:test".replace("app", ":app")]);
+        assert_eq!(plain.command, "/p/gradlew");
+        assert!(plain.is_test);
+        assert_eq!(plain.name, "app [test]");
+        let offline = Options { offline: true, skip_tests: true };
+        let c = task_config(Path::new("/p"), &m, &m.projects[0], &["build".into()], offline, true);
+        assert_eq!(c.args, ["build", "--offline", "-x", "test"]);
+        assert!(!c.is_test);
+        let none = task_config(Path::new("/p"), &m, &m.projects[0], &["build".into()], offline, false);
+        assert_eq!(none.args, ["build", "--offline"]);
+        let excluded =
+            task_config(Path::new("/p"), &m, &m.projects[0], &["build".into(), "-xtest".into()], offline, true);
+        assert_eq!(excluded.args, ["build", "-xtest", "--offline"]);
+    }
+
+    #[test]
+    fn saved_configurations_belong_to_the_innermost_build() {
+        let outer =
+            GradleModel { dir: String::new(), projects: vec![project(":", "shop", None)], ..Default::default() };
+        let inner =
+            GradleModel { dir: "tools".into(), projects: vec![project(":", "tools", None)], ..Default::default() };
+        let config = |id: &str, cwd: &str| RunConfig {
+            id: id.into(),
+            name: id.into(),
+            kind: "gradle".into(),
+            command: "gradle".into(),
+            args: vec![],
+            cwd: Some(PathBuf::from(cwd).into()),
+            env: BTreeMap::new(),
+            detected: false,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let configs = [config("a", "/p"), config("b", "/p/tools")];
+        let models = [outer, inner];
+        let ids =
+            |b| run_configs(b, &models, &configs, Path::new("/p")).iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(0), ["a"]);
+        assert_eq!(ids(1), ["b"]);
+    }
+
+    #[test]
+    fn declared_dependencies_lists_coordinates_aliases_and_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("build.gradle.kts");
+        std::fs::write(
+            &file,
+            "dependencies {\n    implementation(\"io.ktor:ktor-client-core:2.3.0\")\n    implementation(libs.kotlinx.coroutines)\n    testImplementation(project(\":core:model\"))\n    // implementation(libs.ignored)\n}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            declared_dependencies(&file),
+            ["io.ktor:ktor-client-core:2.3.0", "libs.kotlinx.coroutines", "project :core:model"]
+        );
+    }
+
+    #[test]
+    fn options_are_kept_per_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let on = Options { offline: true, skip_tests: false };
+        store_options(dir.path(), Path::new("/a"), on);
+        assert_eq!(load_options(dir.path(), Path::new("/a")), on);
+        assert_eq!(load_options(dir.path(), Path::new("/b")), Options::default());
+    }
+}

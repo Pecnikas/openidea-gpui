@@ -118,11 +118,12 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Gradle,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -136,6 +137,7 @@ impl ToolId {
         ToolId::Todo,
         ToolId::Git,
         ToolId::Hierarchy,
+        ToolId::Gradle,
     ];
 
     pub fn label(self) -> &'static str {
@@ -153,6 +155,7 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Gradle => "Gradle",
         }
     }
 
@@ -166,7 +169,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        self == ToolId::Hierarchy
+        matches!(self, ToolId::Hierarchy | ToolId::Gradle)
     }
 
     /// The icon of the tool window's stripe button.
@@ -185,6 +188,7 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Gradle => "toolwindow-gradle",
         }
     }
 
@@ -210,7 +214,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Gradle => None,
         }
     }
 }
@@ -246,6 +250,7 @@ pub struct Workspace {
     tree: Entity<Tree>,
     editors: Entity<EditorArea>,
     build: Entity<crate::build::BuildPanel>,
+    gradle: Entity<crate::gradle::GradlePanel>,
     term: Entity<TermPanel>,
     overlay: Entity<Overlay>,
     run_bar: Entity<RunBar>,
@@ -327,6 +332,7 @@ impl Workspace {
         let run = cx.new(|cx| Run::new(weak.clone(), backend.clone(), cx));
         let term = cx.new(|cx| TermPanel::new(weak.clone(), backend.clone(), cx));
         let build = cx.new(|cx| crate::build::BuildPanel::new(weak.clone(), backend.clone(), cx));
+        let gradle = cx.new(|cx| crate::gradle::GradlePanel::new(weak.clone(), backend.clone(), cx));
         let run_bar = cx.new(|cx| RunBar::new(run.clone(), weak.clone(), debugger.clone(), window, cx));
         let quick = cx.new(|cx| QuickOpen::new(backend.clone(), intel.clone(), window, cx));
         quick.update(cx, |q, _| {
@@ -380,6 +386,7 @@ impl Workspace {
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
+            (ToolId::Gradle, gradle.clone().into()),
             (ToolId::Run, run.clone().into()),
             (
                 ToolId::Debug,
@@ -601,6 +608,7 @@ impl Workspace {
             overlay,
             run_bar,
             build,
+            gradle,
             term,
             side_split: cx.new(|_| ResizableState::default()),
             low_split: cx.new(|_| ResizableState::default()),
@@ -708,6 +716,10 @@ impl Workspace {
 
     pub fn build(&self) -> &Entity<crate::build::BuildPanel> {
         &self.build
+    }
+
+    pub fn gradle(&self) -> &Entity<crate::gradle::GradlePanel> {
+        &self.gradle
     }
 
     pub fn editors(&self) -> &Entity<EditorArea> {
@@ -1747,6 +1759,11 @@ impl Workspace {
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
                         this.restore_session(&root, window, cx);
+                        // As in IDEA, a Gradle project shows the Gradle stripe button.
+                        if crate::backend::is_gradle(&root) {
+                            this.pinned.insert(ToolId::Gradle);
+                        }
+                        this.gradle.update(cx, |g, cx| g.project_opened(root.clone(), cx));
                         this.session_root = Some(root);
                         for file in file.into_iter().chain(std::mem::take(&mut this.pending)) {
                             this.open_file(file, None, window, cx);
@@ -1826,6 +1843,8 @@ impl Workspace {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
                         p.trusted = true;
                     }
+                    // The build model is read for a trusted project only.
+                    this.gradle.update(cx, |g, cx| g.trusted(cx));
                     cx.notify();
                 }
                 Err(e) => this.notify(Level::Error, format!("Cannot trust the project: {}", e.message), cx),

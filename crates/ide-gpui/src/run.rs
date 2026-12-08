@@ -30,7 +30,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeEvent, Pos, RunId};
 use ide_host::ops::{self, Channel};
-use ide_run::import::split_args;
+pub use ide_run::import::split_args;
 use ide_run::{OutputChunk, RunConfig};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -1517,6 +1517,16 @@ impl RunBar {
     /// Opens the editor dialog on the selected configuration, or on a blank one.
     pub fn edit(&mut self, blank: bool, window: &mut Window, cx: &mut Context<Self>) {
         let base = if blank { None } else { self.run.read(cx).selected_config().cloned() };
+        self.edit_base(base, window, cx);
+    }
+
+    /// The Run/Debug Configurations dialog with `config` (new or saved) in the form, as the Gradle and test trees'
+    /// Modify Run Configuration opens it.
+    pub fn edit_with(&mut self, config: RunConfig, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_base(Some(config), window, cx);
+    }
+
+    fn edit_base(&mut self, base: Option<RunConfig>, window: &mut Window, cx: &mut Context<Self>) {
         let templates = self.run.read(cx).templates.clone();
         let all = self.run.read(cx).configs().to_vec();
         let bar = cx.entity();
