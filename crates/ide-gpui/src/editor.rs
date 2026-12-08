@@ -5824,7 +5824,7 @@ impl EditorArea {
     /// Shows `tab` in front: the tab with its key wherever it is (its view replaced by the new one), else a new tab in the
     /// focused group.
     pub fn open_view(&mut self, tab: ViewTab, cx: &mut Context<Self>) {
-        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view };
+        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view, mark: None };
         let (gi, i) = match self.find_extra(&extra.key) {
             Some((gi, i)) => {
                 self.groups[gi].extras[i] = extra;
