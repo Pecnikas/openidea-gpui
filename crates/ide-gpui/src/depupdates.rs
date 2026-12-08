@@ -118,6 +118,22 @@ impl Fix {
         format!("Change to {}", update.replacement)
     }
 
+    fn action(update: &Update) -> lsp_types::CodeAction {
+        lsp_types::CodeAction {
+            title: Self::title(update),
+            kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+            is_preferred: Some(true),
+            data: Some(update.range.start.into()),
+            ..Default::default()
+        }
+    }
+
+    /// The update an action was made for: two dependencies can share the same "Change to X" title.
+    fn pick<'a>(items: &'a [Update], action: &lsp_types::CodeAction) -> Option<&'a Update> {
+        let start = action.data.as_ref()?.as_u64()? as usize;
+        items.iter().find(|u| u.range.start == start)
+    }
+
     pub fn install(view: WeakEntity<DocView>, state: &mut EditorState) {
         state.lsp_mut().code_action_providers.push(std::rc::Rc::new(Fix { view }));
     }
@@ -142,12 +158,7 @@ impl CodeActionProvider for Fix {
             .items
             .iter()
             .filter(|u| u.range.start <= range.end && range.start <= u.range.end)
-            .map(|u| lsp_types::CodeAction {
-                title: Self::title(u),
-                kind: Some(lsp_types::CodeActionKind::QUICKFIX),
-                is_preferred: Some(true),
-                ..Default::default()
-            })
+            .map(Self::action)
             .collect();
         Task::ready(Ok(actions))
     }
@@ -164,7 +175,7 @@ impl CodeActionProvider for Fix {
         // The kit calls this inside `state.update`: the edit waits for the next turn.
         window.spawn(cx, async move |cx| {
             view.update_in(cx, |v, window, cx| {
-                let found = v.updates.items.iter().find(|u| Self::title(u) == action.title).cloned();
+                let found = Self::pick(&v.updates.items, &action).cloned();
                 let Some(update) = found else { return };
                 let text = v.state.read(cx).text().clone();
                 if update.range.end > text.len() {
@@ -191,5 +202,18 @@ mod tests {
         assert!(applies(Path::new("/p/gradle/libs.versions.toml")));
         assert!(!applies(Path::new("/p/Cargo.toml")));
         assert!(!applies(Path::new("/p/src/Main.kt")));
+    }
+
+    #[test]
+    fn an_action_changes_its_own_dependency_when_titles_match() {
+        let update = |start| Update {
+            range: start..start + 5,
+            package: "p".into(),
+            latest: "3.0.1".into(),
+            replacement: "3.0.1".into(),
+        };
+        let items = vec![update(10), update(40)];
+        let action = Fix::action(&items[1]);
+        assert_eq!(Fix::pick(&items, &action), Some(&items[1]));
     }
 }

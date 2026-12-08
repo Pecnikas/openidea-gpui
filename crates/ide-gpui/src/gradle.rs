@@ -692,6 +692,11 @@ impl GradlePanel {
 
     /// The configuration a row runs: a task, a task group's tasks are not run, a saved configuration with the toggles.
     pub fn config_of(&self, key: &str, cx: &App) -> Option<RunConfig> {
+        self.config_with(key, true, cx)
+    }
+
+    /// `config_of`, optionally without the toggles added to a saved configuration (Edit must not persist them).
+    fn config_with(&self, key: &str, options: bool, cx: &App) -> Option<RunConfig> {
         let row = self.rows(cx).into_iter().find(|r| r.key == key)?;
         let root = self.root.clone().unwrap_or_default();
         let has_test = has_test_task(&self.models);
@@ -702,7 +707,7 @@ impl GradlePanel {
             }
             Node::Run { id } => {
                 let config = self.configs(cx).into_iter().find(|c| c.id == id)?;
-                Some(with_options(config, self.options, has_test))
+                Some(if options { with_options(config, self.options, has_test) } else { config })
             }
             _ => None,
         }
@@ -750,7 +755,7 @@ impl GradlePanel {
 
     /// Edit Run Configuration of a task: the Run/Debug Configurations dialog with a new Gradle configuration for it.
     pub fn edit_row(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut config) = self.config_of(key, cx) else { return };
+        let Some(mut config) = self.config_with(key, false, cx) else { return };
         if !config.id.starts_with("user:") && config.id.starts_with("gradle:task:") {
             config.id = format!(
                 "user:{:x}",
