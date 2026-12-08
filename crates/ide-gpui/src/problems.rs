@@ -25,6 +25,12 @@ pub fn distinct(files: Vec<(PathBuf, Vec<Diagnostic>)>) -> Vec<(PathBuf, Vec<Dia
         .collect()
 }
 
+/// Whether the problem at `line` of `path` was reported for an older text of its open tab: an edit since touched
+/// its line or changed the line count above it. The next analysis brings it up to date.
+pub fn out_of_date(editors: &EditorArea, path: &Path, line: u32, cx: &App) -> bool {
+    editors.tabs().iter().any(|t| t.read(cx).path == path && !t.read(cx).diagnostic_current(line))
+}
+
 /// Errors and warnings over every file, each problem once.
 pub fn counts(intel: &Intel) -> (usize, usize) {
     intel.counts()
@@ -46,6 +52,7 @@ const OPTION_SEVERITY: usize = 1;
 const OPTION_NAME: usize = 2;
 const OPTION_PREVIEW: usize = 3;
 const OPTION_AUTOSCROLL: usize = 4;
+const OPTION_TSC_WATCH: usize = 5;
 
 /// Rows drawn; the rest is counted in the header.
 const MAX_ROWS: usize = 500;
@@ -214,6 +221,31 @@ impl ProblemsPanel {
             Opt::Autoscroll => &mut o.autoscroll,
         };
         *flag = !*flag;
+        cx.notify();
+    }
+
+    /// Problems › TypeScript project errors: the project's own `tsc --watch` (a project setting).
+    pub fn tsc_watch(&self) -> bool {
+        self.backend
+            .host
+            .project(&self.backend.window)
+            .is_ok_and(|p| p.settings.effective().languages.typescript.watch_problems)
+    }
+
+    pub fn set_tsc_watch(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(
+                    &host,
+                    &w,
+                    Project,
+                    "languages.typescript.watchProblems".into(),
+                    on.to_string(),
+                )
+                .map(drop)
+            })
+            .detach();
         cx.notify();
     }
 
@@ -421,6 +453,7 @@ impl Render for ProblemsPanel {
                         cx.notify()
                     })),
             );
+        let tsc_watch = self.menu.is_some() && self.tsc_watch();
         let menu = self.menu.map(|at| {
             let rows = vec![
                 ctxpop::Row::item(OPTION_SORT, "Sort By").when(false),
@@ -429,6 +462,10 @@ impl Render for ProblemsPanel {
                 ctxpop::Row::Sep,
                 ctxpop::Row::item(OPTION_PREVIEW, "Show Preview").active(o.preview),
                 ctxpop::Row::item(OPTION_AUTOSCROLL, "Autoscroll to Source").active(o.autoscroll),
+                ctxpop::Row::Sep,
+                ctxpop::Row::item(OPTION_TSC_WATCH, "TypeScript Project Errors (tsc --watch)")
+                    .active(tsc_watch)
+                    .when(root.is_some()),
             ];
             let (pick, close) = (cx.entity(), cx.entity());
             ctxpop::menu(
@@ -440,6 +477,9 @@ impl Render for ProblemsPanel {
                     Box::new(move |_, _, cx| {
                         panel.update(cx, |this, cx| {
                             this.menu = None;
+                            if id == OPTION_TSC_WATCH {
+                                return this.set_tsc_watch(!tsc_watch, cx);
+                            }
                             let opt = match id {
                                 OPTION_SEVERITY => Opt::BySeverity,
                                 OPTION_NAME => Opt::ByName,
@@ -523,6 +563,7 @@ impl Render for ProblemsPanel {
                     Severity::Warning => warning,
                     _ => muted,
                 };
+                let old = out_of_date(self.editors.read(cx), &path, d.range.start.line, cx);
                 let open = |pos: Pos, target: PathBuf| {
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
@@ -541,7 +582,24 @@ impl Render for ProblemsPanel {
                         .hover(|s| s.bg(list_hover))
                         .when(self.selected.as_ref() == Some(&(path.clone(), d.range.start)), |s| s.bg(p.selected))
                         .child(div().text_color(colour).child(mark(d.severity)))
-                        .child(div().flex_1().truncate().child(d.message.lines().next().unwrap_or_default().to_owned()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .when(old, |d| d.text_color(muted))
+                                .child(d.message.lines().next().unwrap_or_default().to_owned()),
+                        )
+                        .when(old, |row| {
+                            row.child(
+                                div()
+                                    .id(("problem-old", n * 100_000 + i))
+                                    .debug_selector(|| "problem-out-of-date".to_owned())
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child("out of date")
+                                    .tooltip(theme::tooltip("The file changed here since it was analysed")),
+                            )
+                        })
                         .child(div().text_color(muted).child(format!(
                             "{}:{}",
                             d.range.start.line + 1,

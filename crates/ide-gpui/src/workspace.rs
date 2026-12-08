@@ -488,7 +488,7 @@ impl Workspace {
                     this.save_session(cx);
                 }
             }),
-            cx.observe_keystrokes(|this, _, _, _| this.double_shift.key()),
+            cx.observe_keystrokes(|this, ev, _, _| this.double_shift.key(&ev.keystroke.key)),
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
@@ -1365,8 +1365,9 @@ impl Workspace {
         match event {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
-                if let Some(a) = Backend::appearance(cx) {
-                    let setting = theme::Setting::from(&a);
+                crate::settings::keymap::sync(cx);
+                if let Some(all) = Backend::settings(cx) {
+                    let setting = theme::Setting::from_settings(&all);
                     if setting != *cx.global::<theme::Setting>() {
                         let compact = setting.compact_mode != theme::compact();
                         theme::set_setting(setting, cx.window_appearance() == WindowAppearance::Dark, cx);
@@ -1382,6 +1383,11 @@ impl Workspace {
                     }
                 }
             }
+            // A language server shows a file (vtsls' project configuration and server log) or a web page.
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, .. }) => match path {
+                Some(path) => self.open_file(path.to_path_buf(), selection.map(|s| s.start), window, cx),
+                None => cx.open_url(uri),
+            },
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
@@ -1986,7 +1992,7 @@ impl Workspace {
             .justify_between()
             .pl(px(12.))
             .pr(px(8.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_strong)
             .on_mouse_down(
                 MouseButton::Left,
@@ -2069,7 +2075,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(p.frame)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
@@ -2598,7 +2604,7 @@ impl Render for Workspace {
                     ))
                     .children(right_strip),
             )
-            .child(self.status_bar.clone())
+            .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)

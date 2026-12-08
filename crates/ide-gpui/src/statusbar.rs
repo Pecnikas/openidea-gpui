@@ -164,6 +164,8 @@ pub struct StatusBar {
     open: Option<Item>,
     more: bool,
     schema: Option<SchemaInfo>,
+    /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
+    typescript: Option<String>,
     _subscription: Subscription,
 }
 
@@ -221,6 +223,7 @@ impl StatusBar {
             open: None,
             more: false,
             schema: None,
+            typescript: None,
             _subscription: subscription,
         }
     }
@@ -275,7 +278,34 @@ impl StatusBar {
 
     pub fn toggle(&mut self, item: Item, cx: &mut Context<Self>) {
         self.open = if self.open == Some(item) { None } else { Some(item) };
+        if self.open == Some(Item::Servers) {
+            self.ask_typescript_version(cx);
+        }
         cx.notify();
+    }
+
+    /// The TypeScript version shown in the servers popup, when the active file is served by vtsls.
+    pub fn typescript_version(&self) -> Option<&str> {
+        self.typescript.as_deref()
+    }
+
+    fn ask_typescript_version(&mut self, cx: &mut Context<Self>) {
+        self.typescript = None;
+        let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
+        let doc = view.read(cx).doc;
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(version) = task.await {
+                this.update(cx, |this, cx| {
+                    this.typescript = Some(version);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn set_bom(&mut self, has_bom: bool, cx: &mut Context<Self>) {
@@ -676,6 +706,7 @@ impl StatusBar {
         };
         Some(match item {
             Item::Servers => {
+                let is_typescript = self.view(cx).is_some_and(|v| v.read(cx).is_typescript());
                 let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
                 frame(260., cx)
@@ -694,6 +725,36 @@ impl StatusBar {
                             .py(px(4.))
                             .child(text)
                     }))
+                    .when(is_typescript, |d| {
+                        let version = match &self.typescript {
+                            Some(version) => format!("TypeScript {version}"),
+                            None => "TypeScript".to_owned(),
+                        };
+                        d.child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(version))
+                            .child(
+                                row("servers-ts-restart".into(), "Restart TypeScript Service".into(), false, cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close(cx);
+                                        if let Some(view) = this.view(cx) {
+                                            view.update(cx, |v, cx| v.restart_typescript(window, cx));
+                                        }
+                                    })),
+                            )
+                            .child(row("servers-ts-log".into(), "Open TS Server Log".into(), false, cx).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.close(cx);
+                                    if let Some(view) = this.view(cx) {
+                                        view.update(cx, |v, cx| {
+                                            v.open_typescript_file(
+                                                ide_lsp::types::TypeScriptFile::ServerLog,
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                }),
+                            ))
+                    })
                     .into_any_element()
             }
             Item::LineEnding => {
@@ -820,7 +881,7 @@ impl StatusBar {
                             .children(
                                 t.message
                                     .clone()
-                                    .map(|m| div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(m)),
+                                    .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
                             .child(
                                 div()
@@ -874,7 +935,7 @@ pub fn text_width(window: &Window, text: &str) -> f32 {
         underline: None,
         strikethrough: None,
     };
-    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::FS_UI, &[run], None).width)
+    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::fs_ui(), &[run], None).width)
 }
 
 fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
@@ -1015,7 +1076,7 @@ impl Render for StatusBar {
             .h(metrics::statusbar())
             .px(px(10.))
             .gap(px(4.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_muted)
             .child(crumb_row)
             .child(div().flex_1().min_w_0())
