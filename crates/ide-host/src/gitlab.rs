@@ -415,14 +415,6 @@ pub struct ShareRequest {
     pub remote: String,
 }
 
-fn committer_known(root: &Path) -> bool {
-    std::process::Command::new("git")
-        .args(["var", "GIT_COMMITTER_IDENT"])
-        .current_dir(root)
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
 /// Creates the project on the server, adds it as `remote` and pushes the current branch with its
 /// upstream set. A folder that is not a repository yet becomes one, and a repository without
 /// commits gets an initial commit of its files (those `.gitignore` does not exclude). A folder
@@ -475,12 +467,12 @@ pub async fn share(
             }
         }
         if existing.as_ref().is_none_or(|r| r.head().is_ok_and(|(_, c)| c.is_none())) {
-            if !committer_known(&prepared.root) {
-                return Err(IdeError::invalid("Set user.name and user.email in Git first: sharing makes the first commit"));
-            }
             let has_files = std::fs::read_dir(&prepared.root)?.flatten().any(|e| e.file_name() != ".git");
             if !has_files {
                 return Err(IdeError::invalid("the folder is empty: add a file to share"));
+            }
+            if !ide_vcs::committer_identity_known(&prepared.root) {
+                return Err(IdeError::invalid("Set user.name and user.email in Git first: sharing makes the first commit"));
             }
         }
         Ok(existing)
@@ -923,14 +915,15 @@ mod tests {
 
         host.open_project("main", &plain).unwrap();
         let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
-        assert!(err.message.contains("folder is empty") || err.message.contains("user.email"), "{}", err.message);
+        assert!(err.message.contains("folder is empty"), "{}", err.message);
         assert!(s.requests_to("POST", "/api/v4/projects").is_empty());
         std::fs::write(plain.join("a.txt"), "a\n").unwrap();
-        if committer_known(&plain) {
-            let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
-            assert!(err.message.contains("has already been taken"), "{}", err.message);
-            assert!(!plain.join(".git").exists());
+        for key in ["GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+            unsafe { std::env::set_var(key, "t@example.com") };
         }
+        let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("has already been taken"), "{}", err.message);
+        assert!(!plain.join(".git").exists());
 
         let parent = base.join("parent");
         std::fs::create_dir_all(parent.join("child")).unwrap();
