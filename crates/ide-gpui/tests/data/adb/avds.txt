@@ -1,0 +1,3 @@
+INFO    | Storing crashdata in: /tmp/android-user/emu-crash-35.3.11.db, detection is enabled for process: 81234
+Pixel_7_API_35
+Small_Phone_API_30

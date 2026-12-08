@@ -100,6 +100,8 @@ mod cmd {
     pub const GO_WORK_ADD: usize = 50;
     pub const COMPARE_DIRS: usize = 51;
     pub const COMPARE_WITH: usize = 52;
+    pub const SWIFT_RESOLVE: usize = 53;
+    pub const SWIFT_UPDATE: usize = 54;
     pub const LOCAL_HISTORY: usize = 38;
     pub const PUT_LABEL: usize = 39;
     pub const NEW_PACKAGE: usize = 100;
@@ -237,6 +239,8 @@ pub enum TreeEvent {
     Debug(Box<ide_run::RunConfig>),
     /// A `go mod` / `go work` command on this `go.mod` or `go.work`.
     GoModule(crate::golang::ModOp, PathBuf),
+    /// Resolve or Update Swift Packages on this `Package.swift`.
+    SwiftPackage(crate::swift::PackageOperation, PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -540,6 +544,8 @@ pub struct Tree {
     /// The library roots of the External Libraries node, read when it is first expanded.
     /// The library roots with whether each is a folder (a jar is not).
     libs: Option<Vec<(PathBuf, bool)>>,
+    /// Library rows not named after their folder: a Swift dependency and its version.
+    lib_names: HashMap<PathBuf, String>,
     caches: crate::modules::Caches,
     focus: FocusHandle,
     overlay: Entity<Overlay>,
@@ -619,6 +625,7 @@ impl Tree {
             roots: Vec::new(),
             extras: Vec::new(),
             libs: None,
+            lib_names: HashMap::new(),
             caches: crate::modules::Caches::from_env(),
             focus: cx.focus_handle(),
             overlay,
@@ -921,7 +928,9 @@ impl Tree {
                 let dir = *dir;
                 rows.push(Row {
                     path: lib.clone(),
-                    name: lib.file_name().map_or_else(|| lib.display().to_string(), |n| n.to_string_lossy().into_owned()),
+                    name: self.lib_names.get(lib).cloned().unwrap_or_else(|| {
+                        lib.file_name().map_or_else(|| lib.display().to_string(), |n| n.to_string_lossy().into_owned())
+                    }),
                     depth: 1,
                     dir,
                     dimmed: false,
@@ -1043,6 +1052,13 @@ impl Tree {
         matches!(self.menu, Some(Pop::Options(_)))
     }
 
+    /// Reads the library roots again once they were shown, after a build tool resolved dependencies.
+    pub fn reload_libraries(&mut self, cx: &mut Context<Self>) {
+        if self.libs.is_some() {
+            self.load_libs(cx);
+        }
+    }
+
     /// The library roots of the project, read off the UI thread.
     fn load_libs(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else { return };
@@ -1052,21 +1068,28 @@ impl Tree {
             let build = ops::build::build_model(&host, &w).await.ok();
             Ok(tokio::task::spawn_blocking(move || {
                 let libs = crate::modules::library_roots(&root, build.as_ref(), &caches);
-                libs.into_iter().map(|l| {
-                    let dir = l.is_dir();
-                    (l, dir)
-                }).collect::<Vec<_>>()
+                let names: HashMap<PathBuf, String> =
+                    crate::modules::swift_dependencies(&root).into_iter().map(|d| (d.dir, d.label)).collect();
+                let libs = libs
+                    .into_iter()
+                    .map(|l| {
+                        let dir = l.is_dir();
+                        (l, dir)
+                    })
+                    .collect::<Vec<_>>();
+                (libs, names)
             })
             .await
             .unwrap_or_default())
         });
         cx.spawn(async move |this, cx| {
-            let libs = task.await.unwrap_or_default();
+            let (libs, names) = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
                 if this.root.as_ref() != Some(&started) {
                     return;
                 }
                 this.libs = Some(libs);
+                this.lib_names = names;
                 this.rebuild();
                 cx.notify();
             })
@@ -1787,6 +1810,18 @@ impl Tree {
                 ],
             );
         }
+        if file && sel.first().is_some_and(|p| p.file_name().is_some_and(|n| n == "Package.swift")) {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(
+                at..at,
+                [
+                    MenuRow::item(SWIFT_RESOLVE, crate::swift::PackageOperation::Resolve.title()),
+                    MenuRow::item(SWIFT_UPDATE, crate::swift::PackageOperation::Update.title()),
+                    MenuRow::Sep,
+                ],
+            );
+        }
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
             let title = crate::targets::title(target);
             let at =
@@ -2035,6 +2070,16 @@ impl Tree {
                     if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
                 if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
                     cx.emit(TreeEvent::Run(Box::new(config)));
+                }
+            }
+            SWIFT_RESOLVE | SWIFT_UPDATE => {
+                if let Some(path) = paths.first() {
+                    let operation = if command == SWIFT_RESOLVE {
+                        crate::swift::PackageOperation::Resolve
+                    } else {
+                        crate::swift::PackageOperation::Update
+                    };
+                    cx.emit(TreeEvent::SwiftPackage(operation, path.clone()));
                 }
             }
             BOOKMARK => self.toggle_bookmark(cx),
@@ -2649,5 +2694,26 @@ mod details_tests {
         assert_eq!(file_details_in(1536, 1_700_000_000_000., &utc), "2023/11/14 22:13, 1.5 KB");
         assert_eq!(file_details_in(1536, 1_700_000_000_000., &plus3), "2023/11/15 01:13, 1.5 KB");
         assert_eq!(file_details_in(12, 0., &utc), "12 B");
+    }
+}
+
+#[cfg(test)]
+mod cmd_ids {
+    #[test]
+    fn are_unique() {
+        let src = include_str!("tree.rs");
+        let body = &src[src.find("mod cmd {").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let mut seen = std::collections::HashMap::new();
+        for line in body.lines().filter_map(|l| l.trim().strip_prefix("pub const ")) {
+            let (name, value) = line.split_once(": usize = ").unwrap();
+            if name == "KINDS" {
+                continue;
+            }
+            let value = value.trim_end_matches(';').to_string();
+            if let Some(other) = seen.insert(value.clone(), name.to_string()) {
+                panic!("{other} and {name} share command id {value}");
+            }
+        }
     }
 }

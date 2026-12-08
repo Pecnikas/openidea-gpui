@@ -47,7 +47,7 @@ fn streams_batches_and_stops_on_cancel() {
     let sink = received.clone();
     let started = Instant::now();
     let stream = std::thread::spawn(move || {
-        ide_android::logcat(&serial, false, &stop, &mut |batch| {
+        ide_android::logcat(&serial, false, false, &stop, &mut |batch| {
             sink.lock().unwrap().extend(batch);
         })
     });

@@ -1076,6 +1076,7 @@ pub fn has_language(path: &Path) -> bool {
                 | "cs"
                 | "http"
                 | "rest"
+                | "swift"
         )
     )
 }
@@ -1130,13 +1131,14 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("kt" | "kts") => jvm(text, true),
         Some("cs") => csharp(text),
         Some("http" | "rest") => http(text),
+        Some("swift") => crate::swift::targets(text, rel),
         _ => Vec::new(),
     }
 }
 
 pub fn label(t: &Target) -> String {
     match t.kind {
-        Kind::Main if is_script(t) || is_rake_target(t) => t.name.clone(),
+        Kind::Main if is_script(t) || is_rake_target(t) || t.name != "main" => t.name.clone(),
         Kind::Main => "main".into(),
         Kind::Generate => "go generate".into(),
         _ => t.name.clone(),
@@ -1148,7 +1150,7 @@ pub fn title(t: &Target) -> String {
         return format!("Run 'rake {}'", t.name);
     }
     match t.kind {
-        Kind::Main if is_script(t) => format!("Run '{}'", t.name),
+        Kind::Main if is_script(t) || t.name != "main" => format!("Run '{}'", t.name),
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
@@ -1432,6 +1434,9 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
         return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
     }
     let dir = file.parent()?;
+    if rel.ends_with(".swift") {
+        return crate::swift::config(target, file, rel);
+    }
     let mut command_override = None::<String>;
     let mut env = std::collections::BTreeMap::new();
     let mut ruby_root = None::<PathBuf>;

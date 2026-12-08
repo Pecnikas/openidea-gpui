@@ -1,0 +1,66 @@
+#!/bin/sh
+# A stand-in for adb in the tests: answers from the recorded output next to it and logs every call to `calls`.
+# `logcat` prints `logcat-<serial>.txt`, then keeps running like a real stream until it is killed (or the tests end);
+# with `logcat-<serial>.exit` it prints that file to stderr and fails instead. `shell ps` prints `ps-<serial>.txt`.
+# `devices` adds what `devices-started.txt` holds: the emulator the fake emulator started.
+# `install` succeeds, or prints `install.exit` and fails; `am start` starts the app, `pidof` finds it until
+# `am force-stop`. A call made for the device `ANDROID_SERIAL` names is logged as `[serial] args`.
+dir=$(dirname "$0")
+echo "${ANDROID_SERIAL:+[$ANDROID_SERIAL] }$*" >> "$dir/calls"
+serial=
+if [ "$1" = "-s" ]; then serial=$2; shift 2; fi
+case "$1" in
+  devices)
+    cat "$dir/devices.txt"
+    cat "$dir/devices-started.txt" 2>/dev/null || true
+    ;;
+  logcat)
+    case " $* " in *" -c "*) exit 0 ;; esac
+    echo $$ > "$dir/logcat-$serial.pid"
+    cat "$dir/logcat-$serial.txt" 2>/dev/null
+    if [ -f "$dir/logcat-$serial.exit" ]; then
+      cat "$dir/logcat-$serial.exit" >&2
+      exit 1
+    fi
+    # Runs until killed, or until the tests are over.
+    while kill -0 "$PPID" 2>/dev/null; do sleep 1; done
+    ;;
+  forward)
+    # `forward tcp:0 jdwp:<pid>` prints the local port adb chose.
+    case "$2" in
+      tcp:0) echo 45123 ;;
+      --remove) ;;
+      *) echo "fake adb: unexpected forward: $*" >&2; exit 1 ;;
+    esac
+    ;;
+  install)
+    if [ -f "$dir/install.exit" ]; then
+      echo "Performing Streamed Install"
+      cat "$dir/install.exit" >&2
+      exit 1
+    fi
+    echo "Performing Streamed Install"
+    echo "Success"
+    ;;
+  shell)
+    last=$(eval echo "\${$#}")
+    case "$*" in
+      "shell ps -A -o PID,NAME") cat "$dir/ps-$serial.txt" ;;
+      "shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "*)
+        echo "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true"
+        echo "$last/.MainActivity"
+        ;;
+      "shell am start "*)
+        echo "Starting: Intent { cmp=$last }"
+        touch "$dir/app-running"
+        ;;
+      "shell am force-stop "*) rm -f "$dir/app-running" ;;
+      "shell pidof "*) [ -f "$dir/app-running" ] && echo 4242 || exit 1 ;;
+      *) echo "fake adb: unexpected shell command: $*" >&2; exit 1 ;;
+    esac
+    ;;
+  *)
+    echo "fake adb: unexpected arguments: $*" >&2
+    exit 1
+    ;;
+esac

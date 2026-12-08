@@ -7,6 +7,7 @@ let package = Package(
     platforms: [.macOS(.v10_15)],
     targets: [
         .target(name: "Tally"),
+        .executableTarget(name: "Checkout", dependencies: ["Tally"]),
         .testTarget(name: "TallyTests", dependencies: ["Tally"]),
     ]
 )

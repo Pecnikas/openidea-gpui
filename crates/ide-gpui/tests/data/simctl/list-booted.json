@@ -1,0 +1,21 @@
+{
+  "devices" : {
+    "com.apple.CoreSimulator.SimRuntime.iOS-26-1" : [
+      {
+        "lastBootedAt" : "2026-12-08T09:12:44Z",
+        "dataPath" : "\/Users\/dev\/Library\/Developer\/CoreSimulator\/Devices\/6C1E3B0A-2F4D-4E8B-9C11-7A5D2E9F0B13\/data",
+        "dataPathSize" : 2195853312,
+        "logPath" : "\/Users\/dev\/Library\/Logs\/CoreSimulator\/6C1E3B0A-2F4D-4E8B-9C11-7A5D2E9F0B13",
+        "udid" : "6C1E3B0A-2F4D-4E8B-9C11-7A5D2E9F0B13",
+        "isAvailable" : true,
+        "logPathSize" : 425984,
+        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+        "state" : "Booted",
+        "name" : "iPhone 17 Pro"
+      }
+    ],
+    "com.apple.CoreSimulator.SimRuntime.watchOS-26-1" : [
+
+    ]
+  }
+}

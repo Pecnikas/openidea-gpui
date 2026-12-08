@@ -6596,6 +6596,7 @@ dependencies = [
 name = "ide-coverage"
 version = "0.1.56"
 dependencies = [
+ "dunce",
  "ide-core",
  "ide-run",
  "quick-xml 0.42.0",
@@ -6785,6 +6786,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "ide-agent",
+ "ide-android",
  "ide-build",
  "ide-core",
  "ide-coverage",

@@ -1886,11 +1886,16 @@ impl Debugger {
 
     /// Debugs `config`, or the configuration the Run picker shows.
     pub fn start_with(&mut self, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
-        self.start_checked(config, true, cx)
+        self.start_checked(config, true, false, cx)
+    }
+
+    /// Debugs `config` whose before launch steps have just run; the session keeps them for a rerun.
+    pub fn start_after_steps(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        self.start_checked(Some(config), false, true, cx)
     }
 
     /// `check`: a native program that is still running is found first, since the build would rewrite its binary.
-    fn start_checked(&mut self, config: Option<ide_run::RunConfig>, check: bool, cx: &mut Context<Self>) {
+    fn start_checked(&mut self, config: Option<ide_run::RunConfig>, check: bool, steps_done: bool, cx: &mut Context<Self>) {
         if self.starting {
             return;
         }
@@ -1909,6 +1914,30 @@ impl Debugger {
             return self.fail("No run configuration selected.".into(), cx);
         };
         let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
+        let config = crate::swift::for_debug(config);
+        if !steps_done && !config.extras.before_launch.is_empty() {
+            if config.debug_adapter.is_none() && !crate::jvmagent::debuggable(&config) {
+                return self.fail(
+                    format!(
+                        "\"{}\" has no debugger. Debugging is not supported yet for this kind of configuration.",
+                        config.name
+                    ),
+                    cx,
+                );
+            }
+            // A program that is still running would be rebuilt over: its session stops before the steps run.
+            let stale: Vec<DebugSessionId> = self
+                .sessions
+                .iter()
+                .filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id))
+                .map(|s| s.id)
+                .collect();
+            for id in stale {
+                self.stop_session(id, cx);
+            }
+            // The steps run first (a build, another configuration); the session starts when they succeed.
+            return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
+        }
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
         }
@@ -2006,7 +2035,7 @@ impl Debugger {
     /// the build rewrites a binary that is still running (#32).
     fn check_running(&mut self, config: ide_run::RunConfig, root: &Path, cx: &mut Context<Self>) {
         let Ok(launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
-            return self.start_checked(Some(config), false, cx);
+            return self.start_checked(Some(config), false, false, cx);
         };
         // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
         // replaced (and stopped) anyway, and one of another configuration keeps running.
@@ -2019,10 +2048,10 @@ impl Debugger {
             let found = found.await;
             this.update(cx, |this, cx| match found {
                 Ok(list) if !list.is_empty() => this.ask_stop_running(config, list, cx),
-                Ok(_) => this.start_checked(Some(config), false, cx),
+                Ok(_) => this.start_checked(Some(config), false, false, cx),
                 Err(e) => {
                     tracing::debug!("cannot look for a running debuggee: {}", e.message);
-                    this.start_checked(Some(config), false, cx)
+                    this.start_checked(Some(config), false, false, cx)
                 }
             })
             .ok();
@@ -2082,7 +2111,7 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let stopped = stopped.await;
             this.update(cx, |this, cx| match stopped {
-                Ok(()) => this.start_checked(Some(config), false, cx),
+                Ok(()) => this.start_checked(Some(config), false, false, cx),
                 Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
             })
             .ok();
