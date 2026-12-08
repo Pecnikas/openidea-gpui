@@ -17,6 +17,12 @@ pub fn is_gemfile(path: &Path) -> bool {
     matches!(path.file_name().and_then(|n| n.to_str()), Some("Gemfile" | "gems.rb"))
 }
 
+/// Only the project's own Gemfile may run: the project's trust does not cover another folder's Ruby code.
+fn in_project(gemfile: &Path, root: &Path) -> bool {
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    canonical(gemfile).starts_with(canonical(root))
+}
+
 fn lock_of(gemfile: &Path) -> PathBuf {
     match gemfile.file_name().and_then(|n| n.to_str()) {
         Some("gems.rb") => gemfile.with_file_name("gems.locked"),
@@ -154,6 +160,9 @@ impl Bundle {
             let root = host.project(&w)?.root.clone();
             let settings = ide_host::ops::project::settings_get(&host, &w);
             tokio::task::spawn_blocking(move || {
+                if !in_project(&gemfile, &root) {
+                    return Ok(Check::default());
+                }
                 let (bundle, env) = bundle_command(&root, &settings);
                 let dir = gemfile.parent().unwrap_or(&root).to_path_buf();
                 let out = command(&bundle, &env, &dir, &gemfile, &["check", "--dry-run"]).output();
@@ -201,6 +210,9 @@ impl Bundle {
             let settings = ide_host::ops::project::settings_get(&host, &w);
             let sink = host.window_sink(&w);
             tokio::task::spawn_blocking(move || {
+                if !in_project(&gemfile, &root) {
+                    return Ok(None);
+                }
                 let (bundle, env) = bundle_command(&root, &settings);
                 let dir = gemfile.parent().unwrap_or(&root).to_path_buf();
                 let id = TaskId::next();
