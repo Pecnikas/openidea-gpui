@@ -25,7 +25,7 @@ const FILES: &[(&str, &[u8])] = &[
 fn two_folders_list_their_differences_and_copy_to_the_right(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, FILES);
     rig.trust();
-    let dir = rig.project();
+    let dir = rig.project().canonicalize().unwrap();
     let (left, right) = (dir.join("left"), dir.join("right"));
 
     // The project tree's Compare Directories with the two folders selected.
@@ -44,7 +44,7 @@ fn two_folders_list_their_differences_and_copy_to_the_right(cx: &mut TestAppCont
     rig.cx.update(|window, cx| {
         tree.update(cx, |t, cx| {
             t.select_many(vec![left.clone(), right.clone()], cx);
-            t.run_command(43, window, cx);
+            t.run_command(ide_gpui::tree::cmd::COMPARE_DIRS, window, cx);
         })
     });
     rig.cx.run_until_parked();
