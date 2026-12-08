@@ -64,6 +64,16 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f2", crate::agent::RenameTask, Some("AgentTasks")),
         KeyBinding::new("delete", crate::agent::DeleteTask, Some("AgentTasks")),
         KeyBinding::new("cmd-backspace", crate::agent::DeleteTask, Some("AgentTasks")),
+        KeyBinding::new("up", crate::agent::CompletionUp, Some("AgentCompletion > Input")),
+        KeyBinding::new("down", crate::agent::CompletionDown, Some("AgentCompletion > Input")),
+        KeyBinding::new("enter", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
+        KeyBinding::new("tab", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
+        KeyBinding::new("escape", crate::agent::CompletionCancel, Some("AgentCompletion > Input")),
+        KeyBinding::new("up", crate::agent::RecallPrevious, Some("AgentComposer && recalling > Input")),
+        KeyBinding::new("down", crate::agent::RecallNext, Some("AgentComposer && recalling > Input")),
+        // agents.cycleEffort, agents.focusInput
+        KeyBinding::new("alt-t", crate::agent::CycleEffort, Some("AgentComposer")),
+        KeyBinding::new("cmd-l", crate::agent::FocusComposer, Some("AgentPanel")),
         // agents.findInConversation
         KeyBinding::new("cmd-f", crate::agent::FindInConversation, Some("AgentTimeline")),
         // navigate.findAction

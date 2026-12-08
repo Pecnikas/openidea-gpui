@@ -2,7 +2,7 @@
 //! picked for new tasks, and helpers to send, wait and click.
 
 use crate::common::{Rig, rig_prepared};
-use gpui_kit::{App, Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window};
+use gpui_kit::{App, Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, point, px};
 use ide_agent::{AgentEntry, AgentStatus, AgentTask, CustomAgentInput};
 use ide_gpui::agent::AgentPanel;
 use ide_gpui::workspace::ToolId;
@@ -117,6 +117,8 @@ pub fn click_with(cx: &mut VisualTestContext, selector: &str, modifiers: Modifie
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
     let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
     cx.simulate_click(at, modifiers);
+    // The pointer leaves for the empty editor area, so no tooltip of what it clicked covers the next target.
+    cx.simulate_mouse_move(point(px(300.), px(500.)), None, Modifiers::default());
     cx.run_until_parked();
 }
 
@@ -160,6 +162,17 @@ impl AgentRig {
         self.rig.cx.update(|window, cx| composer.update(cx, |c, cx| c.set_value(text, window, cx)));
     }
 
+    /// Puts the focus in the composer and types `text` as keystrokes would.
+    pub fn type_keys(&mut self, text: &str) {
+        let composer = self.panel.read_with(&self.rig.cx, |p, _| p.composer().clone());
+        self.rig.cx.update(|window, cx| composer.update(cx, |c, cx| c.focus(window, cx)));
+        self.rig.cx.simulate_input(text);
+    }
+
+    pub fn composer_text(&self) -> String {
+        self.read(|p, cx| p.composer().read(cx).value().to_string())
+    }
+
     /// Sends `text` from the composer: to the shown task, or as a new task.
     pub fn send(&mut self, text: &str) {
         self.type_text(text);
@@ -180,15 +193,21 @@ impl AgentRig {
 
     /// Sends `text` and waits for the turn to end.
     pub fn turn(&mut self, text: &str) {
+        self.type_text(text);
+        self.turn_typed(text);
+    }
+
+    /// Sends what the composer holds and waits for the turn to end.
+    pub fn turn_typed(&mut self, what: &str) {
         let before = self.entries().len();
-        self.send(text);
+        click(&mut self.rig.cx, "agent-send");
         // The prompt and something after it: the task's earlier Ready no longer counts.
         self.wait("the turn to start", |p| {
             let Some(id) = p.selected.as_deref() else { return false };
             p.entries.get(id).is_some_and(|e| e.len() > before + 1)
                 || p.task(id).is_some_and(|t| t.status == AgentStatus::Failed)
         });
-        self.settled(text);
+        self.settled(what);
     }
 
     pub fn wait(&mut self, what: &str, mut done: impl FnMut(&AgentPanel) -> bool) {

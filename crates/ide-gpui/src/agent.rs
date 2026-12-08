@@ -2,6 +2,8 @@
 //! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
 //! and the session's skills and memory.
 
+mod compose;
+pub mod composer;
 pub mod organize;
 mod tasklist;
 pub mod timeline;
@@ -21,7 +23,7 @@ use gpui_kit::*;
 use ide_agent::{
     AgentAttentionReason, AgentEntry, AgentEvent, AgentImage, AgentMemoryCatalog, AgentMemoryOverrides,
     AgentPermissionOption, AgentPrompt, AgentProvider, AgentSkillState, AgentStatus, AgentSubagentStatus, AgentTask,
-    AgentToolStatus, Isolation, NewAgentTask,
+    AgentToolStatus, Isolation,
 };
 use ide_core::IpcPath;
 use ide_core::settings::{AgentMemoryMode, AgentSkillMode};
@@ -32,7 +34,25 @@ use std::sync::Arc;
 
 actions!(
     agent,
-    [ShowAgent, NewTask, SendPrompt, FindInConversation, TaskUp, TaskDown, OpenTask, RenameTask, DeleteTask]
+    [
+        ShowAgent,
+        NewTask,
+        SendPrompt,
+        FindInConversation,
+        TaskUp,
+        TaskDown,
+        OpenTask,
+        RenameTask,
+        DeleteTask,
+        CompletionUp,
+        CompletionDown,
+        CompletionAccept,
+        CompletionCancel,
+        RecallPrevious,
+        RecallNext,
+        CycleEffort,
+        FocusComposer
+    ]
 );
 
 /// What the panel asks the workspace to do.
@@ -162,6 +182,10 @@ pub enum Picker {
     Providers,
     Skills,
     Memory,
+    /// The values of setting `n` of [`AgentPanel::config_options`].
+    Config(usize),
+    /// The branch a worktree task starts from.
+    Branch,
 }
 
 pub struct AgentPanel {
@@ -214,6 +238,25 @@ pub struct AgentPanel {
     list_focus: FocusHandle,
     /// The shown task being marked read.
     marking: Option<String>,
+    pub completion: Option<compose::Completion>,
+    completion_seq: u64,
+    /// The `/` commands of an agent (and task), read on the first `/`.
+    commands: Option<(compose::CommandsKey, Vec<ide_agent::AgentCommand>)>,
+    /// The model catalog of the agent new tasks start with, and the agent it was asked for.
+    pub catalog: Option<ide_agent::AgentModelCatalog>,
+    catalog_for: Option<String>,
+    /// Settings chosen for the next new task, by option id.
+    pub new_config: BTreeMap<String, String>,
+    pub isolation: Isolation,
+    /// The branch a worktree task starts from; the current one when `None`.
+    pub base: Option<String>,
+    pub branches: Option<Vec<String>>,
+    /// Messages sent from this composer, oldest first, and the one Up / Down recalled.
+    pub sent: Vec<String>,
+    recall: Option<usize>,
+    /// The `!` command running.
+    pub shell: Option<ide_core::RequestId>,
+    _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
     _search: Subscription,
@@ -245,6 +288,11 @@ impl AgentPanel {
         });
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Ask the agent, or describe a task\u{2026}")
+        });
+        let composer_changed = cx.subscribe(&composer, |this: &mut Self, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.composer_changed(cx);
+            }
         });
         cx.on_release(|this: &mut Self, cx| {
             if let Some(subscriber) = this.subscriber.take() {
@@ -289,6 +337,19 @@ impl AgentPanel {
             menu: None,
             list_focus: cx.focus_handle(),
             marking: None,
+            completion: None,
+            completion_seq: 0,
+            commands: None,
+            catalog: None,
+            catalog_for: None,
+            new_config: BTreeMap::new(),
+            isolation: Isolation::Local,
+            base: None,
+            branches: None,
+            sent: Vec::new(),
+            recall: None,
+            shell: None,
+            _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
             _links: cx.spawn(async move |this, cx| {
@@ -303,6 +364,11 @@ impl AgentPanel {
 
     pub fn composer(&self) -> &Entity<TextareaState> {
         &self.composer
+    }
+
+    /// The task on screen.
+    pub fn selected_task(&self) -> Option<&AgentTask> {
+        self.selected.as_deref().and_then(|id| self.task(id))
     }
 
     pub fn task(&self, id: &str) -> Option<&AgentTask> {
@@ -432,6 +498,7 @@ impl AgentPanel {
                 }
             }
             AgentEvent::Providers => self.load_providers(cx),
+            AgentEvent::ModelCatalog { catalog } => self.set_catalog(catalog, cx),
             AgentEvent::Attention { task, reason, .. } => {
                 if let Some(title) = self.task(&task).map(|t| t.title.clone()) {
                     let shown = self.selected.as_deref() == Some(&task);
@@ -647,6 +714,18 @@ impl AgentPanel {
         if text.is_empty() && self.files.is_empty() && self.images.is_empty() {
             return;
         }
+        self.completion = None;
+        self.recall = None;
+        if !text.is_empty() && self.sent.last() != Some(&text) {
+            self.sent.push(text.clone());
+        }
+        if let Some(command) = composer::shell_command(&text) {
+            self.error = None;
+            self.run_shell(command.to_owned(), cx);
+            self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+            cx.notify();
+            return;
+        }
         let prompt = AgentPrompt {
             text,
             files: self.files.iter().map(|p| IpcPath(p.clone())).collect(),
@@ -666,14 +745,7 @@ impl AgentPanel {
                     cx.notify();
                     return;
                 };
-                let request = NewAgentTask {
-                    prompt,
-                    provider,
-                    isolation: Isolation::Local,
-                    skill_overrides: std::mem::take(&mut self.new_skills),
-                    memory_overrides: Some(std::mem::take(&mut self.new_memory)).filter(|m| !m.is_empty()),
-                    ..Default::default()
-                };
+                let request = self.new_task_request(prompt, provider, false);
                 let create = self
                     .backend
                     .call_trusted(cx, move |host, w| async move { ops::agent::agent_create(&host, &w, request).await });
@@ -779,6 +851,7 @@ impl AgentPanel {
         self.picker = Some(picker);
         match picker {
             Picker::Providers => self.load_providers(cx),
+            Picker::Config(_) | Picker::Branch => {}
             Picker::Skills => {
                 let call =
                     self.backend.call(cx, |host, w| async move { ops::agent::agent_skills_list(&host, &w).await });
@@ -896,6 +969,7 @@ impl AgentPanel {
                     .when(provider.installed, |d| {
                         d.on_click(cx.listener(move |this, _, _, cx| {
                             this.provider = Some(id.clone());
+                            this.load_catalog(cx);
                             this.picker = None;
                             cx.notify();
                         }))
@@ -959,6 +1033,41 @@ impl AgentPanel {
                         .collect()
                 }
             },
+            Some(Picker::Config(n)) => match self.config_options().get(n) {
+                None => Vec::new(),
+                Some(option) => option
+                    .values
+                    .iter()
+                    .map(|v| {
+                        let (id, value) = (option.id.clone(), v.value.clone());
+                        row(
+                            format!("agent-config-value-{}", v.value),
+                            v.name.clone(),
+                            v.description.clone().unwrap_or_default(),
+                            option.current.as_deref() == Some(v.value.as_str()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_config(&id, value.clone(), cx)))
+                        .into_any_element()
+                    })
+                    .collect(),
+            },
+            Some(Picker::Branch) => {
+                let current = self.base.clone().or_else(|| self.branches.as_ref().and_then(|b| b.first().cloned()));
+                self.branches
+                    .iter()
+                    .flatten()
+                    .map(|b| {
+                        let name = b.clone();
+                        row(format!("agent-branch-{b}"), b.clone(), String::new(), current.as_ref() == Some(b))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.base = Some(name.clone());
+                                this.picker = None;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    })
+                    .collect()
+            }
             None => Vec::new(),
         }
     }
@@ -1503,17 +1612,42 @@ impl Render for AgentPanel {
             })
             .collect::<Vec<_>>();
         let can_send = selected.as_ref().is_none_or(|t| t.status != AgentStatus::Archived);
+        if selected.is_none() {
+            self.load_catalog(cx);
+        }
+        let completion = self.completion_list(cx);
+        let completing = completion.is_some();
+        let queue = self.queue_rows(cx);
+        let settings = self.settings_row(cx);
+        let context = if self.recalling(cx) { "AgentComposer recalling" } else { "AgentComposer" };
+        let shell = self.shell.is_some();
         let composer = div()
-            .key_context("AgentComposer")
+            .key_context(context)
             .on_action(cx.listener(|this, _: &SendPrompt, window, cx| this.send(window, cx)))
+            .on_action(cx.listener(|this, _: &CompletionUp, _, cx| this.move_completion(false, cx)))
+            .on_action(cx.listener(|this, _: &CompletionDown, _, cx| this.move_completion(true, cx)))
+            .on_action(cx.listener(|this, _: &CompletionAccept, window, cx| this.accept_completion(None, window, cx)))
+            .on_action(cx.listener(|this, _: &CompletionCancel, _, cx| this.cancel_completion(cx)))
+            .on_action(cx.listener(|this, _: &RecallPrevious, window, cx| this.recall(true, window, cx)))
+            .on_action(cx.listener(|this, _: &RecallNext, window, cx| this.recall(false, window, cx)))
+            .on_action(cx.listener(|this, _: &CycleEffort, _, cx| this.cycle_effort(cx)))
             .flex()
             .flex_col()
             .gap_1()
             .p_2()
             .border_t_1()
             .border_color(p.border)
+            .children(queue)
+            .children(completion)
             .when(!chips.is_empty(), |d| d.child(div().flex().flex_row().flex_wrap().gap_1().children(chips)))
-            .child(Textarea::new(&self.composer).aria_label("Message to the agent"))
+            .child(
+                div()
+                    .when(completing, |d| d.key_context("AgentCompletion"))
+                    .child(Textarea::new(&self.composer).aria_label("Message to the agent")),
+            )
+            .when(!settings.is_empty(), |d| {
+                d.child(div().flex().flex_row().flex_wrap().items_center().gap_1().children(settings))
+            })
             .child(
                 div()
                     .flex()
@@ -1546,6 +1680,15 @@ impl Render for AgentPanel {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Memory, cx))),
                     )
                     .child(div().flex_1())
+                    .when(shell, |d| {
+                        d.child(
+                            Button::new("agent-shell-stop")
+                                .debug_selector(|| "agent-shell-stop".into())
+                                .small()
+                                .label("Stop Command")
+                                .on_click(cx.listener(|this, _, _, cx| this.stop_shell(cx))),
+                        )
+                    })
                     .child(
                         Button::new("agent-send")
                             .debug_selector(|| "agent-send".into())
@@ -1561,6 +1704,11 @@ impl Render for AgentPanel {
             .key_context("AgentPanel")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &FindInConversation, window, cx| this.open_find(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &FocusComposer, window, cx| {
+                    this.composer.update(cx, |c, cx| c.focus(window, cx))
+                }),
+            )
             .size_full()
             .flex()
             .flex_col()

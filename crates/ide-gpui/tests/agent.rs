@@ -375,3 +375,119 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
     let composer = a.read(|p, _| p.composer().clone());
     assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
 }
+
+fn said(a: &AgentRig, what: &str) -> bool {
+    a.replies().iter().any(|r| r.contains(what))
+}
+
+/// #247: `/` and `@` complete in the composer; the session's model and effort change through the agent; `!` runs a
+/// command in the task; a message sent during a turn is queued, and Remove / Send Now act on it; Up recalls.
+#[gpui_kit::test]
+fn the_composer_completes_sets_the_session_runs_commands_and_queues(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
+    a.new_task("echo start");
+
+    // `/` lists the agent's commands; Enter puts the highlighted one in.
+    a.type_keys("/ex");
+    a.wait("the commands", |p| p.completion.as_ref().is_some_and(|c| c.items.iter().any(|i| i.label == "/explain")));
+    assert!(rig::shown(a.cx(), "agent-completion-0"));
+    a.cx().simulate_keystrokes("enter");
+    assert_eq!(a.composer_text(), "/explain ");
+    assert!(a.read(|p, _| p.completion.is_none()));
+
+    // `@READ` completes README.md as a chip, and the prompt sends it as a file.
+    a.type_text("");
+    a.type_keys("echo see @READ");
+    a.wait("the files", |p| p.completion.as_ref().is_some_and(|c| c.items.iter().any(|i| i.label == "README.md")));
+    click(a.cx(), "agent-completion-0");
+    assert_eq!(a.composer_text(), "echo see @README.md ");
+    assert!(rig::shown(a.cx(), "agent-chip-0"));
+    a.turn_typed("the mention");
+    assert!(said(&a, "You said: see @README.md (files: "), "{:?}", a.replies());
+    assert!(a.replies().last().unwrap().contains("README.md"));
+
+    // Model and effort: the picker sets the option on the agent's session and shows the new value.
+    click(a.cx(), "agent-config-model");
+    click(a.cx(), "agent-config-value-smart");
+    a.wait("the model", |p| {
+        p.selected_task()
+            .is_some_and(|t| t.config.iter().any(|o| o.id == "model" && o.current.as_deref() == Some("smart")))
+    });
+    let set = a.received("session/set_config_option");
+    assert_eq!(set.last().unwrap()["params"]["value"], "smart", "{set:?}");
+    assert!(rig::shown(a.cx(), "agent-config-model"));
+    a.type_keys("");
+    a.cx().simulate_keystrokes("alt-t");
+    a.wait("the effort", |p| {
+        p.selected_task()
+            .is_some_and(|t| t.config.iter().any(|o| o.id == "effort" && o.current.as_deref() == Some("high")))
+    });
+
+    // `!echo hi` runs in the task's folder and its output shows in the conversation.
+    let before = a.entries().len();
+    a.send("!echo hi");
+    a.wait("the command's output", |p| {
+        p.selected_task().is_some()
+            && p.shell.is_none()
+            && p.entries.get(p.selected.as_deref().unwrap()).is_some_and(|e| {
+                e.len() > before
+                    && e[before..]
+                        .iter()
+                        .any(|e| ide_gpui::agent::timeline::searchable(e).iter().any(|t| t.contains("hi")))
+            })
+    });
+
+    // A message sent during a slow turn waits in the queue: Remove takes it out, Send Now sends it.
+    a.send("slow 30");
+    a.wait("the slow turn", |p| p.selected_task().is_some_and(|t| t.status == AgentStatus::Running));
+    a.send("echo dropped");
+    a.wait("queued", |p| p.selected_task().is_some_and(|t| t.queue.len() == 1));
+    click(a.cx(), "agent-queued-remove-0");
+    a.wait("unqueued", |p| p.selected_task().is_some_and(|t| t.queue.is_empty()));
+    a.send("echo later");
+    a.wait("queued again", |p| p.selected_task().is_some_and(|t| t.queue.len() == 1));
+    click(a.cx(), "agent-queued-now-0");
+    a.wait("sent now", |p| {
+        p.selected
+            .as_ref()
+            .and_then(|id| p.entries.get(id))
+            .is_some_and(|e| replies(e).iter().any(|r| r.contains("You said: later")))
+    });
+    a.settled("the queued message");
+    assert!(!said(&a, "dropped"));
+
+    // Up in the empty composer recalls the last message, then the one before.
+    a.type_text("");
+    a.type_keys("");
+    a.cx().simulate_keystrokes("up");
+    assert_eq!(a.composer_text(), "echo later");
+    a.cx().simulate_keystrokes("up");
+    assert_eq!(a.composer_text(), "echo dropped");
+}
+
+/// #247: a Worktree task works in a new `agent/…` worktree started from the chosen branch.
+#[gpui_kit::test]
+fn a_worktree_task_starts_from_the_chosen_branch(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    let project = a.rig.project();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).current_dir(&project).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["branch", "feature"]);
+    // The agent's settings come in on their own and move the row; wait for them first.
+    a.wait("the agent's settings", |p| p.catalog.is_some());
+    click(a.cx(), "agent-isolation");
+    a.wait("the branches", |p| p.branches.as_ref().is_some_and(|b| b.len() == 2));
+    click(a.cx(), "agent-base");
+    click(a.cx(), "agent-branch-feature");
+    assert_eq!(a.read(|p, _| p.base.clone()), Some("feature".into()));
+    a.turn("echo in a worktree");
+    let task = a.task().unwrap();
+    assert_eq!(task.isolation, ide_agent::Isolation::Worktree);
+    assert!(task.branch.as_deref().is_some_and(|b| b.starts_with("agent/")), "{:?}", task.branch);
+    assert_ne!(task.cwd.0, project);
+    assert!(task.cwd.0.join("README.md").exists());
+    assert_eq!(task.base.as_deref(), Some("feature"));
+}
