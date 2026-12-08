@@ -24,12 +24,11 @@ env:
 
 jobs:
   linux:
-    name: Linux (build and tests)
+    name: Linux (build, ide-host and ide-lsp tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      # The debug build and the test binaries of three crates outgrow the runner's free disk.
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -43,6 +42,21 @@ jobs:
       # One test binary at a time: all of them at once do not fit on the runner's disk.
       - name: Test ide-host and ide-lsp
         run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
+
+  linux-gpui:
+    name: Linux (ide-gpui tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-linux-gpui
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       # GPUI tests open windows: give them an X server. The tests that fail on Linux so far
       # (macOS shortcuts and the like) are listed, with the reason, in linux-test-skips.txt.
       - name: Test ide-gpui
