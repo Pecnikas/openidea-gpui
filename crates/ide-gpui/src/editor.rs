@@ -155,6 +155,8 @@ pub struct DocView {
     pub conflict: Option<bool>,
     sync: DocSync,
     pub(crate) provider: Option<Rc<Provider>>,
+    /// Newer versions of the dependencies of a Gradle script or version catalog.
+    pub updates: crate::depupdates::Updates,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
@@ -291,9 +293,13 @@ impl DocView {
         let provider = (!plain)
             .then(|| Provider::new(cx.weak_entity(), info.id, backend.clone(), intel.clone(), debugger.clone()));
         if let Some(provider) = &provider {
+            let weak = cx.weak_entity();
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, state);
+                if crate::depupdates::applies(&info.path) {
+                    crate::depupdates::Fix::install(weak, state);
+                }
             });
         }
         let hints = Hints::new();
@@ -379,6 +385,7 @@ impl DocView {
             conflict: None,
             sync: DocSync::new(&info.text, info.version),
             provider,
+            updates: Default::default(),
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -441,6 +448,7 @@ impl DocView {
         };
         this.refresh_diags(cx);
         decor::open(&mut this, cx);
+        crate::depupdates::schedule(&mut this, true, cx);
         this
     }
 
@@ -566,6 +574,7 @@ impl DocView {
         let items = self.intel.read(cx).diagnostics_for(&self.path);
         // The host analysed the text it held; with edits still on their way the columns can be a few off until it reports again.
         self.diags = lsp::diags_in(self.state.read(cx).text(), &items);
+        self.diags.extend(crate::depupdates::diags(&self.updates));
         (self.touched, self.shifted_from) = (None, None);
         self.inspections = deco_ui::inspection_counts(&self.diags);
         let inset = deco_ui::corner_inset(self.inspections);
@@ -1282,6 +1291,14 @@ impl DocView {
         self.show(vec![Replace { start: range.start, end: range.end, text }], window, cx);
     }
 
+    /// Diagnostics again after a producer of the editor's own changed (dependency updates), keeping what the edits
+    /// since the host's last report made stale.
+    pub(crate) fn refresh_extra_diags(&mut self, cx: &mut Context<Self>) {
+        let kept = (self.touched, self.shifted_from);
+        self.refresh_diags(cx);
+        (self.touched, self.shifted_from) = kept;
+    }
+
     /// The file and the lines (0-based, inclusive) the selection covers; a caret alone covers its line.
     pub fn selected_lines(&self, cx: &App) -> (PathBuf, (u32, u32)) {
         let state = self.state.read(cx);
@@ -1447,6 +1464,7 @@ impl DocView {
 
     fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
         crate::importpaste::edited(self, cx);
+        crate::depupdates::schedule(self, false, cx);
         let mut last = None;
         let mut pasted_cr = false;
         let breakpoints = self.breakpoints.clone();

@@ -785,6 +785,61 @@ pub fn completion_kind(kind: ide_lsp::types::CompletionKind) -> lsp_types::Compl
     }
 }
 
+/// The Position of UTF-16 offset `at` in `text`.
+fn utf16_pos(text: &str, at: u32) -> Pos {
+    let (mut line, mut col, mut seen) = (0u32, 0u32, 0u32);
+    for c in text.chars() {
+        if seen >= at {
+            break;
+        }
+        seen += c.len_utf16() as u32;
+        if c == '\n' {
+            (line, col) = (line + 1, 0);
+        } else {
+            col += c.len_utf16() as u32;
+        }
+    }
+    Pos::new(line, col)
+}
+
+/// Repository suggestions for the coordinate part at the caret, in the order the host ranked them.
+fn coordinate_items(text: &str, found: ide_build::maven::completion::PomCompletion) -> ide_lsp::types::CompletionList {
+    use ide_build::maven::completion::PomCompletionKind as K;
+    let range = ide_core::Range::new(utf16_pos(text, found.from), utf16_pos(text, found.to));
+    let kind = match found.kind {
+        K::GroupId => ide_lsp::types::CompletionKind::Module,
+        K::ArtifactId => ide_lsp::types::CompletionKind::Unit,
+        K::Version => ide_lsp::types::CompletionKind::Value,
+    };
+    let items = found
+        .options
+        .into_iter()
+        .enumerate()
+        .map(|(n, o)| CompletionItem {
+            label: o.label.clone(),
+            label_detail: None,
+            label_description: o.detail.clone(),
+            detail: o.detail,
+            kind: Some(kind),
+            documentation: None,
+            sort_text: Some(format!("{n:05}")),
+            filter_text: Some(o.label.clone()),
+            preselect: n == 0,
+            deprecated: false,
+            insert_text: o.label,
+            is_snippet: false,
+            replace_range: Some(range),
+            replace_range_tab: None,
+            additional_edits: Vec::new(),
+            commit_characters: Vec::new(),
+            command: None,
+            data: None,
+            server: ide_core::ServerId(0),
+        })
+        .collect();
+    ide_lsp::types::CompletionList { is_incomplete: true, items }
+}
+
 impl CompletionProvider for Provider {
     fn completions(
         &self,
@@ -801,8 +856,25 @@ impl CompletionProvider for Provider {
             .and_then(|t| t.chars().last().map(String::from))
             .filter(|t| !t.chars().all(|c| c.is_alphanumeric() || c == '_'));
         let only_templates = self.templates_only.get();
+        // In a Gradle script or version catalog, a `group:artifact:version` string completes from the repositories.
+        let coordinates = self
+            .view
+            .upgrade()
+            .and_then(|v| v.read(cx).path.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .filter(|n| ide_workspace::dependencies::gradle::is_gradle_file(n))
+            .map(|_| text.to_string());
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
+                if let Some(whole) = coordinates {
+                    let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
+                    let found =
+                        ide_host::ops::build::maven_dependency_completion(&host, &w, doc, at, RequestId::next()).await;
+                    if let Ok(Some(found)) = found
+                        && !found.options.is_empty()
+                    {
+                        return Ok(coordinate_items(&whole, found));
+                    }
+                }
                 ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await
             })
         });
@@ -828,9 +900,15 @@ impl CompletionProvider for Provider {
             list.items
                 .retain(|i| i.kind != Some(ide_lsp::types::CompletionKind::Snippet) || !own.contains(i.label.as_str()));
             without_duplicates(&mut list.items);
-            let typed = text.slice(word_start(&text, offset)..offset).to_string();
+            let word = word_start(&text, offset);
+            let typed = text.slice(word..offset).to_string();
+            // An item replacing more than the word (`kotlinx-coroutines-c` in a coordinate) is matched on all of it.
+            let typed_for = |i: &CompletionItem| match i.replace_range.as_ref().map(|r| offset_of(&text, r.start)) {
+                Some(start) if start < word => text.slice(start..offset).to_string(),
+                _ => typed.clone(),
+            };
             let mut all: Vec<(i32, String, CompletionItem)> =
-                std::mem::take(&mut list.items).into_iter().map(|i| (0, typed.clone(), i)).collect();
+                std::mem::take(&mut list.items).into_iter().map(|i| (0, typed_for(&i), i)).collect();
             all.extend(rows.iter().map(|r| (r.boost, r.typed.clone(), template_item(r, &text, offset))));
             list.items = rank(all);
             let extras: Vec<Extra> = list
@@ -993,6 +1071,37 @@ fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
     }
 }
 
+impl Provider {
+    /// In a Gradle build script, a version catalog accessor (`libs.ktor.client`) leads to its alias in the TOML file.
+    fn catalog_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if !crate::catalog::is_script(&path) {
+            return None;
+        }
+        let row = text.offset_to_point(offset).row;
+        let (start, end) = (text.line_start_offset(row), text.line_end_offset(row));
+        let line = text.slice(start..end).to_string();
+        // The nearest settings script up the folders decides the build, as Gradle finds it.
+        let (catalogs, _) = crate::catalog::file_catalogs(&path, Path::new("/"));
+        let (from, to, _) = crate::catalog::chain_at(&line, offset - start)?;
+        let (catalog, entry) = crate::catalog::lookup(&catalogs, &line, offset - start)?;
+        let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
+        let range = ide_core::Range::new(Pos::new(entry.line, entry.col), Pos::new(entry.line, alias_end));
+        *self.definitions.borrow_mut() = vec![Location { path: catalog.path.clone().into(), range, uri: None }];
+        let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
+        let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
+        Some(lsp_types::LocationLink {
+            origin_selection_range: Some(lsp_types::Range::new(
+                text.offset_to_position(start + from),
+                text.offset_to_position(start + to),
+            )),
+            target_uri: uri_of(&catalog.path)?,
+            target_range: target,
+            target_selection_range: target,
+        })
+    }
+}
+
 impl DefinitionProvider for Provider {
     fn definitions(
         &self,
@@ -1001,6 +1110,9 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
+        if let Some(link) = self.catalog_definition(text, offset, cx) {
+            return Task::ready(Ok(vec![link]));
+        }
         let (text, pos) = (text.clone(), pos_at(text, offset));
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await

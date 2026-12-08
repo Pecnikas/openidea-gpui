@@ -1,0 +1,195 @@
+//! Newer versions of the dependencies a Gradle build script or version catalog declares, from Maven Central: a hint on
+//! the version string ("Newer version available") and an Alt+Enter fix that writes the newer one.
+
+use crate::editor::DocView;
+use crate::lsp::Slot;
+use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::*;
+use ide_core::Severity;
+use std::ops::Range;
+use std::path::Path;
+use std::time::Duration;
+
+/// How long after the last edit the versions are asked for again.
+const DELAY: Duration = Duration::from_millis(800);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Update {
+    /// Byte range of the version in the text it was found in.
+    pub range: Range<usize>,
+    pub package: String,
+    pub latest: String,
+    pub replacement: String,
+}
+
+#[derive(Default)]
+pub struct Updates {
+    pub items: Vec<Update>,
+    task: Option<Task<()>>,
+    slot: Slot,
+}
+
+pub fn applies(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(ide_workspace::dependencies::gradle::is_gradle_file)
+}
+
+pub fn message(update: &Update) -> String {
+    format!("Newer version available: {}", update.latest)
+}
+
+/// The hints as problems of the file, shown with its diagnostics.
+pub fn diags(updates: &Updates) -> Vec<crate::lsp::Diag> {
+    updates
+        .items
+        .iter()
+        .map(|u| crate::lsp::Diag {
+            range: u.range.clone(),
+            severity: Severity::Warning,
+            message: message(u),
+            typo: false,
+            unnecessary: false,
+        })
+        .collect()
+}
+
+/// Asks for the versions again once the text has rested; the old hints go at once, their ranges no longer hold.
+pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
+    if !applies(&view.path) {
+        return;
+    }
+    let Some(provider) = view.provider() else { return };
+    let had = !view.updates.items.is_empty();
+    view.updates.items.clear();
+    if had {
+        view.refresh_extra_diags(cx);
+    }
+    let slot = view.updates.slot.clone();
+    view.updates.task = Some(cx.spawn(async move |this, cx| {
+        if !now {
+            cx.background_executor().timer(DELAY).await;
+        }
+        let Ok(task) = this.update(cx, |v, cx| {
+            let len = v.state.read(cx).text().len();
+            provider.ask(&slot, len, cx, |host, w, id, doc| async move {
+                ide_host::ops::dependencies::dependency_versions(&host, &w, doc, None, id).await
+            })
+        }) else {
+            return;
+        };
+        let Ok(found) = task.await else { return };
+        this.update(cx, |v, cx| {
+            let text = v.state.read(cx).text().clone();
+            let whole = text.to_string();
+            let byte = |at: u32| {
+                let mut seen = 0u32;
+                whole.char_indices().find_map(|(b, c)| {
+                    let here = seen;
+                    seen += c.len_utf16() as u32;
+                    (here >= at).then_some(b)
+                })
+            };
+            v.updates.items = found
+                .into_iter()
+                .filter_map(|d| {
+                    let update = d.update?;
+                    let start = byte(d.dependency.from)?;
+                    let end = byte(d.dependency.to).unwrap_or(whole.len());
+                    Some(Update {
+                        range: start..end,
+                        package: d.dependency.package,
+                        latest: update.latest,
+                        replacement: update.replacement,
+                    })
+                })
+                .collect();
+            v.refresh_extra_diags(cx);
+        })
+        .ok();
+    }));
+}
+
+/// Alt+Enter on a version with a newer one: "Change to X".
+pub struct Fix {
+    pub view: WeakEntity<DocView>,
+}
+
+impl Fix {
+    fn title(update: &Update) -> String {
+        format!("Change to {}", update.replacement)
+    }
+
+    pub fn install(view: WeakEntity<DocView>, state: &mut EditorState) {
+        state.lsp_mut().code_action_providers.push(std::rc::Rc::new(Fix { view }));
+    }
+}
+
+impl CodeActionProvider for Fix {
+    fn id(&self) -> SharedString {
+        "dependency-updates".into()
+    }
+
+    fn code_actions(
+        &self,
+        _: Entity<EditorState>,
+        range: Range<usize>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+        let Some(view) = self.view.upgrade() else { return Task::ready(Ok(Vec::new())) };
+        let actions = view
+            .read(cx)
+            .updates
+            .items
+            .iter()
+            .filter(|u| u.range.start <= range.end && range.start <= u.range.end)
+            .map(|u| lsp_types::CodeAction {
+                title: Self::title(u),
+                kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+                is_preferred: Some(true),
+                ..Default::default()
+            })
+            .collect();
+        Task::ready(Ok(actions))
+    }
+
+    fn perform_code_action(
+        &self,
+        _: Entity<EditorState>,
+        action: lsp_types::CodeAction,
+        _: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<()>> {
+        let view = self.view.clone();
+        // The kit calls this inside `state.update`: the edit waits for the next turn.
+        window.spawn(cx, async move |cx| {
+            view.update_in(cx, |v, window, cx| {
+                let found = v.updates.items.iter().find(|u| Self::title(u) == action.title).cloned();
+                let Some(update) = found else { return };
+                let text = v.state.read(cx).text().clone();
+                if update.range.end > text.len() {
+                    return;
+                }
+                v.replace_text(update.range.clone(), update.replacement.clone(), window, cx);
+                v.updates.items.retain(|u| u != &update);
+                v.refresh_extra_diags(cx);
+            })?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn scripts_and_catalogs_are_checked() {
+        assert!(applies(Path::new("/p/app/build.gradle.kts")));
+        assert!(applies(Path::new("/p/build.gradle")));
+        assert!(applies(Path::new("/p/gradle/libs.versions.toml")));
+        assert!(!applies(Path::new("/p/Cargo.toml")));
+        assert!(!applies(Path::new("/p/src/Main.kt")));
+    }
+}
