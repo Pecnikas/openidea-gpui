@@ -76,7 +76,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // python.console.executeSelection
-        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, ed),
+        // Only where it acts: elsewhere Option+Shift+E must type its dead-key character.
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, Some("PythonEditor")),
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, Some("PythonConsole")),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),
