@@ -1457,3 +1457,161 @@ fn enter_after_a_doc_comment_opener_writes_the_functions_doxygen_stub(cx: &mut T
         "Enter inside the comment continues its asterisks"
     );
 }
+
+/// Opens Settings at `page` and waits for the page's view `V`.
+fn open_settings<V: 'static>(rig: &mut Rig, page: &str) -> Entity<V> {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some(page), window, cx));
+    until(rig, "the settings page", |cx| {
+        cx.update(|window, cx| {
+            window.refresh();
+            ide_gpui::settings::pages::cmake::current::<V>(cx).is_some()
+        })
+    });
+    rig.cx.update(|_, cx| ide_gpui::settings::pages::cmake::current::<V>(cx)).unwrap()
+}
+
+/// Settings › Apply, waiting until every edit is written.
+fn apply_settings(rig: &mut Rig) {
+    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings is open");
+    let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = ide_gpui::settings::Draft::apply(&draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the settings written", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true), "Apply wrote every edit");
+}
+
+fn redraw(rig: &mut Rig) {
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures_its_directory(
+    cx: &mut TestAppContext,
+) {
+    use ide_gpui::settings::pages::cmake::{Edit, ProfilesView};
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
+    let root = rig.project();
+    wait_config(&mut rig, "cmake-application", "app");
+    let page = open_settings::<ProfilesView>(&mut rig, "build.cmake");
+    assert_eq!(rig.cx.update(|_, cx| page.read(cx).names(cx)), ["Debug"], "CLion's implicit profile");
+    page.update_in(&mut rig.cx, |v, window, cx| v.act(Edit::Add, window, cx));
+    redraw(&mut rig);
+    page.update_in(&mut rig.cx, |v, window, cx| {
+        v.type_field("name", "Release", window, cx);
+        v.type_field("buildType", "Release", window, cx);
+    });
+    redraw(&mut rig);
+    assert_eq!(rig.cx.update(|_, cx| page.read(cx).field("buildDir", cx)), "");
+    apply_settings(&mut rig);
+    let settings = std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains("name = \"Release\"") && settings.contains("buildType = \"Release\""), "{settings}");
+
+    rig.cx.update(|window, cx| {
+        use gpui_kit::component::WindowExt as _;
+        window.close_dialog(cx)
+    });
+    rig.cx.run_until_parked();
+
+    // The saved Debug profile is the active one now: its own directory is configured.
+    let run = run(&rig);
+    let r = run.clone();
+    until(&mut rig, "the Debug targets", move |cx| {
+        r.read_with(cx, |r, _| r.configs().iter().any(|c| c.name == "app" && c.command.contains("/cmake-build-debug/")))
+    });
+    click(&mut rig, "cmake-profile");
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
+    let b = bar.clone();
+    until(&mut rig, "the profiles", move |cx| b.read_with(cx, |b, _| b.profile_names().is_some()));
+    assert_eq!(bar.read_with(&rig.cx, |b, _| b.profile_names().unwrap().to_vec()), ["Debug", "Release"]);
+    click(&mut rig, "cmake-profile-1");
+    let cache = root.join("cmake-build-release/CMakeCache.txt");
+    until(&mut rig, "the Release configure", move |_| cache.is_file());
+    let r = run.clone();
+    until(&mut rig, "the Release targets", move |cx| {
+        r.read_with(cx, |r, _| {
+            r.configs().iter().any(|c| c.name == "app" && c.command.contains("/cmake-build-release/"))
+        })
+    });
+    let text = std::fs::read_to_string(root.join("cmake-build-release/CMakeCache.txt")).unwrap();
+    assert!(text.contains("CMAKE_BUILD_TYPE:STRING=Release"), "configured as Release");
+
+    // A changed option of the active profile configures it again.
+    let page = open_settings::<ProfilesView>(&mut rig, "build.cmake");
+    page.update(&mut rig.cx, |v, cx| v.select(1, cx));
+    redraw(&mut rig);
+    page.update_in(&mut rig.cx, |v, window, cx| v.type_field("cmakeArgs", "-DEXTRA_FLAG=ON", window, cx));
+    apply_settings(&mut rig);
+    let cache = root.join("cmake-build-release/CMakeCache.txt");
+    until(&mut rig, "the Release configure with the new option", move |_| {
+        std::fs::read_to_string(&cache).is_ok_and(|t| t.contains("EXTRA_FLAG:UNINITIALIZED=ON"))
+    });
+}
+
+#[gpui_kit::test]
+fn a_profile_written_by_the_web_app_is_shown_and_kept_when_another_field_is_edited(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::cmake::ProfilesView;
+    let web = b"[cmake]\nactiveProfile = \"Opt\"\n\n[[cmake.profiles]]\nname = \"Opt\"\nbuildType = \"RelWithDebInfo\"\n\
+generator = \"Ninja\"\ncmakeArgs = [\"-DFOO=1\", \"-DNAME=a b\"]\nbuildDir = \"out/opt\"\nbuildArgs = []\nenabled = true\n\
+toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
+    let mut rig = rig_prepared(cx, &[("CMakeLists.txt", CMAKE), (".openidea/settings.toml", web)], false, |_| {});
+    let root = rig.project();
+    let before = std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap();
+    let read = |root: &Path| -> toml::Value {
+        toml::from_str(&std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap()).unwrap()
+    };
+    let page = open_settings::<ProfilesView>(&mut rig, "build.cmake");
+    redraw(&mut rig);
+    let field = |rig: &Rig, key: &str| page.read_with(&rig.cx, |v, cx| v.field(key, cx));
+    assert_eq!(field(&rig, "name"), "Opt");
+    assert_eq!(field(&rig, "generator"), "Ninja");
+    assert_eq!(field(&rig, "cmakeArgs"), "-DFOO=1 \"-DNAME=a b\"");
+    assert_eq!(field(&rig, "buildDir"), "out/opt");
+    assert_eq!(field(&rig, "env"), "CC=clang");
+    assert_eq!(
+        std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap(),
+        before,
+        "reading writes nothing"
+    );
+    page.update_in(&mut rig.cx, |v, window, cx| v.type_field("buildArgs", "-j 4", window, cx));
+    apply_settings(&mut rig);
+    let mut want = read(&root);
+    let profile = &mut want["cmake"]["profiles"][0];
+    assert_eq!(profile["buildArgs"], toml::Value::Array(vec!["-j".into(), "4".into()]));
+    profile.as_table_mut().unwrap().insert("buildArgs".into(), toml::Value::Array(vec![]));
+    let was: toml::Value = toml::from_str(&before).unwrap();
+    assert_eq!(want["cmake"]["profiles"], was["cmake"]["profiles"], "only the edited field changed");
+    assert_eq!(want["cmake"]["activeProfile"], was["cmake"]["activeProfile"]);
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for_the_ide(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::cmake::{Edit, ToolchainsView};
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
+    let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
+    let p = page.clone();
+    until(&mut rig, "the tools checked", move |cx| {
+        cx.update(|window, _| window.refresh());
+        p.read_with(cx, |v, _| v.checked().is_some())
+    });
+    let checked = page.read_with(&rig.cx, |v, _| v.checked().cloned().unwrap());
+    let cmake = &checked["cmake"];
+    assert!(
+        cmake.problem.is_none() && cmake.version.as_deref().unwrap_or_default().contains("cmake version"),
+        "{cmake:?}"
+    );
+    assert!(checked["cxxCompiler"].path.is_some(), "{checked:?}");
+    page.update_in(&mut rig.cx, |v, window, cx| v.act(Edit::Add, window, cx));
+    redraw(&mut rig);
+    apply_settings(&mut rig);
+    let global = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(global.contains("name = \"Default\"") && global.contains("name = \"Default 2\""), "{global}");
+    assert!(!rig.project().join(".openidea/settings.toml").exists(), "toolchains belong to the IDE, not the project");
+}

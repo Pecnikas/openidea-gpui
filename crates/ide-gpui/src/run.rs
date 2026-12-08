@@ -159,6 +159,10 @@ pub struct Run {
     clangd_db: cmake::Database,
     /// How many times this window's clangd was started again for another database.
     clangd_restarts: usize,
+    /// The CMake profiles and toolchains the configurations were detected with ([`Self::cmake_settings`]).
+    cmake_settings: Option<String>,
+    /// The next reload configures every CMake project of the active profile again.
+    reconfigure: bool,
     _events: Subscription,
     /// How the process whose waiter is being called ended.
     last_exit: Option<Exit>,
@@ -186,8 +190,13 @@ impl Run {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
-            // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
-            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
+            // Changed CMake profiles or toolchains configure again; the listed configurations carry the selected
+            // toolchains (interpreter, JDK, Maven home).
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
+                if !this.cmake_settings_changed(cx) && toolchain_setting(key) {
+                    this.reload(cx);
+                }
+            }
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
                 let changed = || created.iter().chain(modified).chain(removed);
                 if changed().any(|p| is_config_file(p)) {
@@ -239,6 +248,8 @@ impl Run {
             configured: Default::default(),
             clangd_db: cmake::Database::default(),
             clangd_restarts: 0,
+            cmake_settings: None,
+            reconfigure: false,
             _events: events,
         }
     }
@@ -528,6 +539,7 @@ impl Run {
             return;
         }
         self.message = None;
+        self.cmake_settings = self.cmake_settings();
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
         let android =
@@ -556,7 +568,11 @@ impl Run {
                         }
                         this.clangd_db = database;
                         this.configs = configs;
-                        this.configure_cmake_projects(cx);
+                        if std::mem::take(&mut this.reconfigure) {
+                            this.configure_all_cmake_projects(cx);
+                        } else {
+                            this.configure_cmake_projects(cx);
+                        }
                     }
                     Err(e) => this.message = Some(e.message),
                 }
@@ -582,6 +598,38 @@ impl Run {
             .cloned()
             .collect();
         for config in pending {
+            self.start_job(config, Job { quiet: true, ..Job::default() }, cx);
+        }
+    }
+
+    /// Settings › CMake and › Toolchains as the configurations were last detected with: the profiles, presets
+    /// and toolchains, not the active profile (the switcher reloads by itself).
+    fn cmake_settings(&self) -> Option<String> {
+        let settings = self.backend.host.project(&self.backend.window).ok()?.settings.effective();
+        let cmake = &settings.cmake;
+        serde_json::to_string(&(&cmake.profiles, cmake.ignore_presets, &cmake.enabled_presets, &settings.toolchains))
+            .ok()
+    }
+
+    /// A change of the CMake profiles or toolchains (Settings, or a hand edit of `settings.toml`) detects the
+    /// configurations again and configures the active profile's CMake projects with the new options.
+    /// Whether they changed (and the configurations are being detected again).
+    fn cmake_settings_changed(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(before) = self.cmake_settings.clone() else { return false };
+        if self.cmake_settings() == Some(before) {
+            return false;
+        }
+        self.reconfigure = true;
+        self.reload(cx);
+        true
+    }
+
+    fn configure_all_cmake_projects(&mut self, cx: &mut Context<Self>) {
+        let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
+        let configures: Vec<RunConfig> =
+            cmake::configure_configs(&self.configs).into_iter().filter(|c| !self.is_running(&c.id)).cloned().collect();
+        for config in configures {
+            self.configured.insert(cmake::configure_key(&root, &config));
             self.start_job(config, Job { quiet: true, ..Job::default() }, cx);
         }
     }
