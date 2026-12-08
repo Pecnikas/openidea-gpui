@@ -474,7 +474,7 @@ impl Render for Overlay {
                                 Level::Info => p.fg,
                             })
                             .child(div().flex_1().min_w_0().child(e.text.clone()))
-                            .child(div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(e.time.clone()))
+                            .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(e.time.clone()))
                             .child(
                                 div()
                                     .id(("log-close", id as usize))

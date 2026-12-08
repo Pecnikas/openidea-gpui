@@ -167,6 +167,10 @@ pub struct Git {
 const FILES_CHANGED_AFTER: Duration = Duration::from_millis(250);
 
 impl Git {
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
             BackendEvent::Ide(IdeEvent::VcsChanged { .. }) | BackendEvent::Saved { result: Ok(()), .. } => {
