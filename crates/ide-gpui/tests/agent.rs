@@ -9,7 +9,10 @@ mod common;
 #[path = "common/agent.rs"]
 mod rig;
 
-use gpui_kit::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext, WindowOptions};
+use gpui_kit::{
+    AppContext as _, Focusable as _, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowOptions, point,
+    px,
+};
 use ide_agent::{AgentEntry, AgentStatus, AgentToolStatus};
 use ide_gpui::agent::AgentPanel;
 use ide_gpui::workspace::{ToolId, Workspace};
@@ -793,4 +796,78 @@ fn a_tasks_changes_are_listed_diffed_rolled_back_and_accepted(cx: &mut TestAppCo
     assert!(outcome.starts_with("Accepted 1 file"), "{outcome}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "accepted\n");
     assert_eq!(a.task().unwrap().id, worktree);
+}
+
+fn last_permission(a: &AgentRig) -> Option<String> {
+    a.entries().iter().rev().find_map(|e| match e {
+        AgentEntry::Permission { chosen, .. } => Some(chosen.clone().unwrap_or_default()),
+        _ => None,
+    })
+}
+
+/// #252: the pending request is pinned above the composer and answered from the keyboard; Command Rules allow or block
+/// the agent's shell command without asking.
+#[gpui_kit::test]
+fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.new_task("slow 60");
+
+    // Pinned below the conversation, which scrolls on its own; Enter allows once.
+    a.send("Say hi");
+    a.wait("the permission request", asking);
+    rig::refresh(a.cx());
+    let timeline = a.cx().debug_bounds("agent-timeline").expect("the conversation");
+    let pinned = a.cx().debug_bounds("agent-pending").expect("the pinned request");
+    assert!(pinned.top() >= timeline.bottom(), "{pinned:?} below {timeline:?}");
+    assert!(rig::shown(a.cx(), "agent-pending-command"));
+    a.cx().simulate_event(ScrollEvent {
+        position: timeline.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(2000.))),
+        ..Default::default()
+    });
+    rig::refresh(a.cx());
+    assert_eq!(a.cx().debug_bounds("agent-pending"), Some(pinned), "the request stays put while the timeline scrolls");
+    a.cx().simulate_keystrokes("enter");
+    a.settled("the allowed turn");
+    assert!(said(&a, "Done."), "{:?}", a.replies());
+    assert_eq!(last_permission(&a).as_deref(), Some("Allow"));
+
+    // Escape rejects.
+    a.send("Say hi");
+    a.wait("the second request", asking);
+    a.cx().simulate_keystrokes("escape");
+    a.settled("the denied turn");
+    assert!(said(&a, "denied"), "{:?}", a.replies());
+
+    // An allow rule approves `echo hi` without asking.
+    a.update(|p, _, cx| p.select(None, cx));
+    click(a.cx(), "agent-settings");
+    a.wait("the rules", |p| p.rules.as_ref().is_some_and(|r| r.security.is_some()));
+    click(a.cx(), "agent-rules-allowed-input");
+    a.cx().simulate_input("echo *");
+    click(a.cx(), "agent-rules-allowed-add");
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let security = |backend: &ide_gpui::backend::Backend| backend.host.global_settings.effective().agent_security;
+    until(a.cx(), "the saved rule", |_| security(&backend).allowed_commands == ["echo *"]);
+    let task = a.new_task("Say hi");
+    assert!(said(&a, "Done."), "{:?}", a.replies());
+    assert!(last_permission(&a).is_some_and(|c| c.contains("whitelisted")), "{:?}", last_permission(&a));
+
+    // A block rule rejects it, even though it is allowed.
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-rules-blocked-input");
+    a.cx().simulate_input("echo *");
+    click(a.cx(), "agent-rules-blocked-add");
+    until(a.cx(), "the block rule", |_| security(&backend).blocked_commands.iter().any(|b| b == "echo *"));
+    a.update(|p, _, cx| p.select(Some(task.clone()), cx));
+    a.turn("Say hi");
+    assert_eq!(last_permission(&a).as_deref(), Some("Blocked by policy (echo *)"));
+    assert!(said(&a, "denied"), "{:?}", a.replies());
+
+    // Removing the rules leaves the defaults.
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-rules-allowed-remove-0");
+    until(a.cx(), "no allow rule", |_| security(&backend).allowed_commands.is_empty());
 }

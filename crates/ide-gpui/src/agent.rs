@@ -2,6 +2,7 @@
 //! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
 //! and the session's skills and memory.
 
+mod approvals;
 mod ask;
 pub mod changes;
 mod compose;
@@ -276,6 +277,11 @@ pub struct AgentPanel {
     _ticker: Option<Task<()>>,
     /// The shown task's Changes view, while it replaces the conversation.
     pub changes: Option<changes::ChangesState>,
+    /// The pinned request the agent waits for, and which one took the focus.
+    permission_focus: FocusHandle,
+    focused_permission: Option<(String, u32)>,
+    /// Command Rules, while open in place of the task list.
+    pub rules: Option<approvals::Rules>,
     _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
@@ -377,6 +383,9 @@ impl AgentPanel {
             context: None,
             _ticker: None,
             changes: None,
+            permission_focus: cx.focus_handle(),
+            focused_permission: None,
+            rules: None,
             _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
@@ -1431,6 +1440,9 @@ impl AgentPanel {
             AgentEntry::Permission { title, questions, chosen, .. } if !questions.is_empty() => {
                 base.child(self.question_card(index, title, questions, chosen.as_deref(), cx)).into_any_element()
             }
+            AgentEntry::Permission { title, chosen: None, .. } => base
+                .child(small(format!("{title} \u{2014} waiting for your answer below"), p.fg_secondary))
+                .into_any_element(),
             AgentEntry::Permission { id, title, options, chosen, command, .. } => {
                 self.permission(task, *id, title, command.as_deref(), options, chosen.as_deref(), base, cx)
             }
@@ -1544,6 +1556,7 @@ impl Render for AgentPanel {
         self.sync_rows(cx);
         self.mark_shown_read(cx);
         self.prepare_drafts(window, cx);
+        self.focus_pending(window, cx);
         self.tick(cx);
         let p = *theme::palette(cx);
         let selected = self.selected.as_deref().and_then(|id| self.task(id)).cloned();
@@ -1598,14 +1611,25 @@ impl Render for AgentPanel {
                                     .on_click(cx.listener(move |this, _, _, cx| this.archive(&id, cx))),
                             )
                         }),
-                    None => d.child(div().flex_1().text_color(p.fg_strong).child("Agent tasks")).child(
-                        Button::new("agent-provider")
-                            .debug_selector(|| "agent-provider".into())
-                            .small()
-                            .ghost()
-                            .label(format!("{provider_name} \u{25be}"))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Providers, cx))),
-                    ),
+                    None => d
+                        .child(div().flex_1().text_color(p.fg_strong).child(if self.rules.is_some() {
+                            "Command Rules"
+                        } else {
+                            "Agent tasks"
+                        }))
+                        .child(
+                            Button::new("agent-provider")
+                                .debug_selector(|| "agent-provider".into())
+                                .small()
+                                .ghost()
+                                .label(format!("{provider_name} \u{25be}"))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Providers, cx))),
+                        )
+                        .child(
+                            icon_button("agent-settings", "settings", "Command Rules", cx)
+                                .when(self.rules.is_some(), |d| d.bg(p.toolbar_hover))
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_rules(window, cx))),
+                        ),
                 }
             });
         let changes = self.changes_view(self.worktree_task(), cx);
@@ -1616,6 +1640,7 @@ impl Render for AgentPanel {
                 let weak = cx.weak_entity();
                 div()
                     .id("agent-timeline")
+                    .debug_selector(|| "agent-timeline".into())
                     .key_context("AgentTimeline")
                     .flex_1()
                     .min_h_0()
@@ -1641,7 +1666,10 @@ impl Render for AgentPanel {
                     .children(self.status_line(task, cx))
                     .into_any_element()
             }
-            None => self.task_list(cx),
+            None => match self.rules_view(cx) {
+                Some(rules) => rules,
+                None => self.task_list(cx),
+            },
         };
         let picker = self.picker.map(|_| {
             div()
@@ -1810,6 +1838,7 @@ impl Render for AgentPanel {
                     .child(e)
             }))
             .child(body)
+            .children(self.pinned_permission(cx))
             .children(picker)
             .child(composer)
     }
