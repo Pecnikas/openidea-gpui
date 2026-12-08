@@ -70,6 +70,70 @@ impl Bp {
     }
 }
 
+/// A breakpoint on a function by its name (Breakpoints dialog): `main`, `my_crate::parse`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionBp {
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(skip)]
+    pub state: Option<Verified>,
+}
+
+/// A watchpoint set from Variables (a DAP data breakpoint): the program stops when the value changes (`write`) or is
+/// read (`read`). `data_id` is the adapter's: an address for native code, `Class#field` for java-debug.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watchpoint {
+    pub data_id: String,
+    /// What the user watched, as Variables showed it (`p.x`).
+    pub label: String,
+    pub access: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(skip)]
+    pub state: Option<Verified>,
+}
+
+/// The function breakpoints and watchpoints of a project, stored next to its line breakpoints.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Others {
+    pub functions: Vec<FunctionBp>,
+    pub watchpoints: Vec<Watchpoint>,
+}
+
+impl Others {
+    fn is_empty(&self) -> bool {
+        self.functions.is_empty() && self.watchpoints.is_empty()
+    }
+}
+
+/// The function breakpoints and watchpoints of `root` in the file at `path`.
+pub fn load_others(path: &Path, root: &Path) -> Others {
+    let all: BTreeMap<String, Others> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all.get(root.to_string_lossy().as_ref()).cloned().unwrap_or_default()
+}
+
+fn save_others(path: &Path, root: &Path, others: &Others) -> std::io::Result<()> {
+    let mut all: BTreeMap<String, Others> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let key = root.to_string_lossy().into_owned();
+    if others.is_empty() {
+        all.remove(&key);
+    } else {
+        all.insert(key, others.clone());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
+    std::fs::rename(temp, path)
+}
+
 /// One edit in rows: it replaced `start..old_end` with text that now ends at `new_end` (row, column).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowEdit {
@@ -159,6 +223,8 @@ impl EventEmitter<Changed> for Breakpoints {}
 pub struct Breakpoints {
     backend: Backend,
     store: PathBuf,
+    others_store: PathBuf,
+    others: Others,
     root: Option<PathBuf>,
     trusted: bool,
     files: Files,
@@ -176,6 +242,8 @@ impl Breakpoints {
     pub fn new(backend: Backend) -> Self {
         Breakpoints {
             store: backend.dirs.config.join("breakpoints.json"),
+            others_store: backend.dirs.config.join("watchpoints.json"),
+            others: Others::default(),
             backend,
             root: None,
             trusted: false,
@@ -192,6 +260,7 @@ impl Breakpoints {
     pub fn set_project(&mut self, root: Option<PathBuf>, trusted: bool, cx: &mut Context<Self>) {
         if self.root != root {
             self.files = root.as_deref().map(|r| load(&self.store, r)).unwrap_or_default();
+            self.others = root.as_deref().map(|r| load_others(&self.others_store, r)).unwrap_or_default();
             self.root = root;
             self.replace = true;
         } else if trusted && !self.trusted {
@@ -201,6 +270,7 @@ impl Breakpoints {
         if self.replace {
             self.dirty = self.files.keys().cloned().collect();
             self.flush(cx);
+            self.send_others(cx);
         }
         cx.notify();
     }
@@ -227,6 +297,8 @@ impl Breakpoints {
             self.live = live;
             if !live {
                 self.files.values_mut().flatten().for_each(|b| b.state = None);
+                self.others.functions.iter_mut().for_each(|f| f.state = None);
+                self.others.watchpoints.iter_mut().for_each(|w| w.state = None);
             }
             cx.notify();
         }
@@ -242,6 +314,7 @@ impl Breakpoints {
             self.replace = true;
             self.dirty = self.files.keys().cloned().collect();
             self.flush(cx);
+            self.send_others(cx);
             cx.notify();
         }
     }
@@ -375,6 +448,153 @@ impl Breakpoints {
             bp.state = Some(Verified { ok: state.verified, message: state.message.clone() });
         }
         cx.notify();
+    }
+
+    pub fn functions(&self) -> &[FunctionBp] {
+        &self.others.functions
+    }
+
+    pub fn watchpoints(&self) -> &[Watchpoint] {
+        &self.others.watchpoints
+    }
+
+    /// Adds a breakpoint on the function `name`, unless there is one.
+    pub fn add_function(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if name.is_empty() || self.others.functions.iter().any(|f| f.name == name) {
+            return;
+        }
+        self.others.functions.push(FunctionBp { name: name.to_owned(), enabled: true, state: None });
+        self.others_changed(cx);
+    }
+
+    /// Adds a watchpoint, or gives the one on the same data the new access.
+    pub fn add_watchpoint(&mut self, data_id: String, label: String, access: &str, cx: &mut Context<Self>) {
+        let list = &mut self.others.watchpoints;
+        match list.iter_mut().find(|w| w.data_id == data_id) {
+            Some(w) => (w.access, w.enabled) = (access.to_owned(), true),
+            None => list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, state: None }),
+        }
+        self.others_changed(cx);
+    }
+
+    /// Adds a watchpoint on writes of the field, or removes the one it has (`Toggle Field Watchpoint` on a JVM field).
+    pub fn toggle_watchpoint(&mut self, data_id: String, label: String, cx: &mut Context<Self>) {
+        match self.others.watchpoints.iter().position(|w| w.data_id == data_id) {
+            Some(at) => self.remove_watchpoint(at, cx),
+            None => self.add_watchpoint(data_id, label, "write", cx),
+        }
+    }
+
+    pub fn set_function_enabled(&mut self, index: usize, on: bool, cx: &mut Context<Self>) {
+        if let Some(f) = self.others.functions.get_mut(index) {
+            f.enabled = on;
+            self.others_changed(cx);
+        }
+    }
+
+    pub fn set_watchpoint_enabled(&mut self, index: usize, on: bool, cx: &mut Context<Self>) {
+        if let Some(w) = self.others.watchpoints.get_mut(index) {
+            w.enabled = on;
+            self.others_changed(cx);
+        }
+    }
+
+    pub fn remove_function(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.others.functions.len() {
+            self.others.functions.remove(index);
+            self.others_changed(cx);
+        }
+    }
+
+    pub fn remove_watchpoint(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.others.watchpoints.len() {
+            self.others.watchpoints.remove(index);
+            self.others_changed(cx);
+        }
+    }
+
+    fn others_changed(&mut self, cx: &mut Context<Self>) {
+        self.others.functions.iter_mut().for_each(|f| f.state = None);
+        self.others.watchpoints.iter_mut().for_each(|w| w.state = None);
+        if let Some(root) = &self.root
+            && let Err(e) = save_others(&self.others_store, root, &self.others)
+        {
+            tracing::warn!("watchpoints not saved: {e}");
+        }
+        self.send_others(cx);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Gives the host this window's function breakpoints and watchpoints (none while muted); the states that come
+    /// back are kept while the lists are still the ones sent.
+    /// At a stop the session is configured: asks its adapter about the function breakpoints and watchpoints it has not
+    /// answered for yet (a session that starts is told about them before it can answer).
+    pub fn verify_others(&mut self, cx: &mut Context<Self>) {
+        let unanswered = self.others.functions.iter().any(|f| f.state.is_none())
+            || self.others.watchpoints.iter().any(|w| w.state.is_none());
+        if self.live && !self.muted && unanswered {
+            self.send_others(cx);
+        }
+    }
+
+    fn send_others(&mut self, cx: &mut Context<Self>) {
+        if !self.trusted || self.root.is_none() {
+            return;
+        }
+        let sent = self.others.clone();
+        let (functions, data) = if self.muted {
+            (Vec::new(), Vec::new())
+        } else {
+            let functions = sent
+                .functions
+                .iter()
+                .map(|f| ide_dap::FunctionBreakpoint {
+                    name: f.name.clone(),
+                    condition: None,
+                    hit_condition: None,
+                    enabled: f.enabled,
+                })
+                .collect();
+            let data = sent
+                .watchpoints
+                .iter()
+                .map(|w| ide_dap::DataBreakpoint {
+                    data_id: w.data_id.clone(),
+                    access_type: Some(w.access.clone()),
+                    condition: None,
+                    hit_condition: None,
+                    enabled: w.enabled,
+                })
+                .collect();
+            (functions, data)
+        };
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let functions = ops::debug::debug_set_function_breakpoints(&host, &w, functions).await?;
+            let data = ops::debug::debug_set_data_breakpoints(&host, &w, data).await?;
+            Ok((functions, data))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok((functions, data)) if this.others == sent && !this.muted => {
+                    let verified =
+                        |s: &ide_dap::BreakpointState| Verified { ok: s.verified, message: s.message.clone() };
+                    for (f, s) in this.others.functions.iter_mut().zip(&functions) {
+                        f.state = this.live.then(|| verified(s));
+                    }
+                    for (w, s) in this.others.watchpoints.iter_mut().zip(&data) {
+                        w.state = this.live.then(|| verified(s));
+                    }
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("function breakpoints and watchpoints not sent: {e}"),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The host re-judged a file (`BreakpointsChanged`).

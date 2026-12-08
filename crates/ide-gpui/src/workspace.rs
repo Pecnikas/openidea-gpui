@@ -120,6 +120,7 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Cargo,
     PythonPackages,
     PythonConsole,
     Plots,
@@ -131,7 +132,7 @@ pub enum ToolId {
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 20] = [
+    pub const ALL: [ToolId; 21] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -149,6 +150,7 @@ impl ToolId {
         ToolId::MergeRequests,
         ToolId::Pipelines,
         ToolId::Hierarchy,
+        ToolId::Cargo,
         ToolId::Plots,
         ToolId::Actions,
         ToolId::PullRequests,
@@ -176,6 +178,7 @@ impl ToolId {
             ToolId::Run => "Run",
             ToolId::Debug => "Debug",
             ToolId::Build => "Build",
+            ToolId::Cargo => "Cargo",
         }
     }
 
@@ -189,7 +192,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        matches!(self, ToolId::Hierarchy | ToolId::Plots)
+        matches!(self, ToolId::Hierarchy | ToolId::Cargo | ToolId::Plots)
     }
 
     /// The icon of the tool window's stripe button.
@@ -215,6 +218,7 @@ impl ToolId {
             ToolId::Run => "toolwindow-run",
             ToolId::Debug => "toolwindow-debug",
             ToolId::Build => "toolwindow-build",
+            ToolId::Cargo => "file-cargo",
         }
     }
 
@@ -249,7 +253,8 @@ impl ToolId {
             | ToolId::Pipelines
             | ToolId::MergeRequests
             | ToolId::Actions
-            | ToolId::PullRequests => None,
+            | ToolId::PullRequests
+            | ToolId::Cargo => None,
         }
     }
 }
@@ -435,7 +440,9 @@ impl Workspace {
         });
         let search_panel = cx.new(|cx| SearchPanel::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let find_popup = cx.new(|cx| FindPopup::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
+        let cargo = cx.new(|cx| crate::cargo::CargoPanel::new(backend.clone(), window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
+            (ToolId::Cargo, cargo.clone().into()),
             (ToolId::Project, tree.clone().into()),
             (ToolId::Structure, cx.new(|cx| crate::structure::StructurePanel::new(editors.clone(), window, cx)).into()),
             (
@@ -582,6 +589,23 @@ impl Workspace {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+                }
+            }),
+            cx.subscribe(&cargo, |this, _, event: &crate::cargo::CargoEvent, cx| match event {
+                crate::cargo::CargoEvent::Run(config) => {
+                    let run = this.run_bar.read(cx).run().clone();
+                    this.show_tool(ToolId::Run, cx);
+                    let config = (**config).clone();
+                    cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+                }
+                crate::cargo::CargoEvent::Debug(config) => {
+                    let debugger = this.debugger.clone();
+                    let config = (**config).clone();
+                    cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+                }
+                crate::cargo::CargoEvent::Open(path) => {
+                    let path = path.clone();
+                    this.intel.update(cx, |i, cx| i.open(path, None, cx));
                 }
             }),
             cx.subscribe(&gitlab_share, |this, _, event: &crate::gitlab::share::Shared, cx| {
@@ -1596,6 +1620,10 @@ impl Workspace {
     }
 
     fn restore_session(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // A Cargo project shows the Cargo tool window's button, unless a saved layout lists the buttons shown.
+        if root.join("Cargo.toml").is_file() {
+            self.pinned.insert(ToolId::Cargo);
+        }
         let Some(session) = crate::session::load(&self.backend.dirs.data, root) else { return };
         if let Some(tools) = &session.tools {
             let find = |name: &Option<String>| ToolId::ALL.into_iter().find(|t| Some(t.label()) == name.as_deref());
@@ -1733,6 +1761,85 @@ impl Workspace {
                 .into_any_element(),
             _ => return None,
         })
+    }
+
+    /// Asks whether this project's Rust tests (gutter, Rerun Failed) run with `cargo test` or `cargo nextest run`.
+    pub fn choose_rust_test_runner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);
+        let set = |runner: &'static str, backend: Backend| {
+            move |_: Option<String>, _: &mut Window, cx: &mut App| {
+                backend
+                    .call(cx, move |host, w| async move {
+                        use ide_workspace::SettingsScope::Project;
+                        let runner = serde_json::Value::from(runner).to_string();
+                        ops::project::settings_set(&host, &w, Project, "languages.rust.testRunner".into(), runner)
+                            .map(drop)
+                    })
+                    .detach();
+            }
+        };
+        let prompt = Prompt {
+            title: "Rust Test Runner".into(),
+            body: format!(
+                "Gutter test runs and Rerun Failed use {} in this project. cargo nextest run needs cargo-nextest \
+                 (cargo install cargo-nextest); doctests always run with cargo test.",
+                if nextest { "cargo nextest run" } else { "cargo test" }
+            ),
+            input: None,
+            choices: vec![
+                Choice::new("cargo test", set("cargo", self.backend.clone())).primary_if(!nextest),
+                Choice::new("cargo nextest run", set("nextest", self.backend.clone())).primary_if(nextest),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Asks whether rust-analyzer's diagnostics come from `cargo check` or `cargo clippy`, with which extra
+    /// arguments, and whether the check runs on save.
+    pub fn choose_rust_linter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rust = ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust;
+        let clippy = rust.check_command == "clippy";
+        let set = |values: Vec<(&'static str, serde_json::Value)>, backend: Backend| {
+            move |args: Option<String>, _: &mut Window, cx: &mut App| {
+                let mut values = values;
+                if let Some(args) = args {
+                    values.push(("checkArgs", args.trim().into()));
+                }
+                backend
+                    .call(cx, move |host, w| async move {
+                        use ide_workspace::SettingsScope::Project;
+                        for (key, value) in values {
+                            let key = format!("languages.rust.{key}");
+                            ops::project::settings_set(&host, &w, Project, key, value.to_string())?;
+                        }
+                        Ok(())
+                    })
+                    .detach();
+            }
+        };
+        let command = |name: &'static str| vec![("checkCommand", serde_json::Value::from(name))];
+        let on_save = !rust.check_on_save;
+        let prompt = Prompt {
+            title: "Rust External Linter".into(),
+            body: format!(
+                "rust-analyzer shows the warnings of {} in this project{}, and their suggested fixes \
+                 under Show Context Actions. Extra arguments go after the command, for example -- -W clippy::pedantic.",
+                if clippy { "cargo clippy" } else { "cargo check" },
+                if rust.check_on_save { " each time a file is saved" } else { "; it does not run on save" },
+            ),
+            input: Some(rust.check_args.clone()),
+            choices: vec![
+                Choice::new("Cargo Check", set(command("check"), self.backend.clone())).primary_if(!clippy),
+                Choice::new("Clippy", set(command("clippy"), self.backend.clone())).primary_if(clippy),
+                Choice::new(
+                    if on_save { "Run on Save" } else { "Don't Run on Save" },
+                    set(vec![("checkOnSave", on_save.into())], self.backend.clone()),
+                ),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     /// View › Compact Mode: flips `appearance.compactMode` in every window, stores it and refreshes the menu check mark.
@@ -2012,6 +2119,11 @@ impl Workspace {
         Workspace::live(cx).into_iter().find(|(_, ws)| {
             Some(ws.entity_id()) != except && ws.read_with(cx, |w, _| w.claim.as_ref() == Some(&root)).unwrap_or(false)
         })
+    }
+
+    /// The OS window `workspace` is shown in.
+    pub fn window_of(workspace: &WeakEntity<Workspace>, cx: &App) -> Option<AnyWindowHandle> {
+        Workspace::live(cx).into_iter().find(|(_, ws)| ws.entity_id() == workspace.entity_id()).map(|(h, _)| h)
     }
 
     /// The window whose folder contains `path`.

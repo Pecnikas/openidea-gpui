@@ -157,7 +157,19 @@ fn the_pinned_lines_painted_in_a_frame_follow_a_scroll_requested_in_it(cx: &mut 
         ["sticky-number-0", "sticky-number-1"].iter().filter(|s| rig.cx.debug_bounds(s).is_some()).count()
     };
     let mut frames = 0;
-    for y in [-22. * 5., -22. * 8., -22. * 5., -22. * 8., -22. * 20., -22. * 15., -22. * 20., -22. * 15., -22. * 31., -22. * 33., -22. * 31.] {
+    for y in [
+        -22. * 5.,
+        -22. * 8.,
+        -22. * 5.,
+        -22. * 8.,
+        -22. * 20.,
+        -22. * 15.,
+        -22. * 20.,
+        -22. * 15.,
+        -22. * 31.,
+        -22. * 33.,
+        -22. * 31.,
+    ] {
         state.update_in(&mut rig.cx, |s, _, cx| s.set_scroll_y_f64(y, cx));
         rig.cx.update(|window, cx| window.draw(cx));
         let drawn = painted(&mut rig);
@@ -206,4 +218,126 @@ fn a_count_the_server_could_not_give_is_asked_again(cx: &mut TestAppContext) {
     assert_eq!(rows(&rig.cx, &view)[0].1, Some(1));
     assert!(rig.asked("textDocument/references") >= 2);
     rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+const SHAPES: &str = "trait Shape {\n    fn area(&self) -> f64;\n}\n\nstruct Square(f64);\n\nimpl Shape for Square {\n    fn area(&self) -> f64 {\n        self.0 * self.0\n    }\n}\n\nstruct Circle(f64);\n\nimpl Shape for Circle {\n    fn area(&self) -> f64 {\n        3.0 * self.0 * self.0\n    }\n}\n\nfn main() {\n    println!(\"{}\", Square(2.0).area() + Circle(1.0).area());\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(1 + 1, 2);\n    }\n}\n";
+
+fn server_lenses<C: gpui_kit::AppContext>(cx: &C, view: &Entity<DocView>) -> Vec<(u32, String)> {
+    view.read_with(cx, |v, _| {
+        v.lens.rows.borrow().iter().flat_map(|r| r.server.iter().map(|l| (l.at.line, l.title.clone()))).collect()
+    })
+}
+
+/// The painted place of the server lens titled `title` on `line`.
+fn lens_at(
+    view: &Entity<DocView>,
+    cx: &gpui_kit::VisualTestContext,
+    line: u32,
+    title: &str,
+) -> Option<gpui_kit::Point<gpui_kit::Pixels>> {
+    view.read_with(cx, |v, _| {
+        let rows = v.lens.rows.borrow();
+        v.lens.hits.borrow().iter().find_map(|h| {
+            let ide_gpui::lens::Part::Server(n) = h.part else { return None };
+            let lens = rows.get(h.row)?.server.get(n)?;
+            (lens.at.line == line && lens.title == title).then(|| h.bounds.center())
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns_them_off(cx: &mut TestAppContext) {
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
+    if !on_path {
+        println!("skipped: rust-analyzer is not on PATH");
+        return;
+    }
+    let manifest: &[u8] = b"[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", SHAPES.as_bytes())]);
+    rig.trust();
+    let file = rig.project().join("src/main.rs");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+
+    let want = [
+        (0, "2 implementations"),
+        (20, "Run"),
+        (20, "Debug"),
+        (25, "Run Tests"),
+        (25, "Debug"),
+        (27, "Run Test"),
+        (27, "Debug"),
+    ];
+    let v = view.clone();
+    let mut last = Vec::new();
+    wait(&mut rig, "the server's lenses", 100, |cx| {
+        let now = server_lenses(cx, &v);
+        if now != last {
+            println!("server lenses: {now:?}");
+            last = now.clone();
+        }
+        want.iter().all(|(line, title)| now.iter().any(|(l, t)| l == line && t == title))
+    });
+
+    // The implementations lens lists both.
+    let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let p = picked.clone();
+    rig.cx.update(|_, cx| {
+        cx.subscribe(&intel, move |_, e: &ide_gpui::lsp::IntelEvent, _| {
+            if let ide_gpui::lsp::IntelEvent::Pick(title, items) = e {
+                p.borrow_mut().push((title.clone(), items.iter().map(|(_, _, pos)| pos.line).collect::<Vec<_>>()));
+            }
+        })
+        .detach()
+    });
+    let v = view.clone();
+    wait(&mut rig, "the painted lenses", 100, |cx| lens_at(&v, cx, 0, "2 implementations").is_some());
+    let at = lens_at(&view, &rig.cx, 0, "2 implementations").unwrap();
+    rig.cx.simulate_click(at, Modifiers::default());
+    wait(&mut rig, "the implementations", 100, |_| !picked.borrow().is_empty());
+    let (title, mut lines) = picked.borrow()[0].clone();
+    lines.sort();
+    assert_eq!((title.as_str(), lines), ("Implementations", vec![6, 14]));
+
+    // Run and Debug start the gutter's configuration of the test.
+    let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let s = started.clone();
+    rig.cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, e: &ide_gpui::editor::DocEvent, _| match e {
+            ide_gpui::editor::DocEvent::Run(c) => s.borrow_mut().push(("run", c.args.clone())),
+            ide_gpui::editor::DocEvent::Debug(c) => s.borrow_mut().push(("debug", c.args.clone())),
+            _ => {}
+        })
+        .detach()
+    });
+    let test = ["test", "--", "tests::adds", "--exact"].map(String::from).to_vec();
+    rig.cx.simulate_keystrokes("escape");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(gpui_kit::component::input::Position::new(29, 0), window, cx);
+    });
+    let v = view.clone();
+    wait(&mut rig, "the test's lenses painted", 100, |cx| lens_at(&v, cx, 27, "Debug").is_some());
+    for (title, kind) in [("Run Test", "run"), ("Debug", "debug")] {
+        let at = lens_at(&view, &rig.cx, 27, title).expect("the test's lens is painted");
+        rig.cx.simulate_click(at, Modifiers::default());
+        wait(&mut rig, title, 100, |_| started.borrow().iter().any(|(k, _)| *k == kind));
+    }
+    let started = started.borrow().clone();
+    assert_eq!(started, [("run", test.clone()), ("debug", test)]);
+
+    // View › Code Vision off: the rows go at once, and come back when it is on again.
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_code_vision(cx)));
+    let v = view.clone();
+    wait(&mut rig, "no lenses", 100, |cx| v.read_with(cx, |v, _| v.lens.rows.borrow().is_empty() && !v.lens.on));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_code_vision(cx)));
+    let v = view.clone();
+    wait(&mut rig, "the lenses again", 100, |cx| {
+        server_lenses(cx, &v).iter().any(|(l, t)| *l == 0 && t == "2 implementations")
+    });
 }

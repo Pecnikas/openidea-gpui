@@ -1,0 +1,269 @@
+//! A debug launch that builds with cargo rewrites the program's executable. When that program is
+//! still running (from Run or a terminal), lldb-dap can hang on the replaced binary, so the IDE
+//! finds those processes first and asks to stop them.
+
+use crate::LaunchConfig;
+use crate::adapter::find_binary;
+use crate::attach::{RawProcess, list_processes};
+use ide_core::{IdeError, IdeResult};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// A running process of the executable a launch is about to build or start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningDebuggee {
+    pub pid: u32,
+    pub exe: PathBuf,
+    pub command_line: String,
+}
+
+/// What `cargo <args>` builds and runs, from the arguments a launch's `cargo` entry carries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CargoTarget {
+    pub package: Option<String>,
+    pub kind: &'static str,
+    pub name: Option<String>,
+    pub profile: String,
+}
+
+pub fn cargo_target(args: &[String]) -> CargoTarget {
+    let value = |flag: &str| {
+        args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix(flag) {
+            Some("") => args.get(i + 1).cloned(),
+            Some(rest) => rest.strip_prefix('=').map(str::to_owned),
+            None => None,
+        })
+    };
+    let (kind, name) = match (value("--bin"), value("--example")) {
+        (Some(name), _) => ("bin", Some(name)),
+        (None, Some(name)) => ("example", Some(name)),
+        (None, None) => ("bin", None),
+    };
+    let profile = match value("--profile") {
+        Some(p) => p,
+        None if args.iter().any(|a| a == "--release" || a == "-r") => "release".into(),
+        None => "dev".into(),
+    };
+    CargoTarget { package: value("-p").or_else(|| value("--package")), kind, name, profile }
+}
+
+/// The executables `target` produces, from `cargo metadata --no-deps --format-version 1` run in `cwd`.
+pub fn executables(metadata: &Value, cwd: &Path, target: &CargoTarget) -> Vec<PathBuf> {
+    let Some(dir) = metadata.get("target_directory").and_then(Value::as_str) else { return Vec::new() };
+    let profile_dir = match target.profile.as_str() {
+        "dev" | "test" => "debug",
+        "bench" => "release",
+        other => other,
+    };
+    let mut out_dir = PathBuf::from(dir).join(profile_dir);
+    if target.kind == "example" {
+        out_dir.push("examples");
+    }
+    let packages = metadata.get("packages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let manifest_dir = |p: &Value| {
+        p.get("manifest_path").and_then(Value::as_str).and_then(|m| Path::new(m).parent().map(Path::to_path_buf))
+    };
+    let chosen: Vec<&Value> = match &target.package {
+        Some(name) => packages.iter().filter(|p| p.get("name").and_then(Value::as_str) == Some(name)).collect(),
+        // In a member's folder cargo builds that member; at a virtual workspace's root, every member.
+        None => {
+            let here: Vec<&Value> = packages.iter().filter(|p| manifest_dir(p).as_deref() == Some(cwd)).collect();
+            if here.is_empty() { packages.iter().collect() } else { here }
+        }
+    };
+    let mut names: Vec<String> = match &target.name {
+        Some(name) => vec![name.clone()],
+        None => chosen
+            .iter()
+            .flat_map(|p| p.get("targets").and_then(Value::as_array).cloned().unwrap_or_default())
+            .filter(|t| t.get("kind").and_then(Value::as_array).is_some_and(|k| k.iter().any(|k| k == target.kind)))
+            .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect(),
+    };
+    names.dedup();
+    names.into_iter().map(|n| out_dir.join(format!("{n}{}", std::env::consts::EXE_SUFFIX))).collect()
+}
+
+/// The processes in `processes` that run one of `executables` (also after the file was replaced, which
+/// Linux reports as `<path> (deleted)`).
+pub fn matching(processes: &[RawProcess], executables: &[PathBuf]) -> Vec<RunningDebuggee> {
+    let same = |exe: &str, path: &Path| {
+        let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+        Path::new(exe) == path || std::fs::canonicalize(path).is_ok_and(|p| p == Path::new(exe))
+    };
+    processes
+        .iter()
+        .filter_map(|p| {
+            let path = executables.iter().find(|e| same(&p.exe, e))?;
+            Some(RunningDebuggee { pid: p.pid, exe: path.clone(), command_line: p.args.clone() })
+        })
+        .collect()
+}
+
+/// The running processes of the program `launch` builds (a `cargo` entry) or starts (`program`).
+pub async fn running_debuggees(launch: &LaunchConfig) -> IdeResult<Vec<RunningDebuggee>> {
+    let cwd: PathBuf = launch.cwd.as_ref().map(|c| c.0.clone()).unwrap_or_else(|| PathBuf::from("."));
+    let extra: Value = launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_default();
+    let executables = match extra.get("cargo").and_then(|c| c.get("args")).and_then(Value::as_array) {
+        // `cargo test --no-run` builds test binaries with hashed names nobody runs by hand.
+        Some(args) if args.first().and_then(Value::as_str) == Some("test") => return Ok(Vec::new()),
+        Some(args) => {
+            let args: Vec<String> = args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            let metadata = cargo_metadata(&cwd).await?;
+            executables(&metadata, &cwd, &cargo_target(&args))
+        }
+        None => match &launch.program {
+            Some(program) if launch.request == "launch" => vec![cwd.join(program)],
+            _ => return Ok(Vec::new()),
+        },
+    };
+    if executables.is_empty() {
+        return Ok(Vec::new());
+    }
+    tokio::task::spawn_blocking(move || Ok(matching(&list_processes()?, &executables)))
+        .await
+        .map_err(|e| IdeError::internal(e.to_string()))?
+}
+
+async fn cargo_metadata(cwd: &Path) -> IdeResult<Value> {
+    let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
+    let out = tokio::process::Command::new(cargo)
+        .args(["metadata", "--no-deps", "--format-version", "1", "--offline"])
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| IdeError::unavailable(format!("failed to run cargo metadata: {e}")))?;
+    if !out.status.success() {
+        return Err(IdeError::invalid(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default()
+        )));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| IdeError::internal(format!("cargo metadata: {e}")))
+}
+
+/// Ends `pids` (`SIGTERM`, then `SIGKILL` after `grace`) and waits until they are gone.
+pub async fn stop_debuggees(pids: Vec<u32>, grace: Duration) -> IdeResult<()> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(unix)]
+        for &pid in &pids {
+            if let Ok(pid) = libc::pid_t::try_from(pid) {
+                // SAFETY: plain syscall on a process id we just listed.
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
+        }
+        let until = Instant::now() + grace;
+        let mut killed = false;
+        loop {
+            let alive: Vec<u32> = pids.iter().copied().filter(|&p| running(p)).collect();
+            if alive.is_empty() {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                if killed {
+                    return Err(IdeError::unavailable(format!("process {} did not stop", alive[0])));
+                }
+                for pid in alive {
+                    ide_core::process::kill_tree_of(pid);
+                    #[cfg(unix)]
+                    if let Ok(pid) = libc::pid_t::try_from(pid) {
+                        // SAFETY: as above.
+                        unsafe { libc::kill(pid, libc::SIGKILL) };
+                    }
+                }
+                killed = true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    })
+    .await
+    .map_err(|e| IdeError::internal(e.to_string()))?
+}
+
+/// Alive and not a zombie that waits for its parent (a Run process exits before Run reaps it).
+fn running(pid: u32) -> bool {
+    if !ide_core::process::process_alive(pid) {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        return stat.rsplit_once(") ").is_none_or(|(_, rest)| !rest.starts_with('Z'));
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    if let Ok(out) = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output() {
+        return !String::from_utf8_lossy(&out.stdout).trim_start().starts_with('Z');
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn reads_the_target_from_cargo_arguments() {
+        assert_eq!(
+            cargo_target(&args(&["build", "-p", "app", "--bin", "srv", "--release"])),
+            CargoTarget {
+                package: Some("app".into()),
+                kind: "bin",
+                name: Some("srv".into()),
+                profile: "release".into()
+            }
+        );
+        let t = cargo_target(&args(&["build", "--example=demo", "--profile", "fast"]));
+        assert_eq!((t.kind, t.name.as_deref(), t.profile.as_str()), ("example", Some("demo"), "fast"));
+        assert_eq!(cargo_target(&args(&["build"])).profile, "dev");
+    }
+
+    fn metadata() -> Value {
+        json!({
+            "target_directory": "/w/target",
+            "packages": [
+                { "name": "app", "manifest_path": "/w/app/Cargo.toml", "targets": [
+                    { "name": "app", "kind": ["bin"] }, { "name": "app", "kind": ["lib"] }, { "name": "demo", "kind": ["example"] }
+                ]},
+                { "name": "tool", "manifest_path": "/w/tool/Cargo.toml", "targets": [ { "name": "tool", "kind": ["bin"] } ]}
+            ]
+        })
+    }
+
+    #[test]
+    fn finds_the_executables_a_build_writes() {
+        let exe = |p: &str| PathBuf::from(format!("{p}{}", std::env::consts::EXE_SUFFIX));
+        let m = metadata();
+        assert_eq!(
+            executables(&m, Path::new("/w/app"), &cargo_target(&args(&["build"]))),
+            [exe("/w/target/debug/app")]
+        );
+        assert_eq!(
+            executables(&m, Path::new("/w"), &cargo_target(&args(&["build"]))),
+            [exe("/w/target/debug/app"), exe("/w/target/debug/tool")]
+        );
+        assert_eq!(
+            executables(&m, Path::new("/w"), &cargo_target(&args(&["build", "-p", "tool", "--release"]))),
+            [exe("/w/target/release/tool")]
+        );
+        assert_eq!(
+            executables(&m, Path::new("/w/app"), &cargo_target(&args(&["build", "--example", "demo"]))),
+            [exe("/w/target/debug/examples/demo")]
+        );
+    }
+
+    #[test]
+    fn matches_running_and_replaced_executables() {
+        let p = |pid, exe: &str| RawProcess { pid, exe: exe.into(), args: format!("{exe} --x") };
+        let found = matching(
+            &[p(1, "/w/target/debug/app"), p(2, "/w/target/debug/app (deleted)"), p(3, "/usr/bin/app")],
+            &[PathBuf::from("/w/target/debug/app")],
+        );
+        assert_eq!(found.iter().map(|d| d.pid).collect::<Vec<_>>(), [1, 2]);
+    }
+}

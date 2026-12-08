@@ -64,7 +64,9 @@ actions!(
     debug,
     [
         ToggleBreakpoint,
+        ToggleFieldWatchpoint,
         StartDebug,
+        AttachToProcess,
         StepOver,
         StepInto,
         StepOut,
@@ -110,6 +112,8 @@ pub struct Node {
     pub reference: i64,
     pub children: Option<Vec<Node>>,
     pub open: bool,
+    /// Where the value is stored (DAP `memoryReference`): the Memory tab reads there.
+    pub memory: Option<String>,
 }
 
 impl Node {
@@ -121,11 +125,12 @@ impl Node {
             reference: v.variables_reference,
             children: None,
             open: false,
+            memory: v.memory_reference,
         }
     }
 
     fn text(name: &str, value: String) -> Self {
-        Self { name: name.to_owned(), value, type_name: None, reference: 0, children: None, open: false }
+        Self { name: name.to_owned(), value, type_name: None, reference: 0, children: None, open: false, memory: None }
     }
 }
 
@@ -263,7 +268,8 @@ pub struct Missing {
 }
 
 enum Started {
-    Session(DebugSessionId, Option<String>),
+    /// The session, the Java module jdtls built, and CodeLLDB when a Rust program fell back to lldb-dap without it.
+    Session(DebugSessionId, Option<String>, Option<Box<ide_tools::ToolInfo>>),
     Missing(Box<ide_tools::ToolInfo>),
 }
 
@@ -294,6 +300,14 @@ pub struct Debugger {
     /// The result tree of the Evaluate dialog.
     eval: Option<Node>,
     menu: Option<(Point<Pixels>, DbgMenu)>,
+    /// The row of Variables last clicked: the Memory tab follows it.
+    selected_var: Option<Vec<usize>>,
+    pub memory: crate::memview::MemoryView,
+    pub disassembly: crate::memview::DisassemblyView,
+    /// The tab the Debug window shows: Memory and Disassembly are read again at each stop only while shown.
+    shown_tab: DebugTab,
+    /// Names of the programs attached to (Attach to Process), the last first.
+    attach_history: Vec<String>,
     /// The Goroutines tab's filter text and Show user code only.
     goroutine_filter: (String, bool),
     _events: Subscription,
@@ -303,6 +317,8 @@ pub struct Debugger {
 pub enum DbgMenu {
     More,
     Frame(usize),
+    /// A row of Variables, by its path in the tree.
+    Variable(Vec<usize>),
     Targets(Vec<StepInTarget>),
 }
 
@@ -316,6 +332,12 @@ pub const EVALUATE: usize = 7;
 const RESET_FRAME: usize = 8;
 const THREAD_DUMP: usize = 9;
 const JUMP_SOURCE: usize = 10;
+const RAW_VIEW: usize = 11;
+const WATCH_WRITE: usize = 12;
+const WATCH_READ: usize = 13;
+const STEP_OVER_INSTRUCTION: usize = 14;
+const STEP_INTO_INSTRUCTION: usize = 15;
+const SHOW_MEMORY: usize = 16;
 const TARGET: usize = 100;
 
 /// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
@@ -326,6 +348,8 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
             on(FORCE_OVER, "Force Step Over"),
             on(FORCE_INTO, "Force Step Into"),
             on(SMART_INTO, "Smart Step Into"),
+            on(STEP_OVER_INSTRUCTION, "Step Over Instruction").when(paused && caps.instruction_stepping),
+            on(STEP_INTO_INSTRUCTION, "Step Into Instruction").when(paused && caps.instruction_stepping),
             Row::Sep,
             on(RUN_TO, "Run to Cursor"),
             on(FORCE_RUN_TO, "Force Run to Cursor"),
@@ -340,6 +364,12 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
         DbgMenu::Frame(_) => vec![
             Row::item(JUMP_SOURCE, "Jump to Source").when(has_path),
             on(RESET_FRAME, "Reset Frame").when(paused && caps.restart_frame),
+        ],
+        DbgMenu::Variable(_) => vec![
+            on(WATCH_WRITE, "Break When Value Changes").when(paused && caps.data_breakpoints),
+            on(WATCH_READ, "Break When Value Is Read").when(paused && caps.data_breakpoints),
+            Row::Sep,
+            on(SHOW_MEMORY, "Show in Memory View").when(paused && caps.read_memory),
         ],
         DbgMenu::Targets(list) => {
             list.iter().enumerate().map(|(i, t)| Row::item(TARGET + i, t.label.clone())).collect()
@@ -382,6 +412,11 @@ impl Debugger {
             tab_request: None,
             eval: None,
             menu: None,
+            selected_var: None,
+            memory: crate::memview::MemoryView { follow: true, ..Default::default() },
+            disassembly: Default::default(),
+            shown_tab: DebugTab::Threads,
+            attach_history: Vec::new(),
             goroutine_filter: (String::new(), false),
             _events: events,
         }
@@ -598,6 +633,7 @@ impl Debugger {
                 self.show(cx);
             }
             E::Stopped { thread_id, reason, description, all_threads_stopped, .. } => {
+                self.breakpoints.update(cx, |b, cx| b.verify_others(cx));
                 let s = self.session_mut(id);
                 s.clear_stop();
                 s.running = false;
@@ -705,6 +741,8 @@ impl Debugger {
         s.watches.clear();
         s.epoch += 1;
         let epoch = s.epoch;
+        self.selected_var = None;
+        self.refresh_low_level(cx);
         if let Some(path) = &frame.path {
             self.intel.update(cx, |i, cx| i.open(path.to_path_buf(), Some(Pos::new(frame.line, 0)), cx));
         }
@@ -863,11 +901,20 @@ impl Debugger {
                     if s.epoch != epoch {
                         return;
                     }
+                    let entry = path.len() > 1
+                        && node_at(&mut s.scopes, &path[..path.len() - 1])
+                            .is_some_and(|p| p.type_name.as_deref().is_some_and(crate::dbgdata::is_map));
                     if let Some(node) = node_at(&mut s.scopes, &path) {
-                        node.children = Some(match result {
+                        let mut children: Vec<Node> = match result {
                             Ok(vars) => vars.into_iter().map(Node::from).collect(),
                             Err(e) => vec![Node::text("error", e.message)],
-                        });
+                        };
+                        // A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
+                        if entry && children.len() == 2 {
+                            children[0].name = "key".into();
+                            children[1].name = "value".into();
+                        }
+                        node.children = Some(children);
                     }
                     this.sync_values(cx);
                     cx.notify();
@@ -1266,7 +1313,7 @@ impl Debugger {
         self.report(task, cx);
     }
 
-    fn caps(&self) -> DebugCapabilities {
+    pub fn caps(&self) -> DebugCapabilities {
         self.active.and_then(|id| ops::debug::debug_capabilities(&self.backend.host, id).ok()).unwrap_or_default()
     }
 
@@ -1327,6 +1374,297 @@ impl Debugger {
         self.report(task, cx);
     }
 
+    /// Watches the variable at `path` of the tree: the adapter says how it can be watched (`dataBreakpointInfo` in the
+    /// container it was listed in), and the watchpoint joins the Breakpoints dialog's list.
+    pub fn add_watchpoint(&mut self, path: Vec<usize>, access: &'static str, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let frame = self.frame_id();
+        let s = self.session_mut(id);
+        if path.len() < 2 {
+            return;
+        }
+        let Some(container) = node_at(&mut s.scopes, &path[..path.len() - 1]).map(|n| n.reference) else { return };
+        let names: Vec<String> =
+            (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
+        let Some(name) = names.last().cloned() else { return };
+        let label = watch_label(&names);
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_data_breakpoint_info(&host, id, container, name, frame).await
+        });
+        let breakpoints = self.breakpoints.clone();
+        cx.spawn(async move |this, cx| {
+            let info = task.await;
+            this.update(cx, |this, cx| {
+                let problem = match info {
+                    Ok(info) => match info.data_id {
+                        Some(data) if info.access_types.is_empty() || info.access_types.iter().any(|a| a == access) => {
+                            breakpoints.update(cx, |b, cx| b.add_watchpoint(data, label, access, cx));
+                            return;
+                        }
+                        Some(_) => format!("{label} cannot be watched for reads"),
+                        None if info.description.is_empty() => format!("{label} cannot be watched"),
+                        None => format!("{label} cannot be watched: {}", info.description),
+                    },
+                    Err(e) => e.message,
+                };
+                this.fail(problem, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // --- Memory and Disassembly ------------------------------------------------------------
+
+    /// The Debug window shows `tab`: Memory and Disassembly are read for the stop when they show.
+    pub fn tab_shown(&mut self, tab: DebugTab, cx: &mut Context<Self>) {
+        if self.shown_tab != tab {
+            self.shown_tab = tab;
+            self.refresh_low_level(cx);
+        }
+    }
+
+    fn refresh_low_level(&mut self, cx: &mut Context<Self>) {
+        if !self.is_stopped() {
+            return;
+        }
+        match self.shown_tab {
+            DebugTab::Memory if self.memory.address.is_some() => self.read_memory(cx),
+            DebugTab::Disassembly => self.refresh_disassembly(cx),
+            _ => {}
+        }
+    }
+
+    /// A row of Variables was clicked: the Memory tab follows it while no address was typed.
+    pub fn select_var(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        self.selected_var = Some(path.clone());
+        if self.memory.follow && self.caps().read_memory {
+            self.show_memory_of(path, cx);
+        }
+    }
+
+    pub fn selected_var(&self) -> Option<&[usize]> {
+        self.selected_var.as_deref()
+    }
+
+    /// The Memory tab reads the variable at `path` of Variables: where a pointer points, where a slice's or a
+    /// vector's items start, or else where the value itself is stored.
+    pub fn show_memory_of(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        use crate::memview::{is_sequence, pointee, reference};
+        let Some(id) = self.active else { return };
+        let s = self.session_mut(id);
+        let names: Vec<String> =
+            (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
+        let Some(node) = node_at(&mut s.scopes, &path) else { return };
+        let label = watch_label(&names);
+        if let Some(at) = pointee(&node.value, node.type_name.as_deref()) {
+            return self.set_memory(reference(at), label, cx);
+        }
+        let own = node.memory.clone();
+        if is_sequence(&node.value, node.type_name.as_deref()) && node.reference > 0 {
+            if let Some(first) = node.children.as_ref().and_then(|c| c.first()).and_then(|c| c.memory.clone()) {
+                return self.set_memory(first, label, cx);
+            }
+            let reference = node.reference;
+            let task = self.backend.call_trusted(cx, move |host, _| async move {
+                ops::debug::debug_variables(&host, id, reference).await
+            });
+            cx.spawn(async move |this, cx| {
+                let first = task.await.ok().and_then(|v| v.into_iter().next()).and_then(|v| v.memory_reference);
+                this.update(cx, |this, cx| match first.or(own) {
+                    Some(at) => this.set_memory(at, label, cx),
+                    None => this.memory_problem(format!("{label} has no address"), cx),
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        match own {
+            Some(at) => self.set_memory(at, label, cx),
+            None => self.memory_problem(format!("{label} has no address"), cx),
+        }
+    }
+
+    /// The Memory tab's field: an address (`0x7ffd…`), or an expression whose value is a pointer or has an address.
+    pub fn show_memory_at(&mut self, text: String, cx: &mut Context<Self>) {
+        use crate::memview::{address_value, pointee, reference};
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.memory.follow = false;
+        if let Some(at) = address_value(&text) {
+            return self.set_memory(reference(at), text, cx);
+        }
+        let Some(id) = self.active else { return };
+        let frame = self.frame_id();
+        let expr = text.clone();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_evaluate_in(&host, id, frame, expr, Some("watch".into())).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(v) => match pointee(&v.value, v.type_name.as_deref()).map(reference).or(v.memory_reference) {
+                    Some(at) => this.set_memory(at, text, cx),
+                    None => this.memory_problem(format!("{text} has no address"), cx),
+                },
+                Err(e) => this.memory_problem(e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show in Memory View: the variable's memory, followed from then on.
+    fn show_in_memory_view(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        self.memory.follow = true;
+        self.selected_var = Some(path.clone());
+        self.show_memory_of(path, cx);
+        self.show_tab(DebugTab::Memory, cx);
+    }
+
+    fn set_memory(&mut self, address: String, label: String, cx: &mut Context<Self>) {
+        self.memory.address = Some(address);
+        self.memory.label = label;
+        self.memory.offset = 0;
+        self.memory.block = None;
+        self.memory.error = None;
+        self.read_memory(cx);
+    }
+
+    fn memory_problem(&mut self, problem: String, cx: &mut Context<Self>) {
+        self.memory.error = Some(problem);
+        cx.notify();
+    }
+
+    /// Previous (`-1`) or Next (`1`) page of the Memory tab.
+    pub fn memory_page(&mut self, pages: i64, cx: &mut Context<Self>) {
+        if self.memory.address.is_some() {
+            self.memory.offset += pages * i64::from(crate::memview::PAGE);
+            self.read_memory(cx);
+        }
+    }
+
+    fn read_memory(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(address)) = (self.active, self.memory.address.clone()) else { return };
+        let offset = self.memory.offset;
+        let at = address.clone();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_read_memory(&host, id, at, offset, crate::memview::PAGE).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.memory.address.as_ref() != Some(&address) || this.memory.offset != offset {
+                    return;
+                }
+                match result {
+                    Ok(block) => (this.memory.block, this.memory.error) = (Some(block), None),
+                    Err(e) => (this.memory.block, this.memory.error) = (None, Some(e.message)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The instructions around the selected frame's pc. While the pc stays among the rows shown, only its marker moves.
+    pub fn refresh_disassembly(&mut self, cx: &mut Context<Self>) {
+        use crate::memview::{BEFORE, INSTRUCTIONS};
+        let Some(id) = self.active else { return };
+        let pc = self
+            .current()
+            .filter(|s| !s.running)
+            .and_then(|s| s.frame())
+            .and_then(|f| f.instruction_pointer_reference.clone());
+        let Some(pc) = pc else {
+            self.disassembly = crate::memview::DisassemblyView {
+                error: Some("The selected frame has no instruction pointer".into()),
+                ..Default::default()
+            };
+            return cx.notify();
+        };
+        self.disassembly.pc = Some(pc.clone());
+        let near_end = |row: usize, len: usize| row + (BEFORE as usize) >= len;
+        if self.disassembly.pc_row().is_some_and(|row| !near_end(row, self.disassembly.rows.len())) {
+            return cx.notify();
+        }
+        let at = pc.clone();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_disassemble(&host, id, at, BEFORE, INSTRUCTIONS).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.disassembly.pc.as_ref() != Some(&pc) {
+                    return;
+                }
+                match result {
+                    Ok(rows) => (this.disassembly.rows, this.disassembly.error) = (rows, None),
+                    Err(e) => (this.disassembly.rows, this.disassembly.error) = (Vec::new(), Some(e.message)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Step Over / Into Instruction.
+    pub fn step_instruction(&mut self, kind: StepKind, cx: &mut Context<Self>) {
+        if let Some((id, thread)) = self.stopped() {
+            let task = self.backend.call_trusted(cx, move |host, _| async move {
+                ops::debug::debug_step_instruction(&host, id, thread, kind).await
+            });
+            self.report(task, cx);
+        }
+    }
+
+    /// `Some(raw)` while the active session debugs a Cargo build: whether Rust values show without the toolchain's
+    /// formatters (`languages.rust.debugRawView`).
+    pub fn rust_raw_view(&self, _: &App) -> Option<bool> {
+        let rust = self.current()?.config.as_ref()?.kind == "cargo";
+        rust.then(|| ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust.debug_raw_view)
+    }
+
+    /// Show Raw Rust Values: stored for the project (later sessions start that way) and applied to this one at once,
+    /// by turning the formatters' lldb category off or on; the variables are then asked again.
+    pub fn toggle_rust_raw_view(&mut self, cx: &mut Context<Self>) {
+        let (Some(raw), Some(id)) = (self.rust_raw_view(cx), self.active) else { return };
+        let raw = !raw;
+        let verb = if raw { "disable" } else { "enable" };
+        let command = format!("`type category {verb} {}", ide_dap::rust_formatters::CATEGORY);
+        let frame = self.frame_id();
+        let task = self.backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Project;
+            ops::project::settings_set(&host, &w, Project, "languages.rust.debugRawView".into(), raw.to_string())?;
+            if let Err(e) = ops::debug::debug_evaluate(&host, id, frame, command).await {
+                tracing::debug!("cannot {verb} the Rust formatters now: {}", e.message);
+            }
+            Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.session_mut(id).say(Kind::Err, &format!("{}\n", e.message));
+                }
+                let index = this.current().filter(|s| s.stopped.is_some()).map(|s| s.frame);
+                if let Some(index) = index.filter(|_| this.active == Some(id)) {
+                    this.select_frame(index, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn thread_dump(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let task = self.backend.call_trusted(cx, move |host, window| async move {
@@ -1369,7 +1707,20 @@ impl Debugger {
             EXEC_POINT => self.show_execution_point(cx),
             RESET_FRAME => self.reset_frame(cx),
             THREAD_DUMP => self.thread_dump(cx),
+            RAW_VIEW => self.toggle_rust_raw_view(cx),
+            WATCH_WRITE | WATCH_READ => {
+                if let Some((_, DbgMenu::Variable(path))) = menu {
+                    self.add_watchpoint(path, if id == WATCH_READ { "read" } else { "write" }, cx);
+                }
+            }
             JUMP_SOURCE => self.show_execution_point(cx),
+            STEP_OVER_INSTRUCTION => self.step_instruction(StepKind::Over, cx),
+            STEP_INTO_INSTRUCTION => self.step_instruction(StepKind::Into, cx),
+            SHOW_MEMORY => {
+                if let Some((_, DbgMenu::Variable(path))) = menu {
+                    self.show_in_memory_view(path, cx);
+                }
+            }
             n if n >= TARGET => {
                 if let (Some((_, DbgMenu::Targets(list))), Some((id, thread))) = (menu, self.stopped())
                     && let Some(t) = list.get(n - TARGET)
@@ -1404,6 +1755,7 @@ impl Debugger {
 
     /// Opens the Debug window on `tab`.
     pub fn show_tab(&mut self, tab: DebugTab, cx: &mut Context<Self>) {
+        self.tab_shown(tab, cx);
         self.tab_request = Some(tab);
         self.show(cx);
         cx.notify();
@@ -1475,6 +1827,61 @@ impl Debugger {
         }
     }
 
+    /// A watchpoint on the Java or Kotlin field the caret's line declares: it stops where the field is assigned.
+    pub fn toggle_field_watchpoint(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.as_ref();
+        let Some(view) = workspace.and_then(|w| w.read_with(cx, |w, cx| w.active_editor(cx)).ok().flatten()) else {
+            return;
+        };
+        let (path, text, line) = view.read_with(cx, |v, cx| (v.path.clone(), v.text(cx), v.cursor(cx).line));
+        if let Some(field) = crate::jvmfield::field_at(&path, &text, line) {
+            self.breakpoints.update(cx, |b, cx| b.toggle_watchpoint(field.data_id(), field.label(), cx));
+        }
+    }
+
+    pub fn backend(&self) -> &Backend {
+        &self.backend
+    }
+
+    /// Programs attached to before, the last first: Attach to Process lists their processes at the top.
+    pub fn attach_history(&self) -> &[String] {
+        &self.attach_history
+    }
+
+    /// Attaches the debugger of a process Attach to Process listed; the editor's breakpoints go with it.
+    pub fn attach_process(&mut self, process: ide_dap::attach::AttachableProcess, cx: &mut Context<Self>) {
+        if self.starting {
+            return;
+        }
+        let root =
+            self.workspace.as_ref().and_then(|w| w.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok());
+        self.message = None;
+        self.missing = None;
+        self.attach_history.retain(|n| *n != process.name);
+        self.attach_history.insert(0, process.name.clone());
+        self.attach_history.truncate(8);
+        self.starting = true;
+        self.show(cx);
+        let launch = crate::attachdlg::launch(&process, root.flatten().as_deref());
+        let files = self.breakpoints.read(cx).for_host();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let adapter = launch.adapter.clone();
+            ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
+            match ops::debug::debug_start(&host, &w, launch).await {
+                Ok(id) => Ok(Started::Session(id, None, None)),
+                Err(e) => match missing_tool(&host, &w, &adapter).await {
+                    Some(info) => Ok(Started::Missing(Box::new(info))),
+                    None => Err(e),
+                },
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.started(result, None, cx)).ok();
+        })
+        .detach();
+    }
+
     /// Debugs the configuration the Run picker shows.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.start_with(None, cx)
@@ -1482,11 +1889,17 @@ impl Debugger {
 
     /// Debugs `config`, or the configuration the Run picker shows.
     pub fn start_with(&mut self, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
+        self.start_checked(config, true, cx)
+    }
+
+    /// `check`: a native program that is still running is found first, since the build would rewrite its binary.
+    fn start_checked(&mut self, config: Option<ide_run::RunConfig>, check: bool, cx: &mut Context<Self>) {
         if self.starting {
             return;
         }
         let Some(workspace) = self.workspace.clone() else { return };
         self.message = None;
+        self.missing = None;
         let Ok(Some((root, trusted, run))) = workspace.read_with(cx, |w, cx| {
             w.project().map(|p| (p.root.clone(), p.trusted, w.run_bar().read(cx).run().clone()))
         }) else {
@@ -1498,8 +1911,12 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
+        let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
+        }
+        if check && matches!(config.debug_adapter.as_deref(), Some("codelldb" | "lldb-dap" | "gdb")) {
+            return self.check_running(config, &root, cx);
         }
         let files = self.breakpoints.read(cx).for_host();
         self.show(cx);
@@ -1556,12 +1973,18 @@ impl Debugger {
                     launch = launch::launch_config(&config, &root).map_err(IdeError::unavailable)?;
                 }
             }
+            if config.kind == "cargo" && ops::project::settings_get(&host, &w).languages.rust.debug_raw_view {
+                launch::raw_rust_values(&mut launch);
+            }
             crate::python::apply_debugger_settings(&mut launch, &ops::project::settings_get(&host, &w).debugger);
             let adapter = launch.adapter.clone();
             // The session starts with exactly this window's list, even if a push is still on its way.
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
             match ops::debug::debug_start(&host, &w, launch).await {
-                Ok(id) => Ok(Started::Session(id, module)),
+                Ok(id) => {
+                    let rust = config.kind == "cargo";
+                    Ok(Started::Session(id, module, codelldb_missing.filter(|_| rust).map(Box::new)))
+                }
                 Err(e) => {
                     let tool = match codelldb_missing {
                         Some(info) => e.message.starts_with(ide_dap::native::NO_NATIVE_DEBUGGER).then_some(info),
@@ -1576,18 +1999,110 @@ impl Debugger {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.started(result, launched, cx)).ok();
+            this.update(cx, |this, cx| this.started(result, Some(launched), cx)).ok();
         })
         .detach();
         cx.notify();
     }
 
-    fn started(&mut self, result: IdeResult<Started>, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+    /// Asks to stop the processes of the binary `config` builds or starts, then debugs it. lldb-dap can hang when
+    /// the build rewrites a binary that is still running (#32).
+    fn check_running(&mut self, config: ide_run::RunConfig, root: &Path, cx: &mut Context<Self>) {
+        let Ok(launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
+            return self.start_checked(Some(config), false, cx);
+        };
+        // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
+        // replaced (and stopped) anyway, and one of another configuration keeps running.
+        let found = self.backend.call(cx, move |host, _| async move {
+            let ours = host.debugger.debuggee_pids();
+            let found = ide_dap::rebuild::running_debuggees(&launch).await?;
+            Ok(found.into_iter().filter(|d| !ours.contains(&d.pid)).collect::<Vec<_>>())
+        });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| match found {
+                Ok(list) if !list.is_empty() => this.ask_stop_running(config, list, cx),
+                Ok(_) => this.start_checked(Some(config), false, cx),
+                Err(e) => {
+                    tracing::debug!("cannot look for a running debuggee: {}", e.message);
+                    this.start_checked(Some(config), false, cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn ask_stop_running(
+        &mut self,
+        config: ide_run::RunConfig,
+        running: Vec<ide_dap::rebuild::RunningDebuggee>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.clone() else { return };
+        let (Some(handle), Ok(overlay)) =
+            (Workspace::window_of(&workspace, cx), workspace.read_with(cx, |w, _| w.overlay().clone()))
+        else {
+            return;
+        };
+        let file = |d: &ide_dap::rebuild::RunningDebuggee| {
+            d.exe.file_name().map_or_else(|| d.exe.display().to_string(), |n| n.to_string_lossy().into_owned())
+        };
+        let pids: Vec<String> = running.iter().map(|d| d.pid.to_string()).collect();
+        let prompt = crate::prompt::Prompt {
+            title: format!("\"{}\" is running", file(&running[0])),
+            body: format!(
+                "Debugging builds {} again while it runs (process {}). Stop it and debug?",
+                running[0].exe.display(),
+                pids.join(", ")
+            ),
+            input: None,
+            choices: vec![
+                crate::prompt::Choice::new("Stop and Debug", {
+                    let debugger = cx.entity();
+                    move |_, _, cx| debugger.update(cx, |d, cx| d.stop_then_start(config, running, cx))
+                })
+                .primary(),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        cx.spawn(async move |_, cx| {
+            handle.update(cx, |_, window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx))).ok();
+        })
+        .detach();
+    }
+
+    fn stop_then_start(
+        &mut self,
+        config: ide_run::RunConfig,
+        running: Vec<ide_dap::rebuild::RunningDebuggee>,
+        cx: &mut Context<Self>,
+    ) {
+        let pids = running.iter().map(|d| d.pid).collect();
+        let stopped = self.backend.call(cx, move |_, _| async move {
+            ide_dap::rebuild::stop_debuggees(pids, std::time::Duration::from_secs(3)).await
+        });
+        cx.spawn(async move |this, cx| {
+            let stopped = stopped.await;
+            this.update(cx, |this, cx| match stopped {
+                Ok(()) => this.start_checked(Some(config), false, cx),
+                Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `config`: what Rerun starts again; an attach has none.
+    fn started(&mut self, result: IdeResult<Started>, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
         match result {
-            Ok(Started::Session(id, module)) => {
+            Ok(Started::Session(id, module, codelldb)) => {
                 self.starting = false;
+                if let Some(info) = codelldb {
+                    self.missing = Some(Missing::lldb_dap_instead(&info));
+                }
                 let session = self.session_mut(id);
-                session.config = Some(config);
+                session.config = config;
                 session.module = module;
                 self.active = Some(id);
                 self.finished = None;
@@ -1640,7 +2155,7 @@ impl Debugger {
             let (launch, pinned) = match task.await {
                 Ok(prepared) => prepared,
                 Err(e) => {
-                    this.update(cx, |this, cx| this.started(Err(e), config.clone(), cx)).ok();
+                    this.update(cx, |this, cx| this.started(Err(e), Some(config.clone()), cx)).ok();
                     return;
                 }
             };
@@ -1657,7 +2172,7 @@ impl Debugger {
             }
             if seen.is_empty() {
                 let none = IdeError::unavailable("the run ended without starting a JVM that waits for a debugger");
-                this.update(cx, |this, cx| this.started(Err(none), config.clone(), cx)).ok();
+                this.update(cx, |this, cx| this.started(Err(none), Some(config.clone()), cx)).ok();
             }
         })
         .detach();
@@ -1681,11 +2196,11 @@ impl Debugger {
                     Err(e) => return Err(e),
                 };
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
-            Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module)))
+            Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module), None))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.started(result, launched, cx)).ok();
+            this.update(cx, |this, cx| this.started(result, Some(launched), cx)).ok();
         })
         .detach();
     }
@@ -1774,6 +2289,17 @@ async fn missing_tool(host: &ide_host::Host, window: &str, name: &str) -> Option
 }
 
 impl Missing {
+    /// A Rust program debugged with lldb-dap because CodeLLDB is not installed: it works, but evaluates C.
+    fn lldb_dap_instead(info: &ide_tools::ToolInfo) -> Self {
+        Self {
+            title: format!("Debugging with lldb-dap: {} is not installed", info.display_name),
+            note: "lldb-dap evaluates breakpoint conditions and watches as C, so Rust expressions such as \
+                   `v.len()` are refused. Install it to use Rust expressions from the next session."
+                .into(),
+            ..Self::of(info)
+        }
+    }
+
     fn of(info: &ide_tools::ToolInfo) -> Self {
         let how = match (info.can_install, &info.unavailable_reason, &info.install_hint) {
             (true, ..) => "It can be installed from here.".to_owned(),
@@ -1820,6 +2346,16 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         };
     }
     on!(editor, ToggleBreakpoint, |d, cx| d.toggle_at_cursor(cx));
+    on!(editor, ToggleFieldWatchpoint, |d, cx| d.toggle_field_watchpoint(cx));
+    if ws.project().is_some() {
+        let debugger = debugger.clone();
+        root = root.on_action(cx.listener(move |_, _: &AttachToProcess, window, cx| {
+            let debugger = debugger.clone();
+            window.defer(cx, move |window, cx| {
+                crate::attachdlg::open(debugger, window, cx);
+            });
+        }));
+    }
     on!(can_run, StartDebug, |d, cx| d.start(cx));
     on!(stopped, StepOver, |d, cx| d.step(StepKind::Over, cx));
     on!(stopped, StepInto, |d, cx| d.step(StepKind::Into, cx));
@@ -1887,11 +2423,15 @@ pub fn open_breakpoints(debugger: Entity<Debugger>, window: &mut Window, cx: &mu
                 let breakpoints = breakpoints.clone();
                 window.defer(cx, move |window, cx| edit_breakpoint(breakpoints, path, line, window, cx));
             },
+            window,
             cx,
         )
     });
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Breakpoints").w(px(560.)).on_ok(|_, _, _| true).child(body.clone())
+        let field = body.clone();
+        // Enter in the function field adds the breakpoint; it does not close the dialog.
+        let on_ok = move |_: &ClickEvent, window: &mut Window, cx: &mut App| !field.read(cx).typing(window, cx);
+        dialog.title("Breakpoints").w(px(560.)).on_ok(on_ok).child(body.clone())
     });
 }
 
@@ -2121,6 +2661,8 @@ pub enum DebugTab {
     Goroutines,
     Console,
     Breakpoints,
+    Memory,
+    Disassembly,
 }
 
 pub struct DebugPanel {
@@ -2129,6 +2671,8 @@ pub struct DebugPanel {
     breakpoints: Entity<Breakpoints>,
     eval: Entity<ExprField>,
     console_eval: Entity<ExprField>,
+    /// The Memory tab's address field.
+    memory_field: Entity<InputState>,
     goroutine_query: Entity<InputState>,
     show_all: bool,
     threads_open: bool,
@@ -2153,6 +2697,8 @@ impl DebugPanel {
         let console_eval = cx.new(|cx| {
             ExprField::new("Evaluate an expression, Enter to run", true, false, debugger.clone(), window, cx)
         });
+        let memory_field =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
         let goroutine_query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter goroutines"));
         let subscriptions = vec![
             cx.subscribe(&goroutine_query, |this, input, event: &InputEvent, cx| {
@@ -2183,6 +2729,12 @@ impl DebugPanel {
                     this.debugger.update(cx, |d, cx| d.evaluate(text.clone(), cx));
                 }
             }),
+            cx.subscribe(&memory_field, |this, input, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let text = input.read(cx).value().to_string();
+                    this.debugger.update(cx, |d, cx| d.show_memory_at(text, cx));
+                }
+            }),
         ];
         Self {
             focus: cx.focus_handle(),
@@ -2191,6 +2743,7 @@ impl DebugPanel {
             breakpoints,
             eval,
             console_eval,
+            memory_field,
             goroutine_query,
             show_all: false,
             threads_open: false,
@@ -2320,6 +2873,196 @@ impl DebugPanel {
             .border_color(cx.theme().border)
             .child(div().px_2().text_color(cx.theme().muted_foreground).text_sm().child(title))
     }
+
+    /// The Memory tab: the address field, Previous/Next, and the page as address, hex and text columns.
+    fn memory_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let d = self.debugger.read(cx);
+        let view = &d.memory;
+        let shown = view.address.is_some();
+        let (prev, next) = (self.debugger.clone(), self.debugger.clone());
+        let place = view.address.as_ref().map(|a| {
+            let at = match view.offset {
+                0 => a.clone(),
+                o => format!("{a} {} {}", if o < 0 { "-" } else { "+" }, o.unsigned_abs()),
+            };
+            if view.label.is_empty() || view.label == *a { at } else { format!("{} at {at}", view.label) }
+        });
+        let rows = view.block.as_ref().map(crate::memview::rows).unwrap_or_default();
+        let lines = rows.into_iter().enumerate().map(|(i, (address, hex, text))| {
+            div()
+                .debug_selector(move || format!("dbg-mem-row-{i}"))
+                .px_2()
+                .flex()
+                .flex_row()
+                .gap_4()
+                .whitespace_nowrap()
+                .child(div().text_color(theme.muted_foreground).child(address))
+                .child(div().debug_selector(move || format!("dbg-mem-hex-{i}")).child(hex))
+                .child(div().debug_selector(move || format!("dbg-mem-text-{i}")).child(text))
+        });
+        let hint = (!shown && view.error.is_none()).then(|| {
+            div()
+                .debug_selector(|| "dbg-mem-hint".into())
+                .px_2()
+                .text_color(theme.muted_foreground)
+                .child("Type an address or an expression, or right-click a variable and choose Show in Memory View")
+        });
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .debug_selector(|| "dbg-mem-field".into())
+                            .child(Input::new(&self.memory_field).small()),
+                    )
+                    .child(
+                        div().debug_selector(|| "dbg-mem-prev".into()).child(
+                            Button::new("dbg-mem-prev")
+                                .ghost()
+                                .small()
+                                .label("Previous")
+                                .disabled(!shown)
+                                .on_click(move |_, _, cx| prev.update(cx, |d, cx| d.memory_page(-1, cx))),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "dbg-mem-next".into()).child(
+                            Button::new("dbg-mem-next")
+                                .ghost()
+                                .small()
+                                .label("Next")
+                                .disabled(!shown)
+                                .on_click(move |_, _, cx| next.update(cx, |d, cx| d.memory_page(1, cx))),
+                        ),
+                    ),
+            )
+            .children(place.map(|p| {
+                div().debug_selector(|| "dbg-mem-place".into()).px_2().text_color(theme.muted_foreground).child(p)
+            }))
+            .children(
+                view.error
+                    .clone()
+                    .map(|e| div().debug_selector(|| "dbg-mem-error".into()).px_2().text_color(theme.danger).child(e)),
+            )
+            .children(hint)
+            .child(
+                div()
+                    .id("dbg-mem")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .font_family(theme.mono_font_family.clone())
+                    .children(lines),
+            )
+            .into_any_element()
+    }
+
+    /// The Disassembly tab: the instructions around the selected frame's pc, the pc's row marked.
+    fn disassembly_body(&self, stepping: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let d = self.debugger.read(cx);
+        let stopped = d.is_stopped();
+        let view = &d.disassembly;
+        let pc_row = view.pc_row();
+        let mut symbol: Option<&str> = None;
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for (i, ins) in view.rows.iter().enumerate() {
+            if let Some(s) = ins.symbol.as_deref().filter(|s| Some(*s) != symbol) {
+                symbol = Some(s);
+                lines.push(
+                    div().px_2().pt_1().text_color(theme.muted_foreground).child(format!("{s}:")).into_any_element(),
+                );
+            }
+            let at_pc = pc_row == Some(i);
+            lines.push(
+                div()
+                    .debug_selector(move || format!("dbg-asm-row-{i}"))
+                    .px_2()
+                    .flex()
+                    .flex_row()
+                    .gap_4()
+                    .whitespace_nowrap()
+                    .when(at_pc, |d| d.bg(theme.list_active))
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .text_color(theme.primary)
+                            .when(at_pc, |d| d.debug_selector(|| "dbg-asm-pc".into()))
+                            .child(if at_pc { "\u{25b6}" } else { "" }),
+                    )
+                    .child(div().text_color(theme.muted_foreground).child(ins.address.clone()))
+                    .children(ins.bytes.clone().map(|b| div().text_color(theme.muted_foreground).child(b)))
+                    .child(div().child(ins.instruction.clone()))
+                    .into_any_element(),
+            );
+        }
+        let (over, into) = (self.debugger.clone(), self.debugger.clone());
+        let on = stopped && stepping;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().debug_selector(|| "dbg-asm-over".into()).child(
+                            Button::new("dbg-asm-over")
+                                .ghost()
+                                .small()
+                                .label("Step Over Instruction")
+                                .disabled(!on)
+                                .on_click(move |_, _, cx| {
+                                    over.update(cx, |d, cx| d.step_instruction(StepKind::Over, cx))
+                                }),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "dbg-asm-into".into()).child(
+                            Button::new("dbg-asm-into")
+                                .ghost()
+                                .small()
+                                .label("Step Into Instruction")
+                                .disabled(!on)
+                                .on_click(move |_, _, cx| {
+                                    into.update(cx, |d, cx| d.step_instruction(StepKind::Into, cx))
+                                }),
+                        ),
+                    ),
+            )
+            .children(view.error.clone().map(|e| div().px_2().text_color(theme.danger).child(e)))
+            .when(!stopped, |d| {
+                d.child(
+                    div().px_2().text_color(theme.muted_foreground).child("Pause the program to see its instructions"),
+                )
+            })
+            .child(
+                div()
+                    .id("dbg-asm")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .font_family(theme.mono_font_family.clone())
+                    .children(lines),
+            )
+            .into_any_element()
+    }
 }
 
 fn short(path: &Path) -> String {
@@ -2395,21 +3138,32 @@ impl Render for DebugPanel {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = which;
+                        this.debugger.update(cx, |d, cx| d.tab_shown(which, cx));
                         cx.notify();
                     })),
             )
         };
+        let caps = self.debugger.read(cx).caps();
         let tabs = [
             Some(tab("dbg-tab-threads", "Threads & Variables", DebugTab::Threads)),
             go.then(|| tab("dbg-tab-goroutines", "Goroutines", DebugTab::Goroutines)),
             Some(tab("dbg-tab-console", "Console", DebugTab::Console)),
+            (caps.read_memory || self.tab == DebugTab::Memory)
+                .then(|| tab("dbg-tab-memory", "Memory", DebugTab::Memory)),
+            (caps.disassemble || self.tab == DebugTab::Disassembly)
+                .then(|| tab("dbg-tab-disassembly", "Disassembly", DebugTab::Disassembly)),
             (self.tab == DebugTab::Breakpoints).then(|| tab("dbg-tab-bps", "Breakpoints", DebugTab::Breakpoints)),
         ];
         let menu = self.debugger.read(cx).menu.clone().map(|(at, which)| {
             let d = self.debugger.read(cx);
             let has_path =
                 matches!(which, DbgMenu::Frame(i) if d.frame_list().get(i).is_some_and(|f| f.path.is_some()));
-            let rows = menu_rows(&which, stopped, has_path, &d.caps());
+            let mut rows = menu_rows(&which, stopped, has_path, &d.caps());
+            if matches!(which, DbgMenu::More)
+                && let Some(raw) = d.rust_raw_view(cx)
+            {
+                rows.extend([Row::Sep, Row::item(RAW_VIEW, "Show Raw Rust Values").active(raw)]);
+            }
             let (pick, close) = (self.debugger.clone(), self.debugger.clone());
             ctxpop::menu(
                 "dbg-menu",
@@ -2690,11 +3444,15 @@ impl Render for DebugPanel {
             .children(thread_rows.into_iter().flatten())
             .child(div().id("dbg-frames").flex_1().overflow_y_scroll().children(frame_rows));
 
+        let selected_var = self.debugger.read(cx).selected_var().map(<[usize]>::to_vec);
         let var_rows = variables.into_iter().enumerate().map(|(i, row)| {
             let debugger = self.debugger.clone();
-            let (path, depth, name, value, expandable, open) = row;
+            let VarRow { path, depth, name, value, type_name, expandable, open } = row;
+            let selected = selected_var.as_ref() == Some(&path);
             div()
                 .id(("dbg-var", i))
+                .debug_selector(move || format!("dbg-var-{i}"))
+                .when(selected, |d| d.bg(theme.list_active))
                 .pl(px(8. + 12. * depth as f32))
                 .flex()
                 .flex_row()
@@ -2709,8 +3467,30 @@ impl Render for DebugPanel {
                     "\u{25b8}"
                 }))
                 .child(div().child(name))
-                .child(div().flex_1().min_w_0().text_color(theme.muted_foreground).child(value))
-                .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.toggle_node(path.clone(), cx)))
+                .child(div().flex_1().min_w_0().truncate().text_color(theme.muted_foreground).child(value))
+                .children(type_name.map(|t| {
+                    div()
+                        .debug_selector(move || format!("dbg-var-type-{i}"))
+                        .flex_none()
+                        .max_w(relative(0.4))
+                        .pr_2()
+                        .truncate()
+                        .text_color(theme.muted_foreground)
+                        .child(t)
+                }))
+                .on_mouse_down(MouseButton::Right, {
+                    let (debugger, path) = (debugger.clone(), path.clone());
+                    move |e: &MouseDownEvent, _, cx| {
+                        let (at, menu) = (e.position, DbgMenu::Variable(path.clone()));
+                        debugger.update(cx, |d, cx| d.open_menu(at, menu, cx))
+                    }
+                })
+                .on_click(move |_, _, cx| {
+                    debugger.update(cx, |d, cx| {
+                        d.select_var(path.clone(), cx);
+                        d.toggle_node(path.clone(), cx)
+                    })
+                })
         });
         let eval_rows = self.debugger.read(cx).eval_rows().into_iter().enumerate().map(
             |(i, (path, depth, name, value, expandable, open))| {
@@ -2798,6 +3578,8 @@ impl Render for DebugPanel {
             );
 
         let body = match self.tab {
+            DebugTab::Memory => self.memory_body(cx),
+            DebugTab::Disassembly => self.disassembly_body(caps.instruction_stepping, cx),
             DebugTab::Threads => {
                 div().flex_1().min_w_0().flex().flex_row().child(frames_pane).child(vars_pane).into_any_element()
             }
@@ -2953,18 +3735,32 @@ impl Render for DebugPanel {
     }
 }
 
+/// A row of the variables tree with what the panel needs to expand it.
+pub struct VarRow {
+    pub path: Vec<usize>,
+    pub depth: usize,
+    pub name: String,
+    pub value: String,
+    /// The type column: the adapter's type without paths and default arguments.
+    pub type_name: Option<String>,
+    pub expandable: bool,
+    pub open: bool,
+}
+
 impl Debugger {
     /// The variables tree rows with what the panel needs to expand them.
-    fn current_rows(&self) -> Vec<(Vec<usize>, usize, String, String, bool, bool)> {
+    pub fn current_rows(&self) -> Vec<VarRow> {
         self.current().map_or_else(Vec::new, |s| {
             flatten(&s.scopes)
                 .into_iter()
-                .map(|(p, d, n)| {
-                    let value = match &n.type_name {
-                        Some(t) if !n.value.is_empty() => format!("{}  ({t})", n.value),
-                        _ => n.value.clone(),
-                    };
-                    (p, d, n.name.clone(), value, n.reference > 0, n.open)
+                .map(|(path, depth, n)| VarRow {
+                    path,
+                    depth,
+                    name: n.name.clone(),
+                    value: n.value.clone(),
+                    type_name: n.type_name.as_deref().map(crate::dbgdata::short_type),
+                    expandable: n.reference > 0,
+                    open: n.open,
                 })
                 .collect()
         })
@@ -2973,6 +3769,19 @@ impl Debugger {
     fn reason(&self) -> Option<String> {
         self.current().map(|s| format!("Paused: {}", s.reason))
     }
+}
+
+/// How a watched variable reads in the Breakpoints dialog: the names down the tree joined like a field access (`p.x`),
+/// indexes kept as they are (`v[0]`).
+pub fn watch_label(names: &[String]) -> String {
+    let mut out = String::new();
+    for name in names {
+        if !out.is_empty() && !name.starts_with('[') {
+            out.push('.');
+        }
+        out.push_str(name);
+    }
+    out
 }
 
 /// The Java adapter appends the state it saw when it listed the threads (`"main"@1 in group "main": RUNNING`); the state

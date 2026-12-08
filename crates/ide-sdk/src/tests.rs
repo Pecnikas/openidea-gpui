@@ -525,6 +525,7 @@ fn rust_analyzer_check_command_and_toolchain() {
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();
     s.languages.rust.check_command = "clippy".into();
+    s.languages.rust.check_args = "--all-targets  -- -W clippy::pedantic".into();
     s.languages.rust.stdlib = "/src/rust/library".into();
     s.languages.rust.rustfmt_args = "--edition 2024".into();
     let mut cfg = server("rust-analyzer");
@@ -533,6 +534,7 @@ fn rust_analyzer_check_command_and_toolchain() {
     configure_server(&mut cfg, tmp.path(), tmp.path(), &s);
     let opts = serde_json::to_value(cfg.initialization_options.clone().unwrap()).unwrap();
     assert_eq!(opts["check"]["command"], "clippy");
+    assert_eq!(opts["check"]["extraArgs"], serde_json::json!(["--all-targets", "--", "-W", "clippy::pedantic"]));
     assert_eq!(opts["cargo"]["features"], "all", "existing options are kept");
     assert_eq!(opts["rustfmt"]["extraArgs"], serde_json::json!(["--edition", "2024"]));
     assert_eq!(cfg.env["RUST_SRC_PATH"], "/src/rust/library");
@@ -542,6 +544,12 @@ fn rust_analyzer_check_command_and_toolchain() {
         Some(toml::Value::try_from(serde_json::json!({ "cargo": { "features": "all" } })).unwrap());
     configure_server(&mut again, tmp.path(), tmp.path(), &s);
     assert_eq!(again, cfg);
+    // The features chosen in the Cargo tool window.
+    s.languages.rust.features = vec!["app/tls".into()];
+    let mut chosen = server("rust-analyzer");
+    configure_server(&mut chosen, tmp.path(), tmp.path(), &s);
+    let opts = serde_json::to_value(chosen.initialization_options.unwrap()).unwrap();
+    assert_eq!(opts["cargo"]["features"], serde_json::json!(["app/tls"]));
 }
 
 #[test]

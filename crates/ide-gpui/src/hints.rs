@@ -259,6 +259,10 @@ pub struct Fixes {
     provider: Rc<Provider>,
     slot: Slot,
     cache: Rc<RefCell<Vec<ide_lsp::types::CodeAction>>>,
+    /// The `Cargo.toml` version updates of the last list.
+    updates: Rc<RefCell<Vec<crate::manifest::Outdated>>>,
+    /// The Rust derives of the last list.
+    derives: Rc<RefCell<Vec<crate::derive::Derive>>>,
 }
 
 impl Fixes {
@@ -291,8 +295,23 @@ impl CodeActionProvider for Fixes {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().clone();
-        let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let only = self.provider.only.take();
+        let updates = match only {
+            None if !self.provider.outdated.borrow().items.is_empty() => {
+                crate::manifest::fixes_at(&self.provider, &text.to_string(), range.clone())
+            }
+            _ => Vec::new(),
+        };
+        // Generate lists every derive the item lacks, Alt+Enter only `Debug`.
+        let derives = match only {
+            Some(Only::Generate) | None if self.provider.rust.get() => {
+                let mut found = crate::derive::derives_at(&text.to_string(), range.start);
+                found.retain(|d| only.is_some() || d.name == "Debug");
+                found
+            }
+            _ => Vec::new(),
+        };
+        let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
             let found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
@@ -307,21 +326,43 @@ impl CodeActionProvider for Fixes {
                 Err(e) => Err(e),
             }
         });
-        let cache = self.cache.clone();
+        let (cache, updates_cache, derives_cache) = (self.cache.clone(), self.updates.clone(), self.derives.clone());
         cx.spawn(async move |_| {
-            let mut actions = Self::order(ask.await?);
+            let mut actions = match ask.await {
+                Ok(actions) => Self::order(actions),
+                Err(_) if !updates.is_empty() || !derives.is_empty() => Vec::new(),
+                Err(e) => return Err(e),
+            };
             if let Some(only) = only {
                 actions.retain(|a| only.keeps(a));
             }
             *cache.borrow_mut() = actions.clone();
-            Ok(actions
+            let local = updates.iter().map(|u| lsp_types::CodeAction {
+                title: crate::manifest::title(u),
+                kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+                is_preferred: Some(true),
+                ..Default::default()
+            });
+            let local: Vec<_> = local.collect();
+            *updates_cache.borrow_mut() = updates;
+            let derived: Vec<_> = derives
                 .iter()
-                .map(|a| lsp_types::CodeAction {
+                .map(|d| lsp_types::CodeAction {
+                    title: crate::derive::title(d.name),
+                    kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
+                    ..Default::default()
+                })
+                .collect();
+            *derives_cache.borrow_mut() = derives;
+            Ok(local
+                .into_iter()
+                .chain(actions.iter().map(|a| lsp_types::CodeAction {
                     title: a.title.clone(),
                     kind: a.kind.clone().map(lsp_types::CodeActionKind::from),
                     is_preferred: Some(a.is_preferred),
                     ..Default::default()
-                })
+                }))
+                .chain(derived)
                 .collect())
         })
     }
@@ -331,9 +372,24 @@ impl CodeActionProvider for Fixes {
         state: Entity<EditorState>,
         action: lsp_types::CodeAction,
         _: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        let update = self.updates.borrow().iter().find(|u| crate::manifest::title(u) == action.title).cloned();
+        if let Some(update) = update {
+            // The kit calls this inside `state.update`: the edit waits until that is over.
+            return window.spawn(cx, async move |cx| {
+                cx.update(|window, cx| crate::manifest::apply(&update, &state, window, cx))?;
+                Ok(())
+            });
+        }
+        let derive = self.derives.borrow().iter().find(|d| crate::derive::title(d.name) == action.title).cloned();
+        if let Some(derive) = derive {
+            return window.spawn(cx, async move |cx| {
+                cx.update(|window, cx| crate::derive::apply(&derive, &state, window, cx))?;
+                Ok(())
+            });
+        }
         let wanted = self.cache.borrow().iter().find(|a| a.title == action.title).cloned();
         let Some(wanted) = wanted else { return Task::ready(Ok(())) };
         let (provider, slot) = (self.provider.clone(), self.slot.clone());
@@ -488,6 +544,8 @@ impl Hints {
             provider: provider.clone(),
             slot: Slot::default(),
             cache: Rc::default(),
+            updates: Rc::default(),
+            derives: Rc::default(),
         }));
         lsp.hover_delay = HOVER_DELAY;
         lsp.completion_menu.max_width = px(720.);
@@ -610,6 +668,8 @@ impl Hints {
         let (provider, slot, state, bulb) =
             (provider.clone(), self.bulb_slot.clone(), state.clone(), self.bulb.clone());
         let at = pos_at(state.read(cx).text(), cursor);
+        let update = !provider.outdated.borrow().items.is_empty()
+            && !crate::manifest::fixes_at(&provider, &state.read(cx).text().to_string(), cursor..cursor).is_empty();
         self.bulb_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(BULB_DELAY).await;
             let ask = cx.update(|cx| {
@@ -617,7 +677,7 @@ impl Hints {
                     ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, ide_core::Range::new(at, at), Vec::new()).await
                 })
             });
-            let found = ask.await.map(|a| !Fixes::order(a).is_empty()).unwrap_or(false);
+            let found = update || ask.await.map(|a| !Fixes::order(a).is_empty()).unwrap_or(false);
             cx.update(|cx| {
                 state.update(cx, |s, cx| {
                     let same = s.text().len() == len && s.cursor() == cursor;

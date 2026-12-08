@@ -401,6 +401,17 @@ export const commands = {
 	 *  has ended or can't be cancelled.
 	 */
 	cancelTask: (id: TaskId) => __TAURI_INVOKE<boolean>("cancel_task", { id }),
+	/**
+	 *  Completion in a `Cargo.toml` at the UTF-16 `offset`: crate names from crates.io at the start of a line of a
+	 *  dependency table, versions in a requirement, and the crate's features in `features = [...]`. `None` elsewhere,
+	 *  and when only the configured registries may be used.
+	 */
+	cargoCompletion: (doc: DocId, offset: number, request: RequestId) => typedError<CargoCompletion | null, IdeError>(__TAURI_INVOKE("cargo_completion", { doc, offset, request })),
+	/**
+	 *  The Cargo tool window: the workspace's packages, their targets and features (`cargo metadata
+	 *  --no-deps --offline`, which resolves nothing and runs no build script); cargo's message when it fails.
+	 */
+	cargoWorkspace: () => typedError<CargoWorkspace, IdeError>(__TAURI_INVOKE("cargo_workspace")),
 	clearCaches: () => typedError<ClearCachesResult, IdeError>(__TAURI_INVOKE("clear_caches")),
 	/**  Absolute paths on the clipboard, empty when it holds no file list. */
 	clipboardFileList: () => typedError<string[], IdeError>(__TAURI_INVOKE("clipboard_file_list")),
@@ -1157,6 +1168,11 @@ export const commands = {
 	 *  follow-up command. Edits the server requests arrive via `workspace/applyEdit`.
 	 */
 	lspExecuteCommand: (doc: DocId, command: Command) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_execute_command", { doc, command })),
+	/**
+	 *  Expand Macro Recursively (Rust): rust-analyzer's expansion of the macro call or derive at `pos`; `None` when
+	 *  there is no macro there or no rust-analyzer. Cancel with `cancel_request(request)`.
+	 */
+	lspExpandMacro: (request: RequestId, doc: DocId, pos: Pos) => typedError<ExpandedMacro | null, IdeError>(__TAURI_INVOKE("lsp_expand_macro", { request, doc, pos })),
 	lspExtractInterface: (request: RequestId, doc: DocId, pos: Pos, members: string[], name: string, destination: string, confirmation: string | null) => typedError<ServerRefactored, IdeError>(__TAURI_INVOKE("lsp_extract_interface", { request, doc, pos, members, name, destination, confirmation })),
 	lspExtractInterfaceInfo: (request: RequestId, doc: DocId, pos: Pos) => typedError<ExtractInterfaceInfo, IdeError>(__TAURI_INVOKE("lsp_extract_interface_info", { request, doc, pos })),
 	/**
@@ -6147,6 +6163,57 @@ export type CaretMoved = {
 	settled?: boolean,
 };
 
+/**  Completion items of a `Cargo.toml`: crate names, versions or features, each replacing `range`. */
+export type CargoCompletion = {
+	range: Range,
+	items: CargoCompletionItem[],
+};
+
+export type CargoCompletionItem = {
+	label: string,
+	/**  The text that replaces the range: a crate name item adds `= "<latest>"`. */
+	insert: string,
+	detail: string | null,
+};
+
+export type CargoFeature = {
+	name: string,
+	enables: string[],
+};
+
+export type CargoPackage = {
+	name: string,
+	version: string,
+	manifest: string,
+	targets: CargoTarget[],
+	/**  Every feature but `default`, by name, with what each enables. */
+	features: CargoFeature[],
+	/**  What `default` enables. */
+	defaultFeatures: string[],
+};
+
+export type CargoTarget = {
+	name: string,
+	/**
+	 *  `bin`, `lib`, `example`, `test`, `bench`, `custom-build`, `proc-macro`; a library's
+	 *  crate types (`rlib`, `cdylib`) are `lib`.
+	 */
+	kind: string,
+	src: string,
+	requiredFeatures: string[],
+};
+
+export type CargoWorkspace = {
+	root: string,
+	/**  The workspace members, in `cargo metadata` order. */
+	packages: CargoPackage[],
+	/**
+	 *  The package of the root `Cargo.toml`, when it is not a virtual manifest: the one a
+	 *  command without `-p` selects.
+	 */
+	rootPackage: string | null,
+};
+
 /**
  *  A plugin package available for installation from a local catalog
  *  directory (the samples shipped with the IDE). Not installed by listing it.
@@ -9312,6 +9379,14 @@ export type ExceptionFilter = {
 };
 
 export type ExecutionEvent = { type: "started"; index: number } | { type: "completed"; index: number; outcome: DbStatementOutcome } | { type: "done"; error: IdeError | null };
+
+/**  rust-analyzer's recursive expansion of the macro call or derive at a position (`rust-analyzer/expandMacro`). */
+export type ExpandedMacro = {
+	/**  The macro's name: `vec`, `Debug`. */
+	name: string,
+	/**  The code it expands to, formatted. */
+	expansion: string,
+};
 
 /**  Result of `expression_at` (Extract Variable / Introduce … fallback). */
 export type ExpressionAt = {
@@ -14544,6 +14619,8 @@ export type Profile = {
 	 *  from them, so below the first level it is an estimate. Empty for sampled profiles.
 	 */
 	calls: CallEdge[],
+	/**  The program's own binaries (perf) that were built without debug info: their frames have names but no source. */
+	withoutDebugInfo?: IpcPath[],
 };
 
 export type ProfileFrame = {
@@ -16011,8 +16088,24 @@ export type RustSettings = {
 	checkOnSave?: boolean,
 	/**  `check` | `clippy` (rust-analyzer `check.command`). */
 	checkCommand?: string,
+	/**  Extra arguments for the external linter (rust-analyzer `check.extraArgs`), space-separated. */
+	checkArgs?: string,
 	/**  Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated. */
 	rustfmtArgs?: string,
+	/**  `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`). */
+	testRunner?: string,
+	/**
+	 *  Features chosen in the Cargo tool window, as `package/feature`: rust-analyzer's `cargo.features`, and
+	 *  `--features` of the gutter, detected and Cargo window runs of their package.
+	 */
+	features?: string[],
+	/**  `dev` | `release`: the profile of the gutter, detected and Cargo window runs (`--release`). */
+	profile?: string,
+	/**
+	 *  The debugger shows Rust values as laid out in memory, without the toolchain's formatters for `Vec`, `String`,
+	 *  `HashMap`, `Option`… (Show Raw Rust Values in the Debug window's More menu).
+	 */
+	debugRawView?: boolean,
 };
 
 /**  Input payload for creating or updating an [`AgentAutomation`]. */

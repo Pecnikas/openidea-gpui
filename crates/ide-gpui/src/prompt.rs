@@ -32,6 +32,11 @@ impl Choice {
         self
     }
 
+    pub fn primary_if(mut self, primary: bool) -> Self {
+        self.primary = primary;
+        self
+    }
+
     pub fn danger(mut self) -> Self {
         self.danger = true;
         self

@@ -690,6 +690,26 @@ pub async fn lsp_switch_source_header(
     Ok(result?.map(|path| path.to_string_lossy().into_owned()))
 }
 
+/// Expand Macro Recursively (Rust): rust-analyzer's expansion of the macro call or derive at `pos`; `None` when
+/// there is no macro there or no rust-analyzer. Cancel with `cancel_request(request)`.
+#[command(trust = trusted)]
+pub async fn lsp_expand_macro(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+    doc: DocId,
+    pos: Pos,
+) -> IdeResult<Option<ExpandedMacro>> {
+    let lsp = host.project(window)?.lsp.clone();
+    let cancel = host.begin_request(request);
+    let result = tokio::select! {
+        result = lsp.expand_macro(doc, pos, cancel.clone()) => result,
+        _ = cancel.cancelled() => Err(ide_core::IdeError::cancelled()),
+    };
+    host.end_request(request);
+    result
+}
+
 /// Go to Source Definition (vtsls): the JavaScript implementation of the symbol at `pos`
 /// instead of its `.d.ts`. Cancel with `cancel_request(request)`.
 #[command(trust = trusted)]
@@ -3466,6 +3486,7 @@ ide_command::domain!(
     lsp_implementation_locations,
     lsp_file_references,
     lsp_switch_source_header,
+    lsp_expand_macro,
     lsp_source_definition,
     lsp_open_typescript_file,
     lsp_move_to_file_targets,

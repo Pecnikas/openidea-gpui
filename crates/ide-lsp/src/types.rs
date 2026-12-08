@@ -716,3 +716,13 @@ pub enum ArgumentValue {
     Double(f64),
     Text(String),
 }
+
+/// rust-analyzer's recursive expansion of the macro call or derive at a position (`rust-analyzer/expandMacro`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpandedMacro {
+    /// The macro's name: `vec`, `Debug`.
+    pub name: String,
+    /// The code it expands to, formatted.
+    pub expansion: String,
+}

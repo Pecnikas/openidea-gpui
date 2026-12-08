@@ -14,8 +14,9 @@ use crate::hints::{self, Hints, Only};
 use crate::icons;
 use crate::lens::{self, Lens};
 use crate::lsp::{
-    self, ApplyQuickFix, Diag, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoSuperMethod,
-    GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo, PrevProblem, Provider, QuickDocumentation,
+    self, ApplyQuickFix, Diag, ExpandMacroRecursively, FindReferences, FormatDocument, GenerateCode,
+    GotoImplementation, GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo,
+    PrevProblem, Provider, QuickDocumentation,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
     RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
     RenameSymbol, ShowUsages,
@@ -179,6 +180,8 @@ pub struct DocView {
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
     mirrored: usize,
     hints: Hints,
+    /// The newer-version check of a `Cargo.toml`.
+    manifest: Option<crate::manifest::Check>,
     pub(crate) diags: Vec<Diag>,
     /// The widget's counts of `diags`, set when they are replaced.
     pub(crate) inspections: [usize; 4],
@@ -209,6 +212,8 @@ pub struct DocView {
     /// Where a Kotlin call that takes arguments was accepted: the caret goes inside the `()` the server inserts there.
     pub(crate) call_inside: Option<usize>,
     pub(crate) quick: crate::quickdoc::QuickDoc,
+    /// Expand Macro Recursively's popup.
+    pub macros: crate::macroexp::MacroPopup,
     pub(crate) rename: Option<crate::rename::Session>,
     pub(crate) rename_old: Option<(String, usize)>,
     pub(crate) rename_marks: gpui_kit::component::input::RangeDecorationCollection,
@@ -341,6 +346,17 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(intentions)));
         }
         let hints = Hints::new();
+        if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
+            provider.cargo_manifest.set(!info.read_only);
+        }
+        if let Some(provider) = &provider {
+            provider.rust.set(language == "rust" && !info.read_only);
+        }
+        let manifest = (provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path)).then(|| {
+            let (path, intel) = (info.path.to_path_buf(), intel.clone());
+            cx.on_release(move |_, cx| crate::manifest::forget(path, &intel, cx)).detach();
+            crate::manifest::Check::default()
+        });
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
@@ -439,6 +455,7 @@ impl DocView {
             list_open: false,
             mirrored: 0,
             hints,
+            manifest,
             diags: Vec::new(),
             inspections: [0; 4],
             touched: None,
@@ -459,6 +476,7 @@ impl DocView {
             away: 0,
             call_inside: None,
             quick: Default::default(),
+            macros: Default::default(),
             rename: None,
             rename_old: None,
             rename_marks,
@@ -751,6 +769,12 @@ impl DocView {
     pub(crate) fn show_usages(&mut self, at: Pos, window: &mut Window, cx: &mut Context<Self>) {
         self.goto(at, window, cx);
         self.find_references(window, cx);
+    }
+
+    /// Moves the caret to `at` and lists its implementations (a server's implementations lens).
+    pub(crate) fn show_implementations(&mut self, at: Pos, window: &mut Window, cx: &mut Context<Self>) {
+        self.goto(at, window, cx);
+        self.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx);
     }
 
     fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2719,10 +2743,13 @@ impl Render for DocView {
         if let Some(provider) = self.provider.clone() {
             let state = self.state.clone();
             self.hints.tick(&provider, &state, cx);
+            if let Some(check) = self.manifest.as_mut() {
+                check.tick(&self.path, &provider, &state, cx);
+            }
         }
         if self.state.read(cx).focus_handle(cx).contains_focused(window, cx) {
             let [wrap, whitespace] = crate::viewopts::shown(&self.state, cx);
-            crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline()], cx);
+            crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline(), self.lens.on], cx);
         }
         let signature = self.hints.signature_popup(self.state.read(cx), cx);
         let at = (self.state.read(cx).text().len(), self.state.read(cx).cursor());
@@ -2731,6 +2758,7 @@ impl Render for DocView {
             self.quick.follow_caret(at, &cx.weak_entity(), cx);
         }
         let quick_doc = self.quick.view(&self.state.clone(), cx);
+        let macro_popup = crate::macroexp::view(self, cx);
         if std::mem::take(&mut self.focus_pending) {
             let handle = self.state.read(cx).focus_handle(cx);
             if !self.overlay.update(cx, |o, _| o.keep_focus_for(handle.clone())) {
@@ -2785,6 +2813,9 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::templates::SurroundWith, w, cx| this.surround_with(false, w, cx)))
             .on_action(cx.listener(|this, _: &crate::templates::SurroundWithLiveTemplate, w, cx| {
                 this.surround_with(true, w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExpandMacroRecursively, window, cx| {
+                crate::macroexp::expand(this, window, cx)
             }))
             .on_action(cx.listener(|this, _: &GotoImplementation, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx)
@@ -2907,7 +2938,7 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.hints.close_signature() | this.quick.close_unpinned() {
+                    if this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close() {
                         cx.notify();
                     }
                 }
@@ -2940,6 +2971,7 @@ impl Render for DocView {
                         .child(self.hints.paint_bulb(&self.state, cx))
                         .children(signature)
                         .children(quick_doc)
+                        .children(macro_popup)
                         .children(self.hierarchy_view(cx))
                         .children(self.java_card_view(cx))
                         .children(deco_ui::overlays(self, cx))

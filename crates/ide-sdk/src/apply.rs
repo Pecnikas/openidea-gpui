@@ -1529,11 +1529,22 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if !r.check_on_save {
             layer.insert("checkOnSave".into(), json!(false));
         }
+        let mut check = serde_json::Map::new();
         if let Some(cmd) = non_empty(&r.check_command).filter(|c| *c != "check") {
-            layer.insert("check".into(), json!({ "command": cmd }));
+            check.insert("command".into(), json!(cmd));
+        }
+        let check_args: Vec<&str> = r.check_args.split_whitespace().collect();
+        if !check_args.is_empty() {
+            check.insert("extraArgs".into(), json!(check_args));
+        }
+        if !check.is_empty() {
+            layer.insert("check".into(), Value::Object(check));
         }
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
+        }
+        if !r.features.is_empty() {
+            layer.insert("cargo".into(), json!({ "features": r.features }));
         }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));

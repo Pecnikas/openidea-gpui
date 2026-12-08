@@ -1967,8 +1967,20 @@ pub struct RustSettings {
     pub check_on_save: bool,
     /// `check` | `clippy` (rust-analyzer `check.command`).
     pub check_command: String,
+    /// Extra arguments for the external linter (rust-analyzer `check.extraArgs`), space-separated.
+    pub check_args: String,
     /// Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated.
     pub rustfmt_args: String,
+    /// `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`).
+    pub test_runner: String,
+    /// Features chosen in the Cargo tool window, as `package/feature`: rust-analyzer's `cargo.features`, and
+    /// `--features` of the gutter, detected and Cargo window runs of their package.
+    pub features: Vec<String>,
+    /// `dev` | `release`: the profile of the gutter, detected and Cargo window runs (`--release`).
+    pub profile: String,
+    /// The debugger shows Rust values as laid out in memory, without the toolchain's formatters for `Vec`, `String`,
+    /// `HashMap`, `Option`… (Show Raw Rust Values in the Debug window's More menu).
+    pub debug_raw_view: bool,
 }
 
 impl Default for RustSettings {
@@ -1978,7 +1990,12 @@ impl Default for RustSettings {
             stdlib: String::new(),
             check_on_save: true,
             check_command: "check".into(),
+            check_args: String::new(),
             rustfmt_args: String::new(),
+            test_runner: "cargo".into(),
+            features: Vec::new(),
+            profile: "dev".into(),
+            debug_raw_view: false,
         }
     }
 }
