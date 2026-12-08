@@ -95,8 +95,10 @@ jobs:
       - if: matrix.language == 'java' || matrix.language == 'kotlin'
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with: { gradle-version: "${{ env.GRADLE }}" }
+      # fixtures/java-app is a Maven project.
       - if: matrix.language == 'java'
         run: |
+          command -v mvn >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y maven; }
           mkdir -p "$RUNNER_TEMP/jdtls"
           curl -fsSL "https://download.eclipse.org/jdtls/milestones/${JDTLS%-*}/jdt-language-server-$JDTLS.tar.gz" \
             | tar xz -C "$RUNNER_TEMP/jdtls"
