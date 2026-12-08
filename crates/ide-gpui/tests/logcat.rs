@@ -124,7 +124,7 @@ fn the_window_lists_the_devices_and_shows_the_log_of_the_first_online_one(cx: &m
 fn another_device_or_closing_the_window_stops_adb_logcat(cx: &mut TestAppContext) {
     let _guard = lock();
     let mut rig = rig(cx);
-    let panel = rig.cx.update(|_, cx| cx.new(LogcatPanel::new));
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Some("emulator-5554".into()), cx)));
     let first = stream_pid(&mut rig, "emulator-5554");
     assert!(alive(first));
@@ -147,7 +147,7 @@ fn a_stream_that_fails_says_why(cx: &mut TestAppContext) {
     let _guard = lock();
     std::fs::write(fake().join("logcat-emulator-5554.exit"), "error: device offline\n").unwrap();
     let mut rig = rig(cx);
-    let panel = rig.cx.update(|_, cx| cx.new(LogcatPanel::new));
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Some("emulator-5554".into()), cx)));
     let p = panel.clone();
     rig.until("the failure", move |cx| p.read_with(cx, |p, _| matches!(p.status(), Status::Stopped(_))));
@@ -162,7 +162,7 @@ fn a_stream_that_fails_says_why(cx: &mut TestAppContext) {
 fn pause_holds_lines_back_clear_empties_and_the_buffer_keeps_the_newest(cx: &mut TestAppContext) {
     let _guard = lock();
     let mut rig = rig(cx);
-    let panel = rig.cx.update(|_, cx| cx.new(LogcatPanel::new));
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
     let append = |rig: &mut Rig, range: std::ops::Range<usize>| {
         rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.append(range.map(line).collect(), cx)));
     };
@@ -185,4 +185,91 @@ fn pause_holds_lines_back_clear_empties_and_the_buffer_keeps_the_newest(cx: &mut
     assert_eq!(lines.len(), MAX_LINES);
     assert_eq!(lines[0].message, "line 2500");
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.shown().len()), MAX_LINES);
+}
+
+fn messages(panel: &Entity<LogcatPanel>, rig: &Rig) -> Vec<String> {
+    panel.read_with(&rig.cx, |p, _| p.shown().into_iter().map(|l| format!("{}: {}", l.tag, l.message)).collect())
+}
+
+#[gpui_kit::test]
+fn the_level_and_the_filter_narrow_the_lines(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Some("emulator-5554".into()), cx)));
+    let p = panel.clone();
+    rig.until("the emulator's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 14));
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_level(LogcatLevel::Warn, cx)));
+    let shown = panel.read_with(&rig.cx, |p, _| p.shown());
+    assert_eq!(shown.len(), 8, "W and above, and the lines outside the format: {shown:#?}");
+    assert!(shown.iter().all(|l| l.level >= LogcatLevel::Warn), "Unknown sorts above Fatal");
+
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("tag:androidruntime -message:pid", window, cx)));
+    assert_eq!(
+        messages(&panel, &rig),
+        ["AndroidRuntime: FATAL EXCEPTION: main", "AndroidRuntime: java.lang.IllegalStateException: boom"]
+    );
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_level(LogcatLevel::Verbose, cx)));
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| p.set_filter("(tag:MainActivity | tag:libc) message~:\"^(on|fatal)\"", window, cx))
+    });
+    assert_eq!(
+        messages(&panel, &rig),
+        [
+            "MainActivity: onCreate: savedInstanceState=null",
+            "libc: Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 4242 (example.app), pid 4242 (example.app)"
+        ]
+    );
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("#412", window, cx)));
+    assert_eq!(messages(&panel, &rig).len(), 2, "both lines of pid 412");
+
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("(tag:a", window, cx)));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.filter_error().map(str::to_owned)), Some("Missing )".to_owned()));
+    assert_eq!(messages(&panel, &rig).len(), 14, "an invalid filter is ignored");
+}
+
+#[gpui_kit::test]
+fn filters_are_remembered_across_restarts_and_walked_with_the_arrows(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    for text in ["tag:glide", "level:error", "tag:glide", "  "] {
+        rig.cx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.set_filter(text, window, cx);
+                p.remember_filter(cx)
+            })
+        });
+    }
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.history().to_vec()), ["tag:glide", "level:error"]);
+
+    // A new window (as after a restart) reads the same history.
+    let again = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    assert_eq!(again.read_with(&rig.cx, |p, _| p.history().to_vec()), ["tag:glide", "level:error"]);
+    rig.cx.update(|window, cx| again.update(cx, |p, cx| p.set_filter("pid:7", window, cx)));
+    let text = |rig: &mut Rig| again.read_with(&rig.cx, |p, cx| p.filter_text(cx));
+    rig.cx.update(|window, cx| again.update(cx, |p, cx| p.recall(true, window, cx)));
+    assert_eq!(text(&mut rig), "tag:glide");
+    rig.cx.update(|window, cx| again.update(cx, |p, cx| p.recall(true, window, cx)));
+    assert_eq!(text(&mut rig), "level:error");
+    rig.cx.update(|window, cx| again.update(cx, |p, cx| p.recall(true, window, cx)));
+    assert_eq!(text(&mut rig), "level:error", "the oldest stays");
+    rig.cx.update(|window, cx| again.update(cx, |p, cx| p.recall(false, window, cx)));
+    rig.cx.update(|window, cx| again.update(cx, |p, cx| p.recall(false, window, cx)));
+    assert_eq!(text(&mut rig), "pid:7", "back to what was typed");
+
+    // ↑ in the box of the window on screen.
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let shown = open(&mut rig);
+    rig.cx.update(|window, cx| shown.update(cx, |p, cx| p.focus_filter(window, cx)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("up");
+    assert_eq!(shown.read_with(&rig.cx, |p, cx| p.filter_text(cx)), "tag:glide");
+
+    rig.cx.update(|_, cx| again.update(cx, |p, cx| p.forget_filters(cx)));
+    let third = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    assert!(third.read_with(&rig.cx, |p, _| p.history().is_empty()));
 }

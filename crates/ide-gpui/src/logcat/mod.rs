@@ -1,10 +1,16 @@
 //! The Logcat tool window (`features/logcat`): what an Android device prints, through `adb logcat` (`ide-android`),
 //! live, with its time, pid, tag and message coloured by level. The device picker lists what `adb devices -l` reports;
 //! one stream runs for the chosen device, off the UI thread, and stops when another device is chosen or the window goes.
+//! A minimum level and a filter expression (`query`) narrow the lines; filters used before are kept across restarts.
 
+pub mod query;
+
+use crate::backend::Backend;
 use crate::icons;
 use crate::theme::{self, metrics};
 use futures::StreamExt as _;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_android::{AndroidDevice, LogcatLevel, LogcatLine};
@@ -12,8 +18,46 @@ use ide_core::CancellationToken;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+actions!(logcat, [OlderFilter, NewerFilter]);
+
 /// Kept lines; a chatty device must not grow the buffer without bound.
 pub const MAX_LINES: usize = 20_000;
+/// Filters remembered, newest first.
+const MAX_HISTORY: usize = 20;
+const HISTORY_KEY: &str = "logcatFilters";
+
+/// The levels the filter offers as a minimum, least severe first.
+pub const LEVELS: [LogcatLevel; 6] = [
+    LogcatLevel::Verbose,
+    LogcatLevel::Debug,
+    LogcatLevel::Info,
+    LogcatLevel::Warn,
+    LogcatLevel::Error,
+    LogcatLevel::Fatal,
+];
+
+pub fn level_name(level: LogcatLevel) -> &'static str {
+    match level {
+        LogcatLevel::Verbose => "Verbose",
+        LogcatLevel::Debug => "Debug",
+        LogcatLevel::Info => "Info",
+        LogcatLevel::Warn => "Warn",
+        LogcatLevel::Error => "Error",
+        LogcatLevel::Fatal => "Fatal",
+        LogcatLevel::Unknown => "Unknown",
+    }
+}
+
+/// Puts `query` at the front of `history` (an empty one is not worth remembering).
+pub fn remember(history: &mut Vec<String>, query: &str) {
+    let text = query.trim();
+    if text.is_empty() {
+        return;
+    }
+    history.retain(|q| q != text);
+    history.insert(0, text.to_owned());
+    history.truncate(MAX_HISTORY);
+}
 
 /// A line plus the identity the list needs: old lines leave from the front, so an index is not stable.
 #[derive(Clone, Debug)]
@@ -91,12 +135,37 @@ pub struct LogcatPanel {
     started: bool,
     /// Where the device picker opened, while it is open.
     picker: Option<Point<Pixels>>,
+    /// The least severe level shown.
+    level: LogcatLevel,
+    level_menu: Option<Point<Pixels>>,
+    filter: Entity<InputState>,
+    compiled: query::Filter,
+    /// Filters used before, newest first; ↑/↓ in the box and the history menu walk it.
+    history: Vec<String>,
+    /// Where ↑/↓ are in the history, and the text typed before it; `None` while the box holds typed text.
+    browse: Option<(usize, String)>,
+    history_menu: Option<Point<Pixels>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl LogcatPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Top, px(400.));
         list.set_follow_mode(FollowMode::Tail);
+        let filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter, e.g. tag:glide -message:bitmap level:error"));
+        let subscriptions = vec![cx.subscribe_in(&filter, window, |this, _, event: &InputEvent, _, cx| match event {
+            InputEvent::Change => {
+                this.browse = None;
+                this.query_changed(cx);
+            }
+            InputEvent::PressEnter { .. } => {
+                this.browse = None;
+                this.remember_filter(cx);
+            }
+            _ => {}
+        })];
+        let history = crate::session::ui_load(&Backend::data_dir(cx), HISTORY_KEY).unwrap_or_default();
         Self {
             focus: cx.focus_handle(),
             devices: Vec::new(),
@@ -114,6 +183,110 @@ impl LogcatPanel {
             devices_task: None,
             started: false,
             picker: None,
+            level: LogcatLevel::Verbose,
+            level_menu: None,
+            filter,
+            compiled: query::Filter::default(),
+            history,
+            browse: None,
+            history_menu: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn level(&self) -> LogcatLevel {
+        self.level
+    }
+
+    /// Shows the lines of `level` and above (and those logcat printed outside its format).
+    pub fn set_level(&mut self, level: LogcatLevel, cx: &mut Context<Self>) {
+        self.level = level;
+        self.level_menu = None;
+        self.refilter(cx);
+    }
+
+    pub fn filter_text(&self, cx: &App) -> String {
+        self.filter.read(cx).value().to_string()
+    }
+
+    /// Why the filter expression is ignored, when it is.
+    pub fn filter_error(&self) -> Option<&str> {
+        self.compiled.error.as_deref()
+    }
+
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    pub fn focus_filter(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.filter.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// Types `text` into the filter box.
+    pub fn set_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |f, cx| f.set_value(text.to_owned(), window, cx));
+        self.query_changed(cx);
+    }
+
+    fn query_changed(&mut self, cx: &mut Context<Self>) {
+        let text = self.filter_text(cx);
+        self.compiled = query::compile(&text);
+        self.refilter(cx);
+    }
+
+    /// Keeps the filter in the box in the history (Enter, or picking one from the history).
+    pub fn remember_filter(&mut self, cx: &mut Context<Self>) {
+        let text = self.filter_text(cx);
+        remember(&mut self.history, &text);
+        crate::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
+        cx.notify();
+    }
+
+    pub fn forget_filters(&mut self, cx: &mut Context<Self>) {
+        self.history.clear();
+        self.history_menu = None;
+        crate::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
+        cx.notify();
+    }
+
+    /// ↑ (`older`) walks back in the history, ↓ returns towards what was typed.
+    pub fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.browse.is_none() {
+            self.reload_history(cx);
+        }
+        if self.history.is_empty() {
+            return;
+        }
+        let typed = self.filter_text(cx);
+        let (at, draft) = match self.browse.take() {
+            Some((at, draft)) => (Some(at), draft),
+            None => (None, typed),
+        };
+        let next = match (at, older) {
+            (None, true) => Some(0),
+            (None, false) => None,
+            (Some(i), true) => Some((i + 1).min(self.history.len() - 1)),
+            (Some(0), false) => None,
+            (Some(i), false) => Some(i - 1),
+        };
+        let text = next.map_or(draft.clone(), |i| self.history[i].clone());
+        self.filter.update(cx, |f, cx| f.set_value(text, window, cx));
+        self.query_changed(cx);
+        self.browse = next.map(|i| (i, draft));
+    }
+
+    /// Another window may have remembered a filter since: the history is one for all of them.
+    fn reload_history(&mut self, cx: &App) {
+        self.history = crate::session::ui_load(&Backend::data_dir(cx), HISTORY_KEY).unwrap_or_default();
+    }
+
+    fn pick_history(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_menu = None;
+        if let Some(text) = self.history.get(index).cloned() {
+            self.browse = None;
+            self.set_filter(&text, window, cx);
+            self.remember_filter(cx);
         }
     }
 
@@ -286,8 +459,8 @@ impl LogcatPanel {
     }
 
     /// Whether a line passes the filters of the window.
-    fn passes(&self, _line: &LogcatLine) -> bool {
-        true
+    fn passes(&self, line: &LogcatLine) -> bool {
+        query::at_least(line.level, self.level) && self.compiled.test(line)
     }
 
     /// Shows the lines that pass the filters again, after a filter changed.
@@ -448,7 +621,47 @@ impl Render for LogcatPanel {
             .border_b_1()
             .border_color(p.border)
             .child(picker)
-            .child(div().flex_1())
+            .child(
+                div()
+                    .id("logcat-level")
+                    .debug_selector(|| "logcat-level".to_owned())
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .flex_none()
+                    .rounded(metrics::control_radius())
+                    .cursor_pointer()
+                    .hover(|d| d.bg(p.hover))
+                    .tooltip(theme::tooltip("Minimum Level"))
+                    .child(level_name(self.level))
+                    .child(icons::icon("chevron-down", metrics::ICON, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.level_menu = Some(window.mouse_position());
+                        cx.notify()
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(120.))
+                    .key_context("LogcatFilter")
+                    .on_action(cx.listener(|this, _: &OlderFilter, window, cx| this.recall(true, window, cx)))
+                    .on_action(cx.listener(|this, _: &NewerFilter, window, cx| this.recall(false, window, cx)))
+                    .when(self.compiled.error.is_some(), |d| {
+                        d.rounded(metrics::control_radius()).border_1().border_color(p.danger)
+                    })
+                    .child(Input::new(&self.filter).small()),
+            )
+            .child(tool_button("logcat-history", "search", "Filter History", false, cx).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.reload_history(cx);
+                    this.history_menu = (!this.history.is_empty()).then(|| window.mouse_position());
+                    cx.notify()
+                },
+            )))
             .child(
                 tool_button(
                     "logcat-pause",
@@ -542,6 +755,9 @@ impl Render for LogcatPanel {
                 Status::Idle => "Idle",
             })
             .when(self.paused, |d| d.child(div().text_color(p.warning).child("Paused")))
+            .when_some(self.compiled.error.clone(), |d, error| {
+                d.child(div().min_w_0().truncate().text_color(p.danger).child(format!("Filter ignored: {error}")))
+            })
             .child(div().flex_1())
             .when_some(
                 match &self.status {
@@ -571,6 +787,57 @@ impl Render for LogcatPanel {
                 cx,
             )
         });
+        let levels: Vec<crate::ctxpop::Row> = LEVELS
+            .iter()
+            .enumerate()
+            .map(|(i, l)| crate::ctxpop::Row::item(i, level_name(*l)).active(*l == self.level))
+            .collect();
+        let level_menu = self.level_menu.map(|at| {
+            let (pick, close) = (cx.entity(), cx.entity());
+            crate::ctxpop::menu(
+                "logcat-levels",
+                at,
+                &levels,
+                move |i| {
+                    let panel = pick.clone();
+                    Box::new(move |_, _, cx| panel.update(cx, |this, cx| this.set_level(LEVELS[i], cx)))
+                },
+                move |_, cx| {
+                    close.update(cx, |this, cx| {
+                        this.level_menu = None;
+                        cx.notify()
+                    })
+                },
+                cx,
+            )
+        });
+        let mut past: Vec<crate::ctxpop::Row> =
+            self.history.iter().enumerate().map(|(i, q)| crate::ctxpop::Row::item(i, q.clone())).collect();
+        past.push(crate::ctxpop::Row::Sep);
+        past.push(crate::ctxpop::Row::item(usize::MAX, "Clear History"));
+        let history_menu = self.history_menu.map(|at| {
+            let (pick, close) = (cx.entity(), cx.entity());
+            crate::ctxpop::menu(
+                "logcat-history-menu",
+                at,
+                &past,
+                move |i| {
+                    let panel = pick.clone();
+                    Box::new(move |_, window, cx| {
+                        panel.update(cx, |this, cx| {
+                            if i == usize::MAX { this.forget_filters(cx) } else { this.pick_history(i, window, cx) }
+                        })
+                    })
+                },
+                move |_, cx| {
+                    close.update(cx, |this, cx| {
+                        this.history_menu = None;
+                        cx.notify()
+                    })
+                },
+                cx,
+            )
+        });
         div()
             .id("logcat")
             .key_context("Logcat")
@@ -583,6 +850,8 @@ impl Render for LogcatPanel {
             .child(body)
             .child(status)
             .children(menu)
+            .children(level_menu)
+            .children(history_menu)
     }
 }
 

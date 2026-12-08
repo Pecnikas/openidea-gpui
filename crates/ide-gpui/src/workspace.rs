@@ -470,7 +470,7 @@ impl Workspace {
                 })
                 .into(),
             ),
-            (ToolId::Logcat, cx.new(crate::logcat::LogcatPanel::new).into()),
+            (ToolId::Logcat, cx.new(|cx| crate::logcat::LogcatPanel::new(window, cx)).into()),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
