@@ -5,7 +5,7 @@
 use crate::snippet::{self, Snippet};
 use gpui_kit::actions;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 actions!(templates, [InsertLiveTemplate, SurroundWith, SurroundWithLiveTemplate]);
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Var {
     pub name: String,
@@ -23,7 +23,7 @@ pub struct Var {
     pub skip_if_defined: Option<bool>,
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Live {
     pub id: String,
@@ -76,11 +76,76 @@ fn data() -> &'static Data {
 // User changes: the values the web keeps in localStorage (`openidea.liveTemplates.v1`, `.options.v1`,
 // `openidea.postfix.v1`), read from files of the same names' shapes in the config directory.
 
-#[derive(Deserialize, Default, Clone)]
+#[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(default)]
 struct Custom {
     templates: HashMap<String, Live>,
     deleted: Vec<String>,
+}
+
+impl Custom {
+    fn parse(text: Option<&str>) -> Custom {
+        text.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default()
+    }
+
+    /// The file text, keys sorted so an edit changes only its own lines.
+    fn text(&self) -> String {
+        let templates: std::collections::BTreeMap<_, _> = self.templates.iter().collect();
+        let value = serde_json::json!({ "templates": templates, "deleted": self.deleted });
+        serde_json::to_string_pretty(&value).unwrap_or_default()
+    }
+}
+
+/// The file Settings › Live Templates edits, in the config directory.
+pub const LIVE_FILE: &str = FILES[0];
+
+/// Settings › Live Templates: the templates of `live-templates.json` (`text`) as the editor expands them,
+/// built-ins with the user's edits first, then the user's own.
+pub fn listed(text: Option<&str>) -> Vec<Live> {
+    User { custom: Custom::parse(text), ..User::default() }.live()
+}
+
+/// Whether `id` names a built-in template.
+pub fn is_builtin(id: &str) -> bool {
+    data().live.iter().any(|t| t.id == id)
+}
+
+/// `live-templates.json` with `template` stored: a new one, or the edit of the one of its id.
+pub fn with_template(text: Option<&str>, template: Live) -> String {
+    let mut custom = Custom::parse(text);
+    custom.deleted.retain(|d| *d != template.id);
+    custom.templates.insert(template.id.clone(), template);
+    custom.text()
+}
+
+/// `live-templates.json` without the template `id`: a built-in is marked deleted, the user's own goes.
+pub fn without_template(text: Option<&str>, id: &str) -> String {
+    let mut custom = Custom::parse(text);
+    custom.templates.remove(id);
+    if is_builtin(id) && !custom.deleted.iter().any(|d| d == id) {
+        custom.deleted.push(id.to_owned());
+    }
+    custom.text()
+}
+
+/// `live-templates.json` with the built-in templates as they ship: their edits and deletions dropped.
+pub fn restored_builtins(text: Option<&str>) -> String {
+    let mut custom = Custom::parse(text);
+    custom.templates.retain(|id, _| !is_builtin(id));
+    custom.deleted.clear();
+    custom.text()
+}
+
+/// A new id for a template the user adds.
+pub fn new_id(group: &str, abbrev: &str, taken: &[Live]) -> String {
+    let base = format!("user.{}.{}", group.trim().to_lowercase().replace(' ', "-"), abbrev.trim());
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.iter().any(|t| t.id == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
 }
 
 #[derive(Deserialize, Clone)]
@@ -1275,6 +1340,38 @@ pub fn surround_snippet(entry: &Entry, selection: &str, indent: &str, site: &Sit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_page_edits_deletes_and_restores_templates_in_the_user_file() {
+        let edited =
+            Live { body: "fn $NAME$() {}".into(), ..listed(None).into_iter().find(|t| t.id == "rust.fn").unwrap() };
+        let text = with_template(None, edited.clone());
+        assert_eq!(listed(Some(&text)).into_iter().find(|t| t.id == "rust.fn"), Some(edited));
+
+        let own = Live {
+            id: new_id("My", "hi", &listed(Some(&text))),
+            group: "My".into(),
+            abbrev: "hi".into(),
+            body: "hello".into(),
+            contexts: vec!["any".into()],
+            ..Live::default()
+        };
+        let text = with_template(Some(&text), own.clone());
+        assert_eq!(listed(Some(&text)).last(), Some(&own), "the user's own come after the built-ins");
+
+        let text = without_template(Some(&text), "rust.main");
+        let text = without_template(Some(&text), &own.id);
+        let ids: Vec<String> = listed(Some(&text)).into_iter().map(|t| t.id).collect();
+        assert!(!ids.contains(&"rust.main".to_owned()) && !ids.contains(&own.id));
+
+        let text = restored_builtins(Some(&text));
+        let all = listed(Some(&text));
+        assert!(all.iter().any(|t| t.id == "rust.main"));
+        assert_eq!(
+            all.iter().find(|t| t.id == "rust.fn").map(|t| t.body.as_str()),
+            data().live.iter().find(|t| t.id == "rust.fn").map(|t| t.body.as_str())
+        );
+    }
 
     fn site<'a>(before: &'a str, language: &'a str) -> Site<'a> {
         Site { before, language, path: "src/main.rs", in_code: true, unit: "    " }

@@ -2469,6 +2469,29 @@ impl DocView {
         self.apply_backend(event, window, cx);
     }
 
+    /// The host detected another language for the document (File Types, Override File Type): the open
+    /// view takes its highlighting, indentation and margin, and keeps its text, caret and selection.
+    fn change_language(&mut self, language: String, cx: &mut Context<Self>) {
+        let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
+        // A large file opened without highlighting stays without it.
+        if !self.state.read(cx).language_name().is_empty() {
+            let grammar = crate::syntax::grammar_of(&self.backend.host, &language);
+            self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
+        }
+        self.format_inputs.0 = crate::indent::convention(&self.backend.host, &language);
+        let (known, editorconfig, detected) = &self.format_inputs;
+        self.format_indent = crate::indent::effective(&settings, &language, *known, editorconfig.as_ref(), None);
+        self.indent = crate::indent::effective(&settings, &language, *known, editorconfig.as_ref(), *detected);
+        let indent = self.indent;
+        self.state.update(cx, |state, cx| {
+            state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
+        });
+        self.tab_size = indent.tab_size;
+        self.margin_column = Backend::hard_wrap_of(&settings, &language);
+        self.language = language;
+        cx.notify();
+    }
+
     /// Remembers the refactoring that just changed this file, and follows the host when it undoes or redoes it.
     fn refactoring_event(&mut self, event: &BackendEvent, cx: &mut Context<Self>) {
         match event {
@@ -2592,6 +2615,11 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::DocDiskConflict { doc, deleted, .. }) if *doc == self.doc => {
                 self.conflict = Some(*deleted);
                 self.gone &= *deleted;
+            }
+            BackendEvent::Ide(IdeEvent::DocLanguage { doc, language, .. })
+                if *doc == self.doc && language.0 != self.language =>
+            {
+                self.change_language(language.0.clone(), cx);
             }
             BackendEvent::Ide(IdeEvent::DocEncoding { doc, encoding, line_ending, has_bom }) if *doc == self.doc => {
                 self.has_bom = *has_bom;
@@ -5307,13 +5335,21 @@ impl EditorArea {
         let Some((scopes, colors)) = crate::filecolor::with_own(&settings, &rel, color) else { return };
         let (scopes, colors) = (serde_json::to_string(&scopes), serde_json::to_string(&colors));
         let (Ok(scopes), Ok(colors)) = (scopes, colors) else { return };
-        backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Project;
-                ide_host::ops::project::settings_set(&host, &w, Project, "scopes".into(), scopes)?;
-                ide_host::ops::project::settings_set(&host, &w, Project, "fileColors".into(), colors)
-            })
-            .detach();
+        let task = backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Project;
+            ide_host::ops::project::settings_set(&host, &w, Project, "scopes".into(), scopes)?;
+            ide_host::ops::project::settings_set(&host, &w, Project, "fileColors".into(), colors)
+        });
+        cx.spawn(async move |_, cx| {
+            if task.await.is_ok() {
+                // The tab and the project view take the new colour.
+                cx.update(|cx| {
+                    crate::filecolor::invalidate(&backend.window, cx);
+                    cx.refresh_windows();
+                });
+            }
+        })
+        .detach();
     }
 
     fn focus_tab(&mut self, gid: usize, view: &Entity<DocView>, cx: &mut Context<Self>) {
@@ -5393,6 +5429,7 @@ impl EditorArea {
     ) -> AnyElement {
         let p = *theme::palette(cx);
         let (status, errors) = self.mark(view, cx);
+        let colors = crate::filecolor::resolver(&self.services.backend, cx);
         let v = view.read(cx);
         let dirty = v.is_dirty();
         let name = v.name();
@@ -5431,6 +5468,7 @@ impl EditorArea {
             .rounded(metrics::TAB_RADIUS)
             .cursor_pointer()
             .border_1()
+            .when_some(colors.tint(&v.path, crate::filecolor::Place::EditorTabs, p.island), |d, tint| d.bg(tint))
             .when(active, |d| d.bg(p.tab_selected).border_color(p.tab_selected_border).text_color(p.fg_strong))
             .when(!active, |d| {
                 d.border_color(gpui_kit::transparent_black()).text_color(p.fg_secondary).hover(|d| d.bg(p.tab_hover))

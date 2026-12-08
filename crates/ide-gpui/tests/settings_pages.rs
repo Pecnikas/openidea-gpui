@@ -231,3 +231,70 @@ fn the_hard_wrap_guide_follows_the_project_code_style(cx: &mut TestAppContext) {
     apply_in(&mut rig, PageScope::Chosen, &[("editor.codeStyle.languages.rust.hardWrapAt", json!(80))]);
     rig.until("the project margin", |cx| view.read_with(cx, |v, _| v.margin_column) == 80);
 }
+
+#[gpui_kit::test]
+fn a_file_type_pattern_changes_the_language_of_an_open_editor(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.foo", b"fn main() {\n    let x = 1;\n}\n")]);
+    let view = open(&mut rig, "a.foo");
+    assert_ne!(view.read_with(&rig.cx, |v, _| v.language.clone()), "rust");
+    apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "patterns": ["*.foo"] } }))]);
+    rig.until("the Rust editor", |cx| view.read_with(cx, |v, _| v.language == "rust"));
+    let grammar = view.read_with(&rig.cx, |v, cx| v.state.read(cx).language_name().to_string());
+    assert_eq!(grammar, "rust", "the open view highlights it as Rust");
+    assert_eq!(
+        view.read_with(&rig.cx, |v, cx| v.state.read(cx).text().to_string()),
+        "fn main() {\n    let x = 1;\n}\n"
+    );
+}
+
+#[gpui_kit::test]
+fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.rs", b"// TODO: one\n// NOTE: two\n")]);
+    let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| ide_gpui::todo::TodoPanel::new(backend, editors, window, cx)));
+    let scan = |rig: &mut common::Rig| {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.refresh(cx)));
+        let p = panel.clone();
+        rig.until("the scan", move |cx| p.read_with(cx, |p, _| !p.running()));
+        panel.read_with(&rig.cx, |p, cx| p.shown(cx))
+    };
+    let keywords = |shown: Vec<(String, Vec<(u32, String, String)>)>| {
+        shown.into_iter().flat_map(|(_, items)| items.into_iter().map(|i| i.1)).collect::<Vec<_>>()
+    };
+    assert_eq!(keywords(scan(&mut rig)), vec!["TODO"]);
+    apply(&mut rig, &[("todo.patterns", json!([{ "pattern": "\\bNOTE\\b", "icon": "info" }]))]);
+    assert_eq!(keywords(scan(&mut rig)), vec!["NOTE"]);
+}
+
+#[gpui_kit::test]
+fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::templates::LiveTemplatesView;
+    use ide_gpui::templates as t;
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let draft = draft(&mut rig);
+    let view = rig.cx.update(|window, cx| cx.new(|cx| LiveTemplatesView::new(draft.clone(), window, cx)));
+    let main = view.read_with(&rig.cx, |v, cx| v.templates(cx)).into_iter().find(|t| t.id == "rust.main").unwrap();
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.select(&main, window, cx);
+            v.set_body("fn main() {\n    println!(\"edited\");$END$\n}", window, cx);
+            v.save(cx);
+        })
+    });
+    assert!(rig.cx.update(|_, cx| draft.read(cx).modified()), "the edit waits for Apply");
+    let config = rig.dir.path().join("config");
+    assert!(!config.join(t::LIVE_FILE).exists());
+
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = Draft::apply(&draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true));
+    let user = t::User::load(&config);
+    let main = t::applicable(&user, "rust", true).into_iter().find(|t| t.abbrev == "main").unwrap();
+    assert!(main.body.contains("edited"), "{}", main.body);
+    assert!(!rig.cx.update(|_, cx| draft.read(cx).modified()));
+}

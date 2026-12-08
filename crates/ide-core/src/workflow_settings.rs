@@ -731,6 +731,37 @@ pub struct ActionsOnSaveSettings {
     pub cleanup: bool,
 }
 
+/// Editor › TODO: the patterns the TODO tool window looks for in comments.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TodoSettings {
+    pub patterns: Vec<TodoPattern>,
+}
+
+impl Default for TodoSettings {
+    fn default() -> Self {
+        let pattern =
+            |keyword: &str, icon: &str| TodoPattern { pattern: format!("\\b{keyword}\\b"), icon: icon.into() };
+        Self {
+            patterns: vec![
+                pattern("TODO", "todo"),
+                pattern("FIXME", "error"),
+                pattern("HACK", "warning"),
+                pattern("XXX", "warning"),
+            ],
+        }
+    }
+}
+
+/// One TODO pattern: a regular expression (`\bTODO\b`) and the icon its items show.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TodoPattern {
+    pub pattern: String,
+    /// `todo`, `error`, `warning` or `info`.
+    pub icon: String,
+}
+
 /// Tools › External Tools entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]

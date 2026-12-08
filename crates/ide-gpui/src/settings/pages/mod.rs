@@ -11,6 +11,7 @@ mod files;
 mod go;
 mod java;
 mod rust;
+pub mod templates;
 mod tools;
 mod vcs;
 
@@ -42,6 +43,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(editor::pages(cx));
     builtins.extend(code_style::pages());
     builtins.extend(files::pages());
+    builtins.extend(templates::pages());
     builtins.extend(vcs::pages());
     builtins.extend(build::pages());
     builtins.extend(cmake::pages());

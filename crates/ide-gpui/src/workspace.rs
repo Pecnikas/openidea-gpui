@@ -3214,8 +3214,14 @@ impl Workspace {
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => {
+                crate::filecolor::invalidate(&self.backend.window, cx);
+                cx.refresh_windows();
+            }
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
+                crate::filecolor::invalidate(&self.backend.window, cx);
+                cx.refresh_windows();
                 crate::settings::keymap::sync(cx);
                 if let Some(all) = Backend::settings(cx) {
                     let setting = theme::Setting::from_settings(&all);
@@ -3727,6 +3733,7 @@ impl Workspace {
                             tracing::warn!("recent projects: {e}");
                         }
                         window.set_window_title(&format!("{} \u{2014} OpenIDEA GPUI", info.name));
+                        crate::filecolor::invalidate(&this.backend.window, cx);
                         this.project = Some(ProjectState {
                             root: root.clone(),
                             name: info.name,
