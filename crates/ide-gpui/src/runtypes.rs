@@ -1456,7 +1456,7 @@ impl Type {
         if self.owns_cwd {
             config.cwd = line.cwd.map(Into::into);
         }
-        let had_backtrace = !p(&config.extras.params, "backtrace").is_empty();
+        let had_backtrace = self.form_params(&config).is_some_and(|q| !p(&q, "backtrace").is_empty());
         config.extras.params = params;
         if self.id == "junit" {
             config.is_test = true;
@@ -1677,6 +1677,9 @@ mod tests {
         assert_eq!(kept.env.get("RUST_BACKTRACE").map(String::as_str), Some("short"));
         before.extras.params = params("1");
         assert!(!CARGO.apply(before, params("")).env.contains_key("RUST_BACKTRACE"));
+        let mut derived = config("cargo", "cargo", &["run"]);
+        derived.env.insert("RUST_BACKTRACE".into(), "1".into());
+        assert!(!CARGO.apply(derived, params("")).env.contains_key("RUST_BACKTRACE"));
     }
 
     #[test]

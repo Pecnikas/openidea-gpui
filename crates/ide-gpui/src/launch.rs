@@ -64,9 +64,10 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
         "-p", "--package", "--exclude", "--bin", "--test", "--example", "--bench", "--features", "-F", "--target",
         "--manifest-path", "--target-dir",
     ];
-    const FLAG: [&str; 15] = [
+    const FLAG: [&str; 17] = [
         "--workspace", "--all", "--lib", "--bins", "--tests", "--examples", "--benches", "--all-targets",
         "--all-features", "--no-default-features", "--release", "-r", "--locked", "--offline", "--frozen",
+        "--ignore-rust-version", "--future-incompat-report",
     ];
     const NEXTEST_FLAG: [&str; 12] = [
         "--no-fail-fast", "--fail-fast", "--no-capture", "--nocapture", "-v", "--verbose", "--hide-progress-bar",
@@ -882,8 +883,8 @@ mod tests {
 
     #[test]
     fn nextest_boolean_flags_keep_the_filter_and_cargo_profile_maps_to_profile() {
-        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "-v", "my_test"], Some("codelldb")));
-        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run"] }), vec!["my_test".to_owned()]));
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "-v", "--ignore-rust-version", "my_test"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run", "--ignore-rust-version"] }), vec!["my_test".to_owned()]));
         let args = ["nextest", "run", "--cargo-profile", "fast", "--target-dir", "out", "--cargo-profile=x"];
         let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
         assert_eq!(
