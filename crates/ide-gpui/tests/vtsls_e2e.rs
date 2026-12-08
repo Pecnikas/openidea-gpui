@@ -481,3 +481,74 @@ fn the_servers_popup_names_the_typescript_version_and_restart_brings_the_service
     wait_for(&mut rig, "a new vtsls", 60, |_| pid().is_some_and(|p| p != before));
     ready(&mut rig, &view, ide_core::Pos::new(1, 10));
 }
+
+/// Asks the backend for `op`'s answer and waits for it.
+fn ask<T, Fut>(
+    rig: &mut Rig,
+    op: impl FnOnce(std::sync::Arc<ide_host::Host>, std::sync::Arc<str>) -> Fut + Send + 'static,
+) -> ide_core::IdeResult<T>
+where
+    T: Send + 'static,
+    Fut: Future<Output = ide_core::IdeResult<T>> + Send + 'static,
+{
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sink = answer.clone();
+    rig.cx.update(|_, cx| {
+        let task = backend.call_trusted(cx, op);
+        cx.spawn(async move |_| *sink.borrow_mut() = Some(task.await)).detach();
+    });
+    rig.until("the answer", |_| answer.borrow().is_some());
+    answer.borrow_mut().take().unwrap()
+}
+
+/// vtsls has no type hierarchy: the classes implementing an interface come from its implementations, the supertypes of
+/// a class from its `extends` and `implements` clauses, each with its body so that the up markers find its methods.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn type_hierarchy_lists_the_implementing_classes_and_the_supertypes(cx: &mut TestAppContext) {
+    use ide_lsp::types::HierarchyDirection::{Incoming, Outgoing};
+    let Some(mut rig) = ts_app(cx) else { return };
+    let shapes = "export interface Shape {\n  area(): number;\n}\n\nexport abstract class Base {}\n\n\
+        export class Square implements Shape {\n  constructor(private side: number) {}\n  area(): number {\n    return this.side * this.side;\n  }\n}\n\n\
+        export class Circle extends Base implements Shape {\n  constructor(private r: number) {}\n  area(): number {\n    return 3 * this.r * this.r;\n  }\n}\n\n\
+        export const unit: Shape = { area: () => 1 };\n";
+    std::fs::write(rig.project().join("src/shapes.ts"), shapes).unwrap();
+    let view = open(&mut rig, "src/shapes.ts");
+    ready(&mut rig, &view, ide_core::Pos::new(0, 18));
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let at = |needle: &str| {
+        let (line, text) = shapes.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap();
+        ide_core::Pos::new(line as u32, text.find(needle).unwrap() as u32 + 1)
+    };
+    let shape = at("Shape {");
+    let root = ask(&mut rig, move |host, w| async move {
+        ide_host::ops::lsp::lsp_prepare_type_hierarchy(&host, &w, doc, shape).await
+    })
+    .unwrap()
+    .expect("a root item");
+    assert_eq!((root.name.as_str(), root.kind), ("Shape", ide_core::SymbolKind::Interface));
+    let mut subtypes = Vec::new();
+    wait_for(&mut rig, "the implementing classes", 60, |rig| {
+        subtypes = ask(rig, move |host, w| async move {
+            ide_host::ops::lsp::lsp_type_hierarchy(&host, &w, doc, shape, Outgoing).await
+        })
+        .unwrap()
+        .into_iter()
+        .map(|i| i.name)
+        .collect::<Vec<_>>();
+        subtypes.len() >= 2
+    });
+    subtypes.sort();
+    assert_eq!(subtypes, ["Circle", "Square"]);
+    let circle = at("Circle extends");
+    let supers = ask(&mut rig, move |host, w| async move {
+        ide_host::ops::lsp::lsp_type_hierarchy(&host, &w, doc, circle, Incoming).await
+    })
+    .unwrap();
+    let names: Vec<_> = supers.iter().map(|i| (i.name.as_str(), i.kind)).collect();
+    assert_eq!(names, [("Base", ide_core::SymbolKind::Class), ("Shape", ide_core::SymbolKind::Interface)]);
+    let shape_item = &supers[1];
+    let (_, _, area) = ide_gpui::hints::method_in(shape_item, "area").expect("area() in Shape's body");
+    assert_eq!(area, ide_core::Pos::new(1, 2));
+}
