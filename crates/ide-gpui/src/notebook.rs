@@ -524,7 +524,12 @@ impl NotebookView {
 
     /// Save: the pending sources, then the file.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.id() else { return };
+        self.save_task(window, cx).detach();
+    }
+
+    /// `save`, resolving to whether the file was written.
+    pub fn save_task(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(id) = self.id() else { return Task::ready(false) };
         let edits = self.pending_edits(cx);
         for (cell, text) in &edits {
             self.sent.insert(cell.clone(), text.clone());
@@ -535,6 +540,7 @@ impl NotebookView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
+            let ok = result.is_ok();
             this.update_in(cx, |this, window, cx| match result {
                 Ok(snapshot) => this.apply(snapshot, window, cx),
                 Err(e) => {
@@ -543,8 +549,8 @@ impl NotebookView {
                 }
             })
             .ok();
+            ok
         })
-        .detach();
     }
 
     fn cell(&self, at: usize, cell: &ide_notebook::NotebookCell, cx: &mut Context<Self>) -> AnyElement {

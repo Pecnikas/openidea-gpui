@@ -2233,7 +2233,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dirty = self.editors.read(cx).dirty(cx).len();
+        let dirty = self.editors.read(cx).unsaved(cx);
         if dirty == 0 {
             return window.defer(cx, then);
         }
@@ -2245,9 +2245,9 @@ impl Workspace {
             body: "Save them before continuing?".into(),
             input: None,
             choices: vec![
-                Choice::new("Save All", move |_, _, cx| {
+                Choice::new("Save All", move |_, window, cx| {
                     if let Some(then) = run.borrow_mut().take() {
-                        save_editors.update(cx, |a, cx| a.save_all_then(then, cx));
+                        save_editors.update(cx, |a, cx| a.save_everything_then(then, window, cx));
                     }
                 })
                 .primary(),
@@ -2287,7 +2287,7 @@ impl Workspace {
 
     fn ask_next(mut queue: VecDeque<(AnyWindowHandle, WeakEntity<Workspace>)>, cx: &mut App) {
         while let Some((handle, ws)) = queue.pop_front() {
-            if ws.read_with(cx, |w, cx| w.editors.read(cx).dirty(cx).is_empty()).unwrap_or(true) {
+            if ws.read_with(cx, |w, cx| w.editors.read(cx).unsaved(cx) == 0).unwrap_or(true) {
                 continue;
             }
             handle
@@ -2484,7 +2484,7 @@ impl Workspace {
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.save_session(cx);
-        if self.editors.read(cx).dirty(cx).is_empty() {
+        if self.editors.read(cx).unsaved(cx) == 0 {
             return true;
         }
         self.guard_unsaved(|window, _| window.remove_window(), window, cx);

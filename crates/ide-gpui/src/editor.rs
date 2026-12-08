@@ -3095,6 +3095,16 @@ impl EditorArea {
         self.tabs.iter().filter(|t| t.read(cx).is_dirty()).cloned().collect()
     }
 
+    pub fn dirty_notebooks(&self, cx: &App) -> Vec<Entity<crate::notebook::NotebookView>> {
+        let notebooks = self.groups.iter().flat_map(|g| &g.extras).filter_map(|x| x.view.clone().downcast().ok());
+        notebooks.filter(|n: &Entity<crate::notebook::NotebookView>| n.read(cx).is_dirty(cx)).collect()
+    }
+
+    /// Files and notebooks with unsaved work.
+    pub fn unsaved(&self, cx: &App) -> usize {
+        self.dirty(cx).len() + self.dirty_notebooks(cx).len()
+    }
+
     pub fn dirty_under(&self, path: &Path, cx: &App) -> bool {
         self.tabs.iter().any(|t| t.read(cx).path.starts_with(path) && t.read(cx).is_dirty())
     }
@@ -3171,6 +3181,60 @@ impl EditorArea {
     pub fn front_extra(&self) -> Option<String> {
         let g = self.cur();
         g.extra_front.and_then(|i| g.extras.get(i)).map(|e| e.key.clone())
+    }
+
+    /// Closes an extra tab; a notebook with unsaved edits asks Save / Don't Save / Cancel first.
+    pub fn close_extra_asking(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let notebook = self.extra(key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
+        let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
+        let (area, area2, key, key2) = (cx.entity(), cx.entity(), key.to_owned(), key.to_owned());
+        let prompt = Prompt {
+            title: format!("Save changes to {}?", notebook.read(cx).path.file_name().unwrap_or_default().to_string_lossy()),
+            body: "Your changes will be lost if you do not save them.".into(),
+            input: None,
+            choices: vec![
+                Choice::new("Save", move |_, window, cx| {
+                    let saved = notebook.update(cx, |n, cx| n.save_task(window, cx));
+                    area.update(cx, |_, cx| {
+                        cx.spawn(async move |this, cx| {
+                            if saved.await {
+                                this.update(cx, |a, cx| a.close_extra(&key, cx)).ok();
+                            }
+                        })
+                        .detach()
+                    })
+                })
+                .primary(),
+                Choice::new("Don't Save", move |_, _, cx| area2.update(cx, |a, cx| a.close_extra(&key2, cx))).danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Saves every unsaved notebook and file, then runs `then`; nothing runs when a save fails.
+    pub fn save_everything_then(
+        &mut self,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saves: Vec<_> =
+            self.dirty_notebooks(cx).into_iter().map(|n| n.update(cx, |n, cx| n.save_task(window, cx))).collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut ok = true;
+            for save in saves {
+                ok &= save.await;
+            }
+            if ok {
+                this.update_in(cx, |a, window, cx| match a.dirty(cx).is_empty() {
+                    true => window.defer(cx, then),
+                    false => a.save_all_then(then, cx),
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub fn close_extra(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -4606,14 +4670,14 @@ impl EditorArea {
                     .rounded(metrics::control_radius())
                     .hover(|d| d.bg(p.toolbar_hover))
                     .child(icons::icon("close", px(12.), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.close_extra(&close_key, cx)
+                        this.close_extra_asking(&close_key, window, cx)
                     })),
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| this.close_extra(&extra.key, cx)),
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| this.close_extra_asking(&extra.key, window, cx)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some((gi, i)) = this.find_extra(&key) {

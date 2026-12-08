@@ -135,3 +135,81 @@ fn cells_run_on_a_real_kernel_and_show_output_errors_and_variables(cx: &mut Test
     click(&mut rig, "nb-restart");
     rig.until("the variables to go", |cx| panel.read_with(cx, |p, _| p.rows.is_none()));
 }
+
+fn open_dirty_notebook(rig: &mut common::Rig) -> (std::path::PathBuf, Entity<NotebookView>) {
+    let ws = rig.ws.clone();
+    let path = rig.project().join("sums.ipynb");
+    let p = path.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(p, None, window, cx)));
+    let p = path.clone();
+    rig.until("the notebook", |cx| {
+        ws.read_with(cx, |w, cx| w.notebook(&p, cx).is_some_and(|n| n.read(cx).snapshot.is_some()))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&path, cx)).unwrap();
+    let editor = view.read_with(&rig.cx, |v, _| v.editor("sum").cloned()).unwrap();
+    rig.cx.update(|window, cx| editor.update(cx, |e, cx| e.set_value("x = 7", window, cx)));
+    assert!(view.read_with(&rig.cx, |v, cx| v.is_dirty(cx)));
+    (path, view)
+}
+
+fn prompt(rig: &common::Rig) -> Option<String> {
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned))
+}
+
+fn answer(rig: &mut common::Rig, label: &'static str) {
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(label, window, cx)));
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn closing_a_dirty_notebook_tab_asks_and_save_writes_it(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    rig.trust();
+    let (path, _) = open_dirty_notebook(&mut rig);
+    let close: &'static str = Box::leak(format!("extra-tab-close-{}", ide_gpui::notebook::tab_key(&path)).into_boxed_str());
+
+    click(&mut rig, close);
+    assert_eq!(prompt(&rig).as_deref(), Some("Save changes to sums.ipynb?"));
+    answer(&mut rig, "Cancel");
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&path, cx)).is_some(), "Cancel keeps the tab");
+
+    click(&mut rig, close);
+    answer(&mut rig, "Save");
+    let ws = rig.ws.clone();
+    let p = path.clone();
+    rig.until("the tab to close", |cx| ws.read_with(cx, |w, cx| w.notebook(&p, cx).is_none()));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("x = 7"), "Save wrote the notebook");
+}
+
+#[gpui_kit::test]
+fn dont_save_closes_a_dirty_notebook_and_window_close_asks(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    rig.trust();
+    let (path, _) = open_dirty_notebook(&mut rig);
+    let ws = rig.ws.clone();
+
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.guard_unsaved(|_, _| {}, window, cx)));
+    assert_eq!(prompt(&rig).as_deref(), Some("1 file with unsaved changes"));
+    answer(&mut rig, "Cancel");
+
+    let close: &'static str = Box::leak(format!("extra-tab-close-{}", ide_gpui::notebook::tab_key(&path)).into_boxed_str());
+    click(&mut rig, close);
+    answer(&mut rig, "Don't Save");
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&path, cx)).is_none());
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("x = 7"));
+}
+
+#[gpui_kit::test]
+fn save_all_before_quitting_writes_a_dirty_notebook(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    rig.trust();
+    let (path, _) = open_dirty_notebook(&mut rig);
+    let (ws, ran) = (rig.ws.clone(), std::rc::Rc::new(std::cell::Cell::new(false)));
+    let flag = ran.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.guard_unsaved(move |_, _| flag.set(true), window, cx)));
+    answer(&mut rig, "Save All");
+    rig.until("the continuation", |_| ran.get());
+    assert!(std::fs::read_to_string(&path).unwrap().contains("x = 7"));
+}
