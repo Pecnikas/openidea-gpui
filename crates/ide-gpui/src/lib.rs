@@ -47,6 +47,7 @@ pub mod links;
 pub mod lsp;
 pub mod macroexp;
 pub mod manifest;
+pub mod memview;
 pub mod menus;
 pub mod modules;
 pub mod nav;

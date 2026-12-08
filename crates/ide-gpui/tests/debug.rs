@@ -1456,3 +1456,107 @@ fn the_gutter_of_a_java_field_toggles_a_field_watchpoint_the_host_keeps(cx: &mut
     rig.cx.simulate_click(item, Modifiers::default());
     rig.until("no watchpoint", |cx| b.read_with(cx, |b, _| b.watchpoints().is_empty()));
 }
+
+const MEMORY: &str = "fn main() {
+    let bytes: &[u8] = b\"hello memory\";
+    let n: u32 = 0x11223344;
+    let p: *const u32 = &n;
+    let boxed = Box::new(0x55u64);
+    println!(\"{} {} {:?} {}\", bytes.len(), n, p, boxed);
+}
+";
+
+fn memory_bytes(rig: &mut Rig, dbg: &Entity<Debugger>, what: &str, start: &'static [u8]) {
+    let d = dbg.clone();
+    rig.until(what, |cx| d.read_with(cx, |d, _| d.memory.block.as_ref().is_some_and(|b| b.data.starts_with(start))));
+}
+
+#[gpui_kit::test]
+fn the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_instruction(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, MEMORY).unwrap();
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, 5, cx)));
+    select(&mut rig, config(&["run", "--target-dir", "target"]));
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
+    let d = dbg.clone();
+    rig.until("the variables", |cx| d.read_with(cx, |d, _| row(d, "boxed").is_some()));
+    show_debug(&mut rig);
+    assert!(rig.cx.debug_bounds("dbg-tab-memory").is_some() && rig.cx.debug_bounds("dbg-tab-disassembly").is_some());
+
+    // Show in Memory View on the slice: its bytes, not the pointer and length on the stack.
+    let var = |rig: &mut Rig, name: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let i = dbg.read_with(&rig.cx, |d, _| d.current_rows().iter().position(|r| r.name == name).unwrap());
+        at(rig, leak(format!("dbg-var-{i}"))).center()
+    };
+    let bytes = var(&mut rig, "bytes");
+    rig.cx.simulate_mouse_down(bytes, MouseButton::Right, Modifiers::none());
+    rig.cx.simulate_mouse_up(bytes, MouseButton::Right, Modifiers::none());
+    rig.cx.run_until_parked();
+    let show = at(&mut rig, "dbg-menu-16").center();
+    rig.cx.simulate_click(show, Modifiers::default());
+    memory_bytes(&mut rig, &dbg, "the bytes of the slice", b"hello memory");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let first = dbg.read_with(&rig.cx, |d, _| ide_gpui::memview::rows(d.memory.block.as_ref().unwrap())[0].clone());
+    println!("{} | {} | {}", first.0, first.1, first.2);
+    assert!(first.1.starts_with("68 65 6C 6C 6F 20 6D 65 6D 6F 72 79") && first.2.starts_with("hello memory"));
+    assert!(rig.cx.debug_bounds("dbg-mem-row-0").is_some(), "the Memory tab shows");
+    assert!(rig.cx.debug_bounds("dbg-mem-row-15").is_some(), "a page of 256 bytes");
+
+    // Selecting a pointer in Variables: the Memory tab follows to what it points to.
+    let tab = at(&mut rig, "dbg-tab-threads").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    let p = var(&mut rig, "p");
+    rig.cx.simulate_click(p, Modifiers::default());
+    memory_bytes(&mut rig, &dbg, "the u32 p points to", &[0x44, 0x33, 0x22, 0x11]);
+    let label = dbg.read_with(&rig.cx, |d, _| d.memory.label.clone());
+    assert_eq!(label, "p");
+    let boxed = var(&mut rig, "boxed");
+    rig.cx.simulate_click(boxed, Modifiers::default());
+    memory_bytes(&mut rig, &dbg, "the u64 in the box", &[0x55, 0, 0, 0, 0, 0, 0, 0]);
+
+    // An expression typed in the field.
+    let tab = at(&mut rig, "dbg-tab-memory").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    rig.cx.run_until_parked();
+    let field = at(&mut rig, "dbg-mem-field").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("&n");
+    rig.cx.simulate_keystrokes("enter");
+    memory_bytes(&mut rig, &dbg, "the bytes of n", &[0x44, 0x33, 0x22, 0x11]);
+    assert!(!dbg.read_with(&rig.cx, |d, _| d.memory.follow), "a typed address is kept");
+
+    // Disassembly: the pc's row is marked, and a step by one instruction moves the mark down.
+    let tab = at(&mut rig, "dbg-tab-disassembly").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    rig.until("the instructions", |cx| d.read_with(cx, |d, _| d.disassembly.pc_row().is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let (before, pc) = dbg.read_with(&rig.cx, |d, _| (d.disassembly.pc_row().unwrap(), d.disassembly.pc.clone()));
+    let marker = at(&mut rig, "dbg-asm-pc");
+    assert!(at(&mut rig, leak(format!("dbg-asm-row-{before}"))).contains(&marker.center()));
+    let over = at(&mut rig, "dbg-asm-over").center();
+    rig.cx.simulate_click(over, Modifiers::default());
+    rig.until("the next instruction", |cx| {
+        d.read_with(cx, |d, _| d.is_stopped() && d.disassembly.pc != pc && d.disassembly.pc_row().is_some())
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let after = dbg.read_with(&rig.cx, |d, _| d.disassembly.pc_row().unwrap());
+    println!("pc {pc:?} row {before} -> row {after}");
+    assert_eq!(after, before + 1, "one instruction further, in the same rows");
+    let marker = at(&mut rig, "dbg-asm-pc");
+    assert!(at(&mut rig, leak(format!("dbg-asm-row-{after}"))).contains(&marker.center()));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}

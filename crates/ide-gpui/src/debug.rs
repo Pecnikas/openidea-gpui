@@ -109,6 +109,8 @@ pub struct Node {
     pub reference: i64,
     pub children: Option<Vec<Node>>,
     pub open: bool,
+    /// Where the value is stored (DAP `memoryReference`): the Memory tab reads there.
+    pub memory: Option<String>,
 }
 
 impl Node {
@@ -120,11 +122,12 @@ impl Node {
             reference: v.variables_reference,
             children: None,
             open: false,
+            memory: v.memory_reference,
         }
     }
 
     fn text(name: &str, value: String) -> Self {
-        Self { name: name.to_owned(), value, type_name: None, reference: 0, children: None, open: false }
+        Self { name: name.to_owned(), value, type_name: None, reference: 0, children: None, open: false, memory: None }
     }
 }
 
@@ -289,6 +292,12 @@ pub struct Debugger {
     /// The result tree of the Evaluate dialog.
     eval: Option<Node>,
     menu: Option<(Point<Pixels>, DbgMenu)>,
+    /// The row of Variables last clicked: the Memory tab follows it.
+    selected_var: Option<Vec<usize>>,
+    pub memory: crate::memview::MemoryView,
+    pub disassembly: crate::memview::DisassemblyView,
+    /// The tab the Debug window shows: Memory and Disassembly are read again at each stop only while shown.
+    shown_tab: DebugTab,
     _events: Subscription,
 }
 
@@ -314,6 +323,9 @@ const JUMP_SOURCE: usize = 10;
 const RAW_VIEW: usize = 11;
 const WATCH_WRITE: usize = 12;
 const WATCH_READ: usize = 13;
+const STEP_OVER_INSTRUCTION: usize = 14;
+const STEP_INTO_INSTRUCTION: usize = 15;
+const SHOW_MEMORY: usize = 16;
 const TARGET: usize = 100;
 
 /// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
@@ -324,6 +336,8 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
             on(FORCE_OVER, "Force Step Over"),
             on(FORCE_INTO, "Force Step Into"),
             on(SMART_INTO, "Smart Step Into"),
+            on(STEP_OVER_INSTRUCTION, "Step Over Instruction").when(paused && caps.instruction_stepping),
+            on(STEP_INTO_INSTRUCTION, "Step Into Instruction").when(paused && caps.instruction_stepping),
             Row::Sep,
             on(RUN_TO, "Run to Cursor"),
             on(FORCE_RUN_TO, "Force Run to Cursor"),
@@ -342,6 +356,8 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
         DbgMenu::Variable(_) => vec![
             on(WATCH_WRITE, "Break When Value Changes").when(paused && caps.data_breakpoints),
             on(WATCH_READ, "Break When Value Is Read").when(paused && caps.data_breakpoints),
+            Row::Sep,
+            on(SHOW_MEMORY, "Show in Memory View").when(paused && caps.read_memory),
         ],
         DbgMenu::Targets(list) => {
             list.iter().enumerate().map(|(i, t)| Row::item(TARGET + i, t.label.clone())).collect()
@@ -384,6 +400,10 @@ impl Debugger {
             tab_request: None,
             eval: None,
             menu: None,
+            selected_var: None,
+            memory: crate::memview::MemoryView { follow: true, ..Default::default() },
+            disassembly: Default::default(),
+            shown_tab: DebugTab::Threads,
             _events: events,
         }
     }
@@ -700,6 +720,8 @@ impl Debugger {
         s.watches.clear();
         s.epoch += 1;
         let epoch = s.epoch;
+        self.selected_var = None;
+        self.refresh_low_level(cx);
         if let Some(path) = &frame.path {
             self.intel.update(cx, |i, cx| i.open(path.to_path_buf(), Some(Pos::new(frame.line, 0)), cx));
         }
@@ -1193,7 +1215,7 @@ impl Debugger {
         self.report(task, cx);
     }
 
-    fn caps(&self) -> DebugCapabilities {
+    pub fn caps(&self) -> DebugCapabilities {
         self.active.and_then(|id| ops::debug::debug_capabilities(&self.backend.host, id).ok()).unwrap_or_default()
     }
 
@@ -1294,6 +1316,217 @@ impl Debugger {
         .detach();
     }
 
+    // --- Memory and Disassembly ------------------------------------------------------------
+
+    /// The Debug window shows `tab`: Memory and Disassembly are read for the stop when they show.
+    pub fn tab_shown(&mut self, tab: DebugTab, cx: &mut Context<Self>) {
+        if self.shown_tab != tab {
+            self.shown_tab = tab;
+            self.refresh_low_level(cx);
+        }
+    }
+
+    fn refresh_low_level(&mut self, cx: &mut Context<Self>) {
+        if !self.is_stopped() {
+            return;
+        }
+        match self.shown_tab {
+            DebugTab::Memory if self.memory.address.is_some() => self.read_memory(cx),
+            DebugTab::Disassembly => self.refresh_disassembly(cx),
+            _ => {}
+        }
+    }
+
+    /// A row of Variables was clicked: the Memory tab follows it while no address was typed.
+    pub fn select_var(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        self.selected_var = Some(path.clone());
+        if self.memory.follow && self.caps().read_memory {
+            self.show_memory_of(path, cx);
+        }
+    }
+
+    pub fn selected_var(&self) -> Option<&[usize]> {
+        self.selected_var.as_deref()
+    }
+
+    /// The Memory tab reads the variable at `path` of Variables: where a pointer points, where a slice's or a
+    /// vector's items start, or else where the value itself is stored.
+    pub fn show_memory_of(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        use crate::memview::{is_sequence, pointee, reference};
+        let Some(id) = self.active else { return };
+        let s = self.session_mut(id);
+        let names: Vec<String> =
+            (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
+        let Some(node) = node_at(&mut s.scopes, &path) else { return };
+        let label = watch_label(&names);
+        if let Some(at) = pointee(&node.value, node.type_name.as_deref()) {
+            return self.set_memory(reference(at), label, cx);
+        }
+        let own = node.memory.clone();
+        if is_sequence(&node.value, node.type_name.as_deref()) && node.reference > 0 {
+            if let Some(first) = node.children.as_ref().and_then(|c| c.first()).and_then(|c| c.memory.clone()) {
+                return self.set_memory(first, label, cx);
+            }
+            let reference = node.reference;
+            let task = self.backend.call_trusted(cx, move |host, _| async move {
+                ops::debug::debug_variables(&host, id, reference).await
+            });
+            cx.spawn(async move |this, cx| {
+                let first = task.await.ok().and_then(|v| v.into_iter().next()).and_then(|v| v.memory_reference);
+                this.update(cx, |this, cx| match first.or(own) {
+                    Some(at) => this.set_memory(at, label, cx),
+                    None => this.memory_problem(format!("{label} has no address"), cx),
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        match own {
+            Some(at) => self.set_memory(at, label, cx),
+            None => self.memory_problem(format!("{label} has no address"), cx),
+        }
+    }
+
+    /// The Memory tab's field: an address (`0x7ffd…`), or an expression whose value is a pointer or has an address.
+    pub fn show_memory_at(&mut self, text: String, cx: &mut Context<Self>) {
+        use crate::memview::{address_value, pointee, reference};
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.memory.follow = false;
+        if let Some(at) = address_value(&text) {
+            return self.set_memory(reference(at), text, cx);
+        }
+        let Some(id) = self.active else { return };
+        let frame = self.frame_id();
+        let expr = text.clone();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_evaluate_in(&host, id, frame, expr, Some("watch".into())).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(v) => match pointee(&v.value, v.type_name.as_deref()).map(reference).or(v.memory_reference) {
+                    Some(at) => this.set_memory(at, text, cx),
+                    None => this.memory_problem(format!("{text} has no address"), cx),
+                },
+                Err(e) => this.memory_problem(e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show in Memory View: the variable's memory, followed from then on.
+    fn show_in_memory_view(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        self.memory.follow = true;
+        self.selected_var = Some(path.clone());
+        self.show_memory_of(path, cx);
+        self.show_tab(DebugTab::Memory, cx);
+    }
+
+    fn set_memory(&mut self, address: String, label: String, cx: &mut Context<Self>) {
+        self.memory.address = Some(address);
+        self.memory.label = label;
+        self.memory.offset = 0;
+        self.memory.block = None;
+        self.memory.error = None;
+        self.read_memory(cx);
+    }
+
+    fn memory_problem(&mut self, problem: String, cx: &mut Context<Self>) {
+        self.memory.error = Some(problem);
+        cx.notify();
+    }
+
+    /// Previous (`-1`) or Next (`1`) page of the Memory tab.
+    pub fn memory_page(&mut self, pages: i64, cx: &mut Context<Self>) {
+        if self.memory.address.is_some() {
+            self.memory.offset += pages * i64::from(crate::memview::PAGE);
+            self.read_memory(cx);
+        }
+    }
+
+    fn read_memory(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(address)) = (self.active, self.memory.address.clone()) else { return };
+        let offset = self.memory.offset;
+        let at = address.clone();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_read_memory(&host, id, at, offset, crate::memview::PAGE).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.memory.address.as_ref() != Some(&address) || this.memory.offset != offset {
+                    return;
+                }
+                match result {
+                    Ok(block) => (this.memory.block, this.memory.error) = (Some(block), None),
+                    Err(e) => (this.memory.block, this.memory.error) = (None, Some(e.message)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The instructions around the selected frame's pc. While the pc stays among the rows shown, only its marker moves.
+    pub fn refresh_disassembly(&mut self, cx: &mut Context<Self>) {
+        use crate::memview::{BEFORE, INSTRUCTIONS};
+        let Some(id) = self.active else { return };
+        let pc = self
+            .current()
+            .filter(|s| !s.running)
+            .and_then(|s| s.frame())
+            .and_then(|f| f.instruction_pointer_reference.clone());
+        let Some(pc) = pc else {
+            self.disassembly = crate::memview::DisassemblyView {
+                error: Some("The selected frame has no instruction pointer".into()),
+                ..Default::default()
+            };
+            return cx.notify();
+        };
+        self.disassembly.pc = Some(pc.clone());
+        let near_end = |row: usize, len: usize| row + (BEFORE as usize) >= len;
+        if self.disassembly.pc_row().is_some_and(|row| !near_end(row, self.disassembly.rows.len())) {
+            return cx.notify();
+        }
+        let at = pc.clone();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_disassemble(&host, id, at, BEFORE, INSTRUCTIONS).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.disassembly.pc.as_ref() != Some(&pc) {
+                    return;
+                }
+                match result {
+                    Ok(rows) => (this.disassembly.rows, this.disassembly.error) = (rows, None),
+                    Err(e) => (this.disassembly.rows, this.disassembly.error) = (Vec::new(), Some(e.message)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Step Over / Into Instruction.
+    pub fn step_instruction(&mut self, kind: StepKind, cx: &mut Context<Self>) {
+        if let Some((id, thread)) = self.stopped() {
+            let task = self.backend.call_trusted(cx, move |host, _| async move {
+                ops::debug::debug_step_instruction(&host, id, thread, kind).await
+            });
+            self.report(task, cx);
+        }
+    }
+
     /// `Some(raw)` while the active session debugs a Cargo build: whether Rust values show without the toolchain's
     /// formatters (`languages.rust.debugRawView`).
     pub fn rust_raw_view(&self, _: &App) -> Option<bool> {
@@ -1383,6 +1616,13 @@ impl Debugger {
                 }
             }
             JUMP_SOURCE => self.show_execution_point(cx),
+            STEP_OVER_INSTRUCTION => self.step_instruction(StepKind::Over, cx),
+            STEP_INTO_INSTRUCTION => self.step_instruction(StepKind::Into, cx),
+            SHOW_MEMORY => {
+                if let Some((_, DbgMenu::Variable(path))) = menu {
+                    self.show_in_memory_view(path, cx);
+                }
+            }
             n if n >= TARGET => {
                 if let (Some((_, DbgMenu::Targets(list))), Some((id, thread))) = (menu, self.stopped())
                     && let Some(t) = list.get(n - TARGET)
@@ -1417,6 +1657,7 @@ impl Debugger {
 
     /// Opens the Debug window on `tab`.
     pub fn show_tab(&mut self, tab: DebugTab, cx: &mut Context<Self>) {
+        self.tab_shown(tab, cx);
         self.tab_request = Some(tab);
         self.show(cx);
         cx.notify();
@@ -2263,6 +2504,8 @@ pub enum DebugTab {
     Threads,
     Console,
     Breakpoints,
+    Memory,
+    Disassembly,
 }
 
 pub struct DebugPanel {
@@ -2271,6 +2514,8 @@ pub struct DebugPanel {
     breakpoints: Entity<Breakpoints>,
     eval: Entity<ExprField>,
     console_eval: Entity<ExprField>,
+    /// The Memory tab's address field.
+    memory_field: Entity<InputState>,
     show_all: bool,
     threads_open: bool,
     editing: Option<(usize, Entity<InputState>)>,
@@ -2294,6 +2539,8 @@ impl DebugPanel {
         let console_eval = cx.new(|cx| {
             ExprField::new("Evaluate an expression, Enter to run", true, false, debugger.clone(), window, cx)
         });
+        let memory_field =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
         let subscriptions = vec![
             // The workspace decides which debug actions exist from the debugger's state.
             cx.observe(&debugger, |this, _, cx| {
@@ -2314,6 +2561,12 @@ impl DebugPanel {
                     this.debugger.update(cx, |d, cx| d.evaluate(text.clone(), cx));
                 }
             }),
+            cx.subscribe(&memory_field, |this, input, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let text = input.read(cx).value().to_string();
+                    this.debugger.update(cx, |d, cx| d.show_memory_at(text, cx));
+                }
+            }),
         ];
         Self {
             focus: cx.focus_handle(),
@@ -2322,6 +2575,7 @@ impl DebugPanel {
             breakpoints,
             eval,
             console_eval,
+            memory_field,
             show_all: false,
             threads_open: false,
             editing: None,
@@ -2377,6 +2631,196 @@ impl DebugPanel {
             .border_r_1()
             .border_color(cx.theme().border)
             .child(div().px_2().text_color(cx.theme().muted_foreground).text_sm().child(title))
+    }
+
+    /// The Memory tab: the address field, Previous/Next, and the page as address, hex and text columns.
+    fn memory_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let d = self.debugger.read(cx);
+        let view = &d.memory;
+        let shown = view.address.is_some();
+        let (prev, next) = (self.debugger.clone(), self.debugger.clone());
+        let place = view.address.as_ref().map(|a| {
+            let at = match view.offset {
+                0 => a.clone(),
+                o => format!("{a} {} {}", if o < 0 { "-" } else { "+" }, o.unsigned_abs()),
+            };
+            if view.label.is_empty() || view.label == *a { at } else { format!("{} at {at}", view.label) }
+        });
+        let rows = view.block.as_ref().map(crate::memview::rows).unwrap_or_default();
+        let lines = rows.into_iter().enumerate().map(|(i, (address, hex, text))| {
+            div()
+                .debug_selector(move || format!("dbg-mem-row-{i}"))
+                .px_2()
+                .flex()
+                .flex_row()
+                .gap_4()
+                .whitespace_nowrap()
+                .child(div().text_color(theme.muted_foreground).child(address))
+                .child(div().debug_selector(move || format!("dbg-mem-hex-{i}")).child(hex))
+                .child(div().debug_selector(move || format!("dbg-mem-text-{i}")).child(text))
+        });
+        let hint = (!shown && view.error.is_none()).then(|| {
+            div()
+                .debug_selector(|| "dbg-mem-hint".into())
+                .px_2()
+                .text_color(theme.muted_foreground)
+                .child("Type an address or an expression, or right-click a variable and choose Show in Memory View")
+        });
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .debug_selector(|| "dbg-mem-field".into())
+                            .child(Input::new(&self.memory_field).small()),
+                    )
+                    .child(
+                        div().debug_selector(|| "dbg-mem-prev".into()).child(
+                            Button::new("dbg-mem-prev")
+                                .ghost()
+                                .small()
+                                .label("Previous")
+                                .disabled(!shown)
+                                .on_click(move |_, _, cx| prev.update(cx, |d, cx| d.memory_page(-1, cx))),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "dbg-mem-next".into()).child(
+                            Button::new("dbg-mem-next")
+                                .ghost()
+                                .small()
+                                .label("Next")
+                                .disabled(!shown)
+                                .on_click(move |_, _, cx| next.update(cx, |d, cx| d.memory_page(1, cx))),
+                        ),
+                    ),
+            )
+            .children(place.map(|p| {
+                div().debug_selector(|| "dbg-mem-place".into()).px_2().text_color(theme.muted_foreground).child(p)
+            }))
+            .children(
+                view.error
+                    .clone()
+                    .map(|e| div().debug_selector(|| "dbg-mem-error".into()).px_2().text_color(theme.danger).child(e)),
+            )
+            .children(hint)
+            .child(
+                div()
+                    .id("dbg-mem")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .font_family(theme.mono_font_family.clone())
+                    .children(lines),
+            )
+            .into_any_element()
+    }
+
+    /// The Disassembly tab: the instructions around the selected frame's pc, the pc's row marked.
+    fn disassembly_body(&self, stepping: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let d = self.debugger.read(cx);
+        let stopped = d.is_stopped();
+        let view = &d.disassembly;
+        let pc_row = view.pc_row();
+        let mut symbol: Option<&str> = None;
+        let mut lines: Vec<AnyElement> = Vec::new();
+        for (i, ins) in view.rows.iter().enumerate() {
+            if let Some(s) = ins.symbol.as_deref().filter(|s| Some(*s) != symbol) {
+                symbol = Some(s);
+                lines.push(
+                    div().px_2().pt_1().text_color(theme.muted_foreground).child(format!("{s}:")).into_any_element(),
+                );
+            }
+            let at_pc = pc_row == Some(i);
+            lines.push(
+                div()
+                    .debug_selector(move || format!("dbg-asm-row-{i}"))
+                    .px_2()
+                    .flex()
+                    .flex_row()
+                    .gap_4()
+                    .whitespace_nowrap()
+                    .when(at_pc, |d| d.bg(theme.list_active))
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .text_color(theme.primary)
+                            .when(at_pc, |d| d.debug_selector(|| "dbg-asm-pc".into()))
+                            .child(if at_pc { "\u{25b6}" } else { "" }),
+                    )
+                    .child(div().text_color(theme.muted_foreground).child(ins.address.clone()))
+                    .children(ins.bytes.clone().map(|b| div().text_color(theme.muted_foreground).child(b)))
+                    .child(div().child(ins.instruction.clone()))
+                    .into_any_element(),
+            );
+        }
+        let (over, into) = (self.debugger.clone(), self.debugger.clone());
+        let on = stopped && stepping;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().debug_selector(|| "dbg-asm-over".into()).child(
+                            Button::new("dbg-asm-over")
+                                .ghost()
+                                .small()
+                                .label("Step Over Instruction")
+                                .disabled(!on)
+                                .on_click(move |_, _, cx| {
+                                    over.update(cx, |d, cx| d.step_instruction(StepKind::Over, cx))
+                                }),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "dbg-asm-into".into()).child(
+                            Button::new("dbg-asm-into")
+                                .ghost()
+                                .small()
+                                .label("Step Into Instruction")
+                                .disabled(!on)
+                                .on_click(move |_, _, cx| {
+                                    into.update(cx, |d, cx| d.step_instruction(StepKind::Into, cx))
+                                }),
+                        ),
+                    ),
+            )
+            .children(view.error.clone().map(|e| div().px_2().text_color(theme.danger).child(e)))
+            .when(!stopped, |d| {
+                d.child(
+                    div().px_2().text_color(theme.muted_foreground).child("Pause the program to see its instructions"),
+                )
+            })
+            .child(
+                div()
+                    .id("dbg-asm")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .font_family(theme.mono_font_family.clone())
+                    .children(lines),
+            )
+            .into_any_element()
     }
 }
 
@@ -2445,13 +2889,19 @@ impl Render for DebugPanel {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = which;
+                        this.debugger.update(cx, |d, cx| d.tab_shown(which, cx));
                         cx.notify();
                     })),
             )
         };
+        let caps = self.debugger.read(cx).caps();
         let tabs = [
             Some(tab("dbg-tab-threads", "Threads & Variables", DebugTab::Threads)),
             Some(tab("dbg-tab-console", "Console", DebugTab::Console)),
+            (caps.read_memory || self.tab == DebugTab::Memory)
+                .then(|| tab("dbg-tab-memory", "Memory", DebugTab::Memory)),
+            (caps.disassemble || self.tab == DebugTab::Disassembly)
+                .then(|| tab("dbg-tab-disassembly", "Disassembly", DebugTab::Disassembly)),
             (self.tab == DebugTab::Breakpoints).then(|| tab("dbg-tab-bps", "Breakpoints", DebugTab::Breakpoints)),
         ];
         let menu = self.debugger.read(cx).menu.clone().map(|(at, which)| {
@@ -2744,12 +3194,15 @@ impl Render for DebugPanel {
             .children(thread_rows.into_iter().flatten())
             .child(div().id("dbg-frames").flex_1().overflow_y_scroll().children(frame_rows));
 
+        let selected_var = self.debugger.read(cx).selected_var().map(<[usize]>::to_vec);
         let var_rows = variables.into_iter().enumerate().map(|(i, row)| {
             let debugger = self.debugger.clone();
             let VarRow { path, depth, name, value, type_name, expandable, open } = row;
+            let selected = selected_var.as_ref() == Some(&path);
             div()
                 .id(("dbg-var", i))
                 .debug_selector(move || format!("dbg-var-{i}"))
+                .when(selected, |d| d.bg(theme.list_active))
                 .pl(px(8. + 12. * depth as f32))
                 .flex()
                 .flex_row()
@@ -2782,7 +3235,12 @@ impl Render for DebugPanel {
                         debugger.update(cx, |d, cx| d.open_menu(at, menu, cx))
                     }
                 })
-                .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.toggle_node(path.clone(), cx)))
+                .on_click(move |_, _, cx| {
+                    debugger.update(cx, |d, cx| {
+                        d.select_var(path.clone(), cx);
+                        d.toggle_node(path.clone(), cx)
+                    })
+                })
         });
         let eval_rows = self.debugger.read(cx).eval_rows().into_iter().enumerate().map(
             |(i, (path, depth, name, value, expandable, open))| {
@@ -2870,6 +3328,8 @@ impl Render for DebugPanel {
             );
 
         let body = match self.tab {
+            DebugTab::Memory => self.memory_body(cx),
+            DebugTab::Disassembly => self.disassembly_body(caps.instruction_stepping, cx),
             DebugTab::Threads => {
                 div().flex_1().min_w_0().flex().flex_row().child(frames_pane).child(vars_pane).into_any_element()
             }

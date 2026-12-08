@@ -360,3 +360,63 @@ async fn a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_sh
     assert!(events.stopped_after(seen).await.is_none(), "no stop once the watchpoint is gone");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+const MEMORY: &str = r#"fn main() {
+    let bytes: &[u8] = b"hello memory";
+    let n: u32 = 0x11223344;
+    let p: *const u32 = &n;
+    let boxed = Box::new(0x55u64);
+    println!("{} {} {:?} {}", bytes.len(), n, p, boxed);
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo and lldb-dap"]
+async fn memory_of_a_slice_and_a_pointer_and_the_disassembly_follows_an_instruction_step() {
+    let _serial = SERIAL.lock().await;
+    let dir = project("memory");
+    std::fs::write(dir.join("src/main.rs"), MEMORY).unwrap();
+    let source = dir.join("src/main.rs");
+    let at = Breakpoint { line: 5, condition: None, hit_condition: None, log_message: None, enabled: true };
+    let (manager, owner, events) = manager();
+    manager.set_breakpoints("test", source, vec![at]).await.unwrap();
+    manager.start(launch(&dir), owner).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(0).await.expect("stops before println!");
+    let caps = manager.capabilities(s).unwrap();
+    assert!(caps.read_memory && caps.disassemble && caps.instruction_stepping, "{caps:?}");
+    let vars = locals(&manager, s, thread).await;
+    let get = |name: &str| vars.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("{name} in {vars:?}")).clone();
+
+    // A slice's own address holds its pointer and length; its first item's is where the bytes are.
+    let bytes = get("bytes");
+    let items = manager.variables(s, bytes.variables_reference).await.unwrap();
+    let start = items[0].memory_reference.clone().expect("the first item's address");
+    let block = manager.read_memory(s, start.clone(), 0, 12).await.unwrap();
+    println!("bytes at {start}: {:?}", String::from_utf8_lossy(&block.data));
+    assert_eq!(block.data, b"hello memory");
+    // A raw pointer's value is where it points.
+    let p = get("p");
+    println!("p = {} : {:?}", p.value, p.type_name);
+    let pointee = u64::from_str_radix(p.value.trim_start_matches("0x"), 16).unwrap();
+    let block = manager.read_memory(s, format!("0x{pointee:X}"), 0, 4).await.unwrap();
+    assert_eq!(block.data, 0x11223344u32.to_le_bytes());
+    let frame = manager.stack_trace(s, thread).await.unwrap().remove(0).id;
+    let n = manager.evaluate_in(s, Some(frame), "&n".into(), Some("watch".into())).await.unwrap();
+    println!("&n = {} : {:?} mem={:?}", n.value, n.type_name, n.memory_reference);
+
+    let top = manager.stack_trace(s, thread).await.unwrap().remove(0);
+    let pc = top.instruction_pointer_reference.clone().expect("a pc");
+    let lines = manager.disassemble(s, pc.clone(), 8, 48).await.unwrap();
+    for i in lines.iter().take(4) {
+        println!("{}{} {}", if i.address == pc { "> " } else { "  " }, i.address, i.instruction);
+    }
+    let at = lines.iter().position(|i| i.address == pc).expect("the pc among the instructions");
+    let seen = events.0.lock().len();
+    manager.step_instruction(s, thread, ide_dap::StepKind::Over).await.unwrap();
+    let (s, thread) = events.stopped_after(seen).await.expect("stops after the instruction");
+    let next = manager.stack_trace(s, thread).await.unwrap().remove(0).instruction_pointer_reference;
+    println!("pc {pc} -> {next:?}");
+    assert_eq!(next.as_deref(), Some(lines[at + 1].address.as_str()), "the next instruction");
+    manager.stop(s).await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
