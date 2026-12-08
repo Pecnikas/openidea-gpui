@@ -326,3 +326,40 @@ fn update_project_initializes_a_submodule_the_pull_brought_in(cx: &mut TestAppCo
     git.update(&mut rig.cx, |g, cx| g.pull(cx));
     rig.until("the new submodule is populated", |_| lib.join("x.txt").exists());
 }
+
+#[gpui_kit::test]
+fn rolling_back_a_submodule_folder_restores_its_modified_files(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let lib = rig.project().join("lib");
+    std::fs::write(lib.join("x.txt"), "x2\n").unwrap();
+    settle(&mut rig, &git, "the change", |g| g.changes.iter().any(|c| c.rel_path.ends_with("x.txt")));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| git.update(cx, |g, cx| g.confirm_revert(lib.clone(), window, cx)));
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.labels(), ["Revert", "Cancel"]));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Revert", window, cx)));
+    rig.until("the rollback", |_| std::fs::read_to_string(lib.join("x.txt")).unwrap() == "x\n");
+}
+
+#[gpui_kit::test]
+fn commit_and_push_in_the_primary_repository_reports_a_plain_push(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let dir = rig.project();
+    let remote = dir.parent().unwrap().join("parent-remote.git");
+    git_cli(dir.parent().unwrap(), &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git_cli(&dir, &["push", "-q", "-u", "origin", "main"]);
+    std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+    settle(&mut rig, &git, "the change", |g| g.changes.iter().any(|c| c.rel_path == "a.txt"));
+    let request = CommitRequest {
+        message: "parent change".into(),
+        include: Some(vec![dir.canonicalize().unwrap().join("a.txt")]),
+        push: true,
+        ..Default::default()
+    };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the push notice", |cx| overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.starts_with("Pushed"))));
+    let notice = overlay.read_with(&rig.cx, |o, _| o.log().iter().find(|e| e.text.starts_with("Pushed")).unwrap().text.clone());
+    assert!(!notice.contains("repositor"), "{notice}");
+    assert_eq!(git_cli(&remote, &["rev-parse", "main"]).trim(), head(&dir));
+}

@@ -143,12 +143,8 @@ fn in_progress(op: &Option<String>) -> Option<&str> {
     op.as_deref().filter(|o| matches!(*o, "rebase" | "merge" | "cherry-pick" | "revert" | "am"))
 }
 
-pub(super) fn effective_settings(host: &Host, w: &str) -> ide_core::settings::Settings {
-    host.project(w).map_or_else(|_| host.global_settings.effective(), |p| p.settings.effective())
-}
-
 async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Option<String>> {
-    let patterns = effective_settings(host, w).vcs.git.protected_branches;
+    let patterns = ide_host::ops::project::settings_get(host, w).vcs.git.protected_branches;
     let protected: Vec<String> = vcs::vcs_branches(host, w, None)
         .await?
         .into_iter()
@@ -245,7 +241,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         branch: info.head,
         tip,
         pushed,
-        confirm_drop: effective_settings(host, w).vcs.confirmation.confirm_drop_commits,
+        confirm_drop: ide_host::ops::project::settings_get(host, w).vcs.confirmation.confirm_drop_commits,
         messages,
     }))
 }

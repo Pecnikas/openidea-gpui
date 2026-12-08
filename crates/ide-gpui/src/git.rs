@@ -499,7 +499,10 @@ impl Git {
             .changes
             .iter()
             .filter(|c| {
-                paths.iter().chain(&canon).any(|p| c.path.0 == *p || (!self.is_submodule(p) && c.path.0.starts_with(p)))
+                paths.iter().chain(&canon).any(|p| {
+                    let pointer = self.is_submodule(p) && self.changes.iter().any(|r| r.path.0 == *p);
+                    c.path.0 == *p || (!pointer && c.path.0.starts_with(p))
+                })
             })
             .collect();
         if hit.is_empty() {
@@ -702,7 +705,7 @@ impl Git {
 
     /// Pushes each repository a commit went to, submodules before their parents; the primary one as Push does.
     fn push_committed(&mut self, roots: Vec<Option<PathBuf>>, cx: &mut Context<Self>) {
-        if matches!(roots.as_slice(), [None]) {
+        if roots.iter().all(|r| r.as_ref().is_none_or(|r| self.root_paths().first() == Some(r))) {
             return self.push(cx);
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -746,7 +749,7 @@ impl Git {
                 target: target.selection.target,
                 set_upstream: target.set_upstream,
                 commits,
-                protected: rewrite::effective_settings(&host, &w).vcs.git.protected_branches,
+                protected: ide_host::ops::project::settings_get(&host, &w).vcs.git.protected_branches,
             })
         })
     }
