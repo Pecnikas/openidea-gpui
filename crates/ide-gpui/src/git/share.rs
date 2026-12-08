@@ -446,7 +446,7 @@ impl Render for ShareDialog {
             .child(
                 div()
                     .min_h(px(20.))
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .when(self.sharing, |d| d.text_color(p.fg_muted).child("Sharing\u{2026}"))
                     .when(self.loading, |d| d.text_color(p.fg_muted).child("Reading the accounts\u{2026}"))
                     .when_some(self.error.clone().filter(|_| !busy), |d, e| d.text_color(p.danger).child(e)),

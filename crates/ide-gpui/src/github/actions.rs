@@ -803,7 +803,7 @@ impl Render for ActionsPanel {
         }
         let p = *theme::palette(cx);
         if self.repo.is_none() {
-            return div().id("gh-actions").size_full().text_size(metrics::FS_UI).child(
+            return div().id("gh-actions").size_full().text_size(metrics::fs_ui()).child(
                 div()
                     .debug_selector(|| "gh-actions-not-connected".into())
                     .size_full()
@@ -816,7 +816,7 @@ impl Render for ActionsPanel {
                     .child(
                         div()
                             .text_color(p.fg_muted)
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .child("The workflow runs show for a project with a github.com remote."),
                     ),
             );
@@ -985,7 +985,7 @@ impl Render for ActionsPanel {
                     .px_2()
                     .py_1()
                     .text_color(color)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(text)
             }))
             .child(
@@ -1006,7 +1006,7 @@ impl Render for ActionsPanel {
                 .track_scroll(&self.log_scroll)
                 .p_1()
                 .font_family(cx.theme().mono_font_family.clone())
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .children(log.message.clone().map(|m| div().text_color(p.fg_muted).child(m)))
                 .children(log.lines.iter().enumerate().map(|(i, l)| {
                     div()
@@ -1026,7 +1026,7 @@ impl Render for ActionsPanel {
             .size_full()
             .flex()
             .flex_row()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(toolbar)
             .child(list)
             .child(div().flex_1().min_w_0().h_full().child(log))

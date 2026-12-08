@@ -337,7 +337,7 @@ fn render_note(note: &Note, me: WeakEntity<DiffTab>, posting: bool, error: Optio
             .border_1()
             .border_color(p.border)
             .bg(p.island)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .font_family(theme::UI_FONT)
     };
     let error = |d: Div| d.children(error.clone().map(|e| div().text_color(p.danger).child(e)));

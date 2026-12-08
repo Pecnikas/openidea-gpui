@@ -254,7 +254,7 @@ impl Render for AccountsPage {
                     .label(format!("Use {s} for this project"))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(login.clone(), cx)))
             }))
-            .child(div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(match effective {
+            .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(match effective {
                 Some(login) if !configured.is_empty() => {
                     format!(
                         "Pull requests and commit checks run as {login}; processes of the project get its GH_TOKEN."
@@ -269,7 +269,7 @@ impl Render for AccountsPage {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(hint))
+                    .child(div().flex_1().text_color(p.fg_muted).text_size(metrics::fs_small()).child(hint))
                     .child(
                         Button::new("gh-accounts-refresh")
                             .small()

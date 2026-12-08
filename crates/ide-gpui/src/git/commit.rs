@@ -991,7 +991,7 @@ impl CommitPanel {
             .h(px(28.))
             .border_t_1()
             .border_color(p.border)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(div().flex_1().min_w_0().truncate().child(text))
             .when(conflicts == 0, |d| d.child(step("commit-rebase-continue", "Continue", || GitOperation::Continue)))
             .child(step("commit-rebase-skip", "Skip Commit", || GitOperation::Skip))

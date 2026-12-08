@@ -532,7 +532,7 @@ impl Render for ApplyPatchDialog {
                     .border_1()
                     .border_color(p.border)
                     .font_family(theme::CODE_FONT)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .children(self.failing.iter().map(|f| {
                         div()
                             .flex()
@@ -565,7 +565,7 @@ impl Render for ApplyPatchDialog {
             .child(
                 div()
                     .min_h(px(20.))
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .children(status.map(|(color, text)| div().text_color(color).child(text))),
             )
             .child(

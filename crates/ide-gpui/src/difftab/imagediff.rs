@@ -242,7 +242,7 @@ impl Render for ImageDiff {
             .flex_col()
             .items_center()
             .gap_3()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(
                 div()
                     .flex()

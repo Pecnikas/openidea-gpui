@@ -562,7 +562,7 @@ impl Blame {
                 .bg(p.island)
                 .border_t_1()
                 .border_color(p.border_gutter)
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(p.fg_secondary)
                 .truncate()
                 .cursor_pointer()

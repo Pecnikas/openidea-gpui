@@ -286,14 +286,14 @@ impl Render for WorktreesView {
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label))
                     .children((!flags.is_empty()).then(|| {
-                        div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(flags.join(", "))
+                        div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(flags.join(", "))
                     }))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(path.display().to_string()),
                     )
@@ -366,7 +366,7 @@ impl Render for WorktreesView {
             .children(locked.then(|| {
                 div()
                     .pl_2()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child("Unlock the worktree to remove it")
             }));
@@ -490,7 +490,7 @@ impl Render for NewWorktreeDialog {
             .child(
                 div()
                     .min_h(px(20.))
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(if self.error.is_some() { p.danger } else { p.fg_muted })
                     .children(shown),
             )

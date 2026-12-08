@@ -342,7 +342,7 @@ impl Render for DirCompareDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(div().flex().flex_row().gap_4().child(self.side(&self.left, "Left:", p)).child(self.side(
                 &self.right,
                 "Right:",

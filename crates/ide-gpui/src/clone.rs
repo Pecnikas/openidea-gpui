@@ -489,10 +489,10 @@ impl CloneDialog {
                     .when(!selected && !busy, |d| d.hover(|d| d.bg(p.hover)).cursor_pointer())
                     .child(div().flex_none().text_color(p.fg).child(repo.full_name.clone()))
                     .when(repo.private, |d| {
-                        d.child(div().text_color(p.fg_faint).text_size(metrics::FS_SMALL).child("private"))
+                        d.child(div().text_color(p.fg_faint).text_size(metrics::fs_small()).child("private"))
                     })
                     .children(repo.description.clone().map(|text| {
-                        div().flex_1().truncate().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(text)
+                        div().flex_1().truncate().text_color(p.fg_muted).text_size(metrics::fs_small()).child(text)
                     }))
                     .when(!busy, |d| {
                         d.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -652,7 +652,7 @@ impl Render for CloneDialog {
             .child(
                 div()
                     .min_h(px(20.))
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .when(busy, |d| d.text_color(p.fg_muted).truncate().child(self.progress.clone()))
                     .when(!busy, |d| match (&self.error, problem) {
                         (Some(e), _) => d.text_color(p.danger).child(e.clone()),

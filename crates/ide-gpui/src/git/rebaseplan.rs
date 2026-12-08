@@ -514,7 +514,7 @@ impl Render for RebasePlanDialog {
             .child(
                 div()
                     .min_h(px(20.))
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .children(problem.map(|text| div().text_color(p.danger).child(text))),
             )
             .child(
