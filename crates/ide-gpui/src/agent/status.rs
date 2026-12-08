@@ -269,7 +269,7 @@ impl AgentPanel {
                 .debug_selector(|| "agent-working".into())
                 .px_3()
                 .py_1()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(if error.is_some() { p.warning } else { p.fg_muted })
                 .child(text)
                 .when_some(error, |d, e| d.tooltip(theme::tooltip(e)))
@@ -325,7 +325,7 @@ impl AgentPanel {
                 .py_1()
                 .border_t_1()
                 .border_color(p.border)
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .child(div().text_color(p.fg_secondary).child(format!("Background tasks ({})", task.background.len())))
                 .children(rows)
                 .into_any_element(),
@@ -397,7 +397,7 @@ impl AgentPanel {
                 .gap_2()
                 .px_3()
                 .py_0p5()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .children(items)
                 .into_any_element(),
         )
@@ -407,7 +407,7 @@ impl AgentPanel {
     pub(super) fn context_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let details = self.context.as_ref()?;
         let p = *theme::palette(cx);
-        let small = |text: String, color: Hsla| div().text_size(metrics::FS_SMALL).text_color(color).child(text);
+        let small = |text: String, color: Hsla| div().text_size(metrics::fs_small()).text_color(color).child(text);
         let body: Vec<AnyElement> = match details {
             ContextDetails::Loading => vec![small("Loading\u{2026}".into(), p.fg_muted).into_any_element()],
             ContextDetails::Unavailable(why) => vec![small(why.clone(), p.fg_muted).into_any_element()],

@@ -333,14 +333,14 @@ impl AgentPanel {
                         .cursor_pointer()
                         .when(picked, |d| d.bg(p.selected))
                         .when(!picked, |d| d.hover(|d| d.bg(p.hover)))
-                        .child(div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(provider))
+                        .child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(provider))
                         .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(s.title.clone()))
                         .when(!place.is_empty(), |d| {
                             d.child(
                                 div()
                                     .max_w(px(140.))
                                     .truncate()
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.fg_muted)
                                     .child(place),
                             )
@@ -354,12 +354,12 @@ impl AgentPanel {
                                     .px_1()
                                     .rounded(metrics::control_radius())
                                     .bg(p.feedback_warning)
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.fg_strong)
                                     .child("In use"),
                             )
                         })
-                        .child(div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(age))
+                        .child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(age))
                         .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                             let m = e.modifiers();
                             let toggle = m.secondary(cx);
@@ -462,7 +462,7 @@ impl AgentPanel {
                                 .debug_selector(|| "agent-import-hint".into())
                                 .flex_1()
                                 .min_w(px(80.))
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .children(hint),
                         )

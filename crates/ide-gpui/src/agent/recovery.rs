@@ -193,7 +193,7 @@ impl AgentPanel {
                         .min_w(px(120.))
                         .text_color(p.fg_strong)
                         .child(banner_text(intr.reason, intr.was_waiting_for_input))
-                        .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(age)),
+                        .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(age)),
                 )
                 .when(!capacity, |d| {
                     let label = format!("{} \u{25be}", window_label(task.recovery_window_mins));
@@ -275,7 +275,7 @@ impl AgentPanel {
                     .rounded_full()
                     .border_1()
                     .border_color(p.border)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(divider_label(reason)),
             )

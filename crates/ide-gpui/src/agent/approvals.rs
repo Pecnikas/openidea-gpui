@@ -169,13 +169,13 @@ impl AgentPanel {
                     div()
                         .debug_selector(|| "agent-pending-command".into())
                         .font_family(theme::CODE_FONT)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .child(c)
                 }))
                 .child(div().flex().flex_row().flex_wrap().gap_1().children(buttons))
                 .child(
                     div()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child("Enter allows once, Escape rejects, 1\u{2013}9 pick an answer"),
                 )
@@ -333,7 +333,7 @@ impl AgentPanel {
                 .flex_col()
                 .gap_1()
                 .child(div().text_color(p.fg_strong).child(title.to_owned()))
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(hint.to_owned()))
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint.to_owned()))
                 .children(rows)
                 .child(
                     div()
@@ -386,7 +386,7 @@ impl AgentPanel {
                 .child(blocked)
                 .child(
                     div()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child("Commands with substitutions, redirections or variable assignments always ask."),
                 )

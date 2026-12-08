@@ -283,7 +283,7 @@ impl AgentPanel {
             .child(
                 div()
                     .flex_none()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .flex()
                     .flex_row()
                     .gap_1()
@@ -378,7 +378,7 @@ impl AgentPanel {
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(div().text_color(p.fg_muted).child(commit.short_id.clone()))
                     .child(div().min_w_0().truncate().text_color(p.fg_secondary).child(commit.summary.clone()))
                     .into_any_element();
@@ -434,7 +434,7 @@ impl AgentPanel {
                                 div()
                                     .px_3()
                                     .pt_1()
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.fg_muted)
                                     .child("Uncommitted"),
                             )
@@ -449,7 +449,7 @@ impl AgentPanel {
                         .py_1()
                         .border_t_1()
                         .border_color(p.border)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_secondary)
                         .child(text)
                 }))

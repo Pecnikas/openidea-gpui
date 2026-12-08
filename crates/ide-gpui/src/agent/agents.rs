@@ -740,7 +740,7 @@ impl AgentPanel {
         let notice = page.notice.as_ref().map(|(text, failed)| {
             div()
                 .debug_selector(|| "agent-agents-notice".into())
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(if *failed { p.danger } else { p.fg_secondary })
                 .child(text.clone())
         });
@@ -749,7 +749,7 @@ impl AgentPanel {
         let header = |label: &'static str| {
             div()
                 .pt_1()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(p.fg_secondary)
                 .debug_selector(move || format!("agent-agents-section-{}", label.to_lowercase().replace(' ', "-")))
                 .child(label)
@@ -785,7 +785,7 @@ impl AgentPanel {
         let registry_line = registry_line.map(|(text, failed)| {
             div()
                 .debug_selector(|| "agent-agents-registry-status".into())
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(if failed { p.danger } else { p.fg_muted })
                 .child(text)
         });
@@ -1025,7 +1025,7 @@ impl AgentPanel {
             field(
                 "Command:",
                 "agent-agents-launch",
-                div().text_size(metrics::FS_SMALL).child(agent.command.clone()).into_any_element(),
+                div().text_size(metrics::fs_small()).child(agent.command.clone()).into_any_element(),
                 None,
                 cx,
             ),
@@ -1034,7 +1034,7 @@ impl AgentPanel {
                     "Executable:",
                     "agent-agents-details-command",
                     div()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(read_only_text(reason))
                         .into_any_element(),
@@ -1208,9 +1208,9 @@ pub(super) fn field(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(label))
+        .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(label))
         .child(div().debug_selector(move || selector.into()).child(child))
-        .when_some(hint, |d, hint| d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(hint)))
+        .when_some(hint, |d, hint| d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint)))
         .into_any_element()
 }
 
@@ -1239,7 +1239,7 @@ pub(super) fn form_page(
             d.child(
                 div()
                     .debug_selector(move || error_selector.into())
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.danger)
                     .child(error),
             )

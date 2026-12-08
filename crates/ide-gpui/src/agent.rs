@@ -1274,7 +1274,7 @@ impl AgentPanel {
                             div()
                                 .px_2()
                                 .pt_1()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .child(label)
                                 .id(SharedString::from(format!("agent-skill-group-{label}-{paths}")))
@@ -1509,7 +1509,7 @@ impl AgentPanel {
                         .items_start()
                         .gap_1()
                         .cursor_pointer()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
                         .child(
@@ -1606,7 +1606,7 @@ impl AgentPanel {
                                     .id(SharedString::from(toggle.clone()))
                                     .debug_selector(move || toggle)
                                     .font_family(theme::CODE_FONT)
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.fg_secondary)
                                     .child(o)
                             } else {
@@ -1614,7 +1614,7 @@ impl AgentPanel {
                                     .id(SharedString::from(toggle.clone()))
                                     .debug_selector(move || toggle)
                                     .cursor_pointer()
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.link)
                                     .child(format!("Show output ({lines} line{})", if lines == 1 { "" } else { "s" }))
                                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_expanded(index, cx)))
@@ -1782,7 +1782,7 @@ impl AgentPanel {
                 .child(
                     div()
                         .debug_selector(|| "agent-find-count".into())
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(count),
                 )

@@ -821,7 +821,7 @@ impl AgentPanel {
                     div()
                         .px_2()
                         .pt_1()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(match item.level {
                             Level::Ide => "IDE",
@@ -870,13 +870,13 @@ impl AgentPanel {
                                 d.child(
                                     div()
                                         .truncate()
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_muted)
                                         .child(item.detail.clone()),
                                 )
                             }),
                     )
-                    .child(div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(detail))
+                    .child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(detail))
                     .on_click(cx.listener(move |this, _, window, cx| match locked {
                         None => this.toggle_session_mcp(&name, cx),
                         Some(_) => {
@@ -1055,7 +1055,7 @@ impl AgentPanel {
                     out.push(
                         div()
                             .pt_2()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_muted)
                             .child(title)
                             .into_any_element(),
@@ -1063,7 +1063,7 @@ impl AgentPanel {
                     if scope == McpScope::Workspace {
                         out.push(
                             div()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .child("Servers added to the settings file outside OpenIDEA stay off until turned on here.")
                                 .into_any_element(),
@@ -1251,18 +1251,18 @@ impl AgentPanel {
                             .px_1()
                             .rounded(metrics::control_radius())
                             .bg(p.counter_bg)
-                            .text_size(metrics::FS_TINY)
+                            .text_size(metrics::fs_tiny())
                             .text_color(p.fg_secondary)
                             .child(pill)
                     })),
             )
             .when(!detail.is_empty(), |d| {
-                d.child(div().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(detail))
+                d.child(div().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(detail))
             })
             .child(
                 div()
                     .debug_selector(move || status_selector)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(match failed {
                         Some(true) => p.danger,
                         _ => p.fg_secondary,
@@ -1282,10 +1282,10 @@ impl AgentPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(label))
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(label))
                 .child(div().debug_selector(move || selector.into()).child(child))
                 .when_some(hint, |d, hint| {
-                    d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(hint))
+                    d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint))
                 })
         };
         let choice = |id: &'static str, label: &'static str, on: bool, disabled: bool| {
@@ -1454,7 +1454,7 @@ impl AgentPanel {
                 )
                 .child(
                     div()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child("Configure via structured fields or paste a standard mcpServers JSON snippet."),
                 )
@@ -1526,7 +1526,7 @@ impl AgentPanel {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .child(src.path.0.display().to_string()),
                         )
@@ -1576,7 +1576,7 @@ impl AgentPanel {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.fg_muted)
                                     .child(tags.join(" \u{b7} ")),
                             )

@@ -409,7 +409,7 @@ impl AgentPanel {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(item.detail.clone()),
                 )
@@ -469,7 +469,7 @@ impl AgentPanel {
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child("Queued"))
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child("Queued"))
                 .children(rows)
                 .into_any_element(),
         )

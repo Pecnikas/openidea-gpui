@@ -292,7 +292,7 @@ impl AgentPanel {
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(div().text_color(status_color).child(status_label(task)))
                     .child(div().text_color(p.fg_muted).child(provider.to_owned()))
                     .children(folder.map(|f| div().min_w_0().truncate().text_color(p.fg_muted).child(f))),
@@ -333,7 +333,7 @@ impl AgentPanel {
                     .px_3()
                     .pt_2()
                     .pb_0p5()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .when(*group == Group::Archived, |d| {
                         d.cursor_pointer()

@@ -287,7 +287,7 @@ impl AgentPanel {
             let answer = chosen.unwrap_or("Waiting\u{2026}");
             return card
                 .children(questions.iter().map(|q| div().text_color(p.fg_secondary).child(q.question.clone())))
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!("Answered: {answer}")))
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("Answered: {answer}")))
                 .into_any_element();
         };
         let typed = self.draft_texts(&key, cx);
@@ -332,7 +332,7 @@ impl AgentPanel {
                 .flex_col()
                 .gap_0p5()
                 .when(!question.header.is_empty(), |d| {
-                    d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(question.header.clone()))
+                    d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(question.header.clone()))
                 })
                 .child(div().text_color(p.fg).child(question.question.clone()))
                 .children(options)
@@ -402,7 +402,7 @@ impl AgentPanel {
         let (Some(draft), None) = (self.drafts.get(&(task, index)), chosen) else {
             let answer = chosen.unwrap_or("Waiting\u{2026}");
             return card
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!("Answered: {answer}")))
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("Answered: {answer}")))
                 .into_any_element();
         };
         let values = self.form_values(index, form, cx);
@@ -456,13 +456,13 @@ impl AgentPanel {
                 .gap_0p5()
                 .child(div().text_color(p.fg).child(label))
                 .when(!field.description.is_empty(), |d| {
-                    d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(field.description.clone()))
+                    d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(field.description.clone()))
                 })
                 .child(control)
         });
         let submit_form = form.clone();
         card.children(fields)
-            .children(problem.clone().map(|text| div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(text)))
+            .children(problem.clone().map(|text| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)))
             .child(
                 div()
                     .flex()
@@ -544,7 +544,7 @@ fn choice_row(
         .hover(|d| d.bg(p.hover))
         .child(div().flex_none().w(px(14.)).text_color(if on { p.accent } else { p.fg_muted }).child(mark))
         .when(number > 0 && number < 10, |d| {
-            d.child(div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(number.to_string()))
+            d.child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(number.to_string()))
         })
         .child(div().flex_none().text_color(p.fg).child(label.to_owned()))
         .when(!description.is_empty(), |d| {
@@ -553,7 +553,7 @@ fn choice_row(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(description.to_owned()),
             )

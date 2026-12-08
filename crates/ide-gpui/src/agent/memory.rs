@@ -560,7 +560,7 @@ impl AgentPanel {
         let notice = page.notice.as_ref().map(|(text, failed)| {
             div()
                 .debug_selector(|| "agent-memory-notice".into())
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(if *failed { p.danger } else { p.fg_secondary })
                 .child(text.clone())
         });
@@ -589,17 +589,17 @@ impl AgentPanel {
                     .pt_1()
                     .cursor_pointer()
                     .child(crate::icons::icon(if collapsed { "chevron-right" } else { "chevron-down" }, px(12.), cx))
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(title))
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(title))
                     .child(
                         div()
                             .px_1()
                             .rounded(metrics::control_radius())
                             .bg(p.counter_bg)
-                            .text_size(metrics::FS_TINY)
+                            .text_size(metrics::fs_tiny())
                             .text_color(p.fg_secondary)
                             .child(items.len().to_string()),
                     )
-                    .child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(paths))
+                    .child(div().min_w_0().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(paths))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(page) = this.memory_page_mut()
                             && !page.collapsed.remove(&key)
@@ -633,7 +633,7 @@ impl AgentPanel {
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(
                     "Instructions, path-scoped rules, and cross-session auto-memories across agents. Modes set here \
                      never modify tracked repository files.",
                 ))
@@ -733,7 +733,7 @@ impl AgentPanel {
                 .border_1()
                 .border_color(p.border)
                 .child(div().size(px(6.)).rounded_full().bg(if on { p.success } else { p.fg_muted }))
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(text))
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(text))
                 .children(reset)
         });
         div()
@@ -759,7 +759,7 @@ impl AgentPanel {
                                 .px_1()
                                 .rounded(metrics::control_radius())
                                 .bg(p.counter_bg)
-                                .text_size(metrics::FS_TINY)
+                                .text_size(metrics::fs_tiny())
                                 .text_color(p.fg_secondary)
                                 .child("Workspace"),
                         )
@@ -837,7 +837,7 @@ impl AgentPanel {
                 .px_1()
                 .rounded(metrics::control_radius())
                 .bg(p.counter_bg)
-                .text_size(metrics::FS_TINY)
+                .text_size(metrics::fs_tiny())
                 .text_color(p.fg_secondary)
                 .child(text)
         };
@@ -864,7 +864,7 @@ impl AgentPanel {
                     .child(modes),
             )
             .when(!entry.description.is_empty(), |d| {
-                d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(entry.description.clone()))
+                d.child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(entry.description.clone()))
             })
             .children(details)
             .into_any_element()
@@ -945,7 +945,7 @@ impl AgentPanel {
             .flex_col()
             .gap_1()
             .pt_1()
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(row("Mode applies to", scopes))
             .child(row("Path", text(entry.path.0.display().to_string())))
             .when(!also_in.is_empty(), |d| d.child(row("Also linked in", text(also_in.join(" · ")))))

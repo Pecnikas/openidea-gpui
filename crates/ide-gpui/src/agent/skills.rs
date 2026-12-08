@@ -507,7 +507,7 @@ impl AgentPanel {
         let notice = page.notice.as_ref().map(|(text, failed)| {
             div()
                 .debug_selector(|| "agent-skills-notice".into())
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(if *failed { p.danger } else { p.fg_secondary })
                 .child(text.clone())
         });
@@ -535,17 +535,17 @@ impl AgentPanel {
                     .pt_1()
                     .cursor_pointer()
                     .child(crate::icons::icon(if collapsed { "chevron-right" } else { "chevron-down" }, px(12.), cx))
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(label))
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(label))
                     .child(
                         div()
                             .px_1()
                             .rounded(metrics::control_radius())
                             .bg(p.counter_bg)
-                            .text_size(metrics::FS_TINY)
+                            .text_size(metrics::fs_tiny())
                             .text_color(p.fg_secondary)
                             .child(items.len().to_string()),
                     )
-                    .child(div().min_w_0().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(paths))
+                    .child(div().min_w_0().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(paths))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(page) = this.skills_page_mut()
                             && !page.collapsed.remove(&source_key(source))
@@ -582,7 +582,7 @@ impl AgentPanel {
                 .p_3()
                 .child(
                     div()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child("SKILL.md folders that agents load. Modes set here never edit the skill's files."),
                 )
@@ -666,7 +666,7 @@ impl AgentPanel {
                 .px_1()
                 .rounded(metrics::control_radius())
                 .bg(p.counter_bg)
-                .text_size(metrics::FS_TINY)
+                .text_size(metrics::fs_tiny())
                 .text_color(p.fg_secondary)
                 .child(text)
         };
@@ -693,7 +693,7 @@ impl AgentPanel {
                     .child(modes),
             )
             .when(!skill.description.is_empty(), |d| {
-                d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(skill.description.clone()))
+                d.child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(skill.description.clone()))
             })
             .children(details)
             .into_any_element()
@@ -770,7 +770,7 @@ impl AgentPanel {
             .flex_col()
             .gap_1()
             .pt_1()
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(row(
                 "Mode applies to",
                 div()
@@ -818,7 +818,7 @@ impl AgentPanel {
             .gap_1()
             .child(scope_button("agent-skills-install-user", "User (~/.agents/skills)", McpScope::User))
             .child(scope_button("agent-skills-install-workspace", "Workspace (.agents/skills)", McpScope::Workspace));
-        let label = |text: &'static str| div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(text);
+        let label = |text: &'static str| div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(text);
         let source = div()
             .flex()
             .flex_row()
@@ -848,7 +848,7 @@ impl AgentPanel {
                     .flex_col()
                     .gap_1()
                     .child(label("Available skills"))
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!(
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!(
                         "{} skills found in {}/{}@{}{}",
                         found.skills.len(),
                         found.owner,
@@ -878,7 +878,7 @@ impl AgentPanel {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(metrics::FS_SMALL)
+                                    .text_size(metrics::fs_small())
                                     .text_color(p.fg_muted)
                                     .child(format!("{} files", skill.file_count)),
                             )
@@ -933,7 +933,7 @@ impl AgentPanel {
                     .gap_2()
                     .p_3()
                     .child(div().text_color(p.fg_strong).child("Install Agent Skill"))
-            .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(
                 "Skills install from a GitHub repository. Review the SKILL.md and its files before installing: a skill \
                  can tell the agent to run commands.",
             ))
@@ -971,7 +971,7 @@ impl AgentPanel {
                 .border_1()
                 .border_color(p.feedback_warning_border)
                 .bg(p.feedback_warning)
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .child(
                     div()
                         .text_color(p.warning)
@@ -1044,23 +1044,23 @@ impl AgentPanel {
             .child(div().text_color(p.fg_strong).child(preview.skill_name.clone()))
             .when(!preview.description.is_empty(), |d| {
                 d.child(
-                    div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(preview.description.clone()),
+                    div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(preview.description.clone()),
                 )
             })
             .children(warnings)
             .children(exists)
             .child(
-                div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(format!("Files ({})", files.len())),
+                div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(format!("Files ({})", files.len())),
             )
-            .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(files.join("\n")))
-            .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child("SKILL.md"))
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(files.join("\n")))
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child("SKILL.md"))
             .child(
                 div()
                     .p_2()
                     .rounded(metrics::control_radius())
                     .border_1()
                     .border_color(p.border)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg)
                     .child(preview.skill_markdown.clone()),
             )
