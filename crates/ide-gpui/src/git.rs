@@ -501,7 +501,8 @@ impl Git {
             .filter(|c| {
                 paths.iter().chain(&canon).any(|p| {
                     let pointer = self.is_submodule(p) && self.changes.iter().any(|r| r.path.0 == *p);
-                    c.path.0 == *p || (!pointer && c.path.0.starts_with(p))
+                    c.path.0 == *p
+                        || (c.path.0.starts_with(p) && !(pointer && c.unstaged == Some(ChangeKind::Untracked)))
                 })
             })
             .collect();
