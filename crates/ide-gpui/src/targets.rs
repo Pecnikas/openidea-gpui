@@ -791,6 +791,14 @@ pub fn debuggable(t: &Target) -> bool {
     !matches!(t.kind, Kind::Doctest | Kind::Generate)
 }
 
+/// Whether the gutter offers Debug: the target has an executable and `config` names a debugger or runs on the JVM agent.
+pub fn can_debug(t: &Target, config: &RunConfig) -> bool {
+    debuggable(t)
+        && (config.debug_adapter.is_some()
+            || crate::jvmagent::debuggable(config)
+            || crate::javarun::needs_resolve(config))
+}
+
 /// The project's wrapper script when it has one, as the detected build configurations do (`ide-run` `wrapper`).
 fn wrapper(root: &Path, file: &str, wrapped: &'static str, plain: &'static str) -> &'static str {
     if !cfg!(windows) && root.join(file).is_file() { wrapped } else { plain }
@@ -1400,6 +1408,23 @@ criterion_main!(benches);
         );
         let cs = find("A.cs", "namespace N;\nclass T {\n  [Fact]\n  public void Adds() {}\n}\n");
         assert_eq!(summary(&cs), [(3, Kind::Suite, "N.T".into()), (3, Kind::Test, "N.T::Adds".into())]);
+    }
+
+    #[test]
+    fn the_gutter_offers_debug_only_when_a_session_can_start() {
+        let rs = find("src/lib.rs", "mod tests {\n    #[test]\n    fn adds() {}\n}\n");
+        let cargo = config(&rs[1], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap();
+        assert!(cargo.debug_adapter.is_none() && !can_debug(&rs[1], &cargo));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("build.gradle.kts"), "").unwrap();
+        let rel = "src/test/kotlin/MoneyTest.kt";
+        let kt = find(rel, "class MoneyTest {\n  @Test fun adds() {}\n}\n");
+        let test = kt.iter().find(|t| t.kind == Kind::Test).unwrap();
+        let jc = config(test, &dir.path().join(rel), rel).unwrap();
+        assert!(can_debug(test, &jc));
+        let mut go = cargo.clone();
+        go.debug_adapter = Some("delve".into());
+        assert!(can_debug(&rs[1], &go));
     }
 
     #[test]
