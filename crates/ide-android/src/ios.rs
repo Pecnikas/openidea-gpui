@@ -33,7 +33,7 @@ pub fn booted_simulators() -> IdeResult<Vec<BootedSimulator>> {
     }
     let mut cmd = Command::new("xcrun");
     cmd.args(["simctl", "list", "devices", "booted", "-j"]);
-    match process::run(cmd, LIST, None) {
+    match process::XCRUN.run(cmd, LIST, None) {
         Ok(out) if out.success => Ok(parse_simulators(&out.stdout)),
         // No Xcode (only the Command Line Tools, or none): there are no simulators.
         _ => Ok(Vec::new()),
@@ -132,7 +132,7 @@ pub fn simulator_log(
 ) -> IdeResult<()> {
     let mut cmd = Command::new("xcrun");
     cmd.args(["simctl", "spawn", udid, "log", "stream", "--style", "ndjson", "--level", "debug"]);
-    match process::stream_batched(cmd, cancel, BATCH_IDLE, BATCH_MAX, parse_ndjson, on_batch) {
+    match process::stream_batched_with(&process::XCRUN, cmd, cancel, BATCH_IDLE, BATCH_MAX, parse_ndjson, on_batch) {
         Ok((ok, _)) if ok || cancel.is_cancelled() => Ok(()),
         // `log stream` is killed when the simulator shuts down: that is an end, not a failure.
         Ok((_, stderr)) if stderr.iter().any(|l| l.contains("terminated with signal")) => Ok(()),
@@ -183,6 +183,13 @@ mod tests {
         assert_eq!(level("Error"), LogcatLevel::Error);
         assert_eq!(level("Fault"), LogcatLevel::Fatal);
         assert_eq!(level("Signpost"), LogcatLevel::Verbose);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_missing_xcrun_is_named_in_the_error() {
+        let err = simulator_log("A", &CancellationToken::new(), &mut |_| {}).unwrap_err();
+        assert_eq!(err.message, "could not run xcrun: No such file or directory (os error 2)");
     }
 
     #[test]

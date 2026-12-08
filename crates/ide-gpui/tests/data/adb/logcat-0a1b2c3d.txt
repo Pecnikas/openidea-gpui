@@ -1,0 +1,2 @@
+--------- beginning of main
+12-08 10:20:00.000  1001  1001 I Pixel   : hello from the phone

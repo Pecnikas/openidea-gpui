@@ -1,0 +1,3 @@
+INFO    | Android emulator version 35.3.11.0 (build_id 12836668) (CL:N/A)
+ERROR   | Running multiple emulators with the same AVD is an experimental feature.
+ERROR   | Please use -read-only flag to enable this feature.

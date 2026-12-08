@@ -135,8 +135,25 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let mut out = base(rc, adapter, cwd);
     out.program = Some(resolve_command(&rc.command, cwd));
     out.args = rc.args.clone();
+    // `swift run [flags] <product> <args…>`: the product its before launch build left behind, found by the
+    // host with `swift build [flags] --show-bin-path`.
+    let product = rc.extras.params.get("product").filter(|_| rc.kind == "swiftpm");
+    let swiftpm = product.and_then(|p| rc.args.iter().position(|a| a == p).map(|at| (p, at))).map(|(product, at)| {
+        let program = rc.extras.params.get("program").filter(|p| !p.is_empty()).unwrap_or(product);
+        out.program = Some(join(cwd, program));
+        out.args = rc.args[at + 1..].to_vec();
+        let build: Vec<&String> = rc.args[1..at].iter().filter(|a| *a != "--skip-build").collect();
+        json!({ "product": product, "buildArgs": build })
+    });
+    let mut extra = Map::new();
     if adapter == "lldb-dap" {
-        out.extra_json = Some(json!({ "env": env_strings(rc) }).to_string());
+        extra.insert("env".into(), json!(env_strings(rc)));
+    }
+    if let Some(spm) = swiftpm {
+        extra.insert("swiftpm".into(), spm);
+    }
+    if !extra.is_empty() {
+        out.extra_json = Some(Value::Object(extra).to_string());
     }
     out
 }
@@ -556,6 +573,7 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     };
     let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
     Ok(match adapter {
+        "codelldb" | "lldb-dap" if crate::swifttest::is_test_run(rc) => crate::swift::test_launch(rc, &cwd, adapter)?,
         "codelldb" | "lldb-dap" | "gdb" if rc.kind == "cargo" => cargo_launch(rc, &cwd, adapter),
         "codelldb" | "lldb-dap" | "gdb" => native_launch(rc, &cwd, adapter),
         "debugpy" => debugpy_launch(rc, &cwd),
@@ -632,6 +650,32 @@ mod tests {
         assert!(all.args[3].contains(r#"["test/**/*_test.rb", "test/**/test_*.rb"]"#), "{:?}", all.args);
         let other = launch(&rc("rake", "bundle", &["exec", "rake", "report"], Some("rdbg")));
         assert_eq!(other.args, ["exec", "rake", "report"]);
+    }
+
+    #[test]
+    fn a_swift_package_product_is_debugged_not_the_swift_driver() {
+        let mut config = rc(
+            "swiftpm",
+            "swift",
+            &["run", "-c", "release", "--skip-build", "Checkout", "100", "250"],
+            Some("lldb-dap"),
+        );
+        config.extras.params.insert("product".into(), "Checkout".into());
+        config.env.insert("TALLY".into(), "1".into());
+        let l = launch(&config);
+        assert_eq!(l.program.as_deref(), Some("/p/Checkout"));
+        assert_eq!(l.args, ["100", "250"]);
+        assert_eq!(
+            extra(&l),
+            json!({ "env": ["TALLY=1"], "swiftpm": { "product": "Checkout", "buildArgs": ["-c", "release"] } })
+        );
+        config.extras.params.insert("program".into(), ".build/debug/Checkout".into());
+        assert_eq!(launch(&config).program.as_deref(), Some("/p/.build/debug/Checkout"));
+        config.debug_adapter = Some("codelldb".into());
+        assert_eq!(extra(&launch(&config))["swiftpm"]["product"], "Checkout");
+        // Not a product run: the command itself, as before.
+        let plain = launch(&rc("swiftpm", "swift", &["package", "resolve"], Some("lldb-dap")));
+        assert_eq!((plain.program.as_deref(), extra(&plain).get("swiftpm")), (Some("swift"), None));
     }
 
     #[test]
