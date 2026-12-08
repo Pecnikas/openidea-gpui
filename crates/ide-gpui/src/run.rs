@@ -3279,6 +3279,11 @@ impl ConfigForm {
                         s.set_selected_value(&"rdbg".to_owned(), window, cx)
                     });
                 }
+                // An RSpec run is a test run: its results fill the test tree, as a detected one's do.
+                if kind == "rspec" {
+                    self.is_test = true;
+                    self.emulate_terminal = false;
+                }
                 self.load_params(runtypes::type_for(kind).map(|ty| ty.new_params()), window, cx)
             }
         }
