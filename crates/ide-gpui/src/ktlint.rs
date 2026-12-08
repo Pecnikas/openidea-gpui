@@ -52,7 +52,7 @@ pub fn applies(file: &Path) -> bool {
     kotlin(file) && configured(file) && binary().is_some()
 }
 
-fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<String> {
+fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<std::process::Output> {
     let mut command = Command::new(bin);
     command
         .arg("--stdin")
@@ -69,13 +69,13 @@ fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<String> 
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
     let out = child.wait_with_output().map_err(|e| IdeError::internal(format!("ktlint: {e}")))?;
     writer.join().ok();
-    // ktlint exits with 1 when violations remain; its output is still the answer.
-    if out.stdout.is_empty() && !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
-        return Err(IdeError::invalid(format!("ktlint: {line}")));
-    }
-    String::from_utf8(out.stdout).map_err(|e| IdeError::internal(format!("ktlint: {e}")))
+    Ok(out)
+}
+
+fn last_line(stderr: &[u8]) -> String {
+    let err = String::from_utf8_lossy(stderr);
+    let line = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+    format!("ktlint: {line}")
 }
 
 /// The UTF-16 column of the 1-based code point column `column` on `line` of `text`.
@@ -107,14 +107,25 @@ pub fn problems(json: &str, text: &str) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// ktlint's violations in `text`, the content of `file`.
+/// ktlint's violations in `text`, the content of `file`; in stdin mode it reports them on stderr.
 pub fn check(bin: &Path, file: &Path, text: &str) -> IdeResult<Vec<Diagnostic>> {
-    Ok(problems(&run(bin, file, text, &["--reporter=json"])?, text))
+    let out = run(bin, file, text, &["--reporter=json"])?;
+    let report = [&out.stderr, &out.stdout].into_iter().find(|b| b.trim_ascii_start().starts_with(b"["));
+    match report {
+        Some(report) => Ok(problems(&String::from_utf8_lossy(report), text)),
+        // ktlint exits with 1 when violations remain, so only a missing report is a failure.
+        None if out.status.success() => Ok(Vec::new()),
+        None => Err(IdeError::invalid(last_line(&out.stderr))),
+    }
 }
 
 /// `text` formatted by ktlint.
 pub fn format(bin: &Path, file: &Path, text: &str) -> IdeResult<String> {
-    run(bin, file, text, &["--format"])
+    let out = run(bin, file, text, &["--format"])?;
+    if out.stdout.is_empty() && !text.is_empty() {
+        return Err(IdeError::invalid(last_line(&out.stderr)));
+    }
+    String::from_utf8(out.stdout).map_err(|e| IdeError::internal(format!("ktlint: {e}")))
 }
 
 fn pos_of(text: &str, at: usize) -> Pos {
@@ -213,6 +224,30 @@ mod tests {
         assert!(configures("root = true\n[*.{kt,kts}]\nindent_size = 2\n"));
         assert!(configures("[*]\nktlint_code_style = ktlint_official\n"));
         assert!(!configures("root = true\n[*.java]\nindent_size = 2\n"));
+    }
+
+    fn shim(script: &str) -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("ktlint");
+        std::fs::write(&bin, format!("#!/bin/sh\ncat >/dev/null\n{script}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, bin)
+    }
+
+    #[test]
+    fn check_reads_the_report_from_stderr() {
+        let json = r#"[{"file":"<stdin>","errors":[{"line":1,"column":1,"message":"m","rule":"standard:indent"}]}]"#;
+        let (dir, bin) = shim(&format!("echo '{json}' >&2; exit 1"));
+        let found = check(&bin, &dir.path().join("A.kt"), "x\n").unwrap();
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn format_refuses_an_empty_answer() {
+        let (dir, bin) = shim("echo boom >&2");
+        let err = format(&bin, &dir.path().join("A.kt"), "fun f() {}\n").unwrap_err();
+        assert!(err.to_string().contains("boom"), "{err}");
     }
 
     #[test]

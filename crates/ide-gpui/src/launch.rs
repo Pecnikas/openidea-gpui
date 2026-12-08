@@ -414,6 +414,10 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     if !flags.is_empty() {
         extra["buildFlags"] = json!(format_args(&flags));
     }
+    // Delve builds in its own directory: the program's directory goes to the launch request, not to the adapter.
+    if let Some(dir) = rc.extras.params.get("workDir") {
+        extra["cwd"] = json!(dir);
+    }
     out.extra_json = Some(extra.to_string());
     out
 }
@@ -510,21 +514,34 @@ fn go_form_plain(rc: &RunConfig, root: &str) -> RunConfig {
             *arg = ".".into();
         }
     }
-    if get("goKind") == "build" {
-        if let Some(op) = plain.args.first_mut() {
-            *op = "run".into();
-        }
+    if matches!(get("goKind"), "build" | "run") {
         let program: Vec<String> = serde_json::from_str(get("programArgv")).unwrap_or_default();
+        if get("goKind") == "build" {
+            if let Some(op) = plain.args.first_mut() {
+                *op = "run".into();
+            }
+        } else if plain.args.ends_with(&program) {
+            plain.args.truncate(plain.args.len() - program.len());
+        }
         if !program.is_empty() {
             plain.args.push("--".into());
             plain.args.extend(program);
+        }
+    }
+    for (key, field) in [("GOOS", "goos"), ("GOARCH", "goarch")] {
+        if !get(field).trim().is_empty() {
+            plain.env.insert(key.into(), get(field).trim().to_owned());
         }
     }
     if !get("executable").is_empty() {
         plain.command = get("executable").to_owned();
     }
     plain.cwd = Some(std::path::PathBuf::from(cwd).into());
+    let work_dir = join(root, get("workDir").trim());
     plain.extras.params.retain(|k, _| k == "useTags");
+    if !get("workDir").trim().is_empty() {
+        plain.extras.params.insert("workDir".into(), work_dir);
+    }
     plain
 }
 
@@ -1008,6 +1025,34 @@ mod tests {
         assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
         test.extras.params.insert("scope".into(), "file".into());
         assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+    }
+
+    #[test]
+    fn delve_keeps_dash_led_run_program_arguments_the_working_directory_and_the_platform() {
+        let mut run = rc("go", "go", &["run", "main.go", "-port", "8080"], Some("delve"));
+        run.extras.params = [
+            ("goKind", "run"),
+            ("scope", "file"),
+            ("target", "main.go"),
+            ("module", "app"),
+            ("workDir", "data"),
+            ("goos", "linux"),
+            ("goarch", "386"),
+            ("programArgv", r#"["-port","8080"]"#),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let l = launch(&run);
+        assert_eq!(l.args, ["-port", "8080"]);
+        assert_eq!(extra(&l)["__goTargets"], json!(["main.go"]));
+        assert_eq!(cwd(&l), "/p/app");
+        assert_eq!(extra(&l)["cwd"], json!("/p/data"));
+        assert_eq!(extra(&l)["__goBuildDir"], json!("/p/app"));
+        assert_eq!(
+            (l.env.get("GOOS").map(String::as_str), l.env.get("GOARCH").map(String::as_str)),
+            (Some("linux"), Some("386"))
+        );
     }
 
     #[test]

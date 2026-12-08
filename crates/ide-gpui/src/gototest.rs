@@ -201,13 +201,18 @@ pub fn test_directory_for(root: &Path, path: &Path, roots: &[SourceFolder]) -> P
         let base = if test_root.is_empty() { root.to_path_buf() } else { root.join(test_root) };
         if below.is_empty() { base } else { base.join(below) }
     };
-    match own {
-        Some(own) if own.kind == RootKind::Source && !tests.is_empty() => {
-            let common =
-                |t: &&SourceFolder| own.path.split('/').zip(t.path.split('/')).take_while(|(a, b)| a == b).count();
-            let best = tests.iter().max_by_key(|t| common(*t)).unwrap();
-            mirrored(&own.path, &best.path)
-        }
+    // Only a test root of the same module (a shared path prefix), the same language first.
+    let best = own.filter(|o| o.kind == RootKind::Source).and_then(|own| {
+        let common = |t: &SourceFolder| own.path.split('/').zip(t.path.split('/')).take_while(|(a, b)| a == b).count();
+        let lang = |p: &str| p.rsplit('/').next().map(str::to_owned);
+        tests
+            .iter()
+            .filter(|t| common(t) > 0)
+            .max_by_key(|t| (common(t), lang(&t.path) == lang(&own.path)))
+            .map(|t| (own, *t))
+    });
+    match best {
+        Some((own, best)) => mirrored(&own.path, &best.path),
         // Without detected roots the Gradle and Maven layout stands in: `src/main/<lang>` → `src/test/<lang>`.
         _ if rel.contains("/src/main/") || rel.starts_with("src/main/") => {
             let swapped = rel.replacen("src/main/", "src/test/", 1);
@@ -447,13 +452,14 @@ fn pick(
                     ("Create New Test\u{2026}".to_owned(), format!("{name} (#[cfg(test)])"), p.clone(), None)
                 }
             };
-            let run = (!matches!(choice, Choice::Open(..))).then(|| {
+            let pinned = !matches!(choice, Choice::Open(..));
+            let run = pinned.then(|| {
                 let (weak, choice) = (weak.clone(), choice.clone());
                 ItemRun::new(move |window, cx| {
                     weak.update(cx, |ws, cx| apply(ws, choice.clone(), window, cx)).ok();
                 })
             });
-            Item { label, detail, path, pos, find: None, run }
+            Item { label, detail, path, pos, find: None, run, pinned }
         })
         .collect();
     ws.quick().update(cx, |q, cx| q.pick(title, items, window, cx));
@@ -552,6 +558,26 @@ mod tests {
             "{text}"
         );
         assert_eq!(test_directory_for(root, &root.join("src/main/kotlin/a/B.kt"), &[]), root.join("src/test/kotlin/a"));
+    }
+
+    #[test]
+    fn create_test_stays_in_its_own_module_and_language() {
+        let root = Path::new("/p");
+        let roots = [
+            source("app/src/main/kotlin", RootKind::Source),
+            source("lib/src/test/kotlin", RootKind::Test),
+            source("lib/src/main/java", RootKind::Source),
+            source("lib/src/test/java", RootKind::Test),
+            source("lib/src/main/kotlin", RootKind::Source),
+        ];
+        assert_eq!(
+            test_directory_for(root, &root.join("app/src/main/kotlin/shop/Order.kt"), &roots),
+            root.join("app/src/test/kotlin/shop")
+        );
+        assert_eq!(
+            test_directory_for(root, &root.join("lib/src/main/kotlin/shop/Order.kt"), &roots),
+            root.join("lib/src/test/kotlin/shop")
+        );
     }
 
     #[test]

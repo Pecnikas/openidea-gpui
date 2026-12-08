@@ -308,6 +308,15 @@ pub fn configure_detected_schemas<S: AsRef<str>>(cfg: &mut LanguageServerConfig,
         .as_object_mut()
         .and_then(|yaml| yaml.entry("schemas").or_insert_with(|| json!({})).as_object_mut());
     if let Some(schemas) = schemas {
+        // A file settings map to a schema (the status bar's choice) keeps only that one.
+        let mapped: std::collections::HashSet<String> = schemas
+            .values()
+            .flat_map(|v| match v {
+                Value::Array(list) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+                Value::String(single) => vec![single.clone()],
+                _ => Vec::new(),
+            })
+            .collect();
         for (schema, path) in files {
             let entry = schemas.entry(schema.as_ref()).or_insert_with(|| json!([]));
             if let Value::String(single) = entry {
@@ -316,7 +325,7 @@ pub fn configure_detected_schemas<S: AsRef<str>>(cfg: &mut LanguageServerConfig,
             if let Some(list) = entry.as_array_mut() {
                 let p = path.to_string_lossy().replace('\\', "/");
                 let negated = format!("!{p}");
-                if list.iter().any(|v| v.as_str() == Some(&p) || v.as_str() == Some(&negated)) {
+                if list.iter().any(|v| v.as_str() == Some(&negated)) || mapped.contains(&p) {
                     continue;
                 }
                 list.push(Value::String(p));
@@ -430,6 +439,20 @@ mod tests {
         let schemas = &cfg.settings.as_ref().unwrap()["yaml"]["schemas"];
         assert_eq!(schemas[KUBERNETES], json!(["!/w/skip.yaml", "/w/web.yaml"]));
         assert!(schemas[COMPOSE_SCHEMA_URL].as_array().unwrap().iter().all(|v| v != "/w/web.yaml"));
+    }
+
+    #[test]
+    fn a_file_mapped_by_settings_is_not_detected_again() {
+        let reg = LanguageRegistry::load(None).unwrap();
+        let yaml = reg.get(&ide_core::LanguageId::new("yaml")).unwrap();
+        let mut cfg = yaml.language_servers[0].clone();
+        cfg.settings.as_mut().unwrap()["yaml"]["schemas"]["vscode://schemas/empty"] = json!(["/w/k8s/web.yaml"]);
+        configure_detected_schemas(
+            &mut cfg,
+            &[(KUBERNETES, PathBuf::from("/w/k8s/web.yaml")), (KUBERNETES, PathBuf::from("/w/k8s/api.yaml"))],
+        );
+        let schemas = &cfg.settings.as_ref().unwrap()["yaml"]["schemas"];
+        assert_eq!(schemas[KUBERNETES], json!(["/w/k8s/api.yaml"]));
     }
 
     #[test]

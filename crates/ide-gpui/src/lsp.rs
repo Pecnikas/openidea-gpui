@@ -1686,6 +1686,7 @@ pub fn pick_item(label: &str, path: &Path, pos: Pos) -> crate::quick::Item {
         pos: Some(pos),
         find: None,
         run: None,
+        pinned: false,
     }
 }
 

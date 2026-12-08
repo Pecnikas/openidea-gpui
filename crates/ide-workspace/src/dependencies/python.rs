@@ -1,4 +1,4 @@
-//! Python requirements in `requirements*.txt` and `pyproject.toml`. Whether one is
+//! Python requirements in `requirements*.txt`, `pyproject.toml` and `Pipfile`. Whether one is
 //! satisfied is up to the interpreter (`ide-sdk`): markers and PEP 440 depend on it.
 use super::ManifestDependency;
 use toml_edit::{Document, Item};
@@ -13,6 +13,8 @@ pub fn is_requirements_file(name: &str) -> bool {
 pub fn requirements(file_name: &str, text: &str) -> Vec<ManifestDependency> {
     if file_name == "pyproject.toml" {
         pyproject(text)
+    } else if file_name == "Pipfile" {
+        pipfile(text)
     } else if is_requirements_file(file_name) {
         requirements_txt(text)
     } else {
@@ -93,6 +95,43 @@ fn pyproject(text: &str) -> Vec<ManifestDependency> {
             dep.from = utf16(text, span.start + delimiter);
             dep.to = utf16(text, span.end - delimiter);
             out.push(dep);
+        }
+    }
+    out.sort_unstable_by_key(|d| d.from);
+    out
+}
+
+/// `[packages]` and `[dev-packages]` entries with a version (`"*"` or a specifier); the span is the
+/// package name. Entries from git, a path or an index are not named requirements and are skipped.
+fn pipfile(text: &str) -> Vec<ManifestDependency> {
+    let Ok(doc) = text.parse::<Document<String>>() else { return Vec::new() };
+    let mut out = Vec::new();
+    for section in ["packages", "dev-packages"] {
+        let Some(table) = doc.get(section).and_then(Item::as_table_like) else { continue };
+        for (name, item) in table.iter() {
+            let version = match item.as_str() {
+                Some(version) => version,
+                None => {
+                    let Some(entry) = item.as_table_like() else { continue };
+                    if entry.iter().any(|(key, _)| !matches!(key, "version" | "extras")) {
+                        continue;
+                    }
+                    let Some(version) = entry.get("version").and_then(Item::as_str) else { continue };
+                    version
+                }
+            };
+            let version = version.trim();
+            let requirement = match version {
+                "*" => name.to_owned(),
+                v if v.starts_with(['<', '>', '=', '!', '~']) => format!("{name}{v}"),
+                _ => continue,
+            };
+            let Some(span) = table.get_key_value(name).and_then(|(key, _)| key.span()) else { continue };
+            if let Some(mut dep) = named(&requirement) {
+                dep.from = utf16(text, span.start);
+                dep.to = utf16(text, span.end);
+                out.push(dep);
+            }
         }
     }
     out.sort_unstable_by_key(|d| d.from);
@@ -189,5 +228,37 @@ ignored = "^1"
             .map(|(a, b)| (a.to_owned(), b.to_owned()))
         );
         assert!(requirements("pyproject.toml", "[project\n").is_empty());
+    }
+
+    #[test]
+    fn pipfile_packages_and_dev_packages() {
+        let text = r#"[[source]]
+url = "https://pypi.org/simple"
+
+[packages]
+requests = "*"
+flask = ">=3"
+rich = {version = "~=13.0", extras = ["jupyter"]}
+local = {path = "."}
+vcs = {git = "https://example.com/x.git"}
+pinned = {version = "==1", markers = "sys_platform == 'win32'"}
+
+[dev-packages]
+pytest = "==8.0.0"
+"#;
+        let deps = requirements("Pipfile", text);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let found: Vec<(String, String, String)> = deps
+            .iter()
+            .map(|d| {
+                let at = String::from_utf16(&units[d.from as usize..d.to as usize]).unwrap();
+                (d.package.clone(), d.requirement.clone(), at)
+            })
+            .collect();
+        let want = [("requests", "requests"), ("flask", "flask>=3"), ("rich", "rich~=13.0"), ("pytest", "pytest==8.0.0")];
+        assert_eq!(found.len(), want.len(), "{found:?}");
+        for ((package, requirement, at), (name, want)) in found.iter().zip(want) {
+            assert_eq!((package.as_str(), requirement.as_str(), at.as_str()), (name, want, name));
+        }
     }
 }

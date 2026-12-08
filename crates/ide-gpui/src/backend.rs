@@ -151,8 +151,11 @@ impl Core {
         let core = self.clone();
         let (done, finished) = futures::channel::oneshot::channel();
         self.runtime.spawn(async move {
+            core.host.automations.stop();
             let labels = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
-            labels.iter().for_each(|label| core.host.close_project_detached(label));
+            labels.iter().for_each(|label| {
+                core.host.close_project_detached_with(label, ide_agent::AgentShutdownReason::Quit)
+            });
             let stop = async {
                 core.host.wait_closes().await;
                 core.host.shutdown().await;
@@ -319,6 +322,10 @@ impl Backend {
             runtime: runtime.handle().clone(),
             project_environment: false,
         }));
+        // Agent automations and session schedules fire while the app runs. The app has no headless
+        // `--scheduler` worker, so the login-service file stays in its data folder instead of the OS's.
+        host.automations.boot.set_override_dir(Some(dirs.data.join("scheduler-service")));
+        host.automations.start(&host);
         let plugins = match crate::plugins::start_host(&dirs.data, &host, tx.clone()) {
             Ok(plugins) => Some(plugins),
             Err(e) => {

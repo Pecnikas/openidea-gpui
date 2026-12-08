@@ -231,7 +231,12 @@ impl Only {
         let title = a.title.to_lowercase();
         let named = |re: &str| regex::Regex::new(re).is_ok_and(|re| re.is_match(&title));
         match self {
-            Only::Generate => kind == "source.addTest" || under("source.generate") || GENERATE_TITLE.is_match(&a.title),
+            Only::Generate => {
+                kind == "source.addTest"
+                    || under("source.generate")
+                    || under("refactor.rewrite.fillStruct")
+                    || GENERATE_TITLE.is_match(&a.title)
+            }
             Only::Refactor => under("refactor"),
             Only::Move => under("refactor.move") || (generic && title.starts_with("move")),
             Only::Signature => {
@@ -851,6 +856,7 @@ pub fn usage_items(found: &[ide_core::Location]) -> Vec<crate::quick::Item> {
                 pos: Some(l.range.start),
                 find: None,
                 run: None,
+                pinned: false,
             }
         })
         .collect()
@@ -921,6 +927,12 @@ mod tests {
         assert!(!Interface.keeps(&action("Extract to type alias", "refactor.extract.type")));
         assert!(TypeAlias.keeps(&action("Extract to typedef", "refactor.extract.type")));
         assert!(!Signature.keeps(&action("Extract to function", "quickfix")));
+    }
+
+    #[test]
+    fn generate_keeps_the_gopls_fill_struct_action() {
+        assert!(super::Only::Generate.keeps(&action("Fill Square", "refactor.rewrite.fillStruct")));
+        assert!(!super::Only::Generate.keeps(&action("Invert if condition", "refactor.rewrite.invertIf")));
     }
 
     use super::*;

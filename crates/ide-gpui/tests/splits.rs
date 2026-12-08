@@ -430,3 +430,27 @@ fn a_new_split_starts_at_the_caret_of_the_first_view(cx: &mut TestAppContext) {
     let caret = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).view_state(cx));
     assert_eq!((caret.anchor, caret.head), (5, 5));
 }
+
+struct Blank;
+
+impl gpui_kit::Render for Blank {
+    fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+    }
+}
+
+#[gpui_kit::test]
+fn close_tab_closes_the_view_tab_in_front_not_the_file_under_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(cx, dir.path(), &[("a.txt", "hello\n")]);
+    rig.open("a.txt");
+    let area = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.cx.update(|_, cx| {
+        area.update(cx, |a, cx| {
+            a.open_extra("bytecode", "Bytecode", "code", |cx| cx.new(|_| Blank).into(), cx);
+        })
+    });
+    rig.cx.update(|window, cx| area.update(cx, |a, cx| a.close_active(window, cx)));
+    assert!(area.read_with(&rig.cx, |a, _| a.extra_keys().is_empty()));
+    assert_eq!(rig.groups(), [["a.txt"]]);
+}

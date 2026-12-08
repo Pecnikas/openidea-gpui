@@ -1296,6 +1296,20 @@ mod tests {
     }
 
     #[test]
+    fn the_doctest_reporter_runs_text_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("README.txt"), ">>> 1 + 1\n2\n").unwrap();
+        let out = std::process::Command::new("python3")
+            .args(["-c", DOCTEST_REPORTER, "README.txt"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert!(out.contains(r#""path": ["README.txt", "README.txt", "1 + 1"], "status": "passed""#), "{out}");
+        assert!(out.contains("1 examples, 0 failed"), "{out}");
+    }
+
+    #[test]
     fn records_fill_the_tree_and_leave_the_console() {
         use crate::testtree::{Event, LineParser, Status};
         let mut p = RecordsParser;

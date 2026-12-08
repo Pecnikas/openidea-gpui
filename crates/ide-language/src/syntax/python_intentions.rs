@@ -427,14 +427,20 @@ fn type_hints(tree: &Tree, text: &str, at: usize) -> Option<PythonIntention> {
         .filter(|p| p.kind() == "default_parameter")
         .filter_map(|p| {
             let (name, value) = (p.child_by_field_name("name")?, p.child_by_field_name("value")?);
-            Some((name.end_byte()..value.start_byte(), format!(": {} = ", literal_type(value, text)?)))
+            let gap = name.end_byte()..value.start_byte();
+            // A comment between the name and the value would be replaced with the hint.
+            if text[gap.clone()].contains('#') {
+                return None;
+            }
+            Some((gap, format!(": {} = ", literal_type(value, text)?)))
         })
         .collect();
     if edits.is_empty() {
         return None;
     }
     let name = slice(text, function.child_by_field_name("name")?);
-    let caret = at + edits.iter().filter(|(r, _)| r.end <= at).map(|(r, t)| t.len() - r.len()).sum::<usize>();
+    let grown: isize = edits.iter().filter(|(r, _)| r.end <= at).map(|(r, t)| t.len() as isize - r.len() as isize).sum();
+    let caret = at.saturating_add_signed(grown);
     Some(PythonIntention { title: format!("Add type hints for function '{name}'"), edits, select: caret..caret })
 }
 
@@ -529,6 +535,17 @@ mod tests {
             apply(text, titled(&all, "Create class 'Thing'"))
                 .contains("await fetch()\nclass Thing:\n    pass\n\n\nvalue = Thing")
         );
+    }
+
+    #[test]
+    fn type_hints_cope_with_a_default_on_a_later_line() {
+        let text = "def fn(a=\n        1, b=2):\n    pass\n";
+        let all = intentions(text, "):", &[], "rest");
+        let hints = titled(&all, "Add type hints for function 'fn'");
+        assert_eq!(apply(text, hints), "def fn(a: int = 1, b: int = 2):\n    pass\n");
+        assert_eq!(hints.select.start, text.find("):").unwrap() + 5);
+        let text = "def fn(a=  # keep\n        1):\n    pass\n";
+        assert!(intentions(text, "):", &[], "rest").iter().all(|i| !i.title.starts_with("Add type")));
     }
 
     #[test]

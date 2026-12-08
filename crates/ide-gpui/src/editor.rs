@@ -1103,6 +1103,7 @@ impl DocView {
                         pos: items[0].pos,
                         find: Some((format!("Usages of {word}"), places)),
                         run: None,
+                        pinned: false,
                     };
                     intel.update(cx, |i, cx| i.pick_items(&title, std::iter::once(find).chain(items).collect(), cx));
                 }
@@ -1159,6 +1160,7 @@ impl DocView {
                             pos: pos(t),
                             find: None,
                             run: None,
+                            pinned: false,
                         }
                     })
                     .collect();
@@ -1403,15 +1405,15 @@ impl DocView {
     }
 
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::ktlint::applies(&self.path) {
-            return self.ktlint_format(window, cx);
-        }
         let range = {
             let s = self.state.read(cx);
             let r = s.selected_range();
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
+        if range.is_none() && crate::ktlint::applies(&self.path) {
+            return self.ktlint_format(window, cx);
+        }
         let path = self.path.clone();
         let format = self.format_indent;
         self.ask(
@@ -3227,6 +3229,16 @@ enum SaveStep {
     Reformat,
 }
 
+/// The first enabled action of kind `source.organizeImports` or below; servers may answer with other kinds too.
+pub(crate) fn organize_imports_action(found: Vec<ide_lsp::types::CodeAction>) -> Option<ide_lsp::types::CodeAction> {
+    found.into_iter().find(|a| {
+        a.disabled_reason.is_none()
+            && a.kind.as_deref().is_some_and(|k| {
+                k == "source.organizeImports" || k.starts_with("source.organizeImports.")
+            })
+    })
+}
+
 /// The edits `step` makes to `doc` as the host has it.
 async fn save_step(
     host: &ide_host::Host,
@@ -3243,7 +3255,12 @@ async fn save_step(
             let found =
                 ide_host::ops::lsp::lsp_code_actions(host, window, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let edit = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit);
+            let edit = match organize_imports_action(found) {
+                Some(a) if a.edit.is_none() => {
+                    ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, a).await?.edit
+                }
+                a => a.and_then(|a| a.edit),
+            };
             Ok(edit
                 .into_iter()
                 .flat_map(|e| e.files)
@@ -3321,12 +3338,31 @@ pub async fn apply_format(
 
 #[cfg(test)]
 mod format_tests {
-    use super::formatted_lines;
+    use super::{formatted_lines, organize_imports_action};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
 
     fn edit(from: (u32, u32), to: (u32, u32), text: &str) -> TextEdit {
         TextEdit { range: Range { start: Pos::new(from.0, from.1), end: Pos::new(to.0, to.1) }, new_text: text.into() }
+    }
+
+    fn action(title: &str, kind: &str, disabled: Option<&str>) -> ide_lsp::types::CodeAction {
+        serde_json::from_value(serde_json::json!({
+            "title": title, "kind": kind, "isPreferred": false, "disabledReason": disabled,
+            "edit": null, "command": null, "data": null, "server": 0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn save_only_takes_an_enabled_organize_imports_action() {
+        let found = vec![
+            action("Fix typo", "quickfix", None),
+            action("Off", "source.organizeImports", Some("no")),
+            action("Sort", "source.organizeImports.biome", None),
+        ];
+        assert_eq!(organize_imports_action(found).unwrap().title, "Sort");
+        assert!(organize_imports_action(vec![action("Fix typo", "quickfix", None)]).is_none());
     }
 
     #[test]
@@ -4125,6 +4161,7 @@ impl EditorArea {
                     pos: Some(Pos::new(v.place.line, v.place.col)),
                     find: None,
                     run: None,
+                    pinned: false,
                 }
             })
             .collect();
@@ -4616,6 +4653,9 @@ impl EditorArea {
     pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.diff_tab().is_some_and(|(_, front)| front) {
             return self.close_diff(self.focus, cx);
+        }
+        if let Some(key) = self.front_extra() {
+            return self.close_extra_asking(&key, window, cx);
         }
         if let Some(view) = self.active_tab().cloned() {
             self.close(&view, window, cx);
