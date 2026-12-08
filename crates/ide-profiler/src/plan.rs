@@ -283,7 +283,8 @@ fn perf(config: &RunConfig) -> Result<PathBuf, Box<ProfilePrepared>> {
 }
 
 fn record_args(data: &Path) -> Vec<String> {
-    vec![s("record"), s("-F"), s("999"), s("-g"), s("-o"), path(data)]
+    // DWARF unwinding: Rust (and optimised C/C++) code keeps no frame pointers, so `-g` loses every caller of a sample.
+    vec![s("record"), s("-F"), s("999"), s("--call-graph"), s("dwarf"), s("-o"), path(data)]
 }
 
 fn perf_spec(perf: &Path, data: PathBuf, dir: &Path, config: &RunConfig) -> ProfileSpec {

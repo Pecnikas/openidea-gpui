@@ -135,6 +135,7 @@ impl TreeBuilder {
             nodes,
             methods,
             calls: Vec::new(),
+            without_debug_info: Vec::new(),
         }
     }
 }

@@ -14615,6 +14615,8 @@ export type Profile = {
 	 *  from them, so below the first level it is an estimate. Empty for sampled profiles.
 	 */
 	calls: CallEdge[],
+	/**  The program's own binaries (perf) that were built without debug info: their frames have names but no source. */
+	withoutDebugInfo?: IpcPath[],
 };
 
 export type ProfileFrame = {
