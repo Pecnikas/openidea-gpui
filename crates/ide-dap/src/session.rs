@@ -107,6 +107,8 @@ pub(crate) struct Session {
     /// sends the same `dart.*` events.
     pub flutter_app: std::sync::OnceLock<Option<String>>,
     pub jvm_inspector: parking_lot::Mutex<Option<Arc<dyn ide_jvm_inspect::JvmInspector>>>,
+    /// kotlin-debug-adapter's steps, evaluations and values through the link.
+    pub(crate) kotlin: crate::kotlin_frames::KotlinState,
     /// One inspector request per session at a time.
     pub inspect_lock: tokio::sync::Mutex<()>,
     /// Cancelled when the session ends, so a request still waiting on the inspector lets go of
@@ -361,6 +363,7 @@ impl Session {
             js_profile: parking_lot::Mutex::new(None),
             flutter_app: std::sync::OnceLock::new(),
             jvm_inspector: parking_lot::Mutex::new(None),
+            kotlin: Default::default(),
             inspect_lock: tokio::sync::Mutex::default(),
             ended: ide_core::CancellationToken::new(),
             attach_target: std::sync::OnceLock::new(),
@@ -595,6 +598,7 @@ impl Session {
         self.ended.cancel();
         // The inspector holds a clone of the link, so both go.
         self.jvm_inspector.lock().take();
+        self.kotlin.clear();
         self.jdwp_link.lock().take();
         #[cfg(unix)]
         if self.request == "launch" {
@@ -899,6 +903,10 @@ async fn on_event(mgr: &Arc<DebugManager>, s: &Arc<Session>, event: &str, mut bo
         "stopped" => {
             let all = body.get("allThreadsStopped").and_then(Value::as_bool).unwrap_or(false);
             if crate::stream_trace::resume_traced_stop(s, int("threadId"), all) {
+                return;
+            }
+            let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
+            if crate::kotlin_frames::step_goes_on(s, int("threadId"), reason).await {
                 return;
             }
             s.suspended.stopped(int("threadId"), all);

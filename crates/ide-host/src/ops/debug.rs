@@ -141,6 +141,7 @@ pub async fn debug_start(host: &Host, window: &str, config: LaunchConfig) -> Ide
     {
         let roots = host.blocking(move || Ok(java_source_roots(&project))).await?;
         config = add_java_source_paths(config, &roots);
+        config = add_kotlin_step_filters(config, &roots);
     }
     let root = config.cwd.clone().map(PathBuf::from).unwrap_or_default();
     // No lldb-dap on this host (most Linux hosts): CodeLLDB, else GDB 14+.
@@ -429,6 +430,28 @@ fn add_java_source_paths(mut config: LaunchConfig, roots: &[PathBuf]) -> LaunchC
     }
     let paths: Vec<String> = roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
     extra.insert("sourcePaths".into(), paths.into());
+    config.extra_json = Some(serde_json::Value::Object(extra).to_string());
+    config
+}
+
+/// java-debug in a module with Kotlin sources steps over the JDK and the Kotlin runtime, and
+/// over the synthetic bridges Kotlin compiles; the user's own `stepFilters` win.
+fn add_kotlin_step_filters(mut config: LaunchConfig, roots: &[PathBuf]) -> LaunchConfig {
+    if config.adapter != "java-debug" || !roots.iter().any(|r| r.ends_with("kotlin")) {
+        return config;
+    }
+    let mut extra = match config.extra_json.as_deref().map(serde_json::from_str) {
+        None => serde_json::Map::new(),
+        Some(Ok(serde_json::Value::Object(extra))) => extra,
+        Some(_) => return config,
+    };
+    if extra.get("stepFilters").is_some_and(|v| !v.is_null()) {
+        return config;
+    }
+    extra.insert(
+        "stepFilters".into(),
+        serde_json::json!({"skipClasses": ["$JDK", "kotlin.*", "kotlinx.*"], "skipSynthetics": true}),
+    );
     config.extra_json = Some(serde_json::Value::Object(extra).to_string());
     config
 }
@@ -952,6 +975,26 @@ mod tests {
 
     fn vm_args(config: &LaunchConfig) -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(config.extra_json.as_deref().unwrap()).unwrap()["vmArgs"].clone()
+    }
+
+    #[test]
+    fn java_debug_skips_the_kotlin_runtime_in_kotlin_modules() {
+        let kotlin = [PathBuf::from("/p/src/main/java"), PathBuf::from("/p/src/main/kotlin")];
+        let filters = |config: &LaunchConfig| {
+            serde_json::from_str::<serde_json::Value>(config.extra_json.as_deref().unwrap()).unwrap()["stepFilters"]
+                .clone()
+        };
+        let config = add_kotlin_step_filters(launch("java-debug", "launch", serde_json::json!({})), &kotlin);
+        assert_eq!(filters(&config)["skipClasses"], serde_json::json!(["$JDK", "kotlin.*", "kotlinx.*"]));
+        assert_eq!(filters(&config)["skipSynthetics"], true);
+
+        let java_only = add_kotlin_step_filters(launch("java-debug", "launch", serde_json::json!({})), &kotlin[..1]);
+        assert_eq!(filters(&java_only), serde_json::Value::Null);
+        let own = serde_json::json!({"stepFilters": {"skipClasses": ["$JDK"]}});
+        let own = add_kotlin_step_filters(launch("java-debug", "attach", own), &kotlin);
+        assert_eq!(filters(&own), serde_json::json!({"skipClasses": ["$JDK"]}));
+        let other = launch(ide_dap::adapter::JAVA_ANALYZER, "launch", serde_json::json!({}));
+        assert_eq!(add_kotlin_step_filters(other.clone(), &kotlin).extra_json, other.extra_json);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 mod coroutines;
 mod exceptions;
+pub mod kotlin_expr;
 mod names;
 mod stream;
 

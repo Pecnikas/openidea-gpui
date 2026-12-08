@@ -193,6 +193,7 @@ pub(super) struct MethodInfo {
     pub(super) id: u64,
     pub(super) name: String,
     pub(super) signature: String,
+    pub(super) modifiers: i32,
 }
 
 /// `ReferenceType.Methods`: id, name, signature, modifiers.
@@ -203,8 +204,8 @@ pub(super) fn methods(body: &[u8], sizes: &IdSizes) -> Result<Vec<MethodInfo>, I
             let id = r.id(sizes.method)?;
             let name = r.string()?;
             let signature = r.string()?;
-            r.i32()?;
-            out.push(MethodInfo { id, name, signature });
+            let modifiers = r.i32()?;
+            out.push(MethodInfo { id, name, signature, modifiers });
         }
         Ok(out)
     })
@@ -252,6 +253,8 @@ pub(super) fn objects(body: &[u8], sizes: &IdSizes) -> Result<Vec<u64>, InspectE
 pub(super) struct Location {
     pub(super) class: u64,
     pub(super) method: u64,
+    /// The code index in the method.
+    pub(super) index: u64,
 }
 
 /// `ThreadReference.Frames`: `(frameID, location)`.
@@ -263,8 +266,8 @@ pub(super) fn frames(body: &[u8], sizes: &IdSizes) -> Result<Vec<(u64, Location)
             r.u8()?;
             let class = r.id(sizes.reference_type)?;
             let method = r.id(sizes.method)?;
-            r.i64()?;
-            out.push((frame, Location { class, method }));
+            let index = r.i64()? as u64;
+            out.push((frame, Location { class, method, index }));
         }
         Ok(out)
     })
@@ -273,4 +276,30 @@ pub(super) fn frames(body: &[u8], sizes: &IdSizes) -> Result<Vec<(u64, Location)
 /// A single tagged value: `StackFrame.ThisObject`.
 pub(super) fn tagged(body: &[u8], sizes: &IdSizes) -> Result<Value, InspectError> {
     parse(body, |r| r.tagged_value(sizes))
+}
+
+/// One entry of `Method.VariableTable`.
+pub(super) struct Variable {
+    pub(super) start: u64,
+    pub(super) name: String,
+    pub(super) signature: String,
+    pub(super) length: u32,
+    pub(super) slot: i32,
+}
+
+/// `Method.VariableTable`: the method's local variables with where in the code each is live.
+pub(super) fn variable_table(body: &[u8]) -> Result<Vec<Variable>, InspectError> {
+    parse(body, |r| {
+        r.i32()?;
+        let mut out = Vec::new();
+        for _ in 0..r.count()? {
+            let start = r.i64()? as u64;
+            let name = r.string()?;
+            let signature = r.string()?;
+            let length = r.i32()? as u32;
+            let slot = r.i32()?;
+            out.push(Variable { start, name, signature, length, slot });
+        }
+        Ok(out)
+    })
 }

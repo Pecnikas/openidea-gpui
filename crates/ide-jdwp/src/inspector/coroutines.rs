@@ -227,7 +227,7 @@ impl LinkInspector {
     }
 
     /// The value of the first field named one of `names` in the class of `object` or a superclass.
-    async fn field_any(&self, object: u64, names: &[&str]) -> Result<Option<Value>, InspectError> {
+    pub(super) async fn field_any(&self, object: u64, names: &[&str]) -> Result<Option<Value>, InspectError> {
         let mut class = self.class_of(object).await?;
         while class != 0 {
             let fields = self.declared_fields(class).await?;
@@ -239,7 +239,7 @@ impl LinkInspector {
         Ok(None)
     }
 
-    async fn field(&self, object: u64, name: &str) -> Result<Value, InspectError> {
+    pub(super) async fn field(&self, object: u64, name: &str) -> Result<Value, InspectError> {
         Ok(self.field_any(object, &[name]).await?.unwrap_or(Value::Null))
     }
 
