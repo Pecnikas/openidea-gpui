@@ -937,8 +937,9 @@ impl Run {
 
     fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
         if job.debug {
+            // The steps have run: the session starts without running them again.
             if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
-                cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+                cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_after_steps(config, cx)));
             }
             return job.finish(self, true, cx);
         }

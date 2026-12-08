@@ -790,3 +790,150 @@ fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_gre
     }
     assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.nth(2, 0).is_none()), "other.cpp is in no target");
 }
+
+const DEBUG_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)
+project(dbg CXX)
+add_library(geo geo.cpp)
+add_executable(app main.cpp)
+target_link_libraries(app geo)
+";
+const GEO_H: &[u8] = b"#pragma once
+#include <vector>
+
+struct Point {
+    int x;
+    int y;
+};
+
+int perimeter(const std::vector<Point>& pts);
+";
+const GEO_CPP: &[u8] = b"#include \"geo.h\"
+#include <cstdlib>
+
+int perimeter(const std::vector<Point>& pts) {
+    int total = 0;
+    for (const Point& p : pts) {
+        total += std::abs(p.x) + std::abs(p.y);
+    }
+    return total;
+}
+";
+const DEBUG_MAIN: &[u8] = b"#include \"geo.h\"
+#include <cstdio>
+
+int main() {
+    std::vector<Point> pts = {{1, 2}, {3, 4}, {5, 6}};
+    Point origin{7, 8};
+    int length = perimeter(pts);
+    std::printf(\"length=%d\\n\", length + origin.x);
+    return length == 21 ? 3 : 4;
+}
+";
+
+/// Debug of a CMake target that was never built, under lldb-dap or (through the profile's `debugger`) GDB: the
+/// before launch build runs first, then a breakpoint, locals, Evaluate, step into the library, a breakpoint there, a
+/// watch, and the exit.
+fn debug_a_cmake_target(cx: &mut TestAppContext, gdb: Option<&str>) {
+    use ide_gpui::debug::Debugger;
+    let files: &[(&str, &[u8])] =
+        &[("CMakeLists.txt", DEBUG_CMAKE), ("geo.h", GEO_H), ("geo.cpp", GEO_CPP), ("main.cpp", DEBUG_MAIN)];
+    let mut rig = cmake_project(cx, files);
+    let root = rig.project().canonicalize().unwrap();
+    let mut app = wait_config(&mut rig, "cmake-application", "app");
+    assert!(!Path::new(&app.command).exists(), "not built yet");
+    if let Some(gdb) = gdb {
+        app.extras.params.insert("debugger".into(), gdb.into());
+    }
+    let (main, geo) = (root.join("main.cpp"), root.join("geo.cpp"));
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&main, 6, cx)));
+    let dbg: Entity<Debugger> = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(app.clone()), cx)));
+
+    let has_var = |d: &Debugger, name: &str| d.variable_rows().iter().any(|v| v.1 == name);
+    let d = dbg.clone();
+    until(&mut rig, "the stop in main", move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_stopped() && has_var(d, "origin")
+        })
+    });
+    assert!(Path::new(&app.command).is_file(), "the before launch step built the target");
+    let (location, vars) = dbg.read_with(&rig.cx, |d, _| (d.location(), d.variable_rows()));
+    assert_eq!(location, Some((main.clone(), 6)));
+    let pts = vars.iter().find(|v| v.1 == "pts").map(|v| v.2.clone()).unwrap_or_default();
+    assert!(pts.contains('3'), "the vector's size: {pts} in {vars:?}");
+
+    // Evaluate Expression (GDB answers it in the `watch` context).
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.evaluate_tree("origin.x * 10 + origin.y".into(), cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the evaluation", move |cx| {
+        d.read_with(cx, |d, _| d.eval_rows().first().is_some_and(|r| r.3.contains("78")))
+    });
+
+    // Step into the library, then on to its breakpoint, with a watch.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.step(ide_dap::StepKind::Into, cx)));
+    let (d, g) = (dbg.clone(), geo.clone());
+    until(&mut rig, "the step into perimeter", move |cx| {
+        d.read_with(cx, |d, _| d.is_stopped() && d.location().is_some_and(|l| l.0 == g))
+    });
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| b.toggle(&geo, 6, cx));
+        dbg.update(cx, |d, cx| d.add_watch("p.x * 100 + p.y".into(), cx));
+    });
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    let at = geo.clone();
+    until(&mut rig, "the breakpoint to reach the host", move |_| {
+        ide_host::ops::debug::debug_breakpoint_states(&host, at.clone()).is_ok_and(|s| !s.is_empty())
+    });
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    let (d, g) = (dbg.clone(), geo.clone());
+    until(&mut rig, "the breakpoint in the library", move |cx| {
+        d.read_with(cx, |d, _| {
+            d.location() == Some((g.clone(), 6)) && d.watch_rows().iter().any(|w| w.1.contains("102"))
+        })
+    });
+    let (d, started) = (dbg.clone(), Instant::now());
+    until(&mut rig, "the library's locals", move |cx| {
+        d.read_with(cx, |d, _| {
+            let rows = d.variable_rows();
+            assert!(started.elapsed() < Duration::from_secs(20), "{rows:?}");
+            rows.iter().any(|v| v.1 == "total") && rows.iter().any(|v| v.1 == "p")
+        })
+    });
+
+    // Without breakpoints it runs to its end.
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            b.remove(&geo, 6, cx);
+            b.remove(&main, 6, cx);
+        })
+    });
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    let at = geo.clone();
+    until(&mut rig, "the removal to reach the host", move |_| {
+        ide_host::ops::debug::debug_breakpoint_states(&host, at.clone()).is_ok_and(|s| s.is_empty())
+    });
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the end", move |cx| d.read_with(cx, |d, _| !d.is_live() && d.finished().is_some()));
+    dbg.read_with(&rig.cx, |d, _| {
+        let finished = d.finished().unwrap();
+        assert_eq!(finished.code, Some(3));
+        let out: Vec<_> = finished.console.iter().map(|l| l.text.as_str()).collect();
+        assert!(out.iter().any(|l| l.contains("length=28")), "{out:?}");
+    });
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler and lldb-dap"]
+fn debug_builds_a_cmake_target_first_and_debugs_it_with_lldb_dap(cx: &mut TestAppContext) {
+    debug_a_cmake_target(cx, None);
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler and GDB 14 or later"]
+fn the_toolchains_gdb_debugs_a_cmake_target_and_evaluates_in_the_watch_context(cx: &mut TestAppContext) {
+    let gdb = ide_dap::adapter::resolve_binary("gdb", Path::new("/")).expect("gdb");
+    debug_a_cmake_target(cx, Some(&gdb.to_string_lossy()));
+}

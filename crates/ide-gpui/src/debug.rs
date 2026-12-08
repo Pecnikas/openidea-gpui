@@ -352,6 +352,16 @@ const STEP_INTO_INSTRUCTION: usize = 15;
 const SHOW_MEMORY: usize = 16;
 const TARGET: usize = 100;
 
+/// How many of the first scopes hold the frame's own variables, opened at a stop and shown at the line ends: the
+/// first, and GDB's Locals after its Arguments.
+fn local_scopes(scopes: &[Node]) -> usize {
+    match scopes {
+        [] => 0,
+        [args, locals, ..] if args.name == "Arguments" && locals.name == "Locals" => 2,
+        _ => 1,
+    }
+}
+
 /// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
 pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapabilities) -> Vec<Row> {
     let on = |id, label| Row::item(id, label).when(paused);
@@ -771,10 +781,12 @@ impl Debugger {
             .call_trusted(cx, move |host, _| async move { ops::debug::debug_scopes(&host, id, frame.id).await });
         let exprs = self.saved.watches.clone();
         let frame_id = frame.id;
+        let context = self.eval_context(id);
         let watches = self.backend.call_trusted(cx, move |host, _| async move {
             let mut out = Vec::new();
             for expr in exprs {
-                let node = match ops::debug::debug_evaluate(&host, id, Some(frame_id), expr.clone()).await {
+                let asked = ops::debug::debug_evaluate_in(&host, id, Some(frame_id), expr.clone(), context.clone());
+                let node = match asked.await {
                     Ok(v) => Node { name: expr, ..Node::from(v) },
                     Err(e) => Node::text(&expr, e.message),
                 };
@@ -799,8 +811,8 @@ impl Debugger {
                     Err(e) => s.say(Kind::Err, &format!("{}\n", e.message)),
                 }
                 s.watches = watches.unwrap_or_default();
-                if !s.scopes.is_empty() {
-                    this.toggle_node(vec![0], cx);
+                for scope in 0..local_scopes(&s.scopes) {
+                    this.toggle_node(vec![scope], cx);
                 }
                 cx.notify();
             })
@@ -952,6 +964,12 @@ impl Debugger {
         self.current().and_then(|s| s.frame()).map(|f| f.id)
     }
 
+    /// The context of an evaluation that is not typed into the console: GDB reads `repl` input as a CLI command, so
+    /// its watches, Evaluate Expression and hovers ask in `watch` (web: `DebugToolWindow`, `Overlays`).
+    fn eval_context(&self, id: DebugSessionId) -> Option<String> {
+        self.sessions.iter().find(|s| s.id == id).filter(|s| s.adapter == "gdb").map(|_| "watch".to_owned())
+    }
+
     /// Evaluates in the selected frame; the console shows the expression and its value.
     pub fn evaluate(&mut self, expr: String, cx: &mut Context<Self>) {
         let (Some(id), expr) = (self.active, expr.trim().to_owned()) else { return };
@@ -985,10 +1003,10 @@ impl Debugger {
         let (Some(id), expr) = (self.active, expr.trim().to_owned()) else { return };
         let frame = self.frame_id();
         self.remember(false, &expr);
-        let asked = expr.clone();
-        let task = self
-            .backend
-            .call_trusted(cx, move |host, _| async move { ops::debug::debug_evaluate(&host, id, frame, asked).await });
+        let (asked, context) = (expr.clone(), self.eval_context(id));
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_evaluate_in(&host, id, frame, asked, context).await
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -1111,12 +1129,13 @@ impl Debugger {
     fn sync_values(&self, cx: &mut Context<Self>) {
         let Some(workspace) = &self.workspace else { return };
         let stopped_at = self.location();
-        let locals: Vec<(String, String)> = self
-            .current()
-            .and_then(|s| s.scopes.first())
-            .and_then(|scope| scope.children.as_ref())
-            .map(|c| c.iter().map(|n| (n.name.clone(), n.value.clone())).collect())
-            .unwrap_or_default();
+        let scopes = self.current().map_or(&[][..], |s| s.scopes.as_slice());
+        let locals: Vec<(String, String)> = scopes[..local_scopes(scopes)]
+            .iter()
+            .filter_map(|scope| scope.children.as_ref())
+            .flatten()
+            .map(|n| (n.name.clone(), n.value.clone()))
+            .collect();
         let Ok(tabs) = workspace.read_with(cx, |w, cx| w.editors().read(cx).tabs().to_vec()) else { return };
         for view in tabs {
             let values = match &stopped_at {
@@ -1186,9 +1205,9 @@ impl Debugger {
     /// Evaluates the identifier under the mouse for a hover; `None` unless a session stands at a frame.
     pub fn hover_value(&self, expr: String, cx: &mut Context<Self>) -> Option<Task<Option<String>>> {
         let id = self.active.filter(|_| self.is_stopped())?;
-        let frame = self.frame_id();
+        let (frame, context) = (self.frame_id(), self.eval_context(id));
         let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_evaluate(&host, id, frame, expr.clone()).await
+            ops::debug::debug_evaluate_in(&host, id, frame, expr.clone(), context).await
         });
         Some(cx.spawn(async move |_, _| task.await.ok().map(|v| v.value)))
     }
@@ -3888,6 +3907,15 @@ pub fn thread_title(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn gdbs_locals_open_with_its_arguments_and_other_adapters_open_their_first_scope() {
+        let scopes = |names: &[&str]| names.iter().map(|n| Node::text(n, String::new())).collect::<Vec<_>>();
+        assert_eq!(local_scopes(&scopes(&["Arguments", "Locals", "Registers"])), 2);
+        assert_eq!(local_scopes(&scopes(&["Locals", "Globals", "Registers"])), 1);
+        assert_eq!(local_scopes(&scopes(&["Arguments", "Registers"])), 1);
+        assert_eq!(local_scopes(&[]), 0);
+    }
+
+    #[test]
     fn the_adapters_stale_thread_state_is_dropped_from_the_name() {
         use super::thread_title;
         assert_eq!(thread_title("\"main\"@1 in group \"main\": RUNNING"), "\"main\"@1 in group \"main\"");
@@ -3906,7 +3934,7 @@ mod tests {
         assert_eq!((level, text.as_str()), (Level::Error, "Hot Swap failed: add method not implemented"));
     }
 
-    use super::{DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, menu_rows, node_at};
+    use super::{DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, local_scopes, menu_rows, node_at};
     use crate::ctxpop::Row;
     use ide_dap::DebugCapabilities;
 

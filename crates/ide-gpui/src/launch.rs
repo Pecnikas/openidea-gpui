@@ -148,6 +148,17 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let mut extra = Map::new();
     if adapter == "lldb-dap" {
         extra.insert("env".into(), json!(env_strings(rc)));
+        let param = |name: &str| rc.extras.params.get(name).filter(|v| !v.is_empty());
+        // The debugger of the CMake profile's toolchain: the host runs it.
+        if let Some(debugger) = param("debugger") {
+            extra.insert(ide_dap::native::ADAPTER_COMMAND.into(), json!(debugger));
+        }
+        // A symlinked checkout: the binary names the canonical sources, the editor the ones it opened.
+        if let (Some(from), Some(to)) = (param("cmakeSourceRoot"), param("cmakeCanonicalSourceRoot"))
+            && from != to
+        {
+            extra.insert("sourceMap".into(), json!([[from, to]]));
+        }
     }
     if let Some(spm) = swiftpm {
         extra.insert("swiftpm".into(), spm);
@@ -765,6 +776,24 @@ mod tests {
         assert!(l.extra_json.is_none());
         config.debug_adapter = Some("lldb-dap".into());
         assert_eq!(extra(&launch(&config)), json!({ "env": ["K=v"] }));
+    }
+
+    #[test]
+    fn a_cmake_target_passes_its_toolchains_debugger_and_maps_a_symlinked_source_root() {
+        let mut config = rc("cmake-application", "/p/build/app", &[], Some("lldb-dap"));
+        let params = &mut config.extras.params;
+        params.insert("debugger".into(), "/opt/gcc/bin/gdb".into());
+        params.insert("cmakeSourceRoot".into(), "/home/me/link".into());
+        params.insert("cmakeCanonicalSourceRoot".into(), "/data/src".into());
+        assert_eq!(
+            extra(&launch(&config)),
+            json!({ "env": [], "__adapterCommand": "/opt/gcc/bin/gdb", "sourceMap": [["/home/me/link", "/data/src"]] })
+        );
+        // The same root, or no profile debugger: nothing is added.
+        let params = &mut config.extras.params;
+        params.insert("cmakeCanonicalSourceRoot".into(), "/home/me/link".into());
+        params.insert("debugger".into(), String::new());
+        assert_eq!(extra(&launch(&config)), json!({ "env": [] }));
     }
 
     #[test]
