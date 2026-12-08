@@ -2742,12 +2742,16 @@ impl DocView {
         {
             self.save_wanted = false;
             self.reload_wanted = false;
+            // The next save asks for its actions on save afresh.
+            self.save_steps = None;
             cx.emit(DocEvent::SaveFailed(format!("{}: {failure}", self.name())));
             return;
         }
         if self.siblings_failed() && (self.save_wanted || self.reload_wanted) {
             self.save_wanted = false;
             self.reload_wanted = false;
+            // The next save asks for its actions on save afresh.
+            self.save_steps = None;
             cx.emit(DocEvent::SaveFailed(format!("{}: the other view's text did not reach the host", self.name())));
             return;
         }
