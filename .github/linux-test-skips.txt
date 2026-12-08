@@ -39,7 +39,6 @@ ide-gpui:debug a_detected_codelldb_configuration_runs_under_lldb_dap_when_codell
 ide-gpui:debug several_sessions_keep_their_own_state_and_can_be_selected # lldb-dap
 ide-gpui:debug debug_menu_items_are_available_only_when_they_can_run # lldb-dap
 ide-gpui:debug run_to_cursor_stops_at_the_cursor_line # lldb-dap
-ide-gpui:everything debug_session_stopped # lldb-dap
 
 # Expects the app menu of 0.1.0 ("OpenIDEA"); 0.1.1 named it "OpenIDEA GPUI".
 ide-gpui:menus every_area_has_a_menu # app name
