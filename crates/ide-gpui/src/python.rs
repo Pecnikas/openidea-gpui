@@ -862,15 +862,6 @@ fn is_plain_python(command: &str) -> bool {
     matches!(command, "python" | "python3")
 }
 
-/// An executable the host runs as an interpreter of its own (`python`, `python3`, `python3.12`).
-fn is_python_executable(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let version = name.strip_prefix("python3").or_else(|| (name == "python").then_some(""));
-    version.is_some_and(|v| {
-        v.is_empty() || v.strip_prefix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    })
-}
-
 /// The Interpreter field's value: `""` (Project default), an interpreter's path, or
 /// [`CUSTOM_INTERPRETER`]. The command is what runs; `interpreter` only records a choice the command
 /// cannot tell, so configurations made before the field open with the choice their command means.
@@ -883,7 +874,7 @@ pub fn interpreter_choice(params: &crate::runtypes::Params) -> String {
     if command.is_empty() || is_plain_python(command) {
         return String::new();
     }
-    if command.starts_with('/') && is_python_executable(command) {
+    if Path::new(command).is_absolute() && ide_sdk::apply::is_python_command(command) {
         command.to_owned()
     } else {
         CUSTOM_INTERPRETER.to_owned()
@@ -1305,6 +1296,13 @@ mod tests {
         let found = targets("if __name__ == \"__main__\":  # pragma: no cover\n    main()\n");
         assert_eq!(summary(&found), [(0, Kind::Main, "".into())]);
         assert!(!is_main_guard("if __name__ == '__main__' or x:"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_interpreter_path_is_an_interpreter_choice() {
+        let params: crate::runtypes::Params = [("command".to_owned(), r"C:\Python312\python.exe".to_owned())].into();
+        assert_eq!(interpreter_choice(&params), r"C:\Python312\python.exe");
     }
 
     fn pytest_config(command: &str, args: &[&str]) -> RunConfig {
