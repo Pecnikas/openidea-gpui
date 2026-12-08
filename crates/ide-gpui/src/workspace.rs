@@ -208,7 +208,7 @@ impl ToolId {
             ToolId::Todo => "toolwindow-todo",
             ToolId::PythonPackages => "package",
             ToolId::PythonConsole => "file-python",
-            ToolId::Plots => "image",
+            ToolId::Plots => "file-image",
             ToolId::Pipelines => "toolwindow-services",
             ToolId::MergeRequests => "branch",
             ToolId::Actions => "github",
