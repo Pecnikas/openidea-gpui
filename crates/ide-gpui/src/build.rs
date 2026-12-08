@@ -290,6 +290,11 @@ impl BuildPanel {
                 if let Some(then) = this.then.take() {
                     then(ok, cx);
                 }
+                // A build can configure a project (CMake) or generate sources: what it can run may have changed.
+                if let Some(ws) = this.workspace.upgrade() {
+                    let run = ws.read(cx).run_bar().read(cx).run().clone();
+                    run.update(cx, |r, cx| r.schedule_reload(cx));
+                }
                 cx.notify();
             })
             .ok();

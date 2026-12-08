@@ -37,6 +37,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+/// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
+static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|package\.json|deno\.jsonc?|Cargo\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|Makefile|justfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json)$",
+    )
+    .unwrap()
+});
+const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Whether a change of `path` can change the detected configurations.
+pub fn is_config_file(path: &Path) -> bool {
+    CONFIG_FILES.is_match(&path.to_string_lossy().replace('\\', "/"))
+}
+
 const RESTRICTED: &str = "Running is off in restricted mode. Trust the project to run configurations.";
 
 struct RunTab {
@@ -128,6 +142,8 @@ pub struct Run {
     find: Option<(Entity<FindBar>, Subscription)>,
     find_open: bool,
     more_at: Option<Point<Pixels>>,
+    /// Bumped by each `schedule_reload`; only the last one of a burst reloads.
+    reload_serial: u64,
     _events: Subscription,
     /// How the process whose waiter is being called ended.
     last_exit: Option<Exit>,
@@ -157,6 +173,11 @@ impl Run {
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
             // The listed configurations carry the selected toolchains (interpreter, JDK, Maven home).
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if toolchain_setting(key) => this.reload(cx),
+            BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
+                if created.iter().chain(modified).chain(removed).any(|p| is_config_file(p)) =>
+            {
+                this.schedule_reload(cx)
+            }
             _ => {}
         });
         let wrap =
@@ -193,6 +214,7 @@ impl Run {
             find: None,
             find_open: false,
             more_at: None,
+            reload_serial: 0,
             _events: events,
         }
     }
@@ -493,6 +515,22 @@ impl Run {
                 this.load_templates(cx);
                 cx.emit(());
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reloads the list shortly, once for a burst of calls (a build or a save writes several files).
+    pub fn schedule_reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_serial += 1;
+        let serial = self.reload_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RELOAD_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.reload_serial == serial {
+                    this.reload(cx);
+                }
             })
             .ok();
         })
@@ -3284,6 +3322,24 @@ mod tests {
             [("A", "1"), ("B", "two words"), ("C", "q\"uote\\"), ("D", "")].map(|(k, v)| (k.into(), v.into())).into();
         assert_eq!(parse_env(&format_env(&env)), env);
         assert_eq!(split_args("-c \"echo hi\" 'x y'"), ["-c", "echo hi", "x y"]);
+    }
+
+    #[test]
+    fn build_files_and_cmake_replies_reload_the_list() {
+        for path in [
+            "/p/CMakeLists.txt",
+            "/p/sub/CMakeLists.txt",
+            "/p/build/CMakeCache.txt",
+            "/p/build/.cmake/api/v1/reply/index-2026-12-08T10-00-00-0000.json",
+            "/p/Cargo.toml",
+            "/p/.openidea/run.toml",
+            "C:\\p\\Makefile",
+        ] {
+            assert!(is_config_file(Path::new(path)), "{path}");
+        }
+        for path in ["/p/src/main.cpp", "/p/CMakeLists.txt.bak", "/p/notCargo.toml", "/p/build/index.json"] {
+            assert!(!is_config_file(Path::new(path)), "{path}");
+        }
     }
 }
 
