@@ -321,7 +321,7 @@ impl KeymapView {
         let draft = self.draft.read(cx);
         let id = draft.get("keymap", PageScope::Global).as_str()?.to_owned();
         let custom = draft.get("customKeymaps", PageScope::Global).get(&id)?.clone();
-        Some((id, custom))
+        custom.is_object().then_some((id, custom))
     }
 
     fn entry(&self, id: &str) -> Option<&KeymapAction> {
