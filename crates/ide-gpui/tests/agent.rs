@@ -1558,3 +1558,123 @@ fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppCo
     let ws = a.rig.ws.clone();
     a.rig.until("the SKILL.md tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
 }
+
+/// #262: Agent Settings › Memory lists the project's `AGENTS.md` and sets it Off in the workspace's settings; Add
+/// Memory… writes a Claude rule that is then listed; the auto-memory policy is set for the workspace; an agent's
+/// learned note is promoted into `AGENTS.md`, and another is deleted.
+#[gpui_kit::test]
+fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) {
+    use ide_agent::{AgentMemorySource, AgentMemoryState};
+    use ide_core::settings::{AgentMemoryMode, AutoMemoryMode};
+    use ide_gpui::agent::memory::entry_key;
+    let mut a = agent_rig(cx, &[("AGENTS.md", b"Use tabs.\n")], false);
+    // Claude Code keeps this project's learned notes under the home folder; the test's project has its own folder.
+    let home = dirs::home_dir().expect("a home folder");
+    let project = a.rig.project().to_path_buf();
+    let escaped: String =
+        project.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let store = home.join(".claude/projects").join(escaped);
+    std::fs::create_dir_all(store.join("memory")).unwrap();
+    std::fs::write(store.join("memory/build.md"), "Run the build with make.\n").unwrap();
+    std::fs::write(store.join("memory/stale.md"), "An old note.\n").unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+    let _cleanup = Cleanup(store.clone());
+    let entries = |a: &AgentRig| -> Vec<AgentMemoryState> {
+        a.read(|p, _| {
+            p.memory_page
+                .as_ref()
+                .and_then(|g| g.catalog.as_ref())
+                .and_then(|c| c.as_ref().ok())
+                .map(|c| c.entries.clone())
+                .unwrap_or_default()
+        })
+    };
+    let find = |a: &AgentRig, file: &str| entries(a).into_iter().find(|s| s.entry.path.0.ends_with(file));
+    let loaded = |p: &AgentPanel| p.memory_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))));
+
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-settings-tab-memory");
+    a.wait("the memory", loaded);
+    let agents = find(&a, "AGENTS.md").expect("AGENTS.md is listed");
+    assert_eq!((agents.entry.source, agents.mode), (AgentMemorySource::Workspace, AgentMemoryMode::Auto));
+    let key = entry_key(&agents.entry.id);
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-memory-group-workspace"));
+    assert!(rig::shown(a.cx(), &format!("agent-memory-entry-{key}")));
+
+    // Off, in the workspace's settings.
+    click(a.cx(), &format!("agent-memory-expand-{key}"));
+    click(a.cx(), &format!("agent-memory-scope-{key}-workspace"));
+    click(a.cx(), &format!("agent-memory-mode-{key}-off"));
+    let id = agents.entry.id.clone();
+    a.wait("AGENTS.md off", |p| {
+        p.memory_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| c.entries.iter().any(|s| s.entry.id == id && s.mode == AgentMemoryMode::Off))
+    });
+    let settings = std::fs::read_to_string(project.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains(&id) && settings.contains(r#"mode = "off""#), "{settings}");
+
+    // The auto-memory policy, for the workspace.
+    click(a.cx(), "agent-memory-auto-scope-workspace");
+    click(a.cx(), "agent-memory-auto-read-only");
+    a.wait("the policy", |p| {
+        p.memory_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| c.auto_memory == AutoMemoryMode::ReadOnly)
+    });
+    let settings = std::fs::read_to_string(project.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains("readOnly"), "{settings}");
+
+    // Add Memory…: a Claude rule in the workspace.
+    click(a.cx(), "agent-memory-add");
+    click(a.cx(), "agent-memory-create-format-claude-rule");
+    click(a.cx(), "agent-memory-create-name");
+    a.cx().simulate_input("style");
+    click(a.cx(), "agent-memory-create-content");
+    a.cx().simulate_input("Prefer short functions.");
+    click(a.cx(), "agent-memory-create-save");
+    a.wait("the new rule", |p| p.memory_page.as_ref().is_some_and(|g| g.create.is_none()));
+    let rule = project.join(".claude/rules/style.md");
+    assert!(std::fs::read_to_string(&rule).unwrap().contains("Prefer short functions."));
+    let style = find(&a, "style.md").expect("the rule is listed");
+    assert_eq!(style.entry.source, AgentMemorySource::ClaudeWorkspace);
+
+    // Promote a learned note into AGENTS.md, removing the note.
+    let build = find(&a, "build.md").expect("the learned note is listed");
+    assert_eq!(build.entry.source, AgentMemorySource::ClaudeAuto);
+    let build_key = entry_key(&build.entry.id);
+    click(a.cx(), "agent-memory-tab-auto");
+    click(a.cx(), &format!("agent-memory-expand-{build_key}"));
+    click(a.cx(), &format!("agent-memory-promote-{build_key}"));
+    click(a.cx(), "agent-memory-promote-remove");
+    click(a.cx(), "agent-memory-promote-run");
+    a.wait("the promotion", |p| p.memory_page.as_ref().is_some_and(|g| g.promote.is_none()));
+    let text = std::fs::read_to_string(project.join("AGENTS.md")).unwrap();
+    assert!(text.contains("Use tabs.") && text.contains("Run the build with make."), "{text}");
+    assert!(!store.join("memory/build.md").exists());
+
+    // Delete asks, then removes the other note's file.
+    let stale = find(&a, "stale.md").expect("the other note is listed");
+    let stale_key = entry_key(&stale.entry.id);
+    click(a.cx(), &format!("agent-memory-expand-{stale_key}"));
+    click(a.cx(), &format!("agent-memory-delete-{stale_key}"));
+    a.answer(None, "Delete");
+    a.wait("the deletion", |p| {
+        p.memory_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| !c.entries.iter().any(|s| s.entry.path.0.ends_with("stale.md")))
+    });
+    assert!(!store.join("memory/stale.md").exists());
+}

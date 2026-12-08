@@ -1196,7 +1196,7 @@ impl AgentPanel {
 }
 
 /// A labelled field, with an optional hint under it.
-fn field(
+pub(super) fn field(
     label: &'static str,
     selector: &'static str,
     child: AnyElement,
@@ -1215,7 +1215,7 @@ fn field(
 }
 
 /// A form in place of the list: its title, fields, error and buttons.
-fn form_page(
+pub(super) fn form_page(
     title: String,
     fields: Vec<AnyElement>,
     error: Option<String>,

@@ -10,6 +10,7 @@ mod compose;
 pub mod composer;
 mod external;
 pub mod mcp;
+pub mod memory;
 pub mod organize;
 pub mod recovery;
 pub mod replies;
@@ -307,6 +308,9 @@ pub struct AgentPanel {
     /// Agent Settings › Skills, while it is open.
     pub skills_page: Option<skills::SkillsPage>,
     _skills_search: Option<Subscription>,
+    /// Agent Settings › Memory, while it is open.
+    pub memory_page: Option<memory::MemoryPage>,
+    _memory_search: Option<Subscription>,
     pub mcp: Option<mcp::McpPage>,
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
@@ -427,6 +431,8 @@ impl AgentPanel {
             _agents_search: None,
             skills_page: None,
             _skills_search: None,
+            memory_page: None,
+            _memory_search: None,
             mcp: None,
             rules: None,
             import: None,
@@ -1225,6 +1231,14 @@ impl AgentPanel {
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_memory(&id, cx)))
                             .into_any_element()
                         })
+                        .chain(std::iter::once(
+                            row("agent-memory-settings".into(), "Memory\u{2026}".into(), String::new(), false)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.picker = None;
+                                    this.open_settings(mcp::SettingsTab::Memory, window, cx);
+                                }))
+                                .into_any_element(),
+                        ))
                         .collect()
                 }
             },

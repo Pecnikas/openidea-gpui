@@ -29,6 +29,7 @@ pub const IDE_SERVER: &str = "openidea";
 pub enum SettingsTab {
     Agents,
     Skills,
+    Memory,
     Mcp,
     Rules,
 }
@@ -364,6 +365,7 @@ impl AgentPanel {
             }
             SettingsTab::Agents => self.open_agents_page(window, cx),
             SettingsTab::Skills => self.open_skills_page(window, cx),
+            SettingsTab::Memory => self.open_memory_page(window, cx),
             SettingsTab::Rules if self.rules.is_none() => self.load_rules(window, cx),
             _ => {}
         }
@@ -383,6 +385,7 @@ impl AgentPanel {
         self.settings = None;
         self.agents = None;
         self.skills_page = None;
+        self.memory_page = None;
         self.rules = None;
         self.mcp = None;
         cx.notify();
@@ -896,16 +899,19 @@ impl AgentPanel {
         let tabs = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap_1()
             .px_3()
             .pt_2()
             .child(tab_button("agent-settings-tab-agents", "Agents", SettingsTab::Agents, cx))
             .child(tab_button("agent-settings-tab-skills", "Skills", SettingsTab::Skills, cx))
+            .child(tab_button("agent-settings-tab-memory", "Memory", SettingsTab::Memory, cx))
             .child(tab_button("agent-settings-tab-mcp", "MCP Servers", SettingsTab::Mcp, cx))
             .child(tab_button("agent-settings-tab-rules", "Command Rules", SettingsTab::Rules, cx));
         let body = match tab {
             SettingsTab::Agents => self.agents_view(window, cx),
             SettingsTab::Skills => self.skills_view(window, cx),
+            SettingsTab::Memory => self.memory_view(window, cx),
             SettingsTab::Mcp => self.mcp_view(window, cx),
             SettingsTab::Rules => self.rules_view(cx),
         }
