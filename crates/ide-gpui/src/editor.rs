@@ -1500,6 +1500,17 @@ impl DocView {
         cx.notify();
     }
 
+    /// Selects `range` (host positions); the caret is at its end.
+    pub fn select_range(&mut self, range: ide_core::Range, cx: &mut Context<Self>) {
+        let text = self.state.read(cx).text().clone();
+        let (start, end) = (lsp::offset_of(&text, range.start), lsp::offset_of(&text, range.end));
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(start.min(end)..start.max(end), cx);
+            reveal_caret(state, cx);
+        });
+        cx.notify();
+    }
+
     pub fn goto(&mut self, pos: Pos, window: &mut Window, cx: &mut Context<Self>) {
         let position = lsp::char_pos(self.state.read(cx).text(), pos);
         self.state.update(cx, |state, cx| {

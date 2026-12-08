@@ -1874,8 +1874,43 @@ impl Workspace {
                 };
                 self.notify(level, text, cx);
             }
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, take_focus }) => {
+                let path = path.clone().map(|p| p.into_path_buf());
+                self.show_document(uri, path, *selection, *take_focus, window, cx);
+            }
             _ => {}
         }
+    }
+
+    /// A language server's `window/showDocument` (sourcekit-lsp's Expand Macro): the file opens with the
+    /// selection selected, read-only when it is outside the project; a web address opens in the browser.
+    /// Without `take_focus` the focus stays where it is.
+    fn show_document(
+        &mut self,
+        uri: &str,
+        path: Option<PathBuf>,
+        selection: Option<ide_core::Range>,
+        take_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = path else { return cx.open_url(uri) };
+        let outside = self.project.as_ref().is_none_or(|p| !path.starts_with(&p.root));
+        let before = window.focused(cx);
+        self.open_file(path.clone(), None, window, cx);
+        self.when_synced(path, window, cx, move |view, window, cx| {
+            view.update(cx, |v, cx| {
+                if let Some(range) = selection {
+                    v.select_range(range, cx);
+                }
+                if outside {
+                    v.set_read_only(true, cx);
+                }
+            });
+            if let Some(focus) = before.as_ref().filter(|_| !take_focus) {
+                window.focus(focus, cx);
+            }
+        });
     }
 
     /// Runs `then` once no tab holds unsaved work, asking what to do with it first.

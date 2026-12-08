@@ -87,3 +87,69 @@ async fn build_project_reports_swiftc_errors_at_their_line() {
     assert!(root.join(".build/debug").exists());
     host.shutdown().await;
 }
+
+struct Events(parking_lot::Mutex<Vec<ide_core::IdeEvent>>);
+
+impl ide_core::EventSink for Events {
+    fn emit(&self, e: ide_core::IdeEvent) {
+        self.0.lock().push(e);
+    }
+}
+
+/// sourcekit-lsp's Expand Macro answers with `window/showDocument` on the expansion, which the
+/// windows open (`IdeEvent::LspShowDocument`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expand_macro_shows_the_expansion() {
+    let has_server = ide_core::process::find_executable("sourcekit-lsp", &ide_core::tool_path::search_path()).is_some();
+    if !has_swift() || !has_server {
+        eprintln!("skipped: needs swift and sourcekit-lsp");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
+    let root = base.join("tally");
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app"), &root);
+    let events = std::sync::Arc::new(Events(Default::default()));
+    let sink = events.clone();
+    let host = Host::new(ide_host::HostConfig {
+        sink_for: Box::new(move |_| sink.clone() as ide_core::SharedSink),
+        ..common::host_config(&base)
+    });
+    host.trust.decide(&root, true, false).unwrap();
+    host.open_project("main", &root).unwrap();
+    let file = root.join("Tests/TallyTests/TallySwiftTests.swift");
+    let text = fs::read_to_string(&file).unwrap();
+    let line = text.lines().position(|l| l.contains("#expect(total([1, 2, 3]) == 6)")).unwrap() as u32;
+    let col = text.lines().nth(line as usize).unwrap().find("#expect").unwrap() as u32 + 1;
+    let doc = ops::doc::doc_open(&host, "main", file.clone()).await.unwrap().id;
+    let at = ide_core::Pos::new(line, col);
+    let range = ide_core::Range { start: at, end: at };
+
+    // The first answers come before the package is loaded and the macro plugin is known.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    let action = loop {
+        let actions = ops::lsp::lsp_code_actions(&host, "main", doc, range, Vec::new()).await.unwrap_or_default();
+        if let Some(a) = actions.into_iter().find(|a| a.title == "Expand Macro") {
+            break a;
+        }
+        assert!(std::time::Instant::now() < end, "no Expand Macro action");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    };
+    ops::lsp::lsp_execute_code_action(&host, "main", RequestId::next(), doc, action, Vec::new()).await.unwrap();
+    let shown = loop {
+        let found = events.0.lock().iter().find_map(|e| match e {
+            ide_core::IdeEvent::LspShowDocument { path: Some(path), selection, .. } => {
+                Some((path.to_path_buf(), *selection))
+            }
+            _ => None,
+        });
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(std::time::Instant::now() < end, "no document shown");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    let expansion = fs::read_to_string(&shown.0).unwrap();
+    assert!(expansion.contains("__checkBinaryOperation") || expansion.contains("Testing."), "{expansion}");
+    host.shutdown().await;
+}
