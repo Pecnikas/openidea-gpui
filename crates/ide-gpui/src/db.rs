@@ -725,6 +725,13 @@ impl DatabasePanel {
         self.sources.iter().find(|s| s.id == id)
     }
 
+    /// A new project: nothing of the previous one stays, the sources are read again.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        let focus = self.focus.clone();
+        *self = Self { focus, ..Self::new(self.backend.clone(), cx) };
+        cx.notify();
+    }
+
     /// Reads the data sources of the project (once, then on Refresh).
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.loaded = true;

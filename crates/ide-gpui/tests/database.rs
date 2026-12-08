@@ -205,3 +205,22 @@ fn adding_a_source_keeps_the_sources_the_project_has_now(cx: &mut TestAppContext
         ide_host::ops::db::db_sources(&host, &window).unwrap().into_iter().map(|s| s.name).collect();
     assert_eq!(names, ["b.db", "c.db"]);
 }
+
+#[gpui_kit::test]
+fn a_project_change_clears_the_sources_and_closes_the_consoles(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("app.db", b""), ("sub/x.txt", b"x")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let _console = console_on(&mut rig, &panel);
+    assert!(!panel.read_with(&rig.cx, |p, _| p.sources.is_empty()));
+    let sub = rig.project().join("sub");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.load_project(sub, None, window, cx)));
+    let w = ws.clone();
+    rig.until("the new project", |cx| w.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("sub"))));
+    rig.cx.run_until_parked();
+    assert!(panel.read_with(&rig.cx, |p, _| p.sources.is_empty() && p.connected.is_empty()));
+    let keys = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra_keys());
+    assert!(keys.iter().all(|k| !k.starts_with("db-")), "{keys:?}");
+}
