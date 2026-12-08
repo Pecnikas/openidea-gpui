@@ -1268,3 +1268,191 @@ fn rust_collections_show_their_items_and_short_types_and_raw_view_shows_their_fi
         d.read_with(cx, |d, _| row(d, "v").is_some_and(|r| r.value == "size=2"))
     });
 }
+
+const WATCH: &str = "struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn bump(p: &mut Point) {
+    p.y += 1;
+    p.x += 10;
+}
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    bump(&mut p);
+    bump(&mut p);
+    println!(\"{} {}\", p.x, p.y);
+}
+";
+
+fn stop_frame(d: &Debugger) -> Option<(String, u32)> {
+    d.is_stopped().then(|| d.frames().first().map(|f| (f.0.clone(), f.2))).flatten()
+}
+
+#[gpui_kit::test]
+fn a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_and_are_kept(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, WATCH).unwrap();
+    let dbg = debugger(&mut rig);
+    let bps = breakpoints(&mut rig);
+
+    // A function breakpoint typed into the Breakpoints dialog.
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+    let field = at(&mut rig, "bpd-function-field").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("main");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let names = bps.read_with(&rig.cx, |b, _| b.functions().iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    assert_eq!(names, ["main"]);
+    assert!(rig.cx.debug_bounds("bpd-functions").is_some(), "the dialog is still open");
+    assert!(rig.cx.debug_bounds("bpd-function-0").is_some(), "listed in the dialog");
+    rig.cx.update(gpui_kit::component::WindowExt::close_dialog);
+    rig.cx.run_until_parked();
+
+    select(&mut rig, config(&["run", "--target-dir", "target"]));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
+    let d = dbg.clone();
+    rig.until("the stop in main", |cx| d.read_with(cx, |d, _| stop_frame(d).is_some() || d.message().is_some()));
+    if let Some(message) = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned)) {
+        panic!("the session did not stop: {message}");
+    }
+    let (frame, line) = dbg.read_with(&rig.cx, |d, _| stop_frame(d).unwrap());
+    assert!(frame.contains("main") && !frame.contains("lang_start"), "{frame}");
+    assert_eq!(line, 11, "the first line of the body of fn main, not the C main of the runtime");
+    let b = bps.clone();
+    rig.until("the adapter's answer", |cx| b.read_with(cx, |b, _| b.functions()[0].state.is_some()));
+    let state = bps.read_with(&rig.cx, |b, _| b.functions()[0].state.clone());
+    assert!(state.as_ref().is_some_and(|s| s.ok), "the adapter verified it: {state:?}");
+
+    // Step over the `let`, then watch p.x from the Variables tree.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.step(ide_dap::StepKind::Over, cx)));
+    let d = dbg.clone();
+    rig.until("the line of the first bump", |cx| d.read_with(cx, |d, _| stop_frame(d).is_some_and(|f| f.1 == 12)));
+    rig.until("p in Variables", |cx| d.read_with(cx, |d, _| row(d, "p").is_some_and(|r| r.expandable)));
+    let fields = expand(&mut rig, &dbg, "p");
+    assert_eq!(fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+    show_debug(&mut rig);
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let x = dbg.read_with(&rig.cx, |d, _| d.current_rows().iter().position(|r| r.name == "x" && r.depth > 0).unwrap());
+    let x = at(&mut rig, leak(format!("dbg-var-{x}"))).center();
+    rig.cx.simulate_mouse_down(x, MouseButton::Right, Modifiers::none());
+    rig.cx.simulate_mouse_up(x, MouseButton::Right, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("dbg-menu-13").is_some(), "Break When Value Is Read");
+    let changes = at(&mut rig, "dbg-menu-12").center();
+    rig.cx.simulate_click(changes, Modifiers::default());
+    let b = bps.clone();
+    rig.until("the watchpoint", |cx| b.read_with(cx, |b, _| b.watchpoints().iter().any(|w| w.state.is_some())));
+    let watch = bps.read_with(&rig.cx, |b, _| b.watchpoints()[0].clone());
+    let (label, access, verified) = (watch.label, watch.access, watch.state);
+    assert_eq!((label.as_str(), access.as_str()), ("p.x", "write"));
+    assert!(verified.is_some_and(|s| s.ok), "the adapter set it");
+
+    // It stops where p.x changes, in bump.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    rig.until("the stop of the watchpoint", |cx| {
+        d.read_with(cx, |d, _| stop_frame(d).is_some_and(|f| f.0.contains("bump")) || !d.is_live())
+    });
+    let (frame, line) = dbg.read_with(&rig.cx, |d, _| stop_frame(d).expect("a stop, not the end"));
+    assert!(frame.contains("bump"), "{frame}");
+    assert!((6..=8).contains(&line), "at or just after `p.x += 10`: {line}");
+
+    // Both are listed in the dialog; removing the watchpoint there lets the program run to its end.
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("bpd-watch-0").is_some() && rig.cx.debug_bounds("bpd-function-0").is_some());
+    let remove = at(&mut rig, "bpd-watch-rm-0").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(bps.read_with(&rig.cx, |b, _| b.watchpoints().is_empty()));
+    rig.cx.update(gpui_kit::component::WindowExt::close_dialog);
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    rig.until("the program runs", |cx| d.read_with(cx, |d, _| !d.is_stopped()));
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live() || d.is_stopped()));
+    let stop = dbg.read_with(&rig.cx, |d, _| stop_frame(d));
+    assert!(!dbg.read_with(&rig.cx, |d, _| d.is_live()), "no stop after the watchpoint was removed: {stop:?}");
+
+    // The function breakpoint is kept for the project.
+    let root = rig.project().canonicalize().unwrap();
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.set_project(None, true, cx)));
+    assert!(bps.read_with(&rig.cx, |b, _| b.functions().is_empty()));
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.set_project(Some(root), true, cx)));
+    let names = bps.read_with(&rig.cx, |b, _| b.functions().iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    assert_eq!(names, ["main"]);
+}
+
+const REQ: &str = "package com.acme;
+
+public class Req {
+    private int count = 0;
+
+    void bump() {
+        int local = 1;
+        count += local;
+    }
+}
+";
+
+#[gpui_kit::test]
+fn the_gutter_of_a_java_field_toggles_a_field_watchpoint_the_host_keeps(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().join("src/com/acme");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.canonicalize().unwrap().join("Req.java");
+    std::fs::write(&file, REQ).unwrap();
+    open(&mut rig, &file);
+    let bps = breakpoints(&mut rig);
+    let gutter_menu = |rig: &mut Rig, row: usize| {
+        let at = gutter_at(rig, row);
+        rig.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        rig.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        rig.cx.run_until_parked();
+    };
+
+    // Only a field's line offers it.
+    gutter_menu(&mut rig, 6);
+    assert!(rig.cx.debug_bounds("gutter-menu-0").is_some() && rig.cx.debug_bounds("gutter-menu-3").is_none());
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+
+    gutter_menu(&mut rig, 3);
+    let item = at(&mut rig, "gutter-menu-3").center();
+    rig.cx.simulate_click(item, Modifiers::default());
+    let b = bps.clone();
+    rig.until("the watchpoint", |cx| b.read_with(cx, |b, _| !b.watchpoints().is_empty()));
+    let watch = bps.read_with(&rig.cx, |b, _| b.watchpoints()[0].clone());
+    assert_eq!(
+        (watch.data_id.as_str(), watch.label.as_str(), watch.access.as_str()),
+        ("com.acme.Req#count", "Req.count", "write")
+    );
+    // The host has it for the next session's adapter.
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    let window = rig.ws.read_with(&rig.cx, |w, _| w.backend().window.clone());
+    rig.until("the host's watchpoints", |_| {
+        let (_, _, data) = ide_host::ops::debug::debug_breakpoints(&host, &window);
+        data.iter().any(|d| d.data_id == "com.acme.Req#count" && d.access_type.as_deref() == Some("write"))
+    });
+
+    // The menu item again removes it.
+    gutter_menu(&mut rig, 3);
+    let item = at(&mut rig, "gutter-menu-3").center();
+    rig.cx.simulate_click(item, Modifiers::default());
+    rig.until("no watchpoint", |cx| b.read_with(cx, |b, _| b.watchpoints().is_empty()));
+}

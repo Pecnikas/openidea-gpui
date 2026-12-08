@@ -122,15 +122,20 @@ pub mod gutter {
     pub const ANNOTATE: usize = 0;
     pub const BOOKMARK: usize = 1;
     pub const RENAME_BOOKMARK: usize = 2;
+    pub const FIELD_WATCHPOINT: usize = 3;
 }
 
-pub fn gutter_rows(annotating: bool, bookmarked: bool) -> Vec<Row> {
+/// `field`: the line declares a Java or Kotlin field, which can be watched.
+pub fn gutter_rows(annotating: bool, bookmarked: bool, field: bool) -> Vec<Row> {
     let mut rows =
         vec![Row::item(gutter::ANNOTATE, if annotating { "Close Annotations" } else { "Annotate with Git Blame" })];
     if bookmarked {
         rows.push(Row::item(gutter::RENAME_BOOKMARK, "Rename Bookmark\u{2026}"));
     }
     rows.push(Row::item(gutter::BOOKMARK, if bookmarked { "Delete Bookmark" } else { "Add Bookmark" }).hint("F3"));
+    if field {
+        rows.extend([Row::Sep, Row::item(gutter::FIELD_WATCHPOINT, "Toggle Field Watchpoint")]);
+    }
     rows
 }
 
@@ -199,7 +204,9 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
     let (at, list, prefix) = match view.menu? {
         Menu::Gutter(at, row) => {
             let marked = view.bookmarks.read(cx).lines_in(&view.path).contains(&(row as u32));
-            (at, gutter_rows(view.blame.read(cx).annotate, marked), "gutter-menu")
+            let field = matches!(view.language.as_str(), "java" | "kotlin")
+                && crate::jvmfield::field_at(&view.path, &view.text(cx), row as u32).is_some();
+            (at, gutter_rows(view.blame.read(cx).annotate, marked, field), "gutter-menu")
         }
         Menu::Text(at) => {
             let selection = !view.state.read(cx).selected_range().is_empty();
@@ -247,14 +254,15 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                         if gutter_row.is_some() && id == gutter::ANNOTATE {
                             v.blame.update(cx, |b, cx| b.toggle_annotate(cx));
                         }
-                        if let (Some(row), true) = (gutter_row, id == gutter::BOOKMARK || id == gutter::RENAME_BOOKMARK)
-                        {
+                        let at_row =
+                            [gutter::BOOKMARK, gutter::RENAME_BOOKMARK, gutter::FIELD_WATCHPOINT].contains(&id);
+                        if let (Some(row), true) = (gutter_row, at_row) {
                             let state = v.state.clone();
                             state.update(cx, |s, cx| s.set_cursor_position(Position::new(row as u32, 0), window, cx));
-                            let action: Box<dyn Action> = if id == gutter::BOOKMARK {
-                                Box::new(crate::bookmarks::ToggleBookmark)
-                            } else {
-                                Box::new(crate::bookmarks::RenameBookmarkAtCaret)
+                            let action: Box<dyn Action> = match id {
+                                gutter::BOOKMARK => Box::new(crate::bookmarks::ToggleBookmark),
+                                gutter::FIELD_WATCHPOINT => Box::new(crate::debug::ToggleFieldWatchpoint),
+                                _ => Box::new(crate::bookmarks::RenameBookmarkAtCaret),
                             };
                             let handle = state.read(cx).focus_handle(cx);
                             window.defer(cx, move |window, cx| {

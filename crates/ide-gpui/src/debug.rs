@@ -62,6 +62,7 @@ actions!(
     debug,
     [
         ToggleBreakpoint,
+        ToggleFieldWatchpoint,
         StartDebug,
         StepOver,
         StepInto,
@@ -295,6 +296,8 @@ pub struct Debugger {
 pub enum DbgMenu {
     More,
     Frame(usize),
+    /// A row of Variables, by its path in the tree.
+    Variable(Vec<usize>),
     Targets(Vec<StepInTarget>),
 }
 
@@ -309,6 +312,8 @@ const RESET_FRAME: usize = 8;
 const THREAD_DUMP: usize = 9;
 const JUMP_SOURCE: usize = 10;
 const RAW_VIEW: usize = 11;
+const WATCH_WRITE: usize = 12;
+const WATCH_READ: usize = 13;
 const TARGET: usize = 100;
 
 /// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
@@ -333,6 +338,10 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
         DbgMenu::Frame(_) => vec![
             Row::item(JUMP_SOURCE, "Jump to Source").when(has_path),
             on(RESET_FRAME, "Reset Frame").when(paused && caps.restart_frame),
+        ],
+        DbgMenu::Variable(_) => vec![
+            on(WATCH_WRITE, "Break When Value Changes").when(paused && caps.data_breakpoints),
+            on(WATCH_READ, "Break When Value Is Read").when(paused && caps.data_breakpoints),
         ],
         DbgMenu::Targets(list) => {
             list.iter().enumerate().map(|(i, t)| Row::item(TARGET + i, t.label.clone())).collect()
@@ -590,6 +599,7 @@ impl Debugger {
                 self.show(cx);
             }
             E::Stopped { thread_id, reason, description, all_threads_stopped, .. } => {
+                self.breakpoints.update(cx, |b, cx| b.verify_others(cx));
                 let s = self.session_mut(id);
                 s.clear_stop();
                 s.running = false;
@@ -1244,6 +1254,46 @@ impl Debugger {
         self.report(task, cx);
     }
 
+    /// Watches the variable at `path` of the tree: the adapter says how it can be watched (`dataBreakpointInfo` in the
+    /// container it was listed in), and the watchpoint joins the Breakpoints dialog's list.
+    pub fn add_watchpoint(&mut self, path: Vec<usize>, access: &'static str, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let frame = self.frame_id();
+        let s = self.session_mut(id);
+        if path.len() < 2 {
+            return;
+        }
+        let Some(container) = node_at(&mut s.scopes, &path[..path.len() - 1]).map(|n| n.reference) else { return };
+        let names: Vec<String> =
+            (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
+        let Some(name) = names.last().cloned() else { return };
+        let label = watch_label(&names);
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_data_breakpoint_info(&host, id, container, name, frame).await
+        });
+        let breakpoints = self.breakpoints.clone();
+        cx.spawn(async move |this, cx| {
+            let info = task.await;
+            this.update(cx, |this, cx| {
+                let problem = match info {
+                    Ok(info) => match info.data_id {
+                        Some(data) if info.access_types.is_empty() || info.access_types.iter().any(|a| a == access) => {
+                            breakpoints.update(cx, |b, cx| b.add_watchpoint(data, label, access, cx));
+                            return;
+                        }
+                        Some(_) => format!("{label} cannot be watched for reads"),
+                        None if info.description.is_empty() => format!("{label} cannot be watched"),
+                        None => format!("{label} cannot be watched: {}", info.description),
+                    },
+                    Err(e) => e.message,
+                };
+                this.fail(problem, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// `Some(raw)` while the active session debugs a Cargo build: whether Rust values show without the toolchain's
     /// formatters (`languages.rust.debugRawView`).
     pub fn rust_raw_view(&self, _: &App) -> Option<bool> {
@@ -1327,6 +1377,11 @@ impl Debugger {
             RESET_FRAME => self.reset_frame(cx),
             THREAD_DUMP => self.thread_dump(cx),
             RAW_VIEW => self.toggle_rust_raw_view(cx),
+            WATCH_WRITE | WATCH_READ => {
+                if let Some((_, DbgMenu::Variable(path))) = menu {
+                    self.add_watchpoint(path, if id == WATCH_READ { "read" } else { "write" }, cx);
+                }
+            }
             JUMP_SOURCE => self.show_execution_point(cx),
             n if n >= TARGET => {
                 if let (Some((_, DbgMenu::Targets(list))), Some((id, thread))) = (menu, self.stopped())
@@ -1430,6 +1485,18 @@ impl Debugger {
     pub fn toggle_at_cursor(&mut self, cx: &mut Context<Self>) {
         if let Some((path, line)) = self.cursor_line(cx) {
             self.breakpoints.update(cx, |b, cx| b.toggle(&path, line, cx));
+        }
+    }
+
+    /// A watchpoint on the Java or Kotlin field the caret's line declares: it stops where the field is assigned.
+    pub fn toggle_field_watchpoint(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.as_ref();
+        let Some(view) = workspace.and_then(|w| w.read_with(cx, |w, cx| w.active_editor(cx)).ok().flatten()) else {
+            return;
+        };
+        let (path, text, line) = view.read_with(cx, |v, cx| (v.path.clone(), v.text(cx), v.cursor(cx).line));
+        if let Some(field) = crate::jvmfield::field_at(&path, &text, line) {
+            self.breakpoints.update(cx, |b, cx| b.toggle_watchpoint(field.data_id(), field.label(), cx));
         }
     }
 
@@ -1892,6 +1959,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         };
     }
     on!(editor, ToggleBreakpoint, |d, cx| d.toggle_at_cursor(cx));
+    on!(editor, ToggleFieldWatchpoint, |d, cx| d.toggle_field_watchpoint(cx));
     on!(can_run, StartDebug, |d, cx| d.start(cx));
     on!(stopped, StepOver, |d, cx| d.step(StepKind::Over, cx));
     on!(stopped, StepInto, |d, cx| d.step(StepKind::Into, cx));
@@ -1959,11 +2027,15 @@ pub fn open_breakpoints(debugger: Entity<Debugger>, window: &mut Window, cx: &mu
                 let breakpoints = breakpoints.clone();
                 window.defer(cx, move |window, cx| edit_breakpoint(breakpoints, path, line, window, cx));
             },
+            window,
             cx,
         )
     });
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Breakpoints").w(px(560.)).on_ok(|_, _, _| true).child(body.clone())
+        let field = body.clone();
+        // Enter in the function field adds the breakpoint; it does not close the dialog.
+        let on_ok = move |_: &ClickEvent, window: &mut Window, cx: &mut App| !field.read(cx).typing(window, cx);
+        dialog.title("Breakpoints").w(px(560.)).on_ok(on_ok).child(body.clone())
     });
 }
 
@@ -2703,6 +2775,13 @@ impl Render for DebugPanel {
                         .text_color(theme.muted_foreground)
                         .child(t)
                 }))
+                .on_mouse_down(MouseButton::Right, {
+                    let (debugger, path) = (debugger.clone(), path.clone());
+                    move |e: &MouseDownEvent, _, cx| {
+                        let (at, menu) = (e.position, DbgMenu::Variable(path.clone()));
+                        debugger.update(cx, |d, cx| d.open_menu(at, menu, cx))
+                    }
+                })
                 .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.toggle_node(path.clone(), cx)))
         });
         let eval_rows = self.debugger.read(cx).eval_rows().into_iter().enumerate().map(
@@ -2976,6 +3055,19 @@ impl Debugger {
     fn reason(&self) -> Option<String> {
         self.current().map(|s| format!("Paused: {}", s.reason))
     }
+}
+
+/// How a watched variable reads in the Breakpoints dialog: the names down the tree joined like a field access (`p.x`),
+/// indexes kept as they are (`v[0]`).
+pub fn watch_label(names: &[String]) -> String {
+    let mut out = String::new();
+    for name in names {
+        if !out.is_empty() && !name.starts_with('[') {
+            out.push('.');
+        }
+        out.push_str(name);
+    }
+    out
 }
 
 /// The Java adapter appends the state it saw when it listed the threads (`"main"@1 in group "main": RUNNING`); the state

@@ -1130,6 +1130,9 @@ impl DebugManager {
                 });
             })
             .await?;
+            if let Some(krate) = cargo::crate_name(&program) {
+                arguments[RUST_CRATE] = json!(krate);
+            }
             arguments["program"] = json!(program);
             if config.adapter == "lldb-dap" {
                 let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
@@ -1336,6 +1339,8 @@ impl DebugManager {
         session.exception_classes = exception_classes;
         session.notebook_cells = notebook_cells;
         session.run = take_run_link(&mut arguments);
+        session.rust_crate =
+            arguments.as_object_mut().and_then(|o| o.remove(RUST_CRATE)).and_then(|v| v.as_str().map(str::to_owned));
         let session = Arc::new(session);
         if let Some(launch_type) = arguments.get("type").and_then(Value::as_str) {
             let _ = session.launch_type.set(launch_type.to_owned());
@@ -2689,3 +2694,7 @@ impl DebugManager {
 
 #[cfg(test)]
 mod tests;
+
+/// IDE-side launch argument (never sent to the adapter): the crate a Cargo build's executable is the root of, so a
+/// function breakpoint on `main` means that crate's `main`, not the C `main` rustc generates around it.
+const RUST_CRATE: &str = "__rustCrate";

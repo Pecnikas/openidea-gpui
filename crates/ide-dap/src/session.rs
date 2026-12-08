@@ -48,6 +48,8 @@ pub(crate) struct Session {
     pub debuggees: Mutex<Vec<Child>>,
     /// The terminal a `runInTerminal` program runs in: typed input goes to it.
     pub program: Mutex<Option<ProgramTerminal>>,
+    /// The crate of a Cargo build's executable: a function breakpoint on `main` is sent as `<crate>::main`.
+    pub rust_crate: Option<String>,
     /// The job object over the adapter and everything it started: the program an adapter
     /// like java-debug launches is its child, so a forced stop (and the session's
     /// cleanup) ends the whole tree even when the adapter exited first and the reported
@@ -330,6 +332,7 @@ impl Session {
             adapter_process: Mutex::new(child),
             debuggees: Mutex::new(Vec::new()),
             program: Mutex::new(None),
+            rust_crate: None,
             #[cfg(windows)]
             job: Mutex::new(job),
             configured: AtomicBool::new(false),
@@ -549,7 +552,11 @@ impl Session {
             .iter()
             .map(|&i| {
                 let b = &list[i];
-                let mut v = json!({ "name": b.name });
+                let name = match self.rust_crate.as_deref() {
+                    Some(krate) if b.name.trim() == "main" => format!("{krate}::main"),
+                    _ => b.name.clone(),
+                };
+                let mut v = json!({ "name": name });
                 with_conditions(&mut v, b.condition.as_deref(), b.hit_condition.as_deref());
                 v
             })

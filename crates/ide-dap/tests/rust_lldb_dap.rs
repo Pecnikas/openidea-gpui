@@ -284,3 +284,79 @@ async fn the_toolchains_formatters_show_rust_collections_and_raw_view_turns_them
     manager.stop(s).await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+const WATCH: &str = r#"struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn bump(p: &mut Point) {
+    p.y += 1;
+    p.x += 10;
+}
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    bump(&mut p);
+    bump(&mut p);
+    println!("{} {}", p.x, p.y);
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo and lldb-dap"]
+async fn a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_should() {
+    let _serial = SERIAL.lock().await;
+    let dir = project("watch");
+    std::fs::write(dir.join("src/main.rs"), WATCH).unwrap();
+    let source = dir.join("src/main.rs");
+    let main = FunctionBreakpoint { name: "main".into(), condition: None, hit_condition: None, enabled: true };
+    let (manager, owner, events) = manager();
+    manager.set_function_breakpoints("test", vec![main]).await.unwrap();
+    // The line of the first `bump(&mut p)`, for the watchpoint.
+    let line = Breakpoint { line: 12, condition: None, hit_condition: None, log_message: None, enabled: true };
+    manager.set_breakpoints("test", source.clone(), vec![line]).await.unwrap();
+    manager.start(launch(&dir), owner).await.expect("lldb-dap session starts");
+
+    // `main` is the crate's: the first stop is in `demo::main`, at its first line, not in the C `main` around it.
+    let (s, thread) = events.stopped_after(0).await.expect("stops at main");
+    let top = manager.stack_trace(s, thread).await.unwrap().remove(0);
+    println!("function breakpoint stop: {} line {}", top.name, top.line);
+    assert_eq!((top.name.as_str(), top.line), ("demo::main", 11));
+
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    let (s, thread) = events.stopped_after(seen).await.expect("stops at the line");
+    let frame = manager.stack_trace(s, thread).await.unwrap().remove(0);
+    assert_eq!(frame.line, 12);
+    let p = locals(&manager, s, thread).await.into_iter().find(|v| v.name == "p").expect("p");
+    let info = manager.data_breakpoint_info(s, p.variables_reference, "x".into(), Some(frame.id)).await.unwrap();
+    println!("watch info: {info:?}");
+    let id = info.data_id.expect("p.x can be watched");
+    let watch = DataBreakpoint {
+        data_id: id,
+        access_type: Some("write".into()),
+        condition: None,
+        hit_condition: None,
+        enabled: true,
+    };
+    let states = manager.set_data_breakpoints("test", vec![watch]).await.unwrap();
+    assert!(states[0].verified, "{states:?}");
+    manager.set_breakpoints("test", source.clone(), Vec::new()).await.unwrap();
+
+    // `bump` changes y first, then x: the stop is right after `p.x += 10`.
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    let (s, thread) = events.stopped_after(seen).await.expect("stops when x changes");
+    let top = manager.stack_trace(s, thread).await.unwrap().remove(0);
+    println!("watchpoint stop: {} line {}", top.name, top.line);
+    assert_eq!(top.name, "demo::bump");
+    assert!(matches!(top.line, 7 | 8), "after `p.x += 10`: {}", top.line);
+
+    // Removed, it no longer stops: the program runs to its end.
+    manager.set_data_breakpoints("test", Vec::new()).await.unwrap();
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert!(events.stopped_after(seen).await.is_none(), "no stop once the watchpoint is gone");
+    std::fs::remove_dir_all(&dir).ok();
+}
