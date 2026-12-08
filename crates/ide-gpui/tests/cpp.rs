@@ -1250,3 +1250,68 @@ fn a_lone_c_file_runs_from_its_play_icon_and_debugs_with_a_breakpoint(cx: &mut T
     assert!(dbg.read_with(&rig.cx, |d, _| d.location().unwrap().0.ends_with("hello.c")));
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
 }
+
+const MACROS_CMAKE: &[u8] =
+    b"cmake_minimum_required(VERSION 3.16)\nproject(macros CXX)\nadd_executable(app main.cpp)\n";
+const LIB_H: &[u8] = b"#pragma once\n\ninline int twice(int x) { return 2 * x; }\n";
+const MACROS_MAIN: &[u8] = b"#include \"lib.h\"
+
+#define SQUARE(x) ((x) * (x))
+
+int main() {
+    int nine = SQUARE(3);
+#ifdef NOT_DEFINED
+    nine = twice(nine);
+#endif
+    return nine == 9 ? 0 : 1;
+}
+";
+
+#[gpui_kit::test]
+#[ignore = "needs clangd, cmake and a C++ compiler"]
+fn an_include_opens_on_click_a_macro_shows_its_expansion_and_inactive_code_is_greyed(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton};
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", MACROS_CMAKE), ("main.cpp", MACROS_MAIN), ("lib.h", LIB_H)]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let root = rig.project().canonicalize().unwrap();
+    let (main, lib) = (root.join("main.cpp"), root.join("lib.h"));
+    wait_config(&mut rig, "cmake-application", "app");
+
+    // clangd marks the #ifdef block as inactive code: a comment token in C-family files is drawn greyed out.
+    let view = open_focused(&mut rig, &main);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let s = state.clone();
+    until(&mut rig, "the inactive region", move |cx| {
+        cx.executor().advance_clock(Duration::from_millis(700));
+        s.read_with(cx, |s, _| {
+            s.lsp().semantic_tokens_cache().iter().any(|(r, t)| r.start.line == 7 && t.as_ref() == "comment.inactive")
+        })
+    });
+    let inactive: Vec<u32> = state.read_with(&rig.cx, |s, _| {
+        let tokens = s.lsp().semantic_tokens_cache().iter();
+        tokens.filter(|(_, t)| t.as_ref() == "comment.inactive").map(|(r, _)| r.start.line).collect()
+    });
+    assert!(inactive.iter().all(|l| (6..=8).contains(l)), "only the #ifdef block: {inactive:?}");
+
+    // Show Macro Expansion on the use of SQUARE shows clangd's expansion.
+    select_in(&mut rig, &view, "SQUARE(3)", 2, 0);
+    let v = view.clone();
+    ask_until(&mut rig, "the expansion", ide_gpui::lsp::ShowMacroExpansion, move |cx| {
+        v.read_with(cx, |v, _| v.quick_doc().is_some_and(|(_, t)| t.contains("((3) * (3))")))
+    });
+
+    // Ctrl+click (Cmd+click on macOS) anywhere on the include's path opens the header.
+    let at = text_of(&rig, &view).find("lib.h").unwrap() + 3;
+    let modifiers = rig.cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let (ws, want) = (rig.ws.clone(), lib.clone());
+    let mut clicked = Instant::now() - Duration::from_secs(60);
+    until(&mut rig, "the header", move |cx| {
+        if clicked.elapsed() > Duration::from_secs(3) {
+            let point = state.read_with(cx, |s, _| s.range_to_bounds(&(at..at)).unwrap().center());
+            cx.simulate_mouse_down(point, MouseButton::Left, modifiers);
+            cx.simulate_mouse_up(point, MouseButton::Left, modifiers);
+            clicked = Instant::now();
+        }
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
+    });
+}

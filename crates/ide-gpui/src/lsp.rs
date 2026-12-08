@@ -44,6 +44,7 @@ actions!(
         GotoSuperMethod,
         GotoRelated,
         SwitchHeaderSource,
+        ShowMacroExpansion,
         NextProblem,
         PrevProblem,
         ApplyQuickFix,
@@ -65,6 +66,48 @@ actions!(
 );
 
 /// The host column (UTF-16 units) of byte `offset`.
+/// A C, C++ or Objective-C file (by extension), whose `#include` lines and macros clangd knows.
+pub fn is_c_family(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some(
+            "c" | "cc"
+                | "cpp"
+                | "cxx"
+                | "c++"
+                | "h"
+                | "hh"
+                | "hpp"
+                | "hxx"
+                | "h++"
+                | "ipp"
+                | "inl"
+                | "tpp"
+                | "m"
+                | "mm"
+        )
+    )
+}
+
+/// The byte range of the path of an `#include` / `#import` line, quotes or angle brackets included.
+pub fn include_span(line: &str) -> Option<Range<usize>> {
+    let t = line.trim_start();
+    let rest = t.strip_prefix('#')?.trim_start();
+    let rest = rest
+        .strip_prefix("include_next")
+        .or_else(|| rest.strip_prefix("include"))
+        .or_else(|| rest.strip_prefix("import"))?;
+    let path = rest.trim_start();
+    let close = match path.chars().next()? {
+        '"' => '"',
+        '<' => '>',
+        _ => return None,
+    };
+    let start = line.len() - path.len();
+    let end = path[1..].find(close)? + 2;
+    Some(start..start + end)
+}
+
 pub fn pos_at(text: &Rope, offset: usize) -> Pos {
     let offset = offset.min(text.len());
     let row = text.offset_to_point(offset).row;
@@ -308,6 +351,11 @@ struct Listed {
 impl Provider {
     pub fn view(&self) -> WeakEntity<DocView> {
         self.view.clone()
+    }
+
+    /// Whether the document is C, C++ or Objective-C.
+    pub fn is_c_family(&self, cx: &App) -> bool {
+        self.view.upgrade().is_some_and(|v| is_c_family(&v.read(cx).path))
     }
 
     /// The end of the range Tab replaces for the listed item `item`, when the server gave one (`replaceRangeTab`).
@@ -1301,6 +1349,7 @@ impl DefinitionProvider for Provider {
         });
         let cell = self.definitions.clone();
         let view = self.view.clone();
+        let c_family = self.is_c_family(cx);
         cx.spawn(async move |cx| {
             let found = match ask.await {
                 Ok(found) => found,
@@ -1314,8 +1363,14 @@ impl DefinitionProvider for Provider {
                     return Err(e);
                 }
             };
-            let word = text
-                .word_range(offset)
+            // The whole path of an `#include` line is its link, as clangd's document link is.
+            let row = text.offset_to_point(offset).row;
+            let line_start = text.line_start_offset(row);
+            let line = text.slice(line_start..text.line_end_offset(row)).to_string();
+            let include =
+                c_family.then(|| include_span(&line)).flatten().map(|s| line_start + s.start..line_start + s.end);
+            let word = include
+                .or_else(|| text.word_range(offset))
                 .map(|r| lsp_types::Range::new(text.offset_to_position(r.start), text.offset_to_position(r.end)));
             let links = found
                 .iter()
@@ -1642,9 +1697,21 @@ pub fn server_text(name: &str, status: ServerStatus, message: Option<&str>) -> S
 #[cfg(test)]
 mod tests {
     use super::{
-        PathBuf, Pos, Rope, ServerStatus, Severity, diags_in, offset_of, path_of, pick_item, pos_at, server_text,
-        shift, uri_of,
+        Path, PathBuf, Pos, Rope, ServerStatus, Severity, diags_in, include_span, is_c_family, offset_of, path_of,
+        pick_item, pos_at, server_text, shift, uri_of,
     };
+
+    #[test]
+    fn the_path_of_an_include_line_is_its_link() {
+        let line = "#include \"geo/lib.h\" // the shapes";
+        assert_eq!(include_span(line).map(|r| &line[r]), Some("\"geo/lib.h\""));
+        let line = "  #  include_next <vector>";
+        assert_eq!(include_span(line).map(|r| &line[r]), Some("<vector>"));
+        assert_eq!(include_span("#import <Foundation/Foundation.h>").map(|r| r.len()), Some(25));
+        assert_eq!(include_span("#define INCLUDE \"x\""), None);
+        assert_eq!(include_span("#include MACRO_HEADER"), None);
+        assert!(is_c_family(Path::new("a/lib.hpp")) && !is_c_family(Path::new("a/lib.rs")));
+    }
 
     #[test]
     fn a_picked_row_shows_the_line_and_the_file_not_the_path() {

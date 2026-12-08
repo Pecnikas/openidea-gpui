@@ -69,7 +69,7 @@ const HOVER_DELAY: Duration = Duration::from_millis(500);
 const BULB_DELAY: Duration = Duration::from_millis(500);
 const SIGNATURE_DELAY: Duration = Duration::from_millis(120);
 
-const TOKEN_TYPES: [&str; 11] = [
+const TOKEN_TYPES: [&str; 12] = [
     "keyword",
     "comment",
     "string",
@@ -81,11 +81,14 @@ const TOKEN_TYPES: [&str; 11] = [
     "variable",
     "constant",
     "function.call",
+    // clangd's inactive preprocessor branches (`comment` tokens in C-family files), greyed out as CLion does.
+    "comment.inactive",
 ];
 
-fn token_name(lsp_type: &str, declaration: bool) -> Option<usize> {
+fn token_name(lsp_type: &str, declaration: bool, c_family: bool) -> Option<usize> {
     let name = match lsp_type {
         "keyword" | "modifier" => "keyword",
+        "comment" if c_family => "comment.inactive",
         "comment" => "comment",
         "string" | "regexp" => "string",
         "number" => "number",
@@ -103,11 +106,12 @@ fn token_name(lsp_type: &str, declaration: bool) -> Option<usize> {
 }
 
 /// Host tokens (absolute `[line, utf16 col, utf16 len, type, modifiers]`) as the kit's delta encoding in
-/// character columns. `line` yields the text of a line.
+/// character columns. `line` yields the text of a line; in a C-family file `comment` tokens are inactive code.
 pub fn delta_tokens(
     data: &[u32],
     types: &[String],
     modifiers: &[String],
+    c_family: bool,
     line: impl Fn(u32) -> String,
 ) -> Vec<lsp_types::SemanticToken> {
     let declares: u32 = modifiers
@@ -118,7 +122,9 @@ pub fn delta_tokens(
     let (mut out, mut prev) = (Vec::with_capacity(data.len() / 5), (0u32, 0u32));
     let mut cached: Option<(u32, String)> = None;
     for t in data.chunks_exact(5) {
-        let Some(kind) = types.get(t[3] as usize).and_then(|n| token_name(n, t[4] & declares != 0)) else { continue };
+        let Some(kind) = types.get(t[3] as usize).and_then(|n| token_name(n, t[4] & declares != 0, c_family)) else {
+            continue;
+        };
         if cached.as_ref().is_none_or(|(l, _)| *l != t[0]) {
             cached = Some((t[0], line(t[0])));
         }
@@ -162,6 +168,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
         cx: &mut App,
     ) -> Task<Result<lsp_types::SemanticTokens>> {
         let (provider, slot, text) = (self.provider.clone(), self.slot.clone(), text.clone());
+        let c_family = provider.is_c_family(cx);
         cx.spawn(async move |cx| {
             cx.background_executor().timer(SEMANTIC_DELAY).await;
             let len = text.len();
@@ -181,7 +188,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                         let row = (l as usize).min(text.lines_len().saturating_sub(1));
                         text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string()
                     };
-                    delta_tokens(&tokens.data, &tokens.token_types, &tokens.token_modifiers, line)
+                    delta_tokens(&tokens.data, &tokens.token_types, &tokens.token_modifiers, c_family, line)
                 })
                 .await;
             Ok(lsp_types::SemanticTokens { result_id: None, data })
@@ -927,7 +934,7 @@ mod tests {
         let types = vec!["keyword".to_owned(), "function".to_owned(), "weird".to_owned()];
         // line 1 starts with an emoji: utf16 column 4 is character column 3
         let data = [0, 0, 2, 0, 0, 1, 4, 3, 1, 0, 1, 7, 1, 2, 0, 1, 8, 3, 0, 0];
-        let got = delta_tokens(&data, &types, &[], lines("fn a\n\u{1F600}x foo bar"));
+        let got = delta_tokens(&data, &types, &[], false, lines("fn a\n\u{1F600}x foo bar"));
         let flat: Vec<_> = got.iter().map(|t| (t.delta_line, t.delta_start, t.length, t.token_type)).collect();
         assert_eq!(flat, [(0, 0, 2, 0), (1, 3, 3, 10), (0, 4, 3, 0)]);
     }
@@ -938,9 +945,18 @@ mod tests {
         let mods = vec!["documentation".to_owned(), "declaration".to_owned()];
         // a declaration, a plain call, a macro marked declaration-free
         let data = [0, 0, 1, 0, 2, 0, 2, 1, 0, 0, 0, 4, 1, 1, 0];
-        let got = delta_tokens(&data, &types, &mods, lines("a b c"));
+        let got = delta_tokens(&data, &types, &mods, false, lines("a b c"));
         let kinds: Vec<_> = got.iter().map(|t| TOKEN_TYPES[t.token_type as usize]).collect();
         assert_eq!(kinds, ["function", "function.call", "function.call"]);
+    }
+
+    #[test]
+    fn comments_of_clangd_are_inactive_code_in_c_family_files() {
+        let types = vec!["comment".to_owned()];
+        let kind = |c_family| {
+            TOKEN_TYPES[delta_tokens(&[0, 0, 1, 0, 0], &types, &[], c_family, lines("x"))[0].token_type as usize]
+        };
+        assert_eq!((kind(true), kind(false)), ("comment.inactive", "comment"));
     }
 
     #[test]

@@ -457,6 +457,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
+        a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
         a::<ApplyQuickFix>("Code", "code.applyQuickFix", "Apply Quick Fix"),
         a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),

@@ -1479,9 +1479,17 @@ impl DocView {
             cx.stop_propagation();
             let on_word = {
                 let state = self.state.read(cx);
-                state
-                    .text()
-                    .word_range(offset)
+                let text = state.text();
+                // Anywhere on the path of an `#include` line, quotes and `.h` included.
+                let row = text.offset_to_point(offset).row;
+                let line_start = text.line_start_offset(row);
+                let line = text.slice(line_start..text.line_end_offset(row)).to_string();
+                let include = crate::lsp::is_c_family(&self.path)
+                    .then(|| crate::lsp::include_span(&line))
+                    .flatten()
+                    .map(|s| line_start + s.start..line_start + s.end);
+                include
+                    .or_else(|| text.word_range(offset))
                     .and_then(|word| state.range_to_bounds(&word))
                     .is_some_and(|b| b.contains(&event.position))
             };
@@ -3057,6 +3065,15 @@ impl Render for DocView {
                 if let Some(provider) = this.provider.clone() {
                     let state = this.state.clone();
                     this.hints.show_signature(&provider, &state, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::ShowMacroExpansion, window, cx| {
+                if let Some(provider) = this.provider.clone() {
+                    let (state, view) = (this.state.clone(), cx.entity());
+                    this.quick.close();
+                    window.defer(cx, move |_, cx| {
+                        crate::quickdoc::QuickDoc::open_macro_expansion(view, &provider, &state, cx)
+                    });
                 }
             }))
             .on_action(cx.listener(|this, _: &QuickDocumentation, window, cx| {
