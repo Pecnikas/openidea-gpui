@@ -1085,7 +1085,43 @@ fn edit(
     }
 }
 
+/// Whether every selection's line starts where JSX children do, where `//` is text and a comment is `{/* … */}`.
+fn in_jsx_children(text: &str, sels: &[Sel], language: &str) -> bool {
+    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
+    if !matches!(language, "tsx" | "jsx" | "typescriptreact" | "javascriptreact") {
+        return false;
+    }
+    let lang = ide_core::LanguageId::new(language);
+    let starts: Vec<usize> = sels
+        .iter()
+        .map(|s| {
+            let at = line_start(text, s.range().start);
+            at + leading_ws(&text[at..line_end(text, at)])
+        })
+        .collect();
+    SYNTAX
+        .with_parsed(&lang, text, &|| false, |p| {
+            starts.iter().all(|&at| {
+                let Some(mut node) = p.tree.root_node().descendant_for_byte_range(at, at + 1) else { return false };
+                if node.kind() != "jsx_text" {
+                    while let Some(parent) = node.parent().filter(|n| n.start_byte() == at) {
+                        node = parent;
+                    }
+                    node = match node.parent() {
+                        Some(parent) => parent,
+                        None => return false,
+                    };
+                }
+                matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out> {
+    if in_jsx_children(text, sels, language) {
+        return toggle_block_comment(text, sels, "{/*", "*/}");
+    }
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
         (_, Some((open, close))) => toggle_block_comment(text, sels, open, close),
@@ -1712,6 +1748,20 @@ mod tests {
         let t2 = run(t, &o);
         let o2 = toggle_line_comment(&t2, &[Sel { anchor: 0, head: 8 }], "//").unwrap();
         assert_eq!(run(&t2, &o2), "a\nb\nc");
+    }
+
+    #[test]
+    fn jsx_children_take_a_jsx_comment_and_code_the_line_token() {
+        let jsx = "const v = (\n  <main>\n    <Button />\n  </main>\n);\nconst a = 1;";
+        let at = jsx.find("<Button").unwrap();
+        let o = comment(jsx, &[caret(at)], "typescriptreact", false).unwrap();
+        let commented = run(jsx, &o);
+        assert_eq!(commented, "const v = (\n  <main>\n    {/* <Button /> */}\n  </main>\n);\nconst a = 1;");
+        let o = comment(&commented, &[caret(commented.find("{/*").unwrap())], "tsx", false).unwrap();
+        assert_eq!(run(&commented, &o), jsx);
+        let code = jsx.find("const a").unwrap();
+        let o = comment(jsx, &[caret(code)], "typescriptreact", false).unwrap();
+        assert!(run(jsx, &o).ends_with("//const a = 1;"));
     }
 
     #[test]
