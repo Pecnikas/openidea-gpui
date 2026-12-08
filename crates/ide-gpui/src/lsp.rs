@@ -65,7 +65,6 @@ actions!(
     ]
 );
 
-/// The host column (UTF-16 units) of byte `offset`.
 /// A C, C++ or Objective-C file (by extension), whose `#include` lines and macros clangd knows.
 pub fn is_c_family(path: &Path) -> bool {
     matches!(
@@ -108,6 +107,7 @@ pub fn include_span(line: &str) -> Option<Range<usize>> {
     Some(start..start + end)
 }
 
+/// The host column (UTF-16 units) of byte `offset`.
 pub fn pos_at(text: &Rope, offset: usize) -> Pos {
     let offset = offset.min(text.len());
     let row = text.offset_to_point(offset).row;
