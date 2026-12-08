@@ -548,13 +548,6 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
     }
-    let p = &rc.extras.params;
-    if adapter == "delve"
-        && p.get("goKind").is_some_and(|k| k == "test")
-        && p.get("scope").is_some_and(|s| s == "file")
-    {
-        return unsupported("a single Go test file (debug its package, or a test from the gutter)");
-    }
     None
 }
 
@@ -1115,8 +1108,15 @@ mod tests {
             [("goKind", "test"), ("scope", "directory"), ("target", "./calc")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         let t = launch(&test);
         assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
-        test.extras.params.insert("scope".into(), "file".into());
-        assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+        // A test file is debugged in its package, the tests of the other files skipped (`ide-sdk` `apply_to_debug`).
+        let mut file = rc("go", "go", &["test", "-run", "^TestA$", "calc/calc_test.go"], Some("delve"));
+        file.extras.params = [("goKind", "test"), ("scope", "file"), ("target", "calc/calc_test.go")]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let f = launch_config(&file, "/p").unwrap();
+        assert_eq!((&extra(&f)["mode"], &extra(&f)["__goTargets"]), (&json!("test"), &json!(["calc/calc_test.go"])));
+        assert_eq!(f.args, ["-test.run", "^TestA$"]);
     }
 
     #[test]
