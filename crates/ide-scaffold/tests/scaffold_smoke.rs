@@ -59,7 +59,10 @@ smoke! {
     quarkus: "quarkus", [("dependencies", "io.quarkus:quarkus-rest")], ["./mvnw", "-q", "compile"];
     micronaut: "micronaut", [("type", "DEFAULT"), ("lang", "JAVA"), ("build", "GRADLE"), ("test", "JUNIT")], ["./gradlew", "-q", "compileJava"];
     scala: "scala", [], ["sbt", "compile"];
-    python: "python", [], ["uv", "run", "python", "-c", "pass"];
+    python: "python", [], ["uv", "run", "main.py"];
+    python_venv: "python", [("environment", "venv")], [".venv/bin/python", "main.py"];
+    python_poetry: "python", [("environment", "poetry")], ["poetry", "run", "python", "main.py"];
+    python_none: "python", [("environment", "none")], ["python3", "main.py"];
     django: "django", [], ["uv", "run", "python", "manage.py", "check"];
     fastapi: "fastapi", [], ["uv", "run", "python", "-c", "import main"];
     flask: "flask", [], ["uv", "run", "python", "-c", "import app"];
@@ -99,6 +102,57 @@ smoke! {
     elixir: "elixir", [], ["mix", "compile"];
     phoenix: "phoenix", [("database", "none")], [];
     haskell: "haskell", [], ["cabal", "build"];
+}
+
+/// What `argv` prints in `dir`; panics when it fails.
+fn output(dir: &Path, argv: &[&str]) -> String {
+    let out = Command::new(argv[0]).args(&argv[1..]).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "`{}` failed: {}", argv.join(" "), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// New Project › Python with each environment: the sample prints its greeting, the environment's
+/// scripts point into the project folder (not the staging folder it was made in), and without
+/// an environment the base interpreter becomes the project interpreter.
+#[cfg(unix)]
+#[test]
+#[ignore]
+fn python_environments_run_the_sample_from_the_project_folder() {
+    for environment in ["uv", "venv", "poetry", "none"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let req = CreateRequest {
+            generator: "python".into(),
+            location: tmp.path().to_path_buf().into(),
+            name: "Hello App".into(),
+            git: true,
+            values: [("environment".to_owned(), environment.to_owned())].into_iter().collect(),
+        };
+        let dir =
+            create(&req, &CancellationToken::new(), &|_| {}).unwrap_or_else(|e| panic!("{environment}: {}", e.message));
+        assert_eq!(dir, tmp.path().join("Hello App"));
+        assert!(dir.join(".git").is_dir() && dir.join("main.py").is_file(), "{environment}");
+        let leftovers: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(leftovers, ["Hello App"], "{environment}: no staging folder is left");
+        let python = dir.join(".venv/bin/python");
+        let run: Vec<&str> = match environment {
+            "uv" => vec!["uv", "run", "main.py"],
+            "none" => vec!["python3", "main.py"],
+            _ => vec![python.to_str().unwrap(), "main.py"],
+        };
+        assert_eq!(output(&dir, &run), "Hello from hello-app!\n", "{environment}");
+        if environment == "none" {
+            assert!(!dir.join(".venv").exists());
+            let settings = std::fs::read_to_string(dir.join(".openidea/settings.toml")).unwrap();
+            let table: toml::Table = toml::from_str(&settings).unwrap();
+            let interpreter = table["languages"]["python"]["interpreter"].as_str().unwrap();
+            assert!(Path::new(interpreter).is_absolute() && Path::new(interpreter).is_file(), "{settings}");
+            continue;
+        }
+        let activate = std::fs::read_to_string(dir.join(".venv/bin/activate")).unwrap();
+        let venv = dir.join(".venv");
+        assert!(activate.contains(venv.to_str().unwrap()), "{environment}: activate names {}", venv.display());
+        assert!(!activate.contains(".openidea-new-"), "{environment}: activate names the staging folder");
+    }
 }
 
 /// Every generator has a smoke test.

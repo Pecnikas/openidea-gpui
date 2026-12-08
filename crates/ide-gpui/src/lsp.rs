@@ -284,6 +284,8 @@ pub struct Provider {
     pub templates_only: Cell<bool>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
+    /// A Python document: pytest fixtures are asked for besides the server.
+    python: bool,
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -369,9 +371,11 @@ impl Provider {
         }
     }
 
+    /// `python`: the document is Python (its language never changes once open).
     pub fn new(
         view: WeakEntity<DocView>,
         doc: DocId,
+        python: bool,
         backend: Backend,
         intel: Entity<Intel>,
         debugger: Entity<crate::debug::Debugger>,
@@ -395,6 +399,7 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             only: Cell::new(None),
+            python,
         })
     }
 
@@ -580,6 +585,32 @@ fn template_item(row: &crate::templates::Row, text: &Rope, offset: usize) -> Com
         deprecated: false,
         insert_text: row.snippet.clone(),
         is_snippet: true,
+        replace_range: Some(range),
+        replace_range_tab: None,
+        additional_edits: Vec::new(),
+        commit_characters: Vec::new(),
+        data: None,
+        command: None,
+        server: ide_core::ServerId(0),
+    }
+}
+
+/// A plain name that replaces the word before the caret, with `description` (its file) beside it.
+fn named_item(name: &str, description: &str, text: &Rope, offset: usize) -> CompletionItem {
+    let range = ide_core::Range { start: pos_at(text, word_start(text, offset)), end: pos_at(text, offset) };
+    CompletionItem {
+        label: name.to_owned(),
+        label_detail: None,
+        label_description: Some(description.to_owned()).filter(|d| !d.is_empty()),
+        detail: None,
+        kind: Some(ide_lsp::types::CompletionKind::Variable),
+        documentation: None,
+        sort_text: None,
+        filter_text: None,
+        preselect: false,
+        deprecated: false,
+        insert_text: name.to_owned(),
+        is_snippet: false,
         replace_range: Some(range),
         replace_range_tab: None,
         additional_edits: Vec::new(),
@@ -838,6 +869,12 @@ impl CompletionProvider for Provider {
                 ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await
             })
         });
+        let at_fixture = self.python && crate::python::maybe_fixture_slot(&text_before(&text, offset));
+        let fixtures = (at_fixture && !only_templates).then(|| {
+            self.ask(&Slot::default(), text.len(), cx, move |host, w, _, doc| async move {
+                Ok(crate::python::fixture_completions(&host, &w, doc, pos).await)
+            })
+        });
         let parens = self.parens();
         let docs_on =
             ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window).editor.completion.show_documentation;
@@ -850,9 +887,13 @@ impl CompletionProvider for Provider {
                 None => Ok(ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }),
             };
             let rows = template_rows(&view, &config, &text, offset, only_templates, cx);
+            let fixtures = match fixtures {
+                Some(task) => task.await.unwrap_or_default(),
+                None => Vec::new(),
+            };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -864,6 +905,12 @@ impl CompletionProvider for Provider {
             let mut all: Vec<(i32, String, CompletionItem)> =
                 std::mem::take(&mut list.items).into_iter().map(|i| (0, typed.clone(), i)).collect();
             all.extend(rows.iter().map(|r| (r.boost, r.typed.clone(), template_item(r, &text, offset))));
+            // Nearest first, as pytest picks them, and ahead of the server's names.
+            let n = fixtures.len() as i32;
+            let fixture = |(i, (name, place)): (usize, &(String, String))| {
+                (50 + n - i as i32, typed.clone(), named_item(name, place, &text, offset))
+            };
+            all.extend(fixtures.iter().enumerate().map(fixture));
             list.items = rank(all);
             let extras: Vec<Extra> = list
                 .items
@@ -1060,10 +1107,15 @@ impl DefinitionProvider for Provider {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
         let (text, pos) = (text.clone(), pos_at(text, offset));
+        let python = self.python;
         if let Some(link) = self.go_mod_folder(&text, offset, cx) {
             return Task::ready(Ok(vec![link]));
         }
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
+            // A pytest fixture's name leads to the fixture pytest uses; the server sees a parameter.
+            if python && let Some((_, fixture)) = crate::python::fixture_definition(&host, &w, doc, pos).await {
+                return Ok(vec![fixture]);
+            }
             ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await
         });
         let cell = self.definitions.clone();
@@ -1209,21 +1261,7 @@ impl Intel {
                 if is_gradle_script(path) {
                     return;
                 }
-                let path = path.to_path_buf();
-                let by_source = self.diagnostics.entry(path.clone()).or_default();
-                if items.is_empty() {
-                    by_source.remove(source);
-                } else {
-                    by_source.insert(source.clone(), items.clone());
-                }
-                if by_source.is_empty() {
-                    self.diagnostics.remove(&path);
-                    self.tally.remove(&path);
-                } else {
-                    let tally = tally_of(&self.diagnostics_for(&path));
-                    self.tally.insert(path.clone(), tally);
-                }
-                cx.emit(IntelEvent::Diagnostics(path));
+                return self.publish(path.to_path_buf(), source, items.clone(), cx);
             }
             IdeEvent::LanguageServer { server, name, label, status, message } => {
                 if matches!(status, ServerStatus::Missing | ServerStatus::Misconfigured) {
@@ -1247,6 +1285,25 @@ impl Intel {
             IdeEvent::SettingsChanged { .. } => return self.reload_profile(cx),
             _ => return,
         }
+        cx.notify();
+    }
+
+    /// Replaces what `source` reports for `path`: the host's producers, and checks the app runs itself.
+    pub fn publish(&mut self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut Context<Self>) {
+        let by_source = self.diagnostics.entry(path.clone()).or_default();
+        if items.is_empty() {
+            by_source.remove(source);
+        } else {
+            by_source.insert(source.to_owned(), items);
+        }
+        if by_source.is_empty() {
+            self.diagnostics.remove(&path);
+            self.tally.remove(&path);
+        } else {
+            let tally = tally_of(&self.diagnostics_for(&path));
+            self.tally.insert(path.clone(), tally);
+        }
+        cx.emit(IntelEvent::Diagnostics(path));
         cx.notify();
     }
 

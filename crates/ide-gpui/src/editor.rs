@@ -150,6 +150,8 @@ pub struct DocView {
     note: Option<&'static str>,
     /// A library class opened from a language server: its origin and what the banner offers.
     pub library: Option<Library>,
+    /// A Python manifest: what its requirements check found (`requirements.rs`).
+    pub requirements: Option<Entity<crate::requirements::Requirements>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     edits: u64,
     /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
@@ -275,7 +277,7 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Services { backend, intel, breakpoints, bookmarks, debugger, recovery } = services;
+        let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements } = services;
         let plain = info.too_large || info.large;
         let language = info.language.0.clone();
         let language_id = language.clone();
@@ -309,13 +311,34 @@ impl DocView {
         if info.read_only || info.too_large {
             state.update(cx, |state, cx| state.set_readonly(true, cx));
         }
-        let provider = (!plain)
-            .then(|| Provider::new(cx.weak_entity(), info.id, backend.clone(), intel.clone(), debugger.clone()));
+        let python = language == "python";
+        let provider = (!plain).then(|| {
+            Provider::new(cx.weak_entity(), info.id, python, backend.clone(), intel.clone(), debugger.clone())
+        });
         if let Some(provider) = &provider {
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, state);
             });
+        }
+        let requirements = (provider.is_some() && crate::requirements::is_manifest(&info.path)).then_some(requirements);
+        if let Some(r) = &requirements {
+            let fixes = crate::requirements::Fixes {
+                requirements: r.clone(),
+                path: info.path.to_path_buf(),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+        }
+        if provider.is_some() && crate::pyintent::applies(&info.path) {
+            let intentions = crate::pyintent::Intentions {
+                backend: backend.clone(),
+                intel: intel.clone(),
+                path: info.path.to_path_buf(),
+                view: cx.weak_entity(),
+            };
+            // Ahead of the servers' actions, as PyCharm lists Create function before a suppression comment.
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(intentions)));
         }
         let hints = Hints::new();
         let find = crate::find::Find::new(&state, window, cx);
@@ -338,7 +361,7 @@ impl DocView {
             )
         });
         let events = backend.events.clone();
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&debugger, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -365,6 +388,12 @@ impl DocView {
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.observe_global::<gpui_kit::component::Theme>(|this, cx| Self::fold_chip(&this.state, cx)),
         ];
+        if let Some(r) = &requirements {
+            subscriptions.push(
+                cx.subscribe(r, |this, _, _: &crate::requirements::RequirementsEvent, cx| this.check_requirements(cx)),
+            );
+            subscriptions.push(cx.observe(r, |_, _, cx| cx.notify()));
+        }
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
@@ -379,6 +408,7 @@ impl DocView {
             line_ending: info.line_ending.name().to_owned(),
             read_only: info.read_only || info.too_large,
             library: None,
+            requirements,
             edits: 0,
             edits_at_save: 0,
             tidy_due: false,
@@ -468,6 +498,7 @@ impl DocView {
         };
         this.refresh_diags(cx);
         decor::open(&mut this, cx);
+        this.check_requirements(cx);
         this
     }
 
@@ -686,6 +717,28 @@ impl DocView {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Checks a Python manifest's requirements against the project interpreter.
+    pub fn check_requirements(&mut self, cx: &mut Context<Self>) {
+        let (Some(r), Some(provider)) = (self.requirements.clone(), self.provider.clone()) else { return };
+        let text = self.state.read(cx).text().to_string();
+        let path = self.path.clone();
+        r.update(cx, |r, cx| r.check(path, &provider, text, cx));
+    }
+
+    /// Installs requirements of this manifest into `python`; failures end in one notification.
+    pub fn install_requirements(&mut self, python: PathBuf, wanted: Vec<String>, cx: &mut Context<Self>) {
+        let Some(r) = self.requirements.clone() else { return };
+        let task = r.update(cx, |r, cx| r.install(python, wanted, cx));
+        cx.spawn(async move |this, cx| {
+            let failures = task.await;
+            if !failures.is_empty() {
+                let text = format!("Cannot install package requirements:\n{}", failures.join("\n"));
+                this.update(cx, |this, cx| this.say(Level::Error, text, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn say(&self, level: Level, text: String, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.notify(level, text, cx));
     }
@@ -704,8 +757,14 @@ impl DocView {
         let intel = self.intel.clone();
         let word = self.word(cx);
         let origin = (self.path.clone(), lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor()));
+        let python = self.language == "python";
         self.ask(
-            |host, w, id, doc, pos| async move { hints::references(&host, &w, id, doc, pos, false).await },
+            move |host, w, id, doc, pos| async move {
+                match python {
+                    true => crate::python::references(&host, &w, id, doc, pos, false).await,
+                    false => hints::references(&host, &w, id, doc, pos, false).await,
+                }
+            },
             move |this, found, _, cx| {
                 if found.locations.is_empty() {
                     return this.say(Level::Info, format!("No references to {word}"), cx);
@@ -942,9 +1001,13 @@ impl DocView {
     fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
+        let python = self.language == "python";
         self.ask(
-            |host, w, id, doc, pos| async move {
-                let found = hints::references(&host, &w, id, doc, pos, true).await?;
+            move |host, w, id, doc, pos| async move {
+                let found = match python {
+                    true => crate::python::references(&host, &w, id, doc, pos, true).await?,
+                    false => hints::references(&host, &w, id, doc, pos, true).await?,
+                };
                 Ok(hints::usage_items(&found.locations))
             },
             move |this, items, _, cx| match items.len() {
@@ -1147,21 +1210,38 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let python = self.language == "python";
         self.ask_at(
             at,
             move |host, w, id, doc, pos| async move {
-                let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
-                let (files, incomplete) = (renamed.edit.files.len(), renamed.incomplete);
-                ide_host::ops::lsp::apply_workspace_edit(&host, &w, renamed.edit).await?;
-                Ok((files, incomplete))
+                use crate::python::FixtureRename;
+                let fixture = match python {
+                    true => crate::python::rename_fixture(&host, &w, id, doc, pos, name.clone()).await?,
+                    false => None,
+                };
+                let (edit, note) = match fixture {
+                    Some(FixtureRename::Refused(why)) => return Ok(Err(why)),
+                    Some(FixtureRename::Edit(edit, note)) => (edit, note.map(|n| format!("; {n}"))),
+                    None => {
+                        let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
+                        let note = renamed.incomplete.map(|_| "; some usages could not be checked (a language server was not ready or too many files), review the rest".to_owned());
+                        (renamed.edit, note)
+                    }
+                };
+                let files = edit.files.len();
+                ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
+                Ok(Ok((files, note)))
             },
-            |this, (files, incomplete), _, cx| {
-                let note = incomplete.map_or("", |_| "; some usages could not be checked (a language server was not ready or too many files), review the rest");
-                this.say(
-                    Level::Info,
-                    format!("Renamed in {files} file(s); open files without unsaved changes were saved{note}"),
-                    cx,
-                )
+            |this, done, _, cx| match done {
+                Ok((files, note)) => {
+                    let note = note.unwrap_or_default();
+                    this.say(
+                        Level::Info,
+                        format!("Renamed in {files} file(s); open files without unsaved changes were saved{note}"),
+                        cx,
+                    )
+                }
+                Err(why) => this.say(Level::Error, why, cx),
             },
             window,
             cx,
@@ -2340,6 +2420,7 @@ impl DocView {
                     Ok(()) => {
                         (self.conflict, self.gone) = (None, false);
                         self.base = self.save_base.take().or(self.base);
+                        self.check_requirements(cx);
                         if self.path.file_name().is_some_and(|n| n == "go.mod") && self.edits != self.edits_at_save {
                             self.tidy_due = true;
                         }
@@ -2832,6 +2913,7 @@ impl Render for DocView {
                 }
             }))
             .children(note)
+            .children(self.requirements.clone().and_then(|r| crate::requirements::banner(&r, &self.path, cx)))
             .children(gone)
             .children(bar)
             .children(tidy)

@@ -155,23 +155,6 @@ fn go(text: &str, rel: &str) -> Vec<Target> {
     crate::gotargets::targets(text).into_iter().filter(|t| t.kind != Kind::Test || test_file).collect()
 }
 
-fn python(text: &str) -> Vec<Target> {
-    let mut out = Vec::new();
-    for (row, l) in text.lines().enumerate() {
-        let t = l.trim_start();
-        let row = row as u32;
-        let t = t.strip_prefix("async ").unwrap_or(t);
-        if let Some(name) = t.strip_prefix("def ").and_then(ident).filter(|n| n.starts_with("test")) {
-            out.push(Target { row, kind: Kind::Test, name: name.into(), path: Vec::new() });
-        } else if let Some(name) = t.strip_prefix("class ").and_then(ident).filter(|n| n.starts_with("Test")) {
-            out.push(Target { row, kind: Kind::Suite, name: name.into(), path: Vec::new() });
-        } else if l.starts_with("if __name__") && l.contains("__main__") {
-            out.push(Target { row, kind: Kind::Main, name: "main".into(), path: Vec::new() });
-        }
-    }
-    out
-}
-
 fn indent_of(line: &str) -> usize {
     line.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum()
 }
@@ -507,7 +490,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
         Some("go") => go(text, rel),
-        Some("py") => python(text),
+        Some("py") => crate::python::targets(text),
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) => js(text),
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
         Some("rb")
@@ -724,22 +707,10 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                     ("go", "go", args, true, Some(dir))
                 }
             },
-            "py" => match target.kind {
-                Kind::Main => ("python", "python3", vec![file.to_string_lossy().into_owned()], false, Some(dir)),
-                _ => (
-                    "pytest",
-                    "python3",
-                    vec![
-                        "-m".into(),
-                        "pytest".into(),
-                        file.to_string_lossy().into_owned(),
-                        "-k".into(),
-                        target.name.clone(),
-                    ],
-                    true,
-                    Some(dir),
-                ),
-            },
+            "py" => {
+                let text = std::fs::read_to_string(file).unwrap_or_default();
+                return crate::python::target_config(target, file, rel, &text);
+            }
             "ts" | "mts" | "cts" if is_script(target) => return script_config(target, file, rel),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
                 let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
@@ -930,7 +901,10 @@ mod tests {
             "t.py",
             "class TestX:\n    def test_a(self):\n        pass\n\nif __name__ == \"__main__\":\n    pass\n",
         );
-        assert_eq!(summary(&py), [(0, Kind::Suite, "".into()), (1, Kind::Test, "".into()), (4, Kind::Main, "".into())]);
+        assert_eq!(
+            summary(&py),
+            [(0, Kind::Suite, "TestX".into()), (1, Kind::Test, "TestX::test_a".into()), (4, Kind::Main, "".into())]
+        );
         assert!(find("a.txt", "fn main() {}").is_empty());
     }
 

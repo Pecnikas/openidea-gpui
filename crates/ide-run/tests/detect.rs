@@ -671,6 +671,16 @@ fn python_projects() {
     let dir = project(&[("setup.cfg", "[tool:pytest]\ntestpaths = tests\n")]);
     assert_eq!(cmdline(find(&detect(dir.path()), "pytest")), "pytest");
 
+    let dir = project(&[
+        ("pyproject.toml", "[project]\nname = \"t\"\n\n[project.scripts]\ntasks = \"tasks.cli:main\"\nbad = \"x\"\n"),
+        ("src/tasks/cli.py", ""),
+    ]);
+    let c = detect(dir.path());
+    let script = find(&c, "python:script:tasks");
+    assert_eq!((script.name.as_str(), script.kind.as_str()), ("tasks", "python"));
+    assert_eq!(script.args, ["-c", "import sys; sys.path[:0] = ['src']; from tasks.cli import main; sys.exit(main())"]);
+    assert!(!c.iter().any(|c| c.id == "python:script:bad"));
+
     let dir = project(&[("requirements.txt", "requests\n"), ("app/__main__.py", "")]);
     let c = detect(dir.path());
     assert_eq!(ids(&c), ["python:module:app"]);

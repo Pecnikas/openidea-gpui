@@ -73,6 +73,7 @@ pub struct Services {
     pub bookmarks: Entity<crate::bookmarks::Bookmarks>,
     pub debugger: Entity<Debugger>,
     pub recovery: Recovery,
+    pub requirements: Entity<crate::requirements::Requirements>,
 }
 
 type QuitHook = Rc<dyn Fn(&mut App)>;
@@ -119,6 +120,9 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    PythonPackages,
+    PythonConsole,
+    Plots,
     MergeRequests,
     Pipelines,
     Actions,
@@ -127,7 +131,7 @@ pub enum ToolId {
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 17] = [
+    pub const ALL: [ToolId; 20] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -139,10 +143,13 @@ impl ToolId {
         ToolId::Debug,
         ToolId::Problems,
         ToolId::Todo,
+        ToolId::PythonPackages,
+        ToolId::PythonConsole,
         ToolId::Git,
         ToolId::MergeRequests,
         ToolId::Pipelines,
         ToolId::Hierarchy,
+        ToolId::Plots,
         ToolId::Actions,
         ToolId::PullRequests,
     ];
@@ -157,6 +164,9 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::PythonPackages => "Python Packages",
+            ToolId::PythonConsole => "Python Console",
+            ToolId::Plots => "Plots",
             ToolId::Pipelines => "Pipelines",
             ToolId::MergeRequests => "Merge Requests",
             ToolId::Actions => "GitHub Actions",
@@ -179,7 +189,7 @@ impl ToolId {
     }
 
     pub fn is_right(self) -> bool {
-        self == ToolId::Hierarchy
+        matches!(self, ToolId::Hierarchy | ToolId::Plots)
     }
 
     /// The icon of the tool window's stripe button.
@@ -193,6 +203,9 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::PythonPackages => "package",
+            ToolId::PythonConsole => "file-python",
+            ToolId::Plots => "image",
             ToolId::Pipelines => "toolwindow-services",
             ToolId::MergeRequests => "branch",
             ToolId::Actions => "github",
@@ -227,8 +240,16 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Pipelines | ToolId::MergeRequests => None,
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Actions | ToolId::PullRequests => None,
+            ToolId::Build
+            | ToolId::Hierarchy
+            | ToolId::Todo
+            | ToolId::PythonPackages
+            | ToolId::PythonConsole
+            | ToolId::Plots
+            | ToolId::Pipelines
+            | ToolId::MergeRequests
+            | ToolId::Actions
+            | ToolId::PullRequests => None,
         }
     }
 }
@@ -314,6 +335,7 @@ pub struct Workspace {
     window_place: Option<[f32; 4]>,
     /// The project whose editor session is kept up to date; none while it loads.
     session_root: Option<PathBuf>,
+    new_project: Option<Entity<crate::newproject::NewProjectDialog>>,
     session_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
@@ -345,6 +367,7 @@ impl Workspace {
             bookmarks: bookmarks.clone(),
             debugger: debugger.clone(),
             recovery: Recovery::new(backend.store.clone()),
+            requirements: cx.new(|cx| crate::requirements::Requirements::new(backend.clone(), intel.clone(), cx)),
         };
         let recovery = services.recovery.clone();
         let weak = cx.entity().downgrade();
@@ -442,6 +465,14 @@ impl Workspace {
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
             (
+                ToolId::PythonPackages,
+                cx.new(|cx| {
+                    let (b, e, o) = (backend.clone(), editors.clone(), overlay.clone());
+                    crate::pypackages::PackagesPanel::new(b, e, o, weak.clone(), window, cx)
+                })
+                .into(),
+            ),
+            (
                 ToolId::MergeRequests,
                 cx.new(|cx| crate::gitlab::mr::MrPanel::new(gitlab.clone(), git.clone(), window, cx)).into(),
             ),
@@ -454,6 +485,14 @@ impl Workspace {
                 })
                 .into(),
             ),
+            (
+                ToolId::PythonConsole,
+                cx.new(|cx| {
+                    crate::pyconsole::ConsolePanel::new(backend.clone(), editors.clone(), weak.clone(), window, cx)
+                })
+                .into(),
+            ),
+            (ToolId::Plots, cx.new(|cx| crate::plots::PlotsPanel::new(backend.clone(), weak.clone(), cx)).into()),
             (
                 ToolId::Actions,
                 cx.new(|cx| crate::github::actions::ActionsPanel::new(git.clone(), backend.clone(), cx)).into(),
@@ -575,6 +614,7 @@ impl Workspace {
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
+                WelcomeEvent::NewPythonProject => this.new_python_project(window, cx),
                 WelcomeEvent::Clone => {
                     this.get_from_vcs(window, cx);
                 }
@@ -767,6 +807,7 @@ impl Workspace {
             window_place: None,
             bottom: None,
             session_root: None,
+            new_project: None,
             session_task: None,
             _subscriptions: subscriptions,
             gfx: crate::gfx::Quiet::default(),
@@ -2127,6 +2168,63 @@ impl Workspace {
         });
     }
 
+    /// The New Python Project dialog while it is open.
+    pub fn new_project_dialog(&self) -> Option<&Entity<crate::newproject::NewProjectDialog>> {
+        self.new_project.as_ref()
+    }
+
+    /// Opens New Python Project; the project it creates opens in this window, as Open Folder does.
+    pub fn new_python_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::newproject::{NewProjectDialog, NewProjectEvent};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::component::dialog::DialogFooter;
+        if self.new_project.is_some() {
+            return;
+        }
+        let location = self
+            .project
+            .as_ref()
+            .and_then(|p| p.root.parent().map(Path::to_path_buf))
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let backend = self.backend.clone();
+        let dialog = cx.new(|cx| NewProjectDialog::new(backend, location, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &NewProjectEvent, window, cx| match event {
+            NewProjectEvent::Created(root) => {
+                this.new_project = None;
+                window.close_dialog(cx);
+                this.open_project(root.clone(), Some(root.join("main.py")).filter(|f| f.is_file()), window, cx);
+            }
+        })
+        .detach();
+        self.new_project = Some(dialog.clone());
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |d, _, cx| {
+            let (create, cancel, close) = (dialog.clone(), dialog.clone(), this.clone());
+            let busy = dialog.read(cx).busy();
+            d.title("New Python Project")
+                .child(dialog.clone())
+                .on_close(move |_, _, cx| {
+                    cancel.update(cx, |d, cx| d.cancel(cx));
+                    close.update(cx, |w, _| w.new_project = None).ok();
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("newproject-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("newproject-create")
+                                .primary()
+                                .label(if busy { "Creating\u{2026}" } else { "Create" })
+                                .on_click(move |_, _, cx| create.update(cx, |d, cx| d.create(cx))),
+                        ),
+                )
+        });
+    }
+
     /// File › Get from Version Control…: clones a repository and opens it here.
     pub fn get_from_vcs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::clone::CloneDialog> {
         let dialog = crate::clone::open_clone(self.backend.clone(), crate::forge::all(), window, cx);
@@ -2486,6 +2584,18 @@ impl Workspace {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
     }
 
+    pub fn python_packages(&self) -> Entity<crate::pypackages::PackagesPanel> {
+        self.panel(ToolId::PythonPackages).downcast().expect("the Python packages panel")
+    }
+
+    pub fn python_console(&self) -> Entity<crate::pyconsole::ConsolePanel> {
+        self.panel(ToolId::PythonConsole).downcast().expect("the Python console panel")
+    }
+
+    pub fn plots(&self) -> Entity<crate::plots::PlotsPanel> {
+        self.panel(ToolId::Plots).downcast().expect("the Plots panel")
+    }
+
     pub fn actions(&self) -> Entity<crate::github::actions::ActionsPanel> {
         self.panel(ToolId::Actions).downcast().expect("the GitHub Actions panel")
     }
@@ -2619,6 +2729,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ReplaceInFiles, window, cx| this.find_in_files(true, window, cx)))
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.browse(window, cx)))
             .on_action(cx.listener(|this, _: &OpenInNewWindow, window, cx| this.browse_new_window(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::newproject::NewPythonProject, window, cx| {
+                this.new_python_project(window, cx)
+            }))
             .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
                 window.defer(cx, |_, cx| {
                     Workspace::open_new(None, cx);

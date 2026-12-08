@@ -8237,7 +8237,6 @@
   "A Composer project with PSR-4 autoloading.": "使用 PSR-4 自動載入的 Composer 專案。",
   "Namespace:": "名稱空間:",
   "Generating the autoloader": "正在產生自動載入器",
-  "A Python project managed by uv.": "由 uv 管理的 Python 專案。",
   "Packaged application": "打包的應用",
   "Creating the virtual environment": "正在建立虛擬環境",
   "A Quarkus application from code.quarkus.io.": "用 code.quarkus.io 建立的 Quarkus 應用。",

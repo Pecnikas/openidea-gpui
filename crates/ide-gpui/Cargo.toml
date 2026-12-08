@@ -36,6 +36,7 @@ libc = "0.2"
 jiff.workspace = true
 ide-tools = { path = "../ide-tools" }
 ide-sdk.workspace = true
+ide-scaffold.workspace = true
 ide-vcs.workspace = true
 ide-vfs.workspace = true
 ide-workspace.workspace = true

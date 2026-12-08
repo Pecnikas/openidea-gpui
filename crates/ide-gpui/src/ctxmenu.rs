@@ -31,7 +31,7 @@ impl Entry {
     }
 }
 
-pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
+pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
     let mut v = vec![item("Show Context Actions", Box::new(ToggleCodeActions)), Entry::Sep];
     if selection {
@@ -98,6 +98,13 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
             item("Show History for Selection", Box::new(GitShowHistoryForSelection)),
         ],
     ));
+    if python {
+        v.push(Entry::Sep);
+        v.push(item(
+            "Execute Selection in Python Console",
+            Box::new(crate::pyconsole::ExecuteSelectionInPythonConsole),
+        ));
+    }
     v
 }
 
@@ -216,7 +223,8 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
         Menu::Text(at) => {
             let selection = !view.state.read(cx).selected_range().is_empty();
             let focus = view.state.read(cx).focus_handle(cx);
-            let mut list = entries(selection, view.read_only);
+            let python = view.language == "python";
+            let mut list = entries(selection, view.read_only, python);
             list.extend(file_entries(&view.path));
             (at, rows(list, window, &focus, &mut actions), "editor-menu")
         }
