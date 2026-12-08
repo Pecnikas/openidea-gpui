@@ -806,15 +806,31 @@ fn last_permission(a: &AgentRig) -> Option<String> {
     })
 }
 
+/// Types `text` in the composer and sends it with Cmd+Enter, the focus staying there.
+fn send_typed(a: &mut AgentRig, text: &str) {
+    a.type_text("");
+    a.type_keys(text);
+    a.cx().simulate_keystrokes("cmd-enter");
+    assert!(a.composer_text().is_empty(), "the message is taken");
+}
+
+/// Waits out the moment after a request appears, when keys don't answer it yet.
+fn past_key_grace(a: &mut AgentRig) {
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    a.cx().run_until_parked();
+}
+
 /// #252: the pending request is pinned above the composer and answered from the keyboard; Command Rules allow or block
 /// the agent's shell command without asking.
 #[gpui_kit::test]
 fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
     a.new_task("slow 60");
 
-    // Pinned below the conversation, which scrolls on its own; Enter allows once.
-    a.send("Say hi");
+    // Pinned below the conversation, which scrolls on its own, and focused as it came from the composer; Enter allows
+    // once.
+    send_typed(&mut a, "Say hi");
     a.wait("the permission request", asking);
     rig::refresh(a.cx());
     let timeline = a.cx().debug_bounds("agent-timeline").expect("the conversation");
@@ -828,14 +844,16 @@ fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAp
     });
     rig::refresh(a.cx());
     assert_eq!(a.cx().debug_bounds("agent-pending"), Some(pinned), "the request stays put while the timeline scrolls");
+    past_key_grace(&mut a);
     a.cx().simulate_keystrokes("enter");
     a.settled("the allowed turn");
     assert!(said(&a, "Done."), "{:?}", a.replies());
     assert_eq!(last_permission(&a).as_deref(), Some("Allow"));
 
     // Escape rejects.
-    a.send("Say hi");
+    send_typed(&mut a, "Say hi");
     a.wait("the second request", asking);
+    past_key_grace(&mut a);
     a.cx().simulate_keystrokes("escape");
     a.settled("the denied turn");
     assert!(said(&a, "denied"), "{:?}", a.replies());
@@ -1223,6 +1241,7 @@ fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut T
     });
     assert!(probe(&a, "workspace::hand").is_some_and(|r| !r.ok), "{:?}", probe(&a, "workspace::hand"));
     click(a.cx(), "agent-mcp-toggle-workspace::hand");
+    a.answer(None, "Approve and Enable");
     a.wait("the approval", |p| p.mcp_servers().iter().any(|s| s.name == "hand" && !s.unapproved && s.enabled));
     click(a.cx(), "agent-mcp-test-workspace::hand");
     a.wait("the second probe", |p| {
@@ -1559,6 +1578,27 @@ fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppCo
     a.rig.until("the SKILL.md tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
 }
 
+/// Scrolls `page` until `selector` is inside it.
+fn reveal(a: &mut AgentRig, page: &str, selector: &str) {
+    let page: &'static str = Box::leak(page.to_owned().into_boxed_str());
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    for _ in 0..20 {
+        rig::refresh(a.cx());
+        let (Some(view), Some(target)) = (a.cx().debug_bounds(page), a.cx().debug_bounds(selector)) else {
+            panic!("{page} and {selector} are on screen")
+        };
+        if target.bottom() <= view.bottom() {
+            return;
+        }
+        a.cx().simulate_event(ScrollEvent {
+            position: view.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            ..Default::default()
+        });
+    }
+    panic!("{selector} scrolled into {page}");
+}
+
 /// #262: Agent Settings › Memory lists the project's `AGENTS.md` and sets it Off in the workspace's settings; Add
 /// Memory… writes a Claude rule that is then listed; the auto-memory policy is set for the workspace; an agent's
 /// learned note is promoted into `AGENTS.md`, and another is deleted.
@@ -1655,6 +1695,7 @@ fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) 
     let build_key = entry_key(&build.entry.id);
     click(a.cx(), "agent-memory-tab-auto");
     click(a.cx(), &format!("agent-memory-expand-{build_key}"));
+    reveal(&mut a, "agent-memory-page", &format!("agent-memory-promote-{build_key}"));
     click(a.cx(), &format!("agent-memory-promote-{build_key}"));
     click(a.cx(), "agent-memory-promote-remove");
     click(a.cx(), "agent-memory-promote-run");
@@ -1667,6 +1708,7 @@ fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) 
     let stale = find(&a, "stale.md").expect("the other note is listed");
     let stale_key = entry_key(&stale.entry.id);
     click(a.cx(), &format!("agent-memory-expand-{stale_key}"));
+    reveal(&mut a, "agent-memory-page", &format!("agent-memory-delete-{stale_key}"));
     click(a.cx(), &format!("agent-memory-delete-{stale_key}"));
     a.answer(None, "Delete");
     a.wait("the deletion", |p| {
