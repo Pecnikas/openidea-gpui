@@ -548,6 +548,74 @@ impl Git {
         self.after_saving(move |this, cx| this.do_commit(request, cx), cx);
     }
 
+    /// Commits like [`Self::commit_with`]; when Settings › Version Control › Git warns about large
+    /// files and ticked files are over the limit, asks first.
+    pub fn commit_checked(&mut self, request: CommitRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.backend.effective().vcs.git;
+        let include = request.include.clone().filter(|_| settings.warn_large_files && settings.large_file_mb > 0);
+        let Some(include) = include else { return self.commit_with(request, cx) };
+        if self.commit_block_for(&request.message, request.amend, include.len()).is_some() {
+            return;
+        }
+        let limit_mb = settings.large_file_mb;
+        let roots = self.root_paths();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            large_files(&host, &w, &roots, include, u64::from(limit_mb) * 1024 * 1024).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let large = task.await.unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                if large.is_empty() {
+                    this.commit_with(request, cx);
+                } else {
+                    this.ask_large_files(large, limit_mb, request, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn ask_large_files(
+        &mut self,
+        large: Vec<ide_vcs::LargeCommitFile>,
+        limit_mb: u32,
+        request: CommitRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mb = |size: u64| size as f64 / (1024.0 * 1024.0);
+        let mut names: Vec<String> = large
+            .iter()
+            .take(5)
+            .map(|f| {
+                let name =
+                    f.path.0.file_name().map_or_else(|| f.path.0.display().to_string(), |n| n.to_string_lossy().into());
+                format!("{name} ({:.1} MB)", mb(f.size))
+            })
+            .collect();
+        if large.len() > 5 {
+            names.push(format!("and {} more", large.len() - 5));
+        }
+        let git = cx.entity();
+        let prompt = Prompt {
+            title: if large.len() == 1 {
+                "Commit a large file?".into()
+            } else {
+                format!("Commit {} large files?", large.len())
+            },
+            body: format!("Larger than {limit_mb} MB: {}.", names.join(", ")),
+            input: None,
+            choices: vec![
+                Choice::new("Commit Anyway", move |_, _, cx| git.update(cx, |g, cx| g.commit_with(request, cx))),
+                Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
+    }
+
     fn do_commit(&mut self, request: CommitRequest, cx: &mut Context<Self>) {
         let mut options = CommitOptions {
             amend: request.amend,
@@ -718,7 +786,7 @@ impl Git {
                 target: target.selection.target,
                 set_upstream: target.set_upstream,
                 commits,
-                protected: host.global_settings.effective().vcs.git.protected_branches.clone(),
+                protected: crate::backend::effective_settings(&host, &w).vcs.git.protected_branches,
             })
         })
     }
@@ -1422,6 +1490,27 @@ async fn commit_each(
         last = vcs::vcs_commit(host, w, root, message.clone(), options).await?;
     }
     Ok(last)
+}
+
+/// The ticked files over `limit` bytes, as each repository would commit them.
+async fn large_files(
+    host: &ide_host::Host,
+    w: &str,
+    roots: &[PathBuf],
+    include: Vec<PathBuf>,
+    limit: u64,
+) -> IdeResult<Vec<ide_vcs::LargeCommitFile>> {
+    let status = ops::vcs::vcs_status(host, w).await?;
+    let mut found = Vec::new();
+    for (root, files) in commit_targets(roots, &include, false)? {
+        let Some(root) = root else { continue };
+        let own: Vec<FileStatus> =
+            status.iter().filter(|c| submodules::owner_of(roots, &c.path.0) == Some(&root)).cloned().collect();
+        let mut options = CommitOptions::default();
+        plan_ticked(&own, &files, &mut options);
+        found.extend(vcs::vcs_commit_large_files(host, w, root, files, options, limit, RequestId::next()).await?);
+    }
+    Ok(found)
 }
 
 /// The repositories to commit in. With no files, an amend or a merge commit goes to the primary repository

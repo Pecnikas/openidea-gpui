@@ -70,6 +70,7 @@ pub mod inspect;
 pub mod instance;
 pub mod inspections;
 pub mod irb;
+pub mod issuelinks;
 pub mod javadebug;
 pub mod javadlg;
 pub mod javarun;

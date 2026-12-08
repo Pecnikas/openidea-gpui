@@ -132,6 +132,36 @@ pub fn build(
     rows
 }
 
+/// The commit-message inspections of Settings › Version Control › Commit that `text` fails; they
+/// warn and do not block the commit.
+pub fn message_problems(text: &str, c: &ide_core::workflow_settings::CommitSettings) -> Vec<String> {
+    let mut found = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(subject) = lines.first() else { return found };
+    let len = |l: &str| l.encode_utf16().count();
+    if c.limit_subject && c.subject_limit > 0 && len(subject) > c.subject_limit as usize {
+        found.push(format!("Subject is {} characters long; the limit is {}", len(subject), c.subject_limit));
+    }
+    if c.blank_line_after_subject && lines.get(1).is_some_and(|l| !l.trim().is_empty()) {
+        found.push("Leave a blank line between the subject and the body".to_owned());
+    }
+    if c.limit_body && c.body_limit > 0 {
+        let long: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, l)| len(l) > c.body_limit as usize)
+            .map(|(i, _)| i + 1)
+            .collect();
+        match long.as_slice() {
+            [] => {}
+            [one] => found.push(format!("Line {one} is longer than {} characters", c.body_limit)),
+            more => found.push(format!("{} body lines are longer than {} characters", more.len(), c.body_limit)),
+        }
+    }
+    found
+}
+
 fn file_count(n: usize) -> String {
     if n == 1 { "1 file".into() } else { format!("{n} files") }
 }
@@ -178,6 +208,10 @@ pub struct CommitPanel {
     /// The message Amend filled in and the text it replaced.
     amended: Option<(String, String)>,
     sign_off: bool,
+    /// The Sign-off default the panel last read from the settings.
+    sign_off_setting: bool,
+    /// The effective Version Control settings: message inspections and commit checks.
+    settings: ide_core::workflow_settings::VcsSettings,
     hooks: bool,
     options_open: bool,
     history_open: bool,
@@ -199,7 +233,7 @@ pub struct CommitPanel {
 
 impl CommitPanel {
     fn sign_off_default(backend: &crate::backend::Backend) -> bool {
-        ide_host::ops::project::settings_get(&backend.host, &backend.window).vcs.git.sign_off
+        backend.effective().vcs.git.sign_off
     }
 
     pub fn new(
@@ -218,7 +252,12 @@ impl CommitPanel {
             cx.subscribe(&backend.events, |this, _, event: &crate::backend::BackendEvent, cx| {
                 if let crate::backend::BackendEvent::Ide(ide_core::IdeEvent::SettingsChanged { .. }) = event {
                     let backend = this.git.read(cx).backend().clone();
-                    this.sign_off = Self::sign_off_default(&backend);
+                    let default = Self::sign_off_default(&backend);
+                    // Only a change of the default itself resets the choice made for the pending commit.
+                    if default != this.sign_off_setting {
+                        (this.sign_off, this.sign_off_setting) = (default, default);
+                    }
+                    this.settings = backend.effective().vcs;
                     cx.notify();
                 }
             }),
@@ -246,6 +285,8 @@ impl CommitPanel {
             amend: false,
             amended: None,
             sign_off,
+            sign_off_setting: sign_off,
+            settings: backend.effective().vcs,
             hooks: true,
             options_open: false,
             history_open: false,
@@ -403,15 +444,15 @@ impl CommitPanel {
         cx.notify();
     }
 
-    pub fn commit(&mut self, cx: &mut Context<Self>) {
-        self.commit_then(false, cx);
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_then(false, window, cx);
     }
 
-    pub fn commit_and_push(&mut self, cx: &mut Context<Self>) {
-        self.commit_then(true, cx);
+    pub fn commit_and_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_then(true, window, cx);
     }
 
-    fn commit_then(&mut self, push: bool, cx: &mut Context<Self>) {
+    fn commit_then(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
         let request = CommitRequest {
             message: self.message.read(cx).value().to_string(),
             amend: self.amend,
@@ -421,11 +462,20 @@ impl CommitPanel {
             include: (!self.git.read(cx).merging()).then(|| self.checked()),
             push,
         };
-        self.git.update(cx, |g, cx| g.commit_with(request, cx));
+        self.git.update(cx, |g, cx| g.commit_checked(request, window, cx));
     }
 
     pub fn message_author(&self) -> &Entity<InputState> {
         &self.author
+    }
+
+    pub fn sign_off(&self) -> bool {
+        self.sign_off
+    }
+
+    /// The commit-message inspections the message fails.
+    pub fn message_problems(&self, cx: &App) -> Vec<String> {
+        message_problems(&self.message.read(cx).value(), &self.settings.commit)
     }
 
     pub fn set_options(&mut self, open: bool, sign_off: bool, hooks: bool, cx: &mut Context<Self>) {
@@ -1029,7 +1079,7 @@ impl CommitPanel {
                     .when(!push, |b| b.primary())
                     .label(label)
                     .disabled(block.is_some())
-                    .on_click(cx.listener(move |this, _, _, cx| this.commit_then(push, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| this.commit_then(push, window, cx))),
             )
         };
         div()
@@ -1042,6 +1092,13 @@ impl CommitPanel {
             .border_t_1()
             .border_color(theme.border)
             .child(Textarea::new(&self.message).h(px(64.)))
+            .children(message_problems(&text, &self.settings.commit).into_iter().enumerate().map(|(i, problem)| {
+                div()
+                    .debug_selector(move || format!("commit-message-problem-{i}"))
+                    .text_size(metrics::fs_small())
+                    .text_color(crate::theme::palette(cx).warning)
+                    .child(problem)
+            }))
             .children(self.workspace.upgrade().and_then(|w| {
                 crate::gitlab::references::reference_row("git-commit-references", &text, w.read(cx).gitlab(), cx)
             }))
@@ -1199,7 +1256,7 @@ impl Render for CommitPanel {
         let empty = self.git.read(cx).changes.is_empty();
         root.relative()
             .key_context("CommitPanel")
-            .on_action(cx.listener(|this, _: &CommitAndPush, _, cx| this.commit_and_push(cx)))
+            .on_action(cx.listener(|this, _: &CommitAndPush, window, cx| this.commit_and_push(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| this.set_amend(!this.amend, window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, _, cx| this.toggle_history(cx)))
             .child(self.tabs(cx))
@@ -1304,6 +1361,31 @@ pub(super) fn tool(id: &'static str, name: &'static str, tip: &'static str, on: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_message_inspections_warn_about_a_long_subject_a_missing_blank_line_and_long_body_lines() {
+        let settings = ide_core::workflow_settings::CommitSettings {
+            subject_limit: 10,
+            limit_body: true,
+            body_limit: 8,
+            ..Default::default()
+        };
+        assert!(super::message_problems("Short one\n\nbody", &settings).is_empty());
+        assert_eq!(
+            super::message_problems("A subject that is long\nbody right after it", &settings),
+            vec![
+                "Subject is 22 characters long; the limit is 10".to_owned(),
+                "Leave a blank line between the subject and the body".to_owned(),
+                "Line 2 is longer than 8 characters".to_owned(),
+            ]
+        );
+        let off = ide_core::workflow_settings::CommitSettings {
+            limit_subject: false,
+            blank_line_after_subject: false,
+            ..settings
+        };
+        assert_eq!(super::message_problems("A subject that is long\nbody\nmore than eight", &off).len(), 1);
+    }
+
     #[test]
     fn the_counter_has_a_singular() {
         assert_eq!(super::file_count(1), "1 file");

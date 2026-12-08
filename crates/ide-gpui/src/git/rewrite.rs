@@ -144,7 +144,7 @@ fn in_progress(op: &Option<String>) -> Option<&str> {
 }
 
 async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Option<String>> {
-    let patterns = host.global_settings.effective().vcs.git.protected_branches.clone();
+    let patterns = crate::backend::effective_settings(host, w).vcs.git.protected_branches;
     let protected: Vec<String> = vcs::vcs_branches(host, w, None)
         .await?
         .into_iter()
@@ -242,7 +242,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         branch: info.head,
         tip,
         pushed,
-        confirm_drop: host.global_settings.effective().vcs.confirmation.confirm_drop_commits,
+        confirm_drop: crate::backend::effective_settings(host, w).vcs.confirmation.confirm_drop_commits,
         messages,
     }))
 }

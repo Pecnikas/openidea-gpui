@@ -350,7 +350,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, GitCommitAndPush, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
         let panel = this.commit_panel();
-        window.defer(cx, move |_, cx| panel.update(cx, |p, cx| p.commit_and_push(cx)));
+        window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.commit_and_push(window, cx)));
     });
     on!(in_repo, GitShowHistory, |this, _, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {

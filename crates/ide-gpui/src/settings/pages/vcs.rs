@@ -1,6 +1,7 @@
-//! Version Control (web: `pages/vcs/*.tsx`): Directory Mappings, Commit, Confirmation and Git, with
-//! the options the native Git integration reads when it runs.
+//! Version Control (web: `pages/vcs/*.tsx`): Directory Mappings, Commit, Confirmation, Issue
+//! Navigation and Git, with the options the native Git integration reads when it runs.
 
+use crate::settings::rows::rows;
 use crate::settings::{Opt, PageSpec, Section, groups};
 
 pub(super) fn pages() -> Vec<PageSpec> {
@@ -17,12 +18,38 @@ pub(super) fn pages() -> Vec<PageSpec> {
             ])),
         PageSpec::new("vcs.commit", groups::VCS, "Commit")
             .order(10)
-            .keywords(&["commit message", "sign-off", "commit options"])
+            .keywords(&[
+                "commit message",
+                "sign-off",
+                "commit options",
+                "subject length",
+                "large files",
+                "commit checks",
+            ])
             .project_scope()
             .section(Section::plain(vec![
                 Opt::toggle("vcs.git.signOff", "Sign-off commits by default")
                     .hint("The Sign-off option of the Commit window starts checked."),
-            ])),
+            ]))
+            .section(Section::new(
+                "Commit Message Inspections",
+                vec![
+                    Opt::toggle("vcs.commit.limitSubject", "Limit the subject line"),
+                    Opt::int("vcs.commit.subjectLimit", "Subject line length", 1, 500),
+                    Opt::toggle("vcs.commit.blankLineAfterSubject", "Blank line between subject and body"),
+                    Opt::toggle("vcs.commit.limitBody", "Limit body lines"),
+                    Opt::int("vcs.commit.bodyLimit", "Body line length", 1, 500)
+                        .hint("The Commit window warns under the message; it does not block the commit."),
+                ],
+            ))
+            .section(Section::new(
+                "Commit Checks",
+                vec![
+                    Opt::toggle("vcs.git.warnLargeFiles", "Warn when committing large files"),
+                    Opt::int("vcs.git.largeFileMb", "Large file size (MB)", 1, 10_000)
+                        .hint("Commit asks first when a selected file is larger; not in Git LFS repositories."),
+                ],
+            )),
         PageSpec::new("vcs.confirmation", groups::VCS, "Confirmation")
             .order(20)
             .keywords(&["confirm", "dialog", "drop commits"])
@@ -31,13 +58,27 @@ pub(super) fn pages() -> Vec<PageSpec> {
                 "vcs.confirmation.confirmDropCommits",
                 "Confirm before dropping commits",
             )])),
+        PageSpec::new("vcs.issueNavigation", groups::VCS, "Issue Navigation")
+            .order(30)
+            .keywords(&["issue links", "issue tracker", "jira", "youtrack", "commit message links"])
+            .project_scope()
+            .section(Section::plain(vec![rows(
+                "Issue links",
+                "vcs.issueNavigation",
+                &[
+                    ("pattern", "Issue ID pattern, e.g. [A-Z]+-\\d+"),
+                    ("link", "Link: $0 is the match, $1… its groups, e.g. https://tracker/browse/$0"),
+                ],
+                &["issue pattern", "link"],
+            )])),
         PageSpec::new("vcs.git", groups::VCS, "Git")
             .order(40)
             .keywords(&["git executable", "update method", "rebase", "protected branches", "inline blame", "staging"])
             .project_scope()
             .section(Section::plain(vec![
                 Opt::text("vcs.git.executable", "Path to Git executable").hint("Empty: git on PATH."),
-                Opt::select("vcs.git.updateMethod", "Update method", &[("merge", "Merge"), ("rebase", "Rebase")]),
+                Opt::select("vcs.git.updateMethod", "Update method", &[("merge", "Merge"), ("rebase", "Rebase")])
+                    .hint("Update of the branch menu pulls the current branch with it."),
                 Opt::text("vcs.git.protectedBranches", "Protected branches")
                     .hint("Branch name globs, separated by ; — force push to them is prohibited."),
                 Opt::toggle("vcs.git.inlineBlame", "Show inline blame for the current line"),
