@@ -2761,6 +2761,7 @@ impl Render for DocView {
             .size_full()
             .flex()
             .flex_col()
+            .when(self.language == "python", |d| d.key_context("PythonEditor"))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
