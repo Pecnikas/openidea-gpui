@@ -1294,7 +1294,11 @@ impl Run {
                     let (failed, kotest) = (panel.read(cx).failed(), panel.read(cx).kotest());
                     if let Some(config) = testtree::rerun_failed_in(&rerun_of, &failed, &kotest) {
                         let nextest = crate::targets::nextest(&this.backend.host, &this.backend.window);
-                        this.start(crate::targets::with_rust_test_runner(config, nextest), cx);
+                        let config = crate::targets::with_rust_test_runner(config, nextest);
+                        match testtree::rerun_failed_doctests(&rerun_of, &failed) {
+                            Some(doctests) => this.start_then(config, move |run, _, cx| run.start(doctests, cx), cx),
+                            None => this.start(config, cx),
+                        }
                     }
                 }
             });

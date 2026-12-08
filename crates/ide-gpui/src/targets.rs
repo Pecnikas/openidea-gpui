@@ -128,6 +128,7 @@ fn impl_type(body: &str) -> Option<String> {
 
 /// The bench target a file under `benches/` is (`benches/fib.rs`, `benches/fib/main.rs`).
 fn bench_target(rel: &str) -> Option<String> {
+    let rel = &rel.replace('\\', "/");
     let rest = rel.strip_prefix("benches/").or_else(|| rel.split_once("/benches/").map(|(_, r)| r))?;
     let rest = rest.strip_suffix(".rs")?;
     Some(rest.strip_suffix("/main").unwrap_or(rest).to_owned()).filter(|r| !r.contains('/'))
@@ -139,6 +140,8 @@ static BENCH_FUNCTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:(\w+)\s*)?\.\s*bench_function\(\s*"([^"]*)""#).unwrap());
 
 fn rust(text: &str, rel: &str) -> Vec<Target> {
+    // Cargo's layout read with `/` also from a Windows path (`src\\lib.rs`).
+    let rel = &rel.replace('\\', "/");
     let mut out = Vec::new();
     let binary = rel.ends_with("src/main.rs")
         || rel.contains("src/bin/")
@@ -1622,9 +1625,16 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     }
                     ("cargo", "cargo", args, true, None)
                 }
-                // rustdoc's name without the file, which is relative to the workspace: `price (line 5)`.
+                // rustdoc splits its test arguments at whitespace: the doctest's item (`price` of `price (line 5)`)
+                // is the one word that selects it; a crate-level doctest goes by its file.
                 Kind::Doctest => {
-                    let args = vec!["test".into(), "--doc".into(), "--".into(), target.name.clone()];
+                    let item = target.name.split(" (line").next().unwrap_or("").trim();
+                    let filter = if item.is_empty() || item.contains(char::is_whitespace) {
+                        Path::new(rel).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    } else {
+                        item.to_owned()
+                    };
+                    let args = vec!["test".into(), "--doc".into(), "--".into(), filter];
                     ("cargo", "cargo", args, true, None)
                 }
             },
@@ -1947,7 +1957,9 @@ pub mod inner {
         assert!(find("src/main.rs", "/// ```\n/// x\n/// ```\nfn f() {}\n").is_empty());
         let file = Path::new("/p/src/lib.rs");
         let config = config(&found[1], file, "src/lib.rs").unwrap();
-        assert_eq!(config.args, ["test", "--doc", "--", "Inv::new (line 15)"]);
+        assert_eq!(config.args, ["test", "--doc", "--", "Inv::new"]);
+        let windows = find(r"src\lib.rs", DOCTESTS);
+        assert_eq!(windows.len(), found.len(), "a Windows path finds the same doctests");
         assert!(config.is_test && !debuggable(&found[1]));
         let target = |kind| Target { kind, ..found[1].clone() };
         assert!(!debuggable(&target(Kind::Generate)) && debuggable(&target(Kind::Main)));
@@ -2056,7 +2068,7 @@ criterion_main!(benches);
         let rel = "worker/src/lib.rs";
         let doc = find(rel, "/// ```\n/// f();\n/// ```\npub fn f() {}\n");
         let c = config(&doc[0], &dir.path().join(rel), rel).unwrap();
-        assert_eq!(c.args, ["test", "-p", "worker", "--doc", "--", "f (line 1)"]);
+        assert_eq!(c.args, ["test", "-p", "worker", "--doc", "--", "f"]);
     }
 
     #[test]

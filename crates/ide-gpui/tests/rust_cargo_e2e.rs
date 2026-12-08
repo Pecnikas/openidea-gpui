@@ -211,7 +211,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     assert_eq!(doctest.name, "format_price (line 112)");
     assert!(!targets::debuggable(doctest));
     let config = targets::config(doctest, &lib, "src/lib.rs").unwrap();
-    assert_eq!(config.args, ["test", "--doc", "--", "format_price (line 112)"]);
+    assert_eq!(config.args, ["test", "--doc", "--", "format_price"]);
     // A gutter run of a doctest stays with cargo test when the runner is nextest.
     let config = targets::with_rust_test_runner(config, true);
     let (code, out) = run_to_end(&host, config.clone(), &events).await;
@@ -233,7 +233,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     let failed = results.failed_paths();
     assert_eq!(failed, [["Doc-tests inventory", "src/lib.rs", "format_price (line 112)"]]);
     let again = rerun_failed(&all, &failed).unwrap();
-    assert_eq!(again.args, ["test", "--doc", "--", "src/lib.rs - format_price (line 112)"]);
+    assert_eq!(again.args, ["test", "--doc", "--", "format_price"]);
     let (code, out) = run_to_end(&host, again, &events).await;
     println!("{out}");
     assert_eq!(code, Some(101), "{out}");
