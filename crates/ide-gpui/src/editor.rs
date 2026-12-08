@@ -3157,6 +3157,16 @@ enum SaveStep {
     Reformat,
 }
 
+/// The first enabled action of kind `source.organizeImports` or below; servers may answer with other kinds too.
+pub(crate) fn organize_imports_action(found: Vec<ide_lsp::types::CodeAction>) -> Option<ide_lsp::types::CodeAction> {
+    found.into_iter().find(|a| {
+        a.disabled_reason.is_none()
+            && a.kind.as_deref().is_some_and(|k| {
+                k == "source.organizeImports" || k.starts_with("source.organizeImports.")
+            })
+    })
+}
+
 /// The edits `step` makes to `doc` as the host has it.
 async fn save_step(
     host: &ide_host::Host,
@@ -3173,7 +3183,12 @@ async fn save_step(
             let found =
                 ide_host::ops::lsp::lsp_code_actions(host, window, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let edit = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit);
+            let edit = match organize_imports_action(found) {
+                Some(a) if a.edit.is_none() => {
+                    ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, a).await?.edit
+                }
+                a => a.and_then(|a| a.edit),
+            };
             Ok(edit
                 .into_iter()
                 .flat_map(|e| e.files)
@@ -3251,12 +3266,31 @@ pub async fn apply_format(
 
 #[cfg(test)]
 mod format_tests {
-    use super::formatted_lines;
+    use super::{formatted_lines, organize_imports_action};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
 
     fn edit(from: (u32, u32), to: (u32, u32), text: &str) -> TextEdit {
         TextEdit { range: Range { start: Pos::new(from.0, from.1), end: Pos::new(to.0, to.1) }, new_text: text.into() }
+    }
+
+    fn action(title: &str, kind: &str, disabled: Option<&str>) -> ide_lsp::types::CodeAction {
+        serde_json::from_value(serde_json::json!({
+            "title": title, "kind": kind, "isPreferred": false, "disabledReason": disabled,
+            "edit": null, "command": null, "data": null, "server": 0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn save_only_takes_an_enabled_organize_imports_action() {
+        let found = vec![
+            action("Fix typo", "quickfix", None),
+            action("Off", "source.organizeImports", Some("no")),
+            action("Sort", "source.organizeImports.biome", None),
+        ];
+        assert_eq!(organize_imports_action(found).unwrap().title, "Sort");
+        assert!(organize_imports_action(vec![action("Fix typo", "quickfix", None)]).is_none());
     }
 
     #[test]
@@ -5824,7 +5858,7 @@ impl EditorArea {
     /// Shows `tab` in front: the tab with its key wherever it is (its view replaced by the new one), else a new tab in the
     /// focused group.
     pub fn open_view(&mut self, tab: ViewTab, cx: &mut Context<Self>) {
-        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view };
+        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view, mark: None };
         let (gi, i) = match self.find_extra(&extra.key) {
             Some((gi, i)) => {
                 self.groups[gi].extras[i] = extra;

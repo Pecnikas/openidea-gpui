@@ -1239,7 +1239,7 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
                 ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
             // vtsls leaves the edit to `codeAction/resolve`: applying the action resolves it.
-            let Some(action) = found.into_iter().find(|a| a.disabled_reason.is_none()) else {
+            let Some(action) = crate::editor::organize_imports_action(found) else {
                 return Ok(false);
             };
             ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, action).await?;

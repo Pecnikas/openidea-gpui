@@ -57,11 +57,23 @@ fn job_keys(dialect: YamlDialect) -> &'static [&'static str] {
     }
 }
 
+const MAX_LINKED_BYTES: u64 = 4 << 20;
+
+/// The text of the regular file `path` when it is no larger than [`MAX_LINKED_BYTES`]: a link may
+/// name a device or a pipe.
+fn read_linked(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_LINKED_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 /// The text of YAML file `path`: as open in the editor, else as saved.
 fn text_of(project: &crate::Project, path: &Path) -> Option<String> {
     match project.documents.by_path(path) {
         Some(doc) => project.documents.text_snapshot(doc).ok().map(|s| s.text.to_string()),
-        None => std::fs::read_to_string(path).ok(),
+        None => read_linked(path),
     }
 }
 
@@ -105,7 +117,8 @@ fn resolve(
     Some((target, Range::default()))
 }
 
-async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(PathBuf, Found)> {
+/// `links`: also resolve a local link, which reads its target.
+async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos, links: bool) -> Option<(PathBuf, Found)> {
     let project = host.project(window).ok()?;
     let syntax = host.syntax();
     blocking(move || {
@@ -130,7 +143,7 @@ async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(Pa
             .ok()
             .flatten();
         let found = match found {
-            Some(Found::Link(dialect, written)) => {
+            Some(Found::Link(dialect, written)) if links => {
                 resolve(dialect, &project, &syntax, &path, &written).map(|(target, range)| Found::Path(target, range))
             }
             found => found,
@@ -143,7 +156,7 @@ async fn found_at(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<(Pa
 }
 
 pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Location>> {
-    let (path, found) = found_at(host, window, doc, pos).await?;
+    let (path, found) = found_at(host, window, doc, pos, true).await?;
     Some(match found {
         Found::Anchor(anchor) => vec![Location::file(path, anchor.definition)],
         Found::Name(names, name) => {
@@ -155,7 +168,7 @@ pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) 
 }
 
 pub(crate) async fn highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Highlight>> {
-    let (definitions, uses) = match found_at(host, window, doc, pos).await?.1 {
+    let (definitions, uses) = match found_at(host, window, doc, pos, false).await?.1 {
         Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
         Found::Name(names, name) => (
             names.declarations_of(&name).map(|d| d.range).collect(),
@@ -173,19 +186,70 @@ pub(crate) async fn references(
     doc: DocId,
     pos: Pos,
     include_declaration: bool,
+    project_wide: bool,
 ) -> Option<References> {
-    let (path, found) = found_at(host, window, doc, pos).await?;
+    let (path, found) = found_at(host, window, doc, pos, false).await?;
+    let mut elsewhere = Vec::new();
     let (definitions, uses): (Vec<Range>, Vec<Range>) = match found {
         Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
-        Found::Name(names, name) => (
-            names.declarations_of(&name).map(|d| d.range).collect(),
-            names.references_of(&name).map(|r| r.range).collect(),
-        ),
+        Found::Name(names, name) => {
+            if project_wide && name.kind == YamlNameKind::Component {
+                elsewhere = incoming_refs(host, window, path.clone(), name.name.clone()).await;
+            }
+            (
+                names.declarations_of(&name).map(|d| d.range).collect(),
+                names.references_of(&name).map(|r| r.range).collect(),
+            )
+        }
         Found::Path(..) | Found::Link(..) => return None,
     };
     let definitions = definitions.into_iter().filter(|_| include_declaration);
-    let locations = definitions.chain(uses).map(|r| Location::file(path.clone(), r)).collect();
+    let mut locations: Vec<Location> = definitions.chain(uses).map(|r| Location::file(path.clone(), r)).collect();
+    locations.extend(elsewhere);
     Some(References { locations, ..Default::default() })
+}
+
+/// The `$ref`s of `text`, the YAML file `file`, to component `pointer` of the file `target`.
+fn refs_to(syntax: &ide_language::Syntax, file: &Path, text: &str, target: &Path, pointer: &str) -> Vec<Range> {
+    let yaml = ide_core::LanguageId::new("yaml");
+    let names = syntax.with_parsed(&yaml, text, &|| false, |t| t.yaml_names(YamlDialect::OpenApi)).unwrap_or_default();
+    let same = |a: &Path, b: &Path| {
+        a == b || dunce::canonicalize(a).ok().zip(dunce::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
+    };
+    names
+        .paths
+        .into_iter()
+        .filter(|(written, _)| {
+            let Some((relative, to)) = written.split_once('#') else { return false };
+            to == pointer && !relative.is_empty() && file.parent().is_some_and(|d| same(&d.join(relative), target))
+        })
+        .map(|(_, range)| range)
+        .collect()
+}
+
+/// The `$ref`s in the project's other YAML files to component `pointer` of the file `target`.
+async fn incoming_refs(host: &Host, window: &str, target: PathBuf, pointer: String) -> Vec<Location> {
+    let Ok(project) = host.project(window) else { return Vec::new() };
+    let syntax = host.syntax();
+    blocking(move || {
+        let found = std::sync::Mutex::new(Vec::new());
+        ide_vfs::walk_files(&project.root, &project.search_excludes_in(&project.root), |file| {
+            let yaml = file.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "yaml" | "yml"));
+            if !yaml || file == target {
+                return;
+            }
+            let Some(text) = text_of(&project, file).filter(|t| t.contains("$ref")) else { return };
+            let ranges = refs_to(&syntax, file, &text, &target, &pointer);
+            if let Ok(mut found) = found.lock() {
+                found.extend(ranges.into_iter().map(|r| Location::file(file.to_path_buf(), r)));
+            }
+        });
+        let mut found = found.into_inner().unwrap_or_default();
+        found.sort_by(|a, b| (&a.path, a.range.start).cmp(&(&b.path, b.range.start)));
+        Ok(found)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Job names where a value names jobs (`needs`; GitLab CI's `extends`, `dependencies` and
@@ -412,25 +476,67 @@ pub enum SchemaChoice {
     },
 }
 
+/// The workspace project holding `path`, else the window's project folder: the servers read the
+/// settings of that project for the file.
+fn owner(root: &Path, path: &Path) -> PathBuf {
+    let members = ide_workspace::workspace::Workspace::load(root).ok().flatten().map(|w| w.projects);
+    let member = members.into_iter().flatten().filter(|p| path.starts_with(p)).max_by_key(|p| p.components().count());
+    member.unwrap_or_else(|| root.to_path_buf())
+}
+
+/// The project's own mappings with `choice` for `rel`.
+fn chosen_mappings(store: &ide_workspace::SettingsStore, rel: &str, choice: &SchemaChoice) -> Vec<JsonSchemaMapping> {
+    with_choice(store.layer(ide_workspace::SettingsScope::Project).json_schemas, rel, choice)
+}
+
 /// The schema chosen for the file at `path` with [`choose_schema`]: a project mapping that names it.
 pub fn chosen_schema(host: &Host, window: &str, path: &Path) -> Option<String> {
     let project = host.project(window).ok()?;
-    let rel = project_relative(&project.root, path)?;
-    let mappings = project.settings.layer(ide_workspace::SettingsScope::Project).json_schemas;
+    let owner = owner(&project.root, path);
+    let rel = project_relative(&owner, path)?;
+    let member;
+    let store = if owner == project.root {
+        &project.settings
+    } else {
+        member = project.settings.for_project(&owner);
+        &member
+    };
+    let mappings = store.layer(ide_workspace::SettingsScope::Project).json_schemas;
     mappings.into_iter().find(|m| m.files.iter().any(|f| f.trim() == rel)).map(|m| m.schema)
 }
 
-/// Stores the choice for the file at `path` as a project JSON Schema mapping; the servers get it
-/// with their settings.
+/// Stores the choice for the file at `path` as a JSON Schema mapping of the project holding it; the
+/// servers get it with their settings.
 pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: SchemaChoice) -> IdeResult<()> {
     let project = host.project(window)?;
-    let rel = project_relative(&project.root, path)
-        .ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
-    let mappings = project.settings.layer(ide_workspace::SettingsScope::Project).json_schemas;
-    let value = serde_json::to_string(&with_choice(mappings, &rel, &choice))
+    let owner = owner(&project.root, path);
+    let rel =
+        project_relative(&owner, path).ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
+    if owner == project.root {
+        let value = serde_json::to_string(&chosen_mappings(&project.settings, &rel, &choice))
+            .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
+        return super::project::settings_set(
+            host,
+            window,
+            ide_workspace::SettingsScope::Project,
+            "jsonSchemas".into(),
+            value,
+        )
+        .map(drop);
+    }
+    let store = project.settings.for_project(&owner);
+    let value = serde_json::to_value(chosen_mappings(&store, &rel, &choice))
         .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
-    super::project::settings_set(host, window, ide_workspace::SettingsScope::Project, "jsonSchemas".into(), value)
-        .map(drop)
+    store.set(ide_workspace::SettingsScope::Project, "jsonSchemas", value)?;
+    for open in host.projects().into_iter().filter(|p| p.root == owner || Arc::ptr_eq(p, &project)) {
+        if open.root == owner {
+            open.settings.reload();
+        }
+        let lsp = open.lsp.clone();
+        host.runtime.spawn(async move { lsp.reconfigure().await });
+    }
+    host.window_sink(window).emit(ide_core::IdeEvent::SettingsChanged { key: "jsonSchemas".into() });
+    Ok(())
 }
 
 fn project_relative(root: &Path, path: &Path) -> Option<String> {
@@ -456,7 +562,10 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
         SchemaChoice::Schema { name, uri } => (name.clone(), uri.clone()),
     };
     match out.iter_mut().find(|m| m.schema.trim() == uri) {
-        Some(m) => m.files.push(rel.to_owned()),
+        Some(m) => {
+            m.files.retain(|f| f.trim().strip_prefix('!') != Some(rel));
+            m.files.push(rel.to_owned());
+        }
         None => out.push(JsonSchemaMapping { name, schema: uri, files: vec![rel.to_owned()] }),
     }
     out
@@ -464,7 +573,10 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
 
 #[cfg(test)]
 mod tests {
-    use super::{SchemaChoice, compose_completion, dialect, entry_word, with_choice};
+    use super::{
+        SchemaChoice, chosen_mappings, compose_completion, dialect, entry_word, owner, read_linked, refs_to,
+        with_choice,
+    };
     use ide_core::settings::JsonSchemaMapping;
     use ide_core::{Pos, Range};
     use ide_language::YamlDialect;
@@ -532,6 +644,72 @@ mod tests {
         assert_eq!(offered("    volumes:\n      - source: \n", 4, 16), ["data"]);
         assert_eq!(offered("    extends:\n      service: \n", 4, 15), ["db"]);
         assert!(offered("    environment:\n      - \n", 4, 8).is_empty());
+    }
+
+    #[test]
+    fn a_link_reads_only_a_regular_file_of_a_sane_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("common.yaml");
+        std::fs::write(&small, "Pet: {}\n").unwrap();
+        assert_eq!(read_linked(&small).as_deref(), Some("Pet: {}\n"));
+        let big = dir.path().join("big.yaml");
+        std::fs::File::create(&big).unwrap().set_len(super::MAX_LINKED_BYTES + 1).unwrap();
+        assert_eq!(read_linked(&big), None);
+        assert_eq!(read_linked(dir.path()), None);
+        assert_eq!(read_linked(Path::new("/dev/zero")), None);
+    }
+
+    #[test]
+    fn a_choice_writes_only_the_project_mappings_and_the_choice() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(
+            config.path().join("settings.toml"),
+            "[[jsonSchemas]]\nname = \"Deploy\"\nschema = \"deploy.json\"\nfiles = [\"deploy/*.yaml\"]\n",
+        )
+        .unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let store = ide_workspace::SettingsStore::load(config.path(), Some(project.path()));
+        let choice = SchemaChoice::Schema { name: "CI".into(), uri: "ci.json".into() };
+        let own = chosen_mappings(&store, "ci.yml", &choice);
+        assert_eq!(own.iter().map(|m| m.files.clone()).collect::<Vec<_>>(), [["ci.yml"]]);
+    }
+
+    #[test]
+    fn a_file_belongs_to_the_deepest_workspace_project_holding_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let (app, api) = (base.join("app"), base.join("api"));
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(app.join("svc")).unwrap();
+        ide_workspace::workspace::Workspace::attach(&app, "w", vec![app.clone(), api.clone(), app.join("svc")])
+            .unwrap();
+        assert_eq!(owner(&app, &api.join("config.yaml")), api);
+        assert_eq!(owner(&app, &app.join("svc/config.yaml")), app.join("svc"));
+        assert_eq!(owner(&app, &app.join("ci.yml")), app);
+    }
+
+    #[test]
+    fn refs_to_a_component_from_another_file() {
+        let syntax = ide_language::Syntax::new();
+        let text = "Pet:\n  $ref: ./openapi.yaml#/components/schemas/Pet\nDog:\n  $ref: openapi.yaml#/components/schemas/Dog\nOwn:\n  $ref: '#/Pet'\n";
+        let (file, target) = (Path::new("/r/api/common.yaml"), Path::new("/r/api/openapi.yaml"));
+        let lines =
+            |pointer| refs_to(&syntax, file, text, target, pointer).iter().map(|r| r.start.line).collect::<Vec<_>>();
+        assert_eq!(lines("/components/schemas/Pet"), [1]);
+        assert_eq!(lines("/components/schemas/Dog"), [3]);
+        assert!(refs_to(&syntax, file, text, Path::new("/r/other.yaml"), "/components/schemas/Pet").is_empty());
+    }
+
+    #[test]
+    fn a_chosen_schema_lifts_the_exclusion_of_the_file_from_its_mapping() {
+        let mapping = |files: &[&str]| JsonSchemaMapping {
+            name: "Mine".into(),
+            schema: "schemas/app.json".into(),
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+        };
+        let mine = SchemaChoice::Schema { name: "Mine".into(), uri: "schemas/app.json".into() };
+        let picked = with_choice(vec![mapping(&["*.yml", "!ci.yml"])], "ci.yml", &mine);
+        assert_eq!(picked, [mapping(&["*.yml", "ci.yml"])]);
     }
 
     #[test]
