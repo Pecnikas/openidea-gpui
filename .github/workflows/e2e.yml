@@ -2,7 +2,8 @@ name: Real-server e2e
 # The #[ignore]d tests that need real language servers and build tools, per language: the code
 # intelligence smoke on fixtures/ (crates/ide-host/tests/language_smoke.rs), Gradle sync
 # (project_smoke.rs), the ide-lsp tests against rust-analyzer and jdtls (real_servers.rs) and the
-# ide-gpui tests with gopls. Tool versions: .github/tool-versions.env.
+# ide-gpui tests with gopls, and ide-host's YAML tests with yaml-language-server (yaml_e2e.rs).
+# Tool versions: .github/tool-versions.env.
 # Not run here: ide-gpui's gradle_*_e2e and ide-host's gradle_toolchain_e2e, which need the gshop
 # project and a prepared app data folder (GPUI_CHECK_DATA) that are not in the repository.
 on:
@@ -41,13 +42,13 @@ jobs:
           set -euo pipefail
           mkdir -p e2e-bin
           cargo test --locked --no-run --message-format=json \
-              -p ide-host --test language_smoke --test project_smoke \
+              -p ide-host --test language_smoke --test project_smoke --test yaml_e2e \
               -p ide-lsp --test real_servers \
               -p ide-gpui --test importpaste_gopls --test gopls_docs \
             | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.kind == ["test"]) | "\(.target.name) \(.executable)"' \
             | while read -r name exe; do cp "$exe" "e2e-bin/$name"; done
           ls -l e2e-bin
-          for t in language_smoke project_smoke real_servers importpaste_gopls gopls_docs; do test -x "e2e-bin/$t"; done
+          for t in language_smoke project_smoke yaml_e2e real_servers importpaste_gopls gopls_docs; do test -x "e2e-bin/$t"; done
           # A tar keeps the executable bits, which artifacts drop.
           tar -cf e2e-bin.tar e2e-bin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, go, java, kotlin]
+        language: [rust, go, java, kotlin, yaml]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -113,8 +114,14 @@ jobs:
           ln -s "$RUNNER_TEMP/kotlin-lsp/kotlin-lsp.sh" "$RUNNER_TEMP/bin/kotlin-lsp"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - if: matrix.language == 'yaml'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/yaml-language-server" "yaml-language-server@$YAML_LANGUAGE_SERVER"
+          echo "$RUNNER_TEMP/yaml-language-server/node_modules/.bin" >> "$GITHUB_PATH"
+
       # The binaries run from their crate directory, as `cargo test` runs them.
       - name: Language smoke
+        if: matrix.language != 'yaml'
         working-directory: crates/ide-host
         run: ../../e2e-bin/language_smoke --ignored --exact ${{ matrix.language }}
       - name: rust-analyzer (ide-lsp)
@@ -130,6 +137,10 @@ jobs:
             java_searches_skip_indexed_sources_but_keep_exclusions_outside_scope \
             lombok_generated_members_appear_in_document_symbols \
             intellij_java_formatter_preserves_manual_breaks_and_wraps_long_lines
+      - name: yaml-language-server (ide-host)
+        if: matrix.language == 'yaml'
+        working-directory: crates/ide-host
+        run: ../../e2e-bin/yaml_e2e --ignored --test-threads=1
       - name: Gradle sync
         if: matrix.language == 'kotlin'
         working-directory: crates/ide-host
