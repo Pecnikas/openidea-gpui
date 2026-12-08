@@ -141,6 +141,36 @@ fn start_emulator(emulator: &Path, avd: &str) -> IdeResult<()> {
     Ok(())
 }
 
+/// The AVDs the SDK's emulator can start (`emulator -list-avds`); empty without an emulator.
+pub fn avds() -> IdeResult<Vec<String>> {
+    let Some(emulator) = emulator_executable() else { return Ok(Vec::new()) };
+    let mut cmd = Command::new(emulator);
+    cmd.arg("-list-avds");
+    let out = process::run(cmd, DEVICES, None)?;
+    if !out.success {
+        return Err(IdeError::unavailable(format!("emulator -list-avds failed: {}", out.stderr.trim())));
+    }
+    Ok(parse_avds(&out.stdout))
+}
+
+/// pid → process name of the processes on `serial` (`ps -A -o PID,NAME`, or plain `ps` on devices before Android 8).
+pub fn processes(serial: &str) -> IdeResult<Vec<(i32, String)>> {
+    let adb = executable()?;
+    let ps = |args: &[&str]| -> IdeResult<Vec<(i32, String)>> {
+        let mut cmd = Command::new(&adb);
+        cmd.args(["-s", serial, "shell", "ps"]).args(args);
+        let out = process::run(cmd, DEVICES, None)?;
+        if !out.success {
+            return Err(IdeError::unavailable(format!("adb shell ps failed: {}", out.stderr.trim())));
+        }
+        Ok(parse_processes(&out.stdout))
+    };
+    match ps(&["-A", "-o", "PID,NAME"]) {
+        Ok(list) if !list.is_empty() => Ok(list),
+        _ => ps(&[]),
+    }
+}
+
 /// Connected devices, online ones first; starting the adb daemon when needed.
 pub fn devices() -> IdeResult<Vec<AndroidDevice>> {
     let adb = executable()?;
