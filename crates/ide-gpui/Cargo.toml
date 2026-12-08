@@ -22,6 +22,7 @@ gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
 ide-core.workspace = true
 ide-dap.workspace = true
 ide-github.workspace = true
+ide-gitlab.workspace = true
 ide-host.workspace = true
 ide-index.workspace = true
 ide-language.workspace = true
@@ -60,6 +61,8 @@ test-support = []
 ide-gpui = { path = ".", features = ["test-support"] }
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
 tempfile.workspace = true
+ide-gitlab = { workspace = true, features = ["mock"] }
+ide-ssh = { workspace = true, features = ["testing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

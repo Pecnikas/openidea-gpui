@@ -16,7 +16,23 @@ pub struct GitBar {
     up: bool,
     search: Entity<InputState>,
     menu: Option<(Branch, Point<Pixels>)>,
+    /// Shown after the branch name (the GitLab pipeline of the branch).
+    badge: Option<AnyView>,
+    /// Rows other features add to the popup's actions, as (id, icon, label, run).
+    extra: Vec<ExtraAction>,
     _subscriptions: Vec<Subscription>,
+}
+
+type Run = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A row a feature adds to the popup: shown while `shown` answers true.
+#[derive(Clone)]
+pub struct ExtraAction {
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub label: &'static str,
+    pub shown: std::rc::Rc<dyn Fn(&App) -> bool>,
+    pub run: Run,
 }
 
 impl GitBar {
@@ -38,11 +54,30 @@ impl GitBar {
                 }
             }),
         ];
-        Self { git, open: false, focus_pending: false, up, search, menu: None, _subscriptions: subscriptions }
+        Self {
+            git,
+            open: false,
+            focus_pending: false,
+            up,
+            search,
+            menu: None,
+            badge: None,
+            extra: Vec::new(),
+            _subscriptions: subscriptions,
+        }
     }
 
     pub fn git(&self) -> &Entity<Git> {
         &self.git
+    }
+
+    pub fn set_badge(&mut self, badge: AnyView, cx: &mut Context<Self>) {
+        self.badge = Some(badge);
+        cx.notify();
+    }
+
+    pub fn add_action(&mut self, action: ExtraAction) {
+        self.extra.push(action);
     }
 
     pub fn is_open(&self) -> bool {
@@ -100,7 +135,22 @@ impl Render for GitBar {
         };
         let repositories = if self.open { self.git.read(cx).repository_labels() } else { Vec::new() };
         let actions: Vec<_> = if self.open {
-            let mut actions = vec![
+            let extra: Vec<_> = self
+                .extra
+                .iter()
+                .filter(|a| (a.shown)(cx))
+                .map(|a| {
+                    let (id, run) = (a.id, a.run.clone());
+                    crate::titlebar::popup_row(id, Some(a.icon), a.label.to_owned(), None, cx)
+                        .debug_selector(move || id.to_owned())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open = false;
+                            cx.notify();
+                            run(window, cx);
+                        }))
+                })
+                .collect();
+            let mut rows = vec![
                 action("git-act-update", "git-pull", "Update Project\u{2026}", cx),
                 action("git-act-commit", "commit", "Commit\u{2026}", cx),
                 action("git-act-push", "git-push", "Push\u{2026}", cx),
@@ -108,10 +158,11 @@ impl Render for GitBar {
                 action("git-act-new", "plus", "New Branch\u{2026}", cx),
                 action("git-act-rev", "branch", "Checkout Tag or Revision\u{2026}", cx),
             ];
+            rows.extend(extra);
             if repositories.len() > 1 {
-                actions.push(action("git-act-submodules", "refresh", "Update Submodules", cx));
+                rows.push(action("git-act-submodules", "refresh", "Update Submodules", cx));
             }
-            actions
+            rows
         } else {
             Vec::new()
         };
@@ -243,6 +294,7 @@ impl Render for GitBar {
                     .hover(|d| d.bg(p.toolbar_hover))
                     .child(crate::icons::icon("branch", crate::theme::metrics::ICON, cx))
                     .child(div().child(label))
+                    .children(self.badge.clone())
                     .when(behind > 0, |d| {
                         d.child(
                             sync_mark("git-incoming", "vcs-incoming", p.accent, behind, "incoming", cx)

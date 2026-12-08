@@ -1,0 +1,26 @@
+{
+ "id": 250833,
+ "description": "GitLab Runner is the open source project that is used to run your CI/CD jobs and send the results back to GitLab",
+ "name": "gitlab-runner",
+ "name_with_namespace": "GitLab.org / gitlab-runner",
+ "path": "gitlab-runner",
+ "path_with_namespace": "gitlab-org/gitlab-runner",
+ "default_branch": "main",
+ "visibility": "public",
+ "ssh_url_to_repo": "git@gitlab.com:gitlab-org/gitlab-runner.git",
+ "http_url_to_repo": "https://gitlab.com/gitlab-org/gitlab-runner.git",
+ "web_url": "https://gitlab.com/gitlab-org/gitlab-runner",
+ "last_activity_at": "2026-12-07T19:10:14.292Z",
+ "namespace": {
+  "id": 9970,
+  "name": "GitLab.org",
+  "path": "gitlab-org",
+  "kind": "group",
+  "full_path": "gitlab-org",
+  "parent_id": null,
+  "avatar_url": "/uploads/-/system/group/avatar/9970/project_avatar.png?v=1750616408",
+  "web_url": "https://gitlab.com/groups/gitlab-org"
+ },
+ "star_count": 2601,
+ "forks_count": 2822
+}
