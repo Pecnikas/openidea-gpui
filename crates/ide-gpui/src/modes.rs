@@ -70,15 +70,11 @@ impl Workspace {
         let before = self.view_mode;
         self.view_mode = next;
         // Presentation mode's larger font goes back to the size from before.
-        if before == Mode::Presentation
-            && let Some(zoom) = self.presentation_zoom.take()
-        {
-            crate::viewopts::set_editor_zoom(zoom);
+        if before == Mode::Presentation && self.presentation_zoom.take().is_some() {
+            leave_presentation();
         }
         if next == Mode::Presentation {
-            let zoom = crate::viewopts::editor_zoom();
-            self.presentation_zoom = Some(zoom);
-            crate::viewopts::set_editor_zoom(zoom + PRESENTATION_STEP);
+            self.presentation_zoom = Some(enter_presentation());
         }
         let full = next == Mode::Zen || next == Mode::Presentation;
         if full != (before == Mode::Zen || before == Mode::Presentation) && full != window.is_fullscreen() {
@@ -192,7 +188,27 @@ impl Workspace {
     }
 }
 
+/// Windows in Presentation mode and the zoom from before the first one entered.
+fn enter_presentation() -> i32 {
+    let (windows, saved) = PRESENTING.get();
+    let saved = if windows == 0 { crate::viewopts::editor_zoom() } else { saved };
+    if windows == 0 {
+        crate::viewopts::set_editor_zoom(saved + PRESENTATION_STEP);
+    }
+    PRESENTING.set((windows + 1, saved));
+    saved
+}
+
+fn leave_presentation() {
+    let (windows, saved) = PRESENTING.get();
+    PRESENTING.set((windows.saturating_sub(1), saved));
+    if windows == 1 {
+        crate::viewopts::set_editor_zoom(saved);
+    }
+}
+
 thread_local! {
+    static PRESENTING: std::cell::Cell<(usize, i32)> = const { std::cell::Cell::new((0, 0)) };
     static MODE: std::cell::Cell<Mode> = const { std::cell::Cell::new(Mode::Normal) };
     static ASSISTANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -231,6 +247,18 @@ mod tests {
     fn action_names_read_as_words() {
         assert_eq!(humanize("viewopts::ToggleSoftWrap"), "Toggle Soft Wrap");
         assert_eq!(humanize("Save"), "Save");
+    }
+
+    #[test]
+    fn the_zoom_comes_back_after_the_last_presenting_window_leaves() {
+        crate::viewopts::set_editor_zoom(0);
+        enter_presentation();
+        enter_presentation();
+        assert_eq!(crate::viewopts::editor_zoom(), PRESENTATION_STEP);
+        leave_presentation();
+        assert_eq!(crate::viewopts::editor_zoom(), PRESENTATION_STEP);
+        leave_presentation();
+        assert_eq!(crate::viewopts::editor_zoom(), 0);
     }
 
     #[test]
