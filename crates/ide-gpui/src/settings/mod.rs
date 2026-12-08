@@ -85,6 +85,8 @@ pub struct Draft {
     has_project: bool,
     /// The user layer over the defaults, and the project's effective settings.
     saved: [Json; 2],
+    /// What the project file alone holds (over the defaults).
+    project_layer: Json,
     defaults: Json,
     pending: [BTreeMap<String, Json>; 2],
     error: Option<String>,
@@ -99,6 +101,7 @@ impl Draft {
             scope: SettingsScope::Global,
             has_project: false,
             saved: [Json::Null, Json::Null],
+            project_layer: Json::Null,
             defaults,
             pending: Default::default(),
             error: None,
@@ -114,6 +117,10 @@ impl Draft {
         let global = host.global_settings.layer(SettingsScope::Global);
         let project = host.project(&self.backend.window).ok();
         self.has_project = project.as_ref().is_some_and(|p| p.settings.file(SettingsScope::Project).is_some());
+        self.project_layer = project
+            .as_ref()
+            .map(|p| serde_json::to_value(p.settings.layer(SettingsScope::Project)).unwrap_or_default())
+            .unwrap_or_default();
         let effective = project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective());
         self.saved =
             [serde_json::to_value(global).unwrap_or_default(), serde_json::to_value(effective).unwrap_or_default()];
@@ -212,14 +219,18 @@ impl Draft {
             .collect()
     }
 
-    /// A project map starts from the effective one: only its entries that differ from the user's belong in the project file.
+    /// A project map starts from the effective one: it keeps the entries the project file already holds
+    /// and those that differ from the user's, not the ones only inherited.
     fn stored(&self, scope: SettingsScope, key: &str, value: &Json) -> Json {
+        let p = pointer(key);
         let (Json::Object(map), SettingsScope::Project, Some(Json::Object(global))) =
-            (value, scope, self.saved[0].pointer(&pointer(key)))
+            (value, scope, self.saved[0].pointer(&p))
         else {
             return value.clone();
         };
-        Json::Object(map.iter().filter(|(k, v)| global.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect())
+        let own = self.project_layer.pointer(&p).and_then(Json::as_object);
+        let kept = |k: &String, v: &Json| global.get(k) != Some(v) || own.is_some_and(|o| o.contains_key(k));
+        Json::Object(map.iter().filter(|(k, v)| kept(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     /// Reset: drops every unapplied edit.
