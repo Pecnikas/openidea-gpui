@@ -22,7 +22,13 @@ pub async fn init_commands(cwd: &Path, toolchain: Option<&str>) -> Option<Vec<St
         .filter(|p| p.is_file())
         .or_else(|| find_binary("rustc", cwd))?;
     let mut command = tokio::process::Command::new(rustc);
-    command.args(toolchain).args(["--print", "sysroot"]).current_dir(cwd).stdin(std::process::Stdio::null());
+    // A stalled rustc wrapper goes when the timeout drops the probe.
+    command
+        .args(toolchain)
+        .args(["--print", "sysroot"])
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(10), command.output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;

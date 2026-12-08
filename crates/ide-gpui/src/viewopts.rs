@@ -170,10 +170,33 @@ pub fn soft_wrap(settings: &Settings, path: &Path) -> bool {
 
 /// Whether a settings file (TOML, nested or dotted keys) sets `vcs.git.inlineBlame` itself.
 fn sets_inline_blame(text: &str) -> bool {
-    text.parse::<toml::Table>()
+    sets_bool(text, &["vcs", "git", "inlineBlame"])
+}
+
+/// Whether the settings TOML `text` sets the boolean at the dotted `key`.
+fn sets_bool(text: &str, key: &[&str]) -> bool {
+    let Ok(table) = text.parse::<toml::Table>() else { return false };
+    let Some((last, path)) = key.split_last() else { return false };
+    let mut at = &table;
+    for k in path {
+        match at.get(*k).and_then(toml::Value::as_table) {
+            Some(t) => at = t,
+            None => return false,
+        }
+    }
+    at.get(*last).is_some_and(toml::Value::is_bool)
+}
+
+/// The settings layer a View toggle of `key` writes: the project's when it sets the key (else that value would keep
+/// winning), else the user's.
+fn toggle_scope(host: &ide_host::Host, window: &str, key: &[&str]) -> ide_workspace::SettingsScope {
+    use ide_workspace::SettingsScope::{Global, Project};
+    let in_project = host
+        .project(window)
         .ok()
-        .and_then(|t| t.get("vcs")?.get("git")?.get("inlineBlame").map(toml::Value::is_bool))
-        .unwrap_or(false)
+        .and_then(|p| std::fs::read_to_string(p.settings.file(Project)?).ok())
+        .is_some_and(|t| sets_bool(&t, key));
+    if in_project { Project } else { Global }
 }
 
 impl Workspace {
@@ -228,14 +251,15 @@ impl Workspace {
         }
     }
 
-    /// View › Code Vision: flips `editor.inlay.codeVision` for every project; editors follow the settings event.
+    /// View › Code Vision: flips the effective `editor.inlay.codeVision` in the layer that sets it (the project's,
+    /// else the user's); editors follow the settings event.
     pub fn toggle_code_vision(&mut self, cx: &mut Context<Self>) {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !ide_host::ops::project::settings_get(host, window).editor.inlay.code_vision;
+        let scope = toggle_scope(host, window, &["editor", "inlay", "codeVision"]);
         self.backend()
             .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(&host, &w, Global, "editor.inlay.codeVision".into(), on.to_string())
+                ide_host::ops::project::settings_set(&host, &w, scope, "editor.inlay.codeVision".into(), on.to_string())
                     .map(drop)
             })
             .detach();
@@ -243,15 +267,9 @@ impl Workspace {
 
     /// Flips the effective `vcs.git.inlineBlame` in the layer that sets it (the project's, else the user's); editors follow the settings event.
     pub fn toggle_inline_blame(&mut self, cx: &mut Context<Self>) {
-        use ide_workspace::SettingsScope::{Global, Project};
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !ide_host::ops::project::settings_get(host, window).vcs.git.inline_blame;
-        let in_project = host
-            .project(window)
-            .ok()
-            .and_then(|p| std::fs::read_to_string(p.settings.file(Project)?).ok())
-            .is_some_and(|t| sets_inline_blame(&t));
-        let scope = if in_project { Project } else { Global };
+        let scope = toggle_scope(host, window, &["vcs", "git", "inlineBlame"]);
         self.backend()
             .call(cx, move |host, w| async move {
                 ide_host::ops::project::settings_set(&host, &w, scope, "vcs.git.inlineBlame".into(), on.to_string())
@@ -292,6 +310,8 @@ mod tests {
         assert!(sets_inline_blame("vcs.git.inlineBlame = true\n"));
         assert!(!sets_inline_blame("[vcs.git]\ninlineBlameClickable = true\n"));
         assert!(!sets_inline_blame("not toml ["));
+        assert!(sets_bool("[editor.inlay]\ncodeVision = false\n", &["editor", "inlay", "codeVision"]));
+        assert!(!sets_bool("[editor.inlay]\ncodeVisionUsages = false\n", &["editor", "inlay", "codeVision"]));
     }
 
     #[test]

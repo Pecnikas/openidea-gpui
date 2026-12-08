@@ -65,15 +65,23 @@ pub fn lock_graph(lock: &str) -> Vec<Locked> {
     let Ok(lock) = lock.parse::<toml::Table>() else { return Vec::new() };
     let Some(packages) = lock.get("package").and_then(toml::Value::as_array) else { return Vec::new() };
     let field = |p: &toml::Value, key: &str| p.get(key).and_then(toml::Value::as_str).unwrap_or("").to_owned();
-    let index: Vec<(String, String)> = packages.iter().map(|p| (field(p, "name"), field(p, "version"))).collect();
+    // Packages by name; a dependency (`name`, `name version` or `name version (source)`) names one of them.
+    let mut by_name: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for (i, p) in packages.iter().enumerate() {
+        by_name.entry(field(p, "name")).or_default().push(i);
+    }
     packages
         .iter()
         .map(|p| {
             let deps = p.get("dependencies").and_then(toml::Value::as_array).into_iter().flatten();
             let deps = deps.filter_map(toml::Value::as_str).filter_map(|d| {
-                let mut parts = d.split(' ');
+                let mut parts = d.splitn(3, ' ');
                 let (name, version) = (parts.next()?, parts.next());
-                index.iter().position(|(n, v)| n == name && version.is_none_or(|w| w == v))
+                let source = parts.next().map(|s| s.trim_start_matches('(').trim_end_matches(')'));
+                by_name.get(name)?.iter().copied().find(|&i| {
+                    version.is_none_or(|v| field(&packages[i], "version") == v)
+                        && source.is_none_or(|s| field(&packages[i], "source") == s)
+                })
             });
             Locked {
                 name: field(p, "name"),
@@ -280,8 +288,10 @@ impl CargoPanel {
             let lock = match &result {
                 Ok(w) => {
                     let path = w.root.join("Cargo.lock");
-                    let read = cx.background_executor().spawn(async move { std::fs::read_to_string(path) });
-                    read.await.map(|text| lock_graph(&text)).unwrap_or_default()
+                    let read = cx
+                        .background_executor()
+                        .spawn(async move { std::fs::read_to_string(path).map(|text| lock_graph(&text)) });
+                    read.await.unwrap_or_default()
                 }
                 Err(_) => Vec::new(),
             };
@@ -782,6 +792,34 @@ mod tests {
     use core::prelude::v1::test;
     use ide_sdk::cargo::{CargoFeature, CargoTarget};
     use std::path::Path;
+
+    #[test]
+    fn the_lock_graph_follows_a_dependencys_version_and_source() {
+        let lock = r#"
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["codec 1.0.0 (registry+https://example.org/other)", "log"]
+
+[[package]]
+name = "codec"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "codec"
+version = "1.0.0"
+source = "registry+https://example.org/other"
+
+[[package]]
+name = "log"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+        let graph = lock_graph(lock);
+        assert_eq!(graph[0].deps, [2, 3]);
+        assert!(graph[1].registry && graph[2].registry && !graph[0].registry);
+    }
 
     fn package() -> CargoPackage {
         let target = |name: &str, kind: &str, required: &[&str]| CargoTarget {
