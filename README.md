@@ -12,7 +12,7 @@ This is an unofficial build, not a release of the OpenIDEA project; the OpenIDEA
 
 ## Status
 
-Version 0.1.1. Tested on macOS 27.2.1 (Apple Silicon); no other platform has been tested.
+Version 0.1.1. Tested on macOS 27.2.1 (Apple Silicon). A Linux x86_64 build is compiled and its tests run in CI, but it has not been tried on a Linux desktop.
 
 The work was tracked against a matrix of 171 rows. Each row is one visible element or behaviour of the WebView version (tab strip, completion popup, Git Log columns, and so on). 134 of the rows are "core": things a developer meets within a normal hour of editing, running, debugging or committing.
 
@@ -64,6 +64,8 @@ I only plan language work for Kotlin, Rust, Go, TypeScript and YAML. Other langu
 
 ## Install
 
+### macOS (Apple Silicon)
+
 1. From the latest release on the Releases page, download `OpenIDEA-GPUI-<version>-macos-arm64.dmg` and its `.dmg.sha256` file. In the download folder, check the file:
 
 ```sh
@@ -77,14 +79,27 @@ shasum -a 256 -c OpenIDEA-GPUI-*-macos-arm64.dmg.sha256
 xattr -dr com.apple.quarantine "/Applications/OpenIDEA GPUI.app"
 ```
 
-## Build from source
+### Linux (x86_64)
 
-You need the Rust toolchain pinned in `mise.toml` (currently 1.100.0 with rustfmt and clippy; `mise install rust` sets it up) and the Xcode command line tools (`xcode-select --install`); full Xcode is not needed, because GPUI's shaders are compiled at run time.
+From a release that has one (0.1.1 and earlier are macOS only), download `OpenIDEA-GPUI-<version>-linux-x86_64.tar.gz` and its `.tar.gz.sha256` file, check and unpack it:
+
+```sh
+sha256sum -c OpenIDEA-GPUI-*-linux-x86_64.tar.gz.sha256
+tar xzf OpenIDEA-GPUI-*-linux-x86_64.tar.gz
+```
+
+Run `openidea-gpui` from the unpacked folder, or run its `install.sh`, which copies the binary to `~/.local/bin` and adds the menu entry and the icon under `~/.local/share` (`sudo PREFIX=/usr/local ./install.sh` installs system-wide). The binary needs glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 or newer), X11 or Wayland, and a Vulkan driver.
+
+## Building
+
+You need the Rust toolchain pinned in `mise.toml` (currently 1.100.0 with rustfmt and clippy; `mise install rust` sets it up). A clean build takes a long time: gpui, gpui-component and the OpenIDEA crates are compiled from source. Later builds are incremental.
+
+On macOS you also need the Xcode command line tools (`xcode-select --install`); full Xcode is not needed, because GPUI's shaders are compiled at run time.
 
 ```sh
 cargo build --release -p ide-gpui
 packaging/macos/bundle.sh          # dist/OpenIDEA GPUI.app
-packaging/macos/bundle.sh --dmg    # also writes a .dmg
+packaging/macos/bundle.sh --dmg    # also writes a .dmg and its .sha256
 ```
 
 For a release that opens without the Gatekeeper warning, sign it with a Developer ID and notarize it (Apple Developer account needed):
@@ -97,15 +112,43 @@ DEVELOPER_ID="Developer ID Application: <Name> (<TEAMID>)" NOTARY_PROFILE=openid
 
 The script signs with the hardened runtime, notarizes the app and the .dmg, staples both tickets and checks them with `stapler validate` and `spctl --assess`. Without these variables it signs ad hoc as before.
 
-A clean build takes a long time: gpui, gpui-component and the OpenIDEA crates are compiled from source. Later builds are incremental.
+On Linux you need a C toolchain, `pkg-config` and the development files of the libraries GPUI links against. On Debian or Ubuntu:
+
+```sh
+sudo apt-get install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+cargo build --release -p ide-gpui
+packaging/linux/package.sh         # dist/OpenIDEA-GPUI-<version>-linux-<arch>.tar.gz and its .sha256
+```
+
+Tests: `cargo test -p ide-host -p ide-lsp -p ide-gpui`. The GPUI tests open windows, so on a Linux machine without a display run them under `xvfb-run`. The tests that need real language servers are `#[ignore]`d; the Real-server e2e workflow runs them.
+
+CI (`.github/workflows/ci.yml`) builds and tests every push and pull request to `main` on Linux and builds on macOS arm64. The Real-server e2e workflow (`.github/workflows/e2e.yml`) runs nightly and by hand: rust-analyzer, gopls, jdtls, kotlin-lsp and Gradle against the projects in `fixtures/`.
+
+## Releases
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`), not on a local machine:
+
+1. Set the version in `crates/ide-gpui/Cargo.toml` (and `Cargo.lock`, which `cargo build` updates), rename the `Unreleased` section of `CHANGELOG.md` to that version with the date, and merge to `main`.
+2. Tag the merge commit and push the tag:
+
+```sh
+git tag v0.1.2
+git push origin v0.1.2
+```
+
+3. The workflow checks that the tag matches the crate version, builds the macOS arm64 DMG (app bundle with its icon, ad-hoc signed, by `packaging/macos/bundle.sh`) and the Linux x86_64 tarball (`packaging/linux/package.sh`), writes a `.sha256` for each, and publishes the GitHub Release with the version's `CHANGELOG.md` section as notes (or the tag message when there is none). A tag with a suffix, such as `v0.1.2-rc.1`, makes a prerelease.
+
+Run by hand (Actions > Release > Run workflow), it builds the chosen branch or tag: with an empty release tag it is a dry run and the files are kept as workflow artifacts only; with a release tag it uploads the files into that release, and makes it as a draft when it does not exist yet. Running it again for a published release replaces its files and keeps its notes.
+
+`packaging/macos/bundle.sh` supports Developer ID signing and notarization (see above), but the release workflow does not pass the secrets yet; it lists the ones it needs next to the bundle step.
 
 ## Data locations
 
-On macOS the app keeps its settings and its data in `~/Library/Application Support/io.github.pecnikas.openidea-gpui`. The folder name is the app identity `io.github.pecnikas.openidea-gpui`. Version 0.1.0 used `ai.l0ng.openidea.gpui`; 0.1.1 moves that folder to the new name on first start (only when the new folder does not exist yet and no override variable is set); the official OpenIDEA app uses `ai.l0ng.openidea`, and the GPUI build never reads or writes that one, so both can be installed and run side by side without sharing settings, keymaps or state.
+On macOS the app keeps its settings and its data in `~/Library/Application Support/io.github.pecnikas.openidea-gpui`. On Linux it keeps its settings in `~/.config/io.github.pecnikas.openidea-gpui` and its data in `~/.local/share/io.github.pecnikas.openidea-gpui` (`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` move them). The folder name is the app identity `io.github.pecnikas.openidea-gpui`. Version 0.1.0 used `ai.l0ng.openidea.gpui`; 0.1.1 moves that folder to the new name on first start (only when the new folder does not exist yet and no override variable is set); the official OpenIDEA app uses `ai.l0ng.openidea`, and the GPUI build never reads or writes that one, so both can be installed and run side by side without sharing settings, keymaps or state.
 
 Quit 0.1.0 before the first start of 0.1.1, because the folder is moved on that start. macOS treats 0.1.1 as a new app, so privacy permission prompts and saved window state start fresh. The first start also reads the login shell PATH again (a one-time cache under `~/Library/Caches`).
 
-Configuration and data share that folder by default; move them separately with these environment variables (absolute paths only):
+On macOS configuration and data share that folder by default. On any platform, move them separately with these environment variables (absolute paths only):
 
 - `OPENIDEA_GPUI_CONFIG_DIR` for configuration
 - `OPENIDEA_GPUI_DATA_DIR` for data (UI state, recovery files, caches)
@@ -116,7 +159,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 
 ## Known limits
 
-- Tested on macOS (Apple Silicon) only. Other platforms are not tested; I do not ship builds for them.
+- Tested on macOS (Apple Silicon) only. The Linux x86_64 build is compiled and its tests run in CI, but it has not been tried on a Linux desktop. There is no Windows or Intel Mac build.
 - Releases so far are ad-hoc signed and not notarized; `packaging/macos/bundle.sh` can sign with a Developer ID and notarize (see Build from source).
 - The six manual-only rows and two partial rows listed under Status.
 - Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
