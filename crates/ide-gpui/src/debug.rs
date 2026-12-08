@@ -2119,6 +2119,8 @@ impl Debugger {
         let Ok(launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
             return self.start_checked(Some(config), false, false, cx);
         };
+        // Starting until the look ends: Debug pressed again meanwhile asks nothing twice.
+        self.starting = true;
         // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
         // replaced (and stopped) anyway, and one of another configuration keeps running.
         let found = self.backend.call(cx, move |host, _| async move {
@@ -2129,10 +2131,17 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| match found {
-                Ok(list) if !list.is_empty() => this.ask_stop_running(config, list, cx),
-                Ok(_) => this.start_checked(Some(config), false, false, cx),
+                Ok(list) if !list.is_empty() => {
+                    this.starting = false;
+                    this.ask_stop_running(config, list, cx)
+                }
+                Ok(_) => {
+                    this.starting = false;
+                    this.start_checked(Some(config), false, false, cx)
+                }
                 Err(e) => {
                     tracing::debug!("cannot look for a running debuggee: {}", e.message);
+                    this.starting = false;
                     this.start_checked(Some(config), false, false, cx)
                 }
             })
@@ -2186,15 +2195,22 @@ impl Debugger {
         running: Vec<ide_dap::rebuild::RunningDebuggee>,
         cx: &mut Context<Self>,
     ) {
+        if self.starting {
+            return;
+        }
+        self.starting = true;
         let stopped = self.backend.call(cx, move |_, _| async move {
             let pids = ide_dap::rebuild::recheck(running).await?;
             ide_dap::rebuild::stop_debuggees(pids, std::time::Duration::from_secs(3)).await
         });
         cx.spawn(async move |this, cx| {
             let stopped = stopped.await;
-            this.update(cx, |this, cx| match stopped {
-                Ok(()) => this.start_checked(Some(config), false, false, cx),
-                Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
+            this.update(cx, |this, cx| {
+                this.starting = false;
+                match stopped {
+                    Ok(()) => this.start_checked(Some(config), false, false, cx),
+                    Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
+                }
             })
             .ok();
         })
