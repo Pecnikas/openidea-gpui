@@ -5338,10 +5338,8 @@ impl Render for Workspace {
         }
         if self.view_mode.hides_chrome() {
             // The layout state is left alone, so leaving the mode brings back what it hid.
-            let columns = ide_host::ops::project::settings_get_global(&self.backend.host)
-                .editor
-                .appearance
-                .distraction_free_width;
+            let columns =
+                self.backend.host.global_settings.read_effective(|s| s.editor.appearance.distraction_free_width);
             let column = crate::modes::column_width(columns);
             return root
                 .child(crate::titlebar::bar(window, name.as_deref(), cx))
@@ -5370,6 +5368,13 @@ impl Render for Workspace {
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
+                .child(self.sync_dialog.clone())
+                .child(self.gitlab_accounts.clone())
+                .child(self.gitlab_clone.clone())
+                .child(self.gitlab_share.clone())
+                .child(self.gitlab_create_mr.clone())
+                .child(self.gitlab_snippet.clone())
+                .child(self.conflicts.clone())
                 .children(self.assistant_popup(cx))
                 .child(self.overlay.clone());
         }
