@@ -41,10 +41,13 @@ pub fn supports(config: &RunConfig) -> bool {
         return config.is_test || config.args.iter().any(|a| jvmagent::is_gradle_jvm_task(a));
     }
     let p = program(&config.command);
+    let manager_run = matches!(p.as_str(), "uv" | "poetry" | "pdm" | "pipenv" | "hatch" | "rye")
+        && config.args.first().is_some_and(|a| a == "run");
     matches!(p.as_str(), "java" | "node" | "npx" | "tsx" | "ts-node" | "npm" | "pnpm" | "yarn" | "cargo")
         || p.starts_with("python")
-        || config.kind == "native"
-        || config.kind == "python"
+        || matches!(p.as_str(), "py" | "pytest" | "py.test")
+        || manager_run
+        || matches!(config.kind.as_str(), "native" | "python" | "pytest" | "unittest")
 }
 
 /// Whether the runtime of `config` can record allocations (async-profiler's).
@@ -162,7 +165,7 @@ pub fn run(ws: &mut Workspace, config: RunConfig, mode: ProfileMode, cx: &mut Co
                 w.notify(Level::Info, format!("Cannot profile '{}'. {reason}", config.name), cx)
             }
             Ok(ProfilePrepared::MissingTool { tool, message, install, homepage }) => {
-                offer_install(w, &tool, &message, install, homepage, cx)
+                offer_install(w, &tool, &message, install, homepage, (config.clone(), mode), cx)
             }
             Ok(ProfilePrepared::Ready { launch, spec, .. }) => {
                 let weak = cx.entity().downgrade();
@@ -176,7 +179,8 @@ pub fn run(ws: &mut Workspace, config: RunConfig, mode: ProfileMode, cx: &mut Co
                             move |_, exit, cx| {
                                 // Stop ends a profiled program too: what it recorded until then is the profile.
                                 if exit.is_some() {
-                                    weak.update(cx, |w, cx| collect(w, name, spec, cx)).ok();
+                                    let again = Some((config.clone(), mode));
+                                    weak.update(cx, |w, cx| collect_then(w, name, spec, again, cx)).ok();
                                 }
                             },
                             cx,
@@ -190,46 +194,94 @@ pub fn run(ws: &mut Workspace, config: RunConfig, mode: ProfileMode, cx: &mut Co
     .detach();
 }
 
-/// The balloon for a missing profiler: Install runs the install command in the Run tool window.
-/// What a button of the install offer does.
-type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
-
+/// The balloon for a missing profiler: Install runs the install command in the Run tool window, then profiles
+/// `config` again.
 fn offer_install(
     w: &mut Workspace,
     tool: &str,
     message: &str,
     install: Option<ide_profiler::ProfilerInstall>,
     homepage: Option<String>,
+    (config, mode): (RunConfig, ProfileMode),
     cx: &mut Context<Workspace>,
 ) {
-    let mut actions: Vec<(&'static str, Handler)> = Vec::new();
-    if let Some(install) = install {
-        let run = w.run_bar().read(cx).run().clone();
-        let config = RunConfig {
-            id: format!("install-{tool}"),
-            name: format!("Install {tool}"),
-            kind: "shell".into(),
-            command: install.command,
-            args: install.args,
-            cwd: install.cwd,
-            env: Default::default(),
-            detected: false,
-            is_test: false,
-            debug_adapter: None,
-            allow_parallel: false,
-            extras: Default::default(),
-        };
-        actions.push(("Install", Rc::new(move |_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)))));
-    }
-    if let Some(url) = homepage {
-        actions.push(("Open Download Page", Rc::new(move |_, cx| cx.open_url(&url))));
-    }
-    let text = format!("{tool} is not installed. {message}");
-    w.overlay().update(cx, |o, cx| o.offer(Level::Warning, text, actions, cx));
+    let install = install.map(|i| crate::toolprompt::install_config(tool, i.command, i.args, i.cwd));
+    let again = Rc::new(move |w: &mut Workspace, cx: &mut Context<Workspace>| run(w, config.clone(), mode, cx));
+    crate::toolprompt::offer_install_then(
+        w,
+        format!("{tool} is not installed. {message}"),
+        install,
+        homepage,
+        again,
+        cx,
+    );
 }
 
 /// Reads the profile `spec` names into a Profiler tab titled after `name`.
 pub fn collect(w: &mut Workspace, name: String, spec: ProfileSpec, cx: &mut Context<Workspace>) {
+    collect_then(w, name, spec, None, cx)
+}
+
+/// The Cargo profile a `cargo run` configuration builds with (`dev`, `release`, `--profile NAME`).
+pub fn cargo_profile(config: &RunConfig) -> Option<String> {
+    if program(&config.command) != "cargo" {
+        return None;
+    }
+    let mut args = config.args.iter().skip_while(|a| a.starts_with('+'));
+    let mut profile = "dev".to_owned();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--" => break,
+            "-r" | "--release" => profile = "release".into(),
+            "--profile" => profile = args.next()?.clone(),
+            _ => {
+                if let Some(p) = a.strip_prefix("--profile=") {
+                    profile = p.to_owned();
+                }
+            }
+        }
+    }
+    Some(profile)
+}
+
+/// The environment that builds the program of a `cargo run` configuration with line tables (file and line of every
+/// frame, inlined functions included) without editing Cargo.toml: `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
+pub fn debug_info_env(config: &RunConfig) -> Option<(String, String)> {
+    let profile = cargo_profile(config)?;
+    let name = profile.to_ascii_uppercase().replace('-', "_");
+    Some((format!("CARGO_PROFILE_{name}_DEBUG"), "line-tables-only".into()))
+}
+
+/// The note for a profile whose program binaries carry no debug info: their frames have no source.
+pub fn debug_info_note(profile: &Profile, config: Option<&RunConfig>) -> Option<String> {
+    let names: Vec<String> = profile
+        .without_debug_info
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let list = names.join(", ");
+    let (was, its, it) = if names.len() > 1 { ("were", "their", "them") } else { ("was", "its", "it") };
+    Some(match config.and_then(cargo_profile) {
+        Some(p) => format!(
+            "{list} {was} built without debug info (the {p} profile), so {its} frames have no source. \
+             Profile again with line tables, or set `debug = \"line-tables-only\"` in [profile.{p}]."
+        ),
+        None => format!("{list} {was} built without debug info, so {its} frames have no source. Rebuild {it} with -g."),
+    })
+}
+
+/// [`collect`]; with `again`, the configuration that recorded it, a profile without debug info offers to profile that
+/// configuration again with line tables.
+fn collect_then(
+    w: &mut Workspace,
+    name: String,
+    spec: ProfileSpec,
+    again: Option<(RunConfig, ProfileMode)>,
+    cx: &mut Context<Workspace>,
+) {
     let task = w.backend().call_trusted(cx, move |host, _| async move {
         let spec = spec.clone();
         host.blocking(move || ide_profiler::collect(&spec)).await
@@ -237,12 +289,41 @@ pub fn collect(w: &mut Workspace, name: String, spec: ProfileSpec, cx: &mut Cont
     cx.spawn(async move |ws, cx| {
         let result = task.await;
         ws.update(cx, |w, cx| match result {
-            Ok(profile) => open(w, name, profile, cx),
+            Ok(profile) => {
+                let note = debug_info_note(&profile, again.as_ref().map(|(c, _)| c));
+                open(w, name, profile, cx);
+                if let Some(note) = note {
+                    offer_debug_info(w, note, again, cx);
+                }
+            }
             Err(e) => w.notify(Level::Warning, format!("Profile of '{name}': {}", e.message), cx),
         })
         .ok();
     })
     .detach();
+}
+
+fn offer_debug_info(
+    w: &mut Workspace,
+    note: String,
+    again: Option<(RunConfig, ProfileMode)>,
+    cx: &mut Context<Workspace>,
+) {
+    let rerun = again.and_then(|(config, mode)| {
+        let (key, value) = debug_info_env(&config)?;
+        let mut config = config;
+        config.env.insert(key, value);
+        Some((config, mode))
+    });
+    let Some((config, mode)) = rerun else {
+        return w.notify(Level::Info, note, cx);
+    };
+    let weak = cx.entity().downgrade();
+    let action: crate::toolprompt::Handler = Rc::new(move |_, cx| {
+        let config = config.clone();
+        weak.update(cx, |w, cx| run(w, config, mode, cx)).ok();
+    });
+    w.overlay().update(cx, |o, cx| o.offer(Level::Info, note, vec![("Profile with Debug Info", action)], cx));
 }
 
 /// Run with Profiler on the selected configuration.
@@ -945,9 +1026,45 @@ mod tests {
         assert!(!supports(&config("./gradlew", &["build"])));
         assert!(supports(&config("/usr/bin/java", &["-jar", "a.jar"])));
         assert!(supports(&config("python3", &["main.py"])));
+        assert!(supports(&config("/p/.venv/bin/pytest", &["tests"])));
+        assert!(supports(&config("uv", &["run", "-m", "tasks"])));
+        assert!(!supports(&config("uv", &["sync"])));
         assert!(supports(&config("node", &["index.js"])));
         assert!(!supports(&config("make", &[])));
         assert!(supports_allocations(&config("./gradlew", &["run"])));
         assert!(!supports_allocations(&config("node", &["index.js"])));
+    }
+
+    #[test]
+    fn a_rust_profile_without_debug_info_offers_line_tables_for_its_cargo_profile() {
+        let config = |args: &[&str]| RunConfig {
+            id: "c".into(),
+            name: "c".into(),
+            kind: "cargo".into(),
+            command: "cargo".into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let release = config(&["run", "--release", "--", "--profile", "x"]);
+        assert_eq!(cargo_profile(&release).as_deref(), Some("release"));
+        assert_eq!(debug_info_env(&release), Some(("CARGO_PROFILE_RELEASE_DEBUG".into(), "line-tables-only".into())));
+        let custom = config(&["+nightly", "run", "--profile=fast-dev"]);
+        assert_eq!(debug_info_env(&custom).unwrap().0, "CARGO_PROFILE_FAST_DEV_DEBUG");
+        assert_eq!(cargo_profile(&config(&["run"])).as_deref(), Some("dev"));
+        let python = RunConfig { command: "python3".into(), ..config(&["main.py"]) };
+        assert_eq!(debug_info_env(&python), None);
+
+        let mut p = profile();
+        assert_eq!(debug_info_note(&p, Some(&release)), None);
+        p.without_debug_info = vec![PathBuf::from("/p/target/release/app").into()];
+        let note = debug_info_note(&p, Some(&release)).unwrap();
+        assert!(note.starts_with("app was built without debug info (the release profile)"), "{note}");
+        assert!(debug_info_note(&p, Some(&python)).unwrap().ends_with("Rebuild it with -g."));
     }
 }
