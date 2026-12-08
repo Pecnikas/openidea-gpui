@@ -340,6 +340,41 @@ impl Run {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.stopping)
     }
 
+    /// The running tab of `config_id`, made the active one.
+    pub fn show_running(&mut self, config_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(i) = self.tabs.iter().rposition(|t| t.config.id == config_id && t.exit.is_none()) else {
+            return false;
+        };
+        self.active = i;
+        cx.notify();
+        true
+    }
+
+    /// The running tab of `config_id` once its process has started and printed something (a console's prompt).
+    pub fn ready_tab(&self, config_id: &str, cx: &App) -> Option<usize> {
+        let i = self.tabs.iter().rposition(|t| t.config.id == config_id && t.exit.is_none() && !t.stopping)?;
+        let tab = &self.tabs[i];
+        (tab.id.get().is_some() && !tab.view.read(cx).text().trim().is_empty()).then_some(i)
+    }
+
+    /// Types `text` into the process of `tab`.
+    pub fn send_input(&mut self, tab: usize, text: String, cx: &mut Context<Self>) {
+        let Some(id) = self.tabs.get(tab).filter(|t| t.exit.is_none()).and_then(|t| t.id.get()) else { return };
+        self.backend.call_trusted(cx, move |host, _| async move { ops::run::run_stdin(&host, id, text) }).detach();
+    }
+
+    /// Kills the running instances of `config` and starts it again, without asking: a console answers the
+    /// interrupt of a first Stop with a new prompt, the second Stop kills.
+    pub fn kill_and_restart(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].config.id == config.id && self.tabs[i].exit.is_none() {
+                self.stop(i, cx);
+                self.stop(i, cx);
+            }
+        }
+        self.restart(config, cx);
+    }
+
     /// Stops the running instances of the selected configuration and starts it again, without asking.
     pub fn rerun_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_config().cloned() {
@@ -790,18 +825,27 @@ impl Run {
         }
         let output = sink.clone();
         let ports = job.ports.take().map(std::sync::Mutex::new);
-        let records = crate::python::reports_records(&config)
+        let py_records = crate::python::reports_records(&config)
             .then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
+        // The records of the Ruby test reporter go to the test tree only.
+        let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
+            .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
-            let channel = Channel::new(move |chunk: OutputChunk| {
+            let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
                     feed.lock().unwrap().push(text);
+                }
+                if let (Some(records), OutputChunk::Stdout { text }) = (&records, &mut chunk) {
+                    *text = records.lock().unwrap().filter(text);
+                    if text.is_empty() {
+                        return;
+                    }
                 }
                 if let (Some(ports), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&ports, &chunk) {
                     let (tx, watch) = &mut *ports.lock().unwrap();
                     watch.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
                 }
-                let chunk = match (&records, chunk) {
+                let chunk = match (&py_records, chunk) {
                     (Some(f), OutputChunk::Stdout { text }) => {
                         OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) }
                     }
@@ -1981,7 +2025,7 @@ impl Render for RunBar {
     }
 }
 
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 16] = [
     "shell",
     "program",
     "cargo",
@@ -1994,6 +2038,9 @@ const KINDS: [&str; 13] = [
     "jar-application",
     "gradle",
     "maven",
+    "ruby",
+    "rake",
+    "rspec",
     "compound",
 ];
 
@@ -2311,7 +2358,16 @@ impl ConfigForm {
                 let blank = self.blank_config();
                 self.fill(&blank, window, cx)
             }
-            None => self.load_params(runtypes::type_for(kind).map(|ty| ty.new_params()), window, cx),
+            None => {
+                // Ruby configurations debug with rdbg, as the detected ones do.
+                if matches!(kind, "ruby" | "rake" | "rspec") {
+                    self.adapter.update(cx, |s, cx| {
+                        s.set_items(adapter_items("rdbg"), window, cx);
+                        s.set_selected_value(&"rdbg".to_owned(), window, cx)
+                    });
+                }
+                self.load_params(runtypes::type_for(kind).map(|ty| ty.new_params()), window, cx)
+            }
         }
         cx.notify();
     }

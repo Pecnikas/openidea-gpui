@@ -11,6 +11,7 @@ use crate::lsp::Intel;
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::python::{Interpreters, InterpretersEvent};
 use crate::quick::Mode;
+use crate::rubies::{Rubies, RubiesEvent};
 use crate::theme::{self, metrics};
 use crate::titlebar::{popup_frame, popup_row, popup_rule};
 use crate::workspace::ToolId;
@@ -67,6 +68,7 @@ pub enum Item {
     ReadOnly,
     Branch,
     Interpreter,
+    Ruby,
 }
 
 impl Item {
@@ -85,10 +87,11 @@ impl Item {
             Item::ReadOnly => 55,
             Item::Branch => 60,
             Item::Interpreter => 58,
+            Item::Ruby => 57,
         }
     }
 
-    const ALL: [Item; 12] = [
+    const ALL: [Item; 13] = [
         Item::Memory,
         Item::Vim,
         Item::Servers,
@@ -100,6 +103,7 @@ impl Item {
         Item::Schema,
         Item::ReadOnly,
         Item::Interpreter,
+        Item::Ruby,
         Item::Branch,
     ];
 
@@ -117,6 +121,7 @@ impl Item {
             Item::ReadOnly => "read-only",
             Item::Branch => "branch",
             Item::Interpreter => "python-interpreter",
+            Item::Ruby => "ruby-interpreter",
         }
     }
 }
@@ -177,6 +182,7 @@ pub struct StatusBar {
     intel: Entity<Intel>,
     branch: Entity<GitBar>,
     python: Entity<Interpreters>,
+    ruby: Entity<Rubies>,
     backend: Backend,
     tasks: Vec<Task>,
     search: Entity<InputState>,
@@ -251,6 +257,16 @@ impl StatusBar {
             this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
         })
         .detach();
+        let ruby = cx.new(|cx| Rubies::new(backend.clone(), cx));
+        cx.observe(&ruby, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&ruby, |this, _, event: &RubiesEvent, cx| {
+            let (level, text) = match event {
+                RubiesEvent::Selected(text) => (Level::Info, text.clone()),
+                RubiesEvent::Failed(text) => (Level::Error, text.clone()),
+            };
+            this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+        })
+        .detach();
         cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -289,6 +305,7 @@ impl StatusBar {
             intel,
             branch,
             python,
+            ruby,
             backend,
             tasks: Vec::new(),
             open: None,
@@ -515,6 +532,28 @@ impl StatusBar {
         .detach();
     }
 
+    pub fn rubies(&self) -> &Entity<Rubies> {
+        &self.ruby
+    }
+
+    /// A `ruby` executable or Ruby install folder picked from disk becomes the project Ruby.
+    fn add_ruby(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Ruby".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.ruby.update(cx, |r, cx| r.add(path, cx))).ok();
+            }
+        })
+        .detach();
+    }
+
     /// The Create Virtual Environment dialog while it is open.
     pub fn venv_dialog(&self) -> Option<&Entity<crate::venv::VenvDialog>> {
         self.venv.as_ref()
@@ -631,6 +670,7 @@ impl StatusBar {
                 let python = self.python.read(cx);
                 python.status().map(|s| s.label(&python.hidden()))
             }
+            Item::Ruby => self.ruby.read(cx).status().map(|s| s.label()),
         }
     }
 
@@ -652,6 +692,9 @@ impl StatusBar {
             Item::ReadOnly | Item::Servers => 30.,
             Item::Branch => self.branch_width(window, cx),
             Item::Interpreter if self.python.read(cx).status().is_some_and(|s| s.warns()) => {
+                text_width(window, label) + 16. + 6. + 14.
+            }
+            Item::Ruby if self.ruby.read(cx).status().is_some_and(|s| s.warns()) => {
                 text_width(window, label) + 16. + 6. + 14.
             }
             _ => text_width(window, label) + 16.,
@@ -927,6 +970,11 @@ impl StatusBar {
             })
             .when(item == Item::Interpreter, |d| {
                 let status = self.python.read(cx).status().cloned().unwrap_or_default();
+                d.when(status.warns(), |d| d.child(icons::icon_tinted("warning", px(14.), Some(p.warning), cx)))
+                    .tooltip(theme::tooltip(status.tooltip()))
+            })
+            .when(item == Item::Ruby, |d| {
+                let status = self.ruby.read(cx).status().cloned().unwrap_or_default();
                 d.when(status.warns(), |d| d.child(icons::icon_tinted("warning", px(14.), Some(p.warning), cx)))
                     .tooltip(theme::tooltip(status.tooltip()))
             })
@@ -1237,6 +1285,36 @@ impl StatusBar {
                     ))
                     .into_any_element()
             }
+            Item::Ruby => {
+                let status = self.ruby.read(cx).status()?.clone();
+                frame(300., cx)
+                    .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("Project Ruby"))
+                    .children(status.choices().into_iter().enumerate().map(|(i, c)| {
+                        let checked = status.is_current(&c);
+                        let path = c.path.clone();
+                        popup_row(
+                            SharedString::from(format!("ruby-interpreter-{i}")),
+                            Some(if checked { "check" } else { "" }),
+                            c.name,
+                            c.detail,
+                            cx,
+                        )
+                        .debug_selector(move || format!("ruby-interpreter-{i}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close(cx);
+                            let path = path.clone();
+                            this.ruby.update(cx, |r, cx| r.select(path, cx));
+                        }))
+                    }))
+                    .child(popup_rule(cx))
+                    .child(row("ruby-add".into(), "Add Ruby\u{2026}".into(), false, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.close(cx);
+                            this.add_ruby(cx);
+                        },
+                    )))
+                    .into_any_element()
+            }
             Item::Caret | Item::ReadOnly | Item::Branch => return None,
         })
     }
@@ -1283,6 +1361,7 @@ impl Render for StatusBar {
         let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let restricted = self.workspace.read_with(cx, |w, _| w.project().is_some_and(|p| !p.trusted)).unwrap_or(false);
         self.python.update(cx, |py, cx| py.sync(root.as_deref(), !restricted, cx));
+        self.ruby.update(cx, |r, cx| r.sync(root.as_deref(), !restricted, cx));
         let crumbs = view.as_ref().map(|v| crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx)).unwrap_or_default();
         let crumb_width: f32 = crumbs.iter().map(|c| text_width(window, &c.label) + 36.).sum();
         let last = crumbs.len().saturating_sub(1);

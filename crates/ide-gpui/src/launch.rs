@@ -1,6 +1,6 @@
 //! Run configuration -> DAP launch configuration. A port of the rules of `src/features/debugger/launch.ts`
 //! for the adapters this front end supports: native programs and cargo (lldb-dap, codelldb, gdb), debugpy,
-//! js-debug (Node) and delve. Everything else answers with a message instead of a guess.
+//! js-debug (Node), delve and rdbg (Ruby). Everything else answers with a message instead of a guess.
 
 use ide_dap::LaunchConfig;
 use ide_run::RunConfig;
@@ -390,6 +390,59 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     out
 }
 
+/// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the
+/// host puts the program and its arguments on rdbg's command line (web: the generic launch of `launchConfigFor`).
+fn rdbg_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
+    let (command, args) = rake_test_in_process(rc).unwrap_or_else(|| (rc.command.clone(), rc.args.clone()));
+    LaunchConfig { program: Some(resolve_command(&command, cwd)), args, ..base(rc, "rdbg", cwd) }
+}
+
+/// `rake test` runs the tests in a child Ruby that rdbg does not follow: under the debugger the same
+/// tests load in one process, as Rake's test loader does (`ruby -Itest -Ilib <file> <TESTOPTS>`).
+fn rake_test_in_process(rc: &RunConfig) -> Option<(String, Vec<String>)> {
+    let bundled = command_name(&rc.command) == "bundle";
+    let rest = if bundled { rc.args.strip_prefix(&["exec".to_owned()][..])? } else { &rc.args[..] };
+    let rest = if bundled { rest.strip_prefix(&["rake".to_owned()][..])? } else { rest };
+    if !bundled && command_name(&rc.command) != "rake" {
+        return None;
+    }
+    let (task, vars) = rest.split_first()?;
+    if task != "test" {
+        return None;
+    }
+    let mut files = None;
+    let mut options = Vec::new();
+    for var in vars {
+        if let Some(value) = var.strip_prefix("TEST=") {
+            files = Some(value.to_owned());
+        } else {
+            options.extend(var.strip_prefix("TESTOPTS=")?.split_whitespace().map(str::to_owned));
+        }
+    }
+    let mut args: Vec<String> = ["-Itest", "-Ilib"].map(str::to_owned).into();
+    match files.clone().filter(|f| !f.contains(['*', '?', '{', ','])) {
+        Some(file) => args.push(file),
+        None => {
+            let globs = files.unwrap_or_else(|| "test/**/*_test.rb,test/**/test_*.rb".into());
+            let list = globs.split(',').map(|g| format!("{g:?}")).collect::<Vec<_>>().join(", ");
+            args.extend([
+                "-e".to_owned(),
+                format!("[{list}].flat_map {{ |g| Dir[g] }}.uniq.each {{ |f| require File.expand_path(f) }}"),
+            ]);
+            if !options.is_empty() {
+                args.push("--".into());
+            }
+        }
+    }
+    args.extend(options);
+    if bundled {
+        args.splice(0..0, ["exec".to_owned(), "ruby".to_owned()]);
+        Some(("bundle".into(), args))
+    } else {
+        Some(("ruby".into(), args))
+    }
+}
+
 /// Why `rc` cannot be debugged though it names a debugger, or `None`.
 fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     let name = command_name(&rc.command);
@@ -508,6 +561,7 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
         "debugpy" => debugpy_launch(rc, &cwd),
         "js-debug" => js_debug_launch(rc, &cwd),
         "delve" => delve_launch(rc, &cwd),
+        "rdbg" => rdbg_launch(rc, &cwd),
         other => return Err(format!("Debugging with {other} is not supported yet in this editor.")),
     })
 }
@@ -543,6 +597,41 @@ mod tests {
 
     fn cwd(l: &LaunchConfig) -> String {
         l.cwd.as_ref().unwrap().0.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn rdbg_runs_the_configurations_command_and_arguments() {
+        let mut c = rc("rspec", "bundle", &["exec", "rspec", "spec/a_spec.rb:3"], Some("rdbg"));
+        c.env.insert("OPENIDEA_FAIL".into(), "1".into());
+        let l = launch(&c);
+        assert_eq!((l.adapter.as_str(), l.request.as_str()), ("rdbg", "launch"));
+        assert_eq!(
+            (l.program.as_deref(), l.args.as_slice()),
+            (Some("bundle"), &["exec", "rspec", "spec/a_spec.rb:3"].map(String::from)[..])
+        );
+        assert_eq!(l.env.get("OPENIDEA_FAIL").map(String::as_str), Some("1"));
+        assert_eq!(cwd(&l), "/p");
+        let script = launch(&rc("ruby", "bin/shelf", &[], Some("rdbg")));
+        assert_eq!(script.program.as_deref(), Some("/p/bin/shelf"));
+    }
+
+    #[test]
+    fn rdbg_loads_rake_tests_in_its_own_process() {
+        let one = rc(
+            "rake",
+            "bundle",
+            &["exec", "rake", "test", "TEST=test/a_test.rb", "TESTOPTS=--name=A#test_x -v"],
+            Some("rdbg"),
+        );
+        let l = launch(&one);
+        assert_eq!(l.program.as_deref(), Some("bundle"));
+        assert_eq!(l.args, ["exec", "ruby", "-Itest", "-Ilib", "test/a_test.rb", "--name=A#test_x", "-v"]);
+        let all = launch(&rc("rake", "rake", &["test"], Some("rdbg")));
+        assert_eq!(all.program.as_deref(), Some("ruby"));
+        assert_eq!(all.args[..3], ["-Itest", "-Ilib", "-e"]);
+        assert!(all.args[3].contains(r#"["test/**/*_test.rb", "test/**/test_*.rb"]"#), "{:?}", all.args);
+        let other = launch(&rc("rake", "bundle", &["exec", "rake", "report"], Some("rdbg")));
+        assert_eq!(other.args, ["exec", "rake", "report"]);
     }
 
     #[test]
