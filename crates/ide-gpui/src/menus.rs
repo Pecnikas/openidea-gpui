@@ -298,6 +298,7 @@ pub fn menus() -> Vec<Menu> {
         menu(
             "File",
             vec![
+                MenuItem::action("New Python Project\u{2026}", crate::newproject::NewPythonProject),
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),

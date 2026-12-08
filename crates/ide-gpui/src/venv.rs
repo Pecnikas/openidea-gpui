@@ -63,12 +63,12 @@ pub fn suggested_tool(root: &Path, installed: &[VenvTool]) -> VenvTool {
 
 /// What the dialog offers, read on the host: the installed tools and the interpreters an environment can
 /// build on (not environments themselves), as (path, label).
-struct Offer {
-    tools: Vec<VenvTool>,
-    bases: Vec<(PathBuf, String)>,
+pub(crate) struct Offer {
+    pub tools: Vec<VenvTool>,
+    pub bases: Vec<(PathBuf, String)>,
 }
 
-async fn offer(host: &std::sync::Arc<ide_host::Host>, window: &str) -> ide_core::IdeResult<Offer> {
+pub(crate) async fn offer(host: &std::sync::Arc<ide_host::Host>, window: &str) -> ide_core::IdeResult<Offer> {
     let search = ide_core::tool_path::search_path();
     let tools = TOOLS
         .iter()
@@ -280,7 +280,7 @@ impl VenvDialog {
     }
 }
 
-fn chip(id: String, label: String, on: bool, cx: &App) -> Stateful<Div> {
+pub(crate) fn chip(id: String, label: String, on: bool, cx: &App) -> Stateful<Div> {
     let p = *theme::palette(cx);
     div()
         .id(SharedString::from(id.clone()))

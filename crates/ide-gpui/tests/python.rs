@@ -2,7 +2,8 @@
 //! gutter run targets through pytest and unittest, the test trees of pytest, unittest and doctest,
 //! debug sessions through debugpy, the editor's code intelligence through basedpyright and Ruff, run
 //! configurations on the project interpreter, new environments made with venv and uv, the Python
-//! Packages tool window installing through pip and uv, the Python Console, stub markers and the type hierarchy.
+//! Packages tool window installing through pip and uv, the Python Console, stub markers and the type hierarchy,
+//! the Plots tool window and New Python Project.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests that use them are ignored by default:
 //! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
@@ -1174,6 +1175,126 @@ fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut T
         p.read_with(&rig.cx, |p, _| p.status().and_then(|s| s.python.clone())),
         Some(root.join(".venv/bin/python"))
     );
+}
+
+/// Opens File › New Python Project and waits for the environments and interpreters it offers.
+fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newproject::NewProjectDialog> {
+    rig.cx.dispatch_action(ide_gpui::newproject::NewPythonProject);
+    rig.cx.run_until_parked();
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().cloned()).expect("the dialog");
+    let d = dialog.clone();
+    rig.until("the environments and interpreters", move |cx| d.read_with(cx, |d, _| !d.loading()));
+    dialog
+}
+
+/// Names the project and its folder, creates it, and waits until it is the open project.
+fn create_project(
+    rig: &mut Rig,
+    dialog: &Entity<ide_gpui::newproject::NewProjectDialog>,
+    location: &Path,
+    name: &str,
+) -> PathBuf {
+    let (location_text, name_text) = (location.display().to_string(), name.to_owned());
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.location.update(cx, |s, cx| s.set_value(location_text.clone(), window, cx));
+            d.name.update(cx, |s, cx| s.set_value(name_text.clone(), window, cx));
+            d.create(cx);
+        })
+    });
+    let root = location.join(name);
+    let (d, ws, want) = (dialog.clone(), rig.ws.clone(), root.clone());
+    rig.until("the new project", move |cx| {
+        let error = d.read_with(cx, |d, _| d.error.clone());
+        assert!(error.is_none(), "{error:?}");
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root == want))
+    });
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().is_none()), "the dialog closed");
+    root
+}
+
+/// What `argv` prints in `dir`.
+fn printed(dir: &Path, argv: &[&str]) -> String {
+    let out = Command::new(argv[0]).args(&argv[1..]).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "`{}`: {}", argv.join(" "), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[gpui_kit::test]
+#[ignore = "needs uv and python3 with venv"]
+fn new_python_project_creates_a_uv_or_venv_project_that_opens_with_its_environment(cx: &mut TestAppContext) {
+    use ide_gpui::newproject::Environment;
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"start\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |_| {});
+    rig.trust();
+    let location = rig.dir.path().join("projects");
+
+    let dialog = new_project_dialog(&mut rig);
+    let (environments, environment, git, name, at) = dialog.read_with(&rig.cx, |d, cx| {
+        (
+            d.environments.clone(),
+            d.environment,
+            d.git,
+            d.name.read(cx).value().to_string(),
+            d.location.read(cx).value().to_string(),
+        )
+    });
+    assert!(environments.contains(&Environment::Uv) && environments.contains(&Environment::Venv), "{environments:?}");
+    assert!(environments.contains(&Environment::None));
+    assert_eq!(environment, Environment::Uv, "uv when it is installed, as the generator's default");
+    assert!(git, "Create Git repository is on, as in the web version");
+    assert_eq!(name, "untitled", "the first free untitled name");
+    assert_eq!(Path::new(&at), rig.dir.path(), "next to the open project");
+
+    let root = create_project(&mut rig, &dialog, &location, "Hello App");
+    assert!(root.join(".git").is_dir() && root.join("uv.lock").is_file());
+    assert_eq!(printed(&root, &["uv", "run", "main.py"]), "Hello from hello-app!\n");
+    let python = interpreters(&rig);
+    let want = root.join(".venv/bin/python");
+    rig.until("the project's environment as its interpreter", move |cx| {
+        python.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone())).is_some_and(|p| p == want)
+    });
+    let (ws, main) = (rig.ws.clone(), root.join("main.py"));
+    rig.until("main.py in the editor", move |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path == main))
+    });
+
+    let dialog = new_project_dialog(&mut rig);
+    assert_eq!(
+        dialog.read_with(&rig.cx, |d, cx| d.location.read(cx).value().to_string()),
+        location.display().to_string(),
+        "next to the open project"
+    );
+    // A name that is taken is refused and the dialog stays.
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.name.update(cx, |s, cx| s.set_value("Hello App", window, cx));
+            d.create(cx);
+        })
+    });
+    let d = dialog.clone();
+    rig.until("the refusal", move |cx| d.read_with(cx, |d, _| !d.busy() && d.error.is_some()));
+    let error = dialog.read_with(&rig.cx, |d, _| d.error.clone().unwrap());
+    assert!(error.contains("already exists"), "{error}");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().is_some()), "the dialog stays open");
+
+    rig.cx.update(|_, cx| {
+        dialog.update(cx, |d, cx| {
+            d.set_environment(Environment::Venv, cx);
+            d.set_git(false, cx);
+        })
+    });
+    assert!(dialog.read_with(&rig.cx, |d, _| d.base.is_some()), "a system Python is offered as the base");
+    let root = create_project(&mut rig, &dialog, &location, "plain");
+    assert!(!root.join(".git").exists(), "no repository");
+    let venv_python = root.join(".venv/bin/python");
+    assert_eq!(printed(&root, &[venv_python.to_str().unwrap(), "main.py"]), "Hello from plain!\n");
+    let activate = std::fs::read_to_string(root.join(".venv/bin/activate")).unwrap();
+    assert!(activate.contains(root.join(".venv").to_str().unwrap()), "the environment knows its folder");
+    let python = interpreters(&rig);
+    rig.until("the venv as the interpreter", move |cx| {
+        python.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone())).is_some_and(|p| p == venv_python)
+    });
 }
 
 /// Records the distribution `name` `version` in the site-packages of the venv at `dir`, as an installer leaves it.

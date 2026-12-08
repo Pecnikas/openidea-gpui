@@ -1584,7 +1584,6 @@
   "A Composer project with PSR-4 autoloading.": "PSR-4 otomatik yükleme kullanan bir Composer projesi.",
   "Namespace:": "Ad alanı:",
   "Generating the autoloader": "Otomatik yükleyici oluşturuluyor",
-  "A Python project managed by uv.": "uv ile yönetilen bir Python projesi.",
   "Packaged application": "Paketlenmiş uygulama",
   "Creating the virtual environment": "Sanal ortam oluşturuluyor",
   "A Quarkus application from code.quarkus.io.": "code.quarkus.io üzerinden bir Quarkus uygulaması.",

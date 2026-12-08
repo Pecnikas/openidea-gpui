@@ -307,6 +307,7 @@ pub struct Workspace {
     window_place: Option<[f32; 4]>,
     /// The project whose editor session is kept up to date; none while it loads.
     session_root: Option<PathBuf>,
+    new_project: Option<Entity<crate::newproject::NewProjectDialog>>,
     session_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     pub(crate) gfx: crate::gfx::Quiet,
@@ -491,6 +492,7 @@ impl Workspace {
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
+                WelcomeEvent::NewPythonProject => this.new_python_project(window, cx),
                 WelcomeEvent::Open(path) => this.open_project(path.clone(), None, window, cx),
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
@@ -671,6 +673,7 @@ impl Workspace {
             window_place: None,
             bottom: None,
             session_root: None,
+            new_project: None,
             session_task: None,
             _subscriptions: subscriptions,
             gfx: crate::gfx::Quiet::default(),
@@ -1727,6 +1730,63 @@ impl Workspace {
         });
     }
 
+    /// The New Python Project dialog while it is open.
+    pub fn new_project_dialog(&self) -> Option<&Entity<crate::newproject::NewProjectDialog>> {
+        self.new_project.as_ref()
+    }
+
+    /// Opens New Python Project; the project it creates opens in this window, as Open Folder does.
+    pub fn new_python_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::newproject::{NewProjectDialog, NewProjectEvent};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::component::dialog::DialogFooter;
+        if self.new_project.is_some() {
+            return;
+        }
+        let location = self
+            .project
+            .as_ref()
+            .and_then(|p| p.root.parent().map(Path::to_path_buf))
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let backend = self.backend.clone();
+        let dialog = cx.new(|cx| NewProjectDialog::new(backend, location, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event: &NewProjectEvent, window, cx| match event {
+            NewProjectEvent::Created(root) => {
+                this.new_project = None;
+                window.close_dialog(cx);
+                this.open_project(root.clone(), Some(root.join("main.py")).filter(|f| f.is_file()), window, cx);
+            }
+        })
+        .detach();
+        self.new_project = Some(dialog.clone());
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |d, _, cx| {
+            let (create, cancel, close) = (dialog.clone(), dialog.clone(), this.clone());
+            let busy = dialog.read(cx).busy();
+            d.title("New Python Project")
+                .child(dialog.clone())
+                .on_close(move |_, _, cx| {
+                    cancel.update(cx, |d, cx| d.cancel(cx));
+                    close.update(cx, |w, _| w.new_project = None).ok();
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("newproject-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("newproject-create")
+                                .primary()
+                                .label(if busy { "Creating\u{2026}" } else { "Create" })
+                                .on_click(move |_, _, cx| create.update(cx, |d, cx| d.create(cx))),
+                        ),
+                )
+        });
+    }
+
     fn browse_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick_folder(window, cx, |path, _, cx| {
             Workspace::open_target(path, cx);
@@ -2210,6 +2270,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ReplaceInFiles, window, cx| this.find_in_files(true, window, cx)))
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.browse(window, cx)))
             .on_action(cx.listener(|this, _: &OpenInNewWindow, window, cx| this.browse_new_window(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::newproject::NewPythonProject, window, cx| {
+                this.new_python_project(window, cx)
+            }))
             .on_action(cx.listener(|_, _: &NewWindow, window, cx| {
                 window.defer(cx, |_, cx| {
                     Workspace::open_new(None, cx);
