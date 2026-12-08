@@ -936,6 +936,7 @@ impl AgentPanel {
             cx.notify();
             return;
         }
+        let (files, images) = (self.files.clone(), self.images.clone());
         let prompt = AgentPrompt {
             text,
             files: self.files.iter().map(|p| IpcPath(p.clone())).collect(),
@@ -955,19 +956,36 @@ impl AgentPanel {
                     cx.notify();
                     return;
                 };
+                let kept = (
+                    prompt.text.clone(),
+                    self.new_config.clone(),
+                    self.new_skills.clone(),
+                    self.new_memory.clone(),
+                    self.new_mcp.clone(),
+                );
                 let request = self.new_task_request(prompt, provider, false);
                 let create = self
                     .backend
                     .call_trusted(cx, move |host, w| async move { ops::agent::agent_create(&host, &w, request).await });
-                self.after(
+                self.after_or(
                     create,
-                    |this, task: AgentTask, cx| {
+                    |this, task: AgentTask, _, cx| {
                         let id = task.id.clone();
                         if this.task(&id).is_none() {
                             this.tasks.insert(0, task);
                         }
                         this.select(Some(id.clone()), cx);
                     },
+                    move |this, window, cx| {
+                        let (text, config, skills, memory, mcp) = kept;
+                        if this.composer.read(cx).value().is_empty() {
+                            this.composer.update(cx, |c, cx| c.set_value(text, window, cx));
+                        }
+                        this.files = files;
+                        this.images = images;
+                        (this.new_config, this.new_skills, this.new_memory, this.new_mcp) = (config, skills, memory, mcp);
+                    },
+                    window,
                     cx,
                 );
             }
