@@ -478,7 +478,7 @@ impl Render for ServicesPanel {
                 .px_2()
                 .py_1()
                 .font_family(theme::CODE_FONT)
-                .text_size(metrics::FS_UI)
+                .text_size(metrics::fs_ui())
                 .children(lines.iter().map(|l| {
                     div().whitespace_nowrap().text_color(if l.stderr { p.danger } else { p.fg }).child(l.text.clone())
                 }))
@@ -503,7 +503,7 @@ impl Render for ServicesPanel {
             .size_full()
             .flex()
             .flex_row()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .child(toolbar)
             .child(

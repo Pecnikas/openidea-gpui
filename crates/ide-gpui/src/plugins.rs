@@ -630,14 +630,14 @@ impl PluginsPage {
                             .items_center()
                             .child(div().text_color(p.fg_strong).child(plugin.name.clone()))
                             .child(
-                                div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(plugin.version.clone()),
+                                div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(plugin.version.clone()),
                             ),
                     )
                     .child(
-                        div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(plugin.description.clone()),
+                        div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(plugin.description.clone()),
                     )
                     .children(
-                        status.map(|(text, color)| div().text_size(metrics::FS_SMALL).text_color(color).child(text)),
+                        status.map(|(text, color)| div().text_size(metrics::fs_small()).text_color(color).child(text)),
                     )
                     .when(!themes.is_empty() && plugin.enabled, |d| {
                         d.child(div().flex().flex_row().flex_wrap().gap_1().children(themes.into_iter().map(
@@ -718,11 +718,11 @@ impl PluginsPage {
                             .gap_2()
                             .child(div().text_color(p.fg_strong).child(entry.name.clone()))
                             .child(
-                                div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(entry.version.clone()),
+                                div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(entry.version.clone()),
                             ),
                     )
                     .child(
-                        div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(entry.description.clone()),
+                        div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(entry.description.clone()),
                     ),
             )
             .child(
@@ -834,7 +834,7 @@ impl Render for PluginsPage {
             .flex()
             .flex_col()
             .bg(p.island)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .child(header)
             .children(self.error.clone().map(|e| {

@@ -8642,7 +8642,6 @@
   "A Composer project with PSR-4 autoloading.": "Проект Composer с автозагрузкой PSR-4.",
   "Namespace:": "Пространство имён:",
   "Generating the autoloader": "Генерация автозагрузчика",
-  "A Python project managed by uv.": "Проект Python под управлением uv.",
   "Packaged application": "Приложение в виде пакета",
   "Creating the virtual environment": "Создание виртуального окружения",
   "A Quarkus application from code.quarkus.io.": "Приложение Quarkus из code.quarkus.io.",

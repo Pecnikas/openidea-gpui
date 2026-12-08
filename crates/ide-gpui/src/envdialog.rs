@@ -202,7 +202,7 @@ impl Render for EnvEditor {
                 .flex()
                 .flex_row()
                 .gap_2()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .when(overridden.contains(k) || !self.include, |d| d.opacity(0.5))
                 .child(div().w(px(200.)).flex_none().overflow_hidden().child(k.clone()))
                 .child(div().flex_1().overflow_hidden().child(v.clone()))

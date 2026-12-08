@@ -112,7 +112,7 @@ impl Render for WhatsNewPage {
             Block::Heading(level, text) => div()
                 .pt(if level <= 2 { px(14.) } else { px(10.) })
                 .pb_1()
-                .text_size(if level <= 2 { px(16.) } else { metrics::FS_UI + px(1.) })
+                .text_size(if level <= 2 { px(16.) } else { metrics::fs_ui() + px(1.) })
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.fg_strong)
                 .child(plain(text)),

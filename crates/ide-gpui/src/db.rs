@@ -287,7 +287,7 @@ impl Render for Grid {
             .size_full()
             .overflow_scroll()
             .font_family(theme::CODE_FONT)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .child(div().flex().flex_col().min_w_full().child(header).children(rows))
     }
@@ -489,7 +489,7 @@ impl Render for Console {
             .py_1()
             .gap_1()
             .font_family(theme::CODE_FONT)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .when_some(self.error.clone(), |d, e| d.child(div().text_color(p.danger).child(e)))
             .children(self.outcomes.iter().map(|o| {
                 let first = o.statement.text.lines().next().unwrap_or_default().to_owned();
@@ -1102,7 +1102,7 @@ impl Render for DatabasePanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .child(toolbar)
             .when_some(self.error.clone(), |d, e| {

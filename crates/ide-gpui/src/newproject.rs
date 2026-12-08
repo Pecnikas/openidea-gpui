@@ -283,7 +283,7 @@ impl NewProjectDialog {
                 .child(label)
                 .child(div().flex_1().min_w_0().child(control))
                 .when(!f.hint.is_empty(), |d| {
-                    d.child(div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(f.hint.clone()))
+                    d.child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(f.hint.clone()))
                 })
                 .into_any_element(),
         )
@@ -302,7 +302,7 @@ impl Render for NewProjectDialog {
                     div()
                         .px_2()
                         .pt_2()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .child(group.clone())
                         .into_any_element(),
@@ -405,7 +405,7 @@ impl Render for NewProjectDialog {
             .when(self.running, |d| {
                 d.child(
                     div()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
                         .font_family(theme::CODE_FONT)
                         .children(self.progress.iter().rev().take(4).rev().map(|l| div().child(l.clone()))),

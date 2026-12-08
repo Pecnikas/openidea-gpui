@@ -41,7 +41,7 @@ pub fn rebase(config: &mut RunConfig, from: &Path, relative_to: Option<&Path>) {
         *file = path(file);
     }
     let keys: &[&str] = match config.kind.as_str() {
-        "go" => &["module", "outputDir"],
+        "go" => &["module", "outputDir", "workDir"],
         "dotnet" | "dotnet-test" => &["project", "targetPath"],
         _ => &[],
     };

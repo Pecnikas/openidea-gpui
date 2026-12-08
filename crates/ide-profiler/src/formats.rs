@@ -2,6 +2,7 @@
 //! `perf script` text.
 
 use crate::ProfileFrameKind;
+use crate::native;
 use crate::tree::{FrameKey, TreeBuilder};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -207,25 +208,26 @@ pub(crate) fn add_cpuprofile(b: &mut TreeBuilder, json: &str) -> Result<(), Stri
     Ok(())
 }
 
-/// Adds `perf script` output: one sample per blank-line separated block,
-/// a header line followed by leaf-first frames `  addr symbol+0x1f (dso)`.
-pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str) {
+/// Adds `perf script --no-demangle` output: one sample per blank-line separated block, a header line followed by
+/// leaf-first frames `  addr symbol+0x1f (dso)`. `symbols` names the frames (and finds their source).
+pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut native::Symbols) {
+    let mut samples: Vec<Vec<FrameKey>> = Vec::new();
     let mut frames: Vec<FrameKey> = Vec::new();
     let mut in_sample = false;
-    let mut flush = |frames: &mut Vec<FrameKey>| {
+    let flush = |frames: &mut Vec<FrameKey>, samples: &mut Vec<Vec<FrameKey>>| {
         if !frames.is_empty() {
             frames.reverse();
-            b.add_stack(std::mem::take(frames), 1.0);
+            samples.push(std::mem::take(frames));
         }
     };
     for line in text.lines() {
         if line.trim().is_empty() {
-            flush(&mut frames);
+            flush(&mut frames, &mut samples);
             in_sample = false;
             continue;
         }
         if !line.starts_with(char::is_whitespace) {
-            flush(&mut frames);
+            flush(&mut frames, &mut samples);
             in_sample = true;
             continue;
         }
@@ -235,13 +237,25 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str) {
         let mut parts = line.trim().splitn(2, ' ');
         let _addr = parts.next();
         let rest = parts.next().unwrap_or("[unknown]").trim();
-        // Drop the `(dso)` and the `+0x…` offset.
-        let sym = rest.rfind(" (").map_or(rest, |i| &rest[..i]);
-        let sym = sym.rfind("+0x").map_or(sym, |i| &sym[..i]);
+        let (sym, dso) = match rest.rfind(" (") {
+            Some(i) => (&rest[..i], rest[i + 2..].strip_suffix(')').unwrap_or(&rest[i + 2..])),
+            None => (rest, ""),
+        };
+        let (sym, offset) = match sym.rfind("+0x") {
+            Some(i) => (&sym[..i], u64::from_str_radix(&sym[i + 3..], 16).unwrap_or(0)),
+            None => (sym, 0),
+        };
         let sym = if sym.is_empty() { "[unknown]" } else { sym };
-        frames.push(FrameKey::named(sym));
+        // Leaf first: every frame after the first of a sample is a caller.
+        let caller = !frames.is_empty();
+        // Inlined functions come outermost first; the stack is reversed whole at the end.
+        frames.extend(symbols.frames(sym, offset, dso, caller).into_iter().rev());
     }
-    flush(&mut frames);
+    flush(&mut frames, &mut samples);
+    native::one_line_per_function(&mut samples);
+    for sample in samples {
+        b.add_stack(sample, 1.0);
+    }
 }
 
 #[cfg(test)]
@@ -375,7 +389,7 @@ mod tests {
                     \t    55d0b0 main+0x20 (/bin/app)\n\
                     \t    ffffff [unknown] ([kernel.kallsyms])\n";
         let mut b = TreeBuilder::new();
-        add_perf_script(&mut b, text);
+        add_perf_script(&mut b, text, &mut native::Symbols::default());
         let p = b.finish("perf", "samples", ProfileMode::Cpu);
         assert_eq!(p.total, 2.0);
         let root = &p.nodes[0];

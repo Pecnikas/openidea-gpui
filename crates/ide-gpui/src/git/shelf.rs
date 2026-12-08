@@ -238,7 +238,15 @@ impl Render for ShelfPanel {
                         current.clone(),
                         Act::Delete,
                         cx,
-                    ))),
+                    )))
+                    .child(tool("shelf-export", "export", "Create Patch\u{2026}", false, cx).on_click(act(
+                        current.clone(),
+                        Act::Export,
+                        cx,
+                    )))
+                    .child(tool("shelf-import", "folder-open", "Import Patches\u{2026}", false, cx).on_click(
+                        cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.choose_shelf_import(cx))),
+                    )),
             )
             .children(
                 self.git.read(cx).shelf_error.clone().map(|e| div().p_2().text_color(p.fg_muted).child(e)),
@@ -292,6 +300,7 @@ enum Act {
     Unshelve(bool),
     Rename,
     Delete,
+    Export,
 }
 
 fn act(
@@ -305,6 +314,7 @@ fn act(
             Act::Unshelve(remove) => g.unshelve(shelf.id, remove, cx),
             Act::Rename => g.ask_rename_shelf(shelf, window, cx),
             Act::Delete => g.confirm_delete_shelf(shelf, window, cx),
+            Act::Export => g.ask_export_shelf(shelf, window, cx),
         });
     })
 }

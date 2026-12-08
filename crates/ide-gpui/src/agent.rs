@@ -572,7 +572,7 @@ impl AgentPanel {
                 .hover(|d| d.bg(p.hover))
                 .child(div().w(px(14.)).flex_none().child(if on { "\u{2713}" } else { "" }))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(label))
-                .child(div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(detail))
+                .child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(detail))
         };
         match self.picker {
             Some(Picker::Providers) => self
@@ -693,7 +693,7 @@ impl AgentPanel {
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(div().text_color(status_color).child(status_label(task)))
                     .child(div().text_color(p.fg_muted).child(provider.to_owned())),
             )
@@ -703,7 +703,7 @@ impl AgentPanel {
 
     fn entry_view(&self, task: &str, index: usize, entry: &AgentEntry, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
-        let small = |text: String, color: Hsla| div().text_size(metrics::FS_SMALL).text_color(color).child(text);
+        let small = |text: String, color: Hsla| div().text_size(metrics::fs_small()).text_color(color).child(text);
         let selector = format!("agent-entry-{index}");
         let base = div().id(SharedString::from(selector.clone())).debug_selector(move || selector).px_3().py_1();
         match entry {
@@ -780,7 +780,7 @@ impl AgentPanel {
                         .children(output.map(|o| {
                             div()
                                 .font_family(theme::CODE_FONT)
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_secondary)
                                 .child(o)
                         })),
@@ -849,11 +849,11 @@ impl AgentPanel {
             .when(chosen.is_none(), |d| d.bg(p.feedback_warning))
             .child(div().text_color(p.fg_strong).child(title.to_owned()))
             .children(
-                command.map(|c| div().font_family(theme::CODE_FONT).text_size(metrics::FS_SMALL).child(c.to_owned())),
+                command.map(|c| div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child(c.to_owned())),
             );
         let card = match chosen {
             Some(answer) => card
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!("Answered: {answer}"))),
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("Answered: {answer}"))),
             None => card.child(div().flex().flex_row().flex_wrap().gap_1().children(options.iter().map(|o| {
                 let selector = format!("agent-permission-{}", o.id);
                 let (task, option) = (task.to_owned(), o.id.clone());
@@ -952,7 +952,7 @@ impl Render for AgentPanel {
                         d.child(
                             div()
                                 .px_3()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .child(format!("{}\u{2026}", status_label(task))),
                         )
@@ -1011,7 +1011,7 @@ impl Render for AgentPanel {
                     .px_1p5()
                     .rounded(metrics::control_radius())
                     .bg(p.hover)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(name)
                     .child(
                         div()
@@ -1092,7 +1092,7 @@ impl Render for AgentPanel {
             .flex()
             .flex_col()
             .bg(p.island)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .child(header)
             .children(self.error.clone().map(|e| {

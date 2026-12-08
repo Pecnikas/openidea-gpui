@@ -132,12 +132,12 @@ impl Render for Confirm {
                         .rounded(metrics::control_radius())
                         .bg(p.island)
                         .font_family(theme::CODE_FONT)
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .children(detail.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
                 )
             })
             .child(
-                div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!("Project: {}", self.project)),
+                div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("Project: {}", self.project)),
             );
         let id = self.id;
         let deny = Button::new("mcp-deny")

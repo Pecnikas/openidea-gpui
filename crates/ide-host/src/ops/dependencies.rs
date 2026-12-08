@@ -3,8 +3,8 @@ use crate::Host;
 use ide_command::command;
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, RequestId};
 use ide_workspace::dependencies::{
-    DependencyVersionSource, DependencyVersions, PythonRequirements, UnsatisfiedRequirement, cargo, go, maven, npm,
-    pypi, python,
+    CargoCompletion, CargoCompletionItem, DependencyVersionSource, DependencyVersions, PythonRequirements,
+    UnsatisfiedRequirement, cargo, go, maven, npm, pypi, python,
 };
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -18,14 +18,56 @@ impl DependencyVersionSource for CratesIo {
     }
 
     fn fetch(&self, package: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
-        let path = cargo::index_path(package).ok_or_else(|| IdeError::internal("invalid crate name"))?;
-        let search_path = std::env::var_os("PATH").unwrap_or_default();
-        let text = ide_tools::Http::new(&search_path)?.https_only().get_text_limited(
-            &format!("https://index.crates.io/{path}"),
-            Some(16 * 1024 * 1024),
-            cancel,
-        )?;
+        let text = crates_io_index(package, cancel)?;
         cargo::parse_index(&text).ok_or_else(|| IdeError::internal("invalid sparse index"))
+    }
+}
+
+fn crates_io_index(package: &str, cancel: &CancellationToken) -> IdeResult<String> {
+    let path = cargo::index_path(package).ok_or_else(|| IdeError::internal("invalid crate name"))?;
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    ide_tools::Http::new(&search_path)?.https_only().get_text_limited(
+        &format!("https://index.crates.io/{path}"),
+        Some(16 * 1024 * 1024),
+        cancel,
+    )
+}
+
+/// crates.io's crates whose name matches a typed prefix, most downloaded first, as `name\tversion`.
+struct CratesSearch;
+impl DependencyVersionSource for CratesSearch {
+    fn id(&self) -> &'static str {
+        "crates-io-search"
+    }
+
+    fn cache_key(&self, query: &str) -> Option<String> {
+        Some(hashed_key(self.id(), &query.to_ascii_lowercase()))
+    }
+
+    fn fetch(&self, query: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let url = cargo::search_url(query).ok_or_else(|| IdeError::internal("invalid crate name"))?;
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        let text =
+            ide_tools::Http::new(&search_path)?.https_only().get_text_limited(&url, Some(4 * 1024 * 1024), cancel)?;
+        cargo::parse_search(&text, query).ok_or_else(|| IdeError::internal("invalid crates.io response"))
+    }
+}
+
+/// The features of a crate at a requirement, asked as `name\nrequirement`.
+struct CrateFeatures;
+impl DependencyVersionSource for CrateFeatures {
+    fn id(&self) -> &'static str {
+        "crates-io-features"
+    }
+
+    fn cache_key(&self, key: &str) -> Option<String> {
+        Some(hashed_key(self.id(), key))
+    }
+
+    fn fetch(&self, key: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let (package, requirement) = key.split_once('\n').unwrap_or((key, ""));
+        let text = crates_io_index(package, cancel)?;
+        Ok(cargo::parse_features(&text, requirement).unwrap_or_default())
     }
 }
 
@@ -262,6 +304,79 @@ pub async fn dependency_versions(
     result
 }
 
+/// Completion in a `Cargo.toml` at the UTF-16 `offset`: crate names from crates.io at the start of a line of a
+/// dependency table, versions in a requirement, and the crate's features in `features = [...]`. `None` elsewhere,
+/// and when only the configured registries may be used.
+#[command(trust = trusted)]
+pub async fn cargo_completion(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    offset: u32,
+    request: RequestId,
+) -> IdeResult<Option<CargoCompletion>> {
+    let project = host.project(window)?;
+    let cache = host.dependency_versions.clone();
+    if host.configured_registries_only() {
+        return Ok(None);
+    }
+    let cancel = host.begin_project_read_request(window, request);
+    let result = host
+        .blocking(move || {
+            let snap = project.documents.snapshot(doc)?;
+            if snap.large || snap.path.file_name().is_none_or(|name| name != "Cargo.toml") {
+                return Ok(None);
+            }
+            let Some(spot) = cargo::completion_at(&snap.text, offset) else { return Ok(None) };
+            let item = |label: String, insert: String, detail: Option<String>| CargoCompletionItem {
+                label,
+                insert,
+                detail,
+            };
+            let items = match spot.context {
+                cargo::CompletionContext::Name { prefix } => cache
+                    .versions(&CratesSearch, &prefix, &cancel)?
+                    .into_iter()
+                    .filter_map(|row| {
+                        let (name, version) = row.split_once('\t')?;
+                        Some(item(name.to_owned(), format!("{name} = \"{version}\""), Some(version.to_owned())))
+                    })
+                    .collect(),
+                cargo::CompletionContext::Version { package } => cache
+                    .versions(&CratesIo, &package, &cancel)?
+                    .into_iter()
+                    .map(|v| item(v.clone(), v, Some(package.clone())))
+                    .collect(),
+                cargo::CompletionContext::Feature { package, requirement } => cache
+                    .versions(&CrateFeatures, &format!("{package}\n{requirement}"), &cancel)?
+                    .into_iter()
+                    .map(|f| item(f.clone(), f, Some(package.clone())))
+                    .collect(),
+            };
+            let pos = |units: u32| {
+                let text = &snap.text;
+                let (mut line, mut col, mut seen) = (0, 0, 0);
+                for c in text.chars() {
+                    if seen >= units {
+                        break;
+                    }
+                    seen += c.len_utf16() as u32;
+                    if c == '\n' {
+                        line += 1;
+                        col = 0;
+                    } else {
+                        col += c.len_utf16() as u32;
+                    }
+                }
+                ide_core::Pos::new(line, col)
+            };
+            Ok(Some(CargoCompletion { range: ide_core::Range::new(pos(spot.from), pos(spot.to)), items }))
+        })
+        .await;
+    host.end_request(request);
+    result
+}
+
 /// The requirements of a `requirements*.txt` / `pyproject.toml` the project's interpreter
 /// doesn't satisfy; `None` for other files, or with no local interpreter to ask.
 #[command(trust = trusted)]
@@ -492,4 +607,10 @@ mod tests {
     }
 }
 
-ide_command::domain!(dependencies: dependency_versions, python_requirements, pypi_package, pypi_search);
+ide_command::domain!(
+    dependencies: dependency_versions,
+    cargo_completion,
+    python_requirements,
+    pypi_package,
+    pypi_search
+);

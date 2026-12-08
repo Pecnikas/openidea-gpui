@@ -89,7 +89,7 @@ pub fn list_row(
 /// A muted line of text under a heading of a dialog.
 pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     let p = *theme::palette(cx);
-    div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(text.into())
+    div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(text.into())
 }
 
 pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {

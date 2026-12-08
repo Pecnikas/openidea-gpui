@@ -1,0 +1,538 @@
+//! Worktrees (the web's `vcs/WorktreesPanel.tsx` and `NewWorktreeDialog.tsx`): the Worktrees tab of the Git
+//! window lists the repository's worktrees and opens, locks, removes (asking first; a locked one only once
+//! unlocked) and prunes them; New Worktree from the branch menu checks a branch out in a folder of its own.
+
+use super::{Git, RepoState};
+use crate::prompt::{Choice, Prompt};
+use crate::theme::{self, metrics};
+use crate::workspace::Workspace;
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_host::ops::vcs::commands as vcs;
+use ide_vcs::Worktree;
+use std::path::{Path, PathBuf};
+
+/// Where New Worktree puts `branch` of the repository at `root`: a sibling folder `<repo>-<branch>`.
+pub fn default_location(root: &Path, branch: &str) -> PathBuf {
+    let repo = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "worktree".into());
+    let short = branch.rsplit('/').next().unwrap_or(branch);
+    let name: String = short.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+    root.parent().unwrap_or(root).join(format!("{repo}-{}", name.trim_matches('-')))
+}
+
+/// Why the New Worktree form cannot be submitted.
+pub fn worktree_problem(location: &str, new_branch: Option<&str>, branches: &[String]) -> Option<String> {
+    let location = location.trim();
+    if location.is_empty() {
+        return Some("Choose a location".into());
+    }
+    let path = Path::new(location);
+    if !path.is_absolute() {
+        return Some("The location must be an absolute path".into());
+    }
+    if path.read_dir().is_ok_and(|mut d| d.next().is_some()) {
+        return Some("The location is not an empty folder".into());
+    }
+    if let Some(name) = new_branch {
+        let name = name.trim();
+        if name.is_empty() {
+            return Some("Enter a branch name".into());
+        }
+        if name.starts_with('-') || name.chars().any(|c| c.is_whitespace() || "~^:?*[\\".contains(c)) {
+            return Some("Not a valid branch name".into());
+        }
+        if branches.iter().any(|b| b == name) {
+            return Some(format!("Branch '{name}' already exists"));
+        }
+    }
+    None
+}
+
+impl Git {
+    pub fn show_worktrees(&mut self, cx: &mut Context<Self>) {
+        self.worktrees_shown = true;
+        self.load_worktrees(cx);
+        cx.notify();
+    }
+
+    pub fn load_worktrees(&mut self, cx: &mut Context<Self>) {
+        if self.repo != RepoState::Repo {
+            return;
+        }
+        let task = self.backend.call(cx, |host, w| async move { vcs::vcs_worktrees(&host, &w, None).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(list) => (this.worktrees, this.worktrees_error) = (list, None),
+                    Err(e) => this.worktrees_error = Some(e.message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `git worktree add`: `commitish` checked out at `path`, on `new_branch` when given; opened in a window of
+    /// its own when `open`.
+    pub fn add_worktree(
+        &mut self,
+        path: PathBuf,
+        commitish: String,
+        new_branch: Option<String>,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
+            return;
+        }
+        let at = path.clone();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            vcs::vcs_add_worktree(&host, &w, None, at, commitish, new_branch, None, None).await
+        });
+        self.exec("Creating the worktree\u{2026}", task, cx, move |this, created, cx| {
+            this.done(format!("Created worktree at {}", path.display()), cx);
+            if let Some(warning) = created.copy_warning.or(created.setup_warning) {
+                this.fail(warning, cx);
+            }
+            this.load_worktrees(cx);
+            if open {
+                cx.defer(move |cx| {
+                    Workspace::open_target(path, cx);
+                });
+            }
+        });
+    }
+
+    /// Asks, then removes the worktree and its folder; a worktree with changes asks again before Force Remove.
+    pub fn confirm_remove_worktree(&mut self, tree: Worktree, window: &mut Window, cx: &mut Context<Self>) {
+        if tree.main {
+            return;
+        }
+        if tree.locked {
+            return self.fail("The worktree is locked: unlock it first".into(), cx);
+        }
+        let git = cx.entity();
+        let path = tree.path.to_path_buf();
+        let prompt = Prompt {
+            title: "Remove Worktree".into(),
+            body: format!("Remove the worktree at {}? Its folder is deleted.", path.display()),
+            input: None,
+            choices: vec![
+                Choice::new("Remove", move |_, window, cx| {
+                    git.update(cx, |g, cx| g.remove_worktree(path, false, window, cx));
+                })
+                .danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.ask(prompt, window, cx);
+    }
+
+    pub fn remove_worktree(&mut self, path: PathBuf, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let at = path.clone();
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { vcs::vcs_remove_worktree(&host, &w, None, at, force).await });
+        self.busy = Some("Removing the worktree\u{2026}".into());
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                match result {
+                    Ok(()) => this.done(format!("Removed worktree {}", path.display()), cx),
+                    Err(e) if !force => {
+                        let git = cx.entity();
+                        let prompt = Prompt {
+                            title: "Remove Worktree".into(),
+                            body: format!("{}\n\nRemove it anyway, discarding its changes?", e.message),
+                            input: None,
+                            choices: vec![
+                                Choice::new("Force Remove", move |_, window, cx| {
+                                    git.update(cx, |g, cx| g.remove_worktree(path, true, window, cx));
+                                })
+                                .danger(),
+                                Choice::cancel(),
+                            ],
+                        };
+                        this.ask(prompt, window, cx);
+                    }
+                    Err(e) => this.fail(e.message, cx),
+                }
+                this.load_worktrees(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn set_worktree_locked(&mut self, path: PathBuf, locked: bool, cx: &mut Context<Self>) {
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            vcs::vcs_set_worktree_locked(&host, &w, None, path, locked).await
+        });
+        self.exec(if locked { "Locking\u{2026}" } else { "Unlocking\u{2026}" }, task, cx, |this, (), cx| {
+            this.load_worktrees(cx)
+        });
+    }
+
+    /// Prune Worktrees…: forgets the worktrees whose folders are gone, after asking.
+    pub fn confirm_prune_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let gone: Vec<String> =
+            self.worktrees.iter().filter(|w| w.prunable).map(|w| w.path.display().to_string()).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let git = cx.entity();
+        let prompt = Prompt {
+            title: "Prune Worktrees".into(),
+            body: format!("Remove Git records for these missing worktrees?\n{}", gone.join("\n")),
+            input: None,
+            choices: vec![
+                Choice::new("Prune", move |_, _, cx| git.update(cx, |g, cx| g.prune_worktrees(cx))).primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.ask(prompt, window, cx);
+    }
+
+    pub fn prune_worktrees(&mut self, cx: &mut Context<Self>) {
+        let task =
+            self.backend.call_trusted(cx, |host, w| async move { vcs::vcs_prune_worktrees(&host, &w, None).await });
+        self.exec("Pruning\u{2026}", task, cx, |this, (), cx| this.load_worktrees(cx));
+    }
+
+    /// New Worktree… from the branch menu.
+    pub fn new_worktree(&mut self, branch: ide_vcs::Branch, window: &mut Window, cx: &mut Context<Self>) {
+        let git = cx.entity();
+        window.defer(cx, move |window, cx| {
+            open_new_worktree(git, branch, window, cx);
+        });
+    }
+}
+
+/// The Worktrees tab of the Git window.
+pub struct WorktreesView {
+    git: Entity<Git>,
+    selected: Option<PathBuf>,
+}
+
+impl WorktreesView {
+    pub fn new(git: Entity<Git>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&git, |_, _, cx| cx.notify()).detach();
+        Self { git, selected: None }
+    }
+
+    pub fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.selected = Some(path);
+        cx.notify();
+    }
+
+    fn current(&self, cx: &App) -> Option<Worktree> {
+        let selected = self.selected.as_deref()?;
+        self.git.read(cx).worktrees.iter().find(|w| w.path.as_ref() == selected).cloned()
+    }
+}
+
+impl Render for WorktreesView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let git = self.git.read(cx);
+        let busy = git.busy.is_some();
+        let project = git.key.clone();
+        let current = self.current(cx);
+        let rows: Vec<AnyElement> = git
+            .worktrees
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let path = w.path.to_path_buf();
+                let selected = self.selected.as_deref() == Some(path.as_path());
+                let here = project.as_deref() == Some(path.as_path());
+                let label = w.branch.clone().unwrap_or_else(|| match &w.head {
+                    Some(head) => head.chars().take(8).collect(),
+                    None => "(bare)".into(),
+                });
+                let flags: Vec<&str> = [
+                    (w.main, "main"),
+                    (here, "current"),
+                    (w.locked, "locked"),
+                    (w.prunable, "prunable"),
+                    (w.submodule, "submodule"),
+                ]
+                .into_iter()
+                .filter_map(|(on, f)| on.then_some(f))
+                .collect();
+                let (pick, open) = (path.clone(), path.clone());
+                div()
+                    .id(("git-worktree", i))
+                    .debug_selector(move || format!("git-worktree-{i}"))
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(p.selected))
+                    .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label))
+                    .children((!flags.is_empty()).then(|| {
+                        div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(flags.join(", "))
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(metrics::fs_small())
+                            .text_color(p.fg_secondary)
+                            .child(path.display().to_string()),
+                    )
+                    .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                        this.select(pick.clone(), cx);
+                        if e.click_count() > 1 && open.is_dir() {
+                            let path = open.clone();
+                            cx.defer(move |cx| {
+                                Workspace::open_target(path, cx);
+                            });
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let note = git.worktrees_error.clone();
+        let prunable = git.worktrees.iter().any(|w| w.prunable);
+        let (can_open, can_lock, can_remove) = match &current {
+            Some(w) => {
+                let here = project.as_deref() == Some(w.path.as_ref());
+                (!here && w.path.is_dir(), !w.main, !w.main && !w.locked && !here)
+            }
+            None => (false, false, false),
+        };
+        let locked = current.as_ref().is_some_and(|w| w.locked);
+        let button =
+            |id: &'static str, label: &'static str| Button::new(id).ghost().small().label(label).disabled(busy);
+        let toolbar = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h(px(30.))
+            .border_b_1()
+            .border_color(p.border)
+            .child(button("git-worktrees-refresh", "Refresh").on_click(cx.listener(|this, _, _, cx| {
+                this.git.update(cx, |g, cx| g.load_worktrees(cx));
+            })))
+            .child(button("git-worktrees-open", "Open in New Window").disabled(busy || !can_open).on_click(
+                cx.listener(|this, _, _, cx| {
+                    if let Some(w) = this.current(cx) {
+                        let path = w.path.to_path_buf();
+                        cx.defer(move |cx| {
+                            Workspace::open_target(path, cx);
+                        });
+                    }
+                }),
+            ))
+            .child(
+                button("git-worktrees-lock", if locked { "Unlock" } else { "Lock" })
+                    .disabled(busy || !can_lock)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(w) = this.current(cx) {
+                            this.git.update(cx, |g, cx| g.set_worktree_locked(w.path.to_path_buf(), !w.locked, cx));
+                        }
+                    })),
+            )
+            .child(button("git-worktrees-remove", "Remove\u{2026}").disabled(busy || !can_remove).on_click(
+                cx.listener(|this, _, window, cx| {
+                    if let Some(w) = this.current(cx) {
+                        this.git.update(cx, |g, cx| g.confirm_remove_worktree(w, window, cx));
+                    }
+                }),
+            ))
+            .child(button("git-worktrees-prune", "Prune\u{2026}").disabled(busy || !prunable).on_click(
+                cx.listener(|this, _, window, cx| this.git.update(cx, |g, cx| g.confirm_prune_worktrees(window, cx))),
+            ))
+            .children(locked.then(|| {
+                div()
+                    .pl_2()
+                    .text_size(metrics::fs_small())
+                    .text_color(p.fg_muted)
+                    .child("Unlock the worktree to remove it")
+            }));
+        div().flex_1().min_h_0().flex().flex_col().child(toolbar).child(
+            div()
+                .id("git-worktrees")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(note.map(|e| div().p_2().text_color(p.danger).child(e)))
+                .children(rows),
+        )
+    }
+}
+
+/// New Worktree: what to check out, an optional new branch and the folder.
+pub struct NewWorktreeDialog {
+    git: Entity<Git>,
+    commitish: String,
+    create_branch: bool,
+    branch: Entity<InputState>,
+    location: Entity<InputState>,
+    error: Option<String>,
+}
+
+pub fn open_new_worktree(
+    git: Entity<Git>,
+    branch: ide_vcs::Branch,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<NewWorktreeDialog> {
+    let dialog = cx.new(|cx| NewWorktreeDialog::new(git, branch, window, cx));
+    let body = dialog.clone();
+    window.open_dialog(cx, move |d, _, _| d.title("New Worktree").w(px(560.)).child(body.clone()));
+    dialog
+}
+
+impl NewWorktreeDialog {
+    pub fn new(git: Entity<Git>, branch: ide_vcs::Branch, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A checked out branch cannot be checked out again, and a remote branch gets a local one.
+        let checked_out = git.read(cx).worktrees.iter().any(|w| w.branch.as_deref() == Some(branch.name.as_str()));
+        let create_branch = branch.remote || branch.current || checked_out;
+        let short = if branch.remote {
+            branch.name.split_once('/').map_or(branch.name.as_str(), |(_, n)| n).to_owned()
+        } else {
+            format!("{}-worktree", branch.name)
+        };
+        let new_name = if create_branch { short } else { String::new() };
+        let root = git.read(cx).key.clone().unwrap_or_default();
+        let location = default_location(&root, if new_name.is_empty() { &branch.name } else { &new_name });
+        let branch_input = cx.new(|cx| InputState::new(window, cx).default_value(new_name));
+        let location = cx.new(|cx| InputState::new(window, cx).default_value(location.to_string_lossy().into_owned()));
+        Self { git, commitish: branch.name, create_branch, branch: branch_input, location, error: None }
+    }
+
+    pub fn set_create_branch(&mut self, on: bool, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.create_branch = on;
+        self.branch.update(cx, |s, cx| s.set_value(name.to_owned(), window, cx));
+        cx.notify();
+    }
+
+    pub fn set_location(&mut self, location: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.location.update(cx, |s, cx| s.set_value(location.to_owned(), window, cx));
+        cx.notify();
+    }
+
+    pub fn location(&self, cx: &App) -> String {
+        self.location.read(cx).value().to_string()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn problem(&self, cx: &App) -> Option<String> {
+        let branches: Vec<String> = self.git.read(cx).branches.iter().map(|b| b.name.clone()).collect();
+        let name = self.branch.read(cx).value().to_string();
+        worktree_problem(&self.location(cx), self.create_branch.then_some(name.as_str()), &branches)
+    }
+
+    /// Creates the worktree (and opens it with `open`); the dialog closes once the request is on its way.
+    pub fn create(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(problem) = self.problem(cx) {
+            self.error = Some(problem);
+            return cx.notify();
+        }
+        let path = PathBuf::from(self.location(cx).trim());
+        let branch = self.create_branch.then(|| self.branch.read(cx).value().trim().to_owned());
+        let commitish = self.commitish.clone();
+        self.git.update(cx, |g, cx| g.add_worktree(path, commitish, branch, open, cx));
+        window.close_dialog(cx);
+    }
+}
+
+impl Render for NewWorktreeDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let label = |text: &'static str| div().w(px(110.)).flex_none().text_color(p.fg_secondary).child(text);
+        let row = || div().flex().flex_row().items_center().gap_2();
+        let shown = self.error.clone().or_else(|| self.problem(cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(row().child(label("Check out:")).child(div().text_color(p.fg).child(self.commitish.clone())))
+            .child(
+                row()
+                    .child(
+                        Checkbox::new("worktree-new-branch")
+                            .label("Create a new branch")
+                            .checked(self.create_branch)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.create_branch = *on;
+                                this.error = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().flex_1().child(Input::new(&self.branch).small().disabled(!self.create_branch))),
+            )
+            .child(row().child(label("Location:")).child(div().flex_1().child(Input::new(&self.location).small())))
+            .child(
+                div()
+                    .min_h(px(20.))
+                    .text_size(metrics::fs_small())
+                    .text_color(if self.error.is_some() { p.danger } else { p.fg_muted })
+                    .children(shown),
+            )
+            .child(
+                row()
+                    .justify_end()
+                    .child(Button::new("worktree-cancel").small().label("Cancel").on_click(|_, window, cx| {
+                        window.close_dialog(cx);
+                    }))
+                    .child(
+                        Button::new("worktree-create")
+                            .small()
+                            .label("Create")
+                            .on_click(cx.listener(|this, _, window, cx| this.create(false, window, cx))),
+                    )
+                    .child(
+                        Button::new("worktree-create-open")
+                            .small()
+                            .primary()
+                            .label("Create and Open")
+                            .on_click(cx.listener(|this, _, window, cx| this.create(true, window, cx))),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{default_location, worktree_problem};
+    use std::path::Path;
+
+    #[test]
+    fn locations_and_problems() {
+        assert_eq!(default_location(Path::new("/src/app"), "feature/x y"), Path::new("/src/app-x-y"));
+        assert_eq!(worktree_problem("", None, &[]).as_deref(), Some("Choose a location"));
+        assert_eq!(worktree_problem("rel", None, &[]).as_deref(), Some("The location must be an absolute path"));
+        let branches = ["main".to_owned()];
+        assert_eq!(
+            worktree_problem("/nowhere/x", Some("main"), &branches).as_deref(),
+            Some("Branch 'main' already exists")
+        );
+        assert_eq!(worktree_problem("/nowhere/x", Some("a b"), &branches).as_deref(), Some("Not a valid branch name"));
+        assert_eq!(worktree_problem("/nowhere/x", Some("topic"), &branches), None);
+    }
+}

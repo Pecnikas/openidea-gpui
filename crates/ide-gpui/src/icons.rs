@@ -72,6 +72,8 @@ pub const GUTTER_RUN_PASSED: &str = "ui-icons/expui/gutter/runSuccess.svg";
 pub const GUTTER_RUN_FAILED: &str = "ui-icons/expui/gutter/runError.svg";
 pub const GUTTER_IMPLEMENTED: &str = "ui-icons/expui/gutter/implementedMethod.svg";
 pub const GUTTER_OVERRIDING: &str = "ui-icons/expui/gutter/overridingMethod.svg";
+/// The web's `gutter-navigate`: a Python declaration's stub, or a stub's implementation.
+pub const GUTTER_STUB: &str = "ui-icons/expui/general/autoscrollToSource.svg";
 pub const GUTTER_BREAKPOINT: &str = "ui-icons/expui/breakpoints/breakpoint.svg";
 pub const GUTTER_BULB: &str = "ui-icons/expui/codeInsight/intentionBulb.svg";
 pub const GUTTER_BP_DISABLED: &str = "ui-icons/expui/breakpoints/breakpointDisabled.svg";

@@ -591,7 +591,7 @@ impl NotebookView {
                     .flex_none()
                     .pt_1()
                     .font_family(theme::CODE_FONT)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(prompt),
             )
@@ -603,12 +603,12 @@ impl NotebookView {
                     .flex_col()
                     .gap_1()
                     .when(!code, |d| {
-                        d.child(div().text_size(metrics::FS_TINY).text_color(p.fg_muted).child("Markdown"))
+                        d.child(div().text_size(metrics::fs_tiny()).text_color(p.fg_muted).child("Markdown"))
                     })
                     .children(editor.map(|e| {
                         div()
                             .font_family(theme::CODE_FONT)
-                            .text_size(metrics::FS_CODE)
+                            .text_size(metrics::fs_code())
                             .child(Textarea::new(&e).aria_label(if code { "Code cell" } else { "Markdown cell" }))
                     }))
                     .when(has_outputs, |d| {
@@ -621,7 +621,7 @@ impl NotebookView {
                                 .border_t_1()
                                 .border_color(p.border)
                                 .font_family(theme::CODE_FONT)
-                                .text_size(metrics::FS_CODE)
+                                .text_size(metrics::fs_code())
                                 .children(outputs),
                         )
                     }),
@@ -744,7 +744,7 @@ impl Render for NotebookView {
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(self.python.clone().unwrap_or_else(|| "Project interpreter".into())),
             );
@@ -781,7 +781,7 @@ impl Render for NotebookView {
             .flex()
             .flex_col()
             .bg(p.island)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .on_action(cx.listener(|this, _: &crate::workspace::Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &RunCell, window, cx| this.run_selected(window, cx)))
@@ -872,7 +872,7 @@ impl Render for VariablesPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg);
         let empty = |title: &str, detail: Option<&str>| {
             div()
@@ -884,7 +884,7 @@ impl Render for VariablesPanel {
                 .gap_1()
                 .child(div().text_color(p.fg_muted).child(title.to_owned()))
                 .children(
-                    detail.map(|d| div().text_size(metrics::FS_SMALL).text_color(p.fg_subtle).child(d.to_owned())),
+                    detail.map(|d| div().text_size(metrics::fs_small()).text_color(p.fg_subtle).child(d.to_owned())),
                 )
         };
         if self.notebook.is_none() {

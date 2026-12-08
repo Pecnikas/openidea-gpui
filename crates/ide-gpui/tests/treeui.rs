@@ -513,6 +513,27 @@ fn a_row_dragged_onto_a_folder_asks_and_then_moves_into_it(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_row_dropped_onto_a_folder_with_alt_held_asks_to_copy_and_keeps_the_original(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let from = rig.bounds("tree-row-1").center();
+    let to = rig.bounds("tree-row-0").center();
+    let alt = Modifiers { alt: true, ..Default::default() };
+    rig.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for step in 1..=4 {
+        let at = point(from.x, from.y + (to.y - from.y) * (step as f32 / 4.));
+        rig.cx.simulate_mouse_move(at, MouseButton::Left, if step == 4 { alt } else { Modifiers::none() });
+    }
+    rig.cx.simulate_modifiers_change(alt);
+    rig.cx.simulate_mouse_up(to, MouseButton::Left, alt);
+    rig.cx.run_until_parked();
+    rig.cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(rig.prompt().as_deref(), Some("Copy file 'a.txt'"));
+    rig.answer("OK");
+    rig.until("the copy inside sub", |r| r.project.join("sub/a.txt").is_file());
+    assert!(rig.project.join("a.txt").is_file(), "the original stays");
+}
+
+#[gpui_kit::test]
 fn a_python_package_makes_a_folder_and_an_init_file_in_each_new_level(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.cx.update(|window, cx| {

@@ -10,6 +10,9 @@ use std::path::PathBuf;
 
 pub enum WelcomeEvent {
     Browse,
+    NewPythonProject,
+    /// Clone Repository: Get from Version Control.
+    Clone,
     Open(PathBuf),
     TrustedLocations,
     NewProject,
@@ -51,7 +54,7 @@ impl Render for Welcome {
                 .when(project.missing, |d| d.opacity(0.5))
                 .when(!project.missing, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(project.name.clone()))
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(format!(
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(format!(
                     "{}{}",
                     path.display(),
                     project.branch.as_deref().map(|b| format!("  \u{2022} {b}")).unwrap_or_default()
@@ -85,7 +88,7 @@ impl Render for Welcome {
                     .child(
                         div()
                             .font_family(theme::CODE_FONT)
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_faint)
                             .child(env!("CARGO_PKG_VERSION")),
                     ),
@@ -106,6 +109,16 @@ impl Render for Welcome {
                             .primary()
                             .label("Open\u{2026}")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                    )
+                    .child(
+                        Button::new("new-python-project")
+                            .label("New Python Project\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewPythonProject))),
+                    )
+                    .child(
+                        Button::new("clone-repository")
+                            .label("Clone Repository\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Clone))),
                     ),
             )
             .child(
@@ -115,7 +128,7 @@ impl Render for Welcome {
                     .gap(px(10.))
                     .text_color(p.fg_faint)
                     .child("Open a folder")
-                    .child(div().font_family(theme::CODE_FONT).text_size(metrics::FS_SMALL).child("\u{2318}O")),
+                    .child(div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child("\u{2318}O")),
             )
             .child(
                 div()

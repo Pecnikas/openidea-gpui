@@ -61,12 +61,39 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
+    let (sub, rest) = match (sub, rest.split_first()) {
+        // `cargo +nightly …`: the toolchain stays in front.
+        (toolchain, Some((s, r))) if toolchain.starts_with('+') => (s.as_str(), r),
+        _ => (sub, rest),
+    };
+    let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
+    let mut harness: Vec<String> = Vec::new();
     let cargo = if sub == "test" || sub == "nextest" {
-        let args: Vec<&str> = ["test", "--no-run"]
+        // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
+        let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
+        let args: Vec<&str> = toolchain
             .into_iter()
+            .chain(["test", "--no-run"])
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         json!({ "args": args })
+    } else if sub == "bench" {
+        // Built without optimisation unless a profile is chosen, so breakpoints bind; the harness benchmarks only
+        // with `--bench`, which `cargo bench` passes it.
+        let profile = rest.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile="));
+        let args: Vec<&str> = toolchain
+            .into_iter()
+            .chain(["bench", "--no-run"])
+            .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
+            .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
+            .collect();
+        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
+        let filter = match name {
+            Some(name) => json!({ "name": name, "kind": "bench" }),
+            None => json!({ "kind": "lib" }),
+        };
+        harness.push("--bench".to_owned());
+        json!({ "args": args, "filter": filter })
     } else {
         let after = |flag: &str| rest.iter().position(|a| a == flag).and_then(|i| rest.get(i + 1));
         let filter = if let Some(name) = after("--bin") {
@@ -76,7 +103,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         } else {
             json!({ "kind": "bin" })
         };
-        let args: Vec<&str> = ["build"].into_iter().chain(rest.iter().map(String::as_str)).collect();
+        let args: Vec<&str> =
+            toolchain.into_iter().chain(["build"]).chain(rest.iter().map(String::as_str)).collect();
         json!({ "args": args, "filter": filter })
     };
     let mut extra = json!({ "cargo": cargo });
@@ -86,7 +114,21 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     if adapter == "lldb-dap" {
         extra["env"] = json!(env_strings(rc));
     }
-    LaunchConfig { args: program_args.to_vec(), extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+    harness.extend(program_args.iter().cloned());
+    LaunchConfig { args: harness, extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+}
+
+/// Rust values without the toolchain's formatters (Show Raw Rust Values): their lldb category is turned off once the
+/// program is launched, after lldb-dap or CodeLLDB loaded them.
+pub fn raw_rust_values(launch: &mut LaunchConfig) {
+    let mut extra: serde_json::Value =
+        launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_else(|| json!({}));
+    let command = json!(format!("type category disable {}", ide_dap::rust_formatters::CATEGORY));
+    match extra.get_mut("postRunCommands") {
+        Some(serde_json::Value::Array(list)) => list.push(command),
+        _ => extra["postRunCommands"] = json!([command]),
+    }
+    launch.extra_json = Some(extra.to_string());
 }
 
 fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
@@ -364,10 +406,76 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
     }
-    if adapter == "delve" && rc.extras.params.contains_key("goKind") {
-        return unsupported("Go configurations with their own build form");
+    let p = &rc.extras.params;
+    if adapter == "delve"
+        && p.get("goKind").is_some_and(|k| k == "test")
+        && p.get("scope").is_some_and(|s| s == "file")
+    {
+        return unsupported("a single Go test file (debug its package, or a test from the gutter)");
     }
     None
+}
+
+/// A Go configuration of the form as the command line Delve builds: a build becomes `run` with its program
+/// arguments, in the module folder (or the chosen directory); the build tags stay among the tool flags.
+fn go_form_plain(rc: &RunConfig, root: &str) -> RunConfig {
+    let p = &rc.extras.params;
+    let get = |k: &str| p.get(k).map_or("", String::as_str);
+    let mut plain = rc.clone();
+    let mut cwd = join(root, if get("module").is_empty() { "." } else { get("module") });
+    if get("scope") == "directory" {
+        cwd = join(&cwd, get("target"));
+        if let Some(arg) = plain.args.iter_mut().skip(1).find(|a| a.as_str() == get("target")) {
+            *arg = ".".into();
+        }
+    }
+    if get("goKind") == "build" {
+        if let Some(op) = plain.args.first_mut() {
+            *op = "run".into();
+        }
+        let program: Vec<String> = serde_json::from_str(get("programArgv")).unwrap_or_default();
+        if !program.is_empty() {
+            plain.args.push("--".into());
+            plain.args.extend(program);
+        }
+    }
+    if !get("executable").is_empty() {
+        plain.command = get("executable").to_owned();
+    }
+    plain.cwd = Some(std::path::PathBuf::from(cwd).into());
+    plain.extras.params.retain(|k, _| k == "useTags");
+    plain
+}
+
+/// A Go Remote configuration attaches to the Delve server at its address; a Go Core Dump one opens its dump with the
+/// executable that wrote it.
+fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, String>> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
+    let mut out = base(rc, "delve", &cwd);
+    match get("goKind") {
+        "remote" => {
+            if get("port").parse::<u16>().is_err() {
+                return Some(Err(format!("\"{}\" has no valid port of the Delve server.", rc.name)));
+            }
+            out.request = "attach".into();
+            let address = crate::runtypes::go_remote_address(q);
+            out.extra_json = Some(json!({ "mode": "remote", "debugServer": address }).to_string());
+        }
+        "core" => {
+            if get("binary").is_empty() || get("coreFile").is_empty() {
+                return Some(Err(format!("\"{}\" needs the executable and its core dump.", rc.name)));
+            }
+            let program = join(&cwd, get("binary"));
+            let core = join(&cwd, get("coreFile"));
+            out.program = Some(program.clone());
+            out.extra_json =
+                Some(json!({ "mode": "core", "program": program, "coreFilePath": core }).to_string());
+        }
+        _ => return None,
+    }
+    Some(Ok(out))
 }
 
 /// The launch configuration that debugs `rc`, or the message to show when it cannot be. `root` is the project root.
@@ -381,6 +489,18 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     if let Some(reason) = unsupported_reason(rc, adapter) {
         return Err(reason);
     }
+    if adapter == "delve"
+        && let Some(launch) = go_remote_or_core(rc, root)
+    {
+        return launch;
+    }
+    let plain;
+    let rc = if adapter == "delve" && rc.extras.params.contains_key("goKind") {
+        plain = go_form_plain(rc, root);
+        &plain
+    } else {
+        rc
+    };
     let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
     Ok(match adapter {
         "codelldb" | "lldb-dap" | "gdb" if rc.kind == "cargo" => cargo_launch(rc, &cwd, adapter),
@@ -448,6 +568,18 @@ mod tests {
     }
 
     #[test]
+    fn raw_rust_values_turn_the_formatters_off_after_the_launch() {
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("codelldb")));
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["type category disable Rust"]));
+        assert_eq!(extra(&l)["sourceLanguages"], json!(["rust"]));
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("lldb-dap")));
+        l.extra_json = Some(json!({ "postRunCommands": ["bt"] }).to_string());
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["bt", "type category disable Rust"]));
+    }
+
+    #[test]
     fn cargo_under_lldb_dap_passes_the_environment_as_strings() {
         let mut config = rc("cargo", "cargo", &["run"], Some("lldb-dap"));
         config.env.insert("RUST_LOG".into(), "debug".into());
@@ -463,6 +595,30 @@ mod tests {
         assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "--workspace"] }));
         let l = launch(&rc("cargo", "cargo", &["run", "--example", "demo"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["filter"], json!({ "name": "demo", "kind": "example" }));
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "--", "tests::a", "--exact"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run"] }), vec![
+            "tests::a".to_owned(),
+            "--exact".to_owned()
+        ]));
+        let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
+    }
+
+    #[test]
+    fn a_benchmark_is_debugged_unoptimised_with_the_harness_in_bench_mode() {
+        let args = ["bench", "--bench", "fib", "--", "small/fib 5", "--exact"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"],
+            json!({
+                "args": ["bench", "--no-run", "--profile", "dev", "--bench", "fib"],
+                "filter": { "name": "fib", "kind": "bench" },
+            })
+        );
+        assert_eq!(l.args, ["--bench", "small/fib 5", "--exact"]);
+        let l = launch(&rc("cargo", "cargo", &["bench", "--release", "--", "tests::b", "--exact"], Some("lldb-dap")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["bench", "--no-run", "--release"]));
+        assert_eq!(extra(&l)["cargo"]["filter"], json!({ "kind": "lib" }));
     }
 
     #[test]
@@ -611,5 +767,64 @@ mod tests {
             (&["x".to_owned()][..], &json!(["-race", "-tags", "a b"]))
         );
         assert_eq!(extra(&flags)["buildFlags"], json!("-race -tags 'a b'"));
+    }
+
+    #[test]
+    fn delve_debugs_a_go_form_configuration_with_its_tags_env_and_program_arguments() {
+        let mut build = rc("go", "go", &["build", "-tags=extra", "."], Some("delve"));
+        build.env.insert("X".into(), "1".into());
+        build.extras.params = [
+            ("goKind", "build"),
+            ("scope", "package"),
+            ("target", "."),
+            ("module", "app"),
+            ("programArgv", r#"["--port","1"]"#),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let l = launch(&build);
+        assert_eq!((l.program.as_deref(), cwd(&l).as_str()), (Some("/p/app"), "/p/app"));
+        assert_eq!(l.args, ["--port", "1"]);
+        assert_eq!(l.env.get("X").map(String::as_str), Some("1"));
+        assert_eq!((&extra(&l)["mode"], &extra(&l)["__goToolArgs"]), (&json!("debug"), &json!(["-tags=extra"])));
+
+        let mut test = rc("go", "go", &["test", "-run", "^TestA$", "./calc"], Some("delve"));
+        test.extras.params =
+            [("goKind", "test"), ("scope", "directory"), ("target", "./calc")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let t = launch(&test);
+        assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
+        test.extras.params.insert("scope".into(), "file".into());
+        assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+    }
+
+    #[test]
+    fn a_go_remote_configuration_attaches_and_a_core_dump_one_opens_its_dump() {
+        let ty = crate::runtypes::type_for("go").unwrap();
+        let go = |params: &[(&str, &str)]| {
+            let mut q = ty.new_params();
+            q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            ty.apply(rc("go", "go", &[], None), q)
+        };
+        let remote = go(&[("goKind", "remote"), ("host", "10.0.0.5"), ("port", "40000")]);
+        assert_eq!(remote.command, "dlv");
+        assert_eq!(remote.args, ["connect", "10.0.0.5:40000"]);
+        assert_eq!(remote.debug_adapter.as_deref(), Some("delve"));
+        let l = launch(&remote);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("attach", None));
+        assert_eq!(extra(&l), json!({"mode": "remote", "debugServer": "10.0.0.5:40000"}));
+        let no_port = go(&[("goKind", "remote"), ("port", "")]);
+        assert!(launch_config(&no_port, "/p").unwrap_err().contains("port"));
+
+        let core = go(&[("goKind", "core"), ("binary", "bin/app"), ("coreFile", "/tmp/core.1")]);
+        assert_eq!(core.args, ["core", "bin/app", "/tmp/core.1"]);
+        let l = launch(&core);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("launch", Some("/p/bin/app")));
+        assert_eq!(extra(&l), json!({"mode": "core", "program": "/p/bin/app", "coreFilePath": "/tmp/core.1"}));
+        let missing: Vec<&str> = ty.missing(&core.extras.params).iter().map(|f| f.key).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        let blank = go(&[("goKind", "core")]);
+        let missing: Vec<&str> = ty.missing(&blank.extras.params).iter().map(|f| f.key).collect();
+        assert_eq!(missing, ["binary", "coreFile"]);
     }
 }

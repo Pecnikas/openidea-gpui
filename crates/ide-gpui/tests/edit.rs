@@ -300,11 +300,11 @@ fn the_context_menu_lists_the_web_items_in_order_and_each_can_run(cx: &mut TestA
     open(&mut rig, "a.rs");
     let labels = |list: &[Entry]| list.iter().map(|e| e.label().unwrap_or("-")).collect::<Vec<_>>().join("|");
     assert_eq!(
-        labels(&entries(true, false)),
+        labels(&entries(true, false, false)),
         "Show Context Actions|-|Cut|Copy|Paste|Column Selection Mode|-|Find in Files\u{2026}|Find Usages|Go To|-|Folding|-|Rename\u{2026}|Refactor|Generate\u{2026}|-|Split Right|Local History|Git"
     );
     assert_eq!(
-        labels(&entries(false, false)),
+        labels(&entries(false, false, false)),
         "Show Context Actions|-|Paste|Column Selection Mode|-|Find Usages|Go To|-|Folding|-|Rename\u{2026}|Refactor|Generate\u{2026}|-|Split Right|Local History|Git"
     );
     fn leaves(list: Vec<Entry>, out: &mut Vec<Box<dyn gpui_kit::Action>>) {
@@ -317,7 +317,7 @@ fn the_context_menu_lists_the_web_items_in_order_and_each_can_run(cx: &mut TestA
         }
     }
     let mut all = Vec::new();
-    leaves(entries(true, false), &mut all);
+    leaves(entries(true, false, true), &mut all);
     rig.cx.run_until_parked();
     for action in all {
         let name = action.name();
@@ -438,4 +438,79 @@ fn a_breakpoint_and_an_earlier_save_do_not_keep_the_mark_after_undo(cx: &mut Tes
     press(&mut rig, "cmd-z");
     assert_eq!(text(&rig), saved);
     rig.until("clean after undo", |r| !dirty(r));
+}
+
+#[gpui_kit::test]
+fn shift_pressed_twice_alone_opens_search_everywhere_on_the_all_tab(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let mut rig = rig_with(cx, &files(&[("a.rs", "ab\ncd\n")]));
+    open(&mut rig, "a.rs");
+    let shift = Modifiers { shift: true, ..Default::default() };
+    for _ in 0..2 {
+        rig.cx.simulate_modifiers_change(shift);
+        rig.cx.simulate_modifiers_change(Modifiers::none());
+    }
+    rig.cx.run_until_parked();
+    let everywhere = rig.ws.read_with(&rig.cx, |w, _| w.everywhere().clone());
+    assert!(everywhere.read_with(&rig.cx, |e, _| e.is_open()));
+    assert_eq!(everywhere.read_with(&rig.cx, |e, _| e.tab()), ide_gpui::everywhere::Tab::All);
+}
+
+#[gpui_kit::test]
+fn double_alt_then_down_adds_a_caret_below(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let mut rig = rig_with(cx, &files(&[("a.rs", "abcd\nabcd\nabcd\n")]));
+    open(&mut rig, "a.rs");
+    select(&mut rig, 1..1);
+    let alt = Modifiers { alt: true, ..Default::default() };
+    rig.cx.simulate_modifiers_change(alt);
+    rig.cx.simulate_modifiers_change(Modifiers::none());
+    rig.cx.simulate_modifiers_change(alt);
+    press(&mut rig, "alt-down");
+    rig.cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(carets(&rig).len(), 2);
+    assert!(carets(&rig).contains(&(6..6)));
+}
+
+#[gpui_kit::test]
+fn cmd_shift_8_turns_column_mode_on_and_off(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &files(&[("a.rs", "ab\ncd\n")]));
+    open(&mut rig, "a.rs");
+    let column = |rig: &Rig| view(rig).read_with(&rig.cx, |v, cx| v.state.read(cx).is_column_mode());
+    assert!(!column(&rig));
+    press(&mut rig, "cmd-shift-8");
+    assert!(column(&rig));
+    press(&mut rig, "cmd-shift-8");
+    assert!(!column(&rig));
+}
+
+#[gpui_kit::test]
+fn alt_drag_selects_the_same_columns_on_every_row(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point};
+    let mut rig = rig_with(cx, &files(&[("a.rs", "abcdefghijkl\nabcdefghijkl\nabcdefghijkl\n")]));
+    open(&mut rig, "a.rs");
+    select(&mut rig, 0..0);
+    rig.cx.run_until_parked();
+    let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+    // From the middle of row 0's third character to the middle of row 2's seventh.
+    let (a, b) = state.read_with(&rig.cx, |s, _| (s.range_to_bounds(&(2..3)), s.range_to_bounds(&(32..33))));
+    let (from, to) = (a.expect("laid out").center(), b.expect("laid out").center());
+    let alt = Modifiers { alt: true, ..Default::default() };
+    rig.cx.simulate_mouse_down(from, MouseButton::Left, alt);
+    for step in 1..=4 {
+        let f = step as f32 / 4.;
+        let at = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        rig.cx.simulate_mouse_move(at, MouseButton::Left, alt);
+    }
+    rig.cx.simulate_mouse_up(to, MouseButton::Left, alt);
+    rig.cx.run_until_parked();
+    let mut list = carets(&rig);
+    list.sort_by_key(|r| r.start);
+    assert_eq!(list.len(), 3, "{list:?}");
+    let width = list[0].len();
+    assert!(width > 0, "{list:?}");
+    for (row, range) in list.iter().enumerate() {
+        assert_eq!(range.len(), width, "{list:?}");
+        assert_eq!(range.start - row * 13, list[0].start, "{list:?}");
+    }
 }

@@ -175,7 +175,7 @@ impl Render for ResponseView {
                     Pane::Body => div()
                         .debug_selector(|| "http-body".into())
                         .font_family(theme::CODE_FONT)
-                        .text_size(metrics::FS_UI)
+                        .text_size(metrics::fs_ui())
                         .whitespace_normal()
                         .children(body_text(exchange).lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>())
                         .into_any_element(),
@@ -184,7 +184,7 @@ impl Render for ResponseView {
                         .flex()
                         .flex_col()
                         .font_family(theme::CODE_FONT)
-                        .text_size(metrics::FS_UI)
+                        .text_size(metrics::fs_ui())
                         .children(exchange.response.iter().flat_map(|r| r.headers.iter()).map(|(k, v)| {
                             div()
                                 .flex()

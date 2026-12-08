@@ -16,12 +16,15 @@ mod python_exports;
 mod python_facts;
 mod python_fixtures;
 mod python_imports;
+mod python_intentions;
 mod rearrange;
 mod rst;
 mod selection;
 mod sfc;
 mod vue;
 mod web;
+mod yaml;
+mod yaml_names;
 
 use crate::{FoldRange, LanguageConfig, LanguageRegistry, ScriptRegion, SymbolTag};
 pub use bundler_aliases::bundler_aliases;
@@ -41,12 +44,15 @@ pub use python_fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
     resolve_fixture, visible_fixtures,
 };
+pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use tree_sitter::{Language, Parser, Tree};
 pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};
 pub use web::{CSS_CLASS, CSS_ID, CSS_VARIABLE, FileReference, WebReference, WebReferenceKind};
+pub use yaml::{YamlAnchor, YamlKeyStep, shape_yaml_outline};
+pub use yaml_names::{YamlDialect, YamlName, YamlNameKind, YamlNames};
 
 /// Texts larger than this are not parsed (minified bundles, generated dumps).
 pub const MAX_PARSE_BYTES: usize = 16 * 1024 * 1024;

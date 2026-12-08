@@ -238,7 +238,7 @@ impl Render for Chooser {
                         div()
                             .px_2()
                             .pt_1()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_muted)
                             .child(title.to_owned())
                             .into_any_element(),
@@ -269,7 +269,7 @@ impl Render for Chooser {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(item.detail.clone()),
                     )

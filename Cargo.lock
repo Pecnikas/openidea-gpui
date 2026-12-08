@@ -183,7 +183,9 @@ version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
 dependencies = [
+ "cpp_demangle",
  "gimli 0.34.0",
+ "rustc-demangle",
 ]
 
 [[package]]
@@ -3798,6 +3800,9 @@ name = "gimli"
 version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+dependencies = [
+ "stable_deref_trait",
+]
 
 [[package]]
 name = "gio"
@@ -6752,6 +6757,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-gitlab"
+version = "0.1.56"
+dependencies = [
+ "base64 0.22.1",
+ "ide-core",
+ "ide-gitlab",
+ "ide-http",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ide-gpui"
 version = "0.1.1"
 dependencies = [
@@ -6767,6 +6791,7 @@ dependencies = [
  "ide-db",
  "ide-docker",
  "ide-github",
+ "ide-gitlab",
  "ide-gpui",
  "ide-host",
  "ide-http",
@@ -6787,6 +6812,7 @@ dependencies = [
  "ide-vcs",
  "ide-vfs",
  "ide-workspace",
+ "imagesize",
  "jiff 0.2.38",
  "libc",
  "lsp-types",
@@ -6856,6 +6882,7 @@ dependencies = [
  "ide-extension",
  "ide-flutter",
  "ide-github",
+ "ide-gitlab",
  "ide-heap",
  "ide-http",
  "ide-index",
@@ -7164,9 +7191,13 @@ dependencies = [
 name = "ide-profiler"
 version = "0.1.56"
 dependencies = [
+ "addr2line 0.27.1",
+ "flate2",
+ "gimli 0.34.0",
  "ide-core",
  "ide-jvm-attach",
  "ide-run",
+ "object",
  "serde",
  "serde_json",
  "specta",

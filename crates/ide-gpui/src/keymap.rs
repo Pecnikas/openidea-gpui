@@ -5,8 +5,8 @@
 
 use crate::actions::*;
 use crate::debug::{
-    EvaluateDialog, RerunDebug, Resume, RunToCursor, ShowExecutionPoint, StartDebug, StepInto, StepOut, StepOver,
-    StopDebug, ToggleBreakpoint, ViewBreakpoints,
+    AttachToProcess, EvaluateDialog, RerunDebug, Resume, RunToCursor, ShowExecutionPoint, StartDebug, StepInto, StepOut,
+    StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
@@ -37,9 +37,10 @@ const WS: &str = "Workspace";
 
 pub fn bind(cx: &mut App) {
     crate::exprfield::bind_keys(cx);
+    crate::pyconsole::bind_keys(cx);
     crate::indent::install_rules(cx);
     let (ws, ed) = (Some(WS), Some(EDITOR));
-    cx.bind_keys([
+    let defaults = vec![
         // navigate.back / forward (Meta+[ Meta+]) belong to history; the kit's indent on those keys is gone.
         KeyBinding::new("cmd-[", Unbind("input::Outdent".into()), Some("Input")),
         KeyBinding::new("cmd-]", Unbind("input::Indent".into()), Some("Input")),
@@ -52,6 +53,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer")),
+        // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
+        KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
+        KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine
@@ -75,6 +79,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
+        // python.console.executeSelection
+        // Only where it acts: elsewhere Option+Shift+E must type its dead-key character.
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, Some("PythonEditor")),
+        KeyBinding::new("alt-shift-e", crate::pyconsole::ExecuteSelectionInPythonConsole, Some("PythonConsole")),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),
@@ -143,6 +151,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-u", ToggleCase, ed),
         KeyBinding::new("shift-enter", StartNewLine, ed),
         KeyBinding::new("cmd-shift-v", PasteFromHistory, ed),
+        // editor.copyReference
+        KeyBinding::new("cmd-alt-shift-c", CopyReference, ed),
         // code.addCaretNextOccurrence, selectAllOccurrences, addCaretsToLineEnds
         KeyBinding::new("ctrl-g", AddNextOccurrence, ed),
         KeyBinding::new("ctrl-cmd-g", SelectAllOccurrences, ed),
@@ -237,6 +247,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-f8", ViewBreakpoints, ws),
         KeyBinding::new("alt-f10", ShowExecutionPoint, ws),
         KeyBinding::new("alt-f8", EvaluateDialog, ws),
+        KeyBinding::new("alt-shift-f5", AttachToProcess, ws),
         // vcs.update, vcs.push, vcs.commit
         KeyBinding::new("cmd-t", GitPull, ws),
         KeyBinding::new("cmd-shift-k", GitPush, ws),
@@ -281,7 +292,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("up", ResultUp, Some("SearchResults")),
         KeyBinding::new("down", ResultDown, Some("SearchResults")),
         KeyBinding::new("enter", ResultOpen, Some("SearchResults")),
-    ]);
+    ];
+    crate::settings::keymap::set_defaults(&defaults, cx);
+    cx.bind_keys(defaults);
     // the shell and its programs own these
     for key in [
         "ctrl-h",
@@ -311,4 +324,147 @@ pub fn bind(cx: &mut App) {
     ] {
         cx.bind_keys([KeyBinding::new(key, NoAction, Some("Terminal"))]);
     }
+    crate::settings::keymap::sync(cx);
+}
+
+/// One action of Settings › Keymap: the web id its override is stored under (`keymapOverrides`),
+/// its name and group, and a value of it.
+pub struct KeymapAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+    pub action: Box<dyn Action>,
+}
+
+fn a<A: Action + Default>(group: &'static str, id: &'static str, label: &'static str) -> KeymapAction {
+    KeymapAction { id, label, group, action: Box::new(A::default()) }
+}
+
+/// The actions the Keymap page lists, in the order of the web keymap; list and tree navigation keys
+/// stay with their views.
+pub fn keymap_actions() -> Vec<KeymapAction> {
+    use crate::bookmarks as bm;
+    vec![
+        a::<crate::settings::OpenSettings>("File", "file.settings", "Settings\u{2026}"),
+        a::<Save>("File", "file.save", "Save All"),
+        a::<OpenFolder>("File", "file.openProject", "Open\u{2026}"),
+        a::<CloseTab>("File", "editor.closeTab", "Close Tab"),
+        a::<ReopenClosedTab>("File", "editor.reopenClosedTab", "Reopen Closed Tab"),
+        a::<Quit>("File", "app.quit", "Quit"),
+        a::<crate::everywhere::SearchActions>("Navigate", "navigate.findAction", "Find Action\u{2026}"),
+        a::<OpenClass>("Navigate", "navigate.gotoClass", "Go to Class\u{2026}"),
+        a::<OpenFile>("Navigate", "navigate.gotoFile", "Go to File\u{2026}"),
+        a::<OpenSymbol>("Navigate", "navigate.gotoSymbol", "Go to Symbol\u{2026}"),
+        a::<GoToLine>("Navigate", "navigate.gotoLine", "Go to Line\u{2026}"),
+        a::<RecentFiles>("Navigate", "navigate.recentFiles", "Recent Files"),
+        a::<crate::lsp::RecentLocations>("Navigate", "navigate.recentLocations", "Recent Locations"),
+        a::<NavigationBar>("Navigate", "navigate.navigationBar", "Navigation Bar"),
+        a::<NavBack>("Navigate", "navigate.back", "Back"),
+        a::<NavForward>("Navigate", "navigate.forward", "Forward"),
+        a::<GoToDefinition>("Navigate", "navigate.declaration", "Declaration or Usages"),
+        a::<GotoImplementation>("Navigate", "navigate.implementation", "Implementation(s)"),
+        a::<GotoTypeDeclaration>("Navigate", "navigate.typeDeclaration", "Type Declaration"),
+        a::<GotoSuperMethod>("Navigate", "navigate.superMethod", "Super Method"),
+        a::<FileStructure>("Navigate", "navigate.fileStructure", "File Structure"),
+        a::<NextProblem>("Navigate", "navigate.nextError", "Next Highlighted Error"),
+        a::<PrevProblem>("Navigate", "navigate.prevError", "Previous Highlighted Error"),
+        a::<crate::hierarchy::TypeHierarchy>("Navigate", "navigate.typeHierarchy", "Type Hierarchy"),
+        a::<crate::hierarchy::CallHierarchy>("Navigate", "navigate.callHierarchy", "Call Hierarchy"),
+        a::<bm::ToggleBookmark>("Navigate", "navigate.toggleBookmark", "Toggle Bookmark"),
+        a::<bm::ToggleBookmarkWithMnemonic>(
+            "Navigate",
+            "navigate.toggleBookmarkWithMnemonic",
+            "Toggle Bookmark with Mnemonic",
+        ),
+        a::<bm::ShowBookmarks>("Navigate", "navigate.showBookmarks", "Show Bookmarks"),
+        a::<NextTab>("Window", "editor.nextTab", "Select Next Tab"),
+        a::<PrevTab>("Window", "editor.prevTab", "Select Previous Tab"),
+        a::<SplitRight>("Window", "editor.splitRight", "Split Right"),
+        a::<NextSplitter>("Window", "editor.nextSplitter", "Next Splitter"),
+        a::<PrevSplitter>("Window", "editor.prevSplitter", "Previous Splitter"),
+        a::<ViewProject>("Tool Windows", "toolwindow.project", "Project"),
+        a::<ViewBookmarks>("Tool Windows", "toolwindow.bookmarks", "Bookmarks"),
+        a::<ViewFind>("Tool Windows", "toolwindow.find", "Find"),
+        a::<ViewRun>("Tool Windows", "toolwindow.run", "Run"),
+        a::<ViewDebug>("Tool Windows", "toolwindow.debug", "Debug"),
+        a::<ViewProblems>("Tool Windows", "toolwindow.problems", "Problems"),
+        a::<ViewStructure>("Tool Windows", "toolwindow.structure", "Structure"),
+        a::<ViewGit>("Tool Windows", "toolwindow.git", "Git"),
+        a::<ViewCommit>("Tool Windows", "toolwindow.commit", "Commit"),
+        a::<ViewTerminal>("Tool Windows", "toolwindow.terminal", "Terminal"),
+        a::<FindInFile>("Find", "find.inFile", "Find\u{2026}"),
+        a::<ReplaceInFile>("Find", "find.replaceInFile", "Replace\u{2026}"),
+        a::<FindNext>("Find", "find.next", "Find Next"),
+        a::<FindPrevious>("Find", "find.previous", "Find Previous"),
+        a::<FindInFiles>("Find", "find.inPath", "Find in Files\u{2026}"),
+        a::<crate::find_popup::ReplaceInFiles>("Find", "find.replaceInPath", "Replace in Files\u{2026}"),
+        a::<FindReferences>("Find", "find.usages", "Find Usages"),
+        a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
+        a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
+        a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
+        a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
+        a::<ApplyQuickFix>("Code", "code.applyQuickFix", "Apply Quick Fix"),
+        a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),
+        a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
+        a::<GenerateCode>("Code", "code.generate", "Generate\u{2026}"),
+        a::<crate::templates::InsertLiveTemplate>("Code", "code.insertLiveTemplate", "Insert Live Template\u{2026}"),
+        a::<crate::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
+        a::<crate::templates::SurroundWithLiveTemplate>(
+            "Code",
+            "code.surroundWithLiveTemplate",
+            "Surround with Live Template\u{2026}",
+        ),
+        a::<CommentLine>("Code", "code.commentLine", "Comment with Line Comment"),
+        a::<CommentBlock>("Code", "code.commentBlock", "Comment with Block Comment"),
+        a::<ExtendSelection>("Code", "code.extendSelection", "Extend Selection"),
+        a::<ShrinkSelection>("Code", "code.shrinkSelection", "Shrink Selection"),
+        a::<DuplicateLine>("Code", "code.duplicateLine", "Duplicate Line or Selection"),
+        a::<DeleteLine>("Code", "code.deleteLine", "Delete Line"),
+        a::<MoveLineUp>("Code", "code.moveLineUp", "Move Line Up"),
+        a::<MoveLineDown>("Code", "code.moveLineDown", "Move Line Down"),
+        a::<MoveStatementUp>("Code", "code.moveStatementUp", "Move Statement Up"),
+        a::<MoveStatementDown>("Code", "code.moveStatementDown", "Move Statement Down"),
+        a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
+        a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
+        a::<StartNewLine>("Code", "code.startNewLine", "Start New Line"),
+        a::<PasteFromHistory>("Code", "code.pasteFromHistory", "Paste from History\u{2026}"),
+        a::<AddNextOccurrence>("Code", "code.addCaretNextOccurrence", "Add Selection for Next Occurrence"),
+        a::<SelectAllOccurrences>("Code", "code.selectAllOccurrences", "Select All Occurrences"),
+        a::<UnselectOccurrence>("Code", "code.unselectOccurrence", "Unselect Occurrence"),
+        a::<CaretsToLineEnds>("Code", "code.addCaretsToLineEnds", "Add Carets to Ends of Selected Lines"),
+        a::<ToggleColumnMode>("Code", "editor.toggleColumnSelection", "Column Selection Mode"),
+        a::<RenameSymbol>("Refactor", "refactor.rename", "Rename\u{2026}"),
+        a::<RefactorThis>("Refactor", "refactor.thisMenu", "Refactor This\u{2026}"),
+        a::<RefactorMove>("Refactor", "refactor.move", "Move\u{2026}"),
+        a::<RefactorVariable>("Refactor", "refactor.extractVariable", "Introduce Variable\u{2026}"),
+        a::<RefactorMethod>("Refactor", "refactor.extractMethod", "Extract Method\u{2026}"),
+        a::<RefactorConstant>("Refactor", "refactor.extractConstant", "Introduce Constant\u{2026}"),
+        a::<RefactorInline>("Refactor", "refactor.inline", "Inline\u{2026}"),
+        a::<RefactorSignature>("Refactor", "refactor.changeSignature", "Change Signature\u{2026}"),
+        a::<RefactorSafeDelete>("Refactor", "refactor.safeDelete", "Safe Delete\u{2026}"),
+        a::<crate::viewopts::IncreaseFontSize>("View", "editor.increaseFontSize", "Increase Font Size"),
+        a::<crate::viewopts::DecreaseFontSize>("View", "editor.decreaseFontSize", "Decrease Font Size"),
+        a::<crate::viewopts::ZoomIdeIn>("View", "view.zoomIn", "Zoom IDE In"),
+        a::<crate::viewopts::ZoomIdeOut>("View", "view.zoomOut", "Zoom IDE Out"),
+        a::<crate::viewopts::ZoomIdeReset>("View", "view.zoomReset", "Reset IDE Zoom"),
+        a::<RunSelected>("Run", "run.run", "Run"),
+        a::<StopSelected>("Run", "run.stop", "Stop"),
+        a::<BuildProject>("Run", "build.buildProject", "Build Project"),
+        a::<StartDebug>("Run", "run.debug", "Debug"),
+        a::<StopDebug>("Debugger", "debug.stop", "Stop Debugging"),
+        a::<ToggleBreakpoint>("Debugger", "debug.toggleBreakpoint", "Toggle Line Breakpoint"),
+        a::<StepOver>("Debugger", "debug.stepOver", "Step Over"),
+        a::<StepInto>("Debugger", "debug.stepInto", "Step Into"),
+        a::<StepOut>("Debugger", "debug.stepOut", "Step Out"),
+        a::<Resume>("Debugger", "debug.resume", "Resume Program"),
+        a::<RunToCursor>("Debugger", "debug.runToCursor", "Run to Cursor"),
+        a::<ViewBreakpoints>("Debugger", "debug.viewBreakpoints", "View Breakpoints\u{2026}"),
+        a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
+        a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
+        a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),
+        a::<GitCommitAndPush>("Version Control", "vcs.commitAndPush", "Commit and Push\u{2026}"),
+        a::<GitPull>("Version Control", "vcs.update", "Update Project\u{2026}"),
+        a::<GitPush>("Version Control", "vcs.push", "Push\u{2026}"),
+        a::<RecentChanges>("Version Control", "localHistory.recentChanges", "Recent Changes"),
+    ]
 }

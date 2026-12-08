@@ -45,6 +45,17 @@ pub fn artifact_executable(line: &str, filter: &CargoFilter) -> Option<PathBuf> 
     Some(PathBuf::from(exe))
 }
 
+/// The crate a cargo-built executable is the root of: its file name without a test build's `-<hash>`, with `-`
+/// read as `_` (`my-app` → `my_app`, `demo-0123456789abcdef` → `demo`).
+pub fn crate_name(program: &Path) -> Option<String> {
+    let stem = program.file_stem()?.to_str()?;
+    let stem = match stem.rsplit_once('-') {
+        Some((head, hash)) if hash.len() == 16 && hash.chars().all(|c| c.is_ascii_hexdigit()) => head,
+        _ => stem,
+    };
+    Some(stem.replace('-', "_"))
+}
+
 /// Runs cargo and returns the (last matching) executable artifact. Human
 /// readable compiler output is passed to `on_output` line by line.
 pub async fn build(
@@ -126,6 +137,13 @@ pub async fn build(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_crate_of_an_executable() {
+        assert_eq!(super::crate_name(Path::new("/t/debug/my-app")).as_deref(), Some("my_app"));
+        assert_eq!(super::crate_name(Path::new("/t/debug/deps/demo-0123456789abcdef")).as_deref(), Some("demo"));
+        assert_eq!(super::crate_name(Path::new("/t/debug/app.exe")).as_deref(), Some("app"));
+    }
+
     use super::*;
 
     #[test]

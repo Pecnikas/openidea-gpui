@@ -823,7 +823,7 @@ impl Render for RemoteHostPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg);
         if self.servers.is_empty() {
             return panel.child(
@@ -942,7 +942,7 @@ impl Render for RemoteHostPanel {
         panel
             .child(header)
             .when_some(self.root.clone(), |d, root| {
-                d.child(div().px_2().py_1().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(root))
+                d.child(div().px_2().py_1().text_color(p.fg_muted).text_size(metrics::fs_small()).child(root))
             })
             .when(self.loading, |d| d.child(div().px_2().py_1().text_color(p.fg_muted).child("Connecting\u{2026}")))
             .when_some(self.error.clone(), |d, e| {

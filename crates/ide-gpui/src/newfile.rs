@@ -97,6 +97,10 @@ pub const TEMPLATES: &[Template] = &[
             k("Module", "\"\"\"$NAME$ module.\"\"\"\n\n$END$\n"),
             k("Class", "class $NAME$:\n    def __init__(self):\n        $END$\n"),
             k("Test (pytest)", "def test_$NAME$():\n    $END$\n"),
+            k(
+                "Test (unittest)",
+                "import unittest\n\n\nclass TestCase(unittest.TestCase):\n    def test_something(self):\n        $END$\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+            ),
             k("Script", "def main():\n    $END$\n\n\nif __name__ == \"__main__\":\n    main()\n"),
         ],
     },
@@ -330,6 +334,13 @@ pub fn go_package(dir: &Path, project: &Path) -> String {
 
 /// The body with its variables filled in and the caret mark removed; a line naming an empty package goes away, with
 /// one blank line after it.
+/// Whether New offers `kind` of `template` under the project's Default test runner (Settings › Python ›
+/// Testing): an explicit `pytest` or `unittest` hides the other's test kind; `auto` offers both.
+pub fn kind_offered(template: &Template, kind: &Kind, test_runner: &str) -> bool {
+    template.needs != Needs::Python
+        || !matches!((kind.label, test_runner), ("Test (pytest)", "unittest") | ("Test (unittest)", "pytest"))
+}
+
 pub fn render(body: &str, name: &str, file: &str, package: &str) -> String {
     render_with(body, &Default::default(), "", name, file, package)
 }
@@ -508,6 +519,22 @@ mod tests {
 
     fn kotlin() -> (&'static Template, &'static Kind) {
         (&TEMPLATES[0], &TEMPLATES[0].kinds[0])
+    }
+
+    #[test]
+    fn the_python_test_kinds_follow_the_default_test_runner() {
+        let python = TEMPLATES.iter().find(|t| t.name == "Python File").unwrap();
+        let offered = |runner: &str| -> Vec<&str> {
+            python.kinds.iter().filter(|k| kind_offered(python, k, runner)).map(|k| k.label).collect()
+        };
+        assert_eq!(offered("auto"), ["Module", "Class", "Test (pytest)", "Test (unittest)", "Script"]);
+        assert_eq!(offered("pytest"), ["Module", "Class", "Test (pytest)", "Script"]);
+        assert_eq!(offered("unittest"), ["Module", "Class", "Test (unittest)", "Script"]);
+        let unittest = python.kinds.iter().find(|k| k.label == "Test (unittest)").unwrap();
+        let (_, name, file) = plan(python, unittest, "test_orders").unwrap();
+        let text = render(unittest.body, &name, &file, "");
+        assert!(text.contains("class TestCase(unittest.TestCase):\n    def test_something(self):"), "{text}");
+        assert!(text.ends_with("unittest.main()\n"));
     }
 
     #[test]

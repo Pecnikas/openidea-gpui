@@ -130,6 +130,8 @@ caches_schedule_invalidation                 always             desktop      bin
 caches_set_local_data_dir                    outside_restricted desktop      bindings sync
 cancel_request                               always             project_host bindings sync
 cancel_task                                  always             project_host bindings sync
+cargo_completion                             trusted            project_host bindings async
+cargo_workspace                              trusted            project_host bindings async
 clear_caches                                 always             desktop      bindings async
 clipboard_file_list                          always             desktop      bindings async
 clipboard_has_files                          always             desktop      bindings sync
@@ -449,6 +451,7 @@ lsp_editable_arguments                       trusted            project_host bin
 lsp_exception_class_at                       trusted            project_host bindings async
 lsp_execute_code_action                      trusted            project_host bindings async
 lsp_execute_command                          trusted            project_host bindings async
+lsp_expand_macro                             trusted            project_host bindings async
 lsp_extract_interface                        trusted            project_host bindings async
 lsp_extract_interface_info                   trusted            project_host bindings async
 lsp_file_references                          trusted            project_host bindings async

@@ -1048,7 +1048,7 @@ const ANSI: [u32; 16] = [
 
 /// The palette for indices the program has not overridden: 0-15 ANSI, 16-231 cube, 232-255 greys,
 /// then foreground, background, cursor and the dim variants.
-fn default_color(index: usize, cx: &App) -> Hsla {
+pub(crate) fn default_color(index: usize, cx: &App) -> Hsla {
     let theme = cx.theme();
     match index {
         0..=15 => gpui_kit::rgb(ANSI[index]).into(),

@@ -1,11 +1,14 @@
-//! The Breakpoints dialog (cmd-shift-F8): line breakpoints, then the exception filters of the live sessions.
+//! The Breakpoints dialog (cmd-shift-F8): line breakpoints, function breakpoints (added here by name), watchpoints
+//! (added from Variables), then the exception filters of the live sessions.
 
 use crate::backend::Backend;
 use crate::breakpoints::Breakpoints;
 use crate::debug::Debugger;
 use crate::lsp::Intel;
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::Pos;
@@ -21,19 +24,37 @@ pub struct BreakpointsDialog {
     intel: Entity<Intel>,
     filters: Vec<SessionExceptionFilters>,
     edit: Rc<dyn Fn(PathBuf, u32, &mut Window, &mut App)>,
-    _observe: [Subscription; 2],
+    /// The name of a function breakpoint to add (Enter adds it).
+    function: Entity<InputState>,
+    _observe: [Subscription; 3],
 }
 
 impl BreakpointsDialog {
+    /// Whether the key focus is in the function field, where Enter adds a breakpoint.
+    pub fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.function.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     pub fn new(
         debugger: Entity<Debugger>,
         backend: Backend,
         breakpoints: Entity<Breakpoints>,
         intel: Entity<Intel>,
         edit: impl Fn(PathBuf, u32, &mut Window, &mut App) + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe = [cx.observe(&breakpoints, |_, _, cx| cx.notify()), cx.observe(&debugger, |_, _, cx| cx.notify())];
+        let function = cx.new(|cx| InputState::new(window, cx).placeholder("Function name, such as main"));
+        let add = breakpoints.clone();
+        let on_enter = cx.subscribe_in(&function, window, move |_, input, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                let name = input.read(cx).value().to_string();
+                add.update(cx, |b, cx| b.add_function(&name, cx));
+                input.update(cx, |i, cx| i.set_value("", window, cx));
+            }
+        });
+        let observe =
+            [cx.observe(&breakpoints, |_, _, cx| cx.notify()), cx.observe(&debugger, |_, _, cx| cx.notify()), on_enter];
         let task = backend.call_trusted(cx, |host, w| async move { ops::debug::debug_exception_filters(&host, &w) });
         cx.spawn(async move |this, cx| {
             if let Ok(filters) = task.await {
@@ -45,14 +66,7 @@ impl BreakpointsDialog {
             }
         })
         .detach();
-        Self {
-            debugger,
-            breakpoints,
-            intel,
-            filters: Vec::new(),
-            edit: Rc::new(edit),
-            _observe: observe,
-        }
+        Self { debugger, breakpoints, intel, filters: Vec::new(), edit: Rc::new(edit), function, _observe: observe }
     }
 
     pub fn filters(&self) -> &[SessionExceptionFilters] {
@@ -126,6 +140,80 @@ impl Render for BreakpointsDialog {
                 )
         });
         let empty = self.breakpoints.read(cx).all().next().is_none();
+        let state_note = |state: Option<&crate::breakpoints::Verified>| {
+            state.filter(|s| !s.ok).map(|s| s.message.clone().unwrap_or_else(|| "Not verified".into()))
+        };
+        let functions: Vec<AnyElement> = self
+            .breakpoints
+            .read(cx)
+            .functions()
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let (toggle, remove, on) = (self.breakpoints.clone(), self.breakpoints.clone(), f.enabled);
+                div()
+                    .debug_selector(move || format!("bpd-function-{i}"))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Checkbox::new(("bpd-function-on", i))
+                            .checked(on)
+                            .on_click(move |_, _, cx| toggle.update(cx, |b, cx| b.set_function_enabled(i, !on, cx))),
+                    )
+                    .child(div().child(f.name.clone()))
+                    .child(div().flex_1().truncate().text_color(theme.warning).children(state_note(f.state.as_ref())))
+                    .child(
+                        div()
+                            .id(("bpd-function-rm", i))
+                            .debug_selector(move || format!("bpd-function-rm-{i}"))
+                            .cursor_pointer()
+                            .child("\u{00d7}")
+                            .on_click(move |_, _, cx| remove.update(cx, |b, cx| b.remove_function(i, cx))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let watchpoints: Vec<AnyElement> = self
+            .breakpoints
+            .read(cx)
+            .watchpoints()
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let (toggle, remove, on) = (self.breakpoints.clone(), self.breakpoints.clone(), w.enabled);
+                let when = match w.access.as_str() {
+                    "read" => "when read",
+                    "readWrite" => "when read or changed",
+                    _ => "when changed",
+                };
+                div()
+                    .debug_selector(move || format!("bpd-watch-{i}"))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Checkbox::new(("bpd-watch-on", i))
+                            .checked(on)
+                            .on_click(move |_, _, cx| toggle.update(cx, |b, cx| b.set_watchpoint_enabled(i, !on, cx))),
+                    )
+                    .child(div().child(w.label.clone()))
+                    .child(div().text_color(theme.muted_foreground).child(when))
+                    .child(div().flex_1().truncate().text_color(theme.warning).children(state_note(w.state.as_ref())))
+                    .child(
+                        div()
+                            .id(("bpd-watch-rm", i))
+                            .debug_selector(move || format!("bpd-watch-rm-{i}"))
+                            .cursor_pointer()
+                            .child("\u{00d7}")
+                            .on_click(move |_, _, cx| remove.update(cx, |b, cx| b.remove_watchpoint(i, cx))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let no_watchpoints = watchpoints.is_empty();
         let mut seen = BTreeSet::new();
         let exceptions: Vec<AnyElement> = self
             .filters
@@ -157,6 +245,19 @@ impl Render for BreakpointsDialog {
             .child(heading("Line breakpoints", "bpd-lines"))
             .when(empty, |d| d.child(div().text_color(theme.muted_foreground).child("No breakpoints")))
             .children(lines)
+            .child(heading("Function breakpoints", "bpd-functions"))
+            .children(functions)
+            .child(div().debug_selector(|| "bpd-function-field".into()).child(Input::new(&self.function).small()))
+            .child(heading("Watchpoints", "bpd-watchpoints"))
+            .when(no_watchpoints, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "bpd-watch-hint".into())
+                        .text_color(theme.muted_foreground)
+                        .child("Right-click a variable in a paused session to add a watchpoint"),
+                )
+            })
+            .children(watchpoints)
             .child(heading("Exception breakpoints", "bpd-exceptions"))
             .when(exceptions.is_empty(), |d| {
                 d.child(

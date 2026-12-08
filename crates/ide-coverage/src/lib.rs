@@ -28,6 +28,7 @@ mod simplecov;
 mod xccov;
 
 pub use coveragepy::is_data_file;
+pub use goprofile::{PackageCoverage, packages as go_packages};
 pub use import::{import, import_data};
 pub use plan::prepare;
 

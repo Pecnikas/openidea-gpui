@@ -9,14 +9,17 @@
 //! | Node.js (scripts, npm scripts) | `node --cpu-prof` (via `NODE_OPTIONS`) | `.cpuprofile` JSON |
 //! | Python | cProfile (`python_profile.py`), or `py-spy record --format raw` | pstats, or collapsed stacks |
 //! | JVM applications | async-profiler agent (`JAVA_TOOL_OPTIONS`) | collapsed stacks |
-//! | native / `cargo run` (Linux) | `perf record -g`, then `perf script` | perf script text |
+//! | native / `cargo run` (Linux) | `perf record --call-graph dwarf`, then `perf script` | perf script text |
+//! | Go tests | `go test -cpuprofile` / `-memprofile` | pprof protobuf |
 //!
-//! Saved snapshots open too: V8 `.cpuprofile` files and cProfile / profile `pstats` files.
+//! Saved snapshots open too: V8 `.cpuprofile` files, cProfile / profile `pstats` files and Go pprof profiles.
 
 mod formats;
 mod jvm;
 mod live;
+mod native;
 mod plan;
+mod pprof;
 mod pstats;
 mod tree;
 
@@ -126,6 +129,10 @@ pub struct Profile {
     /// Exact caller → callee totals of a call-graph profile; its call tree is then rebuilt
     /// from them, so below the first level it is an estimate. Empty for sampled profiles.
     pub calls: Vec<CallEdge>,
+    /// The program's own binaries (perf) that were built without debug info: their frames have names but no source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub without_debug_info: Vec<IpcPath>,
 }
 
 /// Where a prepared run's profile will be, and how to read it.
@@ -215,6 +222,10 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
             // The content decides (`node --cpu-prof-name=cpu.prof` writes JSON); the extension only
             // names what a file that is neither failed to be.
             let json = bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+            if pprof::looks_like_pprof(&bytes) || (!json && pprof::named_like_pprof(path)) {
+                return pprof::read(&bytes, "pprof")
+                    .map_err(|e| IdeError::invalid(format!("{name} is not a Go pprof profile ({e}).")));
+            }
             if pstats::looks_like_pstats(&bytes) || (!json && matches!(ext.as_str(), "pstats" | "pstat" | "prof")) {
                 let bases: Vec<&Path> = root.iter().map(|r| r.as_ref()).chain(path.parent()).collect();
                 let profile = pstats::read(&bytes, &bases, "cProfile")
@@ -276,7 +287,9 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
                 return Err(nothing_recorded("perf wrote no data"));
             }
             let out = ide_core::process::prepare(&mut Command::new(perf))
-                .args(["script", "-i"])
+                // Names as the binaries have them, to find them in their symbol tables; demangled here. Inlined
+                // functions are added from the debug info here too.
+                .args(["script", "--no-demangle", "--no-inline", "-i"])
                 .arg(data.as_ref() as &Path)
                 .current_dir(cwd)
                 .envs(env)
@@ -288,11 +301,14 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
                     String::from_utf8_lossy(&out.stderr).trim()
                 )));
             }
-            formats::add_perf_script(&mut b, &String::from_utf8_lossy(&out.stdout));
+            let mut symbols = native::Symbols::default();
+            formats::add_perf_script(&mut b, &String::from_utf8_lossy(&out.stdout), &mut symbols);
             if b.is_empty() {
                 return Err(nothing_recorded("perf recorded no samples"));
             }
-            Ok(b.finish("perf", "samples", ProfileMode::Cpu))
+            let mut profile = b.finish("perf", "samples", ProfileMode::Cpu);
+            profile.without_debug_info = symbols.without_debug_info.into_iter().map(IpcPath::from).collect();
+            Ok(profile)
         }
     }
 }
@@ -391,7 +407,7 @@ mod tests {
         let bad = dir.path().join("bad.prof");
         std::fs::write(&bad, b"\x1f\x8b\x08\x00").unwrap();
         let err = collect(&ProfileSpec::SnapshotFile { path: bad.into(), root: None }).unwrap_err();
-        assert!(err.message.starts_with("bad.prof is not a cProfile snapshot"), "{}", err.message);
+        assert!(err.message.starts_with("bad.prof is not a Go pprof profile"), "{}", err.message);
 
         // `node --cpu-prof --cpu-prof-name=cpu.prof`.
         let v8 = dir.path().join("cpu.prof");

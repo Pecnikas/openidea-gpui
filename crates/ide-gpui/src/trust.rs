@@ -130,7 +130,7 @@ impl Render for TrustQuestion {
             .child(
                 div()
                     .font_family(crate::theme::CODE_FONT)
-                    .text_size(crate::theme::metrics::FS_SMALL)
+                    .text_size(crate::theme::metrics::fs_small())
                     .text_color(p.fg_strong)
                     .child(self.root.display().to_string()),
             )
