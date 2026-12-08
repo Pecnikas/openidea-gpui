@@ -1733,3 +1733,133 @@ fn a_meson_project_sets_itself_up_and_its_executable_runs_and_its_tests_fill_the
     assert_eq!(state(&["hello", "passes"]), Some(Passed));
     assert_eq!(state(&["hello", "fails"]), Some(Failed));
 }
+
+const LOW_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(low CXX)\nadd_executable(app main.cpp)\n";
+const LOW_MAIN: &[u8] = b"#include <cstdio>
+#include <cstring>
+
+static unsigned hash(const char *s) {
+    unsigned h = 5381;
+    while (*s) h = h * 33 + (unsigned char)*s++;
+    return h;
+}
+
+int main() {
+    char buf[32] = \"hello memory\";
+    volatile int counter = 0;
+    std::strcpy(buf, \"HELLO\");
+    counter = 7;
+    unsigned h = hash(buf);
+    std::printf(\"%s %d %u\\n\", buf, counter, h);
+    return 0;
+}
+";
+
+/// The Memory and Disassembly tabs, Step Over Instruction, a function (symbolic) breakpoint and, where the adapter
+/// has data breakpoints, a write watchpoint, on a C++ program under lldb-dap or GDB.
+fn low_level_debugging(cx: &mut TestAppContext, gdb: Option<&str>) {
+    use ide_gpui::debug::{DebugTab, Debugger};
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", LOW_CMAKE), ("main.cpp", LOW_MAIN)]);
+    let main = rig.project().canonicalize().unwrap().join("main.cpp");
+    let mut app = wait_config(&mut rig, "cmake-application", "app");
+    if let Some(gdb) = gdb {
+        app.extras.params.insert("debugger".into(), gdb.into());
+    }
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            b.toggle(&main, 12, cx);
+            b.add_function("hash", cx);
+        })
+    });
+    let dbg: Entity<Debugger> = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(app), cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the stop before the copy", move |cx| {
+        d.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_stopped() && d.variable_rows().iter().any(|v| v.1 == "counter")
+        })
+    });
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.location()), Some((main.clone(), 12)));
+    let caps = dbg.read_with(&rig.cx, |d, _| d.caps());
+    println!("capabilities: {caps:?}");
+    assert!(caps.read_memory && caps.disassemble && caps.instruction_stepping && caps.function_breakpoints);
+
+    // Memory: the buffer from its first element's address (GDB gives references to pointers only), read again at
+    // the next stop with the bytes the copy wrote.
+    let starts = |d: &Debugger, bytes: &[u8]| d.memory.block.as_ref().is_some_and(|b| b.data.starts_with(bytes));
+    rig.cx.update(|_, cx| {
+        dbg.update(cx, |d, cx| {
+            d.show_tab(DebugTab::Memory, cx);
+            d.show_memory_at("&buf[0]".into(), cx);
+        })
+    });
+    let d = dbg.clone();
+    until(&mut rig, "the bytes of buf", move |cx| d.read_with(cx, |d, _| starts(d, b"hello memory")));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.step(ide_dap::StepKind::Over, cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the copied bytes", move |cx| {
+        d.read_with(cx, |d, _| d.location().is_some_and(|l| l.1 == 13) && starts(d, b"HELLO\0memory"))
+    });
+
+    // A write watchpoint on `counter` stops right after the assignment.
+    if caps.data_breakpoints {
+        let path =
+            dbg.read_with(&rig.cx, |d, _| d.current_rows().into_iter().find(|r| r.name == "counter").unwrap().path);
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.add_watchpoint(path, "write", cx)));
+        let b = bps.clone();
+        until(&mut rig, "the watchpoint", move |cx| b.read_with(cx, |b, _| !b.watchpoints().is_empty()));
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+        let d = dbg.clone();
+        until(&mut rig, "the stop after the write", move |cx| {
+            d.read_with(cx, |d, _| {
+                d.is_stopped()
+                    && d.location().is_some_and(|l| (13..=14).contains(&l.1))
+                    && d.variable_rows().iter().any(|v| v.1 == "counter" && v.2 == "7")
+            })
+        });
+        rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.remove_watchpoint(0, cx)));
+    } else {
+        println!("no data breakpoints: the watchpoint is not offered");
+    }
+
+    // The function breakpoint stops in `hash`.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the stop in hash", move |cx| {
+        d.read_with(cx, |d, _| d.is_stopped() && d.frames().first().is_some_and(|f| f.0.contains("hash")))
+    });
+    let line = dbg.read_with(&rig.cx, |d, _| d.location().unwrap().1);
+    assert!((3..=5).contains(&line), "stopped at the start of hash, not on line {line}");
+
+    // Disassembly: the pc's row, and Step Over Instruction moves the pc by one instruction.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.show_tab(DebugTab::Disassembly, cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the instructions", move |cx| d.read_with(cx, |d, _| d.disassembly.pc_row().is_some()));
+    let (row, pc) = dbg.read_with(&rig.cx, |d, _| (d.disassembly.pc_row().unwrap(), d.disassembly.pc.clone()));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.step_instruction(ide_dap::StepKind::Over, cx)));
+    let (d, before) = (dbg.clone(), pc.clone());
+    until(&mut rig, "the next instruction", move |cx| {
+        d.read_with(cx, |d, _| d.is_stopped() && d.disassembly.pc != before && d.disassembly.pc_row().is_some())
+    });
+    let next = dbg.read_with(&rig.cx, |d, _| d.disassembly.pc_row().unwrap());
+    println!("pc {pc:?}: row {row} -> {next}");
+    assert!(next > row, "the pc moved down the listing");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    until(&mut rig, "the end", move |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler and lldb-dap"]
+fn memory_disassembly_and_symbolic_breakpoints_work_with_lldb_dap(cx: &mut TestAppContext) {
+    low_level_debugging(cx, None);
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler and GDB 14 or later"]
+fn memory_disassembly_and_symbolic_breakpoints_work_with_gdb(cx: &mut TestAppContext) {
+    let gdb = ide_dap::adapter::resolve_binary("gdb", Path::new("/")).expect("gdb");
+    low_level_debugging(cx, Some(&gdb.to_string_lossy()));
+}
