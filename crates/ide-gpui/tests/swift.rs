@@ -1,5 +1,6 @@
 //! Swift packages with the real toolchain: gutter test runs and their tree, Rerun Failed, debugging a
-//! product and a test with lldb-dap, Resolve Swift Packages and External Libraries. Skipped without `swift`.
+//! product and a test with lldb-dap, Resolve Swift Packages and External Libraries, the Swift Throw
+//! breakpoint, SwiftLint. Skipped without `swift` (and `lldb-dap`, `swiftlint`).
 
 mod common;
 
@@ -238,6 +239,58 @@ fn resolve_swift_packages_lists_a_path_dependency_under_external_libraries(cx: &
     assert!(root.join(".build/workspace-state.json").is_file());
     let t = tree.clone();
     rig.until("the dependency", |cx| t.read_with(cx, |t, _| t.visible().contains(&"Pricing".to_owned())));
+}
+
+#[gpui_kit::test]
+fn the_swift_throw_breakpoint_stops_where_an_error_is_thrown(cx: &mut TestAppContext) {
+    if !has_swift() || !has_lldb_dap() {
+        return;
+    }
+    let main = "struct Oops: Error {}\n\
+                func check(_ n: Int) throws -> Int {\n\
+                \x20   if n > 1 { throw Oops() }\n\
+                \x20   return n\n\
+                }\n\
+                do { print(try check(2)) } catch { print(\"caught\") }\n";
+    let mut rig = common::rig_prepared(cx, &[], false, |project| {
+        std::fs::create_dir_all(project.join("Sources/Thrower")).unwrap();
+        std::fs::write(
+            project.join("Package.swift"),
+            "// swift-tools-version:5.9\nimport PackageDescription\n\
+             let package = Package(name: \"Thrower\", targets: [.executableTarget(name: \"Thrower\")])\n",
+        )
+        .unwrap();
+        std::fs::write(project.join("Sources/Thrower/main.swift"), main).unwrap();
+    });
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let file = root.join("Sources/Thrower/main.swift");
+    let found = targets::find("Sources/Thrower/main.swift", main);
+    let product = found.iter().find(|t| t.kind == Kind::Main).expect("a main target").clone();
+    let config = targets::config(&product, &file, "Sources/Thrower/main.swift").unwrap();
+
+    // lldb-dap's Swift filters, as the Breakpoints dialog lists them once a session reported them.
+    let dbg = debugger(&rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.set_exception_choice("swift_throw", true, cx)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !d.read_with(&rig.cx, |d, _| d.is_stopped() || d.message().is_some()) {
+        assert!(std::time::Instant::now() < end, "timed out waiting for the stop");
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned)), None);
+    let d = dbg.clone();
+    rig.until("the throwing frame", |cx| d.read_with(cx, |d, _| d.location().is_some()));
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.location()), Some((file.clone(), 2)));
+    let (host, window) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
+    let filters = ide_host::ops::debug::debug_exception_filters(&host, &window).unwrap_or_default();
+    let labels: Vec<String> = filters.iter().flat_map(|s| s.filters.iter().map(|f| f.label.clone())).collect();
+    assert!(labels.iter().any(|l| l == "Swift Throw"), "{labels:?}");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the session to end", |cx| d.read_with(cx, |d, _| !d.is_live()));
 }
 
 fn has_swiftlint() -> bool {
