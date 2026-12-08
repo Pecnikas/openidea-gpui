@@ -1,0 +1,7 @@
+name: Publish
+description: Publishes the build
+runs:
+  using: composite
+  steps:
+    - run: echo publish
+      shell: bash

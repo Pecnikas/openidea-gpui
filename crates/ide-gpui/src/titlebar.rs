@@ -110,7 +110,7 @@ pub fn popup_frame(id: &'static str, up: bool, width: Pixels, cx: &App) -> State
         .bg(p.popup)
         .shadow(theme::popup_shadow(theme::is_dark(cx)))
         .text_color(p.fg)
-        .text_size(metrics::FS_UI)
+        .text_size(metrics::fs_ui())
 }
 
 /// A row of a popup: icon, text, optional detail.
@@ -135,7 +135,7 @@ pub fn popup_row(
         .hover(|d| d.bg(p.hover))
         .children(icon.map(|i| icons::icon(i, metrics::ICON, cx)))
         .child(div().flex_1().truncate().child(text))
-        .children(detail.map(|d| div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(d)))
+        .children(detail.map(|d| div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(d)))
 }
 
 pub fn popup_rule(cx: &App) -> Div {
@@ -155,7 +155,7 @@ pub fn avatar(name: &str, size: Pixels, cx: &App) -> Div {
         .rounded(px(5.))
         .bg(linear_gradient(135., linear_color_stop(rgb(a), 0.), linear_color_stop(rgb(b), 1.)))
         .text_color(p.on_accent)
-        .text_size(metrics::FS_TINY)
+        .text_size(metrics::fs_tiny())
         .font_weight(FontWeight::SEMIBOLD)
         .child(initials(name))
 }

@@ -363,3 +363,33 @@ fn show_quick_fixes_still_lists_fixes_after_typing_within_a_line_above_with_the_
 fn show_quick_fixes_refuses_a_problem_below_a_newline_inserted_above(cx: &mut TestAppContext) {
     assert!(!fixes_after_reported(cx, type_at(0, "\n"), 1, 1));
 }
+
+#[gpui_kit::test]
+fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx: &mut TestAppContext) {
+    let (mut rig, _) = common::rig_fake(cx, &[("a.fk", b"let value = 1;\nlet other = 2;\n")]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    rig.cx.run_until_parked();
+    send(&mut rig, &file, Severity::Warning, 1);
+    rig.cx.run_until_parked();
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    let old =
+        |rig: &Rig, line: u32| editors.read_with(&rig.cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, line, cx));
+    assert!(!old(&rig, 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_cursor_position(Position::new(0, 0), window, cx);
+            s.insert("\n".to_owned(), window, cx)
+        })
+    });
+    rig.cx.run_until_parked();
+    assert!(old(&rig, 1), "the problem reported at line 2 now sits on line 3");
+    let other = rig.project().join("b.fk");
+    assert!(!rig.ws.read_with(&rig.cx, |w, cx| ide_gpui::problems::out_of_date(w.editors().read(cx), &other, 1, cx)));
+    send(&mut rig, &file, Severity::Warning, 2);
+    rig.until("the next report", |cx| !editors.read_with(cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, 2, cx)));
+}

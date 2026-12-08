@@ -75,6 +75,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             RenameSymbol,
             FindReferences,
             GoToDefinition,
+            crate::lsp::GotoSourceDefinition,
+            crate::lsp::GotoProjectConfig,
+            crate::lsp::OpenTsServerLog,
+            crate::lsp::RestartTypeScriptService,
             ShowCompletions,
             DuplicateLine,
             DeleteLine,
@@ -92,10 +96,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             crate::templates::SurroundWith,
             crate::templates::SurroundWithLiveTemplate,
             OptimizeImports,
+            crate::actions::RemoveUnusedImports,
+            crate::actions::AddMissingImports,
+            crate::actions::FixAllProblems,
+            crate::actions::FixEslintProblems,
             JoinLines,
             ToggleCase,
             StartNewLine,
-            PasteFromHistory
+            PasteFromHistory,
+            CopyReference
         );
     }
     let project = ws.project().map(|p| p.trusted);
@@ -195,6 +204,23 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             this.open_local_history(path, cx);
         }
     });
+    on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::File, cx)
+    });
+    on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
+    on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::Package, cx)
+    });
+    macro_rules! go_module {
+        ($($action:ident $op:ident),*) => {$(
+            on!(project == Some(true), crate::golang::$action, |this, window, cx| {
+                if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
+                    this.go_module(crate::golang::ModOp::$op, path, window, cx)
+                }
+            });
+        )*};
+    }
+    go_module!(GoModTidy Tidy, GoModDownload Download, GoModVendor Vendor, GoWorkSync Sync, GoWorkUse Use);
     on!(true, RecentChanges, |this, window, cx| this.show_recent_changes(window, cx));
     on!(true, crate::viewopts::IncreaseFontSize, |this, _, cx| this.zoom_editors(1, cx));
     on!(true, crate::viewopts::DecreaseFontSize, |this, _, cx| this.zoom_editors(-1, cx));
@@ -225,6 +251,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
     on!(true, crate::rainbow::ToggleMethodSeparators, |this, window, cx| this.toggle_editor_look(2, window, cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
+    on!(true, crate::settings::OpenSettings, |this, window, cx| {
+        crate::settings::open(this.backend().clone(), None, window, cx)
+    });
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
     crate::debug::attach(root, ws, cx)
@@ -307,13 +336,22 @@ pub fn menus() -> Vec<Menu> {
         run.extend(debug);
     }
     let mut menus = vec![
-        menu("OpenIDEA GPUI", vec![MenuItem::action("Quit", Quit)]),
+        menu(
+            "OpenIDEA GPUI",
+            vec![
+                MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Quit", Quit),
+            ],
+        ),
         menu(
             "File",
             vec![
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
+                MenuItem::separator(),
+                MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
@@ -329,6 +367,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Cut", Cut),
                 MenuItem::action("Copy", Copy),
+                MenuItem::action("Copy Reference", CopyReference),
                 MenuItem::action("Paste", Paste),
                 MenuItem::action("Paste from History\u{2026}", PasteFromHistory),
                 MenuItem::action("Select All", SelectAll),
@@ -355,7 +394,10 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("File Structure", FileStructure),
                 MenuItem::separator(),
                 MenuItem::action("Go to Definition", GoToDefinition),
+                MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
+                MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),
@@ -367,6 +409,12 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
                 MenuItem::action("Optimize Imports", OptimizeImports),
+                MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),
+                MenuItem::action("Remove Unused Imports", crate::actions::RemoveUnusedImports),
+                MenuItem::action("Add Missing Imports", crate::actions::AddMissingImports),
+                MenuItem::action("Fix All Problems in File", crate::actions::FixAllProblems),
+                MenuItem::action("Fix ESLint Problems", crate::actions::FixEslintProblems),
+                MenuItem::action("Restart TypeScript Service", crate::lsp::RestartTypeScriptService),
                 MenuItem::action("Completion", ShowCompletions),
                 MenuItem::action("Insert Live Template\u{2026}", crate::templates::InsertLiveTemplate),
                 MenuItem::action("Surround With\u{2026}", crate::templates::SurroundWith),

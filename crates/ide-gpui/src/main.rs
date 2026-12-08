@@ -1,4 +1,6 @@
+use futures::StreamExt as _;
 use ide_gpui::backend::{Backend, Dirs, IDENTITY};
+use ide_gpui::instance::{self, Claim};
 use ide_gpui::workspace::Workspace;
 use std::path::PathBuf;
 
@@ -8,14 +10,19 @@ fn main() {
     ide_gpui::signals::restore_defaults();
     ide_gpui::daemons::mark_process();
     let dirs = Dirs::from_env();
+    let args: Vec<PathBuf> =
+        std::env::args_os().skip(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p)).collect();
+    let instance = match instance::claim(&dirs.data, &args) {
+        Claim::Forwarded => return,
+        Claim::Primary(primary) => Some(primary),
+        Claim::Alone => None,
+    };
     ide_tools::drop_moved_venvs(&dirs.data.join("tools"));
     let refresh_shell_path = ide_host::shell_env::inherit_login_shell_path(IDENTITY);
     ide_tools::extend_process_path(&dirs.data);
     if let Some(refresh) = refresh_shell_path {
         refresh();
     }
-    let args: Vec<PathBuf> =
-        std::env::args_os().skip(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p)).collect();
     gpui_kit::application().with_assets(ide_gpui::icons::Assets).run(move |cx| {
         gpui_kit::init(cx);
         if let Err(e) = Backend::init(cx, dirs) {
@@ -42,6 +49,16 @@ fn main() {
         })
         .detach();
         ide_gpui::commands::open_arguments(args, cx);
+        if let Some(primary) = instance {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded();
+            primary.serve(move |args| tx.unbounded_send(args).unwrap_or_default());
+            cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
+                while let Some(args) = rx.next().await {
+                    cx.update(|cx| ide_gpui::commands::open_forwarded(args, cx));
+                }
+            })
+            .detach();
+        }
         if let Some(file) = std::env::var_os(ide_gpui::commands::ENV_COMMANDS).map(PathBuf::from) {
             ide_gpui::commands::watch(file, cx);
         }

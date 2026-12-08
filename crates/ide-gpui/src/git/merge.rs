@@ -387,7 +387,7 @@ impl ConflictsDialog {
                     .flex()
                     .items_center()
                     .text_color(p.fg_muted)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(title),
             )
             .child(

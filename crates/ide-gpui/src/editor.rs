@@ -61,6 +61,8 @@ pub enum DocEvent {
     Debug(Box<ide_run::RunConfig>),
     Saved,
     SaveFailed(String),
+    /// The text was written to this other file (Save As of a recovered file that no longer exists): open it there.
+    SavedAs(PathBuf),
     Refactoring {
         id: u32,
         redo: bool,
@@ -129,6 +131,9 @@ fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
     }
 }
 
+/// The language servers that run tsserver for TypeScript and JavaScript files.
+pub const TYPESCRIPT_SERVERS: [&str; 2] = ["vtsls", "typescript-language-server"];
+
 pub struct DocView {
     pub blame: Entity<crate::blame::Blame>,
     pub path: PathBuf,
@@ -147,12 +152,22 @@ pub struct DocView {
     pub library: Option<Library>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     edits: u64,
+    /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
+    edits_at_save: u64,
+    /// A `go.mod` was edited and saved since the last `go mod tidy`: its banner offers to run it.
+    pub tidy_due: bool,
+    /// The actions on save still to run before the file is written; `None` when no save is under way.
+    save_steps: Option<Vec<SaveStep>>,
+    /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
+    step_at: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
     pub hier: Option<crate::pullup::Dialog>,
     pub sig: Option<crate::javadlg::SignatureCard>,
     pub iface: Option<crate::javadlg::InterfaceCard>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
+    /// Recovered unsaved text of a file that no longer exists on disk.
+    pub gone: bool,
     sync: DocSync,
     pub(crate) provider: Option<Rc<Provider>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -175,6 +190,13 @@ pub struct DocView {
     pub margin_column: u32,
     pub indent: crate::indent::Indent,
     format_indent: crate::indent::Indent,
+    /// What the indent is worked out from besides the settings: the language's convention, the
+    /// file's EditorConfig and the indent detected in its text when it opened.
+    format_inputs: (
+        Option<(usize, bool)>,
+        Option<ide_workspace::editorconfig::EditorConfigProps>,
+        Option<crate::indent::Detected>,
+    ),
     pub find: crate::find::Find,
     refactor: Option<Refactor>,
     host_undo: bool,
@@ -266,7 +288,10 @@ impl DocView {
                 .searchable(false)
                 .default_value(info.text.clone());
             if !plain {
-                state = state.language(language.clone());
+                state = state.language(crate::syntax::grammar_of(&backend.host, &language));
+                if language == crate::helm::LANGUAGE {
+                    state.set_highlighter_factory(crate::helm::highlighter_factory(), cx);
+                }
             }
             state
         });
@@ -274,13 +299,8 @@ impl DocView {
         crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
         let features = theme::code_features(settings.editor.ligatures);
         let known = crate::indent::convention(&backend.host, &language);
-        let indent = crate::indent::effective(
-            &settings,
-            &language,
-            known,
-            info.editorconfig.as_ref(),
-            crate::indent::detect(&info.text),
-        );
+        let detected = crate::indent::detect(&info.text);
+        let indent = crate::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), detected);
         let format_indent = crate::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), None);
         state.update(cx, |state, cx| {
             state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
@@ -360,6 +380,10 @@ impl DocView {
             read_only: info.read_only || info.too_large,
             library: None,
             edits: 0,
+            edits_at_save: 0,
+            tidy_due: false,
+            save_steps: None,
+            step_at: 0,
             pasted: None,
             hier: None,
             sig: None,
@@ -378,6 +402,7 @@ impl DocView {
                 None
             },
             conflict: None,
+            gone: false,
             sync: DocSync::new(&info.text, info.version),
             provider,
             snippet: None,
@@ -395,6 +420,7 @@ impl DocView {
             margin_column: Backend::hard_wrap_at(cx, &language_id),
             indent,
             format_indent,
+            format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
             host_undo: false,
@@ -552,6 +578,11 @@ impl DocView {
 
     pub fn sync_failure(&self) -> Option<&str> {
         self.sync.failure()
+    }
+
+    /// The indent Reformat Code asks the formatter for: the Code Style settings of the language.
+    pub fn format_indent(&self) -> crate::indent::Indent {
+        self.format_indent
     }
 
     pub fn diagnostics_shown(&self, cx: &App) -> usize {
@@ -980,6 +1011,80 @@ impl DocView {
         );
     }
 
+    /// Whether a TypeScript server (vtsls) serves this file: the TypeScript commands apply.
+    pub fn is_typescript(&self) -> bool {
+        matches!(self.language.as_str(), "typescript" | "typescriptreact" | "javascript" | "javascriptreact")
+    }
+
+    /// Go to Source Definition: the JavaScript implementation of a symbol instead of its `.d.ts`.
+    fn source_definition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_typescript() {
+            return;
+        }
+        let intel = self.intel.clone();
+        self.ask(
+            move |host, w, request, doc, pos| async move {
+                ide_host::ops::lsp::lsp_source_definition(&host, &w, request, doc, pos).await
+            },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No source definition found".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
+                _ => intel.update(cx, |i, cx| i.pick("Source definitions", hints::goto_items(&found), cx)),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The `tsconfig.json` of this file or the TS Server log: vtsls shows it with `window/showDocument`.
+    pub fn open_typescript_file(
+        &mut self,
+        what: ide_lsp::types::TypeScriptFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_typescript() {
+            return;
+        }
+        self.ask(
+            move |host, w, _, doc, _| async move {
+                ide_host::ops::lsp::lsp_open_typescript_file(&host, &w, doc, what).await
+            },
+            |_, (), _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// Restarts the TypeScript servers (vtsls, typescript-language-server) that serve this file.
+    pub fn restart_typescript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_typescript() {
+            return;
+        }
+        self.ask(
+            |host, w, _, doc, _| async move {
+                let serving = ide_host::ops::lsp::lsp_document_servers(&host, &w, doc)?;
+                let servers = ide_host::ops::lsp::lsp_servers(&host, &w)?;
+                let typescript: Vec<_> = servers
+                    .into_iter()
+                    .filter(|s| serving.contains(&s.id) && TYPESCRIPT_SERVERS.contains(&s.name.as_str()))
+                    .map(|s| s.id)
+                    .collect();
+                for id in &typescript {
+                    ide_host::ops::lsp::lsp_restart(&host, &w, *id).await?;
+                }
+                Ok(typescript.len())
+            },
+            |this, restarted, _, cx| {
+                if restarted == 0 {
+                    this.say(Level::Info, "No TypeScript server serves this file".into(), cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Enter and Tab finish a rename in place, Escape and undo cancel it; other keys are not touched.
     fn rename_key(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.rename.is_none() {
@@ -995,6 +1100,18 @@ impl DocView {
 
     pub fn rename_active(&self) -> bool {
         self.rename.is_some()
+    }
+
+    /// Copy Reference: the YAML key path at the caret (`jobs.build.steps[0].uses`); elsewhere
+    /// the path from the project root and the caret's line, as `src/main.rs:12`.
+    pub(crate) fn reference(&self, cx: &App) -> String {
+        let state = self.state.read(cx);
+        let pos = lsp::pos_at(state.text(), state.cursor());
+        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(&self.backend.host, &self.backend.window, self.doc, pos) {
+            return path;
+        }
+        let file = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
+        format!("{}:{}", file.display(), pos.line + 1)
     }
 
     pub(crate) fn word(&self, cx: &App) -> String {
@@ -1063,7 +1180,8 @@ impl DocView {
         self.ask(
             move |host, w, _, doc, _| async move {
                 let options = ide_lsp::types::FormatOptions {
-                    tab_size: format.tab_size as u32,
+                    // With spaces the server's tab size is the indent: Code Style's Indent, when it differs.
+                    tab_size: if format.insert_spaces { format.width() } else { format.tab_size } as u32,
                     insert_spaces: format.insert_spaces,
                     on_save: false,
                     tool: None,
@@ -1338,6 +1456,41 @@ impl DocView {
         self.pump(cx);
     }
 
+    /// Asks for a file and writes the text there; the tab then moves to that file.
+    pub fn save_as(&mut self, cx: &mut Context<Self>) {
+        let dir = self.path.ancestors().skip(1).find(|d| d.is_dir()).map(Path::to_path_buf);
+        let dir = dir.or_else(|| self.root.clone()).unwrap_or_else(std::env::temp_dir);
+        let asked = cx.prompt_for_new_path(&dir, Some(&self.name()));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = asked.await else { return };
+            this.update(cx, |this, cx| this.write_as(path, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Writes the text, with this document's encoding, to `path`.
+    pub fn write_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let (text, encoding, bom) = (self.text(cx), self.encoding.clone(), self.has_bom);
+        let task = cx.background_spawn({
+            let path = path.clone();
+            async move {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(ide_core::IdeError::from)?;
+                }
+                ide_vfs::save_text(&path, &text, &encoding, bom)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |_, cx| match result {
+                Ok(_) => cx.emit(DocEvent::SavedAs(path)),
+                Err(e) => cx.emit(DocEvent::SaveFailed(format!("{}: {}", path.display(), e.message))),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn recovery_touch(&mut self, cx: &mut Context<Self>) {
         if self.owner.is_some() {
             return;
@@ -1403,7 +1556,9 @@ impl DocView {
         if self.read_only || current == text {
             return self.recovery.delete(&self.path);
         }
-        if !self.backend_dirty && base.is_some_and(|b| b != recovery::hash(&current)) {
+        if !self.path.exists() {
+            (self.gone, self.conflict) = (true, Some(true));
+        } else if !self.backend_dirty && base.is_some_and(|b| b != recovery::hash(&current)) {
             self.conflict = Some(false);
         }
         self.base = base;
@@ -1421,6 +1576,14 @@ impl DocView {
         }
         self.reload_wanted = true;
         self.pump(cx);
+    }
+
+    /// `go mod tidy` ran on `go_mod`: its banner goes away.
+    pub fn tidy_done(&mut self, go_mod: &Path, cx: &mut Context<Self>) {
+        if self.tidy_due && self.path == go_mod {
+            self.tidy_due = false;
+            cx.notify();
+        }
     }
 
     pub fn keep_mine(&mut self, cx: &mut Context<Self>) {
@@ -1443,6 +1606,7 @@ impl DocView {
         let by_char = self.state.update(cx, |s, _| s.take_committed_by_char());
         let accepted =
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
+        let mut late = None;
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -1486,6 +1650,8 @@ impl DocView {
                 }
                 if !taken.edits.is_empty() {
                     self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                } else if let Some(index) = taken.unresolved {
+                    late = Some((index, edit.start_byte));
                 }
             }
             pasted_cr |= insert.contains('\r');
@@ -1507,6 +1673,9 @@ impl DocView {
                 dedent = Some((span, indent));
             }
             last = Some(after);
+        }
+        if let Some((index, before)) = late {
+            self.late_edits(index, before, window, cx);
         }
         if let Some((span, indent)) = dedent
             && self.state.read(cx).selected_range().len() == 0
@@ -1936,6 +2105,28 @@ impl DocView {
 
     /// The imports a completion brings along: edits above the inserted text, applied as ordinary typing.
     /// shortcut: an edit at or after the insertion is dropped; servers put imports above it.
+    /// A completion accepted before its resolve answered (vtsls sends auto-imports only there): its edits are asked
+    /// for now and added above the inserted text when they come.
+    fn late_edits(&mut self, index: usize, before: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else { return };
+        let len = self.state.read(cx).text().len();
+        let Some(task) = provider.resolve_accepted(index, len, cx) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(edits) = task.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                if edits.is_empty() {
+                    return;
+                }
+                let text = this.state.read(cx).text().clone();
+                let inside = this.call_inside;
+                this.add_edits(edits, before, &text, window, cx);
+                this.call_inside = inside;
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn add_edits(
         &mut self,
         mut edits: Vec<ide_core::TextEdit>,
@@ -1963,6 +2154,14 @@ impl DocView {
         if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
             let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
             self.features = theme::code_features(settings.editor.ligatures);
+            let (known, editorconfig, detected) = &self.format_inputs;
+            self.format_indent =
+                crate::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), None);
+            let indent = crate::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), *detected);
+            self.state.update(cx, |state, cx| {
+                state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
+            });
+            self.margin_column = Backend::hard_wrap_at(cx, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
             crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
             cx.notify();
@@ -2139,13 +2338,38 @@ impl DocView {
                 self.saving = false;
                 match result {
                     Ok(()) => {
-                        self.conflict = None;
+                        (self.conflict, self.gone) = (None, false);
                         self.base = self.save_base.take().or(self.base);
+                        if self.path.file_name().is_some_and(|n| n == "go.mod") && self.edits != self.edits_at_save {
+                            self.tidy_due = true;
+                        }
+                        self.edits_at_save = self.edits;
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
                         self.save_base = None;
                         cx.emit(DocEvent::SaveFailed(e.message.clone()))
+                    }
+                }
+            }
+            BackendEvent::SaveEdits { doc, result } if *doc == self.doc && self.owner.is_none() => {
+                self.saving = false;
+                // A failed action (no language server) or text typed meanwhile leaves the file as it is.
+                if let Ok(edits) = result
+                    && !edits.is_empty()
+                    && self.edits == self.step_at
+                {
+                    let edits = edits.clone();
+                    let before = self.edits;
+                    let changed = self.state.update(cx, |state, cx| {
+                        let old = state.text().to_string();
+                        apply_text_edits(state, &edits, window, cx);
+                        old != state.text().to_string()
+                    });
+                    // The next step waits for `on_edits`, which sends this text to the host first.
+                    if changed && self.edits == before {
+                        cx.notify();
+                        return;
                     }
                 }
             }
@@ -2247,6 +2471,28 @@ impl DocView {
                 BackendEvent::Reloaded { doc, result }
             });
         } else if self.save_wanted {
+            // Tools › Actions on Save: Optimize Imports, then Reformat Code, each on the text the last one left.
+            let (host, window) = (&self.backend.host, &self.backend.window);
+            let steps = self.save_steps.get_or_insert_with(|| {
+                let settings = ide_host::ops::project::settings_get(host, window);
+                let wanted = [
+                    (SaveStep::OptimizeImports, settings.actions_on_save.optimize_imports),
+                    (SaveStep::Reformat, settings.editor.format_on_save),
+                ];
+                wanted.into_iter().filter(|(_, on)| *on && !self.read_only).map(|(step, _)| step).collect()
+            });
+            if !steps.is_empty() {
+                let step = steps.remove(0);
+                self.saving = true;
+                self.step_at = self.edits;
+                let format = self.format_indent;
+                self.backend.call_ordered(move |host, w| async move {
+                    let result = save_step(&host, &w, doc, step, format).await;
+                    BackendEvent::SaveEdits { doc, result }
+                });
+                return;
+            }
+            self.save_steps = None;
             self.save_wanted = false;
             self.saving = true;
             self.save_base = Some(recovery::hash(&self.text(cx)));
@@ -2265,7 +2511,34 @@ impl Render for DocView {
             self.decor.run_menu = None;
         }
         let theme = cx.theme();
-        let bar = self.conflict.map(|deleted| {
+        let gone = self.gone.then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .bg(theme.warning.opacity(0.2))
+                .debug_selector(|| "recovered-gone".to_owned())
+                .child(div().flex_1().min_w_0().truncate().child(format!(
+                    "{} no longer exists on disk. This is its unsaved text, recovered.",
+                    self.path.display()
+                )))
+                .child(
+                    Button::new("gone-save")
+                        .small()
+                        .label("Save")
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                )
+                .child(
+                    Button::new("gone-save-as")
+                        .small()
+                        .label("Save As\u{2026}")
+                        .on_click(cx.listener(|this, _, _, cx| this.save_as(cx))),
+                )
+        });
+        let bar = self.conflict.filter(|_| !self.gone).map(|deleted| {
             let text = if deleted { "This file was deleted on disk." } else { "This file changed on disk." };
             div()
                 .flex()
@@ -2288,6 +2561,32 @@ impl Render for DocView {
                         .label("Keep my version")
                         .on_click(cx.listener(|this, _, _, cx| this.keep_mine(cx))),
                 )
+        });
+        let tidy = self.tidy_due.then(|| {
+            div()
+                .id("go-tidy-banner")
+                .debug_selector(|| "go-tidy-banner".to_owned())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .bg(theme.muted)
+                .text_color(theme.muted_foreground)
+                .child(div().flex_1().truncate().child("go.mod changed: the module requirements may need go mod tidy."))
+                .child(
+                    Button::new("go-tidy")
+                        .small()
+                        .label("Go Mod Tidy")
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            window.dispatch_action(Box::new(crate::golang::GoModTidy), cx)
+                        })),
+                )
+                .child(Button::new("go-tidy-dismiss").small().label("Dismiss").on_click(cx.listener(|this, _, _, cx| {
+                    this.tidy_due = false;
+                    cx.notify();
+                })))
         });
         let library = self.library.clone();
         let note = self.note.map(|text| {
@@ -2412,6 +2711,20 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &GotoTypeDeclaration, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::TypeDefinition, "Type declarations", window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::lsp::GotoSourceDefinition, window, cx| {
+                    this.source_definition(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::lsp::GotoProjectConfig, window, cx| {
+                this.open_typescript_file(ide_lsp::types::TypeScriptFile::ProjectConfig, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::OpenTsServerLog, window, cx| {
+                this.open_typescript_file(ide_lsp::types::TypeScriptFile::ServerLog, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::RestartTypeScriptService, window, cx| {
+                this.restart_typescript(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorThis, w, cx| this.actions_only(Only::Refactor, w, cx)))
@@ -2519,7 +2832,9 @@ impl Render for DocView {
                 }
             }))
             .children(note)
+            .children(gone)
             .children(bar)
+            .children(tidy)
             .children(find_bar)
             .map(|d| crate::actions::attach(d, cx))
             .child(
@@ -2570,6 +2885,84 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
     touched.len()
 }
 
+/// An action on save (Tools › Actions on Save; Reformat Code on save is `editor.formatOnSave`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveStep {
+    OptimizeImports,
+    Reformat,
+}
+
+/// The edits `step` makes to `doc` as the host has it.
+async fn save_step(
+    host: &ide_host::Host,
+    window: &str,
+    doc: DocId,
+    step: SaveStep,
+    format: crate::indent::Indent,
+) -> ide_core::IdeResult<Vec<ide_core::TextEdit>> {
+    match step {
+        SaveStep::OptimizeImports => {
+            let path = ops::doc::doc_snapshot(host, window, doc).await?.path;
+            let at = Pos::new(0, 0);
+            let kinds = vec!["source.organizeImports".to_owned()];
+            let found =
+                ide_host::ops::lsp::lsp_code_actions(host, window, doc, ide_core::Range { start: at, end: at }, kinds)
+                    .await?;
+            let edit = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit);
+            Ok(edit
+                .into_iter()
+                .flat_map(|e| e.files)
+                .filter_map(|f| match f {
+                    FileEdit::Edit { path: p, edits, .. } if p == path => Some(edits),
+                    _ => None,
+                })
+                .flatten()
+                .collect())
+        }
+        SaveStep::Reformat => {
+            let options = ide_lsp::types::FormatOptions {
+                tab_size: format.tab_size as u32,
+                insert_spaces: format.insert_spaces,
+                on_save: true,
+                tool: None,
+            };
+            ide_host::ops::lsp::lsp_format(host, window, doc, None, options).await
+        }
+    }
+}
+
+/// `edits` (UTF-16 positions in the current text) as one undo step; the carets keep their place in the text.
+fn apply_text_edits(
+    state: &mut EditorState,
+    edits: &[ide_core::TextEdit],
+    window: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
+    let mut ranges: Vec<(std::ops::Range<usize>, String)> = edits
+        .iter()
+        .map(|e| {
+            (lsp::offset_of(state.text(), e.range.start)..lsp::offset_of(state.text(), e.range.end), e.new_text.clone())
+        })
+        .collect();
+    ranges.sort_by_key(|(r, _)| r.start);
+    let shift = |at: usize| -> usize {
+        let mut out = at as isize;
+        for (r, text) in &ranges {
+            if r.end <= at {
+                out += text.len() as isize - r.len() as isize;
+            } else if r.start < at {
+                out = r.start as isize + text.len() as isize;
+            }
+        }
+        out.max(0) as usize
+    };
+    let sels: Vec<crate::actions::Sel> = crate::actions::selections(state)
+        .into_iter()
+        .map(|s| crate::actions::Sel { anchor: shift(s.anchor), head: shift(s.head) })
+        .collect();
+    crate::actions::apply(state, crate::actions::Out { edits: ranges, sels }, window, cx);
+}
+
 /// Applies formatter edits computed for document `version`; refused when the text moved on since.
 pub async fn apply_format(
     host: &ide_host::Host,
@@ -2611,7 +3004,8 @@ mod format_tests {
 }
 
 enum DocOp {
-    Open(PathBuf, futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>),
+    /// The path, and whether it is a recovered file that no longer exists.
+    Open(PathBuf, bool, futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>),
     Close(DocId),
 }
 
@@ -2648,6 +3042,17 @@ struct DragFrom(EntityId, WeakEntity<DraggedDocTab>);
 impl Global for DragFrom {}
 
 /// The view of the tab being dragged now: none for a drag of something else (a tree row, a Finder file).
+/// A menu hint: `text`, or its last characters after an ellipsis when it is long.
+fn clipped(text: &str) -> String {
+    const MAX: usize = 40;
+    let count = text.chars().count();
+    if count <= MAX {
+        return text.to_owned();
+    }
+    let tail: String = text.chars().skip(count - (MAX - 1)).collect();
+    format!("\u{2026}{tail}")
+}
+
 fn dragged_tab(cx: &App) -> Option<EntityId> {
     let from = cx.try_global::<DragFrom>()?;
     (cx.has_active_drag() && from.1.upgrade().is_some()).then_some(from.0)
@@ -2714,6 +3119,7 @@ mod cmd {
     pub const NEW_WINDOW: usize = 22;
     pub const REOPEN: usize = 23;
     pub const REVEAL: usize = 24;
+    pub const COPY_REFERENCE: usize = 25;
     /// Rows of the File Color submenu: `COLOR + index`, then `CLEAR_COLOR`.
     pub const COLOR: usize = 30;
     pub const CLEAR_COLOR: usize = 37;
@@ -2794,9 +3200,17 @@ impl EditorArea {
             overlay,
             docs: Serial::new(services.backend.clone(), cx, |host, w, op| async move {
                 match op {
-                    DocOp::Open(path, reply) => {
+                    DocOp::Open(path, missing, reply) => {
                         let uri = path.to_string_lossy().into_owned();
-                        let opened = if ide_core::is_virtual_uri(&uri) {
+                        let opened = if missing {
+                            match host.project(&w) {
+                                Ok(project) => host
+                                    .blocking(move || project.documents.open_missing(&path))
+                                    .await
+                                    .map(|info| (info, false, Library::default())),
+                                Err(e) => Err(e),
+                            }
+                        } else if ide_core::is_virtual_uri(&uri) {
                             // The host caches the contents, so the second look costs nothing.
                             let document = ops::lsp::lsp_virtual_document(&host, &w, uri.clone()).await;
                             match document {
@@ -3396,7 +3810,8 @@ impl EditorArea {
             return self.changed(cx);
         }
         let (reply, answer) = futures::channel::oneshot::channel();
-        self.docs.push(DocOp::Open(path.clone(), reply));
+        let missing = self.recovered.contains_key(&path) && !path.exists();
+        self.docs.push(DocOp::Open(path.clone(), missing, reply));
         cx.spawn_in(window, async move |this, cx| {
             let opened = answer.await.unwrap_or_else(|_| Err(ide_core::IdeError::cancelled()));
             match opened {
@@ -3535,6 +3950,10 @@ impl EditorArea {
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
+            DocEvent::SavedAs(path) => {
+                self.remove(view, window, cx);
+                self.open(path.clone(), None, window, cx);
+            }
             DocEvent::OpenSources { from, to, at } => {
                 self.open(to.clone(), Some(*at), window, cx);
                 if self.tabs.iter().any(|t| t.read(cx).path == *to) {
@@ -4076,6 +4495,7 @@ impl EditorArea {
                     Some(Row::item(COPY_ABSOLUTE, "Absolute Path")),
                     Some(Row::item(COPY_NAME, "File Name")),
                     inside.then(|| Row::item(COPY_RELATIVE, "Path From Content Root")),
+                    Some(Row::item(COPY_REFERENCE, "Reference").hint(&clipped(&view.read(cx).reference(cx)))),
                 ]
                 .into_iter()
                 .flatten()
@@ -4189,6 +4609,7 @@ impl EditorArea {
             }
             COPY_ABSOLUTE => copy(path.display().to_string(), cx),
             COPY_NAME => copy(view.read(cx).name(), cx),
+            COPY_REFERENCE => copy(view.read(cx).reference(cx), cx),
             COPY_RELATIVE => {
                 if let Some(rel) = self.root.as_ref().and_then(|r| path.strip_prefix(r).ok()) {
                     copy(rel.display().to_string(), cx)
@@ -4628,7 +5049,7 @@ impl EditorArea {
                     .p(px(16.))
                     .overflow_y_scroll()
                     .debug_selector(|| "empty-editor".into())
-                    .text_size(metrics::FS_UI + px(3.))
+                    .text_size(metrics::fs_ui() + px(3.))
                     .line_height(relative(1.8))
                     .text_color(p.fg_muted)
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
@@ -4636,7 +5057,13 @@ impl EditorArea {
                             this.open(path.clone(), None, window, cx);
                         }
                     }))
-                    .child(div().flex_basis(relative(0.375)).flex_shrink_1().min_h_0().mb(-((metrics::FS_UI + px(3.)) * 1.5)))
+                    .child(
+                        div()
+                            .flex_basis(relative(0.375))
+                            .flex_shrink_1()
+                            .min_h_0()
+                            .mb(-((metrics::fs_ui() + px(3.)) * 1.5)),
+                    )
                     .child(div().flex().flex_col().flex_none().children(EMPTY_HINTS.iter().enumerate().filter_map(
                         |(i, (label, action))| {
                             if i == 1 && !hidden {

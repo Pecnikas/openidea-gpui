@@ -449,12 +449,8 @@ impl Workspace {
                         term.update(cx, |t, cx| t.new_tab_in(None, Some(dir), window, cx))
                     });
                 }
-                TreeEvent::Run(config) => {
-                    let run = this.run_bar.read(cx).run().clone();
-                    this.show_tool(ToolId::Run, cx);
-                    let config = (**config).clone();
-                    cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
-                }
+                TreeEvent::Run(config) => this.run_config((**config).clone(), cx),
+                TreeEvent::GoModule(op, path) => this.go_module(*op, path.clone(), window, cx),
                 TreeEvent::Debug(config) => {
                     let debugger = this.debugger.clone();
                     let config = (**config).clone();
@@ -495,7 +491,7 @@ impl Workspace {
                     this.save_session(cx);
                 }
             }),
-            cx.observe_keystrokes(|this, _, _, _| this.double_shift.key()),
+            cx.observe_keystrokes(|this, ev, _, _| this.double_shift.key(&ev.keystroke.key)),
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
@@ -525,6 +521,7 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&intel, window, |this, _, event: &IntelEvent, window, cx| match event {
+                IntelEvent::Open(path, _) if path.is_dir() => this.open_folder(path.clone(), window, cx),
                 IntelEvent::Open(path, pos) => this.open_file(path.clone(), *pos, window, cx),
                 IntelEvent::Show(tool) => this.show_tool(*tool, cx),
                 IntelEvent::QuickFixes(path, pos) => {
@@ -946,6 +943,89 @@ impl Workspace {
     }
 
     /// View > Recent Changes: the project's latest Local History events; choosing one opens its history.
+    /// Runs `config` in the Run window, as the play icons do.
+    pub fn run_config(&mut self, config: ide_run::RunConfig, cx: &mut Context<Self>) {
+        let run = self.run_bar.read(cx).run().clone();
+        self.show_tool(ToolId::Run, cx);
+        cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+    }
+
+    /// Go Generate File / Package on the active editor's file.
+    pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
+        let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+            self.run_config(config, cx);
+        }
+    }
+
+    /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
+    pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let task = self.backend.call_trusted(cx, move |_, _| async move {
+            tokio::task::spawn_blocking(move || crate::golint::run(&root))
+                .await
+                .map_err(|e| ide_core::IdeError::unavailable(e.to_string()))?
+        });
+        let events = self.backend.events.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(issues) => {
+                    let gone = crate::golint::remember(&issues);
+                    let count: usize = issues.values().map(Vec::len).sum();
+                    events.update(cx, |_, cx| {
+                        let empty = gone.into_iter().map(|p| (p, Vec::new()));
+                        for (path, items) in empty.chain(issues) {
+                            let source = crate::golint::SOURCE.to_owned();
+                            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }));
+                        }
+                    });
+                    if count == 0 {
+                        this.notify(Level::Info, "golangci-lint found no issues", cx);
+                    } else {
+                        this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
+                        this.show_tool(ToolId::Problems, cx);
+                    }
+                }
+                Err(e) => this.notify(Level::Error, e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
+    pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if op != crate::golang::ModOp::Use {
+            if op == crate::golang::ModOp::Tidy {
+                for view in self.editors.read(cx).tabs().to_vec() {
+                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
+                }
+            }
+            if let Some(config) = crate::golang::module_command(op, &path, None) {
+                self.run_config(config, cx);
+            }
+            return;
+        }
+        let ws = cx.entity();
+        let prompt = crate::prompt::Prompt {
+            title: "Add Directory to Go Workspace".into(),
+            body: "Module directory: relative to go.work, or an absolute folder that holds a go.mod.".into(),
+            input: Some("./".into()),
+            choices: vec![
+                crate::prompt::Choice::new("Add", move |answer, _, cx| {
+                    let config = answer.and_then(|d| crate::golang::module_command(op, &path, Some(&d)));
+                    if let Some(config) = config {
+                        ws.update(cx, |w, cx| w.run_config(config, cx));
+                    }
+                })
+                .primary(),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
     pub fn show_recent_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
         let list = self.git(cx).read(cx).read_history(root.clone(), cx);
@@ -1021,6 +1101,20 @@ impl Workspace {
 
     pub fn open_file(&mut self, path: PathBuf, pos: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
         self.editors.update(cx, |area, cx| area.open(path, pos, window, cx));
+    }
+
+    /// A folder a navigation ended in (a `go.mod` replace target): shown open in the Project tree; one outside the
+    /// project (the module cache) opens its `go.mod`.
+    pub fn open_folder(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.project.as_ref().map(|p| p.root.clone());
+        if root.as_ref().is_some_and(|r| dir.starts_with(r)) {
+            self.show_tool(ToolId::Project, cx);
+            self.tree.update(cx, |t, cx| t.open_folder(&dir, window, cx));
+        } else if dir.join("go.mod").is_file() {
+            self.open_file(dir.join("go.mod"), None, window, cx);
+        } else {
+            self.notify(Level::Info, format!("{} is outside the project", dir.display()), cx);
+        }
     }
 
     /// Opens `path`, then runs the editor command on it once the host holds its text.
@@ -1420,8 +1514,9 @@ impl Workspace {
         match event {
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
-                if let Some(a) = Backend::appearance(cx) {
-                    let setting = theme::Setting::from(&a);
+                crate::settings::keymap::sync(cx);
+                if let Some(all) = Backend::settings(cx) {
+                    let setting = theme::Setting::from_settings(&all);
                     if setting != *cx.global::<theme::Setting>() {
                         let compact = setting.compact_mode != theme::compact();
                         theme::set_setting(setting, cx.window_appearance() == WindowAppearance::Dark, cx);
@@ -1437,6 +1532,11 @@ impl Workspace {
                     }
                 }
             }
+            // A language server shows a file (vtsls' project configuration and server log) or a web page.
+            BackendEvent::Ide(IdeEvent::LspShowDocument { uri, path, selection, .. }) => match path {
+                Some(path) => self.open_file(path.to_path_buf(), selection.map(|s| s.start), window, cx),
+                None => cx.open_url(uri),
+            },
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
@@ -2047,7 +2147,7 @@ impl Workspace {
             .justify_between()
             .pl(px(12.))
             .pr(px(8.))
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .text_color(p.fg_strong)
             .on_mouse_down(
                 MouseButton::Left,
@@ -2131,7 +2231,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(p.frame)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
@@ -2726,7 +2826,7 @@ impl Render for Workspace {
                     ))
                     .children(right_strip),
             )
-            .child(self.status_bar.clone())
+            .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
             .children(crate::look::background(cx.global::<theme::Setting>()))
             .children(more_menu)
             .children(gear_menu)

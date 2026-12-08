@@ -23,6 +23,13 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
     let mut build = config.clone();
     build.cwd = Some(module.clone().into());
     let test = get("goKind") == "test";
+    // The form's GOOS and GOARCH are what this configuration builds for.
+    for (key, field) in [("GOOS", "goos"), ("GOARCH", "goarch")] {
+        if !get(field).trim().is_empty() {
+            build.env.insert(key.into(), get(field).trim().to_owned());
+        }
+    }
+    let work_dir = Some(get("workDir").trim()).filter(|d| !d.is_empty()).map(|d| root.join(d));
     if get("scope") == "directory" {
         let target = module.join(get("target"));
         build.cwd = Some(target.into());
@@ -31,6 +38,20 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
         }
     }
     if test {
+        return Ok(Some(Plan { build, run: None }));
+    }
+    if get("goKind") == "run" {
+        // `go run` starts the program where it runs: the targets are named from the module when that is elsewhere.
+        if let Some(dir) = work_dir {
+            let base = build.cwd.as_ref().map_or_else(|| module.clone(), |c| c.0.clone());
+            let targets: Vec<&str> = get("target").split('|').map(str::trim).collect();
+            for arg in build.args.iter_mut().skip(1) {
+                if (targets.contains(&arg.as_str()) || arg == ".") && (arg.starts_with('.') || arg.ends_with(".go")) {
+                    *arg = base.join(arg.as_str()).to_string_lossy().into_owned();
+                }
+            }
+            build.cwd = Some(dir.into());
+        }
         return Ok(Some(Plan { build, run: None }));
     }
     let output = if get("outputDir").is_empty() {
@@ -88,6 +109,9 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
             .map_err(|e| IdeError::invalid(e.to_string()))?
             .unwrap_or_default();
         run.extras.params.clear();
+        if let Some(dir) = work_dir {
+            run.cwd = Some(dir.into());
+        }
         Some(run)
     } else {
         None

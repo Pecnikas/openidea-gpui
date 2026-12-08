@@ -1,0 +1,19 @@
+# Settings shared by every environment.
+defaults: &defaults
+  timeout: 30
+  retries: 3
+
+development:
+  <<: *defaults
+  url: http://localhost:8080
+
+production:
+  <<: *defaults
+  url: https://example.com
+  retries: 5
+
+servers:
+  - name: alpha
+    port: 8001
+  - name: beta
+    port: 8002

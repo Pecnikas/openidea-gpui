@@ -61,7 +61,7 @@ pub fn next_ide_zoom(current: u32, direction: i32) -> u32 {
 
 /// Code font size with the editor zoom applied; UI thread only. The IDE zoom scales the whole window.
 pub fn code_size() -> Pixels {
-    (metrics::FS_CODE + px(ZOOM.get() as f32)).round()
+    (metrics::fs_code() + px(ZOOM.get() as f32)).round()
 }
 
 /// The editor zoom in points over the default size; UI thread only.
@@ -75,7 +75,7 @@ pub fn set_editor_zoom(zoom: i32) {
 
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
-    px((f32::from(metrics::LH_CODE) * f32::from(code_size()) / f32::from(metrics::FS_CODE)).round())
+    px((f32::from(metrics::LH_CODE) * f32::from(code_size()) / f32::from(metrics::fs_code())).round())
 }
 
 /// Wrapped continuation lines keep the indent of the first line when `editor.general.softWrapIndent` is on.

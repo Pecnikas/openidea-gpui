@@ -622,7 +622,7 @@ impl LogPanel {
                     .border_1()
                     .border_color(color)
                     .text_color(color)
-                    .text_size(metrics::FS_TINY)
+                    .text_size(metrics::fs_tiny())
                     .child(l.text)
                     .into_any_element()
             })
@@ -968,7 +968,7 @@ impl LogPanel {
             .border_b_1()
             .border_color(p.border)
             .text_color(p.fg_muted)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ColDrag>, _, cx| {
                 let Some((start_x, col, start_w, prev)) = this.resize else { return };
                 let dx = f32::from(e.event.position.x) - start_x;
@@ -1411,7 +1411,7 @@ impl LogPanel {
             .h_full()
             .border_r_1()
             .border_color(p.border)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(
                 div()
                     .flex_none()
@@ -1634,7 +1634,7 @@ impl LogPanel {
             .child(
                 div()
                     .text_color(p.fg_muted)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(format!("{} <{}> {}", c.author, c.email, date(c.time_ms)))
                     .child(div().child(format!(
                         "{} {}",
@@ -1853,7 +1853,7 @@ impl LogPanel {
                     .items_center()
                     .gap_3()
                     .cursor_pointer()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .when(tab.selected == Some(k), |d| d.bg(p.selection))
                     .hover(|d| d.bg(p.toolbar_hover))
                     .child(div().flex_none().w(px(120.)).text_color(p.fg_muted).child(crate::difftab::stamp(r.time_ms)))
