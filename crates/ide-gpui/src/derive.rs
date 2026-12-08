@@ -45,14 +45,15 @@ fn item_keyword(line: &str) -> bool {
     ["struct", "enum", "union"].iter().any(|k| rest.strip_prefix(k).is_some_and(|r| r.starts_with(char::is_whitespace)))
 }
 
-fn attribute_or_doc(line: &str) -> bool {
+fn doc(line: &str) -> bool {
     let t = line.trim_start();
-    t.starts_with("#[") || t.starts_with("///") || t.starts_with("//!")
+    t.starts_with("///") || t.starts_with("//!")
 }
 
-/// The traits a `#[derive(…)]` line names, by their last path segment.
-fn derived(line: &str) -> Option<(usize, Vec<String>)> {
-    let t = line.trim_start();
+/// The traits a `#[derive(…)]` attribute (possibly over several lines) names, by their last path segment, and the
+/// byte offset after the last of them.
+fn derived(attr: &str) -> Option<(usize, Vec<String>)> {
+    let t = attr.trim_start();
     let inner = t.strip_prefix("#[derive(")?;
     let close = inner.rfind(")]")?;
     let names = inner[..close]
@@ -60,7 +61,8 @@ fn derived(line: &str) -> Option<(usize, Vec<String>)> {
         .map(|n| n.trim().rsplit("::").next().unwrap_or_default().to_owned())
         .filter(|n| !n.is_empty())
         .collect();
-    let at = line.len() - t.len() + "#[derive(".len() + close;
+    let list = inner[..close].trim_end().trim_end_matches(',').trim_end();
+    let at = attr.len() - t.len() + "#[derive(".len() + list.len();
     Some((at, names))
 }
 
@@ -77,19 +79,38 @@ pub fn derives_at(text: &str, caret: usize) -> Vec<Derive> {
         &text[starts[n]..end]
     };
     let caret_line = starts.partition_point(|s| *s <= caret.min(text.len())) - 1;
+    // The line an attribute starts on, for each line of an attribute that spans several.
+    let mut owner: Vec<Option<usize>> = Vec::with_capacity(starts.len());
+    let mut open = None::<(usize, i32)>;
+    for n in 0..starts.len() {
+        let line = line_of(n);
+        if open.is_none() && line.trim_start().starts_with("#[") {
+            open = Some((n, 0));
+        }
+        owner.push(open.map(|(at, _)| at));
+        if let Some((at, depth)) = open {
+            let depth = depth + line.matches('[').count() as i32 - line.matches(']').count() as i32;
+            open = (depth > 0).then_some((at, depth));
+        }
+    }
+    let attribute_or_doc = |n: usize| owner[n].is_some() || doc(line_of(n));
     let mut item = caret_line;
     while !item_keyword(line_of(item)) {
-        if !attribute_or_doc(line_of(item)) || item + 1 >= starts.len() || item > caret_line + 20 {
+        if !attribute_or_doc(item) || item + 1 >= starts.len() || item > caret_line + 20 {
             return Vec::new();
         }
         item += 1;
     }
     let mut first = item;
-    while first > 0 && attribute_or_doc(line_of(first - 1)) {
+    while first > 0 && attribute_or_doc(first - 1) {
         first -= 1;
     }
-    let attrs: Vec<usize> = (first..item).filter(|n| line_of(*n).trim_start().starts_with("#[")).collect();
-    let existing = attrs.iter().find_map(|n| derived(line_of(*n)).map(|d| (*n, d)));
+    let attrs: Vec<usize> = (first..item).filter(|n| owner[*n] == Some(*n)).collect();
+    let attr_text = |n: usize| {
+        let last = (n..item).take_while(|m| owner[*m] == Some(n)).last().unwrap_or(n);
+        &text[starts[n]..starts.get(last + 1).map_or(text.len(), |s| s - 1)]
+    };
+    let existing = attrs.iter().find_map(|n| derived(attr_text(*n)).map(|d| (*n, d)));
     let have: Vec<String> = existing.as_ref().map(|(_, (_, names))| names.clone()).unwrap_or_default();
     TRAITS
         .iter()
@@ -188,6 +209,17 @@ mod tests {
     fn a_new_derive_goes_above_helper_attributes() {
         let text = "#[serde(default)]\nstruct S;\n";
         assert_eq!(with(text, "struct", "Default"), "#[derive(Default)]\n#[serde(default)]\nstruct S;\n");
+    }
+
+    #[test]
+    fn a_derive_over_several_lines_or_with_a_trailing_comma_grows_in_place() {
+        let text = "#[derive(\n    Debug,\n    Clone,\n)]\nstruct S;\n#[derive(Debug, Clone,)]\nstruct T;\n";
+        assert_eq!(
+            with(text, "struct S", "Copy"),
+            "#[derive(\n    Debug,\n    Clone, Copy,\n)]\nstruct S;\n#[derive(Debug, Clone,)]\nstruct T;\n"
+        );
+        assert!(!derives_at(text, text.find("struct S").unwrap()).iter().any(|d| d.name == "Debug"));
+        assert!(with(text, "struct T", "Copy").contains("#[derive(Debug, Clone, Copy,)]"));
     }
 
     #[test]
