@@ -355,6 +355,12 @@ export const commands = {
 	/**  Applies a (previewed) workspace edit, e.g. after rename confirmation. */
 	applyWorkspaceEdit: (edit: WorkspaceEdit) => typedError<null, IdeError>(__TAURI_INVOKE("apply_workspace_edit", { edit })),
 	/**
+	 *  Build › Generate Compilation Database for the Makefile project of the window: writes its
+	 *  `compile_commands.json` (`bear`, `compiledb`, else read from `make -Bnwk`) for clangd, then
+	 *  restarts clangd. Cancellable with `cancel_request(request)`.
+	 */
+	buildCompileDatabase: (request: RequestId) => typedError<CompileDatabase, IdeError>(__TAURI_INVOKE("build_compile_database", { request })),
+	/**
 	 *  Build › Recompile: compiles one Java source file with `javac`, streaming the
 	 *  console and messages on `on_event`; cancellable with `cancel_request(request)`.
 	 *  Diagnostics of `clear` (the files of the previous build) are cleared first;
@@ -5958,6 +5964,10 @@ export type BuildSettings = {
 };
 
 export type BuildSystem = "maven" | "gradle" | "cargo" | "go" | "typescript" | "cmake" | "dotnet" | 
+/**  A Makefile project (`make`). */
+"make" | 
+/**  A Meson project, set up in `build/` (`meson compile`). */
+"meson" | 
 /**  A Java project without a build tool, compiled from its Project Structure. */
 "javac" | "swiftpm";
 
@@ -6837,6 +6847,18 @@ export type ComparisonScope = {
 	paths: IpcPath[],
 	repositories: IpcPath[] | null,
 };
+
+export type CompileDatabase = {
+	path: string,
+	/**  Its entries: one per compiled source. */
+	entries: number,
+	recorder: CompileDatabaseRecorder,
+};
+
+/**  What wrote the database. */
+export type CompileDatabaseRecorder = "bear" | "compiledb" | 
+/**  The IDE, from `make -Bnwk`. */
+"make";
 
 export type CompletionItem = {
 	label: string,

@@ -374,6 +374,27 @@ fn focus_workspace(rig: &mut Rig) {
 }
 
 #[gpui_kit::test]
+fn the_push_dialog_shows_in_zen_mode(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let bare = rig.dir.path().join("remote.git");
+    git_cli(rig.dir.path(), &["init", "--bare", bare.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git_cli(&dir, &["push", "-q", "-u", "origin", "HEAD"]);
+    commit_file(&dir, "c1.txt", "1\n", "second");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "one commit ahead", |g| g.info.as_ref().is_some_and(|i| i.ahead == 1));
+    focus_workspace(&mut rig);
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::modes::Mode::Zen, window, cx))
+    });
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    rig.cx.simulate_keystrokes("cmd-shift-k");
+    rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
+    bounds(&mut rig, "push-dialog-commit-0");
+}
+
+#[gpui_kit::test]
 fn the_push_dialog_lists_the_commits_and_pushes_only_on_its_button(cx: &mut TestAppContext) {
     use ide_gpui::git::SyncMode;
     let mut rig = rig(cx);

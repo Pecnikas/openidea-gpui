@@ -152,11 +152,12 @@ pub fn bind(cx: &mut App) {
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
-        // navigate.superMethod
+        // navigate.superMethod, navigate.relatedSymbol, navigate.headerSource
         KeyBinding::new("cmd-u", GotoSuperMethod, ws),
         // navigate.related (IntelliJ: Ctrl+Cmd+Up on macOS, Ctrl+Alt+Home elsewhere)
         KeyBinding::new("ctrl-cmd-up", GotoRelated, ws),
         KeyBinding::new("ctrl-alt-home", GotoRelated, ws),
+        KeyBinding::new("f10", crate::lsp::SwitchHeaderSource, ed),
         // code.reformat, code.optimizeImports
         KeyBinding::new("cmd-alt-l", FormatDocument, ws),
         KeyBinding::new("ctrl-alt-o", OptimizeImports, ws),
@@ -317,6 +318,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-down", tree::ExtendDown, Some("Tree")),
         KeyBinding::new("ctrl-enter", tree::NewPopup, Some("Tree")),
         KeyBinding::new("cmd--", tree::CollapseAll, Some("Tree")),
+        KeyBinding::new("up", crate::sanitizers::Up, Some("SanitizerTree")),
+        KeyBinding::new("down", crate::sanitizers::Down, Some("SanitizerTree")),
+        KeyBinding::new("left", crate::sanitizers::Left, Some("SanitizerTree")),
+        KeyBinding::new("right", crate::sanitizers::Right, Some("SanitizerTree")),
+        KeyBinding::new("enter", crate::sanitizers::Open, Some("SanitizerTree")),
+        KeyBinding::new("f4", crate::sanitizers::Open, Some("SanitizerTree")),
         KeyBinding::new("cmd--", crate::testtree::CollapseAll, Some("TestTree")),
         KeyBinding::new("cmd-=", crate::testtree::ExpandAll, Some("TestTree")),
         KeyBinding::new("cmd-=", tree::ExpandSelected, Some("Tree")),
@@ -450,6 +457,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
+        a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
         a::<ApplyQuickFix>("Code", "code.applyQuickFix", "Apply Quick Fix"),
         a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),

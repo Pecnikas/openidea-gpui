@@ -67,8 +67,16 @@ pub struct Status {
     pub sdks: Vec<Sdk>,
 }
 
+/// What an interpreter is: its virtualenv (whose `python` links to the base binary), else the resolved binary.
+fn identity(python: &Path) -> Option<PathBuf> {
+    match ide_sdk::venv_of(python) {
+        Some(home) => home.canonicalize().ok(),
+        None => python.canonicalize().ok(),
+    }
+}
+
 fn same(a: &Path, b: &Path) -> bool {
-    a == b || a.canonicalize().ok().is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+    a == b || identity(a).is_some_and(|a| identity(b).is_some_and(|b| a == b))
 }
 
 fn home_relative(path: &Path) -> String {
@@ -260,10 +268,7 @@ impl Interpreters {
     fn start(&mut self, delay: Duration, cx: &mut Context<Self>) {
         let Some((root, _)) = self.key.clone() else { return };
         let detected = self.detected.clone();
-        let task = self.backend.call_trusted(cx, move |host, w| async move {
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
+        let call = move |host: std::sync::Arc<ide_host::Host>, w: std::sync::Arc<str>| async move {
             let configured = ops::project::settings_get(&host, &w).languages.python.interpreter;
             let visible = has_python_files(&host, &w, &root).await;
             if !visible && configured.trim().is_empty() {
@@ -277,8 +282,13 @@ impl Interpreters {
                 None => ops::sdk::sdk_detect(&host, &w, SdkKind::Python).await?,
             };
             Ok(Status { root, configured, visible, python, missing, sdks })
-        });
+        };
+        // The wait is on the UI side so a newer request drops it; a sweep already running is not cancelled.
         self.refresh = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let Ok(task) = this.update(cx, |this, cx| this.backend.call_trusted(cx, call)) else { return };
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
@@ -535,7 +545,10 @@ pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Opt
         is_test: test,
         debug_adapter: Some("debugpy".into()),
         allow_parallel: false,
-        extras: Default::default(),
+        extras: ide_run::RunExtras {
+            module: test.then(|| file.parent().map(|d| ide_core::ipc_path::to_ipc(d))).flatten(),
+            ..Default::default()
+        },
     })
 }
 
@@ -572,6 +585,12 @@ pub fn test_runner(backend: &Backend) -> String {
     ops::project::settings_get(&backend.host, &backend.window).languages.python.test_runner
 }
 
+/// A saved member configuration is listed as detected, with its own interpreter already in `command`: another
+/// pass would replace that choice with the project's.
+fn names_an_interpreter(config: &RunConfig) -> bool {
+    config.detected && Path::new(&config.command).components().count() > 1
+}
+
 /// `config` ready to launch: a gutter test on the Default test runner, then the project interpreter in
 /// place of a bare `python3` (and a detected pytest's), as the host applies it to the configurations it
 /// lists. Other kinds are returned as they are.
@@ -580,7 +599,7 @@ pub async fn with_project_interpreter(
     window: &str,
     config: RunConfig,
 ) -> RunConfig {
-    if !ide_run::is_python_kind(&config.kind) {
+    if !ide_run::is_python_kind(&config.kind) || names_an_interpreter(&config) {
         return config;
     }
     let runner = ops::project::settings_get(host, window).languages.python.test_runner;
@@ -602,6 +621,10 @@ pub fn pytest_verbose(mut config: RunConfig) -> RunConfig {
     };
     let command = std::iter::once(config.command.as_str()).chain(config.args.iter().map(String::as_str));
     let Some(at) = command.clone().position(is_pytest) else { return config };
+    // A `pytest` after a script is that script's own argument.
+    if config.args.iter().take(at).any(|a| a.ends_with(".py")) {
+        return config;
+    }
     let chosen = command.skip(at + 1).any(|a| {
         let short = a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c == 'v' || c == 'q');
         short || matches!(a, "--verbose" | "--quiet") || a.starts_with("--verbosity")
@@ -647,7 +670,9 @@ const DOCTEST_VAR: &str = "OPENIDEA_DOCTEST_REPORTER";
 /// Index of `-m module` in `args`, or of the reporter's `-c <bootstrap>` that took its place.
 fn module_at(args: &[String], module: &str) -> Option<usize> {
     let var = if module == "unittest" { UNITTEST_VAR } else { DOCTEST_VAR };
-    args.windows(2).position(|w| (w[0] == "-m" && w[1] == module) || (w[0] == "-c" && w[1].contains(var)))
+    // What follows the script is the script's own arguments.
+    let end = args.iter().position(|a| a.ends_with(".py")).unwrap_or(args.len());
+    args[..end].windows(2).position(|w| (w[0] == "-m" && w[1] == module) || (w[0] == "-c" && w[1].contains(var)))
 }
 
 /// Whether the run is `python -m unittest` or `python -m doctest`, which report through the IDE's reporters.
@@ -1192,6 +1217,7 @@ mod tests {
         assert_eq!((method.kind.as_str(), method.command.as_str()), ("pytest", "python3"));
         assert_eq!(method.args, ["-m", "pytest", "tests/test_x.py::TestX::test_add"]);
         assert_eq!(method.cwd.unwrap().0, Path::new("/p"));
+        assert_eq!(method.extras.module.as_deref(), Some("/p/tests"), "the interpreter is looked up from the file");
         assert_eq!(method.debug_adapter.as_deref(), Some("debugpy"));
         assert!(method.is_test && method.detected);
         let class = target_config(&found[0], file, "tests/test_x.py", pytest).unwrap();
@@ -1245,6 +1271,9 @@ mod tests {
         assert_eq!(args("pytest", &["--verbosity=2"]), ["--verbosity=2"]);
         assert_eq!(args("python3", &["-v", "-m", "pytest"]), ["-v", "-m", "pytest", "-v"], "python's own -v");
         assert_eq!(args("python3", &["-m", "pytest_cov"]), ["-m", "pytest_cov"]);
+        assert_eq!(args("pytest", &["t.py", "-q"]), ["t.py", "-q"], "an option after a test file");
+        assert_eq!(args("pytest", &["t.py"]), ["t.py", "-v"]);
+        assert_eq!(args("python3", &["tools.py", "pytest"]), ["tools.py", "pytest"], "a script's own argument");
     }
 
     #[test]
@@ -1293,6 +1322,41 @@ mod tests {
         let d = with_reporter(pytest_config("python3", &["-m", "doctest", "-v", "calc.py"]));
         assert!(d.args[1].contains(DOCTEST_VAR) && d.env.contains_key(DOCTEST_VAR));
         assert!(!reports_records(&pytest_config("python3", &["-m", "pytest"])));
+    }
+
+    #[test]
+    fn a_listed_configuration_keeps_its_interpreter_path() {
+        let mut saved = pytest_config("/opt/b/bin/python", &["app.py"]);
+        saved.detected = true;
+        assert!(names_an_interpreter(&saved));
+        saved.command = "python3".into();
+        assert!(!names_an_interpreter(&saved));
+    }
+
+    #[tokio::test]
+    async fn a_member_configuration_keeps_its_interpreter_after_applying_the_project_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = std::sync::Arc::new(ide_host::Host::new(ide_host::HostConfig {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            local_data_dir: dir.path().join("data"),
+            languages: std::sync::Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
+            syntax: Default::default(),
+            sink_for: Box::new(|_| std::sync::Arc::new(ide_core::NullSink)),
+            owner: |w| w,
+            runtime: tokio::runtime::Handle::current(),
+            project_environment: false,
+        }));
+        let mut saved = pytest_config("/opt/b/bin/python", &["app.py"]);
+        saved.detected = true;
+        assert_eq!(with_project_interpreter(&host, "w", saved.clone()).await, saved);
+    }
+
+    #[test]
+    fn a_script_s_own_module_options_are_not_rewritten() {
+        let script = pytest_config("python3", &["tools.py", "-m", "unittest"]);
+        assert!(!reports_records(&script));
+        assert_eq!(with_reporter(script.clone()), script);
     }
 
     #[test]
@@ -1462,6 +1526,29 @@ mod tests {
         assert_eq!(s.label(&[]), "Python (web)");
         assert!(!Status { visible: false, ..Default::default() }.shown());
         assert!(Status { configured: "x".into(), ..Default::default() }.shown());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_virtualenv_is_not_the_interpreter_it_links_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base/bin/python3");
+        let venv = dir.path().join("venv/bin/python");
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(venv.parent().unwrap()).unwrap();
+        std::fs::write(&base, "").unwrap();
+        std::fs::write(dir.path().join("venv/pyvenv.cfg"), "").unwrap();
+        std::os::unix::fs::symlink(&base, &venv).unwrap();
+        let s = Status {
+            visible: true,
+            python: Some(venv.clone()),
+            sdks: vec![sdk(base.to_str().unwrap(), "Python 3.12", "system"), sdk(venv.to_str().unwrap(), "Python 3.12 (venv)", "venv")],
+            ..Default::default()
+        };
+        assert_eq!(s.choices(&[]).len(), 2);
+        assert_eq!(s.choices(&[base.to_string_lossy().into_owned()]).len(), 1);
+        let choices = s.choices(&[]);
+        assert!(s.is_current(&choices[1]) && !s.is_current(&choices[0]));
     }
 
     #[test]

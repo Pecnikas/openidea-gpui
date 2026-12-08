@@ -61,6 +61,8 @@ pub struct Mark {
 #[derive(Default)]
 pub struct Marks {
     run: RefCell<Vec<Mark>>,
+    /// Every target the last scan found; C / C++ ones are shown only while a CMake target builds the file.
+    found: RefCell<Vec<Target>>,
     implemented: RefCell<Vec<Mark>>,
     overrides: RefCell<Vec<Mark>>,
     /// Kotlin Multiplatform `expect` / `actual` pairs: a down arrow to the actuals, an up arrow to the expect.
@@ -338,6 +340,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     stubs_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::cppcode::open(view, cx);
 }
 
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
@@ -354,10 +357,14 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             }
         }
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
-        BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. })
-        | BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
+        BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. }) => {
+            crate::lens::recount(view, cx);
+            crate::cppcode::server_changed(view, cx);
+        }
+        BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
             crate::lens::recount(view, cx)
         }
+        BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => crate::cppcode::server_changed(view, cx),
         BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
             view.margin_column = crate::backend::Backend::hard_wrap_at(cx, &view.language);
             crate::lens::reconfigured(view, cx);
@@ -384,6 +391,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     paired_later(view, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::cppcode::edited(view, cx);
 }
 
 fn rel_of(view: &DocView) -> String {
@@ -406,16 +414,49 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         |_, _, _, (text, rel)| async move { Ok(targets::find(&rel, &text.to_string())) },
         |v, found: Option<Vec<Target>>, cx| {
             let Some(found) = found else { return };
-            v.decor.marks.most.take();
-            *v.decor.marks.run.borrow_mut() =
-                found.into_iter().map(|t| Mark { row: t.row, kind: MarkKind::Run(t) }).collect();
-            if let Some(run) = v.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade()) {
+            *v.decor.marks.found.borrow_mut() = found;
+            let run = v.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade());
+            show_targets(&v.decor.marks, &v.path, run.as_ref().map(|r| r.read(cx)));
+            if let Some(run) = run {
                 set_states(&v.decor.marks, run.read(cx), cx);
             }
             v.state.update(cx, |_, cx| cx.notify());
         },
     );
     view.decor.put(Slot::Run, task);
+}
+
+/// The play icons of the scanned targets: a C / C++ test needs the CMake target that runs it; a `main` no target
+/// builds runs its file alone.
+fn show_targets(marks: &Marks, path: &std::path::Path, run: Option<&crate::run::Run>) {
+    let configs = run.map(|r| r.configs()).unwrap_or_default();
+    let native = targets::is_native(path);
+    let test = !native || targets::native_owner(targets::Kind::Test, path, configs).is_some();
+    marks.most.take();
+    *marks.run.borrow_mut() = marks
+        .found
+        .borrow()
+        .iter()
+        .filter(|t| t.kind != targets::Kind::Test || test)
+        .map(|t| Mark { row: t.row, kind: MarkKind::Run(t.clone()) })
+        .collect();
+}
+
+/// The configuration a play icon runs; `None` when nothing runs it (a C / C++ test outside the CMake targets).
+pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
+    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
+    let rel = rel.to_string_lossy();
+    if !targets::is_native(&view.path) {
+        let buffer = rel.ends_with(".py").then(|| view.state.read(cx).text().to_string());
+        return targets::config_in(target, &view.path, &rel, buffer.as_deref());
+    }
+    let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade())?;
+    let text = view.state.read(cx).text();
+    let row = row as usize;
+    let line = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string();
+    targets::native_config(target, &view.path, &rel, &line, run.read(cx).configs()).or_else(|| {
+        (target.kind == targets::Kind::Main).then(|| targets::single_file_config(&view.path, &rel)).flatten()
+    })
 }
 
 fn set_states(marks: &Marks, run: &crate::run::Run, cx: &App) {
@@ -431,9 +472,19 @@ fn set_states(marks: &Marks, run: &crate::run::Run, cx: &App) {
     *marks.states.borrow_mut() = states;
 }
 
+/// Gives a newly shown editor the run list, once: its C / C++ icons need the CMake targets.
+pub fn adopt_runs(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mut Context<DocView>) {
+    if view.decor.marks.runs.borrow().is_none() {
+        refresh_states(view, run, cx);
+    }
+}
+
 /// Re-reads the last test result of every play icon of `view` (a run ended).
 pub fn refresh_states(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mut Context<DocView>) {
     *view.decor.marks.runs.borrow_mut() = Some(run.downgrade());
+    if targets::is_native(&view.path) {
+        show_targets(&view.decor.marks, &view.path, Some(run.read(cx)));
+    }
     set_states(&view.decor.marks, run.read(cx), cx);
     view.state.update(cx, |_, cx| cx.notify());
 }

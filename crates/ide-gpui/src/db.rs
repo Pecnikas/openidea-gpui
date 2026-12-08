@@ -372,7 +372,7 @@ impl Console {
         self.editor.update(cx, |e, cx| e.focus(window, cx));
     }
 
-    /// Execute: the selected statements, or the one at the caret, or all of them when the caret stands in none.
+    /// Execute: the selected statements, or the one at the caret; nothing runs when they hold no statement.
     pub fn execute(&mut self, cx: &mut Context<Self>) {
         if self.running {
             return;
@@ -387,11 +387,7 @@ impl Console {
         self.error = None;
         cx.notify();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let mut statements = ops::db::db_statements(&host, &w, id.clone(), text.clone(), from, to)?;
-            if statements.is_empty() {
-                let end = text.encode_utf16().count() as u32;
-                statements = ops::db::db_statements(&host, &w, id.clone(), text, 0, end)?;
-            }
+            let statements = ops::db::db_statements(&host, &w, id.clone(), text, from, to)?;
             if statements.is_empty() {
                 return Ok(Vec::new());
             }
@@ -729,6 +725,13 @@ impl DatabasePanel {
         self.sources.iter().find(|s| s.id == id)
     }
 
+    /// A new project: nothing of the previous one stays, the sources are read again.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        let focus = self.focus.clone();
+        *self = Self { focus, ..Self::new(self.backend.clone(), cx) };
+        cx.notify();
+    }
+
     /// Reads the data sources of the project (once, then on Refresh).
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.loaded = true;
@@ -749,20 +752,22 @@ impl DatabasePanel {
 
     /// Adds the SQLite file `path` as a data source of the project and connects to it.
     pub fn add_sqlite(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let taken: Vec<String> = self.sources.iter().map(|s| s.id.clone()).collect();
-        let source = sqlite_source(&path, &taken);
-        let mut sources = self.sources.clone();
-        sources.push(source.clone());
-        self.sources = sources.clone();
-        self.selected = Some(Node::Source(source.id.clone()));
-        cx.notify();
-        let task = self
-            .backend
-            .call_trusted(cx, move |host, w| async move { ops::db::db_save_sources(&host, &w, sources).await });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let mut sources = ops::db::db_sources(&host, &w)?;
+            let taken: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+            let source = sqlite_source(&path, &taken);
+            sources.push(source.clone());
+            ops::db::db_save_sources(&host, &w, sources.clone()).await?;
+            Ok((sources, source))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(()) => this.toggle(Node::Source(source.id), cx),
+                Ok((sources, source)) => {
+                    this.sources = sources;
+                    this.selected = Some(Node::Source(source.id.clone()));
+                    this.toggle(Node::Source(source.id), cx)
+                }
                 Err(e) => {
                     this.error = Some(e.message);
                     cx.notify();
@@ -796,9 +801,10 @@ impl DatabasePanel {
         let Some(Node::Source(id)) = self.selected.clone() else { return };
         self.sources.retain(|s| s.id != id);
         self.selected = None;
-        let sources = self.sources.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let _ = ops::db::db_disconnect(&host, &w, id, Some(true)).await;
+            let _ = ops::db::db_disconnect(&host, &w, id.clone(), Some(true)).await;
+            let mut sources = ops::db::db_sources(&host, &w)?;
+            sources.retain(|s| s.id != id);
             ops::db::db_save_sources(&host, &w, sources).await
         });
         cx.spawn(async move |this, cx| {

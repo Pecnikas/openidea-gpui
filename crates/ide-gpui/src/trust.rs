@@ -148,11 +148,6 @@ impl Render for TrustQuestion {
             },
             cx,
         )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == "enter" {
-                this.answer(Decision::TrustProject, cx);
-            }
-        }))
     }
 }
 

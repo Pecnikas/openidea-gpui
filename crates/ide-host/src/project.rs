@@ -115,7 +115,7 @@ pub struct Project {
     pub light: bool,
 }
 
-/// clangd reads the active CMake profile's `compile_commands.json`, as CLion's code insight follows
+/// clangd reads the active CMake profile's (or the Meson project's) `compile_commands.json`, as CLion's code insight follows
 /// its profile switcher, instead of one it would find by itself in a parent folder or its `build/`
 /// (another profile's, or a stale one). Left alone: an explicit `--compile-commands-dir`, a
 /// `compile_commands.json` at the project root or a `.clangd` naming a `CompilationDatabase` (the
@@ -134,7 +134,11 @@ fn configure_clangd_database(
     if chosen {
         return;
     }
-    let Some(dir) = ide_run::cmake_active_build_dir(root, &settings.cmake, &settings.toolchains) else { return };
+    // A Meson project's own build directory, which `meson setup` writes the database into.
+    let meson = root.join("meson.build").is_file().then(|| root.join(ide_run::MESON_BUILD_DIR));
+    let Some(dir) = ide_run::cmake_active_build_dir(root, &settings.cmake, &settings.toolchains).or(meson) else {
+        return;
+    };
     if dir.join("compile_commands.json").is_file() {
         cfg.args.push(format!("--compile-commands-dir={}", dir.display()));
     }
@@ -3392,6 +3396,15 @@ mod clangd_database_tests {
         configure_clangd_database(&mut other, root, &settings);
         assert!(other.args.is_empty());
         assert!(args(&Settings::default(), clangd(&[])).is_empty());
+        // A Meson project's build directory, once `meson setup` wrote its database.
+        std::fs::write(root.join("meson.build"), "project('a', 'c')\n").unwrap();
+        assert!(args(&Settings::default(), clangd(&[])).is_empty());
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::write(root.join("build/compile_commands.json"), "[]").unwrap();
+        assert_eq!(
+            args(&Settings::default(), clangd(&[])),
+            [format!("--compile-commands-dir={}", root.join("build").display())]
+        );
     }
 }
 

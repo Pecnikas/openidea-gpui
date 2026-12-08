@@ -121,6 +121,7 @@ app_update_announcement                      always             desktop      bin
 app_update_status                            always             desktop      bindings sync
 app_update_window_ready                      always             desktop      bindings sync
 apply_workspace_edit                         always             project_host bindings async
+build_compile_database                       trusted            project_host bindings async
 build_compile_file                           trusted            project_host bindings async
 build_model                                  trusted            project_host bindings async
 build_run                                    trusted            project_host bindings async

@@ -31,6 +31,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("ci-pending", "expui/run/testNotRunYet"),
     ("ci-skipped", "expui/run/testSkipped"),
     ("class-abstract", "expui/nodes/classAbstract"),
+    ("clock", "expui/general/history"),
     ("close", "expui/general/close"),
     ("collapse-all", "expui/general/collapseAll"),
     ("commit", "expui/vcs/commit"),

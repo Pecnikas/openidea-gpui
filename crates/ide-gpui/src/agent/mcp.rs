@@ -373,6 +373,7 @@ impl AgentPanel {
     /// Opens Agent Settings on `tab`, reading what it shows.
     pub fn open_settings(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.import = None;
+        self.automations_page = None;
         self.settings = Some(tab);
         match tab {
             SettingsTab::Mcp if self.mcp.is_none() => {

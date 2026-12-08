@@ -396,10 +396,16 @@ pub async fn enable_node_inspector(pid: u32) -> IdeResult<u16> {
     Err(IdeError::unavailable(format!("start process {pid} with --inspect to attach to it")))
 }
 
+/// The debugger of native processes: CodeLLDB when installed, else lldb-dap, else GDB (Linux
+/// hosts rarely have lldb-dap on `PATH`); lldb-dap when there is none, for its error.
+fn native_adapter(found: impl Fn(&str) -> bool) -> &'static str {
+    ["codelldb", "lldb-dap", "gdb"].into_iter().find(|a| found(a)).unwrap_or("lldb-dap")
+}
+
 /// Attachable processes, sorted by kind then name. Blocking (runs `ps`, reads binaries).
 pub fn attachable_processes() -> IdeResult<Vec<AttachableProcess>> {
     let cwd = std::env::temp_dir();
-    let native = if adapter::resolve_binary("codelldb", &cwd).is_some() { "codelldb" } else { "lldb-dap" };
+    let native = native_adapter(|a| adapter::resolve_binary(a, &cwd).is_some());
     let mut out: Vec<AttachableProcess> =
         list_processes()?.iter().filter_map(|p| classify(p, is_dotnet, is_go_binary, native)).collect();
     out.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -414,7 +420,7 @@ pub fn attachable_descendants(root: u32) -> IdeResult<Vec<AttachableProcess>> {
         return Ok(Vec::new());
     }
     let cwd = std::env::temp_dir();
-    let native = if adapter::resolve_binary("codelldb", &cwd).is_some() { "codelldb" } else { "lldb-dap" };
+    let native = native_adapter(|a| adapter::resolve_binary(a, &cwd).is_some());
     let mut out: Vec<AttachableProcess> = list_processes()?
         .iter()
         .filter(|p| order.contains(&p.pid))
@@ -427,6 +433,15 @@ pub fn attachable_descendants(root: u32) -> IdeResult<Vec<AttachableProcess>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_processes_attach_with_codelldb_then_lldb_dap_then_gdb() {
+        let with = |names: &'static [&str]| move |a: &str| names.contains(&a);
+        assert_eq!(native_adapter(with(&["gdb", "lldb-dap", "codelldb"])), "codelldb");
+        assert_eq!(native_adapter(with(&["gdb", "lldb-dap"])), "lldb-dap");
+        assert_eq!(native_adapter(with(&["gdb"])), "gdb");
+        assert_eq!(native_adapter(with(&[])), "lldb-dap");
+    }
 
     fn raw(exe: &str, args: &str) -> RawProcess {
         RawProcess { pid: 7, exe: exe.into(), args: args.into() }

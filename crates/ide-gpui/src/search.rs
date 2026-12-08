@@ -74,7 +74,16 @@ pub const NAMED: [(Named, &str); 5] = [
     (Named::Recent, "Recently Viewed Files"),
 ];
 
-const BUILD_FILES: [&str; 6] = ["Cargo.toml", "package.json", "pom.xml", "build.gradle", "build.gradle.kts", "go.mod"];
+const BUILD_FILES: [&str; 8] = [
+    "Cargo.toml",
+    "package.json",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "go.mod",
+    "CMakeLists.txt",
+    "meson.build",
+];
 
 /// The nearest folder of `file` (up to `root`) that holds a build file.
 pub fn module_root(file: &Path, root: &Path) -> PathBuf {
