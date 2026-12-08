@@ -559,9 +559,10 @@ impl Git {
         let (message, push) = (request.message.clone(), request.push);
         let include = request.include.clone();
         let roots = self.root_paths();
+        let merging = self.merging();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             if roots.len() > 1 {
-                return commit_each(&host, &w, &roots, include, request.message, options).await;
+                return commit_each(&host, &w, &roots, include, request.message, options, merging).await;
             }
             if let Some(include) = include {
                 let status = ops::vcs::vcs_status(&host, &w).await?;
@@ -1387,6 +1388,7 @@ async fn commit_each(
     include: Option<Vec<PathBuf>>,
     message: String,
     options: CommitOptions,
+    merging: bool,
 ) -> IdeResult<String> {
     let status = ops::vcs::vcs_status(host, w).await?;
     let files: Vec<PathBuf> = match &include {
@@ -1394,19 +1396,36 @@ async fn commit_each(
         None => status.iter().filter(|c| c.staged.is_some()).map(|c| c.path.0.clone()).collect(),
     };
     let mut last = String::new();
-    for (root, files) in submodules::by_repository(roots, &files) {
+    for (root, files) in commit_targets(roots, &files, options.amend || merging)? {
         let mut options = options.clone();
         if include.is_some() {
             let own: Vec<FileStatus> = status
                 .iter()
-                .filter(|c| submodules::owner_of(roots, &c.path.0) == Some(&root))
+                .filter(|c| submodules::owner_of(roots, &c.path.0) == root.as_ref().or(roots.first()))
                 .cloned()
                 .collect();
             plan_ticked(&own, &files, &mut options);
         }
-        last = vcs::vcs_commit(host, w, Some(root), message.clone(), options).await?;
+        last = vcs::vcs_commit(host, w, root, message.clone(), options).await?;
     }
     Ok(last)
+}
+
+/// The repositories to commit in. With no files, an amend or a merge commit goes to the primary repository
+/// (`None`), which is where the merge state is read from; anything else has nothing to commit.
+fn commit_targets(
+    roots: &[PathBuf],
+    files: &[PathBuf],
+    message_only: bool,
+) -> IdeResult<Vec<(Option<PathBuf>, Vec<PathBuf>)>> {
+    let groups = submodules::by_repository(roots, files);
+    if !groups.is_empty() {
+        return Ok(groups.into_iter().map(|(r, f)| (Some(r), f)).collect());
+    }
+    if message_only {
+        return Ok(vec![(None, Vec::new())]);
+    }
+    Err(ide_core::IdeError::new(ErrorKind::Unavailable, "Nothing is selected to commit"))
 }
 
 /// Stages every ticked file that has working tree changes and leaves the unticked staged ones out,
@@ -1619,6 +1638,16 @@ pub fn range_label(after: Option<f64>, before: Option<f64>) -> String {
 mod tests {
     use super::*;
     use super::{Landed, LogGate};
+
+    #[test]
+    fn nothing_selected_commits_only_a_message_only_commit() {
+        let roots: Vec<PathBuf> = ["/p", "/p/lib"].map(PathBuf::from).to_vec();
+        assert!(commit_targets(&roots, &[], false).is_err());
+        assert_eq!(commit_targets(&roots, &[], true).unwrap(), [(None, Vec::new())]);
+        let files = vec![PathBuf::from("/p/lib/x")];
+        let targets = commit_targets(&roots, &files, false).unwrap();
+        assert_eq!(targets, [(Some(PathBuf::from("/p/lib")), files)]);
+    }
 
     #[test]
     fn day_ranges_follow_the_web_dialog() {
