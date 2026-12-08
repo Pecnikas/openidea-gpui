@@ -39,6 +39,13 @@ fn quoted(key: &str) -> Regex {
 
 static APPLICATION_ID: LazyLock<Regex> = LazyLock::new(|| quoted("applicationId"));
 static NAMESPACE: LazyLock<Regex> = LazyLock::new(|| quoted("namespace"));
+/// `debug { applicationIdSuffix = ".debug" }` (or `getByName("debug")`): the suffix the debug build installs under.
+static DEBUG_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?s)(?:\bdebug|getByName\(\s*["']debug["']\s*\))\s*\{[^}]*?\bapplicationIdSuffix\s*(?:=\s*|\(\s*)?["']([^"']*)["']"#,
+    )
+    .unwrap()
+});
 static APP_PLUGIN: LazyLock<Regex> = LazyLock::new(|| {
     // `id("com.android.application")`, `apply plugin: 'com.android.application'`, `alias(libs.plugins.android.application)`.
     Regex::new(r#"com\.android\.application|plugins\.android\.application\b"#).unwrap()
@@ -52,7 +59,13 @@ pub fn read_script(text: &str) -> Option<(Option<String>, Option<String>)> {
         return None;
     }
     let first = |re: &Regex| re.captures(&code).map(|c| c[1].to_owned());
-    Some((first(&APPLICATION_ID), first(&NAMESPACE)))
+    let (id, namespace) = (first(&APPLICATION_ID), first(&NAMESPACE));
+    // shortcut: only the debug build type's plain suffix; product flavors' ids are not read, when needed ask `aapt2 dump badging`.
+    let id = match first(&DEBUG_SUFFIX).filter(|s| !s.is_empty()) {
+        Some(suffix) => id.or_else(|| namespace.clone()).map(|base| base + &suffix),
+        None => id,
+    };
+    Some((id, namespace))
 }
 
 /// The application modules under `root`, by Gradle path.
@@ -148,6 +161,22 @@ android {
         let library = r#"plugins { id("com.android.library") }
 android { namespace = "com.example.lib" }"#;
         assert_eq!(read_script(library), None, "a library is not an app");
+    }
+
+    #[test]
+    fn the_debug_suffix_joins_the_application_id() {
+        let kts = r#"plugins { id("com.android.application") }
+android {
+    namespace = "com.example.app"
+    defaultConfig { applicationId = "com.example.app" }
+    buildTypes {
+        release { isMinifyEnabled = true }
+        debug { applicationIdSuffix = ".debug" }
+    }
+}"#;
+        assert_eq!(read_script(kts), Some((Some("com.example.app.debug".into()), Some("com.example.app".into()))));
+        let release_only = "plugins { id 'com.android.application' }\nandroid { defaultConfig { applicationId 'a.b' }\nbuildTypes { release { applicationIdSuffix '.x' } } }";
+        assert_eq!(read_script(release_only), Some((Some("a.b".into()), None)));
     }
 
     #[test]
