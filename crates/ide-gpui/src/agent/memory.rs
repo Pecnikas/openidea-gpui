@@ -626,6 +626,7 @@ impl AgentPanel {
         Some(
             div()
                 .id("agent-memory-page")
+                .debug_selector(|| "agent-memory-page".into())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

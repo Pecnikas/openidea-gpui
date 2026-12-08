@@ -806,15 +806,31 @@ fn last_permission(a: &AgentRig) -> Option<String> {
     })
 }
 
+/// Types `text` in the composer and sends it with Cmd+Enter, the focus staying there.
+fn send_typed(a: &mut AgentRig, text: &str) {
+    a.type_text("");
+    a.type_keys(text);
+    a.cx().simulate_keystrokes("cmd-enter");
+    assert!(a.composer_text().is_empty(), "the message is taken");
+}
+
+/// Waits out the moment after a request appears, when keys don't answer it yet.
+fn past_key_grace(a: &mut AgentRig) {
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    a.cx().run_until_parked();
+}
+
 /// #252: the pending request is pinned above the composer and answered from the keyboard; Command Rules allow or block
 /// the agent's shell command without asking.
 #[gpui_kit::test]
 fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
     a.new_task("slow 60");
 
-    // Pinned below the conversation, which scrolls on its own; Enter allows once.
-    a.send("Say hi");
+    // Pinned below the conversation, which scrolls on its own, and focused as it came from the composer; Enter allows
+    // once.
+    send_typed(&mut a, "Say hi");
     a.wait("the permission request", asking);
     rig::refresh(a.cx());
     let timeline = a.cx().debug_bounds("agent-timeline").expect("the conversation");
@@ -828,14 +844,16 @@ fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAp
     });
     rig::refresh(a.cx());
     assert_eq!(a.cx().debug_bounds("agent-pending"), Some(pinned), "the request stays put while the timeline scrolls");
+    past_key_grace(&mut a);
     a.cx().simulate_keystrokes("enter");
     a.settled("the allowed turn");
     assert!(said(&a, "Done."), "{:?}", a.replies());
     assert_eq!(last_permission(&a).as_deref(), Some("Allow"));
 
     // Escape rejects.
-    a.send("Say hi");
+    send_typed(&mut a, "Say hi");
     a.wait("the second request", asking);
+    past_key_grace(&mut a);
     a.cx().simulate_keystrokes("escape");
     a.settled("the denied turn");
     assert!(said(&a, "denied"), "{:?}", a.replies());
@@ -1223,6 +1241,7 @@ fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut T
     });
     assert!(probe(&a, "workspace::hand").is_some_and(|r| !r.ok), "{:?}", probe(&a, "workspace::hand"));
     click(a.cx(), "agent-mcp-toggle-workspace::hand");
+    a.answer(None, "Approve and Enable");
     a.wait("the approval", |p| p.mcp_servers().iter().any(|s| s.name == "hand" && !s.unapproved && s.enabled));
     click(a.cx(), "agent-mcp-test-workspace::hand");
     a.wait("the second probe", |p| {
@@ -1559,6 +1578,27 @@ fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppCo
     a.rig.until("the SKILL.md tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
 }
 
+/// Scrolls `page` until `selector` is inside it.
+fn reveal(a: &mut AgentRig, page: &str, selector: &str) {
+    let page: &'static str = Box::leak(page.to_owned().into_boxed_str());
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    for _ in 0..20 {
+        rig::refresh(a.cx());
+        let (Some(view), Some(target)) = (a.cx().debug_bounds(page), a.cx().debug_bounds(selector)) else {
+            panic!("{page} and {selector} are on screen")
+        };
+        if target.bottom() <= view.bottom() {
+            return;
+        }
+        a.cx().simulate_event(ScrollEvent {
+            position: view.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            ..Default::default()
+        });
+    }
+    panic!("{selector} scrolled into {page}");
+}
+
 /// #262: Agent Settings › Memory lists the project's `AGENTS.md` and sets it Off in the workspace's settings; Add
 /// Memory… writes a Claude rule that is then listed; the auto-memory policy is set for the workspace; an agent's
 /// learned note is promoted into `AGENTS.md`, and another is deleted.
@@ -1655,6 +1695,7 @@ fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) 
     let build_key = entry_key(&build.entry.id);
     click(a.cx(), "agent-memory-tab-auto");
     click(a.cx(), &format!("agent-memory-expand-{build_key}"));
+    reveal(&mut a, "agent-memory-page", &format!("agent-memory-promote-{build_key}"));
     click(a.cx(), &format!("agent-memory-promote-{build_key}"));
     click(a.cx(), "agent-memory-promote-remove");
     click(a.cx(), "agent-memory-promote-run");
@@ -1667,6 +1708,7 @@ fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) 
     let stale = find(&a, "stale.md").expect("the other note is listed");
     let stale_key = entry_key(&stale.entry.id);
     click(a.cx(), &format!("agent-memory-expand-{stale_key}"));
+    reveal(&mut a, "agent-memory-page", &format!("agent-memory-delete-{stale_key}"));
     click(a.cx(), &format!("agent-memory-delete-{stale_key}"));
     a.answer(None, "Delete");
     a.wait("the deletion", |p| {
@@ -1831,4 +1873,182 @@ fn plugins_are_installed_from_a_marketplace_with_consent_and_project_their_serve
             .and_then(|c| c.as_ref().ok())
             .is_some_and(|c| !c.marketplaces.iter().any(|m| m.source == marketplace.source))
     });
+}
+
+fn automations(a: &AgentRig) -> Option<ide_agent::AutomationSnapshot> {
+    a.read(|p, _| p.automation_snapshot.clone().and_then(Result::ok))
+}
+
+fn task_said(p: &AgentPanel, task: &str, what: &str) -> bool {
+    p.entries.get(task).is_some_and(|e| replies(e).iter().any(|r| r.contains(what)))
+}
+
+/// #264: the Automations page offers starter templates while there are none; New Automation… creates a manual one in
+/// the project's checkout, and Run Now starts a task marked with the automation and its run, listed in Run History,
+/// whose Open Task shows it. In that task `/after 10s …` sends the message ten seconds later and the schedule goes;
+/// `/loop 1h …` lists a schedule whose Send Now sends it at once and Cancel Schedule removes it.
+#[gpui_kit::test]
+fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    click(a.cx(), "agent-automations");
+    a.wait("the automations", |p| p.automations_page.is_some() && matches!(p.automation_snapshot, Some(Ok(_))));
+    assert!(automations(&a).unwrap().automations.is_empty());
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-automations-template-0"));
+
+    // New Automation…: a manual one, in the project's own checkout.
+    click(a.cx(), "agent-automations-new");
+    a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automation-form-name");
+    a.cx().simulate_input("Echo check");
+    click(a.cx(), "agent-automation-form-prompt");
+    a.cx().simulate_input("echo automated");
+    click(a.cx(), "agent-automation-form-schedule-manual");
+    click(a.cx(), "agent-automation-form-local");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automation-form-save");
+    a.wait("the automation", |p| {
+        p.automations_page.as_ref().is_some_and(|g| g.form.is_none())
+            && p.automation_snapshot.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.automations.len() == 1)
+    });
+    let auto = automations(&a).unwrap().automations[0].clone();
+    assert_eq!((auto.name.as_str(), auto.prompt.text.as_str()), ("Echo check", "echo automated"));
+    assert_eq!(auto.trigger, ide_agent::AutomationTrigger::Manual);
+    assert!(matches!(
+        auto.workspace,
+        ide_agent::AutomationWorkspace::Project { isolation: ide_agent::Isolation::Local, .. }
+    ));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("agent-automation-{}", auto.id)));
+
+    // Run Now: a task marked with the automation and its first run.
+    click(a.cx(), &format!("agent-automation-run-{}", auto.id));
+    a.wait("the automated task", |p| p.tasks.iter().any(|t| t.automation.is_some()));
+    let task = a.read(|p, _| p.tasks.iter().find(|t| t.automation.is_some()).cloned().unwrap());
+    let meta = task.automation.clone().unwrap();
+    assert_eq!((meta.automation_id.as_str(), meta.run_number), (auto.id.as_str(), 1));
+    a.wait("the run", |p| {
+        p.automation_snapshot.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.runs.len() == 1)
+    });
+    let run = automations(&a).unwrap().runs[0].clone();
+    assert_eq!(run.task_id.as_deref(), Some(task.id.as_str()));
+    click(a.cx(), "agent-automations-tab-runs");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("agent-automation-run-row-{}", run.id)));
+    click(a.cx(), &format!("agent-automation-open-{}", run.id));
+    a.wait("the task shown", |p| p.automations_page.is_none() && p.selected.as_deref() == Some(task.id.as_str()));
+    a.wait("the automated reply", |p| task_said(p, &task.id, "You said: automated"));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-automation-banner"));
+    a.settled("the automated turn");
+
+    // `/after 10s`: the message waits in the strip above the composer, then is sent, and the schedule goes.
+    a.send("/after 10s echo later");
+    a.wait("the schedule", |p| p.task_schedules().len() == 1);
+    let later = a.read(|p, _| p.task_schedules()[0].clone());
+    assert!(matches!(later.kind, ide_agent::SessionScheduleKind::SendLater { .. }));
+    assert_eq!(later.prompt.text, "echo later");
+    assert!(!a.read(|p, _| task_said(p, &task.id, "You said: later")), "not before its time");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-schedules"));
+    assert!(rig::shown(a.cx(), &format!("agent-schedule-{}", later.id)));
+    a.wait("the later message", |p| task_said(p, &task.id, "You said: later"));
+    a.wait("the schedule gone", |p| p.task_schedules().is_empty());
+    a.settled("the later turn");
+
+    // `/loop 1h`: Send Now sends it at once; Cancel Schedule removes it.
+    a.send("/loop 1h echo again");
+    a.wait("the loop", |p| p.task_schedules().len() == 1);
+    let looped = a.read(|p, _| p.task_schedules()[0].clone());
+    assert_eq!(looped.kind, ide_agent::SessionScheduleKind::Loop { interval_secs: 3600 });
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-schedule-run-{}", looped.id));
+    a.wait("the loop's message", |p| task_said(p, &task.id, "You said: again"));
+    a.settled("the loop's turn");
+    assert_eq!(a.read(|p, _| p.task_schedules().len()), 1, "a loop stays");
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-schedule-delete-{}", looped.id));
+    a.wait("the loop cancelled", |p| p.task_schedules().is_empty());
+
+    // `/automate` opens New Automation… with the prompt, in place of the task.
+    a.send("/automate echo nightly");
+    a.wait("the form", |p| p.selected.is_none() && p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    let prompt =
+        a.read(|p, cx| p.automations_page.as_ref().unwrap().form.as_ref().unwrap().prompt.read(cx).value().to_string());
+    assert_eq!(prompt, "echo nightly");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-automation-form"));
+}
+
+/// Quitting ends a turn with the Quit reason even when the task has a session schedule, which keeps a closed window's
+/// agents alive.
+#[gpui_kit::test]
+fn quitting_interrupts_a_task_that_has_a_session_schedule(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.send("echo hi");
+    a.settled("the first turn");
+    a.send("/loop 1h echo x");
+    a.wait("the loop", |p| p.task_schedules().len() == 1);
+    a.send("slow 400");
+    a.wait("running", |p| p.selected_task().is_some_and(|t| t.status == AgentStatus::Running));
+    let id = a.task().unwrap().id;
+
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        futures::executor::block_on(backend.shutdown());
+        done.send(()).unwrap();
+    });
+    a.rig.until("the shutdown", |_| finished.try_recv().is_ok());
+    let project = a.rig.project();
+    a.cx().update(|window, _| window.remove_window());
+    a.cx().run_until_parked();
+    let AgentRig { rig, panel, .. } = a;
+    let common::Rig { dir: _dir, ws: closed, cx: _closed } = rig;
+    drop((closed, panel));
+    let (handle, ws) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Workspace::new(Some(project), window, cx))
+        })
+        .unwrap()
+    });
+    let mut cx2 = VisualTestContext::from_window(handle, cx);
+    let panel = ws.read_with(&cx2, |w, _| w.agent_panel());
+    until(&mut cx2, "the turn ended by the quit", |cx| {
+        panel.read_with(cx, |p, _| {
+            p.task(&id).and_then(|t| t.interrupted.as_ref().map(|i| i.reason))
+                == Some(ide_agent::InterruptionReason::Quit)
+        })
+    });
+}
+
+/// Editing an imported automation keeps what the form does not show: its run limit and end date.
+#[gpui_kit::test]
+fn editing_an_automation_keeps_its_limits(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    click(a.cx(), "agent-automations");
+    a.wait("the automations", |p| p.automations_page.is_some() && matches!(p.automation_snapshot, Some(Ok(_))));
+    click(a.cx(), "agent-automations-import");
+    a.wait("the import", |p| p.automations_page.as_ref().is_some_and(|g| g.import.is_some()));
+    let markdown = "---\nversion: 2\nname: \"Limited\"\nschedule:\n  kind: manual\ndisableConditions:\n  - kind: afterDate\n    date: \"2099-01-01T00:00:00Z\"\n  - kind: afterRuns\n    count: 3\n---\n\necho limited\n";
+    a.update(|p, window, cx| {
+        let text = p.automations_page.as_ref().unwrap().import.as_ref().unwrap().text.clone();
+        text.update(cx, |t, cx| t.set_value(markdown, window, cx));
+    });
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automations-import-run");
+    a.wait("the automation", |p| p.automation_snapshot.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.automations.len() == 1));
+    let imported = automations(&a).unwrap().automations[0].clone();
+    assert_eq!(imported.max_runs, Some(3));
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-automation-edit-{}", imported.id));
+    a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automation-form-save");
+    a.wait("the form closed", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_none()));
+    let saved = automations(&a).unwrap().automations[0].clone();
+    assert_eq!(saved.max_runs, Some(3));
+    assert_eq!(saved.disable_after_ms, imported.disable_after_ms);
+    assert!(saved.disable_after_ms.is_some());
 }

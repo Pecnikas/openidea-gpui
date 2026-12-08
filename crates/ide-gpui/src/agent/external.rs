@@ -80,6 +80,7 @@ impl AgentPanel {
             return;
         }
         self.close_settings(cx);
+        self.automations_page = None;
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
         let sub = cx.subscribe_in(&filter, window, |this, _, e: &InputEvent, window, cx| match e {
             InputEvent::PressEnter { .. } => this.run_import(None, window, cx),
