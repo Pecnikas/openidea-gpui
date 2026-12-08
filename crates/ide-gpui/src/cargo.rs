@@ -226,6 +226,8 @@ pub struct CargoPanel {
     backend: Backend,
     focus: FocusHandle,
     load: Load,
+    /// The workspace last loaded, while a reload runs: the selection is restored against it.
+    previous: Option<CargoWorkspace>,
     /// The project's chosen `package/feature`s and profile (Rust settings), as last read or set here.
     features: Vec<String>,
     profile: String,
@@ -257,6 +259,7 @@ impl CargoPanel {
             backend,
             focus: cx.focus_handle(),
             load: Load::Idle,
+            previous: None,
             features: Vec::new(),
             profile: "dev".into(),
             collapsed: HashSet::new(),
@@ -276,6 +279,7 @@ impl CargoPanel {
     pub fn project_changed(&mut self, cx: &mut Context<Self>) {
         self.project += 1;
         self.load = Load::Idle;
+        self.previous = None;
         self.lock.clear();
         self.selected = None;
         cx.notify();
@@ -285,7 +289,10 @@ impl CargoPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let rust = ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust;
         (self.features, self.profile) = (rust.features, rust.profile);
-        let old = std::mem::replace(&mut self.load, Load::Loading);
+        // A reload while one runs keeps the workspace loaded before both.
+        if let Load::Loaded(w) = std::mem::replace(&mut self.load, Load::Loading) {
+            self.previous = Some(w);
+        }
         cx.notify();
         let project = self.project;
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
@@ -306,10 +313,13 @@ impl CargoPanel {
                     return;
                 }
                 this.lock = lock;
+                let old = match std::mem::replace(&mut this.load, Load::Idle) {
+                    Load::Loaded(w) => Some(w),
+                    _ => this.previous.take(),
+                };
                 this.load = match result {
                     Ok(w) => {
-                        let old = if let Load::Loaded(old) = &old { Some(old) } else { None };
-                        this.selected = this.selected.and_then(|row| restore(old?, &w, row));
+                        this.selected = this.selected.and_then(|row| restore(old.as_ref()?, &w, row));
                         Load::Loaded(w)
                     }
                     Err(e) => Load::Failed(e.message),
