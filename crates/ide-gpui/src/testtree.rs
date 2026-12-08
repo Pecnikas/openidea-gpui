@@ -726,10 +726,12 @@ impl LineParser for GoParser {
 // --- pytest ---
 
 const OUTCOME: &str = r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)";
+/// A node id: the file (whose path may hold spaces) up to the first `::`, then the names.
+const NODE_ID: &str = r"(?:[A-Za-z]:)?[^\s:][^:]*?\.py::.+?";
 static PY_VERBOSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^(\S+\.py::.+?)\s+{OUTCOME}(?:\s|$)")).unwrap());
+    LazyLock::new(|| Regex::new(&format!(r"^({NODE_ID})\s+{OUTCOME}(?:\s|$)")).unwrap());
 static PY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+(\S+\.py::.+?)(?:\s+-\s+.*)?$")).unwrap()
+    Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+({NODE_ID})(?:\s+-\s+.*)?$")).unwrap()
 });
 static PY_PROGRESS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxX]+)\s*(?:\[\s*\d+%\])?$").unwrap());
@@ -2739,6 +2741,17 @@ mod tests {
         let i = at(&r, &["tests/test_a.py", "test_two", "[1.5]"]).unwrap();
         assert_eq!(r.get(i).unwrap().own, Some(Status::Failed));
         assert_eq!(r.get(i).unwrap().location.as_ref().and_then(|l| l.line), Some(4));
+    }
+
+    #[test]
+    fn pytest_results_keep_a_file_path_with_spaces() {
+        let c = cfg("pytest", "pytest", &[]);
+        let r = parse(
+            &c,
+            "integration tests/test_api.py::test_ok PASSED [ 50%]\nintegration tests/test_api.py::TestA::test_b[x y] FAILED [100%]\n=== short test summary info ===\nFAILED integration tests/test_api.py::TestA::test_b[x y] - boom\n=== 1 failed, 1 passed in 0.01s ===\n",
+        );
+        assert_eq!(own(&r, &["integration tests/test_api.py", "test_ok"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["integration tests/test_api.py", "TestA", "test_b", "[x y]"]), Some(Status::Failed));
     }
 
     #[test]
