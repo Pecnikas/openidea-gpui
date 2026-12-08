@@ -505,7 +505,7 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
         config.args.insert(1, "-v".into());
     }
     // Gradle skips an up-to-date test task, and the Kotest filters are environment, no task input:
-    // a test run cleans its test tasks' results first, so its tests always run.
+    // a test run cleans its test tasks' results first and bypasses the build cache, so its tests always run.
     let gradle = framework_of(&config) == Some(Framework::Jvm)
         && std::path::Path::new(&config.command)
             .file_name()
@@ -525,6 +525,9 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
                 }
             }
             args.push(arg.clone());
+        }
+        if !args.iter().any(|a| a == "--no-build-cache") {
+            args.push("--no-build-cache".into());
         }
         config.args = args;
     }
@@ -2550,12 +2553,13 @@ mod tests {
                 "cleanIntegrationTest",
                 "integrationTest",
                 "-x",
-                "lintTest"
+                "lintTest",
+                "--no-build-cache"
             ]
         );
-        let again = cfg("gradle", "gradle", &["cleanTest", "test", "--tests", "a.B"]);
+        let again = cfg("gradle", "gradle", &["cleanTest", "test", "--tests", "a.B", "--no-build-cache"]);
         assert_eq!(with_reporting(again.clone()).args, again.args);
-        assert_eq!(with_reporting(cfg("gradle", "gradle", &["test"])).args, ["cleanTest", "test"]);
+        assert_eq!(with_reporting(cfg("gradle", "gradle", &["test"])).args, ["cleanTest", "test", "--no-build-cache"]);
         // A task run that is no test run stays as it is.
         let build = RunConfig { is_test: false, ..cfg("gradle", "gradle", &["test"]) };
         assert_eq!(with_reporting(build).args, ["test"]);
