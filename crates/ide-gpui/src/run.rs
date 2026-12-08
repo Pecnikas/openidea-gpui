@@ -1012,6 +1012,10 @@ impl Run {
     }
 
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        // An attach configuration has no process to start: Run attaches the debugger as Debug does.
+        if config.kind == "node-attach" {
+            job.debug = true;
+        }
         // A gutter run follows the project's Rust test runner.
         let config = if config.id.starts_with("gutter:") {
             let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);

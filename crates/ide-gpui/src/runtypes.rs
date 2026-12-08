@@ -1331,6 +1331,31 @@ static REMOTE_DEBUG: Type = Type {
     from: |_| None,
 };
 
+/// WebStorm's Attach to Node.js/Chrome: the JavaScript debugger attaches to the inspector of a process started with
+/// `--inspect` (port 9229 by default). Run attaches too: there is nothing to start.
+static NODE_ATTACH: Type = Type {
+    id: "node-attach",
+    label: "Attach to Node.js",
+    owns_cwd: false,
+    defaults: &[("host", "localhost"), ("port", "9229")],
+    fields: &[
+        req("host", "Host"),
+        req("port", "Port"),
+        f("localRoot", "Local directory"),
+        f("remoteRoot", "Remote directory"),
+        check("reconnect", "Reconnect automatically"),
+    ],
+    line: |q| line("node-inspector", vec![node_inspector_address(q)]),
+    from: |_| None,
+};
+
+/// `host:port` of an Attach to Node.js configuration.
+pub fn node_inspector_address(q: &Params) -> String {
+    let host = Some(p(q, "host").trim()).filter(|h| !h.is_empty()).unwrap_or("localhost");
+    let port = Some(p(q, "port").trim()).filter(|h| !h.is_empty()).unwrap_or("9229");
+    format!("{host}:{port}")
+}
+
 /// A core dump with the executable that wrote it: Debug opens it in LLDB (GDB's debug adapter cannot open one), Run
 /// prints its backtrace.
 static CORE_DUMP: Type = Type {
@@ -1371,7 +1396,7 @@ static MAKE: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 23] = [
+pub static TYPES: [&Type; 24] = [
     &SHELL,
     &PROGRAM,
     &CARGO,
@@ -1395,6 +1420,7 @@ pub static TYPES: [&Type; 23] = [
     &MAKE,
     &REMOTE_DEBUG,
     &CORE_DUMP,
+    &NODE_ATTACH,
 ];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
@@ -1484,6 +1510,9 @@ impl Type {
         }
         if self.id == "core-dump" {
             config.debug_adapter = Some("lldb-dap".into());
+        }
+        if self.id == "node-attach" {
+            config.debug_adapter = Some("js-debug".into());
         }
         if self.id == "go" {
             let q = &mut config.extras.params;
