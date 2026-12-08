@@ -608,6 +608,12 @@ impl AgentPanel {
             }
             AgentEvent::Truncated { task, length } => {
                 self.utf16_len.retain(|(t, i), _| *t != task || *i < length);
+                self.drafts.retain(|(t, i), _| *t != task || *i < length as usize);
+                self.expanded.retain(|(t, i)| *t != task || *i < length as usize);
+                if self.selected.as_deref() == Some(&task) {
+                    self.find = None;
+                    self.message_menu = None;
+                }
                 if let Some(entries) = self.entries.get_mut(&task) {
                     entries.truncate(length as usize);
                 }
