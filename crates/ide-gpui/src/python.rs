@@ -619,10 +619,12 @@ pub fn pytest_verbose(mut config: RunConfig) -> RunConfig {
         let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
         name == "pytest" || name == "pytest.exe"
     };
-    // What follows a script is the script's own arguments.
-    let end = config.args.iter().position(|a| a.ends_with(".py")).unwrap_or(config.args.len());
-    let command = std::iter::once(config.command.as_str()).chain(config.args[..end].iter().map(String::as_str));
+    let command = std::iter::once(config.command.as_str()).chain(config.args.iter().map(String::as_str));
     let Some(at) = command.clone().position(is_pytest) else { return config };
+    // A `pytest` after a script is that script's own argument.
+    if config.args.iter().take(at).any(|a| a.ends_with(".py")) {
+        return config;
+    }
     let chosen = command.skip(at + 1).any(|a| {
         let short = a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c == 'v' || c == 'q');
         short || matches!(a, "--verbose" | "--quiet") || a.starts_with("--verbosity")
@@ -1269,6 +1271,8 @@ mod tests {
         assert_eq!(args("pytest", &["--verbosity=2"]), ["--verbosity=2"]);
         assert_eq!(args("python3", &["-v", "-m", "pytest"]), ["-v", "-m", "pytest", "-v"], "python's own -v");
         assert_eq!(args("python3", &["-m", "pytest_cov"]), ["-m", "pytest_cov"]);
+        assert_eq!(args("pytest", &["t.py", "-q"]), ["t.py", "-q"], "an option after a test file");
+        assert_eq!(args("pytest", &["t.py"]), ["t.py", "-v"]);
         assert_eq!(args("python3", &["tools.py", "pytest"]), ["tools.py", "pytest"], "a script's own argument");
     }
 
@@ -1353,6 +1357,20 @@ mod tests {
         let script = pytest_config("python3", &["tools.py", "-m", "unittest"]);
         assert!(!reports_records(&script));
         assert_eq!(with_reporter(script.clone()), script);
+    }
+
+    #[test]
+    fn the_doctest_reporter_runs_text_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("README.txt"), ">>> 1 + 1\n2\n").unwrap();
+        let out = std::process::Command::new("python3")
+            .args(["-c", DOCTEST_REPORTER, "README.txt"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert!(out.contains(r#""path": ["README.txt", "README.txt", "1 + 1"], "status": "passed""#), "{out}");
+        assert!(out.contains("1 examples, 0 failed"), "{out}");
     }
 
     #[test]

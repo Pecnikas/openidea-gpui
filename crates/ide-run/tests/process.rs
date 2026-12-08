@@ -793,10 +793,12 @@ fn go_build_runs_with_separate_arguments_environment_and_working_directory() {
     assert!(std::fs::read_dir(h.root.path().join("bin with spaces")).unwrap().next().is_some());
 
     c.extras.params.insert("runAfterBuild".into(), "false".into());
+    c.extras.params.insert("programArgv".into(), "not json".into());
     let (id, out) = start(&h, &c);
     assert_eq!(wait_exit(&h, id, Duration::from_secs(60)), Some(0));
     assert!(text(&out, stdout).is_empty());
 
+    c.extras.params.insert("programArgv".into(), r#"["-tags","two words"]"#.into());
     c.extras.params.insert("runAfterBuild".into(), "true".into());
     c.args = vec!["build".into(), "missing.go".into()];
     let (id, out) = start(&h, &c);
