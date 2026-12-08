@@ -10,7 +10,7 @@ use crate::debug::{
 };
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
-    ApplyQuickFix, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoSuperMethod,
+    ApplyQuickFix, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,
     GotoTypeDeclaration, NavBack, NavForward, NextProblem, ParameterInfo, PrevProblem, QuickDocumentation,
     RefactorConstant, RefactorInline, RefactorMethod, RefactorMove, RefactorSafeDelete, RefactorSignature,
     RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
@@ -74,6 +74,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
+        // Load selection in IRB console (the Python console's shortcut)
+        KeyBinding::new(
+            "alt-shift-e",
+            crate::irb::ExecuteSelectionInIrbConsole,
+            Some("RubyEditor > Input && mode == editor"),
+        ),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),
@@ -119,6 +125,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-f2", PrevProblem, ed),
         // navigate.superMethod
         KeyBinding::new("cmd-u", GotoSuperMethod, ws),
+        // navigate.related (IntelliJ: Ctrl+Cmd+Up on macOS, Ctrl+Alt+Home elsewhere)
+        KeyBinding::new("ctrl-cmd-up", GotoRelated, ws),
+        KeyBinding::new("ctrl-alt-home", GotoRelated, ws),
         // code.reformat, code.optimizeImports
         KeyBinding::new("cmd-alt-l", FormatDocument, ws),
         KeyBinding::new("ctrl-alt-o", OptimizeImports, ws),
