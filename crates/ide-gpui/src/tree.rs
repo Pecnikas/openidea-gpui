@@ -2682,3 +2682,24 @@ mod details_tests {
         assert_eq!(file_details_in(12, 0., &utc), "12 B");
     }
 }
+
+#[cfg(test)]
+mod cmd_ids {
+    #[test]
+    fn are_unique() {
+        let src = include_str!("tree.rs");
+        let body = &src[src.find("mod cmd {").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let mut seen = std::collections::HashMap::new();
+        for line in body.lines().filter_map(|l| l.trim().strip_prefix("pub const ")) {
+            let (name, value) = line.split_once(": usize = ").unwrap();
+            if name == "KINDS" {
+                continue;
+            }
+            let value = value.trim_end_matches(';').to_string();
+            if let Some(other) = seen.insert(value.clone(), name.to_string()) {
+                panic!("{other} and {name} share command id {value}");
+            }
+        }
+    }
+}
