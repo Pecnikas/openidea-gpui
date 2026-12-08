@@ -536,6 +536,7 @@ impl Workspace {
         let database = cx.new(|cx| crate::db::DatabasePanel::new(backend.clone(), cx));
         let remote_host = cx.new(|cx| crate::deploy::RemoteHostPanel::new(backend.clone(), cx));
         let cargo = cx.new(|cx| crate::cargo::CargoPanel::new(backend.clone(), window, cx));
+        let agent = cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Cargo, cargo.clone().into()),
             (ToolId::Project, tree.clone().into()),
@@ -620,7 +621,7 @@ impl Workspace {
             (ToolId::Database, database.clone().into()),
             (ToolId::RemoteHost, remote_host.clone().into()),
             (ToolId::JupyterVariables, cx.new(|cx| crate::notebook::VariablesPanel::new(backend.clone(), cx)).into()),
-            (ToolId::Agent, cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), window, cx)).into()),
+            (ToolId::Agent, agent.clone().into()),
             (ToolId::Services, cx.new(|cx| crate::services::ServicesPanel::new(backend.clone(), cx)).into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -633,6 +634,15 @@ impl Workspace {
         ];
         let rubies = status_bar.read(cx).rubies().clone();
         let subscriptions = vec![
+            cx.subscribe_in(&agent, window, |this, _, event: &crate::agent::AgentPanelEvent, window, cx| match event {
+                crate::agent::AgentPanelEvent::OpenFile { path, line, column } => {
+                    let pos = line.map(|l| ide_core::Pos {
+                        line: l.saturating_sub(1),
+                        col: column.unwrap_or(1).saturating_sub(1),
+                    });
+                    this.open_file(path.clone(), pos, window, cx);
+                }
+            }),
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
                 match event {

@@ -166,3 +166,93 @@ fn the_scripted_mcp_server_lists_its_tools(cx: &mut TestAppContext) {
     let tools: Vec<_> = probe.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tools, ["echo", "add"]);
 }
+
+fn index_of(a: &AgentRig, what: impl Fn(&AgentEntry) -> bool) -> usize {
+    a.entries().iter().position(what).unwrap_or_else(|| panic!("no such entry in {:?}", a.entries()))
+}
+
+/// #244: replies render as Markdown with links to the project's files; tool output, thoughts and diffs fold and open;
+/// the conversation follows streaming output and finds text.
+#[gpui_kit::test]
+fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\nsecond line\n"), ("src/main.rs", b"fn main() {}\n")], false);
+
+    // Markdown, with `README.md:1` made a link that opens the file at that line.
+    a.turn("markdown");
+    let reply = index_of(&a, |e| matches!(e, AgentEntry::Agent { .. }));
+    assert!(rig::shown(a.cx(), &format!("agent-entry-{reply}")));
+    let markdown = a.update(|p, _, _| p.reply_markdown(reply)).unwrap();
+    assert!(markdown.contains("[README.md:1](openidea-file:README.md:1)"), "{markdown}");
+    assert!(markdown.contains("```rust\nfn main()"), "code fences stay as they are: {markdown}");
+    a.update(|p, _, cx| p.open_link("openidea-file:README.md:2", cx));
+    let ws = a.rig.ws.clone();
+    let opened = move |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editors().read(cx).active().map(|v| {
+                let v = v.read(cx);
+                (v.path.file_name().unwrap().to_string_lossy().into_owned(), v.cursor(cx).line)
+            })
+        })
+    };
+    let probe = opened.clone();
+    until(a.cx(), "README.md at line 2", |cx| probe(cx) == Some(("README.md".into(), 1)));
+
+    // A tool call's output is folded until clicked; the diff row of an edit opens the file.
+    a.send("Say hi");
+    a.wait("the permission request", asking);
+    click(a.cx(), "agent-permission-allow");
+    a.settled("the tool call");
+    let tool = index_of(&a, |e| matches!(e, AgentEntry::Tool { output: Some(_), .. }));
+    let output = format!("agent-tool-output-{tool}");
+    assert!(rig::shown(a.cx(), &output));
+    assert!(!a.read(|p, _| p.expanded.iter().any(|(_, i)| *i == tool)));
+    click(a.cx(), &output);
+    assert!(a.read(|p, _| p.expanded.iter().any(|(_, i)| *i == tool)));
+    a.turn("edit src/notes.txt changed");
+    let edit = index_of(&a, |e| matches!(e, AgentEntry::Tool { kind, .. } if kind == "edit"));
+    click(a.cx(), &format!("agent-diff-{edit}-0"));
+    let probe = opened.clone();
+    until(a.cx(), "notes.txt open", |cx| probe(cx).is_some_and(|(name, _)| name == "notes.txt"));
+
+    // A thought shows one line until opened.
+    a.turn("plan");
+    let thought = index_of(&a, |e| matches!(e, AgentEntry::Thought { .. }));
+    click(a.cx(), &format!("agent-thought-{thought}"));
+    assert!(a.read(|p, _| p.expanded.iter().any(|(_, i)| *i == thought)));
+    assert!(a.entries().iter().any(|e| matches!(e, AgentEntry::Plan { items } if items.len() == 3)));
+
+    // Streaming output keeps the newest line in view; scrolling up stops following.
+    a.send("slow 30");
+    a.wait("streaming", |p| {
+        p.selected
+            .as_ref()
+            .and_then(|id| p.entries.get(id))
+            .is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::Agent { text } if text.contains("tick 10"))))
+    });
+    let scroller = a.read(|p, _| p.scroller().clone());
+    rig::refresh(a.cx());
+    assert!(scroller.read_with(&a.rig.cx, |s, _| s.is_following_tail()), "follows the stream");
+    a.cx().update(|_, cx| {
+        scroller.update(cx, |s, cx| {
+            s.scroll_to_item(0, cx);
+        })
+    });
+    rig::refresh(a.cx());
+    assert!(scroller.read_with(&a.rig.cx, |s, _| s.is_scrolled_up()), "scrolled up stays up");
+    a.settled("the slow turn");
+
+    // Find in the conversation steps through the entries that hold the text.
+    let panel = a.panel.clone();
+    a.cx().update(|window, cx| panel.update(cx, |p, cx| p.open_find(window, cx)));
+    let input = a.read(|p, _| p.find.as_ref().unwrap().input.clone());
+    a.cx().simulate_input("scripted");
+    let matches = a.read(|p, _| p.find.as_ref().unwrap().matches.clone());
+    assert_eq!(matches.len(), 1, "the one reply of the scripted agent: {matches:?}");
+    a.cx().update(|window, cx| input.update(cx, |i, cx| i.set_value("", window, cx)));
+    a.cx().simulate_input("Say");
+    assert!(rig::shown(a.cx(), "agent-find-count"));
+    a.cx().update(|_, cx| panel.update(cx, |p, cx| p.step_find(true, cx)));
+    assert_eq!(a.read(|p, _| p.find.as_ref().unwrap().at), 0, "one match wraps to itself");
+    a.cx().update(|window, cx| panel.update(cx, |p, cx| p.close_find(window, cx)));
+    assert!(a.read(|p, _| p.find.is_none()));
+}

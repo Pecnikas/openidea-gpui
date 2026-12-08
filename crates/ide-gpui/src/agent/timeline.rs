@@ -1,0 +1,209 @@
+//! What the conversation shows that isn't layout: links to the project's files in replies (`symbolLinks`), tool kinds,
+//! elapsed times, and which entries a find matches (`conversation.ts`).
+
+use ide_agent::AgentEntry;
+
+/// The scheme of the links `linkify` makes; the rest is the path as the reply wrote it, then `:line[:column]`.
+pub const FILE_LINK: &str = "openidea-file:";
+
+/// `markdown` with every `path`, `path:line` or `path:line:column` that names an existing file (`exists`) made a link to
+/// it. Fenced code blocks, inline code and existing links are left alone.
+pub fn linkify(markdown: &str, exists: &mut impl FnMut(&str) -> bool) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    let mut fence: Option<&str> = None;
+    for line in markdown.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m));
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(open), Some(m)) if m == open => fence = None,
+            _ => {}
+        }
+        if fence.is_some() || marker.is_some() {
+            out.push_str(line);
+            continue;
+        }
+        // Odd segments between backticks are inline code.
+        for (i, segment) in line.split('`').enumerate() {
+            if i > 0 {
+                out.push('`');
+            }
+            if i % 2 == 1 {
+                out.push_str(segment);
+            } else {
+                link_segment(segment, exists, &mut out);
+            }
+        }
+    }
+    out
+}
+
+fn link_segment(text: &str, exists: &mut impl FnMut(&str) -> bool, out: &mut String) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let start = rest.find(|c: char| path_char(c)).unwrap_or(rest.len());
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if rest.is_empty() {
+            break;
+        }
+        let end = rest.find(|c: char| !(path_char(c) || c == ':')).unwrap_or(rest.len());
+        let token = &rest[..end];
+        // Inside a Markdown link's text or destination: leave it.
+        let in_link = out.ends_with('[') || out.ends_with("](") || rest[end..].starts_with("](");
+        match (!in_link).then(|| file_reference(token)).flatten() {
+            Some(len) if exists(&token[..token.find(':').unwrap_or(token.len()).min(len)]) => {
+                let linked = &token[..len];
+                out.push_str(&format!("[{linked}]({FILE_LINK}{linked})"));
+                out.push_str(&token[len..]);
+            }
+            _ => out.push_str(token),
+        }
+        rest = &rest[end..];
+    }
+}
+
+fn path_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\')
+}
+
+/// The length of the file reference `token` starts with: a path whose last part has an extension, with a `/` in it or a
+/// `:line` after it. Trailing sentence punctuation is not part of it.
+fn file_reference(token: &str) -> Option<usize> {
+    let token = token.trim_end_matches(['.', ':', ',']);
+    let (path, position) = match token.split_once(':') {
+        Some((path, position)) => (path, Some(position)),
+        None => (token, None),
+    };
+    let position_ok = position.is_none_or(|p| {
+        let mut parts = p.split(':');
+        parts.next().is_some_and(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()))
+            && parts.all(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()))
+            && p.split(':').count() <= 2
+    });
+    let name = path.rsplit(['/', '\\']).next()?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ext_ok =
+        !stem.is_empty() && !ext.is_empty() && ext.len() <= 10 && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    let anchored = path.contains('/') || path.contains('\\') || position.is_some();
+    (position_ok && ext_ok && anchored && !path.starts_with("//") && !path.contains("://")).then_some(token.len())
+}
+
+/// The path and 1-based line (and column) of a link `linkify` made.
+pub fn parse_file_link(url: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+    let target = url.strip_prefix(FILE_LINK)?;
+    let mut parts = target.split(':');
+    let path = parts.next()?.to_owned();
+    let line = parts.next().and_then(|l| l.parse().ok());
+    let column = parts.next().and_then(|c| c.parse().ok());
+    Some((path, line, column))
+}
+
+/// The icon of a tool call of ACP `kind`.
+pub fn tool_icon(kind: &str) -> &'static str {
+    match kind {
+        "read" => "file-text",
+        "edit" | "delete" | "move" => "diff",
+        "execute" => "run",
+        "search" => "search",
+        "fetch" => "export",
+        "think" => "bulb",
+        _ => "more",
+    }
+}
+
+/// How long something took: `850ms`, `12s`, `3m 05s`, `1h 02m`.
+pub fn elapsed(ms: f64) -> String {
+    let ms = ms.max(0.) as u64;
+    match ms {
+        0..1000 => format!("{ms}ms"),
+        1000..60_000 => format!("{}s", ms / 1000),
+        60_000..3_600_000 => format!("{}m {:02}s", ms / 60_000, ms / 1000 % 60),
+        _ => format!("{}h {:02}m", ms / 3_600_000, ms / 60_000 % 60),
+    }
+}
+
+/// The text a find looks through in `entry`.
+pub fn searchable(entry: &AgentEntry) -> Vec<&str> {
+    match entry {
+        AgentEntry::User { text, attachments, .. } => {
+            std::iter::once(text.as_str()).chain(attachments.iter().map(String::as_str)).collect()
+        }
+        AgentEntry::Agent { text } | AgentEntry::Message { text, .. } | AgentEntry::Thought { text, .. } => vec![text],
+        AgentEntry::Tool { title, output, command, .. } => {
+            [Some(title.as_str()), command.as_deref(), output.as_deref()].into_iter().flatten().collect()
+        }
+        AgentEntry::Plan { items } => items.iter().map(|i| i.content.as_str()).collect(),
+        AgentEntry::Subagent { title, description, reply, .. } => {
+            [title.as_deref(), description.as_deref(), reply.as_deref()].into_iter().flatten().collect()
+        }
+        AgentEntry::Permission { title, command, .. } => {
+            [Some(title.as_str()), command.as_deref()].into_iter().flatten().collect()
+        }
+        AgentEntry::Question { title, .. } => vec![title],
+        AgentEntry::Error { message } => vec![message],
+    }
+}
+
+/// The entries whose text holds `query` (ignoring case), in order.
+pub fn find_matches(entries: &[AgentEntry], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| searchable(e).iter().any(|t| t.to_lowercase().contains(&query)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn link(markdown: &str) -> String {
+        linkify(markdown, &mut |p| ["README.md", "src/main.rs", "src/lib.rs"].contains(&p))
+    }
+
+    #[test]
+    fn links_existing_files_outside_code() {
+        assert_eq!(link("See README.md:1 for details."), "See [README.md:1](openidea-file:README.md:1) for details.");
+        assert_eq!(link("Edit src/main.rs:3:5, then"), "Edit [src/main.rs:3:5](openidea-file:src/main.rs:3:5), then");
+        assert_eq!(link("in src/lib.rs."), "in [src/lib.rs](openidea-file:src/lib.rs).");
+        assert_eq!(link("the README.md file"), "the README.md file", "a bare name without a line stays text");
+        assert_eq!(link("src/gone.rs:4"), "src/gone.rs:4", "missing files stay text");
+        assert_eq!(link("`src/main.rs:3`"), "`src/main.rs:3`", "inline code stays code");
+        assert_eq!(link("```\nsrc/main.rs:3\n```\n"), "```\nsrc/main.rs:3\n```\n", "fences stay code");
+        assert_eq!(link("[src/main.rs:3](x)"), "[src/main.rs:3](x)", "links stay links");
+        assert_eq!(link("https://example.com/a/b.html"), "https://example.com/a/b.html");
+    }
+
+    #[test]
+    fn file_links_parse() {
+        assert_eq!(parse_file_link("openidea-file:src/main.rs:3:5"), Some(("src/main.rs".into(), Some(3), Some(5))));
+        assert_eq!(parse_file_link("openidea-file:README.md"), Some(("README.md".into(), None, None)));
+        assert_eq!(parse_file_link("https://example.com"), None);
+    }
+
+    #[test]
+    fn elapsed_reads_in_units() {
+        assert_eq!(elapsed(850.), "850ms");
+        assert_eq!(elapsed(12_400.), "12s");
+        assert_eq!(elapsed(185_000.), "3m 05s");
+        assert_eq!(elapsed(3_720_000.), "1h 02m");
+    }
+
+    #[test]
+    fn finds_entries_ignoring_case() {
+        let entries = vec![
+            AgentEntry::Agent { text: "Hello World".into() },
+            AgentEntry::Error { message: "nothing".into() },
+            AgentEntry::Agent { text: "world peace".into() },
+        ];
+        assert_eq!(find_matches(&entries, "WORLD"), [0, 2]);
+        assert!(find_matches(&entries, "  ").is_empty());
+    }
+}

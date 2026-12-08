@@ -56,6 +56,8 @@ pub fn bind(cx: &mut App) {
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
+        // agents.findInConversation
+        KeyBinding::new("cmd-f", crate::agent::FindInConversation, Some("AgentTimeline")),
         // navigate.findAction
         KeyBinding::new("cmd-shift-a", crate::everywhere::SearchActions, ws),
         // navigate.gotoFile, gotoSymbol, gotoLine
