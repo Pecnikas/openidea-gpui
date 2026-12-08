@@ -476,14 +476,11 @@ fn a_worktree_task_starts_from_the_chosen_branch(cx: &mut TestAppContext) {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     };
     git(&["branch", "feature"]);
-    // The agent's settings come in on their own and move the row; wait for them first.
-    a.wait("the agent's settings", |p| p.catalog.is_some());
-    click(a.cx(), "agent-isolation");
+    a.click_until("agent-isolation", "a worktree task", |p, _| p.isolation == ide_agent::Isolation::Worktree);
     a.wait("the branches", |p| p.branches.as_ref().is_some_and(|b| b.len() == 2));
     // Late settings of the agent can still re-flow the wrapping row under the pointer.
-    a.click_until("agent-base", "the branch picker", |p| p.picker == Some(ide_gpui::agent::Picker::Branch));
-    click(a.cx(), "agent-branch-feature");
-    assert_eq!(a.read(|p, _| p.base.clone()), Some("feature".into()));
+    a.click_until("agent-base", "the branch picker", |p, _| p.picker == Some(ide_gpui::agent::Picker::Branch));
+    a.click_until("agent-branch-feature", "the base branch", |p, _| p.base.as_deref() == Some("feature"));
     a.turn("echo in a worktree");
     let task = a.task().unwrap();
     assert_eq!(task.isolation, ide_agent::Isolation::Worktree);

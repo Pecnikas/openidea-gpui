@@ -75,6 +75,10 @@ pub fn agent_rig(cx: &mut TestAppContext, files: &[(&str, &[u8])], git: bool) ->
             cx.notify()
         })
     });
+    // The agent's settings come in on their own and re-flow the composer's rows; tests start once they are in.
+    rig.cx.run_until_parked();
+    let probe = panel.clone();
+    rig.until("the agent's settings", |cx| probe.read_with(cx, |p, _| p.catalog.is_some()));
     AgentRig { rig, panel, log }
 }
 
@@ -106,6 +110,16 @@ pub fn right_click(cx: &mut VisualTestContext, selector: &str) {
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
+}
+
+/// Puts the pointer over `selector`, so what shows on hover is drawn.
+pub fn hover(cx: &mut VisualTestContext, selector: &str) {
+    refresh(cx);
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.run_until_parked();
+    refresh(cx);
 }
 
 pub fn click(cx: &mut VisualTestContext, selector: &str) {
@@ -176,7 +190,12 @@ impl AgentRig {
     /// Sends `text` from the composer: to the shown task, or as a new task.
     pub fn send(&mut self, text: &str) {
         self.type_text(text);
-        click(&mut self.rig.cx, "agent-send");
+        self.press_send();
+    }
+
+    /// Clicks Send until the composer's text is taken (a late settings row can move the button under the pointer).
+    fn press_send(&mut self) {
+        self.click_until("agent-send", "the message taken", |p, cx| p.composer().read(cx).value().is_empty());
     }
 
     /// Waits until the shown task's turn ends and nothing waits for an answer.
@@ -200,7 +219,7 @@ impl AgentRig {
     /// Sends what the composer holds and waits for the turn to end.
     pub fn turn_typed(&mut self, what: &str) {
         let before = self.entries().len();
-        click(&mut self.rig.cx, "agent-send");
+        self.press_send();
         // The prompt and something after it: the task's earlier Ready no longer counts.
         self.wait("the turn to start", |p| {
             let Some(id) = p.selected.as_deref() else { return false };
@@ -221,10 +240,10 @@ impl AgentRig {
     }
 
     /// Clicks `selector` until `done` holds (a row that is still settling can move under the pointer).
-    pub fn click_until(&mut self, selector: &str, what: &str, mut done: impl FnMut(&AgentPanel) -> bool) {
+    pub fn click_until(&mut self, selector: &str, what: &str, mut done: impl FnMut(&AgentPanel, &App) -> bool) {
         for _ in 0..5 {
             click(&mut self.rig.cx, selector);
-            if self.read(|p, _| done(p)) {
+            if self.read(|p, cx| done(p, cx)) {
                 return;
             }
         }
