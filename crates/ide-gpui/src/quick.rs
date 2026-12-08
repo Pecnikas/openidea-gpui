@@ -53,6 +53,8 @@ pub struct Item {
     pub find: Option<(String, Vec<(PathBuf, ide_core::Range)>)>,
     /// An item that runs this instead of opening `path`, as Create New Test… in the Go to Test chooser.
     pub run: Option<ItemRun>,
+    /// Stays in a typed list whatever the query.
+    pub pinned: bool,
 }
 
 /// What a chooser item does when picked.
@@ -77,10 +79,9 @@ impl PartialEq for ItemRun {
     }
 }
 
-/// Whether the item stays in a typed list: the Find window item and Create New Test… always, the others by label or file.
+/// Whether the item stays in a typed list: the Find window item and pinned ones always, the others by label or detail.
 fn listed(i: &Item, q: &str) -> bool {
-    let file = i.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    i.find.is_some() || i.label.starts_with("Create New Test") || i.label.to_lowercase().contains(q) || file.contains(q)
+    i.find.is_some() || i.pinned || i.label.to_lowercase().contains(q) || i.detail.to_lowercase().contains(q)
 }
 
 /// `name:12` is the file `name` at line 12.
@@ -364,7 +365,7 @@ impl QuickOpen {
                             };
                             let label =
                                 path.file_name().map_or_else(|| rel.clone(), |n| n.to_string_lossy().into_owned());
-                            Item { label, detail: rel, path, pos, find: None, run: None }
+                            Item { label, detail: rel, path, pos, find: None, run: None, pinned: false }
                         })
                         .collect::<Vec<_>>())
                 });
@@ -383,6 +384,7 @@ impl QuickOpen {
                             pos: Some(m.range.start),
                             find: None,
                             run: None,
+                            pinned: false,
                         })
                         .collect::<Vec<_>>())
                 });
@@ -672,10 +674,17 @@ mod tests {
             pos: None,
             find: None,
             run: Some(ItemRun::new(|_, _| {})),
+            pinned: false,
         };
         assert!(listed(&item("kotlin(UNUSED_VARIABLE)"), "unused"));
         assert!(!listed(&item("java(UNUSED_IMPORT)"), "unused_var"));
-        assert!(listed(&item("Create New Test\u{2026}"), "zzz"));
+        let mut pinned = item("Create New Test\u{2026}");
+        assert!(!listed(&pinned, "zzz"));
+        pinned.pinned = true;
+        assert!(listed(&pinned, "zzz"));
+        let mut inspect = item("kotlin(UNUSED_VARIABLE)");
+        inspect.path = "/zzzproject".into();
+        assert!(!listed(&inspect, "zzzproject"));
     }
 
     #[test]

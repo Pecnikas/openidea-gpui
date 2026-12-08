@@ -1101,6 +1101,7 @@ impl DocView {
                         pos: items[0].pos,
                         find: Some((format!("Usages of {word}"), places)),
                         run: None,
+                        pinned: false,
                     };
                     intel.update(cx, |i, cx| i.pick_items(&title, std::iter::once(find).chain(items).collect(), cx));
                 }
@@ -1153,6 +1154,7 @@ impl DocView {
                             pos: pos(t),
                             find: None,
                             run: None,
+                            pinned: false,
                         }
                     })
                     .collect();
@@ -4023,6 +4025,7 @@ impl EditorArea {
                     pos: Some(Pos::new(v.place.line, v.place.col)),
                     find: None,
                     run: None,
+                    pinned: false,
                 }
             })
             .collect();

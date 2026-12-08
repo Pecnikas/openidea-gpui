@@ -298,7 +298,12 @@ fn next_target<'a>(
             && !no_fix.contains(&(kind_of(d), d.message.clone(), d.range.start))
     };
     let exact: Vec<&Diagnostic> = current.iter().filter(named).filter(|d| left.iter().any(|k| k.2 == d.range)).collect();
-    let pool: Vec<&Diagnostic> = if single || !exact.is_empty() { exact } else { current.iter().filter(named).collect() };
+    let pool: Vec<&Diagnostic> = if !exact.is_empty() {
+        exact
+    } else {
+        let named: Vec<_> = current.iter().filter(named).collect();
+        if single && named.len() > 1 { Vec::new() } else { named }
+    };
     pool.into_iter().max_by_key(|d| (d.range.start, d.range.end))
 }
 
@@ -427,7 +432,7 @@ pub fn choose_scope(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wo
             let run = ItemRun::new(move |window, cx| {
                 weak.update(cx, |ws, cx| start(ws, chosen.clone(), None, window, cx)).ok();
             });
-            Item { label: scope.label(Some(&root)), detail, path: root.clone(), pos: None, find: None, run: Some(run) }
+            Item { label: scope.label(Some(&root)), detail, path: root.clone(), pos: None, find: None, run: Some(run), pinned: false }
         })
         .collect();
     ws.quick().update(cx, |q, cx| q.pick("Inspect Code: Specify Scope".to_owned(), items, window, cx));
@@ -465,7 +470,7 @@ pub fn choose_by_name(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
             let run = ItemRun::new(move |window, cx| {
                 weak.update(cx, |ws, cx| start(ws, Scope::Project, Some(chosen.clone()), window, cx)).ok();
             });
-            Item { label: kind, detail: String::new(), path: root.clone(), pos: None, find: None, run: Some(run) }
+            Item { label: kind, detail: String::new(), path: root.clone(), pos: None, find: None, run: Some(run), pinned: false }
         })
         .collect();
     ws.quick().update(cx, |q, cx| q.pick("Run Inspection by Name".to_owned(), items, window, cx));
@@ -1098,8 +1103,10 @@ mod tests {
         assert_eq!(next_target(&current, &left, &[], true), Some(&first));
         assert_eq!(next_target(&current, &left, &[], false), Some(&first));
         let moved = [diag(5, Severity::Warning, "UNUSED_VARIABLE", "x")];
-        assert_eq!(next_target(&moved, &left, &[], true), None);
+        assert_eq!(next_target(&moved, &left, &[], true), moved.first());
         assert!(next_target(&moved, &left, &[], false).is_some());
+        let two = [diag(5, Severity::Warning, "UNUSED_VARIABLE", "x"), diag(7, Severity::Warning, "UNUSED_VARIABLE", "x")];
+        assert_eq!(next_target(&two, &left, &[], true), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
