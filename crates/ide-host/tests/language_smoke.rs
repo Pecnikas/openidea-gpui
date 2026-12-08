@@ -74,8 +74,8 @@ struct Checks {
     signature: (Typed, &'static str),
     /// The Structure view of a file: these symbols, at any depth.
     outline: (&'static str, &'static [&'static str]),
-    /// Completing a name the file doesn't import yet also imports it.
-    auto_import: AutoImport,
+    /// Completing a name the file doesn't import yet also imports it (None: the language has no imports).
+    auto_import: Option<AutoImport>,
     /// Optimize Imports, with an import typed after a line.
     organize_imports: Option<(Typed, Imports)>,
     /// Moving a file updates its references: (file, new path, a file that then contains this).
@@ -640,7 +640,9 @@ impl Smoke {
         self.format(c.format.0, c.indent, c.format.1).await;
         self.signature(c.signature.0, c.signature.1).await;
         self.outline(c.outline.0, c.outline.1).await;
-        self.auto_import(c.auto_import).await;
+        if let Some(import) = c.auto_import {
+            self.auto_import(import).await;
+        }
         if let Some((import, expect)) = c.organize_imports {
             self.organize_imports(import, expect).await;
         }
@@ -691,11 +693,11 @@ const TYPESCRIPT: Checks = Checks {
     )),
     signature: (typed("src/index.ts", "const total = cart.total();", "  cart.add("), "product"),
     outline: ("src/cart.ts", &["Cart", "add", "total"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/index.ts", "const total = cart.total();", "  addMon"),
         label: "addMoney",
         result: "addMoney",
-    },
+    }),
     organize_imports: Some((
         typed(
             "src/index.ts",
@@ -943,11 +945,11 @@ const PYTHON: Checks = Checks {
     )),
     signature: (typed("src/tasks/cli.py", "tasks = build_demo()", "    tasks.add("), "title"),
     outline: ("src/tasks/models.py", &["Priority", "Task", "TaskList", "pending"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/tasks/cli.py", "tasks = build_demo()", "    stamp = datetim"),
         label: "datetime",
         result: "import datetime",
-    },
+    }),
     organize_imports: Some((
         typed("src/tasks/models.py", "from enum import IntEnum", "import abc"),
         Imports::Before("import os"),
@@ -999,11 +1001,11 @@ const RUST: Checks = Checks {
     )),
     signature: (typed("src/main.rs", "let mut inventory = Inventory::new();", "    inventory.take("), "sku"),
     outline: ("src/lib.rs", &["Inventory", "Item", "take"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/main.rs", "let mut inventory = Inventory::new();", "    let _seen = HashSe"),
         label: "HashSet",
         result: "use std::collections::HashSet;",
-    },
+    }),
     // rust-analyzer has no `source.organizeImports`.
     organize_imports: None,
     file_move: Some(("src/parser.rs", "src/csv.rs", "src/lib.rs", "pub mod csv;")),
@@ -1047,11 +1049,11 @@ const GO: Checks = Checks {
     )),
     signature: (typed("cmd/server/main.go", "s := store.New()", "\ts.Create("), "title"),
     outline: ("internal/store/store.go", &["Store", "New", "(*Store).Create"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("cmd/server/main.go", "s := store.New()", "\t_ = strings.ToUpp"),
         label: "ToUpper",
         result: "\t\"strings\"",
-    },
+    }),
     organize_imports: Some((typed("cmd/server/main.go", "\"strconv\"", "\t\"sort\""), Imports::Removed)),
     // gopls renames packages, not files: moving a Go file changes no references.
     file_move: None,
@@ -1122,7 +1124,7 @@ const JAVA: Checks = Checks {
         "src/main/java/com/example/orders/OrderBook.java",
         &["OrderBook", "place(String, String, int, long)", "revenueCents()"],
     ),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed(
             "src/main/java/com/example/orders/App.java",
             "long revenue = book.revenueCents();",
@@ -1130,7 +1132,7 @@ const JAVA: Checks = Checks {
         ),
         label: "ArrayList",
         result: "import java.util.ArrayList;",
-    },
+    }),
     organize_imports: Some((
         typed("src/main/java/com/example/orders/OrderBook.java", "import java.util.Optional;", "import java.util.Map;"),
         Imports::Removed,
@@ -1197,7 +1199,7 @@ const KOTLIN: Checks = Checks {
         "isbn",
     ),
     outline: ("src/main/kotlin/com/example/library/Library.kt", &["Library", "lend", "search"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed(
             "src/main/kotlin/com/example/library/App.kt",
             "val library = Library()",
@@ -1205,7 +1207,7 @@ const KOTLIN: Checks = Checks {
         ),
         label: "LocalDateTime",
         result: "import java.time.LocalDateTime",
-    },
+    }),
     organize_imports: Some((
         typed("src/main/kotlin/com/example/library/App.kt", "import java.time.LocalDate", "import java.util.UUID"),
         Imports::Removed,
@@ -1252,11 +1254,11 @@ const PHP: Checks = Checks {
     rename: None,
     signature: (typed("bin/quote.php", "$freightCents += $cents;", "        $tariff->freightCents("), "parcel"),
     outline: ("src/Shipping/Shipment.php", &["Shipment", "add", "heaviest", "byStore"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("bin/quote.php", "$freightCents += $cents;", "        $status = ParcelSta"),
         label: "ParcelStatus",
         result: "use App\\Shipping\\ParcelStatus;",
-    },
+    }),
     organize_imports: None,
     // Intelephense has no `workspace/willRenameFiles`.
     file_move: None,
@@ -1266,4 +1268,53 @@ const PHP: Checks = Checks {
 #[ignore = "language smoke: needs intelephense"]
 async fn php() {
     smoke("php", PHP).await;
+}
+
+const RUBY: Checks = Checks {
+    fixture: "ruby-app",
+    files: &[],
+    warm_up: Duration::from_secs(90),
+    definition: (
+        at("bin/shelf", "library = Shelf::Library.new", "Library"),
+        at("lib/shelf/library.rb", "class Library", "Library"),
+    ),
+    references: (
+        at("lib/shelf/library.rb", "def by_author", "by_author"),
+        &["lib/shelf/library.rb", "test/library_test.rb"],
+    ),
+    hover: (
+        at("bin/shelf", "library = Shelf::Library.new", "Library"),
+        "The books, kept in the order they were added.",
+    ),
+    completion: (typed("bin/shelf", "# Set a breakpoint here", "book = Shelf::Bo"), "Shelf::Book"),
+    // RuboCop's offenses come through ruby-lsp, each with an Autocorrect quick fix.
+    quick_fix: QuickFix {
+        typed: typed("bin/shelf", "# Set a breakpoint here", "puts 'hello'"),
+        diagnostic: "Style/StringLiterals",
+        fix: Some(("Autocorrect Style/StringLiterals", "puts \"hello\"")),
+    },
+    intention: Some((
+        at("lib/shelf/library.rb", "select { |book| book.classic?(today) }", "today"),
+        "Refactor: Extract Variable",
+    )),
+    format: (typed("bin/shelf", "# Set a breakpoint here", "spaced=[1,2 ,3]"), "spaced = [1, 2, 3]"),
+    indent: Indent::Spaces(2),
+    rename: Some((
+        at("lib/shelf/book.rb", "class Book", "Book"),
+        "Volume",
+        &["lib/shelf/book.rb", "lib/shelf/library.rb", "spec/book_spec.rb"],
+    )),
+    signature: (typed("bin/shelf", "# Set a breakpoint here", "library.add("), "title"),
+    outline: ("lib/shelf/library.rb", &["Shelf", "Library", "add", "by_author", "classics"]),
+    // Ruby has no imports: `require` loads files, and constants resolve at run time.
+    auto_import: None,
+    organize_imports: None,
+    // ruby-lsp has no `workspace/willRenameFiles`.
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs ruby-lsp and rubocop"]
+async fn ruby() {
+    smoke("ruby", RUBY).await;
 }
