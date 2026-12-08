@@ -1067,6 +1067,58 @@ async fn go() {
     smoke("go", GO).await;
 }
 
+const SWIFT: Checks = Checks {
+    fixture: "swiftpm-app",
+    files: &[],
+    // sourcekit-lsp builds the package's index in the background before cross-module answers.
+    warm_up: Duration::from_secs(300),
+    definition: (
+        at("Sources/Checkout/main.swift", "receipt.add(price: price)", "add"),
+        at("Sources/Tally/Receipt.swift", "public mutating func add", "add"),
+    ),
+    references: (
+        at("Sources/Tally/Tally.swift", "public func total", "total"),
+        &["Sources/Tally/Tally.swift", "Sources/Tally/Receipt.swift", "Tests/TallyTests/TallyXCTests.swift"],
+    ),
+    hover: (at("Sources/Checkout/main.swift", "var receipt = Receipt()", "Receipt"), "A list of prices"),
+    completion: (typed("Sources/Checkout/main.swift", "let sum = receipt.sum", "receipt."), "prices"),
+    quick_fix: QuickFix {
+        typed: typed("Sources/Tally/Receipt.swift", "prices.append(price)", "        var doubled = price * 2"),
+        diagnostic: "never used",
+        fix: Some(("Replace", "        _ = price * 2")),
+    },
+    intention: None,
+    format: (
+        typed("Sources/Tally/Receipt.swift", "prices.append(price)", "        let  twice=price*2"),
+        "        let twice = price * 2",
+    ),
+    indent: Indent::Spaces(4),
+    rename: Some((
+        at("Sources/Tally/Receipt.swift", "public mutating func add", "add"),
+        "append",
+        &["Sources/Tally/Receipt.swift", "Sources/Checkout/main.swift"],
+    )),
+    // sourcekit-lsp 6.2 has no signature help.
+    signature: None,
+    outline: ("Sources/Tally/Receipt.swift", &["Receipt", "prices", "sum"]),
+    // sourcekit-lsp has no auto-import, Optimize Imports or file-move edits.
+    auto_import: None,
+    organize_imports: None,
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs a Swift toolchain (sourcekit-lsp, swift)"]
+async fn swift() {
+    for tool in ["sourcekit-lsp", "swift"] {
+        assert!(
+            ide_core::tool_path::find_command(tool, &ide_core::tool_path::search_path(), Path::new("/")).is_some(),
+            "swift: `{tool}` is not on PATH; install a Swift toolchain (https://www.swift.org/install)"
+        );
+    }
+    smoke("swift", SWIFT).await;
+}
+
 const JAVA: Checks = Checks {
     fixture: "java-app",
     files: &[],
