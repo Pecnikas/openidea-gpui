@@ -15,7 +15,7 @@ use std::rc::Rc;
 pub const LANGUAGE: &str = "helm-template";
 
 /// Templates larger than this are coloured as YAML only.
-const MAX_BYTES: usize = 512 * 1024;
+const MAX_BYTES: usize = 256 * 1024;
 
 /// A piece of an action and its highlight name (`""` for none).
 type Token = (Range<usize>, &'static str);
@@ -29,15 +29,30 @@ pub fn highlighter_factory() -> InputHighlighterFactory {
 
 struct HelmHighlighter {
     yaml: SyntaxHighlighter,
-    /// The byte ranges of the actions and the highlight names of their pieces.
+    /// The text the YAML tree was parsed from: the template with its actions blanked out.
+    masked: String,
+    /// The byte ranges of the actions and the highlight names of their pieces, in order.
     actions: Vec<Range<usize>>,
     tokens: Vec<Token>,
 }
 
 impl Default for HelmHighlighter {
     fn default() -> Self {
-        Self { yaml: SyntaxHighlighter::new("yaml"), actions: Vec::new(), tokens: Vec::new() }
+        Self { yaml: SyntaxHighlighter::new("yaml"), masked: String::new(), actions: Vec::new(), tokens: Vec::new() }
     }
+}
+
+/// Whether the YAML tree of `old` can take `edit` to reach `new`: blanking out the actions
+/// keeps every byte where it is, so this holds unless the edit opened or closed an action and
+/// so changed what is blanked outside it.
+fn masked_by_edit(old: &str, new: &str, edit: &InputEdit) -> bool {
+    let (start, old_end, new_end) = (edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+    old_end <= old.len()
+        && new_end <= new.len()
+        && start <= old_end.min(new_end)
+        && old.len() - old_end == new.len() - new_end
+        && old.as_bytes()[..start] == new.as_bytes()[..start]
+        && old.as_bytes()[old_end..] == new.as_bytes()[new_end..]
 }
 
 impl InputHighlighter for HelmHighlighter {
@@ -47,7 +62,7 @@ impl InputHighlighter for HelmHighlighter {
 
     fn update(
         &mut self,
-        _edit: Option<InputEdit>,
+        edit: Option<InputEdit>,
         text: &Rope,
         _folding: bool,
         _window: &mut Window,
@@ -58,9 +73,14 @@ impl InputHighlighter for HelmHighlighter {
             if text.len() <= MAX_BYTES { split(&text) } else { (text, Vec::new(), Vec::new()) };
         self.actions = actions;
         self.tokens = tokens;
-        // The masked text replaces the whole document, so the tree is not reused.
-        self.yaml = SyntaxHighlighter::new("yaml");
-        self.yaml.update(None, &Rope::from_str(&masked), None);
+        // Typing outside the actions' delimiters reparses incrementally; otherwise the
+        // blanked-out text changed elsewhere too and the tree is not reused.
+        let edit = edit.filter(|e| masked_by_edit(&self.masked, &masked, e));
+        if edit.is_none() {
+            self.yaml = SyntaxHighlighter::new("yaml");
+        }
+        self.yaml.update(edit, &Rope::from_str(&masked), None);
+        self.masked = masked;
     }
 
     fn styles(
@@ -68,9 +88,11 @@ impl InputHighlighter for HelmHighlighter {
         range: &Range<usize>,
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        let tokens: Vec<_> = self
-            .tokens
+        // The tokens are in order and do not overlap: only those in `range` are styled.
+        let first = self.tokens.partition_point(|(r, _)| r.end <= range.start);
+        let tokens: Vec<_> = self.tokens[first..]
             .iter()
+            .take_while(|(r, _)| r.start < range.end)
             .map(|(r, name)| {
                 (
                     r.clone(),
@@ -253,6 +275,33 @@ mod tests {
 
     fn named<'a>(text: &'a str, tokens: &[Token]) -> Vec<(&'a str, &'static str)> {
         tokens.iter().filter(|(_, n)| !n.is_empty()).map(|(r, n)| (&text[r.clone()], *n)).collect()
+    }
+
+    fn edit(start: usize, old_end: usize, new_end: usize) -> InputEdit {
+        let at = gpui_kit::component::input::Point::new(0, 0);
+        InputEdit {
+            start_byte: start,
+            old_end_byte: old_end,
+            new_end_byte: new_end,
+            start_position: at,
+            old_end_position: at,
+            new_end_position: at,
+        }
+    }
+
+    #[test]
+    fn typing_outside_the_delimiters_keeps_the_yaml_tree() {
+        let before = "a: {{ .Values.x }}\nb: 1\n";
+        let typed = "a: {{ .Values.x }}\nb: 12\n";
+        let (old, _, _) = split(before);
+        let (new, _, _) = split(typed);
+        assert!(masked_by_edit(&old, &new, &edit(23, 23, 24)));
+        let inside = "a: {{ .Values.xy }}\nb: 1\n";
+        assert!(masked_by_edit(&old, &split(inside).0, &edit(16, 16, 17)), "inside an action: still blank");
+        // Opening an action blanks text after the edit too: the tree starts over.
+        let opened = "a: {{ .Values.x }}\nb: {{ 1\n";
+        assert!(!masked_by_edit(&old, &split(opened).0, &edit(22, 22, 25)));
+        assert!(!masked_by_edit("", &new, &edit(0, 0, 1)), "no earlier text");
     }
 
     #[test]
