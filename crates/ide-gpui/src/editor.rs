@@ -2391,13 +2391,15 @@ impl DocView {
         let Some(provider) = self.provider.clone() else { return };
         let len = self.state.read(cx).text().len();
         let Some(task) = provider.resolve_accepted(index, len, cx) else { return };
+        let asked = self.state.read(cx).text().to_string();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(edits) = task.await else { return };
             this.update_in(cx, |this, window, cx| {
-                if edits.is_empty() {
+                let text = this.state.read(cx).text().clone();
+                // The ranges are of the text asked about: an edit made since moved what they point at.
+                if edits.is_empty() || text.to_string() != asked {
                     return;
                 }
-                let text = this.state.read(cx).text().clone();
                 let inside = this.call_inside;
                 this.add_edits(edits, before, &text, window, cx);
                 this.call_inside = inside;
