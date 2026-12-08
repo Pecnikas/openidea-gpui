@@ -253,6 +253,8 @@ def pull_api(state, me, endpoint, method, fields):
     number = rest[0]
     comments = state.setdefault("review_comments", {}).setdefault(number, [])
     if method == "GET" and rest[1:] == ["comments"]:
+        if state.get("fail_comments"):
+            fail("gh: timeout")
         print(json.dumps(comments))
     elif method == "POST" and rest[1] == "comments":
         reply = int(rest[2]) if rest[2:3] and rest[3:] == ["replies"] else None

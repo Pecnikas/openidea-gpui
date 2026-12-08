@@ -135,7 +135,8 @@ pub struct PullRequestsPanel {
     busy: Option<&'static str>,
     notice: Option<String>,
     /// The review diffs opened from here, which get the threads again after a comment.
-    diffs: Vec<WeakEntity<DiffTab>>,
+    diffs: Vec<(String, u32, WeakEntity<DiffTab>)>,
+    comments_error: Option<String>,
     creating: Option<CreateForm>,
     seq: u64,
     started: bool,
@@ -177,6 +178,7 @@ impl PullRequestsPanel {
             busy: None,
             notice: None,
             diffs: Vec::new(),
+            comments_error: None,
             creating: None,
             seq: 0,
             started: false,
@@ -217,6 +219,10 @@ impl PullRequestsPanel {
 
     pub fn details(&self) -> Option<&PullRequestDetails> {
         self.details.as_ref()
+    }
+
+    pub fn comments_error(&self) -> Option<&str> {
+        self.comments_error.as_deref()
     }
 
     pub fn threads(&self) -> Vec<ReviewThread> {
@@ -317,6 +323,7 @@ impl PullRequestsPanel {
         if self.selected != Some(number) {
             self.details = None;
             self.comments.clear();
+            self.comments_error = None;
         }
         self.selected = Some(number);
         self.creating = None;
@@ -328,7 +335,24 @@ impl PullRequestsPanel {
         self.selected = None;
         self.details = None;
         self.comments.clear();
+        self.comments_error = None;
         self.notice = None;
+        cx.notify();
+    }
+
+    /// Forgets everything read for the previous project; the next showing checks gh and the repository again.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.seq += 1;
+        let started = self.started;
+        self.started = false;
+        (self.availability, self.checking, self.loading, self.details_loading) = (None, false, false, false);
+        (self.list, self.selected, self.details, self.creating) = (Vec::new(), None, None, None);
+        (self.comments, self.comments_error, self.error, self.notice) = (Vec::new(), None, None, None);
+        self.diffs.clear();
+        self.busy = None;
+        if started {
+            self.start(cx);
+        }
         cx.notify();
     }
 
@@ -338,7 +362,7 @@ impl PullRequestsPanel {
         self.details_loading = true;
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let details = ops::github::gh_pr_view(&host, &w, None, number).await?;
-            let comments = ops::github::gh_pr_review_comments(&host, &w, None, number).await.unwrap_or_default();
+            let comments = ops::github::gh_pr_review_comments(&host, &w, None, number).await;
             Ok((details, comments))
         });
         cx.spawn(async move |this, cx| {
@@ -351,9 +375,15 @@ impl PullRequestsPanel {
                 match result {
                     Ok((details, comments)) => {
                         this.details = Some(details);
-                        this.comments = comments;
+                        match comments {
+                            Ok(comments) => {
+                                this.comments = comments;
+                                this.comments_error = None;
+                                this.hand_threads(cx);
+                            }
+                            Err(e) => this.comments_error = Some(e.message),
+                        }
                         this.error = None;
-                        this.hand_threads(cx);
                     }
                     Err(e) => this.error = Some(e.message),
                 }
@@ -367,8 +397,9 @@ impl PullRequestsPanel {
 
     fn hand_threads(&mut self, cx: &mut Context<Self>) {
         let threads = self.threads();
-        self.diffs.retain(|d| d.upgrade().is_some());
-        for tab in self.diffs.iter().filter_map(WeakEntity::upgrade) {
+        self.diffs.retain(|(_, _, d)| d.upgrade().is_some());
+        let repo = self.repo().map(|r| r.name_with_owner.clone()).unwrap_or_default();
+        for tab in self.diffs.iter().filter(|(r, n, _)| *r == repo && Some(*n) == self.selected).filter_map(|(_, _, d)| d.upgrade()) {
             tab.update(cx, |t, cx| t.set_review_threads(threads.clone(), cx));
         }
     }
@@ -502,7 +533,8 @@ impl PullRequestsPanel {
                 let post = this.poster(number, revs.head.clone(), cx);
                 let threads = this.threads();
                 tab.update(cx, |t, cx| t.set_review(threads, post, cx));
-                this.diffs.push(tab.downgrade());
+                let repo = this.repo().map(|r| r.name_with_owner.clone()).unwrap_or_default();
+                this.diffs.push((repo, number, tab.downgrade()));
             },
             move |host, w| async move {
                 let output = Channel::new(|_: String| {});
@@ -936,6 +968,24 @@ impl PullRequestsPanel {
             .flex_col()
             .gap_1()
             .child(header)
+            .when_some(self.comments_error.clone(), |d, e| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .text_color(p.danger)
+                        .child(div().flex_1().min_w_0().child(format!("Review comments are not loaded: {e}")))
+                        .child(tagged(
+                            "gh-pr-comments-retry",
+                            Button::new("gh-pr-comments-retry")
+                                .small()
+                                .label("Retry")
+                                .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                        )),
+                )
+            })
             .child(
                 div()
                     .flex()

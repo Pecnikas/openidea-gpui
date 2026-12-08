@@ -291,3 +291,56 @@ fn a_project_without_a_github_remote_says_so(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("gh-prs-unavailable").is_some());
     assert!(!gh.read()["calls"].to_string().contains("\"list\""), "no list without a repository");
 }
+
+#[gpui_kit::test]
+fn a_failed_comments_request_is_reported_with_a_retry(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    gh.edit(|s| s["fail_comments"] = json!(true));
+    open_seven(&mut rig, &panel);
+    panel.read_with(&rig.cx, |p, _| assert!(p.comments_error().is_some_and(|e| e.contains("timeout"))));
+    assert!(rig.cx.debug_bounds("gh-pr-comments-retry").is_some());
+
+    gh.edit(|s| s["fail_comments"] = json!(false));
+    click(&mut rig, "gh-pr-comments-retry");
+    idle(&mut rig, &panel, "the retry", |p| p.comments_error().is_none() && p.threads().len() == 1);
+}
+
+#[gpui_kit::test]
+fn a_diff_tab_keeps_the_threads_of_its_own_pull_request(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    gh.edit(|s| {
+        let other = json!({"id": 50, "in_reply_to_id": null, "path": "a.txt", "line": 2, "original_line": 2,
+            "side": "RIGHT", "body": "Other PR", "user": {"login": "bob"}, "created_at": "2024-01-01T00:00:00Z",
+            "html_url": "", "diff_hunk": ""});
+        s["review_comments"]["8"] = json!([other]);
+    });
+    open_seven(&mut rig, &panel);
+    click(&mut rig, "gh-pr-file-a.txt");
+    let ws = rig.ws.clone();
+    rig.until("the review diff", |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().is_some_and(|t| t.0.read(cx).review().is_some()))
+    });
+    let tab: Entity<DiffTab> = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().unwrap().0);
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open(8, cx)));
+    idle(&mut rig, &panel, "#8", |p| p.details().is_some_and(|d| d.summary.number == 8) && p.threads().len() == 1);
+    let bodies =
+        tab.read_with(&rig.cx, |t, _| t.review().unwrap().threads().iter().map(|th| th.comments[0].body.clone()).collect::<Vec<_>>());
+    assert_eq!(bodies, ["Why upper case?"]);
+}
+
+#[gpui_kit::test]
+fn opening_another_project_resets_the_pull_request_panel(cx: &mut TestAppContext) {
+    let (mut rig, _gh, _git, panel) = open(cx, true);
+    open_seven(&mut rig, &panel);
+    let other = rig.dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.load_project(other.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the other project", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other"))));
+    rig.cx.run_until_parked();
+    panel.read_with(&rig.cx, |p, _| {
+        assert!(p.selected().is_none() && p.details().is_none() && p.list().is_empty());
+        assert!(p.repo().is_none(), "the repository of the old project is forgotten");
+    });
+}
