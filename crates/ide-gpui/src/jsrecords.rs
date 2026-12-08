@@ -119,8 +119,7 @@ impl RecordFilter {
     pub fn filter(&mut self, text: &str) -> String {
         let mut rest = std::mem::take(&mut self.held) + text;
         let mut out = String::new();
-        loop {
-            let Some(at) = rest.find(MARK) else { break };
+        while let Some(at) = rest.find(MARK) {
             out.push_str(&rest[..at]);
             match rest[at..].find('\n') {
                 Some(end) => rest = rest[at + end + 1..].to_owned(),

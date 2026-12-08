@@ -1511,12 +1511,8 @@ fn script_runner(script: &str) -> Option<JsRunner> {
     None
 }
 
-pub fn js_runner(file: &Path) -> Option<JsRunner> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    if text.contains("'node:test'") || text.contains("\"node:test\"") {
-        return Some(JsRunner::NodeTest);
-    }
-    let dir = package_dir(file)?;
+/// The runner a package names: its `test` script, else its test dependencies, else its runner config files.
+fn package_runner(dir: &Path) -> Option<JsRunner> {
     let json: serde_json::Value =
         std::fs::read_to_string(dir.join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok())?;
     if let Some(runner) = json["scripts"]["test"].as_str().and_then(script_runner) {
@@ -1531,18 +1527,42 @@ pub fn js_runner(file: &Path) -> Option<JsRunner> {
     let names: Vec<String> = std::fs::read_dir(dir)
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    let config = |prefix: &str| names.iter().any(|n| n.starts_with(prefix));
-    if config("vitest.config.") {
+    let config = |prefix: &str| names.iter().find(|n| n.starts_with(prefix));
+    // A Vite configuration configures Vitest when it has a `test` section.
+    let vite_test = config("vite.config.").is_some_and(|n| {
+        std::fs::read_to_string(dir.join(n)).is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("test:")))
+    });
+    if config("vitest.config.").is_some() || vite_test {
         Some(JsRunner::Vitest)
-    } else if config("jest.config.") {
+    } else if config("jest.config.").is_some() {
         Some(JsRunner::Jest)
-    } else if config(".mocharc") {
+    } else if config(".mocharc").is_some() {
         Some(JsRunner::Mocha)
     } else if dir.join("spec/support/jasmine.json").is_file() {
         Some(JsRunner::Jasmine)
     } else {
         None
     }
+}
+
+/// The package that runs a JavaScript test file and its runner: the file's own `node:test` import runs it from its
+/// package; otherwise the nearest package inside the project that names a runner (a workspace member without test
+/// dependencies of its own uses its workspace's).
+pub fn js_test_package(file: &Path, rel: &str) -> Option<(PathBuf, JsRunner)> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    if text.contains("'node:test'") || text.contains("\"node:test\"") {
+        return Some((package_dir(file)?.to_path_buf(), JsRunner::NodeTest));
+    }
+    let depth = if Path::new(rel).is_absolute() { usize::MAX } else { Path::new(rel).components().count() };
+    file.ancestors()
+        .skip(1)
+        .take(depth)
+        .filter(|d| d.join("package.json").is_file())
+        .find_map(|d| Some((d.to_path_buf(), package_runner(d)?)))
+}
+
+pub fn js_runner(file: &Path) -> Option<JsRunner> {
+    js_test_package(file, &file.to_string_lossy()).map(|(_, runner)| runner)
 }
 
 /// The name filter of a test or suite for the JS runners: its full name (describe chain and name, space separated)
@@ -1555,19 +1575,26 @@ pub fn js_name_pattern(target: &Target) -> String {
     if target.kind == Kind::Suite { format!("^{pattern}") } else { format!("^{pattern}$") }
 }
 
-/// The package's own binary of a tool (`node_modules/.bin`, also hoisted to a workspace's root), else `npx <tool>`.
+/// The package's own binary of a tool (`node_modules/.bin`, also hoisted to a workspace's root), else the package
+/// manager's exec (`npx`, `pnpm exec`, `yarn`, `bunx`).
 fn local_tool(dir: &Path, tool: &str) -> (String, Vec<String>) {
-    match dir.ancestors().map(|d| d.join("node_modules/.bin").join(tool)).find(|b| b.is_file()) {
-        Some(bin) => (bin.to_string_lossy().into_owned(), Vec::new()),
-        None => ("npx".into(), vec![tool.to_owned()]),
+    if let Some(bin) = dir.ancestors().map(|d| d.join("node_modules/.bin").join(tool)).find(|b| b.is_file()) {
+        return (bin.to_string_lossy().into_owned(), Vec::new());
+    }
+    match ide_core::project_roots::package_manager(dir) {
+        "pnpm" => ("pnpm".into(), vec!["exec".into(), tool.to_owned()]),
+        "yarn" => ("yarn".into(), vec![tool.to_owned()]),
+        "bun" => ("bunx".into(), vec![tool.to_owned()]),
+        _ => ("npx".into(), vec![tool.to_owned()]),
     }
 }
 
-/// A test or suite of a node:test, Mocha or Jasmine package: that runner on the file from the package folder, with
-/// its own name filter; the IDE's reporter (`jsrecords`) puts the results in the tree.
-fn js_records_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
-    let runner = js_runner(file)?;
-    let dir = package_dir(file)?;
+/// A JavaScript test or suite: its package's runner on the file, from the package folder with the path relative to
+/// it, selected with that runner's own name filter. node:test, Mocha and Jasmine report through the IDE's reporter
+/// (`jsrecords`); Jest and Vitest are read from their console output.
+fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    let (dir, runner) = js_test_package(file, rel)?;
+    let dir = dir.as_path();
     let script = file.strip_prefix(dir).ok()?.to_string_lossy().into_owned();
     let pattern = js_name_pattern(target);
     let mut env = BTreeMap::new();
@@ -1586,10 +1613,18 @@ fn js_records_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
             args.extend([script, format!("--filter={pattern}")]);
             (command, args, "jasmine")
         }
-        JsRunner::Jest | JsRunner::Vitest => return None,
+        JsRunner::Jest => {
+            let (command, mut args) = local_tool(dir, "jest");
+            args.extend([script, "-t".to_owned(), pattern]);
+            (command, args, "jest")
+        }
+        JsRunner::Vitest => {
+            let (command, mut args) = local_tool(dir, "vitest");
+            args.extend(["run".to_owned(), script, "-t".to_owned(), pattern]);
+            (command, args, "vitest")
+        }
     };
-    let mut extras = ide_run::RunExtras::default();
-    extras.test_runner = Some(name.to_owned());
+    let extras = ide_run::RunExtras { test_runner: Some(name.to_owned()), ..Default::default() };
     Some(RunConfig {
         id: format!("gutter:{rel}:{}", target.name),
         name: format!("Test {}", target.name),
@@ -1932,7 +1967,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             "ts" | "mts" | "cts" | "js" | "mjs" | "cjs" if is_script(target) => return script_config(target, file, rel),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
-                if let Some(config) = js_records_config(target, file, rel) {
+                if let Some(config) = js_test_config(target, file, rel) {
                     return Some(config);
                 }
                 let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
@@ -2993,6 +3028,54 @@ end
         assert_eq!((jasmine.command.as_str(), jasmine.args.clone()), ("npx", vec!["jasmine".to_owned(), "spec/cartSpec.js".into(), "--filter=^cart totals$".into()]));
         assert_eq!(run("own/test/c.test.js", 0).command, "node", "the file's own node:test import wins");
         assert!(find("web/test/helper.js", "export const x = 1;\n").is_empty(), "no test calls, no icons");
+    }
+
+    #[test]
+    fn jest_and_vitest_run_from_the_package_that_names_them_with_its_package_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "package.json",
+                r#"{"name": "top", "private": true, "workspaces": ["packages/*"], "devDependencies": {"jest": "^30"}}"#,
+            ),
+            ("node_modules/.bin/jest", ""),
+            ("packages/ui/package.json", r#"{"name": "@acme/ui"}"#),
+            ("packages/ui/src/button.test.js", "describe('button', () => {\n  test('clicks %s', () => {});\n});\n"),
+            ("apps/site/package.json", r#"{"name": "site", "packageManager": "pnpm@9.1.0"}"#),
+            ("apps/site/vite.config.js", "export default {\n  test: { environment: 'node' },\n};\n"),
+            ("apps/site/test/home.test.js", "describe('home', () => {\n  it('renders', () => {});\n});\n"),
+            ("tools/package.json", r#"{"scripts": {"test": "yarn vitest run"}, "packageManager": "yarn@4.2.0"}"#),
+            ("tools/a.spec.mjs", "test('works', () => {});\n"),
+        ];
+        for (rel, text) in files {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let run = |rel: &str, row: usize| {
+            let text = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+            config(&find(rel, &text)[row], &dir.path().join(rel), rel).unwrap()
+        };
+        let cwd =
+            |c: &RunConfig| c.cwd.as_ref().unwrap().0.strip_prefix(dir.path()).unwrap().to_string_lossy().into_owned();
+
+        // A workspace member without a runner of its own: the workspace's Jest, hoisted, from the root.
+        let jest = run("packages/ui/src/button.test.js", 1);
+        assert_eq!(jest.command, dir.path().join("node_modules/.bin/jest").to_string_lossy());
+        assert_eq!(jest.args, ["packages/ui/src/button.test.js", "-t", "^button clicks .*$"]);
+        assert_eq!((cwd(&jest), jest.is_test, jest.extras.test_runner.as_deref()), (String::new(), true, Some("jest")));
+        assert_eq!(crate::testtree::framework_of(&jest), Some(crate::testtree::Framework::Js));
+
+        // Vitest from a Vite configuration with a `test` section, not installed: the package manager runs it.
+        let vitest = run("apps/site/test/home.test.js", 0);
+        assert_eq!((vitest.command.as_str(), cwd(&vitest)), ("pnpm", "apps/site".to_owned()));
+        assert_eq!(vitest.args, ["exec", "vitest", "run", "test/home.test.js", "-t", "^home"]);
+        let yarn = run("tools/a.spec.mjs", 0);
+        assert_eq!(
+            (yarn.command.as_str(), yarn.args.clone()),
+            ("yarn", vec!["vitest".to_owned(), "run".into(), "a.spec.mjs".into(), "-t".into(), "^works$".into()])
+        );
+        assert_eq!(yarn.debug_adapter.as_deref(), Some("js-debug"));
     }
 
     #[test]
