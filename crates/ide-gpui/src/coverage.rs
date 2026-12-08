@@ -781,6 +781,17 @@ impl Render for CoveragePanel {
     }
 }
 
+/// The balloon text for a coverage tool `config` needs: what is missing and the command Install runs.
+pub fn missing_text(tool: &str, message: &str, install: Option<&ide_coverage::InstallCommand>) -> String {
+    match install {
+        Some(i) => {
+            let line = std::iter::once(i.command.as_str()).chain(i.args.iter().map(String::as_str)).collect::<Vec<_>>();
+            format!("{tool} is not installed. {message} Install runs: {}", line.join(" "))
+        }
+        None => format!("{tool} is not installed. {message}"),
+    }
+}
+
 /// Run with Coverage on `config`: the host's plan runs in the Run tool window; once it ends, its report becomes a suite.
 pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
     let backend = ws.backend().clone();
@@ -795,12 +806,11 @@ pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
                 w.notify(Level::Info, format!("Cannot run '{}' with coverage. {reason}", config.name), cx)
             }
             Ok(CoveragePrepared::MissingTool { tool, message, install }) => {
-                let line = install.map(|i| std::iter::once(i.command).chain(i.args).collect::<Vec<_>>().join(" "));
-                let text = match line {
-                    Some(line) => format!("{tool} is not installed. {message} Install it with: {line}"),
-                    None => format!("{tool} is not installed. {message}"),
-                };
-                w.notify(Level::Warning, text, cx)
+                let text = missing_text(&tool, &message, install.as_ref());
+                let install = install.map(|i| crate::toolprompt::install_config(&tool, i.command, i.args, i.cwd));
+                let again =
+                    std::rc::Rc::new(move |w: &mut Workspace, cx: &mut Context<Workspace>| run(w, config.clone(), cx));
+                crate::toolprompt::offer_install_then(w, text, install, None, again, cx)
             }
             Ok(CoveragePrepared::Ready { launch, report, .. }) => {
                 let (panel, weak) = (w.coverage(), cx.entity().downgrade());
