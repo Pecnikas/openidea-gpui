@@ -1874,3 +1874,109 @@ fn plugins_are_installed_from_a_marketplace_with_consent_and_project_their_serve
             .is_some_and(|c| !c.marketplaces.iter().any(|m| m.source == marketplace.source))
     });
 }
+
+fn automations(a: &AgentRig) -> Option<ide_agent::AutomationSnapshot> {
+    a.read(|p, _| p.automation_snapshot.clone().and_then(Result::ok))
+}
+
+fn task_said(p: &AgentPanel, task: &str, what: &str) -> bool {
+    p.entries.get(task).is_some_and(|e| replies(e).iter().any(|r| r.contains(what)))
+}
+
+/// #264: the Automations page offers starter templates while there are none; New Automation… creates a manual one in
+/// the project's checkout, and Run Now starts a task marked with the automation and its run, listed in Run History,
+/// whose Open Task shows it. In that task `/after 10s …` sends the message ten seconds later and the schedule goes;
+/// `/loop 1h …` lists a schedule whose Send Now sends it at once and Cancel Schedule removes it.
+#[gpui_kit::test]
+fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    click(a.cx(), "agent-automations");
+    a.wait("the automations", |p| p.automations_page.is_some() && matches!(p.automation_snapshot, Some(Ok(_))));
+    assert!(automations(&a).unwrap().automations.is_empty());
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-automations-template-0"));
+
+    // New Automation…: a manual one, in the project's own checkout.
+    click(a.cx(), "agent-automations-new");
+    a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automation-form-name");
+    a.cx().simulate_input("Echo check");
+    click(a.cx(), "agent-automation-form-prompt");
+    a.cx().simulate_input("echo automated");
+    click(a.cx(), "agent-automation-form-schedule-manual");
+    click(a.cx(), "agent-automation-form-local");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-automation-form-save");
+    a.wait("the automation", |p| {
+        p.automations_page.as_ref().is_some_and(|g| g.form.is_none())
+            && p.automation_snapshot.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.automations.len() == 1)
+    });
+    let auto = automations(&a).unwrap().automations[0].clone();
+    assert_eq!((auto.name.as_str(), auto.prompt.text.as_str()), ("Echo check", "echo automated"));
+    assert_eq!(auto.trigger, ide_agent::AutomationTrigger::Manual);
+    assert!(matches!(
+        auto.workspace,
+        ide_agent::AutomationWorkspace::Project { isolation: ide_agent::Isolation::Local, .. }
+    ));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("agent-automation-{}", auto.id)));
+
+    // Run Now: a task marked with the automation and its first run.
+    click(a.cx(), &format!("agent-automation-run-{}", auto.id));
+    a.wait("the automated task", |p| p.tasks.iter().any(|t| t.automation.is_some()));
+    let task = a.read(|p, _| p.tasks.iter().find(|t| t.automation.is_some()).cloned().unwrap());
+    let meta = task.automation.clone().unwrap();
+    assert_eq!((meta.automation_id.as_str(), meta.run_number), (auto.id.as_str(), 1));
+    a.wait("the run", |p| {
+        p.automation_snapshot.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.runs.len() == 1)
+    });
+    let run = automations(&a).unwrap().runs[0].clone();
+    assert_eq!(run.task_id.as_deref(), Some(task.id.as_str()));
+    click(a.cx(), "agent-automations-tab-runs");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("agent-automation-run-row-{}", run.id)));
+    click(a.cx(), &format!("agent-automation-open-{}", run.id));
+    a.wait("the task shown", |p| p.automations_page.is_none() && p.selected.as_deref() == Some(task.id.as_str()));
+    a.wait("the automated reply", |p| task_said(p, &task.id, "You said: automated"));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-automation-banner"));
+    a.settled("the automated turn");
+
+    // `/after 10s`: the message waits in the strip above the composer, then is sent, and the schedule goes.
+    a.send("/after 10s echo later");
+    a.wait("the schedule", |p| p.task_schedules().len() == 1);
+    let later = a.read(|p, _| p.task_schedules()[0].clone());
+    assert!(matches!(later.kind, ide_agent::SessionScheduleKind::SendLater { .. }));
+    assert_eq!(later.prompt.text, "echo later");
+    assert!(!a.read(|p, _| task_said(p, &task.id, "You said: later")), "not before its time");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-schedules"));
+    assert!(rig::shown(a.cx(), &format!("agent-schedule-{}", later.id)));
+    a.wait("the later message", |p| task_said(p, &task.id, "You said: later"));
+    a.wait("the schedule gone", |p| p.task_schedules().is_empty());
+    a.settled("the later turn");
+
+    // `/loop 1h`: Send Now sends it at once; Cancel Schedule removes it.
+    a.send("/loop 1h echo again");
+    a.wait("the loop", |p| p.task_schedules().len() == 1);
+    let looped = a.read(|p, _| p.task_schedules()[0].clone());
+    assert_eq!(looped.kind, ide_agent::SessionScheduleKind::Loop { interval_secs: 3600 });
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-schedule-run-{}", looped.id));
+    a.wait("the loop's message", |p| task_said(p, &task.id, "You said: again"));
+    a.settled("the loop's turn");
+    assert_eq!(a.read(|p, _| p.task_schedules().len()), 1, "a loop stays");
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-schedule-delete-{}", looped.id));
+    a.wait("the loop cancelled", |p| p.task_schedules().is_empty());
+
+    // `/automate` opens New Automation… with the prompt, in place of the task.
+    a.send("/automate echo nightly");
+    a.wait("the form", |p| p.selected.is_none() && p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    let prompt =
+        a.read(|p, cx| p.automations_page.as_ref().unwrap().form.as_ref().unwrap().prompt.read(cx).value().to_string());
+    assert_eq!(prompt, "echo nightly");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-automation-form"));
+}

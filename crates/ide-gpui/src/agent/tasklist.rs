@@ -282,6 +282,28 @@ impl AgentPanel {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(task.title.clone()))
+                    .when_some(task.automation.as_ref(), |d, meta| {
+                        let marker = format!("agent-task-automation-{}", task.id);
+                        d.child(
+                            div()
+                                .debug_selector(move || marker)
+                                .min_w_0()
+                                .max_w(px(160.))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .text_size(metrics::fs_small())
+                                .text_color(p.fg_secondary)
+                                .child(crate::icons::icon("clock", px(12.), cx))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(format!("{} #{}", meta.automation_name, meta.run_number)),
+                                ),
+                        )
+                    })
                     .when(unread, |d| {
                         let dot = format!("agent-unread-{}", task.id);
                         d.child(div().debug_selector(move || dot).size(px(6.)).rounded_full().bg(p.accent))

@@ -88,6 +88,8 @@ impl AgentPanel {
         self.after(
             call,
             move |this, commands: Vec<AgentCommand>, cx| {
+                let commands =
+                    if key.1.is_some() { super::automations::with_schedule_commands(commands) } else { commands };
                 let items = command_items(&commands, &query);
                 this.commands = Some((key, commands));
                 if this.completion_seq == seq {
