@@ -36,6 +36,16 @@ fn before(config: &mut RunConfig, id: &str) {
     });
 }
 
+/// Whether `meson setup build` may run on its own: `build/` is missing, empty or Meson's already, not another
+/// build system's (a CMake `build/`).
+fn may_set_up(root: &Path) -> bool {
+    let dir = root.join(BUILD_DIR);
+    match std::fs::read_dir(&dir) {
+        Ok(mut entries) => entries.next().is_none() || dir.join("meson-private").is_dir(),
+        Err(_) => true,
+    }
+}
+
 pub(super) fn detect(root: &Path, out: &mut Vec<RunConfig>) {
     if !is_project(root) {
         return;
@@ -50,7 +60,7 @@ pub(super) fn detect(root: &Path, out: &mut Vec<RunConfig>) {
         config(setup_id, "Meson Setup", "meson", "meson", &["setup", BUILD_DIR])
     };
     setup.extras.params.insert("buildDir".into(), BUILD_DIR.into());
-    if !configured {
+    if !configured && may_set_up(root) {
         setup.extras.params.insert(NEEDS_CONFIGURE.into(), "true".into());
     }
     out.push(setup);
@@ -119,6 +129,19 @@ pub fn is_build(config: &RunConfig) -> bool {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_cmake_build_directory_is_not_set_up_by_meson() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("meson.build"), "project('hello', 'c')\n").unwrap();
+        std::fs::create_dir(root.join("build")).unwrap();
+        std::fs::write(root.join("build/CMakeCache.txt"), "").unwrap();
+        let mut out = Vec::new();
+        detect(root, &mut out);
+        assert_eq!(out[0].id, "meson:setup");
+        assert!(!out[0].extras.params.contains_key(NEEDS_CONFIGURE));
+    }
 
     #[test]
     fn an_unconfigured_project_is_set_up_before_it_builds() {
