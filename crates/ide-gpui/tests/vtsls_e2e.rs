@@ -29,12 +29,30 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// A trusted project holding a copy of `fixtures/ts-app`; `None` without vtsls.
 fn ts_app(cx: &mut TestAppContext) -> Option<Rig> {
+    ts_app_with(cx, None)
+}
+
+/// [`ts_app`] with this `settings.toml`.
+fn ts_app_with(cx: &mut TestAppContext, settings: Option<&str>) -> Option<Rig> {
     if !has_vtsls() {
         eprintln!("vtsls is not on PATH: skipped");
         return None;
     }
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
-    let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        copy_dir(&fixture, project);
+        if let Some(settings) = settings {
+            // The imports of `src/index.ts` out of order, for the actions on save to sort.
+            let index = project.join("src/index.ts");
+            let text = std::fs::read_to_string(&index).unwrap();
+            let (cart, money) = (text.lines().next().unwrap(), text.lines().nth(1).unwrap());
+            let swapped = text.replacen(&format!("{cart}\n{money}\n"), &format!("{money}\n{cart}\n"), 1);
+            std::fs::write(&index, swapped).unwrap();
+            let config = project.parent().unwrap().join("config");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::write(config.join("settings.toml"), settings).unwrap();
+        }
+    });
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     Some(rig)
@@ -90,7 +108,11 @@ fn read(path: PathBuf) -> String {
 /// `src/index.ts` open once its project is loaded: until then vtsls' syntax server answers alone, from the one file
 /// (a definition is the import), so this waits for the semantic error the fixture has (`unusedHelper` is never read).
 fn index_ready(cx: &mut TestAppContext) -> Option<(Rig, Entity<DocView>)> {
-    let mut rig = ts_app(cx)?;
+    index_ready_with(cx, None)
+}
+
+fn index_ready_with(cx: &mut TestAppContext, settings: Option<&str>) -> Option<(Rig, Entity<DocView>)> {
+    let mut rig = ts_app_with(cx, settings)?;
     let view = open(&mut rig, "src/index.ts");
     ready(&mut rig, &view, ide_core::Pos::new(1, 10));
     let path = view.read_with(&rig.cx, |v, _| v.path.clone());
@@ -250,6 +272,36 @@ fn optimize_imports_removes_an_unused_import(cx: &mut TestAppContext) {
     let view2 = view.clone();
     wait_for(&mut rig, "the unused import to go", 30, move |rig| !text(rig, &view2).contains("readFileSync"));
     assert!(text(&rig, &view).contains("import { cents, formatMoney } from \"./money.ts\";"));
+}
+
+/// Tools › Actions on Save › Optimize Imports in a TS file: the unused import goes first, then the rest are sorted,
+/// before the file is written.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn saving_with_optimize_imports_on_sorts_and_drops_unused_imports(cx: &mut TestAppContext) {
+    let settings = "[actionsOnSave]\noptimizeImports = true\n";
+    let Some((mut rig, view)) = index_ready_with(cx, Some(settings)) else { return };
+    type_line_after(
+        &mut rig,
+        &view,
+        "import { cents, formatMoney } from \"./money.ts\";",
+        "import { readFileSync } from \"node:fs\";",
+    );
+    let (path, before) = view.read_with(&rig.cx, |v, cx| (v.path.clone(), v.text(cx)));
+    let imports = |text: &str| text.lines().filter(|l| l.starts_with("import ")).map(str::to_owned).collect::<Vec<_>>();
+    let sorted =
+        ["import { Cart, type Product } from \"./cart.ts\";", "import { cents, formatMoney } from \"./money.ts\";"];
+    assert_eq!(imports(&before).len(), 3, "{before}");
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let p = path.clone();
+    wait_for(&mut rig, "the unused import", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&p).iter().any(|d| d.message.contains("readFileSync")))
+    });
+    let on_disk = read(path.clone());
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.save(cx)));
+    wait_for(&mut rig, "the saved file", 60, |_| read(path.clone()) != on_disk);
+    let saved = read(path);
+    assert_eq!(imports(&saved), sorted, "{saved}");
 }
 
 #[gpui_kit::test]
