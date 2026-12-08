@@ -53,7 +53,16 @@ impl Git {
     }
 
     pub fn load_remotes(&self, cx: &App) -> Task<IdeResult<Vec<Remote>>> {
-        self.backend.call(cx, |host, w| async move { vcs::vcs_remotes(&host, &w, None).await })
+        self.backend.call(cx, |host, w| async move {
+            let mut remotes = vcs::vcs_remotes(&host, &w, None).await?;
+            for r in &mut remotes {
+                let key = format!("remote.{}.url", r.name);
+                if let Some(raw) = vcs::vcs_config_get(&host, &w, None, key).await.ok().flatten() {
+                    r.url = raw;
+                }
+            }
+            Ok(remotes)
+        })
     }
 
     /// Applies one Manage Remotes edit; the branches are read again after it, as remote-tracking ones may change.

@@ -38,6 +38,10 @@ pub struct ShareForm {
     pub remote: String,
     /// The message of the initial commit, when the branch has no commit yet.
     pub message: String,
+    /// The files of the initial commit the user confirmed.
+    pub files: Option<Vec<ide_core::IpcPath>>,
+    /// The repository an earlier try created, when that try failed after it.
+    pub resume: Option<RemoteRepo>,
 }
 
 impl ShareForm {
@@ -52,40 +56,151 @@ impl Git {
         self.remotes.iter().find(|r| forge.repo_of_remote(r.resolved_url.as_deref().unwrap_or(&r.url)).is_some())
     }
 
-    /// Creates the repository and pushes the project to it; the repository when done.
+    /// Creates the repository and pushes the project to it; the repository when done. A failure after the
+    /// repository was created returns it too, so the next try can continue from there.
     pub fn share(
         &mut self,
         forge: Arc<dyn Forge>,
         form: ShareForm,
         cx: &mut Context<Self>,
-    ) -> Task<IdeResult<RemoteRepo>> {
-        let Some(root) = self.key.clone() else { return Task::ready(Err(IdeError::invalid("No project is open"))) };
+    ) -> Task<Result<RemoteRepo, (IdeError, Option<RemoteRepo>)>> {
+        let Some(root) = self.key.clone() else {
+            return Task::ready(Err((IdeError::invalid("No project is open"), None)));
+        };
+        let init = !matches!(self.repo, super::RepoState::Repo) && form.files.is_none();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let mut created = form.resume.clone();
+            let result = share_steps(&host, &w, root, init, forge, &form, &mut created).await;
+            Ok(result.map_err(|e| (e, created)))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await.map_err(|e| (e, None)).and_then(|r| r);
+            this.update(cx, |this, cx| this.refresh(cx)).ok();
+            result
+        })
+    }
+
+    /// Checks the name, creates the local repository when there is none and lists the files the initial commit
+    /// would hold (none when the branch has a commit already), without committing anything. Whether this call made
+    /// the `.git` folder comes back with the files.
+    pub fn share_files(
+        &mut self,
+        forge: Arc<dyn Forge>,
+        form: ShareForm,
+        cx: &mut Context<Self>,
+    ) -> Task<(bool, IdeResult<Vec<String>>)> {
+        let Some(root) = self.key.clone() else {
+            return Task::ready((false, Err(IdeError::invalid("No project is open"))));
+        };
         let init = !matches!(self.repo, super::RepoState::Repo);
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let full = form.full_name();
-            let (check, account) = (forge.clone(), form.account.clone());
-            let exists = ide_host::ops::blocking(move || check.repo_exists(&account, &full)).await?;
-            if exists {
-                return Err(IdeError::invalid(format!("Repository {} already exists", form.full_name())));
-            }
-            if init {
-                vcs::vcs_init(&host, &w, root.clone()).await?;
-            }
-            let branch = vcs::vcs_branch_info(&host, &w, None).await?;
-            let head = branch.head.clone().ok_or_else(|| IdeError::invalid("Check out a branch first"))?;
-            if branch.head_commit.is_none() {
-                let files: Vec<ide_core::IpcPath> = ide_host::ops::vcs::vcs_status(&host, &w)
-                    .await?
-                    .into_iter()
-                    .filter(|f| f.unstaged == Some(ChangeKind::Untracked) || f.staged == Some(ChangeKind::Added))
-                    .map(|f| f.path)
-                    .collect();
-                if files.is_empty() {
-                    return Err(IdeError::invalid("The project has no files to commit"));
-                }
-                let options = CommitOptions { run_hooks: true, stage: files, ..Default::default() };
-                vcs::vcs_commit(&host, &w, None, form.message.trim().to_owned(), options).await?;
-            }
+            let mut made = false;
+            let result = list_files(&host, &w, root, init, forge, &form, &mut made).await;
+            Ok((made, result))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await.unwrap_or_else(|e| (false, Err(e)));
+            this.update(cx, |this, cx| this.refresh(cx)).ok();
+            result
+        })
+    }
+}
+
+async fn list_files(
+    host: &ide_host::Host,
+    w: &str,
+    root: PathBuf,
+    init: bool,
+    forge: Arc<dyn Forge>,
+    form: &ShareForm,
+    made: &mut bool,
+) -> IdeResult<Vec<String>> {
+    let full = form.full_name();
+    let account = form.account.clone();
+    let exists = ide_host::ops::blocking(move || forge.repo_exists(&account, &full)).await?;
+    if exists {
+        return Err(IdeError::invalid(format!("Repository {} already exists", form.full_name())));
+    }
+    if init {
+        let existed = root.join(".git").exists();
+        vcs::vcs_init(host, w, root.clone()).await?;
+        *made = !existed;
+    }
+    check_root(host, w, &root).await?;
+    let branch = vcs::vcs_branch_info(host, w, None).await?;
+    branch.head.ok_or_else(|| IdeError::invalid("Check out a branch first"))?;
+    if branch.head_commit.is_some() {
+        return Ok(Vec::new());
+    }
+    let files: Vec<String> = ide_host::ops::vcs::vcs_status(host, w)
+        .await?
+        .into_iter()
+        .filter(|f| f.unstaged == Some(ChangeKind::Untracked) || f.staged == Some(ChangeKind::Added))
+        .map(|f| f.path.0.display().to_string())
+        .collect();
+    if files.is_empty() {
+        return Err(IdeError::invalid("The project has no files to commit"));
+    }
+    Ok(files)
+}
+
+async fn check_root(host: &ide_host::Host, w: &str, root: &std::path::Path) -> IdeResult<()> {
+    let roots = vcs::vcs_roots(host, w).await?;
+    let Some(primary) = roots.first().map(|r| r.root.0.clone()) else { return Ok(()) };
+    let same = |a: &std::path::Path, b: &std::path::Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
+    if same(&primary, root) {
+        return Ok(());
+    }
+    Err(IdeError::invalid(format!(
+        "The project folder is inside the repository {}. Open that folder to share the whole repository.",
+        primary.display()
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn share_steps(
+    host: &ide_host::Host,
+    w: &str,
+    root: PathBuf,
+    init: bool,
+    forge: Arc<dyn Forge>,
+    form: &ShareForm,
+    created: &mut Option<RemoteRepo>,
+) -> IdeResult<RemoteRepo> {
+    if created.is_none() {
+        let full = form.full_name();
+        let (check, account) = (forge.clone(), form.account.clone());
+        let exists = ide_host::ops::blocking(move || check.repo_exists(&account, &full)).await?;
+        if exists {
+            return Err(IdeError::invalid(format!("Repository {} already exists", form.full_name())));
+        }
+    }
+    if init {
+        vcs::vcs_init(host, w, root.clone()).await?;
+    }
+    check_root(host, w, &root).await?;
+    let branch = vcs::vcs_branch_info(host, w, None).await?;
+    let head = branch.head.clone().ok_or_else(|| IdeError::invalid("Check out a branch first"))?;
+    if branch.head_commit.is_none() {
+        let Some(confirmed) = form.files.clone().filter(|f| !f.is_empty()) else {
+            return Err(IdeError::invalid("Review the files of the initial commit first"));
+        };
+        let status = ide_host::ops::vcs::vcs_status(host, w).await?;
+        let staged = status.iter().filter(|f| f.staged == Some(ChangeKind::Added));
+        if staged.clone().any(|f| !confirmed.contains(&f.path)) {
+            return Err(IdeError::invalid("The staged files changed since they were listed. Share again to review them."));
+        }
+        let stage: Vec<ide_core::IpcPath> = status
+            .iter()
+            .filter(|f| f.unstaged == Some(ChangeKind::Untracked) && confirmed.contains(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        let options = CommitOptions { run_hooks: true, stage, ..Default::default() };
+        vcs::vcs_commit(host, w, None, form.message.trim().to_owned(), options).await?;
+    }
+    let repo = match created.clone() {
+        Some(repo) => repo,
+        None => {
             let (create, new) = (forge.clone(), form.clone());
             let repo = ide_host::ops::blocking(move || {
                 let repo = crate::forge::NewRepo {
@@ -97,33 +212,37 @@ impl Git {
                 create.create_repository(&new.account, &repo)
             })
             .await?;
-            let remote = form.remote.trim().to_owned();
-            vcs::vcs_edit_remote(
-                &host,
-                &w,
-                None,
-                RemoteEdit::Add { name: remote.clone(), url: repo.clone_url.clone() },
-            )
-            .await?;
-            let push = RemoteOp::PushBranch {
-                branch: head.clone(),
-                revision: None,
-                force_with_lease: false,
-                target: Some(head),
-                remote: Some(remote),
-                force: false,
-                set_upstream: true,
-                no_verify: false,
-            };
-            vcs::vcs_remote(&host, &w, None, RequestId::next(), push, Channel::new(|_| {}), None).await?;
-            Ok(repo)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| this.refresh(cx)).ok();
-            result
-        })
+            *created = Some(repo.clone());
+            repo
+        }
+    };
+    let remote = form.remote.trim().to_owned();
+    let existing = vcs::vcs_config_get(host, w, None, format!("remote.{remote}.url")).await.ok().flatten();
+    match existing {
+        None => {
+            vcs::vcs_edit_remote(host, w, None, RemoteEdit::Add { name: remote.clone(), url: repo.clone_url.clone() })
+                .await?;
+        }
+        Some(url) if url == repo.clone_url => {}
+        Some(url) => {
+            return Err(IdeError::invalid(format!(
+                "Remote {remote} points to {url}, not to {}. Remove it or pick another remote name.",
+                repo.clone_url
+            )));
+        }
     }
+    let push = RemoteOp::PushBranch {
+        branch: head.clone(),
+        revision: None,
+        force_with_lease: false,
+        target: Some(head),
+        remote: Some(remote),
+        force: false,
+        set_upstream: true,
+        no_verify: false,
+    };
+    vcs::vcs_remote(host, w, None, RequestId::next(), push, Channel::new(|_| {}), None).await?;
+    Ok(repo)
 }
 
 /// The Share dialog: account, owner, name, visibility, remote, description and the initial commit's message.
@@ -143,6 +262,10 @@ pub struct ShareDialog {
     sharing: bool,
     error: Option<String>,
     shared: Option<RemoteRepo>,
+    files: Option<Vec<String>>,
+    init_root: Option<PathBuf>,
+    started: bool,
+    resume: Option<RemoteRepo>,
     task: Option<Task<()>>,
 }
 
@@ -221,6 +344,10 @@ impl ShareDialog {
             sharing: false,
             error: None,
             shared: None,
+            files: None,
+            init_root: None,
+            started: false,
+            resume: None,
             task: None,
         };
         this.load(None, cx);
@@ -241,6 +368,14 @@ impl ShareDialog {
 
     pub fn shared(&self) -> Option<&RemoteRepo> {
         self.shared.as_ref()
+    }
+
+    pub fn files(&self) -> Option<&[String]> {
+        self.files.as_deref()
+    }
+
+    pub fn resuming(&self) -> bool {
+        self.resume.is_some()
     }
 
     pub fn owners(&self) -> &[String] {
@@ -310,7 +445,8 @@ impl ShareDialog {
             return Some(p.into());
         }
         let existing: Vec<String> = self.git.read(cx).remotes.iter().map(|r| r.name.clone()).collect();
-        if let Some(p) = super::remote_problem(&self.remote.read(cx).value(), &existing) {
+        let existing: &[String] = if self.resume.is_some() { &[] } else { &existing };
+        if let Some(p) = super::remote_problem(&self.remote.read(cx).value(), existing) {
             return Some(p);
         }
         if self.accounts.is_empty() {
@@ -330,6 +466,8 @@ impl ShareDialog {
             description: self.description.read(cx).value().trim().to_owned(),
             remote: self.remote.read(cx).value().trim().to_owned(),
             message: self.message.read(cx).value().trim().to_owned(),
+            files: self.files.as_ref().map(|f| f.iter().map(|p| ide_core::IpcPath(p.into())).collect()),
+            resume: self.resume.clone(),
         })
     }
 
@@ -347,7 +485,34 @@ impl ShareDialog {
             self.error = Some("Enter the message of the initial commit".into());
             return cx.notify();
         }
+        let git = self.git.read(cx);
+        let initial = self.resume.is_none()
+            && self.files.is_none()
+            && (!matches!(git.repo, super::RepoState::Repo)
+                || git.info.as_ref().is_some_and(|i| i.head_commit.is_none()));
         (self.sharing, self.error) = (true, None);
+        if initial {
+            let root = git.key.clone();
+            let task = self.git.update(cx, |g, cx| g.share_files(self.forge.clone(), form, cx));
+            self.task = Some(cx.spawn_in(window, async move |this, cx| {
+                let (made, result) = task.await;
+                this.update_in(cx, |this, _, cx| {
+                    this.sharing = false;
+                    if made {
+                        this.init_root = root;
+                    }
+                    match result {
+                        Ok(files) if !files.is_empty() => this.files = Some(files),
+                        Ok(_) => {}
+                        Err(e) => this.error = Some(e.message),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
+            return cx.notify();
+        }
+        self.started = true;
         let task = self.git.update(cx, |g, cx| g.share(self.forge.clone(), form, cx));
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -359,13 +524,24 @@ impl ShareDialog {
                         cx.emit(ShareEvent::Shared(repo));
                         window.close_dialog(cx);
                     }
-                    Err(e) => this.error = Some(e.message),
+                    Err((e, created)) => {
+                        this.resume = created.or(this.resume.take());
+                        this.error = Some(e.message);
+                    }
                 }
                 cx.notify();
             })
             .ok();
         }));
         cx.notify();
+    }
+}
+
+impl Drop for ShareDialog {
+    fn drop(&mut self) {
+        if let Some(root) = self.init_root.take().filter(|_| !self.started) {
+            std::fs::remove_dir_all(root.join(".git")).ok();
+        }
     }
 }
 
@@ -443,6 +619,28 @@ impl Render for ShareDialog {
             .child(field("Remote:", &self.remote))
             .child(field("Description:", &self.description))
             .when(initial, |d| d.child(field("Initial commit:", &self.message)))
+            .when_some(self.files.clone(), |d, files| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_size(metrics::fs_small())
+                        .child(div().text_color(p.fg_secondary).child(format!(
+                            "{} files will be committed and pushed. Share again to continue:",
+                            files.len()
+                        )))
+                        .child(
+                            div().id("share-files").max_h(px(160.)).overflow_y_scroll().children(
+                                files.into_iter().enumerate().map(|(i, f)| {
+                                    div()
+                                        .debug_selector(move || format!("share-file-{i}"))
+                                        .text_color(p.fg_muted)
+                                        .child(f)
+                                }),
+                            ),
+                        ),
+                )
+            })
             .child(
                 div()
                     .min_h(px(20.))

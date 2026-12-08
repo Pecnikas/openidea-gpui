@@ -184,6 +184,13 @@ fn push_tags_all_and_push_to_another_remote(cx: &mut TestAppContext) {
             s.set_options(true, true, false, false, cx);
             s.set_all_tags(true, cx);
             s.set_remote("second".into(), cx);
+        })
+    });
+    rig.until("the commits for second", |cx| {
+        sync.read_with(cx, |s, _| !s.counting() && s.plan().is_some_and(|p| p.commits.len() == 2))
+    });
+    rig.cx.update(|window, cx| {
+        sync.update(cx, |s, cx| {
             s.run_push(window, cx);
         })
     });
@@ -197,4 +204,17 @@ fn push_tags_all_and_push_to_another_remote(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the tag push", |_| true);
     rig.cx.run_until_parked();
     assert_eq!(git_cli(&origin, &["tag"]).trim(), "light");
+}
+
+#[gpui_kit::test]
+fn manage_remotes_shows_the_configured_url_not_the_expanded_one(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, _origin) = repo(&mut rig);
+    git_cli(&dir, &["config", "url.https://token@example.com/.insteadOf", "short:"]);
+    git_cli(&dir, &["remote", "add", "shorty", "short:me/app.git"]);
+    refresh(&mut rig, &git);
+    let d = dialog(&mut rig, &git);
+    rig.until("the remotes", |cx| d.read_with(cx, |d, _| d.remotes().iter().any(|r| r.name == "shorty")));
+    let url = d.read_with(&rig.cx, |d, _| d.remotes().iter().find(|r| r.name == "shorty").unwrap().url.clone());
+    assert_eq!(url, "short:me/app.git");
 }

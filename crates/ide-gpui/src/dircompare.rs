@@ -5,6 +5,7 @@
 use crate::backend::Backend;
 use crate::difftab::DiffTab;
 use crate::git::Git;
+use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::base::actions::Confirm;
@@ -212,8 +213,11 @@ impl DirCompareDialog {
         let (left, right) = (self.left.join(&row.path), self.right.join(&row.path));
         let (read_left, read_right) = (row.status != Status::RightOnly, row.status != Status::LeftOnly);
         let task = self.backend.call(cx, move |host, w| async move {
-            let old = if read_left { fs_ops::fs_read_text(&host, &w, left).await? } else { String::new() };
-            let new = if read_right { fs_ops::fs_read_text(&host, &w, right).await? } else { String::new() };
+            let read = |path: PathBuf| async move {
+                ide_host::ops::blocking(move || Ok(ide_vfs::load_text(&path)?.text)).await
+            };
+            let old = if read_left { read(left).await? } else { String::new() };
+            let new = if read_right { read(right).await? } else { String::new() };
             Ok((old, new))
         });
         let path = if read_right { self.right.join(&row.path) } else { self.left.join(&row.path) };
@@ -246,6 +250,31 @@ impl DirCompareDialog {
                 Status::RightOnly => !to_right,
                 Status::Equal => false,
             }
+    }
+
+    /// Copy to Right / Left: asks first when it replaces an entry of the other side.
+    pub fn ask_copy(&mut self, to_right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_copy(to_right) {
+            return;
+        }
+        let Some(row) = self.selected.and_then(|i| self.rows.get(i)).cloned() else { return };
+        if row.status != Status::Different {
+            return self.copy(to_right, cx);
+        }
+        let (from, to) = if to_right { ("left", "right") } else { ("right", "left") };
+        let dialog = cx.entity();
+        let prompt = Prompt {
+            title: format!("Replace {} on the {to}?", row.name()),
+            body: format!("{} on the {to} is replaced by the one on the {from}; this cannot be undone.", row.path),
+            input: None,
+            choices: vec![
+                Choice::new("Replace", move |_, _, cx| dialog.update(cx, |d, cx| d.copy(to_right, cx))).danger(),
+                Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
     }
 
     /// Copies the selected entry over to the other side, replacing what is there, then compares again.
@@ -369,7 +398,7 @@ impl Render for DirCompareDialog {
                                 .small()
                                 .label("Copy to Right")
                                 .disabled(!to_right)
-                                .on_click(cx.listener(|this, _, _, cx| this.copy(true, cx))),
+                                .on_click(cx.listener(|this, _, window, cx| this.ask_copy(true, window, cx))),
                         ),
                     )
                     .child(
@@ -378,7 +407,7 @@ impl Render for DirCompareDialog {
                                 .small()
                                 .label("Copy to Left")
                                 .disabled(!to_left)
-                                .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx))),
+                                .on_click(cx.listener(|this, _, window, cx| this.ask_copy(false, window, cx))),
                         ),
                     )
                     .children(status.map(|(color, text)| {

@@ -51,7 +51,7 @@ pub enum Sort {
     Modified,
 }
 
-mod cmd {
+pub mod cmd {
     pub const NEW_FILE: usize = 0;
     pub const NEW_DIR: usize = 1;
     pub const CUT: usize = 2;

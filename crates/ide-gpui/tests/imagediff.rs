@@ -212,3 +212,26 @@ fn a_commit_shows_its_image_change(cx: &mut TestAppContext) {
     let (_, images) = pictures(&mut rig, tab);
     assert_eq!(sizes(&rig, &images), (Some((200, 100)), Some((300, 200))));
 }
+
+#[gpui_kit::test]
+fn switching_from_an_image_to_a_text_file_drops_the_pictures(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let logo = dir.join("logo.png");
+    std::fs::write(&logo, blue()).unwrap();
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-qm", "both"]);
+    let ws = rig.ws.downgrade();
+    let chain = vec![ChainFile { path: logo, old: None }, ChainFile { path: dir.join("a.txt"), old: None }];
+    let tab = rig.cx.update(|_, cx| {
+        let tab = cx.new(|cx| DiffTab::between(git.clone(), ws, chain, 0, "HEAD~1".into(), "HEAD".into(), cx));
+        rig.ws.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.open_diff(tab.clone(), cx)));
+        tab
+    });
+    let (tab, _) = pictures(&mut rig, tab);
+    rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.show_file(1, cx)));
+    let probe = tab.clone();
+    rig.until("the text diff", |cx| probe.read_with(cx, |t, _| !t.is_loading()));
+    assert!(tab.read_with(&rig.cx, |t, _| t.images().is_none()), "no picture under the text file");
+}

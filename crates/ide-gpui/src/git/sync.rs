@@ -34,6 +34,7 @@ pub struct SyncDialog {
     target: Entity<InputState>,
     focus: FocusHandle,
     generation: u64,
+    counting: bool,
     task: Option<Task<()>>,
 }
 
@@ -54,6 +55,7 @@ impl SyncDialog {
             target,
             focus: cx.focus_handle(),
             generation: 0,
+            counting: false,
             task: None,
         }
     }
@@ -82,7 +84,7 @@ impl SyncDialog {
 
     pub fn open_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = Some(Mode::Push);
-        (self.plan, self.error) = (None, None);
+        (self.plan, self.error, self.counting) = (None, None, false);
         (self.tags, self.all_tags, self.hooks, self.force, self.remote) = (false, false, true, false, None);
         self.generation += 1;
         let generation = self.generation;
@@ -126,8 +128,35 @@ impl SyncDialog {
     }
 
     pub fn set_remote(&mut self, remote: String, cx: &mut Context<Self>) {
-        self.remote = Some(remote);
+        self.remote = Some(remote.clone());
+        let Some(plan) = &self.plan else { return cx.notify() };
+        let target = self.target.read(cx).value().trim().to_owned();
+        let target = if target.is_empty() { plan.target.clone() } else { target };
+        self.generation += 1;
+        let generation = self.generation;
+        self.counting = true;
+        let read = self.git.read(cx).outgoing(remote, target, cx);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                this.counting = false;
+                match (result, this.plan.as_mut()) {
+                    (Ok(commits), Some(plan)) => plan.commits = commits,
+                    (Err(e), _) => this.error = Some(e.message),
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
         cx.notify();
+    }
+
+    pub fn counting(&self) -> bool {
+        self.counting
     }
 
     /// The remote the push goes to.
@@ -137,7 +166,7 @@ impl SyncDialog {
 
     /// Pushes with the chosen options and closes.
     pub fn run_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(plan) = self.plan.clone() else { return };
+        let Some(plan) = self.plan.clone().filter(|_| !self.counting) else { return };
         let target = self.target.read(cx).value().trim().to_owned();
         let options = PushOptions {
             tags: self.tags.then_some(if self.all_tags { PushTags::All } else { PushTags::CurrentBranch }),
