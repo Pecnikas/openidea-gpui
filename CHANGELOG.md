@@ -58,6 +58,7 @@ Language support, Git and GitLab, Settings, mobile and C/C++ tooling for the nat
 - Settings and Workbench: settings sync, project scope, keymap, list fields, editor font size, Vim engine, Presentation mode, toolbar dialog and dialogs in Zen modes (#359, #363).
 - Integrations: database, MCP and trust dialogs, deployment secrets, plugin consent, workspace, notebooks, Run Anything and Remote Host (#357, #358).
 - Single instance, recovered files, Save As, encodings and macOS signing entitlements (#364).
+- Swift: with Swift 6.3 and later, Build no longer lists the build tool's "failed with a nonzero exit code" and "Build failed" lines as errors of their own next to the compiler's errors.
 
 ### Removed
 
