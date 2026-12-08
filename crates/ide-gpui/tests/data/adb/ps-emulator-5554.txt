@@ -1,0 +1,6 @@
+PID NAME
+    1 init
+  412 system_server
+ 4242 com.example.app
+ 4290 com.example.app:remote
+ 5120 com.android.chrome

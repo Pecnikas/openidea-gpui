@@ -16,8 +16,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_android::{AndroidDevice, BootedSimulator, LogcatLevel, LogcatLine};
 use ide_core::CancellationToken;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 actions!(logcat, [OlderFilter, NewerFilter]);
 
@@ -26,6 +28,8 @@ pub const MAX_LINES: usize = 20_000;
 /// Filters remembered, newest first.
 const MAX_HISTORY: usize = 20;
 const HISTORY_KEY: &str = "logcatFilters";
+/// How often the device's process table is read again while a `package:` filter is on: a restarted app gets a new pid.
+const PROCESSES_EVERY: Duration = Duration::from_secs(2);
 
 /// The levels the filter offers as a minimum, least severe first.
 pub const LEVELS: [LogcatLevel; 6] = [
@@ -162,6 +166,13 @@ pub struct LogcatPanel {
     /// Where ↑/↓ are in the history, and the text typed before it; `None` while the box holds typed text.
     browse: Option<(usize, String)>,
     history_menu: Option<Point<Pixels>>,
+    /// pid → process name on the watched device, while a `package:` filter needs it.
+    processes: HashMap<i32, String>,
+    processes_task: Option<Task<()>>,
+    /// The open project, and the application ids of its Android modules (`package:mine`).
+    root: Option<PathBuf>,
+    mine: Vec<String>,
+    mine_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -208,6 +219,11 @@ impl LogcatPanel {
             history,
             browse: None,
             history_menu: None,
+            processes: HashMap::new(),
+            processes_task: None,
+            root: None,
+            mine: Vec::new(),
+            mine_task: None,
             _subscriptions: subscriptions,
         }
     }
@@ -250,7 +266,73 @@ impl LogcatPanel {
     fn query_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.filter_text(cx);
         self.compiled = query::compile(&text);
+        self.watch_processes(cx);
         self.refilter(cx);
+    }
+
+    /// The project whose application ids `package:mine` stands for.
+    pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.root == root {
+            return;
+        }
+        self.root = root.clone();
+        self.mine.clear();
+        let Some(root) = root else { return };
+        let ids = cx.background_spawn(async move {
+            let mut ids: Vec<String> =
+                crate::android::app_modules(&root).iter().filter_map(|m| m.package().map(str::to_owned)).collect();
+            ids.dedup();
+            ids
+        });
+        self.mine_task = Some(cx.spawn(async move |this, cx| {
+            let ids = ids.await;
+            this.update(cx, |this, cx| {
+                this.mine = ids;
+                if this.compiled.uses_package {
+                    this.refilter(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// The application ids `package:mine` stands for.
+    pub fn mine(&self) -> &[String] {
+        &self.mine
+    }
+
+    pub fn processes(&self) -> &HashMap<i32, String> {
+        &self.processes
+    }
+
+    /// Reads the device's process table now and every few seconds while a `package:` filter is on; stops otherwise.
+    fn watch_processes(&mut self, cx: &mut Context<Self>) {
+        let serial = self.serial.clone().filter(|s| simulator_udid(s).is_none());
+        let Some(serial) = serial.filter(|_| self.compiled.uses_package) else {
+            self.processes_task = None;
+            return;
+        };
+        if self.processes_task.is_some() {
+            return;
+        }
+        self.processes_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let who = serial.clone();
+                let read = cx.background_spawn(async move { ide_android::processes(&who) }).await;
+                let changed = this.update(cx, |this, cx| {
+                    let Ok(list) = read else { return };
+                    let table: HashMap<i32, String> = list.into_iter().collect();
+                    if table != this.processes {
+                        this.processes = table;
+                        this.refilter(cx);
+                    }
+                });
+                if changed.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(PROCESSES_EVERY).await;
+            }
+        }));
     }
 
     /// Keeps the filter in the box in the history (Enter, or picking one from the history).
@@ -406,8 +488,11 @@ impl LogcatPanel {
         self.serial = serial.clone();
         self.stream = None;
         self.status = Status::Idle;
+        self.processes.clear();
+        self.processes_task = None;
         if let Some(serial) = serial {
             self.start(serial, cx);
+            self.watch_processes(cx);
         }
         cx.notify();
     }
@@ -497,7 +582,8 @@ impl LogcatPanel {
 
     /// Whether a line passes the filters of the window.
     fn passes(&self, line: &LogcatLine) -> bool {
-        query::at_least(line.level, self.level) && self.compiled.test(line)
+        let lookup = query::Lookup { processes: Some(&self.processes), mine: &self.mine };
+        query::at_least(line.level, self.level) && self.compiled.test(line, &lookup)
     }
 
     /// Shows the lines that pass the filters again, after a filter changed.

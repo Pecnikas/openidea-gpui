@@ -1,7 +1,7 @@
 #!/bin/sh
 # A stand-in for adb in the tests: answers from the recorded output next to it and logs every call to `calls`.
 # `logcat` prints `logcat-<serial>.txt`, then keeps running like a real stream until it is killed;
-# with `logcat-<serial>.exit` it prints that file to stderr and fails instead.
+# with `logcat-<serial>.exit` it prints that file to stderr and fails instead. `shell ps` prints `ps-<serial>.txt`.
 dir=$(dirname "$0")
 echo "$*" >> "$dir/calls"
 serial=
@@ -19,6 +19,12 @@ case "$1" in
       exit 1
     fi
     exec sleep 600
+    ;;
+  shell)
+    case "$*" in
+      "shell ps -A -o PID,NAME") cat "$dir/ps-$serial.txt" ;;
+      *) echo "fake adb: unexpected shell command: $*" >&2; exit 1 ;;
+    esac
     ;;
   *)
     echo "fake adb: unexpected arguments: $*" >&2

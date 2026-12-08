@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Rig, rig};
+use common::{Rig, rig, rig_with};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use ide_android::{LogcatLevel, LogcatLine};
 use ide_gpui::logcat::{LogcatPanel, MAX_LINES, Status};
@@ -340,4 +340,48 @@ fn booted_simulators_join_the_picker_and_their_log_reads_like_logcat(cx: &mut Te
         Some("adb was not found".to_owned())
     );
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.serial().map(str::to_owned)), None);
+}
+
+#[gpui_kit::test]
+fn a_package_filter_keeps_the_lines_of_that_apps_processes(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig_with(
+        cx,
+        &[
+            ("settings.gradle.kts", b"include(\":app\")\n"),
+            (
+                "app/build.gradle.kts",
+                b"plugins { id(\"com.android.application\") }\nandroid {\n    namespace = \"com.example.app\"\n    defaultConfig { applicationId = \"com.example.app\" }\n}\n",
+            ),
+        ],
+    );
+    // The window of the project knows its application ids.
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the project's ids", move |cx| p.read_with(cx, |p, _| !p.mine().is_empty()));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.mine().to_vec()), ["com.example.app"]);
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Some("emulator-5554".into()), cx)));
+    let p = panel.clone();
+    rig.until("the emulator's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 14));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("package:example.app", window, cx)));
+    let p = panel.clone();
+    rig.until("the process table", move |cx| p.read_with(cx, |p, _| !p.processes().is_empty()));
+    let app = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.shown().iter().map(|l| l.pid).collect::<Vec<_>>());
+    assert_eq!(app(&rig), [4242; 10], "every line of pid 4242, none of system_server (412)");
+
+    // A line of the app's :remote process belongs to the package too.
+    let remote = LogcatLine { pid: 4290, tid: 4290, ..line(0) };
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.append(vec![remote], cx)));
+    assert_eq!(app(&rig).len(), 11);
+
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("package:mine level:error", window, cx)));
+    assert_eq!(app(&rig).len(), 4, "the app's E and F lines");
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("-package:mine", window, cx)));
+    let others = panel.read_with(&rig.cx, |p, _| p.shown());
+    assert!(others.iter().all(|l| l.pid != 4242 && l.pid != 4290), "{others:#?}");
+    assert!(others.iter().any(|l| l.pid == 412));
+
+    let calls = std::fs::read_to_string(fake().join("calls")).unwrap();
+    assert!(calls.lines().any(|c| c == "-s emulator-5554 shell ps -A -o PID,NAME"), "{calls}");
 }
