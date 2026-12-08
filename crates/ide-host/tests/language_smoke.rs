@@ -747,13 +747,13 @@ const JAVASCRIPT: Checks = Checks {
         "formatPrice",
         &["src/main.js", "src/money.js"],
     )),
-    signature: (typed("src/main.js", "const balance = ledger.balance();", "ledger.record("), "label"),
+    signature: Some((typed("src/main.js", "const balance = ledger.balance();", "ledger.record("), "label")),
     outline: ("src/ledger.js", &["Ledger", "record", "balance", "entries"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/ledger.js", "const { addMoney } = require('./money');", "formatMon"),
         label: "formatMoney",
         result: "formatMoney",
-    },
+    }),
     organize_imports: None,
     file_move: Some(("src/money.js", "src/lib/money.js", "src/main.js", "'./lib/money'")),
 };
