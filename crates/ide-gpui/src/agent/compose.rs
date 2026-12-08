@@ -329,15 +329,16 @@ impl AgentPanel {
 
     fn shell_in(&mut self, task: String, command: String, cx: &mut Context<Self>) {
         let request = RequestId::next();
-        self.shell = Some(request);
+        self.shell.insert(task.clone(), request);
+        let key = task.clone();
         let call = self.backend.call_trusted(cx, move |host, w| async move {
             ops::agent::agent_shell(&host, &w, task, command, request).await
         });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             this.update(cx, |this, cx| {
-                if this.shell == Some(request) {
-                    this.shell = None;
+                if this.shell.get(&key) == Some(&request) {
+                    this.shell.remove(&key);
                 }
                 if let Err(e) = result {
                     this.error = Some(e.message);
@@ -351,7 +352,8 @@ impl AgentPanel {
     }
 
     pub fn stop_shell(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.shell.take() {
+        let Some(task) = self.selected.clone() else { return };
+        if let Some(request) = self.shell.remove(&task) {
             self.backend
                 .call(cx, move |host, _| async move {
                     ops::project::cancel_request(&host, request);

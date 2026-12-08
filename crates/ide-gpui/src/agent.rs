@@ -299,8 +299,8 @@ pub struct AgentPanel {
     /// Messages sent from this composer, oldest first, and the one Up / Down recalled.
     pub sent: Vec<String>,
     recall: Option<usize>,
-    /// The `!` command running.
-    pub shell: Option<ide_core::RequestId>,
+    /// The `!` command running in each task.
+    pub shell: HashMap<String, ide_core::RequestId>,
     /// Answers in progress on open question and form cards, by task and entry.
     drafts: HashMap<(String, usize), ask::Draft>,
     /// The message whose context menu is open, and where.
@@ -435,7 +435,7 @@ impl AgentPanel {
             branches: None,
             sent: Vec::new(),
             recall: None,
-            shell: None,
+            shell: HashMap::new(),
             drafts: HashMap::new(),
             message_menu: None,
             copied: None,
@@ -1968,7 +1968,7 @@ impl Render for AgentPanel {
         let queue = self.queue_rows(cx);
         let settings = self.settings_row(cx);
         let context = if self.recalling(cx) { "AgentComposer recalling" } else { "AgentComposer" };
-        let shell = self.shell.is_some();
+        let shell = self.selected.as_ref().is_some_and(|t| self.shell.contains_key(t));
         let composer = div()
             .key_context(context)
             .on_action(cx.listener(|this, _: &SendPrompt, window, cx| this.send(window, cx)))

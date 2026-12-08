@@ -433,7 +433,7 @@ fn the_composer_completes_sets_the_session_runs_commands_and_queues(cx: &mut Tes
     a.send("!echo hi");
     a.wait("the command's output", |p| {
         p.selected_task().is_some()
-            && p.shell.is_none()
+            && p.shell.is_empty()
             && p.entries.get(p.selected.as_deref().unwrap()).is_some_and(|e| {
                 e.len() > before
                     && e[before..]
