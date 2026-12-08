@@ -542,6 +542,16 @@ impl Run {
         self.start_job(config, Job::default(), cx);
     }
 
+    /// Starts `config`; `done` is called with whether it ended well once it is over.
+    pub fn start_then(
+        &mut self,
+        config: RunConfig,
+        done: impl FnOnce(&mut Run, bool, &mut Context<Run>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_job(config, Job { done: Some(Box::new(done)), ..Job::default() }, cx);
+    }
+
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
     pub fn start_watched(
         &mut self,
