@@ -49,6 +49,10 @@ fn main() {
         })
         .detach();
         ide_gpui::commands::open_arguments(args, cx);
+        ide_gpui::mcp::startup(&Backend::core(cx).host());
+        if ide_gpui::whatsnew::check_after_update(&Backend::core(cx).host()) {
+            Workspace::show_whats_new_in_first(cx);
+        }
         if let Some(primary) = instance {
             let (tx, mut rx) = futures::channel::mpsc::unbounded();
             primary.serve(move |args| tx.unbounded_send(args).unwrap_or_default());

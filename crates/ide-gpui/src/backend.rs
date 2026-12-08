@@ -105,17 +105,24 @@ pub enum BackendEvent {
         redo: bool,
         result: IdeResult<()>,
     },
+    /// A plugin event for this window (or for every window).
+    Plugin(Box<ide_host::plugins::PluginEvent>),
 }
+
+/// The label of an event every window receives.
+pub(crate) const EVERY_WINDOW: &str = "*";
 
 pub struct Events;
 
 impl EventEmitter<BackendEvent> for Events {}
 
-type Tagged = (Arc<str>, BackendEvent);
+pub(crate) type Tagged = (Arc<str>, BackendEvent);
 
 /// What every window shares and that may be used from any thread.
 pub struct Core {
     host: Arc<Host>,
+    /// The plugins of every window; `None` when the host could not start.
+    plugins: Option<Arc<ide_host::plugins::PluginHost>>,
     runtime: Arc<tokio::runtime::Runtime>,
     labels: Mutex<BTreeSet<Arc<str>>>,
     /// A quit that waits for the host is under way: the app-quit hook must not repeat it.
@@ -123,6 +130,14 @@ pub struct Core {
 }
 
 impl Core {
+    pub fn host(&self) -> Arc<Host> {
+        self.host.clone()
+    }
+
+    pub fn plugins(&self) -> Option<Arc<ide_host::plugins::PluginHost>> {
+        self.plugins.clone()
+    }
+
     pub fn quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)
     }
@@ -304,7 +319,15 @@ impl Backend {
             runtime: runtime.handle().clone(),
             project_environment: false,
         }));
-        let core = Arc::new(Core { host, runtime, labels: Mutex::default(), quitting: AtomicBool::new(false) });
+        let plugins = match crate::plugins::start_host(&dirs.data, &host, tx.clone()) {
+            Ok(plugins) => Some(plugins),
+            Err(e) => {
+                tracing::warn!("plugins are unavailable: {}", e.message);
+                None
+            }
+        };
+        let core =
+            Arc::new(Core { host, plugins, runtime, labels: Mutex::default(), quitting: AtomicBool::new(false) });
         let routes: Rc<RefCell<HashMap<Arc<str>, WeakEntity<Events>>>> = Rc::default();
         let router = routes.clone();
         cx.spawn(async move |cx| {
@@ -321,8 +344,13 @@ impl Backend {
                     }
                 }
                 for (label, events) in runs {
-                    let target = router.borrow().get(&label).cloned();
-                    if let Some(target) = target {
+                    let targets: Vec<WeakEntity<Events>> = if &*label == EVERY_WINDOW {
+                        router.borrow().values().cloned().collect()
+                    } else {
+                        router.borrow().get(&label).cloned().into_iter().collect()
+                    };
+                    for target in targets {
+                        let events = events.clone();
                         target.update(cx, |_, cx| events.into_iter().for_each(|event| cx.emit(event))).ok();
                     }
                 }
@@ -370,6 +398,11 @@ impl Backend {
         }
         core.runtime.spawn(watch_settings(core.clone(), label.clone(), tx.clone()));
         Backend { host: core.host.clone(), recent, dirs, window: label, events, core, store, tx }
+    }
+
+    /// The plugin host every window shares; `None` when it could not start.
+    pub fn plugins(&self) -> Option<Arc<ide_host::plugins::PluginHost>> {
+        self.core.plugins()
     }
 
     pub fn store(cx: &App) -> Arc<Store> {

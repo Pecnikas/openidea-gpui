@@ -733,6 +733,122 @@ pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+type Field = fn(&mut Palette) -> &mut Hsla;
+
+/// The palette colour each design token of `src/styles/tokens.css` sets, for themes from plugins.
+static TOKENS: &[(&str, Field)] = &[
+    ("--bg-frame", |p| &mut p.frame),
+    ("--bg-island", |p| &mut p.island),
+    ("--bg-elev", |p| &mut p.elev),
+    ("--bg-popup", |p| &mut p.popup),
+    ("--bg-dialog", |p| &mut p.dialog),
+    ("--bg-scrim", |p| &mut p.scrim),
+    ("--bg-hover", |p| &mut p.hover),
+    ("--bg-tree-selected", |p| &mut p.selected),
+    ("--bg-tree-selected-inactive", |p| &mut p.selected_inactive),
+    ("--bg-tab-selected", |p| &mut p.tab_selected),
+    ("--border-tab-selected", |p| &mut p.tab_selected_border),
+    ("--bg-tab-hover", |p| &mut p.tab_hover),
+    ("--bg-control", |p| &mut p.control),
+    ("--bg-control-hover", |p| &mut p.control_hover),
+    ("--bg-stripe-hover", |p| &mut p.stripe_hover),
+    ("--bg-stripe-selected", |p| &mut p.stripe_selected),
+    ("--bg-toolbar-hover", |p| &mut p.toolbar_hover),
+    ("--bg-tooltip", |p| &mut p.tooltip_bg),
+    ("--fg-tooltip", |p| &mut p.tooltip_fg),
+    ("--border-tooltip", |p| &mut p.tooltip_border),
+    ("--bg-counter", |p| &mut p.counter_bg),
+    ("--fg-counter", |p| &mut p.counter_fg),
+    ("--border", |p| &mut p.border),
+    ("--border-popup", |p| &mut p.border_popup),
+    ("--border-strong", |p| &mut p.border_strong),
+    ("--fg-strong", |p| &mut p.fg_strong),
+    ("--fg", |p| &mut p.fg),
+    ("--fg-secondary", |p| &mut p.fg_secondary),
+    ("--fg-muted", |p| &mut p.fg_muted),
+    ("--fg-subtle", |p| &mut p.fg_subtle),
+    ("--fg-faint", |p| &mut p.fg_faint),
+    ("--fg-icon", |p| &mut p.fg_icon),
+    ("--fg-stripe-label", |p| &mut p.fg_stripe_label),
+    ("--accent", |p| &mut p.accent),
+    ("--fg-stripe-selected-active", |p| &mut p.on_accent),
+    ("--link", |p| &mut p.link),
+    ("--fg-completion-match", |p| &mut p.completion_match),
+    ("--danger", |p| &mut p.danger),
+    ("--warning", |p| &mut p.warning),
+    ("--success", |p| &mut p.success),
+    ("--info", |p| &mut p.info),
+    ("--bg-feedback-info", |p| &mut p.feedback_info),
+    ("--bg-feedback-error", |p| &mut p.feedback_error),
+    ("--bg-feedback-warning", |p| &mut p.feedback_warning),
+    ("--bg-feedback-success", |p| &mut p.feedback_success),
+    ("--border-feedback-info", |p| &mut p.feedback_info_border),
+    ("--border-feedback-error", |p| &mut p.feedback_error_border),
+    ("--border-feedback-warning", |p| &mut p.feedback_warning_border),
+    ("--border-feedback-success", |p| &mut p.feedback_success_border),
+    ("--vcs-modified", |p| &mut p.vcs_modified),
+    ("--vcs-added", |p| &mut p.vcs_added),
+    ("--vcs-deleted", |p| &mut p.vcs_deleted),
+    ("--diff-modified-stripe", |p| &mut p.diff_modified_stripe),
+    ("--diff-inserted-stripe", |p| &mut p.diff_inserted_stripe),
+    ("--diff-deleted-stripe", |p| &mut p.diff_deleted_stripe),
+    ("--vcs-untracked", |p| &mut p.vcs_untracked),
+    ("--vcs-ignored", |p| &mut p.vcs_ignored),
+    ("--vcs-conflict", |p| &mut p.vcs_conflict),
+    ("--fg-editor", |p| &mut p.editor_fg),
+    ("--caret", |p| &mut p.caret),
+    ("--bg-current-line", |p| &mut p.current_line),
+    ("--fg-line-number", |p| &mut p.line_number),
+    ("--fg-line-number-current", |p| &mut p.line_number_current),
+    ("--border-gutter", |p| &mut p.border_gutter),
+    ("--border-indent-guide", |p| &mut p.indent_guide),
+    ("--bg-editor-selection", |p| &mut p.selection),
+    ("--bg-matched-brace", |p| &mut p.matched_brace),
+    ("--bg-text-search-result", |p| &mut p.search_result),
+    ("--bg-search-match", |p| &mut p.search_match),
+    ("--bg-fold-placeholder", |p| &mut p.fold_placeholder),
+    ("--fg-inlay", |p| &mut p.inlay_fg),
+    ("--bg-inlay", |p| &mut p.inlay_bg),
+    ("--bg-debug-line", |p| &mut p.debug_line),
+    ("--bg-breakpoint-line", |p| &mut p.breakpoint_line),
+    ("--wave-error", |p| &mut p.wave_error),
+    ("--wave-warning", |p| &mut p.wave_warning),
+    ("--gutter-modified", |p| &mut p.gutter_modified),
+    ("--gutter-added", |p| &mut p.gutter_added),
+    ("--gutter-deleted", |p| &mut p.gutter_deleted),
+    ("--scrollbar-thumb", |p| &mut p.scrollbar),
+    ("--scrollbar-thumb-hover", |p| &mut p.scrollbar_hover),
+    ("--fg-on-accent", |p| &mut p.on_accent),
+];
+
+/// A CSS colour of a theme file: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+pub fn css_color(value: &str) -> Option<Hsla> {
+    let hex = value.trim().strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let long: String = match hex.len() {
+        3 | 4 => hex.chars().flat_map(|c| [c, c]).collect(),
+        6 | 8 => hex.to_owned(),
+        _ => return None,
+    };
+    let v = u32::from_str_radix(&long, 16).ok()?;
+    Some(if long.len() == 6 { h(v) } else { ha(v) })
+}
+
+impl Palette {
+    /// This palette with the colours `tokens` set; unknown tokens and values that are not colours are left out.
+    pub fn with_tokens<'a>(mut self, tokens: impl IntoIterator<Item = (&'a String, &'a String)>) -> Palette {
+        for (token, value) in tokens {
+            let Some(color) = css_color(value) else { continue };
+            for (_, field) in TOKENS.iter().filter(|(t, _)| *t == token.as_str()) {
+                *field(&mut self) = color;
+            }
+        }
+        self
+    }
+}
+
 /// The user's choice of theme, as the web version reads it from `appearance` in the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
@@ -1020,7 +1136,11 @@ pub fn config(dark: bool) -> ThemeConfig {
 /// The theme file of a built-in theme id, with or without the red-green adjustment.
 pub fn config_of(id: &str, red_green: bool) -> ThemeConfig {
     let (id, label, dark) = builtin(id);
-    let p = Palette::named(id, red_green);
+    config_with(Palette::named(id, red_green), id, label, dark, red_green)
+}
+
+/// The theme file of palette `p`, labelled `label`.
+fn config_with(p: Palette, id: &str, label: &str, dark: bool, red_green: bool) -> ThemeConfig {
     let c = |v: Hsla| serde_json::Value::String(hex(v));
     let mix = |v: Hsla, with: u32, by: f32| {
         let (a, b) = (Rgba::from(v), Rgba::from(h(with)));
@@ -1151,11 +1271,51 @@ pub fn config_of(id: &str, red_green: bool) -> ThemeConfig {
     serde_json::from_value(value.into()).expect("the theme file matches the kit's schema")
 }
 
+/// A theme a plugin contributes, as the appearance setting names it (`plugin:<plugin id>/<theme id>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginTheme {
+    pub reference: String,
+    pub dark: bool,
+    pub tokens: std::collections::BTreeMap<String, String>,
+}
+
+/// The plugin theme the plugin host has selected, if any.
+#[derive(Default)]
+struct SelectedPluginTheme(Option<PluginTheme>);
+
+impl Global for SelectedPluginTheme {}
+
+/// The plugin theme in effect: the selected one, when the setting names it.
+fn plugin_theme(cx: &App) -> Option<PluginTheme> {
+    let setting = cx.try_global::<Setting>()?;
+    let system_dark = cx.window_appearance() == gpui_kit::WindowAppearance::Dark;
+    let wanted = setting.chosen(system_dark);
+    cx.try_global::<SelectedPluginTheme>()?.0.clone().filter(|t| t.reference == wanted)
+}
+
+/// Sets the plugin theme the host selected (or none); every window repaints when it is in effect.
+pub fn set_plugin_theme(theme: Option<PluginTheme>, cx: &mut App) {
+    if cx.try_global::<SelectedPluginTheme>().is_some_and(|t| t.0 == theme) {
+        return;
+    }
+    cx.set_global(SelectedPluginTheme(theme));
+    if let Some(setting) = cx.try_global::<Setting>().cloned() {
+        let system_dark = cx.window_appearance() == gpui_kit::WindowAppearance::Dark;
+        set_setting(setting, system_dark, cx);
+    }
+}
+
 fn install(id: &str, red_green: bool, cx: &mut App) {
-    let (id, _, dark) = builtin(id);
+    let plugin = plugin_theme(cx);
+    let id = plugin.as_ref().map_or(id, |t| if t.dark { "dark" } else { "light" });
+    let (id, label, dark) = builtin(id);
     GENERATION.set(GENERATION.get().wrapping_add(1));
-    cx.set_global(Palette::named(id, red_green));
-    let current = Rc::new(config_of(id, red_green));
+    let palette = match &plugin {
+        Some(t) => Palette::named(if t.dark { "dark" } else { "light" }, red_green).with_tokens(&t.tokens),
+        None => Palette::named(id, red_green),
+    };
+    cx.set_global(palette);
+    let current = Rc::new(config_with(palette, id, label, dark, red_green));
     // The kit's slot of the other kind keeps the Islands theme of that kind.
     let (light, night) = if dark {
         (Rc::new(config_of("light", red_green)), current.clone())

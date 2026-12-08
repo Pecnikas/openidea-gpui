@@ -188,6 +188,9 @@ pub struct StatusBar {
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    /// The MCP server: listening port while it runs, or the reason it is not running though on.
+    mcp: Option<Result<u16, String>>,
+    _mcp_poll: gpui_kit::Task<()>,
     venv: Option<Entity<crate::venv::VenvDialog>>,
     /// The memory indicator: shown, its last reading and the task that keeps reading.
     memory_shown: bool,
@@ -270,7 +273,31 @@ impl StatusBar {
             }
         })
         .detach();
+        let poll = cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(task) = this.update(cx, |this, cx| crate::mcp::status(&this.backend, cx)) else { break };
+                let shown = match task.await {
+                    Ok(s) if s.running => s.port.map(Ok),
+                    Ok(s) => s.error.map(Err),
+                    Err(_) => None,
+                };
+                if this
+                    .update(cx, |this, cx| {
+                        if this.mcp != shown {
+                            this.mcp = shown;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            }
+        });
         let mut bar = Self {
+            mcp: None,
+            _mcp_poll: poll,
             search,
             workspace,
             editors,
@@ -1480,6 +1507,30 @@ impl Render for StatusBar {
             .child(crumb_row)
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| div().px(px(4.)).flex_none().text_color(p.warning).child("Restricted mode")))
+            .children(self.mcp.clone().map(|state| {
+                let (label, tip) = match state {
+                    Ok(port) => ("MCP".to_owned(), format!("MCP server: listening on port {port}. Click to stop it.")),
+                    Err(e) => ("MCP".to_owned(), format!("MCP server is not running: {e}")),
+                };
+                let failed = self.mcp.as_ref().is_some_and(Result::is_err);
+                div()
+                    .id("status-mcp")
+                    .debug_selector(|| "status-mcp".into())
+                    .h(px(22.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .flex_none()
+                    .rounded(metrics::control_radius())
+                    .cursor_pointer()
+                    .hover(|d| d.bg(p.hover))
+                    .when(failed, |d| d.text_color(p.warning))
+                    .tooltip(theme::tooltip(tip))
+                    .child(label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace.update(cx, |w, cx| w.toggle_mcp_server(cx)).ok();
+                    }))
+            }))
             .children(more)
             .children(shown)
             .child(bell)

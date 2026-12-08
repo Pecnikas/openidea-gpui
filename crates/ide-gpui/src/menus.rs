@@ -128,8 +128,20 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewFind, |this, window, cx| this.open_tool(ToolId::Search, window, cx));
     on!(true, ViewCommit, |this, window, cx| this.open_tool(ToolId::Commit, window, cx));
     on!(true, ViewGit, |this, window, cx| this.open_tool(ToolId::Git, window, cx));
+    on!(true, crate::services::ViewServices, |this, window, cx| this.open_tool(ToolId::Services, window, cx));
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
+    on!(true, crate::db::ViewDatabase, |this, window, cx| this.open_tool(ToolId::Database, window, cx));
+    on!(true, crate::deploy::BrowseRemoteHost, |this, window, cx| this.open_tool(ToolId::RemoteHost, window, cx));
+    on!(true, crate::notebook::ShowJupyterVariables, |this, window, cx| {
+        this.open_tool(ToolId::JupyterVariables, window, cx)
+    });
+    on!(true, crate::agent::ShowAgent, |this, window, cx| this.open_tool(ToolId::Agent, window, cx));
+    on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
+    on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
+        this.upload_to_default_server(window, cx)
+    });
+    on!(project == Some(true), crate::deploy::SyncWithDeployed, |this, window, cx| this.sync_with_deployed(window, cx));
     on!(true, crate::pypackages::ShowPythonPackages, |this, window, cx| {
         this.open_tool(ToolId::PythonPackages, window, cx)
     });
@@ -359,8 +371,13 @@ fn tools() -> Vec<MenuItem> {
     let mut items = vec![
         MenuItem::action("Project", ViewProject),
         MenuItem::action("Git", ViewGit),
+        MenuItem::action("Services", crate::services::ViewServices),
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
+        MenuItem::action("Database", crate::db::ViewDatabase),
+        MenuItem::action("Remote Host", crate::deploy::BrowseRemoteHost),
+        MenuItem::action("Jupyter Variables", crate::notebook::ShowJupyterVariables),
+        MenuItem::action("Agent", crate::agent::ShowAgent),
         MenuItem::action("Python Packages", crate::pypackages::ShowPythonPackages),
         MenuItem::action("Python Console", crate::pyconsole::ShowPythonConsole),
         MenuItem::action("Plots", crate::plots::ShowPlots),
@@ -428,6 +445,7 @@ pub fn debug_items() -> Vec<MenuItem> {
 pub fn menus() -> Vec<Menu> {
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_owned().into(), items, disabled: false };
     let mut run = vec![
+        MenuItem::action("Run Anything\u{2026}", crate::runany::RunAnything),
         MenuItem::action("Run", RunSelected),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
@@ -463,13 +481,18 @@ pub fn menus() -> Vec<Menu> {
         menu(
             "File",
             vec![
-                MenuItem::action("New Python Project\u{2026}", crate::newproject::NewPythonProject),
+                MenuItem::action("New Project\u{2026}", crate::newproject::NewProject),
+                MenuItem::action("New Python Project\u{2026}", crate::newpyproject::NewPythonProject),
                 MenuItem::action("New Window", NewWindow),
+                MenuItem::action("New Scratch File\u{2026}", crate::scratch::NewScratchFile),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
                 MenuItem::action("Get from Version Control\u{2026}", GetFromVcs),
                 MenuItem::separator(),
                 MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Trusted Locations\u{2026}", crate::trust::ManageTrustedLocations),
+                MenuItem::action("Edit File Templates\u{2026}", crate::newproject::EditFileTemplates),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
@@ -590,14 +613,36 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::submenu(crate::gitlab::menu()),
             ],
         ),
+        menu(
+            "Tools",
+            vec![
+                MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
+                MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+                MenuItem::separator(),
+                MenuItem::submenu(Menu {
+                    name: "Deployment".into(),
+                    items: vec![
+                        MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),
+                        MenuItem::action("Sync with Deployed\u{2026}", crate::deploy::SyncWithDeployed),
+                        MenuItem::action("Browse Remote Host", crate::deploy::BrowseRemoteHost),
+                        MenuItem::separator(),
+                        MenuItem::action("Configuration\u{2026}", crate::deploy::DeploymentConfiguration),
+                    ],
+                    disabled: false,
+                }),
+                MenuItem::separator(),
+                MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
+                MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
+                MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
+                MenuItem::separator(),
+                MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
+                MenuItem::separator(),
+                MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
+                MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
+            ],
+        ),
+        menu("Help", vec![MenuItem::action("What's New", crate::whatsnew::WhatsNew)]),
     ];
-    menus.push(menu(
-        "Tools",
-        vec![
-            MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
-            MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
-        ],
-    ));
     let window = crate::wintabs::menu_items();
     if !window.is_empty() {
         menus.push(menu("Window", window));

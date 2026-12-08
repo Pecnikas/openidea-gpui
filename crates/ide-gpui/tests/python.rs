@@ -1178,10 +1178,10 @@ fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut T
 }
 
 /// Opens File › New Python Project and waits for the environments and interpreters it offers.
-fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newproject::NewProjectDialog> {
-    rig.cx.dispatch_action(ide_gpui::newproject::NewPythonProject);
+fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newpyproject::NewPythonProjectDialog> {
+    rig.cx.dispatch_action(ide_gpui::newpyproject::NewPythonProject);
     rig.cx.run_until_parked();
-    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().cloned()).expect("the dialog");
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.python_project_dialog().cloned()).expect("the dialog");
     let d = dialog.clone();
     rig.until("the environments and interpreters", move |cx| d.read_with(cx, |d, _| !d.loading()));
     dialog
@@ -1190,7 +1190,7 @@ fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newproject::NewProjectD
 /// Names the project and its folder, creates it, and waits until it is the open project.
 fn create_project(
     rig: &mut Rig,
-    dialog: &Entity<ide_gpui::newproject::NewProjectDialog>,
+    dialog: &Entity<ide_gpui::newpyproject::NewPythonProjectDialog>,
     location: &Path,
     name: &str,
 ) -> PathBuf {
@@ -1209,7 +1209,7 @@ fn create_project(
         assert!(error.is_none(), "{error:?}");
         ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root == want))
     });
-    assert!(rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().is_none()), "the dialog closed");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.python_project_dialog().is_none()), "the dialog closed");
     root
 }
 
@@ -1223,7 +1223,7 @@ fn printed(dir: &Path, argv: &[&str]) -> String {
 #[gpui_kit::test]
 #[ignore = "needs uv and python3 with venv"]
 fn new_python_project_creates_a_uv_or_venv_project_that_opens_with_its_environment(cx: &mut TestAppContext) {
-    use ide_gpui::newproject::Environment;
+    use ide_gpui::newpyproject::Environment;
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"start\"\nversion = \"0\"\n")];
     let mut rig = rig_prepared(cx, files, false, |_| {});
     rig.trust();
@@ -1276,7 +1276,7 @@ fn new_python_project_creates_a_uv_or_venv_project_that_opens_with_its_environme
     rig.until("the refusal", move |cx| d.read_with(cx, |d, _| !d.busy() && d.error.is_some()));
     let error = dialog.read_with(&rig.cx, |d, _| d.error.clone().unwrap());
     assert!(error.contains("already exists"), "{error}");
-    assert!(rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().is_some()), "the dialog stays open");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.python_project_dialog().is_some()), "the dialog stays open");
 
     rig.cx.update(|_, cx| {
         dialog.update(cx, |d, cx| {

@@ -15,7 +15,7 @@ fn available(rig: &mut common::Rig, action: &dyn gpui_kit::Action) -> bool {
 fn every_area_has_a_menu() {
     let menus = menus();
     let names: Vec<_> = menus.iter().map(|m| m.name.to_string()).collect();
-    let mut expected = vec!["OpenIDEA GPUI", "File", "Edit", "View", "Navigate", "Code", "Run", "Git", "Tools"];
+    let mut expected = vec!["OpenIDEA GPUI", "File", "Edit", "View", "Navigate", "Code", "Run", "Git", "Tools", "Help"];
     // Window tabs are native to macOS only.
     if cfg!(target_os = "macos") {
         expected.push("Window");
@@ -31,7 +31,7 @@ fn every_area_has_a_menu() {
     assert!(
         ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"].iter().all(|n| items("Edit").contains(&n.to_string()))
     );
-    assert_eq!(items("View").len(), 29);
+    assert_eq!(items("View").len(), 34);
     assert!(items("Navigate").iter().any(|n| n.starts_with("Go to Definition")));
     assert!(items("Code").iter().any(|n| n.starts_with("Rename")));
 }
