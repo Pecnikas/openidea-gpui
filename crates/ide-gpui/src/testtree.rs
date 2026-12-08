@@ -52,6 +52,8 @@ pub struct Results {
     roots: Vec<usize>,
     index: HashMap<Vec<String>, usize>,
     summary: Option<(u32, u32, u32, Option<f64>)>,
+    /// The classes the reports show to be Kotest specs: their tests rerun by name, not as methods.
+    pub kotest: std::collections::BTreeSet<String>,
     pub version: u64,
     pub finished: bool,
 }
@@ -386,7 +388,7 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "npm" | "deno" | "bun" => return Some(Framework::Js),
         "pytest" => return Some(Framework::Pytest),
         "go" => return Some(Framework::Go),
-        "gradle" | "maven" => return Some(Framework::Jvm),
+        "gradle" | "maven" | "junit" => return Some(Framework::Jvm),
         "python" if !cmd.contains("-m unittest") && !cmd.contains("-m doctest") && !cmd.contains("manage.py test") => {
             return Some(Framework::Pytest);
         }
@@ -414,8 +416,43 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     if go_test && !tool_args.clone().any(|a| a == "-v" || a == "-json" || a.starts_with("-v=")) {
         config.args.insert(1, "-v".into());
     }
+    // Gradle skips an up-to-date test task, and the Kotest filters are environment, no task input:
+    // a test run cleans its test tasks' results first, so its tests always run.
+    let gradle = framework_of(&config) == Some(Framework::Jvm)
+        && std::path::Path::new(&config.command)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("gradle"));
+    if gradle && (config.is_test || config.args.iter().any(|a| a == "--tests")) {
+        let mut args = Vec::with_capacity(config.args.len() + 1);
+        for (i, arg) in config.args.iter().enumerate() {
+            let (module, name) = arg.rsplit_once(':').unwrap_or(("", arg));
+            let task = !arg.starts_with('-') && !(i > 0 && GRADLE_VALUE_FLAGS.contains(&config.args[i - 1].as_str()));
+            if task && (name == "test" || name.ends_with("Test")) && !name.starts_with("clean") {
+                let mut chars = name.chars();
+                let upper: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+                let clean = if arg.contains(':') { format!("{module}:clean{upper}") } else { format!("clean{upper}") };
+                if !config.args.contains(&clean) {
+                    args.push(clean);
+                }
+            }
+            args.push(arg.clone());
+        }
+        config.args = args;
+    }
     config
 }
+
+/// Kotest reads each filter variable as one regular expression: several patterns are alternatives.
+fn alternatives(patterns: Vec<String>) -> String {
+    match patterns.len() {
+        1 => patterns.into_iter().next().unwrap_or_default(),
+        _ => format!("({})", patterns.join("|")),
+    }
+}
+
+/// Gradle options whose value is the next argument, not a task.
+const GRADLE_VALUE_FLAGS: &[&str] = &["--tests", "-x", "--exclude-task", "-p", "--project-dir", "--init-script", "-I"];
 
 /// Whether a run's output has tests this module can read.
 pub fn recognised(config: &RunConfig) -> bool {
@@ -803,7 +840,15 @@ impl LineParser for JvmParser {
             let path: Vec<String> = parts
                 .iter()
                 .enumerate()
-                .map(|(i, p)| if i == last { p.strip_suffix("()").unwrap_or(p).to_owned() } else { (*p).to_owned() })
+                .map(|(i, p)| {
+                    if i < last {
+                        return (*p).to_owned();
+                    }
+                    // A Kotest leaf under containers comes as `shop.OrderSpec.Then: it ships`.
+                    let p =
+                        p.strip_prefix(parts[0]).and_then(|r| r.strip_prefix('.')).filter(|_| last > 1).unwrap_or(p);
+                    p.strip_suffix("()").unwrap_or(p).to_owned()
+                })
                 .collect();
             let status = match &m[2] {
                 "PASSED" => Status::Passed,
@@ -1132,6 +1177,15 @@ fn escape_regex(s: &str) -> String {
 
 /// The configuration that runs only `failed` tests again, in the filter syntax of the run's framework.
 pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunConfig> {
+    rerun_failed_in(config, failed, &Default::default())
+}
+
+/// [`rerun_failed`], where the tests of the `kotest` classes rerun through Kotest's own filters.
+pub fn rerun_failed_in(
+    config: &RunConfig,
+    failed: &[Vec<String>],
+    kotest: &std::collections::BTreeSet<String>,
+) -> Option<RunConfig> {
     let failed: Vec<&Vec<String>> = failed.iter().filter(|p| !p.is_empty()).collect();
     let args = match framework_of(config)? {
         Framework::Cargo => return rerun_cargo(config, failed),
@@ -1145,7 +1199,10 @@ pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunCon
             });
             kept.chain(ids).collect()
         }
-        Framework::Jvm => jvm_args(config, &failed)?,
+        Framework::Jvm => {
+            let (args, env) = jvm_args(config, &failed, kotest)?;
+            return Some(RunConfig { args, env, ..config.clone() });
+        }
         Framework::Js => js_args(config, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
@@ -1167,15 +1224,50 @@ fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
     Some(["test".to_owned(), "-run".to_owned(), pattern].into_iter().chain(rest).collect())
 }
 
-fn jvm_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+/// Whether a failed JVM test is a Kotest one: its class is a known spec, the run was a Kotest one, or its name is
+/// no method's (a JUnit 5 method ends in `()`, a JUnit 4 parameterized one in `[n]`).
+fn is_kotest(config: &RunConfig, path: &[String], kotest: &std::collections::BTreeSet<String>) -> bool {
+    static PARAMETERIZED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w$]+\[.*\]$").unwrap());
+    let Some(last) = path.last().filter(|_| path.len() >= 2) else { return false };
+    kotest.contains(&path[0])
+        || config.env.contains_key("kotest_filter_specs")
+        || (!last.ends_with(')')
+            && !PARAMETERIZED.is_match(last)
+            && (path.len() > 2 || last.contains(char::is_whitespace)))
+}
+
+/// A Kotest test's name in its path: the log shows BehaviorSpec's with their keyword (`Given: an order`).
+fn kotest_name(name: &str) -> &str {
+    ["Given: ", "When: ", "Then: ", "And: "].iter().find_map(|k| name.strip_prefix(k)).unwrap_or(name)
+}
+
+fn jvm_args(
+    config: &RunConfig,
+    failed: &[&Vec<String>],
+    kotest: &std::collections::BTreeSet<String>,
+) -> Option<(Vec<String>, std::collections::BTreeMap<String, String>)> {
+    let (specs, failed): (Vec<&Vec<String>>, Vec<&Vec<String>>) =
+        failed.iter().copied().partition(|p| is_kotest(config, p, kotest));
     let tests: Vec<(String, String)> = failed
         .iter()
         .filter(|p| p.len() >= 2)
         .map(|p| (p[0].clone(), p[1].split('(').next().unwrap_or(&p[1]).to_owned()))
         .collect();
-    let classes = unique(failed.iter().filter(|p| p.len() == 1).map(|p| p[0].clone()));
+    let spec_classes = unique(specs.iter().map(|p| p[0].clone()));
+    let classes = unique(failed.iter().filter(|p| p.len() == 1).map(|p| p[0].clone()).chain(spec_classes.clone()));
     if tests.is_empty() && classes.is_empty() {
         return None;
+    }
+    let mut env = config.env.clone();
+    env.remove("kotest_filter_specs");
+    env.remove("kotest_filter_tests");
+    if !specs.is_empty() {
+        let patterns = specs.iter().map(|p| {
+            let names: Vec<String> = p[1..].iter().map(|n| kotest_name(n).to_owned()).collect();
+            crate::targets::kotest_filter(&names)
+        });
+        env.insert("kotest_filter_specs".into(), alternatives(spec_classes.iter().map(|c| escape_regex(c)).collect()));
+        env.insert("kotest_filter_tests".into(), alternatives(unique(patterns)));
     }
     if config.kind == "maven" || config.command.contains("mvn") {
         let mut specs: Vec<String> = Vec::new();
@@ -1186,15 +1278,14 @@ fn jvm_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> 
         specs.extend(classes.into_iter().filter(|c| !tests.iter().any(|t| &t.0 == c)));
         let mut args: Vec<String> = config.args.iter().filter(|a| !a.starts_with("-Dtest=")).cloned().collect();
         args.push(format!("-Dtest={}", specs.join(",")));
-        return Some(args);
+        return Some((args, env));
     }
     let filters = unique(tests.iter().map(|t| format!("{}.{}", t.0, t.1)).chain(classes));
-    Some(
-        drop_flag(&config.args, &["--tests"])
-            .into_iter()
-            .chain(filters.into_iter().flat_map(|f| ["--tests".to_owned(), f]))
-            .collect(),
-    )
+    let args = drop_flag(&config.args, &["--tests"])
+        .into_iter()
+        .chain(filters.into_iter().flat_map(|f| ["--tests".to_owned(), f]))
+        .collect();
+    Some((args, env))
 }
 
 fn js_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
@@ -1305,7 +1396,12 @@ impl Shared {
 /// wrote: the log of such a run names no test, the XML reports do. `cwd` is the run's working directory.
 pub fn gradle_test_modules(config: &RunConfig, cwd: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for task in config.args.iter().filter(|a| a.starts_with(':')) {
+    // The tasks: `:app:test` is the module `app`, a bare `test` the build itself; flags and their values are not.
+    let tasks =
+        config.args.iter().enumerate().filter(|(i, a)| {
+            !a.starts_with('-') && !(*i > 0 && GRADLE_VALUE_FLAGS.contains(&config.args[i - 1].as_str()))
+        });
+    for (_, task) in tasks {
         let parts: Vec<&str> = task.split(':').filter(|p| !p.is_empty()).collect();
         let [module @ .., _] = parts.as_slice() else { continue };
         let dir =
@@ -1323,14 +1419,18 @@ impl Shared {
         use ide_run::junit::TestCaseStatus;
         let mut events = Vec::new();
         for case in cases {
+            if case.output.as_deref().is_some_and(|o| o.contains("io.kotest.engine.")) {
+                self.results.kotest.insert(case.class_name.clone());
+            }
             let simple = case.class_name.rsplit('.').next().unwrap_or(&case.class_name).to_owned();
+            // Gradle's log names a nested test with its containers (`Spec > context > test`), the report without.
             let named = |class: &str| {
-                let tail = [class.to_owned(), case.name.clone()];
-                let tail_with_parens = [class.to_owned(), format!("{}()", case.name)];
-                self.results
-                    .nodes
-                    .iter()
-                    .any(|n| n.children.is_empty() && (n.path.ends_with(&tail) || n.path.ends_with(&tail_with_parens)))
+                let names = [case.name.clone(), format!("{}()", case.name)];
+                self.results.nodes.iter().any(|n| {
+                    n.children.is_empty()
+                        && n.path.last().is_some_and(|l| names.contains(l))
+                        && n.path[..n.path.len() - 1].iter().any(|c| c == class)
+                })
             };
             if named(&case.class_name) || named(&simple) {
                 continue;
@@ -1403,6 +1503,11 @@ impl TestPanel {
 
     pub fn failed(&self) -> Vec<Vec<String>> {
         self.feed.lock().unwrap().results.failed_paths()
+    }
+
+    /// The classes the run's reports show to be Kotest specs.
+    pub fn kotest(&self) -> std::collections::BTreeSet<String> {
+        self.feed.lock().unwrap().results.kotest.clone()
     }
 
     pub fn row_names(&self) -> Vec<(String, usize)> {
@@ -1789,6 +1894,73 @@ mod tests {
         assert_eq!(f.results.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 });
     }
 
+    #[test]
+    fn a_nested_kotest_leaf_loses_the_spec_name_gradle_puts_before_it() {
+        let c = cfg("gradle", "gradle", &["test"]);
+        let r = parse(
+            &c,
+            "shop.OrderSpec > Given: an order > When: paid > shop.OrderSpec.Then: it ships FAILED\nshop.CartSpec > shop.CartSpec.x PASSED\n",
+        );
+        assert_eq!(
+            own(&r, &["shop.OrderSpec", "Given: an order", "When: paid", "Then: it ships"]),
+            Some(Status::Failed)
+        );
+        assert_eq!(own(&r, &["shop.CartSpec", "shop.CartSpec.x"]), Some(Status::Passed));
+    }
+
+    #[test]
+    fn a_gradle_test_run_cleans_its_test_tasks_first() {
+        let c =
+            cfg("gradle", "./gradlew", &[":app:test", "--tests", "shop.CartSpec", "integrationTest", "-x", "lintTest"]);
+        assert_eq!(
+            with_reporting(c).args,
+            [
+                ":app:cleanTest",
+                ":app:test",
+                "--tests",
+                "shop.CartSpec",
+                "cleanIntegrationTest",
+                "integrationTest",
+                "-x",
+                "lintTest"
+            ]
+        );
+        let again = cfg("gradle", "gradle", &["cleanTest", "test", "--tests", "a.B"]);
+        assert_eq!(with_reporting(again.clone()).args, again.args);
+        assert_eq!(with_reporting(cfg("gradle", "gradle", &["test"])).args, ["cleanTest", "test"]);
+        // A task run that is no test run stays as it is.
+        let build = RunConfig { is_test: false, ..cfg("gradle", "gradle", &["test"]) };
+        assert_eq!(with_reporting(build).args, ["test"]);
+    }
+
+    #[test]
+    fn kotest_failures_rerun_their_specs_through_kotest_filters() {
+        let c = cfg("gradle", "./gradlew", &["test"]);
+        let mut r = Results::default();
+        r.apply(JvmParser::default().feed("shop.CartSpec > discounts > ten percent FAILED"));
+        r.apply(JvmParser::default().feed("shop.OrderSpec > Given: an order > When: paid > Then: it ships FAILED"));
+        r.apply(JvmParser::default().feed("shop.MathTest > adds() FAILED"));
+        let again = rerun_failed(&c, &r.failed_paths()).unwrap();
+        assert_eq!(
+            again.args,
+            ["test", "--tests", "shop.MathTest.adds", "--tests", "shop.CartSpec", "--tests", "shop.OrderSpec"]
+        );
+        assert_eq!(again.env["kotest_filter_specs"], r"(shop\.CartSpec|shop\.OrderSpec)");
+        assert_eq!(
+            again.env["kotest_filter_tests"],
+            "(discounts( -- ten percent( -- *)?)?|an order( -- paid( -- it ships( -- *)?)?)?)"
+        );
+        // A test named like a method is a Kotest one when the reports show its class is a spec.
+        let mut r = Results::default();
+        r.apply(JvmParser::default().feed("shop.CartSpec > fails FAILED"));
+        let plain = rerun_failed(&c, &r.failed_paths()).unwrap();
+        assert_eq!(plain.args, ["test", "--tests", "shop.CartSpec.fails"]);
+        let kotest = ["shop.CartSpec".to_owned()].into_iter().collect();
+        let again = rerun_failed_in(&c, &r.failed_paths(), &kotest).unwrap();
+        assert_eq!(again.args, ["test", "--tests", "shop.CartSpec"]);
+        assert_eq!(again.env["kotest_filter_tests"], "fails( -- *)?");
+    }
+
     fn cfg(kind: &str, command: &str, args: &[&str]) -> RunConfig {
         RunConfig {
             id: "c".into(),
@@ -1977,6 +2149,8 @@ mod tests {
             cfg("gradle", "./gradlew", &["-Pa=b", ":core:model:test", "--tests", "X", ":app:test", ":test", "test"]);
         assert_eq!(gradle_test_modules(&c, ""), ["core/model", "app", ""]);
         assert_eq!(gradle_test_modules(&c, "gshop"), ["gshop/core/model", "gshop/app", "gshop"]);
+        let root = cfg("gradle", "gradle", &["test", "--tests", "shop.CartSpec", "-x", "lint"]);
+        assert_eq!(gradle_test_modules(&root, "/p/shop"), ["/p/shop"]);
         let (feed, _wake) = Shared::new(&c);
         let case = |name: &str, status| ide_run::junit::TestCaseReport {
             class_name: "shop.core.model.MoneyTest".into(),

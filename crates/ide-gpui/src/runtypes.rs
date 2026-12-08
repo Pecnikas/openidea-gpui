@@ -523,6 +523,81 @@ static MAVEN: Type = Type {
     from: |c| build_from(c, "mvnw", "mvn"),
 };
 
+fn test_kind(q: &Params) -> &str {
+    match p(q, "testKind") {
+        "" => "class",
+        kind => kind,
+    }
+}
+
+/// JUnit (and Kotest) tests of a module through its Gradle or Maven build: all, a package, a class, a method or
+/// class patterns (`junitType.ts`). The command line is the build's own, so the test tree and Rerun Failed work.
+fn junit_line(q: &Params) -> Line {
+    let maven = p(q, "runner") == "maven";
+    let (class, method, package) = (p(q, "className").trim(), p(q, "methodName").trim(), p(q, "packageName").trim());
+    let filters: Vec<String> = match test_kind(q) {
+        "package" if !package.is_empty() => {
+            vec![if maven { format!("{package}.**.*") } else { format!("{package}.*") }]
+        }
+        "class" if !class.is_empty() => vec![class.to_owned()],
+        "method" if !class.is_empty() && !method.is_empty() => {
+            vec![if maven { format!("{class}#{method}") } else { format!("{class}.{method}") }]
+        }
+        "method" if !class.is_empty() => vec![class.to_owned()],
+        "pattern" => p(q, "pattern").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    let module = p(q, "module").trim().trim_start_matches(':');
+    let wrapper = p(q, "wrapper") == "true";
+    let (command, mut args) = if maven {
+        let mut args = vec!["test".to_owned()];
+        if !module.is_empty() {
+            args.extend(["-pl".to_owned(), module.to_owned()]);
+        }
+        if !filters.is_empty() {
+            args.push(format!("-Dtest={}", filters.join(",")));
+        }
+        (if wrapper { "./mvnw" } else { "mvn" }, args)
+    } else {
+        let task = if module.is_empty() { "test".to_owned() } else { format!(":{module}:test") };
+        let args = std::iter::once(task).chain(filters.into_iter().flat_map(|f| ["--tests".to_owned(), f])).collect();
+        (if wrapper { "./gradlew" } else { "gradle" }, args)
+    };
+    args.extend(words(q, "arguments"));
+    Line { command: command.to_owned(), args, cwd: cwd_of(q, "projectDir") }
+}
+
+static JUNIT: Type = Type {
+    id: "junit",
+    label: "JUnit",
+    owns_cwd: true,
+    defaults: &[("runner", "gradle"), ("testKind", "class"), ("wrapper", "true")],
+    fields: &[
+        sel("runner", "Build tool", &[("gradle", "Gradle"), ("maven", "Maven")]),
+        f("projectDir", "Build project"),
+        f("module", "Module (Gradle path or Maven module, empty: all)"),
+        sel(
+            "testKind",
+            "Test kind",
+            &[
+                ("all", "All in module"),
+                ("package", "All in package"),
+                ("class", "Class"),
+                ("method", "Method"),
+                ("pattern", "Pattern"),
+            ],
+        ),
+        only(req("packageName", "Package"), |q| test_kind(q) == "package"),
+        only(req("className", "Class"), |q| matches!(test_kind(q), "class" | "method")),
+        only(req("methodName", "Method"), |q| test_kind(q) == "method"),
+        only(req("pattern", "Pattern (class names or patterns, comma separated)"), |q| test_kind(q) == "pattern"),
+        f("arguments", "Arguments"),
+        check("wrapper", "Use the build's wrapper"),
+    ],
+    line: junit_line,
+    from: |_| None,
+};
+
 static APPLICATION: Type = Type {
     id: "application",
     label: "Application",
@@ -610,8 +685,8 @@ static JAR: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 11] =
-    [&SHELL, &PROGRAM, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN];
+pub static TYPES: [&Type; 12] =
+    [&SHELL, &PROGRAM, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN, &JUNIT];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
     TYPES.iter().copied().find(|t| t.id == kind)
@@ -656,6 +731,9 @@ impl Type {
             config.cwd = line.cwd.map(Into::into);
         }
         config.extras.params = params;
+        if self.id == "junit" {
+            config.is_test = true;
+        }
         if self.id == "go" {
             let q = &mut config.extras.params;
             q.insert("programArgv".into(), serde_json::to_string(&split_args(p(q, "programArgs"))).unwrap_or_default());
@@ -693,6 +771,31 @@ mod tests {
             allow_parallel: false,
             extras: Default::default(),
         }
+    }
+
+    #[test]
+    fn junit_runs_a_package_class_method_or_patterns_through_the_build() {
+        let line = |pairs: &[(&str, &str)]| {
+            let mut q = JUNIT.new_params();
+            q.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            let l = (JUNIT.line)(&q);
+            (l.command, l.args.join(" "))
+        };
+        assert_eq!(line(&[("className", "shop.CartSpec")]), ("./gradlew".into(), "test --tests shop.CartSpec".into()));
+        assert_eq!(
+            line(&[("testKind", "method"), ("className", "a.B"), ("methodName", "m"), ("module", "app")]),
+            ("./gradlew".into(), ":app:test --tests a.B.m".into())
+        );
+        assert_eq!(line(&[("testKind", "package"), ("packageName", "a"), ("wrapper", "")]).1, "test --tests a.*");
+        assert_eq!(line(&[("testKind", "pattern"), ("pattern", "*IT, a.**.B")]).1, "test --tests *IT --tests a.**.B");
+        assert_eq!(line(&[("testKind", "all"), ("className", "x")]).1, "test");
+        assert_eq!(
+            line(&[("runner", "maven"), ("testKind", "method"), ("className", "a.B"), ("methodName", "m")]),
+            ("./mvnw".into(), "test -Dtest=a.B#m".into())
+        );
+        let q = JUNIT.new_params();
+        assert_eq!(JUNIT.missing(&q).iter().map(|f| f.key).collect::<Vec<_>>(), ["className"]);
+        assert!(JUNIT.apply(config("junit", "", &[]), q).is_test);
     }
 
     #[test]

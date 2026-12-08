@@ -735,8 +735,8 @@ impl Run {
                     open_link(link, &this.workspace, this.window.get(), &this.backend, cwd.clone(), cx);
                 }
                 TestEvt::RerunFailed => {
-                    let failed = panel.read(cx).failed();
-                    if let Some(config) = testtree::rerun_failed(&rerun_of, &failed) {
+                    let (failed, kotest) = (panel.read(cx).failed(), panel.read(cx).kotest());
+                    if let Some(config) = testtree::rerun_failed_in(&rerun_of, &failed, &kotest) {
                         this.start(config, cx);
                     }
                 }
@@ -1948,7 +1948,7 @@ impl Render for RunBar {
     }
 }
 
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 14] = [
     "shell",
     "program",
     "cargo",
@@ -1961,6 +1961,7 @@ const KINDS: [&str; 13] = [
     "jar-application",
     "gradle",
     "maven",
+    "junit",
     "compound",
 ];
 

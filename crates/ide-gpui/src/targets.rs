@@ -440,6 +440,149 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
     out
 }
 
+const KOTEST_STYLES: [&str; 4] = ["FunSpec", "StringSpec", "DescribeSpec", "BehaviorSpec"];
+
+/// The builder calls that name a test or a container in a Kotest spec style.
+fn kotest_calls(style: &str) -> &'static [&'static str] {
+    match style {
+        "FunSpec" => &["test", "context"],
+        "DescribeSpec" => &["describe", "context", "it"],
+        "BehaviorSpec" => &["Given", "given", "When", "`when`", "Then", "then", "And", "and", "Context", "context"],
+        _ => &[],
+    }
+}
+
+/// The first string literal of `s` when it is plain text (no template); `s` starts at its quote.
+fn literal(s: &str) -> Option<(String, &str)> {
+    let mut out = String::new();
+    let mut chars = s.strip_prefix('"')?.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((out, &s[i + 2..])),
+            '$' => return None,
+            '\\' => out.push(match chars.next()?.1 {
+                'n' => '\n',
+                't' => '\t',
+                c => c,
+            }),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// The test a line of a Kotest spec names: `test("x")`, `describe("x")`, `Given("x")`, a StringSpec `"x" {`.
+fn kotest_name(t: &str, style: &str) -> Option<String> {
+    if style == "StringSpec" {
+        let (name, rest) = literal(t)?;
+        let rest = rest.trim_start();
+        return (rest.starts_with('{') || rest.starts_with(".config(")).then_some(name);
+    }
+    let call =
+        kotest_calls(style).iter().find(|c| t.strip_prefix(**c).is_some_and(|r| r.trim_start().starts_with('(')))?;
+    let (name, _) = literal(t[call.len()..].trim_start()[1..].trim_start())?;
+    Some(name)
+}
+
+/// The row a line of a `withData(…)` call names: a string, or the key of a `"key" to value` pair.
+fn data_row(t: &str) -> Option<String> {
+    let (name, rest) = literal(t)?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with(',') || rest.starts_with(')') || rest.starts_with("to ")).then_some(name)
+}
+
+/// Kotest specs (FunSpec, StringSpec, DescribeSpec, BehaviorSpec): the spec as the suite, then its containers and
+/// tests by name, nested ones under their containers (`[spec, outer, …, test]`), and the literal rows of
+/// `withData`.
+fn kotest(text: &str) -> Vec<Target> {
+    static SPEC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^\s*(?:(?:public|internal|private|open|abstract)\s+)*class\s+(\w+)\s*(?:\([^)]*\))?\s*:\s*(?:io\.kotest\.core\.spec\.style\.)?(\w+)\b",
+        )
+        .unwrap()
+    });
+    let package =
+        text.lines().find_map(|l| l.trim().strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_owned());
+    let mut out: Vec<Target> = Vec::new();
+    // The spec: its class, style and the depth its body closes at; the open containers: (depth, name, target).
+    let mut spec: Option<(String, &str, i32)> = None;
+    let mut open: Vec<(i32, String, usize)> = Vec::new();
+    let (mut depth, mut rows) = (0i32, None::<i32>);
+    for (row, raw) in text.lines().enumerate() {
+        let row = row as u32;
+        let code = code_only(raw);
+        let t = raw.trim();
+        let before = depth;
+        let parens = code.matches('(').count() as i32 - code.matches(')').count() as i32;
+        depth += code.matches('{').count() as i32 - code.matches('}').count() as i32;
+        open.retain(|o| o.0 <= before);
+        if spec.as_ref().is_some_and(|s| before <= s.2) {
+            spec = None;
+        }
+        if let Some(m) = SPEC.captures(raw).filter(|m| KOTEST_STYLES.contains(&&m[2])) {
+            let class = package.as_ref().map_or_else(|| m[1].to_owned(), |p| format!("{p}.{}", &m[1]));
+            out.push(Target { row, kind: Kind::Suite, name: m[1].to_owned(), path: vec![class.clone()] });
+            let style = KOTEST_STYLES.iter().copied().find(|s| *s == &m[2]).unwrap_or_default();
+            spec = Some((class, style, before));
+            open.clear();
+            continue;
+        }
+        let Some((class, style, _)) = spec.clone() else { continue };
+        if let Some(inside) = rows.as_mut() {
+            *inside += parens;
+            if *inside <= 0 {
+                rows = None;
+            }
+            if let Some(name) = data_row(t) {
+                out.push(target_under(&class, &open, name, row));
+            }
+            continue;
+        }
+        if t.starts_with("withData(") && parens > 0 {
+            rows = Some(parens);
+            continue;
+        }
+        let Some(name) = kotest_name(t, style) else { continue };
+        if let Some(parent) = open.last() {
+            out[parent.2].kind = Kind::Suite;
+        }
+        out.push(target_under(&class, &open, name.clone(), row));
+        if depth > before {
+            open.push((depth, name, out.len() - 1));
+        }
+    }
+    out
+}
+
+fn target_under(class: &str, open: &[(i32, String, usize)], name: String, row: u32) -> Target {
+    let simple = class.rsplit('.').next().unwrap_or(class);
+    let names: Vec<String> = open.iter().map(|o| o.1.clone()).chain([name]).collect();
+    Target {
+        row,
+        kind: Kind::Test,
+        name: format!("{simple} > {}", names.join(" > ")),
+        path: std::iter::once(class.to_owned()).chain(names).collect(),
+    }
+}
+
+/// The `kotest_filter_tests` pattern that runs the test at `names` (outer containers first) and everything in it.
+/// Kotest matches the whole test path (`outer -- inner`) and every container on the way, and reads `*` as any text
+/// and `,` as a separator.
+pub fn kotest_filter(names: &[String]) -> String {
+    let escape = |n: &str| {
+        n.chars()
+            .map(|c| match c {
+                '*' | ',' => ".".to_owned(),
+                c if "\\.+?^$(){}[]|".contains(c) => format!("\\{c}"),
+                c => c.to_string(),
+            })
+            .collect::<String>()
+    };
+    let mut names = names.iter().rev();
+    let Some(last) = names.next() else { return String::new() };
+    names.fold(format!("{}( -- *)?", escape(last)), |inner, n| format!("{}( -- {inner})?", escape(n)))
+}
+
 fn csharp(text: &str) -> Vec<Target> {
     let ns = text
         .lines()
@@ -530,6 +673,13 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             ruby(text)
         }
         Some("java") => jvm(text, false),
+        Some("kt") if text.contains("io.kotest") => {
+            let mut found = kotest(text);
+            let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
+            found.extend(jvm(text, true).into_iter().filter(|t| !rows.contains(&t.row)));
+            found.sort_by_key(|t| t.row);
+            found
+        }
         Some("kt" | "kts") => jvm(text, true),
         Some("cs") => csharp(text),
         _ => Vec::new(),
@@ -591,6 +741,7 @@ fn main_config(target: &Target, file: &Path, project: &Path, module_dir: &Path) 
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let dir = file.parent()?;
     let mut command_override = None::<String>;
+    let mut env = std::collections::BTreeMap::new();
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
         match Path::new(rel).extension().and_then(|e| e.to_str())? {
             "rs" => match target.kind {
@@ -664,8 +815,17 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
                     d.join("pom.xml").exists() || d.join("build.gradle").exists() || d.join("build.gradle.kts").exists()
                 })?;
                 let class = target.path.first()?;
+                // A Kotest spec runs as a class; Kotest itself picks the tests from `kotest_filter_*`.
+                let source = rel.ends_with(".kt").then(|| std::fs::read_to_string(file).ok()).flatten();
+                let spec = source.is_some_and(|t| t.contains("io.kotest") && !kotest(&t).is_empty());
+                if spec {
+                    env.insert("kotest_filter_specs".to_owned(), class.clone());
+                    if target.path.len() > 1 {
+                        env.insert("kotest_filter_tests".to_owned(), kotest_filter(&target.path[1..]));
+                    }
+                }
                 let selector = match target.kind {
-                    Kind::Test => format!("{class}#{}", target.path[1]),
+                    Kind::Test if !spec => format!("{class}#{}", target.path[1]),
                     _ => class.clone(),
                 };
                 let project = if Path::new(rel).is_absolute() {
@@ -734,7 +894,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
         command: command_override.unwrap_or_else(|| command.into()),
         args,
         cwd: cwd.map(Into::into),
-        env: Default::default(),
+        env,
         detected: false,
         is_test: test,
         debug_adapter: (kind == "go").then(|| "delve".to_owned()),
@@ -825,6 +985,100 @@ mod tests {
         assert_eq!(args(&t[1]), ["test", "--", "tests::adds", "--exact"]);
         assert_eq!(args(&t[0]), ["test", "--", "tests::"], "a module runs its own tests, not `more_tests`");
         assert!(config(&t[1], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap().is_test);
+    }
+
+    const SPECS: &str = r#"package shop
+
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.core.spec.style.DescribeSpec
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.datatest.withData
+
+class CartSpec : FunSpec({
+    test("adds items") { 1 shouldBe 1 }
+    context("discounts") {
+        test("ten percent") { }
+        withData(
+            "alpha",
+            "beta",
+        ) { }
+    }
+})
+
+class PriceSpec : DescribeSpec({
+    describe("rounding") {
+        it("rounds up") { }
+    }
+})
+
+class NameSpec : StringSpec({
+    "trims (spaces)" { }
+    "upper".config(enabled = true) { }
+})
+
+class OrderSpec : BehaviorSpec({
+    Given("an order") {
+        `when`("paid") {
+            then("it ships") { }
+        }
+    }
+})
+"#;
+
+    #[test]
+    fn kotest_specs_have_their_containers_tests_and_rows() {
+        let found = find("src/test/kotlin/shop/CartSpec.kt", SPECS);
+        let rows: Vec<(u32, Kind, String)> = found.iter().map(|t| (t.row, t.kind, t.path.join(" / "))).collect();
+        assert_eq!(
+            rows,
+            [
+                (8, Kind::Suite, "shop.CartSpec".into()),
+                (9, Kind::Test, "shop.CartSpec / adds items".into()),
+                (10, Kind::Suite, "shop.CartSpec / discounts".into()),
+                (11, Kind::Test, "shop.CartSpec / discounts / ten percent".into()),
+                (13, Kind::Test, "shop.CartSpec / discounts / alpha".into()),
+                (14, Kind::Test, "shop.CartSpec / discounts / beta".into()),
+                (19, Kind::Suite, "shop.PriceSpec".into()),
+                (20, Kind::Suite, "shop.PriceSpec / rounding".into()),
+                (21, Kind::Test, "shop.PriceSpec / rounding / rounds up".into()),
+                (25, Kind::Suite, "shop.NameSpec".into()),
+                (26, Kind::Test, "shop.NameSpec / trims (spaces)".into()),
+                (27, Kind::Test, "shop.NameSpec / upper".into()),
+                (30, Kind::Suite, "shop.OrderSpec".into()),
+                (31, Kind::Suite, "shop.OrderSpec / an order".into()),
+                (32, Kind::Suite, "shop.OrderSpec / an order / paid".into()),
+                (33, Kind::Test, "shop.OrderSpec / an order / paid / it ships".into()),
+            ]
+        );
+        assert_eq!(found[3].name, "CartSpec > discounts > ten percent");
+    }
+
+    #[test]
+    fn a_kotest_filter_matches_the_containers_on_the_way_and_escapes_names() {
+        assert_eq!(kotest_filter(&["adds items".into()]), "adds items( -- *)?");
+        assert_eq!(
+            kotest_filter(&["an order".into(), "paid".into(), "it ships".into()]),
+            "an order( -- paid( -- it ships( -- *)?)?)?"
+        );
+        assert_eq!(kotest_filter(&["Row(a=1, b=2)".into()]), r"Row\(a=1. b=2\)( -- *)?");
+    }
+
+    #[test]
+    fn a_kotest_test_runs_its_spec_with_kotest_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("build.gradle.kts"), "").unwrap();
+        let file = dir.path().join("src/test/kotlin/shop/CartSpec.kt");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, SPECS).unwrap();
+        let found = find("src/test/kotlin/shop/CartSpec.kt", SPECS);
+        let c = config(&found[3], &file, "src/test/kotlin/shop/CartSpec.kt").unwrap();
+        assert_eq!(c.args, ["test", "--tests", "shop.CartSpec"]);
+        assert_eq!(c.env["kotest_filter_specs"], "shop.CartSpec");
+        assert_eq!(c.env["kotest_filter_tests"], "discounts( -- ten percent( -- *)?)?");
+        let spec = config(&found[0], &file, "src/test/kotlin/shop/CartSpec.kt").unwrap();
+        assert_eq!(spec.args, ["test", "--tests", "shop.CartSpec"]);
+        assert!(!spec.env.contains_key("kotest_filter_tests"));
     }
 
     #[test]
