@@ -555,7 +555,7 @@ async fn renames_a_branch_with_the_clients_argument_names() {
     let peer = Peer::connect(cr, cw, Arc::new(Client::default()));
     invoke(&peer, "open_project", json!({"path": root})).await.unwrap();
     invoke(&peer, "project_trust_set", json!({"path": root, "trusted": true, "folder": false})).await.unwrap();
-    // The argument names the desktop client sends (`vcsRenameBranch` in src/bindings.ts).
+    // The argument names the desktop client sends.
     invoke(
         &peer,
         "vcs_rename_branch",

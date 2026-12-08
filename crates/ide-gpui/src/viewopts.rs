@@ -1,4 +1,5 @@
-//! View options of the editors: soft wrap, whitespace, editor font size and the inline blame switch.
+//! View options of the editors: soft wrap, whitespace, editor font size, and the inline blame and code vision
+//! switches.
 
 use crate::theme::metrics;
 use crate::workspace::Workspace;
@@ -19,7 +20,8 @@ actions!(
         ZoomIdeReset,
         ToggleSoftWrap,
         ToggleWhitespaces,
-        ToggleInlineBlame
+        ToggleInlineBlame,
+        ToggleCodeVision
     ]
 );
 
@@ -28,7 +30,7 @@ const MAX_ZOOM: i32 = 36;
 
 thread_local! {
     static ZOOM: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
-    static CHECKS: std::cell::Cell<[bool; 3]> = const { std::cell::Cell::new([false; 3]) };
+    static CHECKS: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
 }
 
 /// Editors whose soft wrap / whitespace the user set from the View menu; settings no longer move them.
@@ -61,12 +63,32 @@ pub fn next_ide_zoom(current: u32, direction: i32) -> u32 {
 
 /// Code font size with the editor zoom applied; UI thread only. The IDE zoom scales the whole window.
 pub fn code_size() -> Pixels {
-    (metrics::FS_CODE + px(ZOOM.get() as f32)).round()
+    px(zoomed_size(f32::from(metrics::fs_code()), ZOOM.get()))
+}
+
+const MIN_CODE_SIZE: f32 = 6.;
+const DEFAULT_CODE_SIZE: f32 = 13.;
+
+fn zoomed_size(base: f32, zoom: i32) -> f32 {
+    (base + zoom as f32).round().max(MIN_CODE_SIZE)
+}
+
+fn line_height_for(size: f32) -> f32 {
+    (f32::from(metrics::LH_CODE) * size / DEFAULT_CODE_SIZE).round()
+}
+
+/// The editor zoom in points over the default size; UI thread only.
+pub fn editor_zoom() -> i32 {
+    ZOOM.get()
+}
+
+pub fn set_editor_zoom(zoom: i32) {
+    ZOOM.set(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
 }
 
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
-    px((f32::from(metrics::LH_CODE) * f32::from(code_size()) / f32::from(metrics::FS_CODE)).round())
+    px(line_height_for(f32::from(code_size())))
 }
 
 /// Wrapped continuation lines keep the indent of the first line when `editor.general.softWrapIndent` is on.
@@ -106,14 +128,15 @@ pub fn shown(state: &Entity<EditorState>, cx: &mut App) -> [bool; 2] {
     cx.default_global::<Touched>().shown.get(&state.entity_id()).copied().unwrap_or_default()
 }
 
-/// Keeps the View and Git menu check marks in step with the focused editor.
-pub fn sync_menu(checks: [bool; 3], cx: &mut App) {
+/// Keeps the View and Git menu check marks in step with the focused editor: soft wrap, whitespace, inline blame,
+/// code vision.
+pub fn sync_menu(checks: [bool; 4], cx: &mut App) {
     if CHECKS.replace(checks) != checks {
         cx.set_menus(crate::menus::menus());
     }
 }
 
-pub fn checks() -> [bool; 3] {
+pub fn checks() -> [bool; 4] {
     CHECKS.get()
 }
 
@@ -205,6 +228,19 @@ impl Workspace {
         }
     }
 
+    /// View › Code Vision: flips `editor.inlay.codeVision` for every project; editors follow the settings event.
+    pub fn toggle_code_vision(&mut self, cx: &mut Context<Self>) {
+        let (host, window) = (&self.backend().host, &self.backend().window);
+        let on = !ide_host::ops::project::settings_get(host, window).editor.inlay.code_vision;
+        self.backend()
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Global;
+                ide_host::ops::project::settings_set(&host, &w, Global, "editor.inlay.codeVision".into(), on.to_string())
+                    .map(drop)
+            })
+            .detach();
+    }
+
     /// Flips the effective `vcs.git.inlineBlame` in the layer that sets it (the project's, else the user's); editors follow the settings event.
     pub fn toggle_inline_blame(&mut self, cx: &mut Context<Self>) {
         use ide_workspace::SettingsScope::{Global, Project};
@@ -256,6 +292,14 @@ mod tests {
         assert!(sets_inline_blame("vcs.git.inlineBlame = true\n"));
         assert!(!sets_inline_blame("[vcs.git]\ninlineBlameClickable = true\n"));
         assert!(!sets_inline_blame("not toml ["));
+    }
+
+    #[test]
+    fn rows_follow_the_effective_font_size_and_never_collapse() {
+        assert_eq!(line_height_for(13.), 22.);
+        assert!(line_height_for(48.) > 48.);
+        assert_eq!(zoomed_size(6., -6), MIN_CODE_SIZE);
+        assert!(line_height_for(zoomed_size(6., -6)) >= 10.);
     }
 
     #[test]

@@ -186,6 +186,8 @@ fn the_usages_list_filters_groups_by_file_and_previews_the_unsaved_text(cx: &mut
         path: rig.project().join(name),
         pos: Some(ide_core::Pos::new(line, 0)),
         find: None,
+        run: None,
+        pinned: false,
     };
     let items = vec![item("a.fk", 0), item("a.fk", 1), item("b.fk", 1)];
     rig.cx.update(|window, cx| quick.update(cx, |q, cx| q.pick("Usages".into(), items, window, cx)));

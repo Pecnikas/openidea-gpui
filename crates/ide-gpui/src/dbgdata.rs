@@ -229,8 +229,61 @@ pub fn save(path: &Path, root: &Path, saved: &Saved) {
     }
 }
 
+/// Generic arguments that only repeat a default (the allocator, the hasher): `Vec<T, Global>` reads `Vec<T>`.
+const DEFAULT_ARGUMENTS: [&str; 2] = ["Global", "RandomState"];
+
+/// The type column's text: every path cut to its last segment and default arguments left out, so
+/// `alloc::vec::Vec<alloc::string::String, alloc::alloc::Global>` reads `Vec<String>`.
+pub fn short_type(full: &str) -> String {
+    let mut out = String::with_capacity(full.len());
+    let mut word = String::new();
+    let mut chars = full.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_alphanumeric() || c == '_' {
+            word.push(c);
+        } else if c == ':' && chars.peek() == Some(&':') && !word.is_empty() {
+            chars.next();
+            word.clear();
+        } else {
+            out.push_str(&std::mem::take(&mut word));
+            out.push(c);
+        }
+    }
+    out.push_str(&word);
+    for default in DEFAULT_ARGUMENTS {
+        out = out.replace(&format!(", {default}>"), ">").replace(&format!(", {default},"), ",");
+    }
+    out
+}
+
+/// Whether a value of type `full` lists key-value pairs as its children (a Rust map's entries are `(K, V)`).
+pub fn is_map(full: &str) -> bool {
+    let short = short_type(full);
+    ["HashMap<", "BTreeMap<", "IndexMap<"].iter().any(|m| short.starts_with(m))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_type_reads_without_paths_and_default_arguments() {
+        use super::{is_map, short_type};
+        assert_eq!(short_type("alloc::vec::Vec<alloc::string::String, alloc::alloc::Global>"), "Vec<String>");
+        assert_eq!(
+            short_type(concat!(
+                "std::collections::hash::map::HashMap<alloc::string::String, int, ",
+                "std::hash::random::RandomState, alloc::alloc::Global>"
+            )),
+            "HashMap<String, int>"
+        );
+        assert_eq!(short_type("core::option::Option<i32>"), "Option<i32>");
+        assert_eq!(short_type("(alloc::string::String, i32)"), "(String, i32)");
+        assert_eq!(short_type("&[u8]"), "&[u8]");
+        assert_eq!(short_type("int *"), "int *");
+        assert_eq!(short_type("java.util.ArrayList"), "java.util.ArrayList");
+        assert!(is_map("std::collections::hash::map::HashMap<i32, i32, std::hash::random::RandomState>"));
+        assert!(!is_map("alloc::vec::Vec<i32, alloc::alloc::Global>"));
+    }
+
     use super::*;
     use std::path::PathBuf;
 

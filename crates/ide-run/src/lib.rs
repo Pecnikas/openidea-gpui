@@ -26,11 +26,13 @@ pub mod xcode;
 pub mod xcode_clean;
 pub mod xcode_index;
 
+pub use detect::cmake::NEEDS_CONFIGURE as CMAKE_NEEDS_CONFIGURE;
 pub use detect::cmake::active_build_dir as cmake_active_build_dir;
 pub use detect::cmake::cache as cmake_cache;
 pub use detect::cmake::presets::{listed as cmake_listed_profiles, load as cmake_presets, profiles as cmake_profiles};
 pub use detect::cmake::toolchain as cmake_toolchain;
 pub use detect::cmake::{build_configs as cmake_build_configs, file_api as cmake_file_api, prepare as prepare_cmake};
+pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUILD_DIR};
 pub use process::{DetachedProcessKills, ProcessManager, StartOptions};
 
 use ide_core::{IdeResult, RunId};

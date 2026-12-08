@@ -108,6 +108,24 @@ fn stop_kills_the_process_and_rerun_reuses_the_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_run_with_a_callback_asks_before_a_second_instance(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let run = run(&rig);
+    let config = sh("server", "exec sleep 300");
+    start(&mut rig, config.clone());
+    rig.until("the first run", |cx| run.read_with(cx, |r, _| r.run_id(0).is_some()));
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start_then(config, |_, _, _| {}, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the rerun prompt", |cx| {
+        overlay.read_with(cx, |o, _| o.title().is_some_and(|t| t.contains("\"server\" is running")))
+    });
+    assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_count()), 1);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+}
+
+#[gpui_kit::test]
 fn typed_input_reaches_stdin(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
@@ -155,7 +173,7 @@ fn the_editor_form_saves_a_configuration(cx: &mut TestAppContext) {
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
     rig.cx.update(|window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)));
     rig.cx.run_until_parked();
-    click(&mut rig, "cfg-kind-cargo");
+    click(&mut rig, "cfg-kind-program");
     let form = bar.read_with(&rig.cx, |b, _| b.form().unwrap().clone());
     rig.cx.update(|window, cx| {
         let set =
@@ -164,11 +182,12 @@ fn the_editor_form_saves_a_configuration(cx: &mut TestAppContext) {
              window: &mut gpui_kit::Window,
              cx: &mut gpui_kit::App| { state.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx)) };
         let f = form.read(cx);
-        let (name, command, args, cwd, env) =
-            (f.name.clone(), f.command.clone(), f.args.clone(), f.cwd.clone(), f.env.clone());
+        let (name, cwd, env) = (f.name.clone(), f.cwd.clone(), f.env.clone());
         set(&name, "Say hi", window, cx);
-        set(&command, "sh", window, cx);
-        set(&args, "-c 'echo'", window, cx);
+        form.update(cx, |f, cx| {
+            f.set_param("program", "sh", window, cx);
+            f.set_param("arguments", "-c 'echo'", window, cx);
+        });
         set(&cwd, "", window, cx);
         set(&env, "A=1 B=two", window, cx);
         let config = form.read(cx).config(cx);
@@ -531,9 +550,14 @@ fn the_form_shows_the_fields_of_its_type_and_says_what_is_missing(cx: &mut TestA
     let errors = |rig: &Rig| form.read_with(&rig.cx, |f, cx| f.errors(cx).into_iter().collect::<Vec<_>>());
     assert_eq!(errors(&rig), [("name", "Name is required".to_owned()), ("path", "Script path is required".to_owned())]);
     assert!(rig.cx.debug_bounds("cfg-error-name").is_some() && rig.cx.debug_bounds("cfg-error-path").is_some());
+    click(&mut rig, "cfg-kind-program");
+    assert_eq!(
+        errors(&rig),
+        [("name", "Name is required".to_owned()), ("program", "Executable is required".to_owned())]
+    );
+    assert!(rig.cx.debug_bounds("cfg-error-program").is_some());
     click(&mut rig, "cfg-kind-cargo");
-    assert_eq!(errors(&rig), [("command", "Command is required".to_owned()), ("name", "Name is required".to_owned())]);
-    assert!(rig.cx.debug_bounds("cfg-error-command").is_some());
+    assert_eq!(errors(&rig), [("name", "Name is required".to_owned())], "the Cargo form runs `cargo run` as it is");
     click(&mut rig, "cfg-kind-compound");
     assert!(rig.cx.debug_bounds("cfg-error-command").is_none());
     assert_eq!(
@@ -543,11 +567,12 @@ fn the_form_shows_the_fields_of_its_type_and_says_what_is_missing(cx: &mut TestA
     click(&mut rig, "cfg-kind-cargo");
     assert_eq!(form.read_with(&rig.cx, |f, _| f.kind().to_owned()), "cargo");
     rig.cx.update(|window, cx| {
-        let (name, command) = form.read_with(cx, |f, _| (f.name.clone(), f.command.clone()));
+        let name = form.read_with(cx, |f, _| f.name.clone());
         name.update(cx, |s, cx| s.set_value("Build".to_owned(), window, cx));
-        command.update(cx, |s, cx| s.set_value("make".to_owned(), window, cx));
+        form.update(cx, |f, cx| f.set_param("command", "build", window, cx));
     });
     assert!(errors(&rig).is_empty());
+    assert_eq!(form.read_with(&rig.cx, |f, cx| f.config(cx).args), ["build"]);
 }
 
 #[gpui_kit::test]
@@ -1266,4 +1291,101 @@ fn cmd_f_on_a_reused_find_bar_focuses_it_instead_of_typing_into_the_program(cx: 
     assert_eq!(run.read_with(&rig.cx, |r, cx| r.find_query(cx)).as_deref(), Some("zzq"));
     assert!(!text(&rig, &run, 0).contains("zzq"), "nothing reached the program");
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
+}
+
+fn confirm_rerun_off(rig: &Rig) {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        "run.confirmRerun".into(),
+        "false".into(),
+    )
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn rerun_before_the_first_process_started_stops_it_and_restarts_in_the_same_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    confirm_rerun_off(&rig);
+    let run = run(&rig);
+    let log = rig.project().join("starts.log");
+    let config = sh("srv", &format!("echo $$ >> '{}'; exec sleep 300", log.display()));
+    saved(&mut rig, config.clone());
+    // Rerun while the host has not given the first process its id yet.
+    rig.cx.update(|_, cx| {
+        run.update(cx, |r, cx| {
+            r.start(config, cx);
+            assert!(r.is_starting("test:srv"));
+            r.rerun_selected(cx)
+        })
+    });
+    let asked = std::time::Instant::now();
+    let r = run.clone();
+    rig.until("the restarted run", |cx| {
+        r.read_with(cx, |r, _| r.launches() == 2 && r.run_id(0).is_some() && r.exit_code(0).is_none())
+    });
+    assert!(asked.elapsed() < std::time::Duration::from_secs(20), "the first run was stopped, not waited for");
+    let alive = |pid: &str| {
+        let status = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status();
+        status.unwrap().success()
+    };
+    rig.until("the restarted process", |_| {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.lines().last().is_some_and(alive))
+    });
+    let pids: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+    let (last, earlier) = pids.split_last().unwrap();
+    rig.until("the first process to end", |_| earlier.iter().all(|p| !alive(p)));
+    assert_eq!(tabs(&rig), 1);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+    rig.until("the closed tab's process to end", |_| !alive(last));
+}
+
+#[gpui_kit::test]
+fn run_on_a_running_terminal_configuration_restarts_it_in_the_same_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    confirm_rerun_off(&rig);
+    let run = run(&rig);
+    let mut config = sh("pty-srv", "echo started; exec sleep 30");
+    config.extras.emulate_terminal = true;
+    start(&mut rig, config.clone());
+    rig.until("the first run", |cx| run.read_with(cx, |r, _| r.run_id(0).is_some()));
+    let first = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    start(&mut rig, config.clone());
+    let r = run.clone();
+    rig.until("the second run", |cx| r.read_with(cx, |r, _| r.run_id(0).is_some_and(|id| Some(id) != first)));
+    assert_eq!(tabs(&rig), 1);
+    start(&mut rig, config);
+    let second = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    rig.until("the third run", |cx| r.read_with(cx, |r, _| r.run_id(0).is_some_and(|id| Some(id) != second)));
+    assert_eq!(tabs(&rig), 1);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+}
+
+#[gpui_kit::test]
+fn closing_the_tab_of_a_run_that_is_still_starting_stops_its_process(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let run = run(&rig);
+    let log = rig.project().join("starts.log");
+    let config = sh("early", &format!("echo $$ >> '{}'; exec sleep 300", log.display()));
+    rig.cx.update(|_, cx| {
+        run.update(cx, |r, cx| {
+            r.start(config, cx);
+            assert!(r.is_starting("test:early"));
+            r.close_tab(0, cx)
+        })
+    });
+    assert_eq!(tabs(&rig), 0);
+    let alive = |pid: &str| {
+        let status = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status();
+        status.unwrap().success()
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    rig.until("a moment for the process to start", |_| std::time::Instant::now() > end);
+    let pids = std::fs::read_to_string(&log).unwrap_or_default();
+    rig.until("no process left", |_| pids.lines().all(|p| !alive(p)));
 }

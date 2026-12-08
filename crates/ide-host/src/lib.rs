@@ -1,6 +1,6 @@
 //! The IDE backend without a UI toolkit: open projects per window, terminals,
-//! processes, settings and the remote services. The desktop shell (`src-tauri`)
-//! wraps one [`Host`] and adds windows and menus; `openidea-server`
+//! processes, settings and the remote services. The desktop app wraps one
+//! [`Host`] and adds windows and menus; `openidea-server`
 //! runs one on a remote machine and serves it over JSON-RPC ([`rpc`]).
 
 pub mod agent_secrets;
@@ -15,6 +15,7 @@ mod direnv;
 pub mod environment;
 mod formatter;
 pub mod github_auth;
+pub mod gitlab;
 mod java_runtime;
 mod kotlin_bridge;
 pub mod mcp;
@@ -161,6 +162,8 @@ pub struct Host {
     proxy_session_password: Mutex<Option<String>>,
     /// Values of agents' and MCP servers' environment variables and headers (see `agent_secrets.rs`).
     pub agent_secrets: Arc<agent_secrets::AgentSecrets>,
+    /// GitLab accounts and their tokens (see `gitlab.rs`).
+    pub gitlab: Arc<gitlab::GitLab>,
     pub(crate) sink_for: SinkFactory,
     owner: fn(&str) -> &str,
     pub runtime: tokio::runtime::Handle,
@@ -293,6 +296,7 @@ impl Host {
             jupyter_tokens: ide_ssh::secrets::SecretFile::new(data_dir.join("jupyter-tokens.json")),
             proxy_session_password: Mutex::default(),
             agent_secrets: Arc::new(agent_secrets::AgentSecrets::new(&data_dir)),
+            gitlab: Arc::new(gitlab::GitLab::new(&data_dir)),
             remote: Arc::new(ide_remote::RemoteService::new(ssh.clone(), data_dir.join("remote"))),
             ssh,
             docker_tunnels: Default::default(),

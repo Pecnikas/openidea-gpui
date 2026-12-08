@@ -13,7 +13,7 @@ description: "插件系统的内部实现：扩展内核、每个插件一个 ac
 | `ide-plugin`        | WebAssembly 运行时：带组件模型和 WASI preview 2 的 wasmtime、每个插件一个 `Store`、持有它的 `Actor` 线程、各项限制，以及 WIT 接口的宿主端实现。                                            |
 | `ide-host::plugins` | 把它们组装起来的 `PluginHost`：插件来源、生命周期、授权确认、宿主自己负责的扩展点、编辑器 provider、视图、远程插件。                                                                       |
 
-依赖方向：`ide-core` ← `ide-extension` ← 各功能 crate（各自的扩展点）和 `ide-plugin` ← `ide-host`（组装）。`src-tauri` 只把 `PluginHost` 适配成 `plugin_*` 系列 Tauri 命令。
+依赖方向：`ide-core` ← `ide-extension` ← 各功能 crate（各自的扩展点）和 `ide-plugin` ← `ide-host`（组装）。`ide-gpui`（`plugins.rs`）驱动 `PluginHost`，用于插件页面、插件命令和主题。
 
 插件宿主**运行在项目所在的地方**：本地项目在桌面应用里，远程项目在 `openidea-server` 里。
 
@@ -80,23 +80,13 @@ API 用 WIT 定义，位于 `wit/`（包名 `openidea:plugin@1.7.0`）。插件�
 
 ## 贡献如何到达 UI
 
-```mermaid
-flowchart LR
-  M["plugin.toml"] --> P["扩展点<br/>在 Rust 中校验"]
-  P --> S["UiStore<br/>JSON 快照 + 资源"]
-  S -- "plugin_list / plugin_subscribe" --> B["features/plugins/bridge.ts"]
-  B --> J["projection.ts<br/>defineUiPoint"]
-  J --> R["registerAction、registerToolWindow、<br/>registerStatusItem、菜单..."]
-  C["插件代码"] -- "set-status-item、通知、任务" --> E["PluginEvent channel"]
-  E --> B
-```
+声明式贡献（`plugin.toml`）由各扩展点在 Rust 里校验，以 JSON 形式提交进 `UiStore`；图标 SVG 这类大数据放在 store 的资源里。应用读取 store 的快照，把每一项投射到自己的 action、菜单、状态栏项和主题上（`crates/ide-gpui/src/plugins.rs`）。来自运行中代码的运行时 UI（状态栏文字、通知、任务）以 `PluginEvent` 的形式经宿主的订阅 channel 到达。
 
-- **声明式 UI** 完全在 Rust 里校验，以 JSON 形式提交进 `UiStore`。客户端拿到 store 的快照，把每一项投射到工作台已有的 `register*` 函数上（`src/features/plugins/projection.ts`）。投射不允许失败；如果抛错，该项会被记录日志并跳过，不会出现注册了一半的情况。图标 SVG 这类大数据放在 store 的资源里，按需获取。
-- **运行时 UI**（状态栏文字、通知、任务、事件订阅）来自正在运行的代码，以 `PluginEvent` 的形式经 `plugin_subscribe` channel 到达，由 `runtimeUi.tsx` 和 `bridge.ts` 处理。
-- 由插件代码渲染内容的**视图和自定义编辑器**，通过 `plugin_view_render` / `plugin_view_event` 命令提供。
-- **Web 视图**是插件包里自带的页面。客户端在沙箱 frame（不透明源、无网络、无 IDE API）中通过 `openidea-plugin` URL scheme（`src-tauri/src/plugin_web.rs`）加载它们，并附带独立的 CSP；页面只能通过 frame bridge 与 IDE 通信。
+<Note>
+  由插件代码渲染的 Web 视图和自定义编辑器原本属于 Tauri 前端。`ide-gpui` 没有插件 Web 视图（应用里没有 webview），所以这些贡献暂时不会显示。
+</Note>
 
-新增一种 UI 贡献类型，只需要一个 Rust 扩展点加上客户端的一个 `defineUiPoint`；内核（projection、store、bridge）无需改动。
+新增一种 UI 贡献类型，只需要一个 Rust 扩展点，再加上应用里的对应投射。
 
 ## 远程项目
 
@@ -110,4 +100,4 @@ plugins/build.sh --check                 # CI 跑的检查：没有过期产物�
 cargo test -p ide-host --test plugins
 ```
 
-宿主的集成测试（`crates/ide-host/tests/plugins.rs` 以及其他 `plugin_*.rs`）会加载官方插件和 `crates/ide-plugin/tests/fixtures/` 中夹具的已提交组件。修改插件、SDK 或 `wit/` 之后要重新构建它们。`pnpm perf:rust` 包含插件运行时的基准（`plugins/load_50`、`plugins/cold_activation`、`plugins/syntax_highlights_2k_lines`）。
+宿主的集成测试（`crates/ide-host/tests/plugins.rs` 以及其他 `plugin_*.rs`）会加载官方插件和 `crates/ide-plugin/tests/fixtures/` 中夹具的已提交组件。修改插件、SDK 或 `wit/` 之后要重新构建它们。

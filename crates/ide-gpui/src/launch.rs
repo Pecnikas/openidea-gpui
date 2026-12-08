@@ -1,6 +1,6 @@
 //! Run configuration -> DAP launch configuration. A port of the rules of `src/features/debugger/launch.ts`
 //! for the adapters this front end supports: native programs and cargo (lldb-dap, codelldb, gdb), debugpy,
-//! js-debug (Node) and delve. Everything else answers with a message instead of a guess.
+//! js-debug (Node), delve and rdbg (Ruby). Everything else answers with a message instead of a guess.
 
 use ide_dap::LaunchConfig;
 use ide_run::RunConfig;
@@ -58,15 +58,83 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
     rc.env.iter().map(|(k, v)| format!("{k}={v}")).collect()
 }
 
+/// The cargo build flags of a `cargo nextest run` line and its positional test filters; nextest's own flags drop out.
+fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
+    const VALUE: [&str; 12] = [
+        "-p", "--package", "--exclude", "--bin", "--test", "--example", "--bench", "--features", "-F", "--target",
+        "--manifest-path", "--target-dir",
+    ];
+    const FLAG: [&str; 17] = [
+        "--workspace", "--all", "--lib", "--bins", "--tests", "--examples", "--benches", "--all-targets",
+        "--all-features", "--no-default-features", "--release", "-r", "--locked", "--offline", "--frozen",
+        "--ignore-rust-version", "--future-incompat-report",
+    ];
+    const NEXTEST_FLAG: [&str; 12] = [
+        "--no-fail-fast", "--fail-fast", "--no-capture", "--nocapture", "-v", "--verbose", "--hide-progress-bar",
+        "--no-output-indent", "--ignore-default-filter", "--cargo-quiet", "--cargo-verbose", "--no-run",
+    ];
+    let (mut cargo, mut filters) = (Vec::new(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let name = a.split_once('=').map_or(a.as_str(), |(n, _)| n);
+        if name == "--cargo-profile" {
+            cargo.push("--profile".to_owned());
+            cargo.extend(a.split_once('=').map(|(_, v)| v.to_owned()).or_else(|| it.next().cloned()));
+        } else if VALUE.contains(&name) {
+            cargo.push(a.clone());
+            if name == a {
+                cargo.extend(it.next().cloned());
+            }
+        } else if FLAG.contains(&name) {
+            cargo.push(a.clone());
+        } else if !a.starts_with('-') {
+            filters.push(a.clone());
+        } else if name == a && !NEXTEST_FLAG.contains(&name) {
+            // shortcut: an unknown nextest flag is taken to have a value; add value-less ones to NEXTEST_FLAG when a nextest release brings new boolean flags
+            it.next();
+        }
+    }
+    (cargo, filters)
+}
+
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
+    let (sub, rest) = match (sub, rest.split_first()) {
+        // `cargo +nightly …`: the toolchain stays in front.
+        (toolchain, Some((s, r))) if toolchain.starts_with('+') => (s.as_str(), r),
+        _ => (sub, rest),
+    };
+    let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
+    let mut harness: Vec<String> = Vec::new();
     let cargo = if sub == "test" || sub == "nextest" {
-        let args: Vec<&str> = ["test", "--no-run"]
+        // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
+        let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
+        let (rest, filters) = if sub == "nextest" { nextest_cargo_flags(rest) } else { (rest.to_vec(), Vec::new()) };
+        harness.extend(filters);
+        let args: Vec<&str> = toolchain
             .into_iter()
+            .chain(["test", "--no-run"])
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         json!({ "args": args })
+    } else if sub == "bench" {
+        // Built without optimisation unless a profile is chosen, so breakpoints bind; the harness benchmarks only
+        // with `--bench`, which `cargo bench` passes it.
+        let profile = rest.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile="));
+        let args: Vec<&str> = toolchain
+            .into_iter()
+            .chain(["bench", "--no-run"])
+            .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
+            .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
+            .collect();
+        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
+        let filter = match name {
+            Some(name) => json!({ "name": name, "kind": "bench" }),
+            None => json!({ "kind": "lib" }),
+        };
+        harness.push("--bench".to_owned());
+        json!({ "args": args, "filter": filter })
     } else {
         let after = |flag: &str| rest.iter().position(|a| a == flag).and_then(|i| rest.get(i + 1));
         let filter = if let Some(name) = after("--bin") {
@@ -76,7 +144,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         } else {
             json!({ "kind": "bin" })
         };
-        let args: Vec<&str> = ["build"].into_iter().chain(rest.iter().map(String::as_str)).collect();
+        let args: Vec<&str> =
+            toolchain.into_iter().chain(["build"]).chain(rest.iter().map(String::as_str)).collect();
         json!({ "args": args, "filter": filter })
     };
     let mut extra = json!({ "cargo": cargo });
@@ -86,15 +155,57 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     if adapter == "lldb-dap" {
         extra["env"] = json!(env_strings(rc));
     }
-    LaunchConfig { args: program_args.to_vec(), extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+    harness.extend(program_args.iter().cloned());
+    LaunchConfig { args: harness, extra_json: Some(extra.to_string()), ..base(rc, adapter, cwd) }
+}
+
+/// Rust values without the toolchain's formatters (Show Raw Rust Values): their lldb category is turned off once the
+/// program is launched, after lldb-dap or CodeLLDB loaded them.
+pub fn raw_rust_values(launch: &mut LaunchConfig) {
+    let mut extra: serde_json::Value =
+        launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_else(|| json!({}));
+    let command = json!(format!("type category disable {}", ide_dap::rust_formatters::CATEGORY));
+    match extra.get_mut("postRunCommands") {
+        Some(serde_json::Value::Array(list)) => list.push(command),
+        _ => extra["postRunCommands"] = json!([command]),
+    }
+    launch.extra_json = Some(extra.to_string());
 }
 
 fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let mut out = base(rc, adapter, cwd);
     out.program = Some(resolve_command(&rc.command, cwd));
     out.args = rc.args.clone();
+    // `swift run [flags] <product> <args…>`: the product its before launch build left behind, found by the
+    // host with `swift build [flags] --show-bin-path`.
+    let product = rc.extras.params.get("product").filter(|_| rc.kind == "swiftpm");
+    let swiftpm = product.and_then(|p| rc.args.iter().position(|a| a == p).map(|at| (p, at))).map(|(product, at)| {
+        let program = rc.extras.params.get("program").filter(|p| !p.is_empty()).unwrap_or(product);
+        out.program = Some(join(cwd, program));
+        out.args = rc.args[at + 1..].to_vec();
+        let build: Vec<&String> = rc.args[1..at].iter().filter(|a| *a != "--skip-build").collect();
+        json!({ "product": product, "buildArgs": build })
+    });
+    let mut extra = Map::new();
     if adapter == "lldb-dap" {
-        out.extra_json = Some(json!({ "env": env_strings(rc) }).to_string());
+        extra.insert("env".into(), json!(env_strings(rc)));
+        let param = |name: &str| rc.extras.params.get(name).filter(|v| !v.is_empty());
+        // The debugger of the CMake profile's toolchain: the host runs it.
+        if let Some(debugger) = param("debugger") {
+            extra.insert(ide_dap::native::ADAPTER_COMMAND.into(), json!(debugger));
+        }
+        // A symlinked checkout: the binary names the canonical sources, the editor the ones it opened.
+        if let (Some(from), Some(to)) = (param("cmakeSourceRoot"), param("cmakeCanonicalSourceRoot"))
+            && from != to
+        {
+            extra.insert("sourceMap".into(), json!([[from, to]]));
+        }
+    }
+    if let Some(spm) = swiftpm {
+        extra.insert("swiftpm".into(), spm);
+    }
+    if !extra.is_empty() {
+        out.extra_json = Some(Value::Object(extra).to_string());
     }
     out
 }
@@ -184,8 +295,24 @@ fn debugpy_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
             args.remove(0);
         }
     }
+    if tool.is_none() {
+        let mut flags = 0;
+        while let Some(flag) = args.get(flags).filter(|a| a.starts_with('-') && *a != "-m" && *a != "-c") {
+            flags += if matches!(flag.as_str(), "-X" | "-W") { 2 } else { 1 };
+        }
+        let flags = flags.min(args.len());
+        if flags > 0 {
+            extra.insert("pythonArgs".into(), json!(args.drain(..flags).collect::<Vec<_>>()));
+        }
+        if args.first().is_some_and(|a| a == "-c") && args.len() > 1 {
+            extra.insert("code".into(), json!(args[1]));
+            args.drain(..2);
+        }
+    }
     if let Some(tool) = tool {
         extra.insert("module".into(), json!(if tool == "django-admin" { "django" } else { &tool }));
+        out.args = args;
+    } else if extra.contains_key("code") {
         out.args = args;
     } else if args.first().is_some_and(|a| a == "-m") && args.len() > 1 {
         extra.insert("module".into(), json!(args[1]));
@@ -344,8 +471,65 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     if !flags.is_empty() {
         extra["buildFlags"] = json!(format_args(&flags));
     }
+    // Delve builds in its own directory: the program's directory goes to the launch request, not to the adapter.
+    if let Some(dir) = rc.extras.params.get("workDir") {
+        extra["cwd"] = json!(dir);
+    }
     out.extra_json = Some(extra.to_string());
     out
+}
+
+/// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the
+/// host puts the program and its arguments on rdbg's command line (web: the generic launch of `launchConfigFor`).
+fn rdbg_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
+    let (command, args) = rake_test_in_process(rc).unwrap_or_else(|| (rc.command.clone(), rc.args.clone()));
+    LaunchConfig { program: Some(resolve_command(&command, cwd)), args, ..base(rc, "rdbg", cwd) }
+}
+
+/// `rake test` runs the tests in a child Ruby that rdbg does not follow: under the debugger the same
+/// tests load in one process, as Rake's test loader does (`ruby -Itest -Ilib <file> <TESTOPTS>`).
+fn rake_test_in_process(rc: &RunConfig) -> Option<(String, Vec<String>)> {
+    let bundled = command_name(&rc.command) == "bundle";
+    let rest = if bundled { rc.args.strip_prefix(&["exec".to_owned()][..])? } else { &rc.args[..] };
+    let rest = if bundled { rest.strip_prefix(&["rake".to_owned()][..])? } else { rest };
+    if !bundled && command_name(&rc.command) != "rake" {
+        return None;
+    }
+    let (task, vars) = rest.split_first()?;
+    if task != "test" {
+        return None;
+    }
+    let mut files = None;
+    let mut options = Vec::new();
+    for var in vars {
+        if let Some(value) = var.strip_prefix("TEST=") {
+            files = Some(value.to_owned());
+        } else {
+            options.extend(var.strip_prefix("TESTOPTS=")?.split_whitespace().map(str::to_owned));
+        }
+    }
+    let mut args: Vec<String> = ["-Itest", "-Ilib"].map(str::to_owned).into();
+    match files.clone().filter(|f| !f.contains(['*', '?', '{', ','])) {
+        Some(file) => args.push(file),
+        None => {
+            let globs = files.unwrap_or_else(|| "test/**/*_test.rb,test/**/test_*.rb".into());
+            let list = globs.split(',').map(|g| format!("{g:?}")).collect::<Vec<_>>().join(", ");
+            args.extend([
+                "-e".to_owned(),
+                format!("[{list}].flat_map {{ |g| Dir[g] }}.uniq.each {{ |f| require File.expand_path(f) }}"),
+            ]);
+            if !options.is_empty() {
+                args.push("--".into());
+            }
+        }
+    }
+    args.extend(options);
+    if bundled {
+        args.splice(0..0, ["exec".to_owned(), "ruby".to_owned()]);
+        Some(("bundle".into(), args))
+    } else {
+        Some(("ruby".into(), args))
+    }
 }
 
 /// Why `rc` cannot be debugged though it names a debugger, or `None`.
@@ -364,10 +548,134 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
     }
-    if adapter == "delve" && rc.extras.params.contains_key("goKind") {
-        return unsupported("Go configurations with their own build form");
+    let p = &rc.extras.params;
+    if adapter == "delve"
+        && p.get("goKind").is_some_and(|k| k == "test")
+        && p.get("scope").is_some_and(|s| s == "file")
+    {
+        return unsupported("a single Go test file (debug its package, or a test from the gutter)");
     }
     None
+}
+
+/// A Go configuration of the form as the command line Delve builds: a build becomes `run` with its program
+/// arguments, in the module folder (or the chosen directory); the build tags stay among the tool flags.
+fn go_form_plain(rc: &RunConfig, root: &str) -> RunConfig {
+    let p = &rc.extras.params;
+    let get = |k: &str| p.get(k).map_or("", String::as_str);
+    let mut plain = rc.clone();
+    let mut cwd = join(root, if get("module").is_empty() { "." } else { get("module") });
+    if get("scope") == "directory" {
+        cwd = join(&cwd, get("target"));
+        if let Some(arg) = plain.args.iter_mut().skip(1).find(|a| a.as_str() == get("target")) {
+            *arg = ".".into();
+        }
+    }
+    if matches!(get("goKind"), "build" | "run") {
+        let program: Vec<String> = serde_json::from_str(get("programArgv")).unwrap_or_default();
+        if get("goKind") == "build" {
+            if let Some(op) = plain.args.first_mut() {
+                *op = "run".into();
+            }
+        } else if plain.args.ends_with(&program) {
+            plain.args.truncate(plain.args.len() - program.len());
+        }
+        if !program.is_empty() {
+            plain.args.push("--".into());
+            plain.args.extend(program);
+        }
+    }
+    for (key, field) in [("GOOS", "goos"), ("GOARCH", "goarch")] {
+        if !get(field).trim().is_empty() {
+            plain.env.insert(key.into(), get(field).trim().to_owned());
+        }
+    }
+    if !get("executable").is_empty() {
+        plain.command = get("executable").to_owned();
+    }
+    plain.cwd = Some(std::path::PathBuf::from(cwd).into());
+    let work_dir = join(root, get("workDir").trim());
+    plain.extras.params.retain(|k, _| k == "useTags");
+    if !get("workDir").trim().is_empty() {
+        plain.extras.params.insert("workDir".into(), work_dir);
+    }
+    plain
+}
+
+/// A Go Remote configuration attaches to the Delve server at its address; a Go Core Dump one opens its dump with the
+/// executable that wrote it.
+fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, String>> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
+    let mut out = base(rc, "delve", &cwd);
+    match get("goKind") {
+        "remote" => {
+            if get("port").parse::<u16>().is_err() {
+                return Some(Err(format!("\"{}\" has no valid port of the Delve server.", rc.name)));
+            }
+            out.request = "attach".into();
+            let address = crate::runtypes::go_remote_address(q);
+            out.extra_json = Some(json!({ "mode": "remote", "debugServer": address }).to_string());
+        }
+        "core" => {
+            if get("binary").is_empty() || get("coreFile").is_empty() {
+                return Some(Err(format!("\"{}\" needs the executable and its core dump.", rc.name)));
+            }
+            let program = join(&cwd, get("binary"));
+            let core = join(&cwd, get("coreFile"));
+            out.program = Some(program.clone());
+            out.extra_json =
+                Some(json!({ "mode": "core", "program": program, "coreFilePath": core }).to_string());
+        }
+        _ => return None,
+    }
+    Some(Ok(out))
+}
+
+/// A Remote Debug configuration attaches GDB or LLDB to the gdbserver or lldb-server at its target; a Core Dump one
+/// opens its dump in LLDB with the executable that wrote it.
+fn native_remote_or_core(rc: &RunConfig, adapter: &str, root: &str) -> Option<Result<LaunchConfig, String>> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
+    let mut out = base(rc, adapter, &cwd);
+    out.request = "attach".into();
+    let program = join(&cwd, get("program"));
+    out.program = Some(program.clone());
+    let extra = match rc.kind.as_str() {
+        "remote-debug" => {
+            let target = get("target");
+            let address = target.rsplit_once(':').and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)));
+            let Some((host, port)) = address.filter(|_| !get("program").is_empty()) else {
+                return Some(Err(format!("\"{}\" needs its target as host:port and its symbol file.", rc.name)));
+            };
+            match adapter {
+                "gdb" => json!({ "program": program, "target": target }),
+                _ => {
+                    let host = if host.is_empty() { "localhost" } else { host };
+                    let mut extra = json!({ "program": program, "gdb-remote-port": port, "gdb-remote-hostname": host });
+                    let mappings = crate::runtypes::path_mappings(get("pathMappings"));
+                    if !mappings.is_empty() {
+                        extra["sourceMap"] = json!(mappings.iter().map(|(r, l)| [r, l]).collect::<Vec<_>>());
+                    }
+                    extra
+                }
+            }
+        }
+        "core-dump" => {
+            if get("program").is_empty() || get("coreFile").is_empty() {
+                return Some(Err(format!("\"{}\" needs the core dump and the executable that wrote it.", rc.name)));
+            }
+            if adapter != "lldb-dap" {
+                return Some(Err("GDB's debug adapter cannot open a core dump: debug it with lldb-dap.".into()));
+            }
+            json!({ "program": program, "coreFile": join(&cwd, get("coreFile")) })
+        }
+        _ => return None,
+    };
+    out.extra_json = Some(extra.to_string());
+    Some(Ok(out))
 }
 
 /// The launch configuration that debugs `rc`, or the message to show when it cannot be. `root` is the project root.
@@ -381,13 +689,32 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     if let Some(reason) = unsupported_reason(rc, adapter) {
         return Err(reason);
     }
+    if adapter == "delve"
+        && let Some(launch) = go_remote_or_core(rc, root)
+    {
+        return launch;
+    }
+    if matches!(adapter, "gdb" | "lldb-dap" | "codelldb")
+        && let Some(launch) = native_remote_or_core(rc, adapter, root)
+    {
+        return launch;
+    }
+    let plain;
+    let rc = if adapter == "delve" && rc.extras.params.contains_key("goKind") {
+        plain = go_form_plain(rc, root);
+        &plain
+    } else {
+        rc
+    };
     let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
     Ok(match adapter {
+        "codelldb" | "lldb-dap" if crate::swifttest::is_test_run(rc) => crate::swift::test_launch(rc, &cwd, adapter)?,
         "codelldb" | "lldb-dap" | "gdb" if rc.kind == "cargo" => cargo_launch(rc, &cwd, adapter),
         "codelldb" | "lldb-dap" | "gdb" => native_launch(rc, &cwd, adapter),
         "debugpy" => debugpy_launch(rc, &cwd),
         "js-debug" => js_debug_launch(rc, &cwd),
         "delve" => delve_launch(rc, &cwd),
+        "rdbg" => rdbg_launch(rc, &cwd),
         other => return Err(format!("Debugging with {other} is not supported yet in this editor.")),
     })
 }
@@ -426,6 +753,67 @@ mod tests {
     }
 
     #[test]
+    fn rdbg_runs_the_configurations_command_and_arguments() {
+        let mut c = rc("rspec", "bundle", &["exec", "rspec", "spec/a_spec.rb:3"], Some("rdbg"));
+        c.env.insert("OPENIDEA_FAIL".into(), "1".into());
+        let l = launch(&c);
+        assert_eq!((l.adapter.as_str(), l.request.as_str()), ("rdbg", "launch"));
+        assert_eq!(
+            (l.program.as_deref(), l.args.as_slice()),
+            (Some("bundle"), &["exec", "rspec", "spec/a_spec.rb:3"].map(String::from)[..])
+        );
+        assert_eq!(l.env.get("OPENIDEA_FAIL").map(String::as_str), Some("1"));
+        assert_eq!(cwd(&l), "/p");
+        let script = launch(&rc("ruby", "bin/shelf", &[], Some("rdbg")));
+        assert_eq!(script.program.as_deref(), Some("/p/bin/shelf"));
+    }
+
+    #[test]
+    fn rdbg_loads_rake_tests_in_its_own_process() {
+        let one = rc(
+            "rake",
+            "bundle",
+            &["exec", "rake", "test", "TEST=test/a_test.rb", "TESTOPTS=--name=A#test_x -v"],
+            Some("rdbg"),
+        );
+        let l = launch(&one);
+        assert_eq!(l.program.as_deref(), Some("bundle"));
+        assert_eq!(l.args, ["exec", "ruby", "-Itest", "-Ilib", "test/a_test.rb", "--name=A#test_x", "-v"]);
+        let all = launch(&rc("rake", "rake", &["test"], Some("rdbg")));
+        assert_eq!(all.program.as_deref(), Some("ruby"));
+        assert_eq!(all.args[..3], ["-Itest", "-Ilib", "-e"]);
+        assert!(all.args[3].contains(r#"["test/**/*_test.rb", "test/**/test_*.rb"]"#), "{:?}", all.args);
+        let other = launch(&rc("rake", "bundle", &["exec", "rake", "report"], Some("rdbg")));
+        assert_eq!(other.args, ["exec", "rake", "report"]);
+    }
+
+    #[test]
+    fn a_swift_package_product_is_debugged_not_the_swift_driver() {
+        let mut config = rc(
+            "swiftpm",
+            "swift",
+            &["run", "-c", "release", "--skip-build", "Checkout", "100", "250"],
+            Some("lldb-dap"),
+        );
+        config.extras.params.insert("product".into(), "Checkout".into());
+        config.env.insert("TALLY".into(), "1".into());
+        let l = launch(&config);
+        assert_eq!(l.program.as_deref(), Some("/p/Checkout"));
+        assert_eq!(l.args, ["100", "250"]);
+        assert_eq!(
+            extra(&l),
+            json!({ "env": ["TALLY=1"], "swiftpm": { "product": "Checkout", "buildArgs": ["-c", "release"] } })
+        );
+        config.extras.params.insert("program".into(), ".build/debug/Checkout".into());
+        assert_eq!(launch(&config).program.as_deref(), Some("/p/.build/debug/Checkout"));
+        config.debug_adapter = Some("codelldb".into());
+        assert_eq!(extra(&launch(&config))["swiftpm"]["product"], "Checkout");
+        // Not a product run: the command itself, as before.
+        let plain = launch(&rc("swiftpm", "swift", &["package", "resolve"], Some("lldb-dap")));
+        assert_eq!((plain.program.as_deref(), extra(&plain).get("swiftpm")), (Some("swift"), None));
+    }
+
+    #[test]
     fn no_adapter_or_an_unknown_one_says_not_supported() {
         assert!(launch_config(&rc("shell", "true", &[], None), "/p").unwrap_err().contains("no debugger"));
         let e = launch_config(&rc("php", "php", &[], Some("php-debug")), "/p").unwrap_err();
@@ -448,6 +836,18 @@ mod tests {
     }
 
     #[test]
+    fn raw_rust_values_turn_the_formatters_off_after_the_launch() {
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("codelldb")));
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["type category disable Rust"]));
+        assert_eq!(extra(&l)["sourceLanguages"], json!(["rust"]));
+        let mut l = launch(&rc("cargo", "cargo", &["run"], Some("lldb-dap")));
+        l.extra_json = Some(json!({ "postRunCommands": ["bt"] }).to_string());
+        super::raw_rust_values(&mut l);
+        assert_eq!(extra(&l)["postRunCommands"], json!(["bt", "type category disable Rust"]));
+    }
+
+    #[test]
     fn cargo_under_lldb_dap_passes_the_environment_as_strings() {
         let mut config = rc("cargo", "cargo", &["run"], Some("lldb-dap"));
         config.env.insert("RUST_LOG".into(), "debug".into());
@@ -463,6 +863,51 @@ mod tests {
         assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "--workspace"] }));
         let l = launch(&rc("cargo", "cargo", &["run", "--example", "demo"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["filter"], json!({ "name": "demo", "kind": "example" }));
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "--", "tests::a", "--exact"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run"] }), vec![
+            "tests::a".to_owned(),
+            "--exact".to_owned()
+        ]));
+        let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
+    }
+
+    #[test]
+    fn nextest_only_flags_are_not_passed_to_cargo() {
+        let args =
+            ["nextest", "run", "--profile", "ci", "-E", "test(foo)", "-p", "app", "--no-fail-fast", "--release", "foo"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "-p", "app", "--release"] }));
+        assert_eq!(l.args, ["foo"]);
+    }
+
+    #[test]
+    fn nextest_boolean_flags_keep_the_filter_and_cargo_profile_maps_to_profile() {
+        let l = launch(&rc("cargo", "cargo", &["nextest", "run", "-v", "--ignore-rust-version", "my_test"], Some("codelldb")));
+        assert_eq!((extra(&l)["cargo"].clone(), l.args), (json!({ "args": ["test", "--no-run", "--ignore-rust-version"] }), vec!["my_test".to_owned()]));
+        let args = ["nextest", "run", "--cargo-profile", "fast", "--target-dir", "out", "--cargo-profile=x"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"]["args"],
+            json!(["test", "--no-run", "--profile", "fast", "--target-dir", "out", "--profile", "x"])
+        );
+    }
+
+    #[test]
+    fn a_benchmark_is_debugged_unoptimised_with_the_harness_in_bench_mode() {
+        let args = ["bench", "--bench", "fib", "--", "small/fib 5", "--exact"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(
+            extra(&l)["cargo"],
+            json!({
+                "args": ["bench", "--no-run", "--profile", "dev", "--bench", "fib"],
+                "filter": { "name": "fib", "kind": "bench" },
+            })
+        );
+        assert_eq!(l.args, ["--bench", "small/fib 5", "--exact"]);
+        let l = launch(&rc("cargo", "cargo", &["bench", "--release", "--", "tests::b", "--exact"], Some("lldb-dap")));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["bench", "--no-run", "--release"]));
+        assert_eq!(extra(&l)["cargo"]["filter"], json!({ "kind": "lib" }));
     }
 
     #[test]
@@ -476,6 +921,24 @@ mod tests {
         assert!(l.extra_json.is_none());
         config.debug_adapter = Some("lldb-dap".into());
         assert_eq!(extra(&launch(&config)), json!({ "env": ["K=v"] }));
+    }
+
+    #[test]
+    fn a_cmake_target_passes_its_toolchains_debugger_and_maps_a_symlinked_source_root() {
+        let mut config = rc("cmake-application", "/p/build/app", &[], Some("lldb-dap"));
+        let params = &mut config.extras.params;
+        params.insert("debugger".into(), "/opt/gcc/bin/gdb".into());
+        params.insert("cmakeSourceRoot".into(), "/home/me/link".into());
+        params.insert("cmakeCanonicalSourceRoot".into(), "/data/src".into());
+        assert_eq!(
+            extra(&launch(&config)),
+            json!({ "env": [], "__adapterCommand": "/opt/gcc/bin/gdb", "sourceMap": [["/home/me/link", "/data/src"]] })
+        );
+        // The same root, or no profile debugger: nothing is added.
+        let params = &mut config.extras.params;
+        params.insert("cmakeCanonicalSourceRoot".into(), "/home/me/link".into());
+        params.insert("debugger".into(), String::new());
+        assert_eq!(extra(&launch(&config)), json!({ "env": [] }));
     }
 
     #[test]
@@ -504,6 +967,20 @@ mod tests {
 
         let global = launch(&rc("pytest", "pytest", &[], Some("debugpy")));
         assert_eq!(extra(&global)["python"], json!(system_python()));
+    }
+
+    #[test]
+    fn debugpy_passes_interpreter_options_and_inline_code_apart_from_the_script() {
+        let options = launch(&rc("python", "python3", &["-X", "dev", "-u", "app.py", "-v"], Some("debugpy")));
+        assert_eq!((options.program.as_deref(), options.args.as_slice()), (Some("/p/app.py"), &["-v".to_owned()][..]));
+        assert_eq!(extra(&options)["pythonArgs"], json!(["-X", "dev", "-u"]));
+
+        let inline = launch(&rc("python", "python3", &["-c", "import app; app.main()", "x"], Some("debugpy")));
+        assert_eq!((inline.program.as_deref(), inline.args.as_slice()), (None, &["x".to_owned()][..]));
+        assert_eq!(extra(&inline)["code"], json!("import app; app.main()"));
+
+        let module = launch(&rc("python", "python3", &["-u", "-m", "app", "-v"], Some("debugpy")));
+        assert_eq!((&extra(&module)["module"], &extra(&module)["pythonArgs"]), (&json!("app"), &json!(["-u"])));
     }
 
     #[test]
@@ -611,5 +1088,137 @@ mod tests {
             (&["x".to_owned()][..], &json!(["-race", "-tags", "a b"]))
         );
         assert_eq!(extra(&flags)["buildFlags"], json!("-race -tags 'a b'"));
+    }
+
+    #[test]
+    fn delve_debugs_a_go_form_configuration_with_its_tags_env_and_program_arguments() {
+        let mut build = rc("go", "go", &["build", "-tags=extra", "."], Some("delve"));
+        build.env.insert("X".into(), "1".into());
+        build.extras.params = [
+            ("goKind", "build"),
+            ("scope", "package"),
+            ("target", "."),
+            ("module", "app"),
+            ("programArgv", r#"["--port","1"]"#),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let l = launch(&build);
+        assert_eq!((l.program.as_deref(), cwd(&l).as_str()), (Some("/p/app"), "/p/app"));
+        assert_eq!(l.args, ["--port", "1"]);
+        assert_eq!(l.env.get("X").map(String::as_str), Some("1"));
+        assert_eq!((&extra(&l)["mode"], &extra(&l)["__goToolArgs"]), (&json!("debug"), &json!(["-tags=extra"])));
+
+        let mut test = rc("go", "go", &["test", "-run", "^TestA$", "./calc"], Some("delve"));
+        test.extras.params =
+            [("goKind", "test"), ("scope", "directory"), ("target", "./calc")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let t = launch(&test);
+        assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
+        test.extras.params.insert("scope".into(), "file".into());
+        assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+    }
+
+    #[test]
+    fn delve_keeps_dash_led_run_program_arguments_the_working_directory_and_the_platform() {
+        let mut run = rc("go", "go", &["run", "main.go", "-port", "8080"], Some("delve"));
+        run.extras.params = [
+            ("goKind", "run"),
+            ("scope", "file"),
+            ("target", "main.go"),
+            ("module", "app"),
+            ("workDir", "data"),
+            ("goos", "linux"),
+            ("goarch", "386"),
+            ("programArgv", r#"["-port","8080"]"#),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let l = launch(&run);
+        assert_eq!(l.args, ["-port", "8080"]);
+        assert_eq!(extra(&l)["__goTargets"], json!(["main.go"]));
+        assert_eq!(cwd(&l), "/p/app");
+        assert_eq!(extra(&l)["cwd"], json!("/p/data"));
+        assert_eq!(extra(&l)["__goBuildDir"], json!("/p/app"));
+        assert_eq!(
+            (l.env.get("GOOS").map(String::as_str), l.env.get("GOARCH").map(String::as_str)),
+            (Some("linux"), Some("386"))
+        );
+    }
+
+    #[test]
+    fn a_go_remote_configuration_attaches_and_a_core_dump_one_opens_its_dump() {
+        let ty = crate::runtypes::type_for("go").unwrap();
+        let go = |params: &[(&str, &str)]| {
+            let mut q = ty.new_params();
+            q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            ty.apply(rc("go", "go", &[], None), q)
+        };
+        let remote = go(&[("goKind", "remote"), ("host", "10.0.0.5"), ("port", "40000")]);
+        assert_eq!(remote.command, "dlv");
+        assert_eq!(remote.args, ["connect", "10.0.0.5:40000"]);
+        assert_eq!(remote.debug_adapter.as_deref(), Some("delve"));
+        let l = launch(&remote);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("attach", None));
+        assert_eq!(extra(&l), json!({"mode": "remote", "debugServer": "10.0.0.5:40000"}));
+        let no_port = go(&[("goKind", "remote"), ("port", "")]);
+        assert!(launch_config(&no_port, "/p").unwrap_err().contains("port"));
+
+        let core = go(&[("goKind", "core"), ("binary", "bin/app"), ("coreFile", "/tmp/core.1")]);
+        assert_eq!(core.args, ["core", "bin/app", "/tmp/core.1"]);
+        let l = launch(&core);
+        assert_eq!((l.request.as_str(), l.program.as_deref()), ("launch", Some("/p/bin/app")));
+        assert_eq!(extra(&l), json!({"mode": "core", "program": "/p/bin/app", "coreFilePath": "/tmp/core.1"}));
+        let missing: Vec<&str> = ty.missing(&core.extras.params).iter().map(|f| f.key).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        let blank = go(&[("goKind", "core")]);
+        let missing: Vec<&str> = ty.missing(&blank.extras.params).iter().map(|f| f.key).collect();
+        assert_eq!(missing, ["binary", "coreFile"]);
+    }
+
+    #[test]
+    fn remote_debug_attaches_to_its_server_and_a_core_dump_opens_in_lldb() {
+        let remote = |debugger: &str, target: &str, mappings: &str| {
+            let ty = crate::runtypes::type_for("remote-debug").unwrap();
+            let mut q = ty.new_params();
+            let pairs =
+                [("debugger", debugger), ("target", target), ("program", "build/app"), ("pathMappings", mappings)];
+            q.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            ty.apply(rc("remote-debug", "", &[], None), q)
+        };
+        let gdb = remote("gdb", "10.0.0.5:2345", "");
+        assert_eq!((gdb.command.as_str(), gdb.debug_adapter.as_deref()), ("gdb", Some("gdb")));
+        assert_eq!(gdb.args, ["-batch", "-ex", "target remote 10.0.0.5:2345", "-ex", "continue", "build/app"]);
+        let l = launch(&gdb);
+        assert_eq!((l.request.as_str(), l.adapter.as_str()), ("attach", "gdb"));
+        assert_eq!(extra(&l), json!({ "program": "/p/build/app", "target": "10.0.0.5:2345" }));
+        let lldb = remote("lldb-dap", ":2345", "/src=/home/me/src");
+        assert_eq!(lldb.command, "lldb");
+        assert_eq!(
+            extra(&launch(&lldb)),
+            json!({
+                "program": "/p/build/app",
+                "gdb-remote-port": 2345,
+                "gdb-remote-hostname": "localhost",
+                "sourceMap": [["/src", "/home/me/src"]],
+            })
+        );
+        assert!(launch_config(&remote("gdb", "nowhere", ""), "/p").unwrap_err().contains("host:port"));
+
+        let ty = crate::runtypes::type_for("core-dump").unwrap();
+        let mut q = ty.new_params();
+        q.extend([("coreFile".to_owned(), "/tmp/core".to_owned()), ("program".to_owned(), "build/app".to_owned())]);
+        let core = ty.apply(rc("core-dump", "", &[], None), q);
+        assert_eq!(
+            (core.command.as_str(), core.args.as_slice()),
+            ("gdb", &["-batch", "-ex", "bt", "build/app", "/tmp/core"].map(String::from)[..])
+        );
+        let l = launch(&core);
+        assert_eq!((l.request.as_str(), l.adapter.as_str()), ("attach", "lldb-dap"));
+        assert_eq!(extra(&l), json!({ "program": "/p/build/app", "coreFile": "/tmp/core" }));
+        let mut under_gdb = core.clone();
+        under_gdb.debug_adapter = Some("gdb".into());
+        assert!(launch_config(&under_gdb, "/p").unwrap_err().contains("lldb-dap"));
     }
 }

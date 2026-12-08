@@ -18,6 +18,7 @@ pub enum Needs {
     Cargo,
     Python,
     Go,
+    Cpp,
 }
 
 pub struct Kind {
@@ -45,7 +46,7 @@ pub const TEMPLATES: &[Template] = &[
         style: Style::Pascal,
         needs: Needs::Jvm,
         kinds: &[
-            k("Class", "package $PACKAGE$\n\nclass $NAME$ {\n    $END$\n}\n"),
+            k("Class", "package $PACKAGE$\n\n#parse(\"File Header\")\nclass $NAME$ {\n    $END$\n}\n"),
             k("File", "package $PACKAGE$\n\n$END$\n"),
             k("Interface", "package $PACKAGE$\n\ninterface $NAME$ {\n    $END$\n}\n"),
             k("Data class", "package $PACKAGE$\n\ndata class $NAME$($END$)\n"),
@@ -63,7 +64,7 @@ pub const TEMPLATES: &[Template] = &[
         style: Style::Pascal,
         needs: Needs::Jvm,
         kinds: &[
-            k("Class", "package $PACKAGE$;\n\npublic class $NAME$ {\n    $END$\n}\n"),
+            k("Class", "package $PACKAGE$;\n\n#parse(\"File Header\")\npublic class $NAME$ {\n    $END$\n}\n"),
             k("Interface", "package $PACKAGE$;\n\npublic interface $NAME$ {\n    $END$\n}\n"),
             k("Enum", "package $PACKAGE$;\n\npublic enum $NAME$ {\n    $END$\n}\n"),
             k("Record", "package $PACKAGE$;\n\npublic record $NAME$($END$) {\n}\n"),
@@ -97,6 +98,10 @@ pub const TEMPLATES: &[Template] = &[
             k("Module", "\"\"\"$NAME$ module.\"\"\"\n\n$END$\n"),
             k("Class", "class $NAME$:\n    def __init__(self):\n        $END$\n"),
             k("Test (pytest)", "def test_$NAME$():\n    $END$\n"),
+            k(
+                "Test (unittest)",
+                "import unittest\n\n\nclass TestCase(unittest.TestCase):\n    def test_something(self):\n        $END$\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+            ),
             k("Script", "def main():\n    $END$\n\n\nif __name__ == \"__main__\":\n    main()\n"),
         ],
     },
@@ -109,6 +114,21 @@ pub const TEMPLATES: &[Template] = &[
             k("Empty file", "package $PACKAGE$\n\n$END$\n"),
             k("Test file", "package $PACKAGE$\n\nimport \"testing\"\n\nfunc Test$NAME$(t *testing.T) {\n\t$END$\n}\n"),
             k("Main", "package main\n\nfunc main() {\n\t$END$\n}\n"),
+        ],
+    },
+    Template {
+        name: "C/C++ File",
+        extension: "cpp",
+        style: Style::AsIs,
+        needs: Needs::Cpp,
+        kinds: &[
+            Kind { label: "C++ Class", body: "#pragma once\n\nclass $NAME$ {\n$END$\n};\n", extension: Some("h") },
+            k("C++ Source File", "$END$\n"),
+            k("C++ Source File with Header", "#include \"$NAME$.h\"\n\n$END$\n"),
+            Kind { label: "C Source File", body: "$END$\n", extension: Some("c") },
+            Kind { label: "C Source File with Header", body: "#include \"$NAME$.h\"\n\n$END$\n", extension: Some("c") },
+            Kind { label: "Header File", body: "#pragma once\n\n$END$\n", extension: Some("h") },
+            Kind { label: "Header File with Source", body: "#pragma once\n\n$END$\n", extension: Some("h") },
         ],
     },
     Template {
@@ -199,8 +219,71 @@ pub fn offered(dir: &Path, project: &Path, jvm: bool, python: bool) -> Vec<usize
         Needs::Cargo => marks(&["Cargo.toml"]),
         Needs::Python => python || marks(&["pyproject.toml", "setup.py", "requirements.txt"]),
         Needs::Go => marks(&["go.mod"]),
+        Needs::Cpp => marks(&CPP_PROJECT_FILES),
     };
     (0..TEMPLATES.len()).filter(|i| have(TEMPLATES[*i].needs)).collect()
+}
+
+/// The files that make a folder a C/C++ project, as CLion opens it.
+const CPP_PROJECT_FILES: [&str; 6] =
+    ["CMakeLists.txt", "meson.build", "Makefile", "makefile", "GNUmakefile", "compile_commands.json"];
+
+/// The other file of a C/C++ pair, by kind (`C++ Class` writes `Name.h` and `Name.cpp`): its extension and body.
+const COMPANIONS: [(&str, &str, &str); 4] = [
+    ("C++ Class", "cpp", "#include \"$NAME$.h\"\n"),
+    ("C++ Source File with Header", "h", "#pragma once\n"),
+    ("C Source File with Header", "h", "#pragma once\n"),
+    ("Header File with Source", "cpp", "#include \"$NAME$.h\"\n"),
+];
+
+/// `#pragma once` at the top of a header becomes an include guard (`POINT_H`, as CLion names it) when `guard`.
+pub fn header_guard(text: &str, file: &str, guard: bool) -> String {
+    let Some(rest) = text.strip_prefix("#pragma once\n").filter(|_| guard) else { return text.to_owned() };
+    let macro_name: String =
+        file.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    let body = rest.trim_end_matches('\n');
+    format!("#ifndef {macro_name}\n#define {macro_name}\n{body}\n\n#endif //{macro_name}\n")
+}
+
+/// Whether the project's headers use include guards rather than `#pragma once`: the headers of `dir` and of
+/// the folders above it up to `project`, then of the project's `include` and `src`, until a few are read.
+pub fn uses_include_guards(dir: &Path, project: &Path) -> bool {
+    let folders = dir.ancestors().take_while(|d| d.starts_with(project)).map(Path::to_path_buf);
+    let folders = folders.chain([project.join("include"), project.join("src")]);
+    let (mut guards, mut pragmas, mut read) = (0, 0, 0);
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let header =
+                path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "h" | "hh" | "hpp" | "hxx"));
+            if !header || read >= 20 {
+                continue;
+            }
+            read += 1;
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let code: Vec<&str> =
+                text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).take(2).collect();
+            match code.as_slice() {
+                [first, ..] if first.starts_with("#pragma once") => pragmas += 1,
+                [first, second] if first.starts_with("#ifndef") && second.starts_with("#define") => guards += 1,
+                _ => {}
+            }
+        }
+    }
+    guards > pragmas
+}
+
+/// The files a C/C++ kind writes: the one named `file` with `text`, and the other file of its pair, if it has one;
+/// headers get an include guard when `guard`.
+pub fn with_companion(kind: &Kind, name: &str, file: &str, text: String, guard: bool) -> Vec<(String, String)> {
+    let mut files = vec![(file.to_owned(), header_guard(&text, file, guard))];
+    if let Some((_, extension, body)) = COMPANIONS.iter().find(|(label, ..)| *label == kind.label) {
+        let other = format!("{name}.{extension}");
+        let text = render(body, name, &other, "");
+        files.push((other.clone(), header_guard(&text, &other, guard)));
+    }
+    files
 }
 
 fn words(name: &str) -> Vec<String> {
@@ -330,7 +413,27 @@ pub fn go_package(dir: &Path, project: &Path) -> String {
 
 /// The body with its variables filled in and the caret mark removed; a line naming an empty package goes away, with
 /// one blank line after it.
+/// Whether New offers `kind` of `template` under the project's Default test runner (Settings › Python ›
+/// Testing): an explicit `pytest` or `unittest` hides the other's test kind; `auto` offers both.
+pub fn kind_offered(template: &Template, kind: &Kind, test_runner: &str) -> bool {
+    template.needs != Needs::Python
+        || !matches!((kind.label, test_runner), ("Test (pytest)", "unittest") | ("Test (unittest)", "pytest"))
+}
+
 pub fn render(body: &str, name: &str, file: &str, package: &str) -> String {
+    render_with(body, &Default::default(), "", name, file, package)
+}
+
+/// [`render`] with the user's `includes` for `#parse` and the project name for `$PROJECT_NAME$`.
+pub fn render_with(
+    body: &str,
+    includes: &std::collections::BTreeMap<String, String>,
+    project: &str,
+    name: &str,
+    file: &str,
+    package: &str,
+) -> String {
+    let body = fill_context(&expand_includes(body, includes), project);
     let mut lines: Vec<&str> = body.split('\n').collect();
     if package.is_empty() {
         let mut out = Vec::new();
@@ -355,6 +458,117 @@ pub fn render(body: &str, name: &str, file: &str, package: &str) -> String {
         .replace("$END$", "")
 }
 
+/// The user's file template settings (`file-templates.json` in the config folder): includes by name, e.g.
+/// `{"includes": {"File Header": "/** Created by $USER$ on $DATE$. */"}}`, which `#parse("File Header")` inserts.
+pub const SETTINGS_FILE: &str = "file-templates.json";
+
+/// What a new settings file holds.
+pub const SETTINGS_DEFAULT: &str = "{\n  \"includes\": {\n    \"File Header\": \"\"\n  }\n}\n";
+
+/// The includes of `file`: name to body. A missing or unreadable file has none.
+pub fn includes(file: &Path) -> std::collections::BTreeMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(file) else { return Default::default() };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return Default::default() };
+    value
+        .get("includes")
+        .and_then(|i| i.as_object())
+        .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
+        .unwrap_or_default()
+}
+
+/// Expands `#parse("name")`: a line holding only the directive becomes the include, indented like it (and goes away
+/// when the include is empty); a directive inside a line is replaced in place. Includes may include others, a few
+/// levels deep; an unknown name stays as written. A name may carry an extension (`File Header.java`).
+pub fn expand_includes(body: &str, includes: &std::collections::BTreeMap<String, String>) -> String {
+    fn find<'a>(includes: &'a std::collections::BTreeMap<String, String>, name: &str) -> Option<&'a String> {
+        includes.get(name).or_else(|| {
+            includes
+                .iter()
+                .find(|(k, _)| name.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('.')))
+                .map(|(_, v)| v)
+        })
+    }
+    fn directive(text: &str) -> Option<(usize, usize, &str)> {
+        let at = text.find("#parse(")?;
+        let rest = &text[at + 7..];
+        let open = rest.find('"')?;
+        if !rest[..open].trim().is_empty() {
+            return None;
+        }
+        let close = rest[open + 1..].find('"')? + open + 1;
+        let end = rest[close + 1..].find(')')? + close + 1;
+        if !rest[close + 1..end].trim().is_empty() {
+            return None;
+        }
+        Some((at, at + 7 + end + 1, &rest[open + 1..close]))
+    }
+    fn expand(body: &str, includes: &std::collections::BTreeMap<String, String>, depth: u32) -> String {
+        if depth > 4 || !body.contains("#parse") {
+            return body.to_owned();
+        }
+        let mut out: Vec<String> = Vec::new();
+        for line in body.split('\n') {
+            let trimmed = line.trim_start();
+            if let Some((0, end, name)) = directive(trimmed)
+                && trimmed[end..].trim().is_empty()
+                && let Some(inc) = find(includes, name)
+            {
+                let indent = &line[..line.len() - trimmed.len()];
+                let text = expand(inc.trim_end_matches('\n'), includes, depth + 1);
+                if !text.is_empty() {
+                    out.extend(
+                        text.split('\n').map(|l| if l.is_empty() { String::new() } else { format!("{indent}{l}") }),
+                    );
+                }
+                continue;
+            }
+            let mut rest = line;
+            let mut done = String::new();
+            while let Some((at, end, name)) = directive(rest) {
+                done.push_str(&rest[..at]);
+                match find(includes, name) {
+                    Some(inc) => done.push_str(&expand(inc.trim_end_matches('\n'), includes, depth + 1)),
+                    None => done.push_str(&rest[at..end]),
+                }
+                rest = &rest[end..];
+            }
+            done.push_str(rest);
+            out.push(done);
+        }
+        out.join("\n")
+    }
+    let mut all = std::collections::BTreeMap::from([("File Header".to_owned(), String::new())]);
+    all.extend(includes.iter().map(|(k, v)| (k.clone(), v.clone())));
+    expand(body, &all, 0)
+}
+
+/// `$USER$`, `$DATE$` (`2026-01-31`), `$TIME$`, `$YEAR$` and `$PROJECT_NAME$` filled in.
+pub fn fill_context(text: &str, project: &str) -> String {
+    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+    let secs =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (y, m, d) = civil(secs.div_euclid(86_400));
+    let minutes = secs.rem_euclid(86_400) / 60;
+    text.replace("$USER$", &user)
+        .replace("$DATE$", &format!("{y:04}-{m:02}-{d:02}"))
+        .replace("$TIME$", &format!("{:02}:{:02}", minutes / 60, minutes % 60))
+        .replace("$YEAR$", &y.to_string())
+        .replace("$PROJECT_NAME$", project)
+}
+
+/// Year, month and day of `days` since 1970-01-01 (UTC).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
 pub fn target(dir: &Path, subfolders: &[String], file: &str) -> PathBuf {
     subfolders.iter().fold(dir.to_path_buf(), |p, s| p.join(s)).join(file)
 }
@@ -364,8 +578,86 @@ mod tests {
     use super::*;
     use core::prelude::v1::test;
 
+    #[test]
+    fn includes_expand_by_line_and_inline_and_an_empty_one_leaves_no_line() {
+        let mut inc = std::collections::BTreeMap::new();
+        let java = TEMPLATES.iter().find(|t| t.name == "Java Class").unwrap().kinds[0].body;
+        assert_eq!(render(java, "A", "A.java", "p"), "package p;\n\npublic class A {\n    \n}\n");
+        inc.insert("File Header".to_owned(), "/** Header of $NAME$ */".to_owned());
+        assert_eq!(
+            render_with(java, &inc, "demo", "A", "A.java", "p"),
+            "package p;\n\n/** Header of A */\npublic class A {\n    \n}\n"
+        );
+        inc.insert("Inner".to_owned(), "x\ny".to_owned());
+        assert_eq!(expand_includes("  #parse(\"Inner\")\na #parse(\"Inner.java\") b", &inc), "  x\n  y\na x\ny b");
+        assert_eq!(expand_includes("#parse(\"Unknown\")", &inc), "#parse(\"Unknown\")");
+        assert_eq!(fill_context("$PROJECT_NAME$", "demo"), "demo");
+        assert_eq!(civil(0), (1970, 1, 1));
+        assert_eq!(civil(20_454), (2026, 1, 1));
+    }
+
+    fn cpp(label: &str) -> (&'static Template, &'static Kind) {
+        let t = TEMPLATES.iter().find(|t| t.name == "C/C++ File").unwrap();
+        (t, t.kinds.iter().find(|k| k.label == label).unwrap())
+    }
+
+    #[test]
+    fn a_cpp_class_writes_its_header_and_a_source_that_includes_it() {
+        let (t, k) = cpp("C++ Class");
+        let (folders, name, file) = plan(t, k, "geo/Point").unwrap();
+        assert_eq!((folders, name.as_str(), file.as_str()), (vec!["geo".to_owned()], "Point", "Point.h"));
+        let text = render(k.body, &name, &file, "");
+        assert_eq!(
+            with_companion(k, &name, &file, text.clone(), false),
+            [
+                ("Point.h".to_owned(), "#pragma once\n\nclass Point {\n\n};\n".to_owned()),
+                ("Point.cpp".to_owned(), "#include \"Point.h\"\n".to_owned()),
+            ]
+        );
+        assert_eq!(
+            with_companion(k, &name, &file, text, true)[0].1,
+            "#ifndef POINT_H\n#define POINT_H\n\nclass Point {\n\n};\n\n#endif //POINT_H\n"
+        );
+        let (_, c) = cpp("C Source File with Header");
+        let files = with_companion(c, "util", "util.c", render(c.body, "util", "util.c", ""), false);
+        assert_eq!(files[1], ("util.h".to_owned(), "#pragma once\n".to_owned()));
+        assert_eq!(with_companion(cpp("C++ Source File").1, "a", "a.cpp", String::new(), false).len(), 1);
+    }
+
+    #[test]
+    fn headers_get_guards_when_the_project_uses_them_and_cpp_files_are_offered_in_cmake_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.h"), "// a\n#ifndef A_H\n#define A_H\n#endif\n").unwrap();
+        assert!(uses_include_guards(&root.join("src"), root));
+        std::fs::write(root.join("src/b.h"), "#pragma once\n").unwrap();
+        std::fs::write(root.join("src/c.hpp"), "#pragma once\n").unwrap();
+        assert!(!uses_include_guards(&root.join("src"), root));
+        let cpp = TEMPLATES.iter().position(|t| t.name == "C/C++ File").unwrap();
+        assert!(!offered(&root.join("src"), root, false, false).contains(&cpp));
+        std::fs::write(root.join("CMakeLists.txt"), "").unwrap();
+        assert!(offered(&root.join("src"), root, false, false).contains(&cpp));
+    }
+
     fn kotlin() -> (&'static Template, &'static Kind) {
         (&TEMPLATES[0], &TEMPLATES[0].kinds[0])
+    }
+
+    #[test]
+    fn the_python_test_kinds_follow_the_default_test_runner() {
+        let python = TEMPLATES.iter().find(|t| t.name == "Python File").unwrap();
+        let offered = |runner: &str| -> Vec<&str> {
+            python.kinds.iter().filter(|k| kind_offered(python, k, runner)).map(|k| k.label).collect()
+        };
+        assert_eq!(offered("auto"), ["Module", "Class", "Test (pytest)", "Test (unittest)", "Script"]);
+        assert_eq!(offered("pytest"), ["Module", "Class", "Test (pytest)", "Script"]);
+        assert_eq!(offered("unittest"), ["Module", "Class", "Test (unittest)", "Script"]);
+        let unittest = python.kinds.iter().find(|k| k.label == "Test (unittest)").unwrap();
+        let (_, name, file) = plan(python, unittest, "test_orders").unwrap();
+        let text = render(unittest.body, &name, &file, "");
+        assert!(text.contains("class TestCase(unittest.TestCase):\n    def test_something(self):"), "{text}");
+        assert!(text.ends_with("unittest.main()\n"));
     }
 
     #[test]

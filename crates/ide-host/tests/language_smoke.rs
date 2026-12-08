@@ -71,11 +71,11 @@ struct Checks {
     /// Renaming the symbol to the new name edits these files.
     rename: Option<(At, &'static str, &'static [&'static str])>,
     /// Parameter info in a call being typed: a signature naming this parameter.
-    signature: (Typed, &'static str),
+    signature: Option<(Typed, &'static str)>,
     /// The Structure view of a file: these symbols, at any depth.
     outline: (&'static str, &'static [&'static str]),
-    /// Completing a name the file doesn't import yet also imports it.
-    auto_import: AutoImport,
+    /// Completing a name the file doesn't import yet also imports it (None: the language has no imports).
+    auto_import: Option<AutoImport>,
     /// Optimize Imports, with an import typed after a line.
     organize_imports: Option<(Typed, Imports)>,
     /// Moving a file updates its references: (file, new path, a file that then contains this).
@@ -638,9 +638,13 @@ impl Smoke {
             self.intention(on, title).await;
         }
         self.format(c.format.0, c.indent, c.format.1).await;
-        self.signature(c.signature.0, c.signature.1).await;
+        if let Some((typed, parameter)) = c.signature {
+            self.signature(typed, parameter).await;
+        }
         self.outline(c.outline.0, c.outline.1).await;
-        self.auto_import(c.auto_import).await;
+        if let Some(import) = c.auto_import {
+            self.auto_import(import).await;
+        }
         if let Some((import, expect)) = c.organize_imports {
             self.organize_imports(import, expect).await;
         }
@@ -689,13 +693,13 @@ const TYPESCRIPT: Checks = Checks {
         "formatPrice",
         &["src/index.ts", "src/money.ts"],
     )),
-    signature: (typed("src/index.ts", "const total = cart.total();", "  cart.add("), "product"),
+    signature: Some((typed("src/index.ts", "const total = cart.total();", "  cart.add("), "product")),
     outline: ("src/cart.ts", &["Cart", "add", "total"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/index.ts", "const total = cart.total();", "  addMon"),
         label: "addMoney",
         result: "addMoney",
-    },
+    }),
     organize_imports: Some((
         typed(
             "src/index.ts",
@@ -1012,13 +1016,13 @@ const PYTHON: Checks = Checks {
         "TaskBoard",
         &["src/tasks/cli.py", "src/tasks/models.py"],
     )),
-    signature: (typed("src/tasks/cli.py", "tasks = build_demo()", "    tasks.add("), "title"),
+    signature: Some((typed("src/tasks/cli.py", "tasks = build_demo()", "    tasks.add("), "title")),
     outline: ("src/tasks/models.py", &["Priority", "Task", "TaskList", "pending"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/tasks/cli.py", "tasks = build_demo()", "    stamp = datetim"),
         label: "datetime",
         result: "import datetime",
-    },
+    }),
     organize_imports: Some((
         typed("src/tasks/models.py", "from enum import IntEnum", "import abc"),
         Imports::Before("import os"),
@@ -1068,13 +1072,13 @@ const RUST: Checks = Checks {
         "parse_all",
         &["src/main.rs", "src/parser.rs"],
     )),
-    signature: (typed("src/main.rs", "let mut inventory = Inventory::new();", "    inventory.take("), "sku"),
+    signature: Some((typed("src/main.rs", "let mut inventory = Inventory::new();", "    inventory.take("), "sku")),
     outline: ("src/lib.rs", &["Inventory", "Item", "take"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("src/main.rs", "let mut inventory = Inventory::new();", "    let _seen = HashSe"),
         label: "HashSet",
         result: "use std::collections::HashSet;",
-    },
+    }),
     // rust-analyzer has no `source.organizeImports`.
     organize_imports: None,
     file_move: Some(("src/parser.rs", "src/csv.rs", "src/lib.rs", "pub mod csv;")),
@@ -1116,13 +1120,13 @@ const GO: Checks = Checks {
         "Open",
         &["cmd/server/main.go", "internal/store/store.go"],
     )),
-    signature: (typed("cmd/server/main.go", "s := store.New()", "\ts.Create("), "title"),
+    signature: Some((typed("cmd/server/main.go", "s := store.New()", "\ts.Create("), "title")),
     outline: ("internal/store/store.go", &["Store", "New", "(*Store).Create"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("cmd/server/main.go", "s := store.New()", "\t_ = strings.ToUpp"),
         label: "ToUpper",
         result: "\t\"strings\"",
-    },
+    }),
     organize_imports: Some((typed("cmd/server/main.go", "\"strconv\"", "\t\"sort\""), Imports::Removed)),
     // gopls renames packages, not files: moving a Go file changes no references.
     file_move: None,
@@ -1132,6 +1136,58 @@ const GO: Checks = Checks {
 #[ignore = "language smoke: needs gopls"]
 async fn go() {
     smoke("go", GO).await;
+}
+
+const SWIFT: Checks = Checks {
+    fixture: "swiftpm-app",
+    files: &[],
+    // sourcekit-lsp builds the package's index in the background before cross-module answers.
+    warm_up: Duration::from_secs(300),
+    definition: (
+        at("Sources/Checkout/main.swift", "receipt.add(price: price)", "add"),
+        at("Sources/Tally/Receipt.swift", "public mutating func add", "add"),
+    ),
+    references: (
+        at("Sources/Tally/Tally.swift", "public func total", "total"),
+        &["Sources/Tally/Tally.swift", "Sources/Tally/Receipt.swift", "Tests/TallyTests/TallyXCTests.swift"],
+    ),
+    hover: (at("Sources/Checkout/main.swift", "var receipt = Receipt()", "Receipt"), "A list of prices"),
+    completion: (typed("Sources/Checkout/main.swift", "let sum = receipt.sum", "receipt."), "prices"),
+    quick_fix: QuickFix {
+        typed: typed("Sources/Tally/Receipt.swift", "prices.append(price)", "        var doubled = price * 2"),
+        diagnostic: "never used",
+        fix: Some(("Replace", "        _ = price * 2")),
+    },
+    intention: None,
+    format: (
+        typed("Sources/Tally/Receipt.swift", "prices.append(price)", "        let  twice=price*2"),
+        "        let twice = price * 2",
+    ),
+    indent: Indent::Spaces(4),
+    rename: Some((
+        at("Sources/Tally/Receipt.swift", "public mutating func add", "add"),
+        "append",
+        &["Sources/Tally/Receipt.swift", "Sources/Checkout/main.swift"],
+    )),
+    // sourcekit-lsp 6.2 has no signature help.
+    signature: None,
+    outline: ("Sources/Tally/Receipt.swift", &["Receipt", "prices", "sum"]),
+    // sourcekit-lsp has no auto-import, Optimize Imports or file-move edits.
+    auto_import: None,
+    organize_imports: None,
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs a Swift toolchain (sourcekit-lsp, swift)"]
+async fn swift() {
+    for tool in ["sourcekit-lsp", "swift"] {
+        assert!(
+            ide_core::tool_path::find_command(tool, &ide_core::tool_path::search_path(), Path::new("/")).is_some(),
+            "swift: `{tool}` is not on PATH; install a Swift toolchain (https://www.swift.org/install)"
+        );
+    }
+    smoke("swift", SWIFT).await;
 }
 
 const JAVA: Checks = Checks {
@@ -1181,19 +1237,19 @@ const JAVA: Checks = Checks {
         "submit",
         &["src/main/java/com/example/orders/App.java", "src/main/java/com/example/orders/OrderBook.java"],
     )),
-    signature: (
+    signature: Some((
         typed(
             "src/main/java/com/example/orders/App.java",
             "long revenue = book.revenueCents();",
             "        book.place(",
         ),
         "customer",
-    ),
+    )),
     outline: (
         "src/main/java/com/example/orders/OrderBook.java",
         &["OrderBook", "place(String, String, int, long)", "revenueCents()"],
     ),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed(
             "src/main/java/com/example/orders/App.java",
             "long revenue = book.revenueCents();",
@@ -1201,7 +1257,7 @@ const JAVA: Checks = Checks {
         ),
         label: "ArrayList",
         result: "import java.util.ArrayList;",
-    },
+    }),
     organize_imports: Some((
         typed("src/main/java/com/example/orders/OrderBook.java", "import java.util.Optional;", "import java.util.Map;"),
         Imports::Removed,
@@ -1263,12 +1319,12 @@ const KOTLIN: Checks = Checks {
         "find",
         &["src/main/kotlin/com/example/library/App.kt", "src/main/kotlin/com/example/library/Library.kt"],
     )),
-    signature: (
+    signature: Some((
         typed("src/main/kotlin/com/example/library/App.kt", "val library = Library()", "    library.lend("),
         "isbn",
-    ),
+    )),
     outline: ("src/main/kotlin/com/example/library/Library.kt", &["Library", "lend", "search"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed(
             "src/main/kotlin/com/example/library/App.kt",
             "val library = Library()",
@@ -1276,7 +1332,7 @@ const KOTLIN: Checks = Checks {
         ),
         label: "LocalDateTime",
         result: "import java.time.LocalDateTime",
-    },
+    }),
     organize_imports: Some((
         typed("src/main/kotlin/com/example/library/App.kt", "import java.time.LocalDate", "import java.util.UUID"),
         Imports::Removed,
@@ -1321,13 +1377,13 @@ const PHP: Checks = Checks {
     ),
     indent: Indent::Spaces(4),
     rename: None,
-    signature: (typed("bin/quote.php", "$freightCents += $cents;", "        $tariff->freightCents("), "parcel"),
+    signature: Some((typed("bin/quote.php", "$freightCents += $cents;", "        $tariff->freightCents("), "parcel")),
     outline: ("src/Shipping/Shipment.php", &["Shipment", "add", "heaviest", "byStore"]),
-    auto_import: AutoImport {
+    auto_import: Some(AutoImport {
         typed: typed("bin/quote.php", "$freightCents += $cents;", "        $status = ParcelSta"),
         label: "ParcelStatus",
         result: "use App\\Shipping\\ParcelStatus;",
-    },
+    }),
     organize_imports: None,
     // Intelephense has no `workspace/willRenameFiles`.
     file_move: None,
@@ -1337,4 +1393,143 @@ const PHP: Checks = Checks {
 #[ignore = "language smoke: needs intelephense"]
 async fn php() {
     smoke("php", PHP).await;
+}
+
+const RUBY: Checks = Checks {
+    fixture: "ruby-app",
+    files: &[],
+    warm_up: Duration::from_secs(90),
+    definition: (
+        at("bin/shelf", "library = Shelf::Library.new", "Library"),
+        at("lib/shelf/library.rb", "class Library", "Library"),
+    ),
+    references: (
+        at("lib/shelf/library.rb", "def by_author", "by_author"),
+        &["lib/shelf/library.rb", "test/library_test.rb"],
+    ),
+    hover: (
+        at("bin/shelf", "library = Shelf::Library.new", "Library"),
+        "The books, kept in the order they were added.",
+    ),
+    completion: (typed("bin/shelf", "# Set a breakpoint here", "book = Shelf::Bo"), "Shelf::Book"),
+    // RuboCop's offenses come through ruby-lsp, each with an Autocorrect quick fix.
+    quick_fix: QuickFix {
+        typed: typed("bin/shelf", "# Set a breakpoint here", "puts 'hello'"),
+        diagnostic: "Style/StringLiterals",
+        fix: Some(("Autocorrect Style/StringLiterals", "puts \"hello\"")),
+    },
+    intention: Some((
+        at("lib/shelf/library.rb", "select { |book| book.classic?(today) }", "today"),
+        "Refactor: Extract Variable",
+    )),
+    format: (typed("bin/shelf", "# Set a breakpoint here", "spaced=[1,2 ,3]"), "spaced = [1, 2, 3]"),
+    indent: Indent::Spaces(2),
+    rename: Some((
+        at("lib/shelf/book.rb", "class Book", "Book"),
+        "Volume",
+        &["lib/shelf/book.rb", "lib/shelf/library.rb", "spec/book_spec.rb"],
+    )),
+    signature: Some((typed("bin/shelf", "# Set a breakpoint here", "library.add("), "title")),
+    outline: ("lib/shelf/library.rb", &["Shelf", "Library", "add", "by_author", "classics"]),
+    // Ruby has no imports: `require` loads files, and constants resolve at run time.
+    auto_import: None,
+    organize_imports: None,
+    // ruby-lsp has no `workspace/willRenameFiles`.
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs ruby-lsp and rubocop"]
+async fn ruby() {
+    smoke("ruby", RUBY).await;
+}
+
+const C: Checks = Checks {
+    fixture: "c-app",
+    files: &[],
+    warm_up: Duration::from_secs(60),
+    definition: (
+        at("src/main.c", "hashes[i] = hash(1469598103934665603ULL", "hash"),
+        at("src/main.c", "static uint64_t hash(uint64_t h", "hash"),
+    ),
+    references: (at("src/main.c", "static uint64_t mix(", "mix"), &["src/main.c"]),
+    hover: (at("src/main.c", "h = mix(h,", "mix"), "static uint64_t mix(uint64_t h, unsigned char byte)"),
+    completion: (typed("src/main.c", "uint64_t value = hashes[0];", "    value = mi"), "mix"),
+    quick_fix: QuickFix {
+        // clang's own fix-it, as clangd publishes it.
+        typed: typed("src/main.c", "uint64_t value = hashes[0];", "    value = value + 1"),
+        diagnostic: "Expected ';' after expression",
+        fix: Some(("insert ';'", "value = value + 1;")),
+    },
+    intention: Some((
+        // Not a whole initializer or right-hand side: clangd offers no extraction there.
+        at("src/main.c", "int environment_ok = getenv(\"PATH\")", "getenv(\"PATH\") != NULL"),
+        "Extract subexpression to variable",
+    )),
+    // c-app has no `.clang-format`: clangd falls back to LLVM style, two-space indents.
+    format: (typed("src/main.c", "uint64_t value = hashes[0];", "    value  =value+1;"), "  value = value + 1;"),
+    indent: Indent::Spaces(4),
+    rename: Some((at("src/main.c", "static uint64_t mix(", "mix"), "mix_byte", &["src/main.c"])),
+    signature: Some((typed("src/main.c", "uint64_t value = hashes[0];", "    hash("), "const char *s")),
+    outline: ("src/main.c", &["mix", "hash", "main"]),
+    // The app starts clangd with `--header-insertion=never`: completion adds no `#include`.
+    auto_import: None,
+    organize_imports: None,
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs clangd"]
+async fn c() {
+    smoke("c", C).await;
+}
+
+const CPP: Checks = Checks {
+    fixture: "cpp-cmake",
+    // The flags CMake's `compile_commands.json` would give, without configuring the project.
+    files: &[("compile_flags.txt", "-std=c++17\n-Iinclude\n")],
+    warm_up: Duration::from_secs(90),
+    definition: (
+        at("src/main.cpp", "double length = square.perimeter();", "perimeter"),
+        at("src/shapes.cpp", "double Polygon::perimeter() const", "perimeter"),
+    ),
+    references: (
+        at("include/shapes/shapes.h", "void add(Point point);", "add"),
+        &["include/shapes/shapes.h", "src/main.cpp", "src/shapes.cpp"],
+    ),
+    hover: (at("src/main.cpp", "double length = square.perimeter();", "perimeter"), "double perimeter() const"),
+    completion: (typed("src/main.cpp", "double length = square.perimeter();", "    square."), "size"),
+    quick_fix: QuickFix {
+        // clang's typo correction, as clangd publishes it.
+        typed: typed("src/main.cpp", "double length = square.perimeter();", "    double other = lenght;"),
+        diagnostic: "Use of undeclared identifier 'lenght'",
+        fix: Some(("change 'lenght' to 'length'", "double other = length;")),
+    },
+    intention: Some((
+        // Not a whole initializer or right-hand side: clangd offers no extraction there.
+        at("src/shapes.cpp", "return std::hypot(a.x - b.x", "a.x - b.x"),
+        "Extract subexpression to variable",
+    )),
+    format: (
+        typed("src/main.cpp", "double length = square.perimeter();", "    double  doubled=length*2;"),
+        "    double doubled = length * 2;",
+    ),
+    indent: Indent::Spaces(4),
+    rename: Some((
+        at("include/shapes/shapes.h", "double perimeter() const;", "perimeter"),
+        "circumference",
+        &["include/shapes/shapes.h", "src/main.cpp", "src/shapes.cpp"],
+    )),
+    signature: Some((typed("src/main.cpp", "double length = square.perimeter();", "    shapes::distance("), "Point a")),
+    outline: ("include/shapes/shapes.h", &["shapes", "Point", "Polygon", "add", "perimeter"]),
+    auto_import: None,
+    organize_imports: None,
+    // clangd does not update `#include`s when a file moves.
+    file_move: None,
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs clangd"]
+async fn cpp() {
+    smoke("cpp", CPP).await;
 }

@@ -324,6 +324,10 @@ fn abort_merge_restores_the_branch(cx: &mut TestAppContext) {
     let head = git_cli(&dir, &["rev-parse", "HEAD"]);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
     click(&mut rig, "commit-abort-merge");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.labels(), ["Abort Merge", "Cancel"]));
+    assert!(git.read_with(&rig.cx, |g, _| g.merging()), "nothing is aborted before the answer");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Abort Merge", window, cx)));
     wait(&mut rig, &git, "the abort", |g| !g.merging());
     assert_eq!(git_cli(&dir, &["rev-parse", "HEAD"]), head);
     assert!(!dir.join(".git/MERGE_HEAD").exists());
@@ -404,6 +408,24 @@ fn the_working_tree_side_is_an_editor_of_the_open_document_and_the_hunks_follow(
     rig.cx.dispatch_action(ide_gpui::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t == typed));
     assert_eq!(git_cli(&dir, &["diff", "--numstat"]), "2\t1\ta.txt\n");
+}
+
+#[gpui_kit::test]
+fn the_save_shortcut_saves_the_working_tree_side_of_a_diff_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (_git, _dir, a, tab) = editing(&mut rig);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let edited = std::fs::read_to_string(&a).unwrap();
+    type_at_end(&mut rig, &tab, "ADDED\n");
+    let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
+    rig.cx.update(|window, cx| {
+        doc.update(cx, |d, cx| d.request_focus(cx));
+        window.refresh();
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-s");
+    let typed = format!("{edited}ADDED\n");
+    rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t == typed));
 }
 
 #[gpui_kit::test]
@@ -765,8 +787,8 @@ fn a_side_by_side_diff_paints_its_text_on_the_first_frames_after_the_load(cx: &m
         tab.read_with(cx, |t, cx| !t.is_loading() && !t.state().read(cx).files().is_empty())
     });
     rig.cx.run_until_parked();
-    let (mode, painted) =
-        tab.read_with(&rig.cx, |t, cx| (t.state().read(cx).mode(), t.state().read(cx).painted_lines(DiffSide::Modified)));
+    let (mode, painted) = tab
+        .read_with(&rig.cx, |t, cx| (t.state().read(cx).mode(), t.state().read(cx).painted_lines(DiffSide::Modified)));
     assert_eq!(mode, DiffMode::Split);
     assert_eq!(painted, ["package money", "func Add(a, b int) int { return a + b }"]);
 }

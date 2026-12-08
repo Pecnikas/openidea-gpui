@@ -158,3 +158,70 @@ fn a_right_click_in_the_gutter_offers_annotate_and_adds_no_breakpoint(cx: &mut T
     assert!(blame.read_with(&rig.cx, |b, _| b.annotate));
     assert!(rig.cx.debug_bounds("gutter-menu-0").is_none());
 }
+
+fn rev(dir: &Path, name: &str) -> String {
+    let out = Command::new("git").args(["rev-parse", name]).current_dir(dir).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[gpui_kit::test]
+fn the_gutter_menu_goes_back_a_revision_ignores_whitespace_and_ignores_a_commit(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\nthree\nfour\n")]);
+    let dir = rig.project();
+    git_cli(&dir, &["init", "-q"]);
+    for args in [
+        ["config", "user.name", "Tester"],
+        ["config", "user.email", "t@example.com"],
+        ["config", "commit.gpgsign", "false"],
+    ] {
+        git_cli(&dir, &args);
+    }
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-q", "-m", "first"]);
+    std::fs::write(dir.join("a.txt"), "one\nTWO\nthree\nfour\n").unwrap();
+    git_cli(&dir, &["commit", "-q", "-am", "second"]);
+    std::fs::write(dir.join("a.txt"), "one\nTWO\n    three\nfour\n").unwrap();
+    git_cli(&dir, &["commit", "-q", "-am", "indent"]);
+    let (first, second, third) = (rev(&dir, "HEAD~2"), rev(&dir, "HEAD~1"), rev(&dir, "HEAD"));
+    rig.trust();
+    let view = open(&mut rig, "a.txt");
+    let blame = view.read_with(&rig.cx, |v, _| v.blame.clone());
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.toggle_annotate(cx)));
+    wait(&mut rig, "the blame", |cx| blame.read_with(cx, |b, _| b.is_fresh() && b.lines().len() == 4));
+    let commits =
+        |rig: &Rig| blame.read_with(&rig.cx, |b, _| b.lines().iter().map(|l| l.commit.clone()).collect::<Vec<_>>());
+    // Whitespace is ignored by default: the indented line still belongs to the first commit.
+    assert_eq!(commits(&rig), [first.clone(), second.clone(), first.clone(), first.clone()]);
+
+    let at = gpui_kit::point(gpui_kit::px(10.), gpui_kit::px(10.));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.open_menu(1, at, cx)));
+    assert_eq!(blame.read_with(&rig.cx, |b, _| b.menu_open()), Some(1));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(1, ide_gpui::blame::item::PREVIOUS, at, cx)));
+    wait(&mut rig, "the previous revision", |cx| {
+        blame.read_with(cx, |b, _| b.revision() == Some(first.as_str()) && b.is_fresh())
+    });
+    let back = commits(&rig);
+    assert_eq!(back[0], first);
+    assert!(ide_gpui::blame::uncommitted(&blame.read_with(&rig.cx, |b, _| b.lines()[1].clone())), "{back:?}");
+
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::blame::item::CURRENT, at, cx)));
+    wait(&mut rig, "the current revision", |cx| blame.read_with(cx, |b, _| b.revision().is_none() && b.is_fresh()));
+    assert_eq!(commits(&rig)[1], second);
+
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::blame::item::WHITESPACE, at, cx)));
+    let third_line = third.clone();
+    wait(&mut rig, "whitespace counted", |cx| {
+        blame.read_with(cx, |b, _| b.is_fresh() && b.lines().get(2).is_some_and(|l| l.commit == third_line))
+    });
+
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(1, ide_gpui::blame::item::IGNORE, at, cx)));
+    let ignored = dir.join(".git-blame-ignore-revs");
+    wait(&mut rig, "the ignore list", |_| std::fs::read_to_string(&ignored).is_ok_and(|t| t.contains(&second)));
+    let gone = second.clone();
+    wait(&mut rig, "the blame without the ignored commit", |cx| {
+        blame.read_with(cx, |b, _| b.is_fresh() && b.lines().get(1).is_some_and(|l| l.commit != gone))
+    });
+
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::blame::item::CLOSE, at, cx)));
+    assert!(!blame.read_with(&rig.cx, |b, _| b.annotate));
+}

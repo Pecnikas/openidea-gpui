@@ -117,6 +117,7 @@ pub enum Col {
     Hash,
     Signature,
     Checks,
+    Pipelines,
 }
 
 impl Col {
@@ -127,6 +128,7 @@ impl Col {
             Col::Hash => "Hash",
             Col::Signature => "Signature",
             Col::Checks => "GitHub Commit Checks",
+            Col::Pipelines => "GitLab Pipelines",
         }
     }
 
@@ -137,6 +139,7 @@ impl Col {
             Col::Hash => "git-resize-hash",
             Col::Signature => "git-resize-signature",
             Col::Checks => "git-resize-checks",
+            Col::Pipelines => "git-resize-pipelines",
         }
     }
 
@@ -146,7 +149,7 @@ impl Col {
             Col::Date => 140.,
             Col::Hash => 72.,
             Col::Signature => 100.,
-            Col::Checks => 44.,
+            Col::Checks | Col::Pipelines => 44.,
         }
     }
 }
@@ -205,6 +208,12 @@ pub struct LogPanel {
     checks_timer: Option<Task<()>>,
     checks_epoch: u64,
     checks_sender: Option<ChecksSender>,
+    pipelines_width: f32,
+    /// The GitLab Pipelines column; shown only while an account serves a remote of the project.
+    show_pipelines: bool,
+    gitlab: Option<(Entity<crate::gitlab::GitLab>, Subscription)>,
+    gitlab_linked: bool,
+    pipelines: crate::gitlab::commit_status::CommitPipelines,
     /// Verification code per commit, asked for the rows on screen; dropped with the log it was read for.
     signatures: std::collections::HashMap<String, String>,
     signatures_asked: HashSet<String>,
@@ -221,7 +230,17 @@ pub struct LogPanel {
     cherry_on: bool,
     cherry: Option<HashSet<String>>,
     cherry_serial: u32,
+    worktrees: Entity<super::WorktreesView>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Menu ids of the tag submenus: Delete Tag of tag `i` is `TAG_DELETE + i`, Push to remote `r` is [`tag_push`].
+const TAG_DELETE: usize = 200;
+const TAG_PUSH: usize = 1000;
+const TAG_REMOTES: usize = 32;
+
+fn tag_push(tag: usize, remote: usize) -> usize {
+    TAG_PUSH + tag * TAG_REMOTES + remote
 }
 
 impl LogPanel {
@@ -275,7 +294,9 @@ impl LogPanel {
                 }
             }),
         ];
+        let worktrees = cx.new(|cx| super::WorktreesView::new(git.clone(), cx));
         Self {
+            worktrees,
             git,
             workspace,
             scroll: UniformListScrollHandle::new(),
@@ -309,10 +330,15 @@ impl LogPanel {
             checks_timer: None,
             checks_epoch: 0,
             checks_sender: None,
+            pipelines_width: 44.,
+            show_pipelines: true,
+            gitlab: None,
+            gitlab_linked: false,
+            pipelines: Default::default(),
             signatures: Default::default(),
             signatures_asked: HashSet::new(),
             signatures_epoch: 0,
-            order: vec![Col::Author, Col::Date, Col::Hash, Col::Signature, Col::Checks],
+            order: vec![Col::Author, Col::Date, Col::Hash, Col::Signature, Col::Checks, Col::Pipelines],
             resize: None,
             debounce: None,
             users_asked: false,
@@ -463,7 +489,25 @@ impl LogPanel {
         let short: String = id.chars().take(8).collect();
         let mut checkout: Vec<Row> = heads.iter().enumerate().map(|(i, b)| Row::item(100 + i, (*b).clone())).collect();
         checkout.push(Row::item(8, format!("Revision '{short}'")));
-        vec![
+        let remotes: Vec<&str> = git.remotes.iter().map(|r| r.name.as_str()).take(TAG_REMOTES).collect();
+        let tags: Vec<Row> = commit
+            .map(|c| super::remotes::tags_of(&c.refs))
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(i, tag)| {
+                let mut rows = vec![Row::item(TAG_DELETE + i, "Delete Tag\u{2026}")];
+                if !remotes.is_empty() {
+                    rows.push(Row::Sep);
+                }
+                rows.extend(
+                    remotes.iter().enumerate().map(|(r, name)| Row::item(tag_push(i, r), format!("Push to {name}"))),
+                );
+                Row::Sub { label: format!("Tag '{tag}'"), rows }
+            })
+            .collect();
+        let tag_rows = if tags.is_empty() || many { Vec::new() } else { [vec![Row::Sep], tags].concat() };
+        let mut rows = vec![
             Row::item(0, "Copy Revision Number"),
             Row::item(1, "Cherry-Pick"),
             Row::Sep,
@@ -480,10 +524,13 @@ impl LogPanel {
             Row::item(10, "New Tag\u{2026}"),
             Row::item(11, if many { "Drop Commits" } else { "Drop Commit" }),
             Row::item(12, "Squash Commits\u{2026}").when(many),
+            Row::item(14, "Interactively Rebase from Here\u{2026}").when(!many && on_head.is_some()),
             Row::Sep,
             Row::item(6, "Go to Parent Commit").when(commit.is_some_and(|c| !c.parents.is_empty())),
             Row::item(7, "Go to Child Commit"),
-        ]
+        ];
+        rows.extend(tag_rows);
+        rows
     }
 
     pub fn run_commit(&mut self, id: String, action: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -546,11 +593,33 @@ impl LogPanel {
                 let ids = self.selection_of(&id);
                 git.update(cx, |g, cx| g.squash_commits(ids, window, cx))
             }
+            14 => git.update(cx, |g, cx| g.interactive_rebase(id, window, cx)),
             13 => {
                 let title = format!("Repository at {}", id.chars().take(8).collect::<String>());
                 let browser = cx.new(|cx| RevisionBrowser::new(&git, id.clone(), window, cx));
                 self.browser = Some(browser.clone());
                 window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).child(browser.clone()));
+            }
+            n if n >= TAG_PUSH => {
+                let (tag, remote) = ((n - TAG_PUSH) / TAG_REMOTES, (n - TAG_PUSH) % TAG_REMOTES);
+                let g = git.read(cx);
+                let tag =
+                    g.log.iter().find(|c| c.id == id).and_then(|c| super::remotes::tags_of(&c.refs).get(tag).cloned());
+                let remote = g.remotes.get(remote).map(|r| r.name.clone());
+                if let (Some(tag), Some(remote)) = (tag, remote) {
+                    git.update(cx, |g, cx| g.push_tag(tag, remote, cx));
+                }
+            }
+            n if n >= TAG_DELETE => {
+                let tag = git
+                    .read(cx)
+                    .log
+                    .iter()
+                    .find(|c| c.id == id)
+                    .and_then(|c| super::remotes::tags_of(&c.refs).get(n - TAG_DELETE).cloned());
+                if let Some(tag) = tag {
+                    git.update(cx, |g, cx| g.confirm_delete_tag(tag, window, cx));
+                }
             }
             n => {
                 if let Some(branch) = heads.get(n - 100) {
@@ -622,7 +691,7 @@ impl LogPanel {
                     .border_1()
                     .border_color(color)
                     .text_color(color)
-                    .text_size(metrics::FS_TINY)
+                    .text_size(metrics::fs_tiny())
                     .child(l.text)
                     .into_any_element()
             })
@@ -684,6 +753,9 @@ impl LogPanel {
                         ),
                 )
                 .children(self.shown().into_iter().map(|col| {
+                    if col == Col::Pipelines {
+                        return crate::gitlab::commit_status::cell(i, self.width(col), self.pipelines.get(&id), cx);
+                    }
                     if col == Col::Checks {
                         let cell = div().w(px(self.width(col))).flex_none().flex().items_center();
                         return match check {
@@ -721,7 +793,7 @@ impl LogPanel {
                         Col::Author => (author.clone(), p.fg),
                         Col::Date => (when.clone(), p.fg_muted),
                         Col::Hash => (short.clone(), p.fg_muted),
-                        Col::Signature | Col::Checks => unreachable!(),
+                        Col::Signature | Col::Checks | Col::Pipelines => unreachable!(),
                     };
                     div().w(px(self.width(col))).flex_none().truncate().text_color(color).child(text).into_any_element()
                 }))
@@ -779,6 +851,64 @@ impl LogPanel {
             .ok();
         })
         .detach();
+    }
+
+    /// The window's GitLab side: the Pipelines column is shown while an account serves a remote.
+    pub fn set_gitlab(&mut self, gitlab: Entity<crate::gitlab::GitLab>, cx: &mut Context<Self>) {
+        let sub = cx.observe(&gitlab, |this, gitlab, cx| {
+            let linked = gitlab.read(cx).link.is_some();
+            if linked != this.gitlab_linked {
+                this.gitlab_linked = linked;
+                this.pipelines = Default::default();
+                cx.notify();
+            }
+        });
+        self.gitlab_linked = gitlab.read(cx).link.is_some();
+        self.gitlab = Some((gitlab, sub));
+        cx.notify();
+    }
+
+    /// Whether the GitLab Pipelines column is on screen.
+    pub fn shows_pipelines(&self) -> bool {
+        self.is_shown(Col::Pipelines)
+    }
+
+    pub fn commit_pipeline(&self, sha: &str) -> Option<&ide_gitlab::CommitPipeline> {
+        self.pipelines.get(sha)
+    }
+
+    /// Asks GitLab for the pipelines of the commits in `range` that have no fresh answer.
+    fn ask_pipelines(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        if !self.is_shown(Col::Pipelines) {
+            return;
+        }
+        let Some(gitlab) = self.gitlab.as_ref().map(|(g, _)| g.clone()) else { return };
+        let (epoch, ids) = {
+            let g = self.git.read(cx);
+            (g.graph_epoch, range.filter_map(|i| g.log.get(i)).map(|c| c.id.clone()).collect::<Vec<_>>())
+        };
+        let wanted = self.pipelines.want(epoch, ids, std::time::Instant::now());
+        if wanted.is_empty() {
+            return;
+        }
+        let task = crate::gitlab::commit_status::fetch(&gitlab, wanted.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.pipelines.finish(epoch, wanted, result, std::time::Instant::now());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `text` with its GitLab references (`#12`, `!4`) as links when an account serves a remote.
+    fn linked(&self, id: &'static str, text: String, cx: &App) -> AnyElement {
+        match &self.gitlab {
+            Some((gitlab, _)) => crate::gitlab::references::linked_text(id, text, gitlab, cx),
+            None => text.into_any_element(),
+        }
     }
 
     /// Replaces `gh api` as the way the checks are read.
@@ -877,6 +1007,7 @@ impl LogPanel {
             Col::Hash => self.hash_width,
             Col::Signature => self.signature_width,
             Col::Checks => self.checks_width,
+            Col::Pipelines => self.pipelines_width,
         }
     }
 
@@ -887,6 +1018,7 @@ impl LogPanel {
             Col::Hash => self.hash_width = width,
             Col::Signature => self.signature_width = width,
             Col::Checks => self.checks_width = width,
+            Col::Pipelines => self.pipelines_width = width,
         }
     }
 
@@ -897,6 +1029,7 @@ impl LogPanel {
             Col::Hash => self.show_hash,
             Col::Signature => self.show_signature,
             Col::Checks => self.show_checks,
+            Col::Pipelines => self.show_pipelines && self.gitlab_linked,
         }
     }
 
@@ -905,7 +1038,7 @@ impl LogPanel {
     }
 
     pub fn width_of(&self, title: &str) -> Option<f32> {
-        [Col::Author, Col::Date, Col::Hash, Col::Signature, Col::Checks]
+        [Col::Author, Col::Date, Col::Hash, Col::Signature, Col::Checks, Col::Pipelines]
             .into_iter()
             .find(|c| c.title() == title)
             .map(|c| self.width(c))
@@ -968,7 +1101,7 @@ impl LogPanel {
             .border_b_1()
             .border_color(p.border)
             .text_color(p.fg_muted)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ColDrag>, _, cx| {
                 let Some((start_x, col, start_w, prev)) = this.resize else { return };
                 let dx = f32::from(e.event.position.x) - start_x;
@@ -1216,6 +1349,7 @@ impl LogPanel {
             3 => self.show_hash = !self.show_hash,
             4 => self.show_signature = !self.show_signature,
             5 => self.show_checks = !self.show_checks,
+            6 => self.show_pipelines = !self.show_pipelines,
             _ => self.set_cherry(!self.cherry_on, cx),
         }
         cx.notify();
@@ -1232,6 +1366,7 @@ impl LogPanel {
                 Col::Hash => self.show_hash = false,
                 Col::Signature => self.show_signature = false,
                 Col::Checks => self.show_checks = false,
+                Col::Pipelines => self.show_pipelines = false,
             },
         }
         cx.notify();
@@ -1339,6 +1474,7 @@ impl LogPanel {
                     this.git.read(cx).branches.iter().filter(|b| b.remote).map(|b| b.name.clone()).collect();
                 this.ask_signatures(range.clone(), cx);
                 this.ask_checks(range.clone(), cx);
+                this.ask_pipelines(range.clone(), cx);
                 range.filter_map(|i| this.commit_row(i, graph_width, &remotes, cx)).collect()
             }),
         )
@@ -1411,7 +1547,7 @@ impl LogPanel {
             .h_full()
             .border_r_1()
             .border_color(p.border)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(
                 div()
                     .flex_none()
@@ -1425,7 +1561,43 @@ impl LogPanel {
                     .border_color(p.border)
                     .child(fetch),
             )
+            .children(self.repositories(p, cx))
             .child(rows_list)
+    }
+
+    /// The repositories of the project when it has submodules: each one's folder and the branch it is on.
+    fn repositories(&self, p: theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let labels = self.git.read(cx).repository_labels();
+        if labels.len() < 2 {
+            return None;
+        }
+        let rows = labels.into_iter().enumerate().map(|(i, (name, head))| {
+            div()
+                .id(("git-bpane-repo", i))
+                .h(px(24.))
+                .pl(px(8.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.))
+                .child(crate::icons::icon("folder", px(14.), cx))
+                .child(div().truncate().child(name))
+                .child(div().flex_none().text_color(p.fg_muted).child(head))
+        });
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .border_b_1()
+                .border_color(p.border)
+                .debug_selector(|| "git-bpane-repositories".to_owned())
+                .child(
+                    div().h(px(24.)).pl(px(4.)).flex().items_center().text_color(p.fg_secondary).child("Repositories"),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn branch_row(
@@ -1617,7 +1789,7 @@ impl LogPanel {
         pane.flex()
             .flex_col()
             .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(c.summary.clone()))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.linked("git-details-summary", c.summary.clone(), cx)))
             .when(c.message.trim() != c.summary.trim(), |d| {
                 d.child(
                     div()
@@ -1627,14 +1799,14 @@ impl LogPanel {
                         .flex_none()
                         .overflow_y_scroll()
                         .whitespace_normal()
-                        .child(c.message.trim().to_owned()),
+                        .child(self.linked("git-details-message-text", c.message.trim().to_owned(), cx)),
                 )
             })
             .child(div().flex().flex_row().flex_wrap().gap(px(4.)).children(self.chips(&c.refs, &remotes, cx)))
             .child(
                 div()
                     .text_color(p.fg_muted)
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .child(format!("{} <{}> {}", c.author, c.email, date(c.time_ms)))
                     .child(div().child(format!(
                         "{} {}",
@@ -1723,6 +1895,7 @@ impl LogPanel {
                     Row::item(3, "Hash").active(self.show_hash),
                     Row::item(4, "Signature").active(self.show_signature),
                     Row::item(5, "GitHub Commit Checks").active(self.show_checks),
+                    Row::item(6, "GitLab Pipelines").active(self.show_pipelines),
                     Row::Sep,
                     Row::item(2, "Not Cherry-Picked Commits").active(self.cherry_on),
                 ];
@@ -1771,10 +1944,8 @@ impl LogPanel {
     /// The tabs of the Git window once a History was opened: the Log and one tab per History, each closable.
     fn history_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
         let git = self.git.read(cx);
-        if git.histories.is_empty() {
-            return None;
-        }
-        let (p, shown) = (*theme::palette(cx), git.history_shown);
+        let (p, shown, worktrees) = (*theme::palette(cx), git.history_shown, git.worktrees_shown);
+        let shown = if worktrees { Some(usize::MAX) } else { shown };
         let tab = |id: String, label: String, on: bool| {
             Button::new(SharedString::from(id.clone())).ghost().small().selected(on).label(label)
         };
@@ -1824,6 +1995,12 @@ impl LogPanel {
                     ),
             );
         }
+        strip = strip.child(
+            div().debug_selector(|| "git-tab-worktrees".to_owned()).child(
+                tab("git-tab-worktrees".into(), "Worktrees".into(), worktrees)
+                    .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.show_worktrees(cx)))),
+            ),
+        );
         Some(strip)
     }
 
@@ -1853,7 +2030,7 @@ impl LogPanel {
                     .items_center()
                     .gap_3()
                     .cursor_pointer()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .when(tab.selected == Some(k), |d| d.bg(p.selection))
                     .hover(|d| d.bg(p.toolbar_hover))
                     .child(div().flex_none().w(px(120.)).text_color(p.fg_muted).child(crate::difftab::stamp(r.time_ms)))
@@ -1939,6 +2116,7 @@ impl Render for LogPanel {
         }))
         .children(self.history_tabs(cx))
         .child(match self.git.read(cx).history_shown {
+            _ if self.git.read(cx).worktrees_shown => self.worktrees.clone().into_any_element(),
             Some(i) => self.history_list(i, cx).into_any_element(),
             None => div()
                 .flex_1()

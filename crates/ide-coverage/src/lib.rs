@@ -14,6 +14,7 @@
 //! | Go (`go test`) | `-coverprofile` | Go cover profile |
 //! | Maven / Gradle tests | JaCoCo (plugin goals / an init script) | JaCoCo XML |
 //! | Xcode tests (`xcodebuild test`) | `-enableCodeCoverage YES` | the result bundle, read with `xccov` |
+//! | Swift packages (`swift test`) | `--enable-code-coverage` | SwiftPM's llvm-cov JSON export |
 //!
 //! Lines in the model are 0-based, like every IPC coordinate.
 
@@ -23,11 +24,13 @@ mod goprofile;
 mod import;
 mod jacoco;
 mod lcov;
+mod llvmcov;
 mod plan;
 mod simplecov;
 mod xccov;
 
 pub use coveragepy::is_data_file;
+pub use goprofile::{PackageCoverage, packages as go_packages};
 pub use import::{import, import_data};
 pub use plan::prepare;
 
@@ -98,6 +101,9 @@ pub enum CoverageReportSpec {
     Exported { runner: String, argv: Vec<String>, cwd: IpcPath, env: BTreeMap<String, String>, lcov: IpcPath },
     /// An Xcode result bundle, read with `xcrun xccov`; only files under `root` are kept.
     Xccov { bundle: IpcPath, root: IpcPath },
+    /// An llvm-cov JSON export (SwiftPM's `--show-codecov-path`); only files under `root` and
+    /// outside `exclude` (test targets) are kept.
+    LlvmCov { runner: String, path: IpcPath, root: IpcPath, exclude: Vec<IpcPath> },
 }
 
 /// A command line that installs a missing tool (run in the Run tool window).
@@ -238,6 +244,17 @@ pub fn collect(spec: &CoverageReportSpec) -> IdeResult<CoverageSuite> {
             let text = read_report(lcov)?;
             Ok(lcov::parse(&text, cwd).finish(runner))
         }
+        CoverageReportSpec::LlvmCov { runner, path, root, exclude } => {
+            let text = read_report(path)?;
+            let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            let real_exclude: Vec<PathBuf> = exclude.iter().filter_map(|e| e.canonicalize().ok()).collect();
+            let keep = |file: &Path| {
+                xccov::in_project(file, root, &real_root).filter(|p| !is_excluded(p, root, &real_root, exclude, &real_exclude))
+            };
+            Ok(llvmcov::parse(&text, keep)
+                .map_err(|e| IdeError::invalid(format!("unexpected llvm-cov export: {e}")))?
+                .finish(runner))
+        }
         CoverageReportSpec::Xccov { bundle, root } => {
             if !bundle.exists() {
                 return Err(IdeError::not_found(format!("the run produced no result bundle ({})", bundle.display())));
@@ -249,6 +266,12 @@ pub fn collect(spec: &CoverageReportSpec) -> IdeResult<CoverageSuite> {
                 .finish("xccov"))
         }
     }
+}
+
+/// Whether `p` (named through `root`) is under an excluded folder, named through the root or through its real path.
+fn is_excluded(p: &Path, root: &Path, real_root: &Path, exclude: &[IpcPath], real_exclude: &[PathBuf]) -> bool {
+    let real = p.strip_prefix(root).map(|rel| real_root.join(rel)).unwrap_or_else(|_| p.to_path_buf());
+    exclude.iter().any(|e| p.starts_with(e)) || real_exclude.iter().any(|e| real.starts_with(e))
 }
 
 /// `xcrun xccov view <args> <bundle>`'s output.
@@ -296,5 +319,22 @@ mod tests {
         assert!(a.lines[0].partial());
         assert!(!a.lines[1].partial());
         assert_eq!(suite.files[1].lines_total, 0);
+    }
+
+    #[test]
+    fn excludes_match_through_a_symlinked_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(real.join("Tests")).unwrap();
+        let link = real.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(unix)]
+        {
+            let exclude: Vec<IpcPath> = vec![real.join("Tests").into()];
+            let real_exclude = vec![real.join("Tests")];
+            assert!(is_excluded(&link.join("Tests/a.swift"), &link, &real, &exclude, &real_exclude));
+            assert!(!is_excluded(&link.join("Sources/a.swift"), &link, &real, &exclude, &real_exclude));
+        }
     }
 }

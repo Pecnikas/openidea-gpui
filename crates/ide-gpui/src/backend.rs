@@ -94,23 +94,35 @@ pub enum BackendEvent {
         doc: DocId,
         result: IdeResult<()>,
     },
+    /// The edits an action on save (Optimize Imports, Reformat Code) makes before the file is written.
+    SaveEdits {
+        doc: DocId,
+        result: IdeResult<Vec<ide_core::TextEdit>>,
+    },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {
         id: u32,
         redo: bool,
         result: IdeResult<()>,
     },
+    /// A plugin event for this window (or for every window).
+    Plugin(Box<ide_host::plugins::PluginEvent>),
 }
+
+/// The label of an event every window receives.
+pub(crate) const EVERY_WINDOW: &str = "*";
 
 pub struct Events;
 
 impl EventEmitter<BackendEvent> for Events {}
 
-type Tagged = (Arc<str>, BackendEvent);
+pub(crate) type Tagged = (Arc<str>, BackendEvent);
 
 /// What every window shares and that may be used from any thread.
 pub struct Core {
     host: Arc<Host>,
+    /// The plugins of every window; `None` when the host could not start.
+    plugins: Option<Arc<ide_host::plugins::PluginHost>>,
     runtime: Arc<tokio::runtime::Runtime>,
     labels: Mutex<BTreeSet<Arc<str>>>,
     /// A quit that waits for the host is under way: the app-quit hook must not repeat it.
@@ -118,6 +130,14 @@ pub struct Core {
 }
 
 impl Core {
+    pub fn host(&self) -> Arc<Host> {
+        self.host.clone()
+    }
+
+    pub fn plugins(&self) -> Option<Arc<ide_host::plugins::PluginHost>> {
+        self.plugins.clone()
+    }
+
     pub fn quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)
     }
@@ -131,8 +151,11 @@ impl Core {
         let core = self.clone();
         let (done, finished) = futures::channel::oneshot::channel();
         self.runtime.spawn(async move {
+            core.host.automations.stop();
             let labels = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
-            labels.iter().for_each(|label| core.host.close_project_detached(label));
+            labels.iter().for_each(|label| {
+                core.host.close_project_detached_with(label, ide_agent::AgentShutdownReason::Quit)
+            });
             let stop = async {
                 core.host.wait_closes().await;
                 core.host.shutdown().await;
@@ -227,8 +250,12 @@ async fn watch_settings(core: Arc<Core>, label: Arc<str>, tx: UnboundedSender<Ta
         if after == last {
             continue;
         }
+        let servers = servers_follow(&last, &after);
         last = after;
         if let Some(p) = project {
+            if servers {
+                p.lsp.reconfigure_soon();
+            }
             let documents = p.clone();
             tokio::task::spawn_blocking(move || documents.documents.reload_properties());
         }
@@ -238,6 +265,14 @@ async fn watch_settings(core: Arc<Core>, label: Arc<str>, tx: UnboundedSender<Ta
         tx.unbounded_send((label.clone(), BackendEvent::Ide(IdeEvent::SettingsChanged { key: "settings.toml".into() })))
             .ok();
     }
+}
+
+/// Whether a hand edit changed what the language servers are sent as settings: JSON Schema mappings,
+/// Compose file overrides and per-server settings (`ide_host::ops::project::settings_set` does the same).
+pub fn servers_follow(before: &ide_core::settings::Settings, after: &ide_core::settings::Settings) -> bool {
+    before.json_schemas != after.json_schemas
+        || before.files.compose_file_overrides != after.files.compose_file_overrides
+        || before.language_servers != after.language_servers
 }
 
 /// A settings file that is missing is fine (defaults); an empty or unparsable one is not.
@@ -287,7 +322,19 @@ impl Backend {
             runtime: runtime.handle().clone(),
             project_environment: false,
         }));
-        let core = Arc::new(Core { host, runtime, labels: Mutex::default(), quitting: AtomicBool::new(false) });
+        // Agent automations and session schedules fire while the app runs. The app has no headless
+        // `--scheduler` worker, so the login-service file stays in its data folder instead of the OS's.
+        host.automations.boot.set_override_dir(Some(dirs.data.join("scheduler-service")));
+        host.automations.start(&host);
+        let plugins = match crate::plugins::start_host(&dirs.data, &host, tx.clone()) {
+            Ok(plugins) => Some(plugins),
+            Err(e) => {
+                tracing::warn!("plugins are unavailable: {}", e.message);
+                None
+            }
+        };
+        let core =
+            Arc::new(Core { host, plugins, runtime, labels: Mutex::default(), quitting: AtomicBool::new(false) });
         let routes: Rc<RefCell<HashMap<Arc<str>, WeakEntity<Events>>>> = Rc::default();
         let router = routes.clone();
         cx.spawn(async move |cx| {
@@ -304,8 +351,13 @@ impl Backend {
                     }
                 }
                 for (label, events) in runs {
-                    let target = router.borrow().get(&label).cloned();
-                    if let Some(target) = target {
+                    let targets: Vec<WeakEntity<Events>> = if &*label == EVERY_WINDOW {
+                        router.borrow().values().cloned().collect()
+                    } else {
+                        router.borrow().get(&label).cloned().into_iter().collect()
+                    };
+                    for target in targets {
+                        let events = events.clone();
                         target.update(cx, |_, cx| events.into_iter().for_each(|event| cx.emit(event))).ok();
                     }
                 }
@@ -355,6 +407,11 @@ impl Backend {
         Backend { host: core.host.clone(), recent, dirs, window: label, events, core, store, tx }
     }
 
+    /// The plugin host every window shares; `None` when it could not start.
+    pub fn plugins(&self) -> Option<Arc<ide_host::plugins::PluginHost>> {
+        self.core.plugins()
+    }
+
     pub fn store(cx: &App) -> Arc<Store> {
         cx.global::<Shared>().store.clone()
     }
@@ -367,6 +424,12 @@ impl Backend {
     pub fn appearance(cx: &App) -> Option<ide_core::settings::AppearanceSettings> {
         let shared = cx.try_global::<Shared>()?;
         Some(ide_host::ops::project::settings_get_global(&shared.core.host).appearance)
+    }
+
+    /// The user settings in effect (defaults, then the app's `settings.toml`).
+    pub fn settings(cx: &App) -> Option<ide_core::settings::Settings> {
+        let shared = cx.try_global::<Shared>()?;
+        Some(ide_host::ops::project::settings_get_global(&shared.core.host))
     }
 
     /// The hard wrap column of `language`: its Code Style override, else the general one.
@@ -455,7 +518,7 @@ impl Backend {
     }
 }
 
-fn is_gradle(root: &Path) -> bool {
+pub fn is_gradle(root: &Path) -> bool {
     ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"]
         .iter()
         .any(|f| root.join(f).is_file())

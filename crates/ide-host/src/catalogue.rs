@@ -34,7 +34,7 @@ pub struct Command {
     pub name: &'static str,
     pub trust: TrustClass,
     pub placement: Placement,
-    /// In `bindings.ts`; a command registered outside tauri-specta isn't.
+    /// Generated into the bindings; a command registered outside tauri-specta isn't.
     pub bindings: bool,
     pub mode: Mode,
 }

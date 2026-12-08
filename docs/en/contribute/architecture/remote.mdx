@@ -1,13 +1,13 @@
 ---
 title: "Remote development"
-description: "How a desktop window works on a project on another machine: openidea-server, its JSON-RPC protocol over SSH, WSL or docker exec, and command routing in the frontend."
+description: "How a desktop window works on a project on another machine: openidea-server, its JSON-RPC protocol over SSH, WSL or docker exec, and how commands are routed."
 ---
 
 In remote development a window's project lives on another machine (an SSH host, a WSL distribution or a dev container). The UI stays on the desktop; the backend for that project — the same `ide-host` `Host` the desktop uses — runs on the remote machine as `openidea-server`. For using it, see [Remote development over SSH](/en/guide/remote/ssh).
 
 <Note>
   Two crates have "remote" in their name but are different things. **Remote development** is `ide-host` (`rpc.rs`, the
-  `openidea-server` binary) plus the client in `src-tauri/src/remote_dev.rs`. **`ide-remote`** is SFTP deployment and
+  `openidea-server` binary) plus a client that starts the server and speaks the protocol. **`ide-remote`** is SFTP deployment and
   run targets (running a configuration over SSH or in Docker from a local project).
 </Note>
 
@@ -16,7 +16,7 @@ In remote development a window's project lives on another machine (an SSH host, 
 ```mermaid
 flowchart LR
   subgraph Desktop
-    UI["frontend<br/>platform/remote.ts"] -- "remote_invoke" --> RD["src-tauri remote_dev.rs<br/>Connection"]
+    UI["ide-gpui"] --> RD["remote client<br/>Connection"]
   end
   RD -- "JSON-RPC, Content-Length framing" --> T{"transport"}
   T -- "SSH exec channel" --> S1["openidea-server --stdio"]
@@ -30,11 +30,7 @@ flowchart LR
 | Server binary                     | `crates/ide-host/src/bin/server.rs` (`openidea-server`)                       |
 | Persistent daemon and attach      | `crates/ide-host/src/daemon.rs` (`openidea-server --attach` / `--daemon`)     |
 | Protocol and dispatcher           | `crates/ide-host/src/rpc.rs`                                                  |
-| Client: connect, install, forward | `src-tauri/src/remote_dev.rs`                                                 |
-| WSL and dev container transports  | `src-tauri/src/remote_wsl.rs`, `src-tauri/src/remote_container.rs`            |
 | Port relay inside a container     | `crates/ide-host/src/relay.rs` (`openidea-server --connect`)                  |
-| Frontend routing                  | `src/platform/remote.ts`, hooked into `invoke` by `src/platform/tauriCore.ts` |
-| UI (File › Remote Development…)   | `src/features/remote-dev/`                                                    |
 
 ## The server
 
@@ -66,23 +62,25 @@ JSON-RPC 2.0 with `Content-Length` framing (`ide-jsonrpc`), over the server's st
 | notification `plugin`   | server → client | `{ window, event }` from code plugins of the remote project                                                                                          |
 | request `plugin_secret` | server → client | `{ plugin, name }` → `string` or `null`: a secret from the desktop's keychain                                                                        |
 
-The protocol version is `PROTOCOL_VERSION` in `rpc.rs`; the desktop refuses a server that speaks another one. Change it when an existing command's argument or result changes shape. A binary argument is an `IpcBytes` (a base64 string in JSON, `string` in the bindings), never a `Vec<u8>`, which is an array of numbers about 3.6 times the size. Errors are `IdeError`s carried as JSON in the JSON-RPC error message, so the frontend sees the same `kind` / `message` as for a local command.
+The protocol version is `PROTOCOL_VERSION` in `rpc.rs`; a client refuses a server that speaks another one. Change it when an existing command's argument or result changes shape. A binary argument is an `IpcBytes` (a base64 string in JSON, `string` in the schema), never a `Vec<u8>`, which is an array of numbers about 3.6 times the size. Errors are `IdeError`s carried as JSON in the JSON-RPC error message, so the client sees the same `kind` / `message` as for a local call.
 
 ## Routing commands
 
-The frontend doesn't know whether a window is remote. Features call `commands.*` as usual; the routing happens below the generated bindings:
+<Note>
+  The old Tauri client (connect, install the server, route commands) was removed with the Tauri app. `ide-gpui` does not
+  have remote windows yet ([#83](https://github.com/Pecnikas/openidea-gpui/issues/83)); the server and protocol below are
+  unchanged and still built (`cargo build -p ide-host --bin openidea-server`).
+</Note>
 
-1. `src/platform/tauriCore.ts` is what `@tauri-apps/api/core` resolves to (a Vite alias). Its `invoke` asks the installed route first.
-2. In a remote window, `src/platform/remote.ts` installs a route that sends the commands listed in the session's `commands` to `remote_invoke`, and runs everything else locally.
-3. `remote_invoke` replaces each `Channel` argument with `{ "$channel": id }`, forwards the call as an `invoke` request, and delivers `channel` notifications back to the right `Channel`. `event` notifications are re-emitted to the window through the normal event sink.
+A client sends the commands listed in the server's `commands` reply to `invoke` and runs everything else locally. It replaces each streaming argument with `{ "$channel": id }`, forwards the call, and delivers `channel` notifications back to the right receiver. `event` notifications are re-emitted through the normal event sink.
 
-A few commands are always local even if the server knows them: `open_project` and `close_project` (opening a local folder leaves the remote one; closing drops the connection), system font listing, and client UI settings. Client settings (keymap, appearance, editor fonts and colours…) are listed in `src/platform/clientSettings.ts`; a global tooling setting is applied on both sides.
+A few commands are always local even if the server knows them: opening and closing a project, system font listing, and client UI settings (keymap, appearance, editor fonts and colours…).
 
 ### What runs where
 
 | On the remote machine                                     | On the desktop                       |
 | --------------------------------------------------------- | ------------------------------------ |
-| The project: files, documents, settings                   | Windows, menus, the webview          |
+| The project: files, documents, settings                   | Windows and menus          |
 | Language servers, index, search                           | Client UI settings, keymaps, themes  |
 | Git, terminals, runs, debug adapters, built-in MCP server | The SSH connection and port forwards |
 | Code plugins of the project, their processes and fetches  | Plugin secrets (keychain)            |
@@ -99,11 +97,8 @@ The WSL and container transports run programs with arguments directly (`wsl.exe 
 
 ## Making a command work remotely
 
-Declare it with `#[command(trust = …)]` on its implementation in `ide-host::ops::<domain>` and list it in that module's `domain!` (see [Commands](/en/contribute/architecture/ipc#commands)). The server's `Dispatcher` gets its handler, and the desktop routes it, from that one declaration. The desktop's list of routed commands comes from its own build, never from the server, so a server cannot move a command to the desktop.
-
-A command declared with `#[desktop_command]` in `src-tauri` runs on the desktop even in a remote window, which is wrong for anything that touches the project.
+Declare it with `#[command(trust = …)]` on its implementation in `ide-host::ops::<domain>` and list it in that module's `domain!` (a new module also goes into `ide_command::domains!` in `crates/ide-host/src/ops/mod.rs`; the crate docs of `ide-command` describe every option). The server's `Dispatcher` gets its handler from that one declaration.
 
 ## Testing
 
 - `crates/ide-host/tests/rpc.rs`, `remote_env.rs`, `remote_plugins.rs`: the protocol and server behaviour.
-- `smoke/server.ts` starts a real `openidea-server --stdio` and speaks the protocol to it; `smoke/desktop.ts` gives the frontend's modules a Tauri runtime whose commands go to that server through the remote-development route. The run and debug smoke tests use it (see [Smoke tests](/en/contribute/testing/smoke)).

@@ -13,6 +13,7 @@ use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_host::ops::vcs::commands::GitOperation;
 use ide_vcs::{ChangeKind, ChangelistState, FileStatus};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -148,6 +149,7 @@ mod cmd {
     pub const SET_ACTIVE: usize = 10;
     pub const DELETE_LIST: usize = 11;
     pub const DELETE: usize = 12;
+    pub const CREATE_PATCH: usize = 13;
     pub const MOVE: usize = 100;
 }
 
@@ -196,6 +198,10 @@ pub struct CommitPanel {
 }
 
 impl CommitPanel {
+    fn sign_off_default(backend: &crate::backend::Backend) -> bool {
+        ide_host::ops::project::settings_get(&backend.host, &backend.window).vcs.git.sign_off
+    }
+
     pub fn new(
         git: Entity<Git>,
         workspace: WeakEntity<Workspace>,
@@ -204,8 +210,18 @@ impl CommitPanel {
     ) -> Self {
         let message = cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message"));
         let author = cx.new(|cx| InputState::new(window, cx).placeholder("Author: Name <email>"));
+        let backend = git.read(cx).backend().clone();
+        let sign_off = Self::sign_off_default(&backend);
         let subscriptions = vec![
             cx.observe(&git, |_, _, cx| cx.notify()),
+            // Settings › Version Control › Git: the Sign-off default follows the setting.
+            cx.subscribe(&backend.events, |this, _, event: &crate::backend::BackendEvent, cx| {
+                if let crate::backend::BackendEvent::Ide(ide_core::IdeEvent::SettingsChanged { .. }) = event {
+                    let backend = this.git.read(cx).backend().clone();
+                    this.sign_off = Self::sign_off_default(&backend);
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&git, window, |this, _, event: &GitEvent, window, cx| match event {
                 GitEvent::Committed => {
                     this.amend = false;
@@ -217,7 +233,7 @@ impl CommitPanel {
                         this.message.update(cx, |m, cx| m.set_value(text.clone(), window, cx));
                     }
                 }
-                GitEvent::TextFilterCleared => {}
+                GitEvent::TextFilterCleared | GitEvent::Pushed => {}
             }),
         ];
         Self {
@@ -229,7 +245,7 @@ impl CommitPanel {
             message,
             amend: false,
             amended: None,
-            sign_off: false,
+            sign_off,
             hooks: true,
             options_open: false,
             history_open: false,
@@ -614,6 +630,7 @@ impl CommitPanel {
             MenuRow::item(cmd::JUMP, "Jump to Source").when(menu.files.len() == 1),
         ];
         common(&mut rows);
+        rows.push(MenuRow::item(cmd::CREATE_PATCH, "Create Patch\u{2026}").when(!status.is_empty()));
         let on_disk = !menu.files.is_empty() && menu.files.iter().all(|f| f.exists());
         rows.push(MenuRow::item(cmd::DELETE, "Delete\u{2026}").hint("\u{232B}").when(on_disk));
         rows.push(MenuRow::Sep);
@@ -659,6 +676,7 @@ impl CommitPanel {
                 git.update(cx, |g, cx| g.confirm_rollback(files, window, cx));
             }
             cmd::DELETE => git.update(cx, |g, cx| g.confirm_delete(menu.files.clone(), window, cx)),
+            cmd::CREATE_PATCH => git.update(cx, |g, cx| g.ask_changes_patch(paths(&|_| true), window, cx)),
             cmd::COPY_PATH | cmd::COPY_NAME => {
                 let text: Vec<String> = menu
                     .files
@@ -771,7 +789,13 @@ impl CommitPanel {
                     Some(ChangeKind::Conflicted) => p.vcs_conflict,
                     _ => p.vcs_modified,
                 };
-                (name, dir.map(|d| d.display().to_string()).unwrap_or_default(), tone, format!("commit-file-{rel}"))
+                let mut hint = dir.map(|d| d.display().to_string()).unwrap_or_default();
+                if git.is_submodule(path) {
+                    hint = if hint.is_empty() { "submodule".into() } else { format!("{hint} \u{b7} submodule") };
+                } else if let Some(repo) = git.repository_of(path) {
+                    hint = if hint.is_empty() { repo } else { format!("{repo}/{hint}") };
+                }
+                (name, hint, tone, format!("commit-file-{rel}"))
             }
         };
         let is_file = matches!(row.item, Item::File { .. });
@@ -809,7 +833,7 @@ impl CommitPanel {
                 ),
             )
             .child(div().truncate().text_color(if is_file { tone } else { p.fg }).child(label))
-            .child(div().flex_1().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(hint))
+            .child(div().flex_1().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(hint))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select(&click_key, event.modifiers().platform, cx);
@@ -920,17 +944,56 @@ impl CommitPanel {
             .h(px(28.))
             .border_t_1()
             .border_color(p.border)
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(div().flex_1().min_w_0().truncate().child(text))
-            .child(
-                div().debug_selector(|| "commit-abort-merge".to_owned()).child(
-                    Button::new("commit-abort-merge")
-                        .ghost()
-                        .small()
-                        .label("Abort Merge")
-                        .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.abort_merge(cx)))),
+            .child(div().debug_selector(|| "commit-abort-merge".to_owned()).child(
+                Button::new("commit-abort-merge").ghost().small().label("Abort Merge").on_click(
+                    cx.listener(|this, _, window, cx| this.git.update(cx, |g, cx| g.abort_merge(window, cx))),
                 ),
-            )
+            ))
+    }
+
+    /// The rebase that stopped on a conflict or to edit a commit: Continue, Skip or Abort.
+    fn rebase_banner(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *theme::palette(cx);
+        let git = self.git.read(cx);
+        let conflicts = git.changes.iter().filter(|c| c.unstaged == Some(ChangeKind::Conflicted)).count();
+        let text = match git.branch_name() {
+            Some(b) => format!("Rebasing '{b}'"),
+            None => "Rebasing".to_owned(),
+        };
+        let text = if conflicts > 0 {
+            format!("{text} \u{b7} {conflicts} conflicts")
+        } else {
+            format!("{text} \u{b7} stopped")
+        };
+        let step = |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
+            div().debug_selector(move || id.to_owned()).child(Button::new(id).ghost().small().label(label).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.git.update(cx, |g, cx| g.confirm_rebase_step(op(), window, cx))
+                }),
+            ))
+        };
+        div()
+            .id("commit-rebase-banner")
+            .debug_selector(|| "commit-rebase-banner".to_owned())
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .h(px(28.))
+            .border_t_1()
+            .border_color(p.border)
+            .text_size(metrics::fs_small())
+            .child(div().flex_1().min_w_0().truncate().child(text))
+            .when(conflicts == 0, |d| d.child(step("commit-rebase-continue", "Continue", || GitOperation::Continue)))
+            .child(step("commit-rebase-skip", "Skip Commit", || GitOperation::Skip))
+            .child(step("commit-rebase-abort", "Abort Rebase", || GitOperation::Abort {
+                expected: None,
+                expected_rebase: None,
+            }))
     }
 
     fn commit_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -979,6 +1042,9 @@ impl CommitPanel {
             .border_t_1()
             .border_color(theme.border)
             .child(Textarea::new(&self.message).h(px(64.)))
+            .children(self.workspace.upgrade().and_then(|w| {
+                crate::gitlab::references::reference_row("git-commit-references", &text, w.read(cx).gitlab(), cx)
+            }))
             .child(
                 div()
                     .flex()
@@ -1086,14 +1152,27 @@ impl Render for CommitPanel {
                 .gap_2()
                 .child("This project is not a git repository.")
                 .child(
-                    div().child(
-                        Button::new("commit-init")
-                            .primary()
-                            .small()
-                            .label("Initialize repository")
-                            .disabled(busy)
-                            .on_click(move |_, _, cx| git.update(cx, |g, cx| g.init_repository(cx))),
-                    ),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            Button::new("commit-init")
+                                .primary()
+                                .small()
+                                .label("Initialize repository")
+                                .disabled(busy)
+                                .on_click(move |_, _, cx| git.update(cx, |g, cx| g.init_repository(cx))),
+                        )
+                        .child(
+                            Button::new("commit-share")
+                                .small()
+                                .label("Share Project on GitHub\u{2026}")
+                                .disabled(busy)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::menus::GitShareGitHub), cx)
+                                }),
+                        ),
                 )
                 .into_any_element();
         }
@@ -1197,6 +1276,7 @@ impl Render for CommitPanel {
                     .when(empty, |d| d.child(div().p_2().text_color(p.fg_muted).child("No changes"))),
             )
             .children(self.git.read(cx).merging().then(|| self.merge_banner(cx)))
+            .children(self.git.read(cx).rebasing().then(|| self.rebase_banner(cx)))
             .child(self.commit_box(cx))
             .children(self.menu_view(cx))
             .children(self.view_menu_view(cx))

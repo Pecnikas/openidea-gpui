@@ -20,8 +20,7 @@ const READY_IMPORT_WAIT: Duration = Duration::from_secs(20);
 /// A ready kotlin-lsp answers well within this; only a longer wait shows a task.
 const TASK_DELAY: Duration = Duration::from_millis(500);
 
-// Catalogued as written (`{detail}` replaced at runtime): the text catalog test counts these
-// literals as the use of its entries.
+// Titles as written; `{detail}` is replaced at runtime.
 const TASK_TITLE: &str = "Waiting for kotlin-lsp to import the project";
 const NOTICE_TITLE: &str = "Debugging Kotlin with kotlin-debug-adapter";
 const NOT_CONFIGURED: &str = "kotlin-lsp is not the Kotlin language server of this project.";
@@ -283,11 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn every_fallback_reason_has_a_catalogued_text() {
-        let catalogs: [(&str, serde_json::Value); 2] = [
-            ("en", serde_json::from_str(include_str!("../../../../../src/platform/locales/text/en.json")).unwrap()),
-            ("zh", serde_json::from_str(include_str!("../../../../../src/platform/locales/text/zh.json")).unwrap()),
-        ];
+    fn every_fallback_reason_is_built_from_a_template() {
         let templates = [NOT_CONFIGURED, NOT_INSTALLED, NOT_STARTED, STILL_IMPORTING, IMPORT_FAILED, FAILED];
         for reason in reasons() {
             let (_, body) = fallback_notice(&reason);
@@ -299,14 +294,6 @@ mod tests {
                 templates.iter().any(|t| t.replace("{detail}", detail) == body),
                 "{reason:?}: {body:?} is not built from a catalogued template"
             );
-        }
-        for text in templates.iter().chain([&NOTICE_TITLE, &TASK_TITLE]) {
-            for (locale, catalog) in &catalogs {
-                let translated = catalog[*text].as_str().unwrap_or_else(|| panic!("{locale}.json lacks {text:?}"));
-                if *locale == "zh" {
-                    assert_ne!(translated, *text, "zh.json leaves {text:?} untranslated");
-                }
-            }
         }
     }
 

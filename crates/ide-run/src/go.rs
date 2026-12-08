@@ -19,10 +19,16 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
     }
     let p = &config.extras.params;
     let get = |key: &str| p.get(key).map(String::as_str).unwrap_or("");
+    // Debug-only kinds: their command is `dlv`, which no build step applies to.
+    if matches!(get("goKind"), "remote" | "core") {
+        return Ok(Some(Plan { build: config.clone(), run: None }));
+    }
     let module = root.join(if get("module").is_empty() { "." } else { get("module") });
     let mut build = config.clone();
     build.cwd = Some(module.clone().into());
     let test = get("goKind") == "test";
+    apply_platform(&mut build);
+    let work_dir = Some(get("workDir").trim()).filter(|d| !d.is_empty()).map(|d| root.join(d));
     if get("scope") == "directory" {
         let target = module.join(get("target"));
         build.cwd = Some(target.into());
@@ -33,6 +39,26 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
     if test {
         return Ok(Some(Plan { build, run: None }));
     }
+    let run_kind = get("goKind") == "run";
+    let run_after_build = run_kind || get("runAfterBuild") == "true";
+    let mut program = if run_after_build { program_argv(config)? } else { Vec::new() };
+    if run_kind {
+        if work_dir.is_none() {
+            return Ok(Some(Plan { build, run: None }));
+        }
+        if !p.contains_key("programArgv") {
+            // Older configurations keep the program words after the targets.
+            let targets: Vec<&str> = get("target").split('|').map(str::trim).chain(["."]).collect();
+            if let Some(at) = build.args.iter().rposition(|a| targets.contains(&a.as_str())).filter(|at| *at > 0) {
+                program = build.args[at + 1..].to_vec();
+            }
+        }
+        // `go run` needs the module in its working directory: build there and start the binary in the chosen one.
+        build.args[0] = "build".into();
+        if build.args.ends_with(&program) {
+            build.args.truncate(build.args.len() - program.len());
+        }
+    }
     let output = if get("outputDir").is_empty() {
         crate::config::ignore_private(root, "/bin/")?;
         ide_core::project_dir::path(root, "bin")
@@ -40,7 +66,6 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
         root.join(get("outputDir"))
     };
     std::fs::create_dir_all(&output)?;
-    let run_after_build = get("runAfterBuild") == "true";
     if !run_after_build {
         // Go requires a directory output for patterns containing several main packages.
         // Preserve explicit -o values, including Go's platform-specific special paths.
@@ -77,22 +102,40 @@ pub fn plan(root: &Path, config: &RunConfig) -> IdeResult<Option<Plan>> {
         std::fs::create_dir_all(dir)?;
     }
     build.args.splice(1..1, ["-o".into(), binary.to_string_lossy().into_owned()]);
-    let run = if get("runAfterBuild") == "true" {
+    let run = if run_after_build {
         let mut run = config.clone();
         run.command = binary.to_string_lossy().into_owned();
-        // Program args are stored separately as an argv vector by the form.
-        run.args = p
-            .get("programArgv")
-            .map(|s| serde_json::from_str(s))
-            .transpose()
-            .map_err(|e| IdeError::invalid(e.to_string()))?
-            .unwrap_or_default();
+        run.args = program;
         run.extras.params.clear();
+        if let Some(dir) = work_dir {
+            run.cwd = Some(dir.into());
+        }
         Some(run)
     } else {
         None
     };
     Ok(Some(Plan { build, run }))
+}
+
+fn apply_platform(config: &mut RunConfig) {
+    // The form's GOOS and GOARCH are what this configuration builds for.
+    for (key, field) in [("GOOS", "goos"), ("GOARCH", "goarch")] {
+        if let Some(value) = config.extras.params.get(field).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+            config.env.insert(key.into(), value);
+        }
+    }
+}
+
+/// Program args are stored separately as an argv vector by the form.
+fn program_argv(config: &RunConfig) -> IdeResult<Vec<String>> {
+    config
+        .extras
+        .params
+        .get("programArgv")
+        .map(|s| serde_json::from_str(s))
+        .transpose()
+        .map_err(|e| IdeError::invalid(e.to_string()))
+        .map(Option::unwrap_or_default)
 }
 
 /// Uses Go's own build-file selection, including platform suffixes, cgo and build tags.
@@ -258,9 +301,10 @@ pub fn prepare_test_file(root: &Path, config: &mut RunConfig) -> IdeResult<()> {
     {
         return Ok(());
     }
-    let target = p.get("target").ok_or_else(|| IdeError::invalid("Go test file target is missing"))?;
-    let file = root.join(p.get("module").map(String::as_str).unwrap_or(".")).join(target);
+    let target = p.get("target").ok_or_else(|| IdeError::invalid("Go test file target is missing"))?.clone();
+    let file = root.join(p.get("module").map(String::as_str).unwrap_or(".")).join(&target);
     let dir = file.parent().ok_or_else(|| IdeError::invalid("Go test file has no directory"))?;
+    apply_platform(config);
     let mut command = Command::new(&config.command);
     command.current_dir(dir);
     crate::process::configure_environment(&mut command, root, config)?;
@@ -268,7 +312,7 @@ pub fn prepare_test_file(root: &Path, config: &mut RunConfig) -> IdeResult<()> {
     let at = config
         .args
         .iter()
-        .position(|a| a == target)
+        .position(|a| *a == target)
         .ok_or_else(|| IdeError::invalid("Go test file target is missing"))?;
     config.args[at] = dunce::canonicalize(dir)?.to_string_lossy().into_owned();
     exclude_tests(&mut config.args, &exclusions, false);
@@ -321,5 +365,78 @@ mod test_scope_tests {
             exclude_tests(&mut args, "^TestOther$", false);
             assert_eq!(args, expected);
         }
+    }
+
+    fn go_config(args: &[&str], params: &[(&str, &str)]) -> RunConfig {
+        RunConfig {
+            id: "g".into(),
+            name: "g".into(),
+            kind: "go".into(),
+            command: "go".into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: crate::RunExtras {
+                params: params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn remote_and_core_kinds_run_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = go_config(&["connect", "localhost:2345"], &[("goKind", "remote")]);
+        let plan = plan(dir.path(), &config).unwrap().unwrap();
+        assert_eq!(plan.build.args, config.args);
+        assert!(plan.run.is_none());
+    }
+
+    #[test]
+    fn a_run_with_a_working_directory_builds_in_the_module_and_starts_the_binary_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = go_config(
+            &["run", "main.go", "-port", "8080"],
+            &[
+                ("goKind", "run"),
+                ("target", "main.go"),
+                ("module", "app"),
+                ("workDir", "data"),
+                ("programArgv", r#"["-port","8080"]"#),
+            ],
+        );
+        let plan = plan(dir.path(), &config).unwrap().unwrap();
+        assert_eq!(plan.build.cwd.as_ref().unwrap().0, dir.path().join("app"));
+        assert_eq!((plan.build.args[0].as_str(), plan.build.args.last().map(String::as_str)), ("build", Some("main.go")));
+        assert!(plan.build.args.iter().any(|a| a == "-o"));
+        let run = plan.run.unwrap();
+        assert_eq!(run.cwd.as_ref().unwrap().0, dir.path().join("data"));
+        assert_eq!(run.args, ["-port", "8080"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_tests_are_selected_for_the_form_platform() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("fakego");
+        std::fs::write(
+            &tool,
+            "#!/bin/sh
+if [ \"$GOARCH\" = 386 ]; then echo '{\"TestGoFiles\":[\"calc_386_test.go\"]}'; else echo '{\"TestGoFiles\":[]}'; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("calc_386_test.go"), "package p\nfunc TestA() {}\n").unwrap();
+        let mut config = go_config(
+            &["test", "calc_386_test.go"],
+            &[("goKind", "test"), ("scope", "file"), ("target", "calc_386_test.go"), ("goarch", "386")],
+        );
+        config.command = tool.to_string_lossy().into_owned();
+        prepare_test_file(dir.path(), &mut config).unwrap();
     }
 }

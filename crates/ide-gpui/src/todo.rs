@@ -652,10 +652,10 @@ impl Render for TodoPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(toolbar)
             .child(div().px_2().pb_1().child(Input::new(&self.filter)))
-            .child(div().px_2().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(status))
+            .child(div().px_2().text_color(p.fg_muted).text_size(metrics::fs_small()).child(status))
             .child(div().id("todo-rows").flex_1().min_h_0().overflow_y_scroll().children(rows))
             .children(preview)
     }

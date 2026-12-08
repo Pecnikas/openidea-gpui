@@ -55,7 +55,7 @@ struct Subrange {
 
 /// `path` inside the project as the project names it: the project and xccov may name it through
 /// different symlinks (`/tmp` and `/private/tmp`). `None` outside the project and for DerivedData.
-fn in_project(path: &Path, root: &Path, real_root: &Path) -> Option<PathBuf> {
+pub(crate) fn in_project(path: &Path, root: &Path, real_root: &Path) -> Option<PathBuf> {
     let real;
     let rel = match path.strip_prefix(root) {
         Ok(rel) => rel,

@@ -17,6 +17,8 @@ pub enum Control {
     Area,
     Select(&'static [(&'static str, &'static str)]),
     Check,
+    /// The Python interpreter: Project default, a detected interpreter, or a command of its own.
+    Interpreter,
 }
 
 pub struct Field {
@@ -276,6 +278,24 @@ static NODE: Type = Type {
     },
 };
 
+/// `-tags=a,b` from the form's build tags (spaces or commas between them), or nothing.
+fn go_tags(params: &Params) -> Vec<String> {
+    let tags: Vec<&str> =
+        p(params, "buildTags").split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect();
+    if tags.is_empty() { vec![] } else { vec![format!("-tags={}", tags.join(","))] }
+}
+
+/// The Go kinds that build the program (not Go Remote or Go Core Dump).
+fn builds(params: &Params) -> bool {
+    !matches!(p(params, "goKind"), "remote" | "core")
+}
+
+/// `host:port` of a Go Remote configuration's Delve server.
+pub fn go_remote_address(params: &Params) -> String {
+    let host = p(params, "host").trim();
+    format!("{}:{}", if host.is_empty() { "localhost" } else { host }, p(params, "port").trim())
+}
+
 static GO: Type = Type {
     id: "go",
     label: "Go",
@@ -286,21 +306,43 @@ static GO: Type = Type {
         ("target", "."),
         ("runAfterBuild", "true"),
         ("useTags", "true"),
+        ("host", "localhost"),
+        ("port", "2345"),
     ],
     fields: &[
-        sel("goKind", "Go configuration", &[("build", "Go Build"), ("test", "Go Test")]),
-        sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]),
-        req("target", "Target"),
-        only(f("outputDir", "Output directory"), |q| p(q, "goKind") != "test"),
-        only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") != "test"),
+        sel(
+            "goKind",
+            "Go configuration",
+            &[
+                ("build", "Go Build"),
+                ("run", "Go Run"),
+                ("test", "Go Test"),
+                ("remote", "Go Remote"),
+                ("core", "Go Core Dump"),
+            ],
+        ),
+        only(req("host", "Host"), |q| p(q, "goKind") == "remote"),
+        only(req("port", "Port"), |q| p(q, "goKind") == "remote"),
+        only(req("binary", "Executable"), |q| p(q, "goKind") == "core"),
+        only(req("coreFile", "Core dump"), |q| p(q, "goKind") == "core"),
+        only(sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]), builds),
+        only(req("target", "Target"), builds),
+        only(f("outputDir", "Output directory"), |q| p(q, "goKind") == "build"),
+        only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") == "build"),
+        only(f("workDir", "Working directory"), |q| {
+            p(q, "goKind") == "run" || (p(q, "goKind") == "build" && p(q, "runAfterBuild") == "true")
+        }),
         only(f("pattern", "Pattern"), |q| p(q, "goKind") == "test"),
-        f("toolArgs", "Go tool arguments"),
-        check("useTags", "Use all custom build tags"),
-        f("programArgs", "Program arguments"),
+        only(f("buildTags", "Build tags"), builds),
+        only(f("goos", "GOOS"), builds),
+        only(f("goarch", "GOARCH"), builds),
+        only(f("toolArgs", "Go tool arguments"), builds),
+        only(check("useTags", "Use all custom build tags"), builds),
+        only(f("programArgs", "Program arguments"), builds),
         f("module", "Module"),
     ],
     line: |q| {
-        let tool = words(q, "toolArgs");
+        let tool = [go_tags(q), words(q, "toolArgs")].concat();
         let target = if p(q, "target").trim().is_empty() { "." } else { p(q, "target").trim() };
         let targets: Vec<String> = if p(q, "scope") == "file" {
             target.split('|').map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect()
@@ -308,17 +350,28 @@ static GO: Type = Type {
             vec![target.to_owned()]
         };
         let command = if p(q, "executable").is_empty() { "go" } else { p(q, "executable") };
-        let args = if p(q, "goKind") == "test" {
-            let pattern =
-                if p(q, "pattern").is_empty() { vec![] } else { vec!["-run".to_owned(), p(q, "pattern").to_owned()] };
-            let program = if p(q, "programArgs").trim().is_empty() {
-                vec![]
-            } else {
-                [vec!["-args".to_owned()], words(q, "programArgs")].concat()
-            };
-            [vec!["test".to_owned()], tool, pattern, targets, program].concat()
-        } else {
-            [vec!["build".to_owned()], tool, targets].concat()
+        // Debug-only kinds: run, they open Delve's own client on the server or the dump.
+        match p(q, "goKind") {
+            "remote" => return line("dlv", vec!["connect".into(), go_remote_address(q)]),
+            "core" => return line("dlv", vec!["core".into(), p(q, "binary").into(), p(q, "coreFile").into()]),
+            _ => {}
+        }
+        let args = match p(q, "goKind") {
+            "test" => {
+                let pattern = if p(q, "pattern").is_empty() {
+                    vec![]
+                } else {
+                    vec!["-run".to_owned(), p(q, "pattern").to_owned()]
+                };
+                let program = if p(q, "programArgs").trim().is_empty() {
+                    vec![]
+                } else {
+                    [vec!["-args".to_owned()], words(q, "programArgs")].concat()
+                };
+                [vec!["test".to_owned()], tool, pattern, targets, program].concat()
+            }
+            "run" => [vec!["run".to_owned()], tool, targets, words(q, "programArgs")].concat(),
+            _ => [vec!["build".to_owned()], tool, targets].concat(),
         };
         line(command, args)
     },
@@ -348,7 +401,9 @@ static PYTHON: Type = Type {
         only(req("script", "Script path"), |q| p(q, "mode") != "module"),
         only(req("module", "Module"), |q| p(q, "mode") == "module"),
         f("args", "Arguments"),
-        req("command", "Interpreter"),
+        Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
+        only(req("command", "Command"), crate::python::custom_command_visible),
+        f("interpreterOptions", "Interpreter options"),
         f("runnerArgs", "Runner arguments"),
     ],
     line: |q| {
@@ -360,7 +415,7 @@ static PYTHON: Type = Type {
             (false, false) => vec![target.to_owned()],
         };
         let command = if p(q, "command").trim().is_empty() { "python3" } else { p(q, "command").trim() };
-        line(command, [words(q, "runnerArgs"), program, words(q, "args")].concat())
+        line(command, [words(q, "runnerArgs"), words(q, "interpreterOptions"), program, words(q, "args")].concat())
     },
     from: |c| {
         if c.kind != "python" {
@@ -421,6 +476,221 @@ static PYTEST: Type = Type {
             ("runnerArgs", join_args(&c.args[..runner])),
             ("target", target),
             ("options", options),
+        ]))
+    },
+};
+
+const RUBY_TOOLS: [&str; 4] = ["ruby", "bundle", "rake", "rspec"];
+
+/// The launcher for `want` (`bundle` or the tool) from the Launcher field: the other Ruby tool of the same
+/// interpreter (`/v/bin/ruby` with Bundler ticked) means its sibling; anything else (a binstub) stays.
+fn ruby_launcher(given: &str, want: &str) -> String {
+    let given = given.trim();
+    if given.is_empty() {
+        return want.to_owned();
+    }
+    let current = name_of(given);
+    if current == want || !RUBY_TOOLS.contains(&current) {
+        return given.to_owned();
+    }
+    let dir = given.rfind(['/', '\\']).map_or("", |i| &given[..=i]);
+    let exe = if given.to_ascii_lowercase().ends_with(".exe") { ".exe" } else { "" };
+    format!("{dir}{want}{exe}")
+}
+
+/// `bundle exec <tool>` or `<tool>`, through the Launcher when one is set.
+fn ruby_tool(q: &Params, name: &str) -> (String, Vec<String>) {
+    if p(q, "bundler") == "true" {
+        (ruby_launcher(p(q, "command"), "bundle"), vec!["exec".into(), name.into()])
+    } else {
+        (ruby_launcher(p(q, "command"), name), Vec::new())
+    }
+}
+
+/// `bundle exec <tool> rest…` / `<tool> rest…`: the launcher (empty when bare), the Bundler flag and the rest.
+fn ruby_unwrap<'a>(c: &'a RunConfig, name: &str) -> Option<(String, &'static str, &'a [String])> {
+    let cmd = name_of(&c.command);
+    let launcher = if c.command == cmd { String::new() } else { c.command.clone() };
+    if cmd == "bundle" && c.args.first().is_some_and(|a| a == "exec") && c.args.get(1).is_some_and(|a| a == name) {
+        return Some((launcher, "true", &c.args[2..]));
+    }
+    (cmd == name).then_some((launcher, "", &c.args[..]))
+}
+
+/// The first operand (script, spec target or task): not an option, nor the value of the option before it.
+fn operand_index(args: &[String], value_options: &[&str], operand: fn(&str) -> bool) -> Option<usize> {
+    for (i, a) in args.iter().enumerate() {
+        if a == "--" {
+            return (i + 1 < args.len()).then_some(i + 1);
+        }
+        if a.starts_with('-') {
+            continue;
+        }
+        let prev = if i > 0 { args[i - 1].as_str() } else { "" };
+        let value = prev.starts_with('-') && !prev.contains('=') && (value_options.contains(&prev) || !operand(a));
+        if !value {
+            return Some(i);
+        }
+    }
+    None
+}
+
+const RUBY_VALUE_OPTIONS: &[&str] = &[
+    "-I",
+    "-r",
+    "-C",
+    "-E",
+    "-e",
+    "-F",
+    "--encoding",
+    "--external-encoding",
+    "--internal-encoding",
+    "--enable",
+    "--disable",
+    "--dump",
+];
+const RSPEC_VALUE_OPTIONS: &[&str] = &[
+    "-I",
+    "-r",
+    "--require",
+    "-O",
+    "--options",
+    "-P",
+    "--pattern",
+    "--exclude-pattern",
+    "--default-path",
+    "-o",
+    "--out",
+    "--deprecation-out",
+    "-f",
+    "--format",
+    "-e",
+    "--example",
+    "-E",
+    "--example-matches",
+    "-t",
+    "--tag",
+    "--seed",
+    "--order",
+];
+const RAKE_VALUE_OPTIONS: &[&str] = &[
+    "-f",
+    "--rakefile",
+    "-I",
+    "--libdir",
+    "-r",
+    "--require",
+    "-R",
+    "--rakelibdir",
+    "-j",
+    "--jobs",
+    "-C",
+    "--directory",
+    "-e",
+    "--execute",
+    "-E",
+    "--execute-continue",
+    "-p",
+    "--execute-print",
+];
+
+fn looks_like_script(a: &str) -> bool {
+    a.contains(['/', '\\']) || a.ends_with(".rb")
+}
+
+/// `spec`, `.`, a path, `a_spec.rb`, `a_spec.rb:12`, `a_spec.rb[1:2]`.
+fn looks_like_spec_target(a: &str) -> bool {
+    let base = a.split_once(['[', ':']).map_or(a, |(b, _)| b);
+    a.contains(['/', '\\']) || base.ends_with(".rb") || a == "spec" || a == "."
+}
+
+const BUNDLER: Field = check("bundler", "Run with Bundler (bundle exec)");
+const LAUNCHER: Field = f("command", "Launcher");
+
+static RUBY: Type = Type {
+    id: "ruby",
+    label: "Ruby",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[
+        req("script", "Ruby script"),
+        f("scriptArgs", "Script arguments"),
+        f("rubyArgs", "Ruby arguments"),
+        BUNDLER,
+        LAUNCHER,
+    ],
+    line: |q| {
+        let (command, mut args) = ruby_tool(q, "ruby");
+        args.extend([words(q, "rubyArgs"), words(q, "script"), words(q, "scriptArgs")].concat());
+        line(command, args)
+    },
+    from: |c| {
+        if c.kind != "ruby" {
+            return None;
+        }
+        let (command, bundler, rest) = ruby_unwrap(c, "ruby")?;
+        let Some(at) = operand_index(rest, RUBY_VALUE_OPTIONS, looks_like_script) else {
+            // `ruby` alone is a new configuration; options without a script (`ruby -e …`) stay a command.
+            return rest.is_empty().then(|| params(&[("command", command), ("bundler", bundler.into())]));
+        };
+        Some(params(&[
+            ("command", command),
+            ("bundler", bundler.into()),
+            ("rubyArgs", join_args(&rest[..at])),
+            ("script", join_args(&rest[at..=at])),
+            ("scriptArgs", join_args(&rest[at + 1..])),
+        ]))
+    },
+};
+
+static RAKE: Type = Type {
+    id: "rake",
+    label: "Rake",
+    owns_cwd: false,
+    defaults: &[("bundler", "true")],
+    fields: &[f("task", "Task"), f("options", "Rake options"), BUNDLER, LAUNCHER],
+    line: |q| {
+        let (command, mut args) = ruby_tool(q, "rake");
+        args.extend([words(q, "options"), words(q, "task")].concat());
+        line(command, args)
+    },
+    from: |c| {
+        if c.kind != "rake" {
+            return None;
+        }
+        let (command, bundler, rest) = ruby_unwrap(c, "rake")?;
+        let at = operand_index(rest, RAKE_VALUE_OPTIONS, |_| true).unwrap_or(rest.len());
+        Some(params(&[
+            ("command", command),
+            ("bundler", bundler.into()),
+            ("options", join_args(&rest[..at])),
+            ("task", join_args(&rest[at..])),
+        ]))
+    },
+};
+
+static RSPEC: Type = Type {
+    id: "rspec",
+    label: "RSpec",
+    owns_cwd: false,
+    defaults: &[("bundler", "true")],
+    fields: &[f("target", "Target"), f("options", "RSpec options"), BUNDLER, LAUNCHER],
+    line: |q| {
+        let (command, mut args) = ruby_tool(q, "rspec");
+        args.extend([words(q, "options"), words(q, "target")].concat());
+        line(command, args)
+    },
+    from: |c| {
+        if c.kind != "rspec" {
+            return None;
+        }
+        let (command, bundler, rest) = ruby_unwrap(c, "rspec")?;
+        let at = operand_index(rest, RSPEC_VALUE_OPTIONS, looks_like_spec_target).unwrap_or(rest.len());
+        Some(params(&[
+            ("command", command),
+            ("bundler", bundler.into()),
+            ("options", join_args(&rest[..at])),
+            ("target", join_args(&rest[at..])),
         ]))
     },
 };
@@ -523,6 +793,81 @@ static MAVEN: Type = Type {
     from: |c| build_from(c, "mvnw", "mvn"),
 };
 
+fn test_kind(q: &Params) -> &str {
+    match p(q, "testKind") {
+        "" => "class",
+        kind => kind,
+    }
+}
+
+/// JUnit (and Kotest) tests of a module through its Gradle or Maven build: all, a package, a class, a method or
+/// class patterns (`junitType.ts`). The command line is the build's own, so the test tree and Rerun Failed work.
+fn junit_line(q: &Params) -> Line {
+    let maven = p(q, "runner") == "maven";
+    let (class, method, package) = (p(q, "className").trim(), p(q, "methodName").trim(), p(q, "packageName").trim());
+    let filters: Vec<String> = match test_kind(q) {
+        "package" if !package.is_empty() => {
+            vec![if maven { format!("{package}.**.*") } else { format!("{package}.*") }]
+        }
+        "class" if !class.is_empty() => vec![class.to_owned()],
+        "method" if !class.is_empty() && !method.is_empty() => {
+            vec![if maven { format!("{class}#{method}") } else { format!("{class}.{method}") }]
+        }
+        "method" if !class.is_empty() => vec![class.to_owned()],
+        "pattern" => p(q, "pattern").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    let module = p(q, "module").trim().trim_start_matches(':');
+    let wrapper = p(q, "wrapper") == "true";
+    let (command, mut args) = if maven {
+        let mut args = vec!["test".to_owned()];
+        if !module.is_empty() {
+            args.extend(["-pl".to_owned(), module.to_owned()]);
+        }
+        if !filters.is_empty() {
+            args.push(format!("-Dtest={}", filters.join(",")));
+        }
+        (if wrapper { "./mvnw" } else { "mvn" }, args)
+    } else {
+        let task = if module.is_empty() { "test".to_owned() } else { format!(":{module}:test") };
+        let args = std::iter::once(task).chain(filters.into_iter().flat_map(|f| ["--tests".to_owned(), f])).collect();
+        (if wrapper { "./gradlew" } else { "gradle" }, args)
+    };
+    args.extend(words(q, "arguments"));
+    Line { command: command.to_owned(), args, cwd: cwd_of(q, "projectDir") }
+}
+
+static JUNIT: Type = Type {
+    id: "junit",
+    label: "JUnit",
+    owns_cwd: true,
+    defaults: &[("runner", "gradle"), ("testKind", "class"), ("wrapper", "true")],
+    fields: &[
+        sel("runner", "Build tool", &[("gradle", "Gradle"), ("maven", "Maven")]),
+        f("projectDir", "Build project"),
+        f("module", "Module (Gradle path or Maven module, empty: all)"),
+        sel(
+            "testKind",
+            "Test kind",
+            &[
+                ("all", "All in module"),
+                ("package", "All in package"),
+                ("class", "Class"),
+                ("method", "Method"),
+                ("pattern", "Pattern"),
+            ],
+        ),
+        only(req("packageName", "Package"), |q| test_kind(q) == "package"),
+        only(req("className", "Class"), |q| matches!(test_kind(q), "class" | "method")),
+        only(req("methodName", "Method"), |q| test_kind(q) == "method"),
+        only(req("pattern", "Pattern (class names or patterns, comma separated)"), |q| test_kind(q) == "pattern"),
+        f("arguments", "Arguments"),
+        check("wrapper", "Use the build's wrapper"),
+    ],
+    line: junit_line,
+    from: |_| None,
+};
+
 static APPLICATION: Type = Type {
     id: "application",
     label: "Application",
@@ -610,8 +955,447 @@ static JAR: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 11] =
-    [&SHELL, &PROGRAM, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN];
+const CARGO_COMMANDS: &[(&str, &str)] = &[
+    ("run", "run"),
+    ("test", "test"),
+    ("nextest", "nextest run"),
+    ("build", "build"),
+    ("check", "check"),
+    ("clippy", "clippy"),
+    ("bench", "bench"),
+    ("doc", "doc"),
+];
+const CARGO_TARGETS: &[(&str, &str)] = &[
+    ("", "Default"),
+    ("bin", "Binary (--bin)"),
+    ("example", "Example (--example)"),
+    ("test", "Integration test (--test)"),
+    ("bench", "Benchmark (--bench)"),
+    ("lib", "Library (--lib)"),
+    ("doc", "Doctests (--doc)"),
+];
+const CARGO_PROFILES: &[(&str, &str)] = &[("dev", "dev"), ("release", "release")];
+const BACKTRACES: &[(&str, &str)] =
+    &[("", "As in the environment"), ("0", "Off (0)"), ("1", "On (1)"), ("full", "Full")];
+
+fn named_target(q: &Params) -> bool {
+    matches!(p(q, "targetKind"), "bin" | "example" | "test" | "bench")
+}
+
+/// Features as cargo takes them: one comma-separated list.
+fn feature_list(text: &str) -> String {
+    text.split([',', ' ']).map(str::trim).filter(|f| !f.is_empty()).collect::<Vec<_>>().join(",")
+}
+
+/// A typed Cargo configuration (RustRover's Cargo command form): `cargo [+toolchain] <command> [-p pkg]
+/// [--bin x] [--features a,b] [--all-features] [--no-default-features] [--release] [args] [-- program args]`.
+static CARGO: Type = Type {
+    id: "cargo",
+    label: "Cargo",
+    owns_cwd: false,
+    defaults: &[("command", "run"), ("profile", "dev")],
+    fields: &[
+        sel("command", "Command", CARGO_COMMANDS),
+        f("package", "Package (-p)"),
+        sel("targetKind", "Target", CARGO_TARGETS),
+        only(req("target", "Target name"), named_target),
+        f("features", "Features"),
+        check("allFeatures", "All features"),
+        check("noDefaultFeatures", "No default features"),
+        sel("profile", "Profile", CARGO_PROFILES),
+        f("toolchain", "Toolchain (+toolchain)"),
+        f("arguments", "Cargo arguments"),
+        f("programArgs", "Program arguments (after --)"),
+        sel("backtrace", "RUST_BACKTRACE", BACKTRACES),
+    ],
+    line: |q| {
+        let mut args = Vec::new();
+        let toolchain = p(q, "toolchain").trim().trim_start_matches('+');
+        if !toolchain.is_empty() {
+            args.push(format!("+{toolchain}"));
+        }
+        match p(q, "command") {
+            "" => args.push("run".into()),
+            "nextest" => args.extend(["nextest".into(), "run".into()]),
+            other => args.push(other.into()),
+        }
+        let package = p(q, "package").trim();
+        if !package.is_empty() {
+            args.extend(["-p".into(), package.into()]);
+        }
+        match p(q, "targetKind") {
+            "lib" => args.push("--lib".into()),
+            "doc" => args.push("--doc".into()),
+            kind if named_target(q) => args.extend([format!("--{kind}"), p(q, "target").trim().to_owned()]),
+            _ => {}
+        }
+        let features = feature_list(p(q, "features"));
+        if !features.is_empty() {
+            args.extend(["--features".into(), features]);
+        }
+        if p(q, "allFeatures") == "true" {
+            args.push("--all-features".into());
+        }
+        if p(q, "noDefaultFeatures") == "true" {
+            args.push("--no-default-features".into());
+        }
+        if p(q, "profile") == "release" {
+            args.push("--release".into());
+        }
+        args.extend(words(q, "arguments"));
+        let program = words(q, "programArgs");
+        if !program.is_empty() {
+            args.push("--".into());
+            args.extend(program);
+        }
+        line("cargo", args)
+    },
+    from: |c| {
+        if name_of(&c.command) != "cargo" {
+            return None;
+        }
+        let (cargo, program) = match c.args.iter().position(|a| a == "--") {
+            Some(i) => (&c.args[..i], Some(&c.args[i + 1..])),
+            None => (&c.args[..], None),
+        };
+        let mut q = params(&[("profile", "dev".into())]);
+        let mut rest = cargo.iter().peekable();
+        if let Some(toolchain) = rest.peek().and_then(|a| a.strip_prefix('+')) {
+            q.insert("toolchain".into(), toolchain.to_owned());
+            rest.next();
+        }
+        let command = rest.next()?;
+        let command = match command.as_str() {
+            "nextest" if rest.next_if(|a| *a == "run").is_some() => "nextest",
+            other if CARGO_COMMANDS.iter().any(|(id, _)| *id == other && other != "nextest") => other,
+            _ => return None,
+        };
+        q.insert("command".into(), command.into());
+        let mut extra = Vec::new();
+        while let Some(a) = rest.next() {
+            let mut value = |key: &str, q: &mut Params| rest.next().map(|v| q.insert(key.into(), v.clone())).is_some();
+            let known = match a.as_str() {
+                "-p" | "--package" if !q.contains_key("package") => value("package", &mut q),
+                "--bin" | "--example" | "--test" | "--bench" if !q.contains_key("targetKind") => {
+                    q.insert("targetKind".into(), a[2..].to_owned());
+                    value("target", &mut q)
+                }
+                "--lib" | "--doc" if !q.contains_key("targetKind") => {
+                    q.insert("targetKind".into(), a[2..].to_owned());
+                    true
+                }
+                "--features" | "-F" if !q.contains_key("features") => value("features", &mut q),
+                "--all-features" => q.insert("allFeatures".into(), "true".into()).is_none(),
+                "--no-default-features" => q.insert("noDefaultFeatures".into(), "true".into()).is_none(),
+                "--release" | "-r" => {
+                    q.insert("profile".into(), "release".into());
+                    true
+                }
+                _ => false,
+            };
+            if !known {
+                extra.push(a.clone());
+            }
+        }
+        q.insert("arguments".into(), join_args(&extra));
+        q.insert("programArgs".into(), program.map(join_args).unwrap_or_default());
+        let backtrace = c.env.get("RUST_BACKTRACE").map_or("", String::as_str);
+        if BACKTRACES.iter().any(|(v, _)| *v == backtrace) {
+            q.insert("backtrace".into(), backtrace.to_owned());
+        }
+        Some(q)
+    },
+};
+
+/// Builds an Android app module, installs its APK on the device `ANDROID_SERIAL` names (adb's own variable) and
+/// starts it, then runs while the app does. Arguments: Gradle, its task, the APK folder, the package, the launch
+/// (`default`, `activity` or `none`), the activity, adb, and `true` to debug: the app then waits for a debugger, its
+/// JDWP port is forwarded to a free local one, announced as a JVM agent announces its port, and removed at the end.
+pub const ANDROID_SCRIPT: &str = r#"gradle=$1 task=$2 apks=$3 package=$4 launch=$5 activity=$6 adb=$7 debug=$8
+if [ -f "$gradle" ] && [ ! -x "$gradle" ]; then sh "$gradle" "$task"; else "$gradle" "$task"; fi || exit
+apk=$(find "$apks" -maxdepth 1 -name '*.apk' -exec ls -t {} + 2>/dev/null | head -n 1)
+if [ -z "$apk" ]; then echo "No APK in $apks" >&2; exit 1; fi
+echo "Installing $apk"
+"$adb" install -r -t "$apk" || exit
+case $launch in
+  none) exit 0 ;;
+  activity) component=$package/$activity ;;
+  *) component=$("$adb" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" 2>/dev/null | tail -n 1 | tr -d '\r') ;;
+esac
+case $component in
+  */*)
+    if [ "$debug" = true ]; then wait=-D; else wait=; fi
+    started=$("$adb" shell am start $wait -n "$component" 2>&1) ;;
+  "") echo "No launcher activity in $package" >&2; exit 1 ;;
+  *) [ "$debug" = true ] && { echo "No launcher activity in $package to debug" >&2; exit 1; }
+    started=$("$adb" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 2>&1) ;;
+esac
+echo "$started"
+case $started in *Error*|*"No activities found"*) exit 1 ;; esac
+if [ "$debug" = true ]; then
+  pid= tries=0
+  while [ -z "$pid" ] && [ $tries -lt 20 ]; do
+    pid=$("$adb" shell pidof "$package" 2>/dev/null | tr -d '\r' | cut -d ' ' -f 1)
+    [ -n "$pid" ] || sleep 1
+    tries=$((tries + 1))
+  done
+  if [ -z "$pid" ]; then echo "$package did not start" >&2; exit 1; fi
+  port=$("$adb" forward tcp:0 "jdwp:$pid" 2>&1 | tr -d '\r')
+  case $port in ''|*[!0-9]*) echo "Cannot forward the debug port of $package: $port" >&2; exit 1 ;; esac
+  trap '"$adb" forward --remove "tcp:$port" >/dev/null 2>&1' EXIT
+  trap 'exit 130' INT TERM HUP
+  echo "Listening for transport dt_socket at address: $port"
+fi
+sleep 1
+# Until the app ends, or the IDE that started this is gone.
+while kill -0 "$PPID" 2>/dev/null && "$adb" shell pidof "$package" >/dev/null 2>&1; do sleep 1; done
+echo "$package is no longer running""#;
+
+/// `freeDebug` → `free/debug`: where the Android Gradle plugin puts a variant's APKs under `build/outputs/apk`.
+pub fn apk_dir(variant: &str) -> String {
+    let split = variant.rfind(|c: char| c.is_ascii_uppercase());
+    match split {
+        Some(i) if i > 0 => format!("{}/{}", &variant[..i], variant[i..].to_ascii_lowercase()),
+        _ => variant.to_ascii_lowercase(),
+    }
+}
+
+/// `:app` and `freeDebug` → `:app:assembleFreeDebug`.
+pub fn assemble_task(module: &str, variant: &str) -> String {
+    let mut chars = variant.chars();
+    let variant = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
+    format!("{}:assemble{variant}", module.trim_end_matches(':'))
+}
+
+fn android_variant(q: &Params) -> &str {
+    Some(p(q, "variant").trim()).filter(|v| !v.is_empty()).unwrap_or("debug")
+}
+
+/// The adb the IDE uses (the SDK's, found the way Logcat finds it), or `adb` from `PATH`.
+pub fn adb() -> String {
+    ide_android::adb_executable().map_or_else(|| "adb".to_owned(), |p| p.display().to_string())
+}
+
+static ANDROID: Type = Type {
+    id: "android",
+    label: "Android App",
+    owns_cwd: true,
+    defaults: &[("variant", "debug"), ("launch", "default"), ("wrapper", "true")],
+    fields: &[
+        f("projectDir", "Gradle project"),
+        req("module", "Module"),
+        req("package", "Application ID"),
+        f("variant", "Build variant"),
+        sel(
+            "launch",
+            "Launch",
+            &[("default", "Default Activity"), ("activity", "Specified Activity"), ("none", "Nothing")],
+        ),
+        only(req("activity", "Activity"), |q| p(q, "launch") == "activity"),
+        f("device", "Device serial"),
+        check("wrapper", "Use the Gradle wrapper"),
+    ],
+    line: |q| {
+        let gradle = if p(q, "wrapper") == "true" { "./gradlew" } else { "gradle" };
+        let module = p(q, "module").trim();
+        let folder = module.trim_matches(':').replace(':', "/");
+        let apks = format!(
+            "{}build/outputs/apk/{}",
+            if folder.is_empty() { String::new() } else { folder + "/" },
+            apk_dir(android_variant(q))
+        );
+        let args = [
+            "-c",
+            ANDROID_SCRIPT,
+            "android-run",
+            gradle,
+            &assemble_task(module, android_variant(q)),
+            &apks,
+            p(q, "package").trim(),
+            p(q, "launch"),
+            p(q, "activity").trim(),
+            &adb(),
+            p(q, "debug"),
+        ];
+        Line {
+            command: "sh".into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: cwd_of(q, "projectDir"),
+        }
+    },
+    from: |_| None,
+};
+
+/// What the console shows for an Android run in place of its script.
+pub fn android_display(q: &Params) -> String {
+    let gradle = if p(q, "wrapper") == "true" { "./gradlew" } else { "gradle" };
+    format!(
+        "{gradle} {}, adb install, start {}",
+        assemble_task(p(q, "module").trim(), android_variant(q)),
+        p(q, "package").trim()
+    )
+}
+
+/// The binary a C/C++ Single File configuration compiles `file` into, in the run cache (web: `compiled`).
+pub fn cc_output(file: &str) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+    let stem = std::path::Path::new(file).file_stem().map_or("main".into(), |s| s.to_string_lossy());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    file.hash(&mut hasher);
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let name = format!("{stem}-{:08x}{ext}", hasher.finish() as u32);
+    ide_sdk::locate::compile_dir().join(name).to_string_lossy().into_owned()
+}
+
+/// The shell line that compiles a C/C++ Single File configuration: its before launch step.
+pub fn cc_build_line(q: &Params) -> String {
+    let file = p(q, "file").trim();
+    let compiler = match p(q, "compiler").trim() {
+        "" if file.ends_with(".c") => "cc",
+        "" => "c++",
+        compiler => compiler,
+    };
+    let dir = ide_sdk::locate::compile_dir().to_string_lossy().into_owned();
+    let words = [
+        vec![compiler.to_owned(), "-g".to_owned()],
+        words(q, "flags"),
+        vec!["-o".to_owned(), cc_output(file), file.to_owned()],
+    ]
+    .concat();
+    format!("mkdir -p {} && {}", join_args(&[dir]), join_args(&words))
+}
+
+static CC: Type = Type {
+    id: "cc",
+    label: "C/C++ Single File",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[
+        req("file", "Source file"),
+        f("compiler", "Compiler"),
+        f("flags", "Compiler flags"),
+        f("programArgs", "Program arguments"),
+    ],
+    line: |q| line(cc_output(p(q, "file").trim()), words(q, "programArgs")),
+    // Only the IDE makes these, always with their params.
+    from: |_| None,
+};
+
+/// CLion's CMake Application: the target's binary, built by the before launch step the detection added.
+static CMAKE_APPLICATION: Type = Type {
+    id: "cmake-application",
+    label: "CMake Application",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[req("executable", "Executable"), f("programArgs", "Program arguments")],
+    line: |q| line(p(q, "executable").trim(), words(q, "programArgs")),
+    from: |c| Some(params(&[("executable", c.command.clone()), ("programArgs", join_args(&c.args))])),
+};
+
+/// A Meson executable, as a CMake Application: built by the before launch step the detection added.
+static MESON_APPLICATION: Type = Type { id: "meson-application", label: "Meson Application", ..CMAKE_APPLICATION };
+
+const NATIVE_DEBUGGERS: &[(&str, &str)] = &[("gdb", "GDB"), ("lldb-dap", "LLDB")];
+
+/// `remote=local` pairs, one per comma or line: where the program's sources are here.
+pub fn path_mappings(text: &str) -> Vec<(String, String)> {
+    text.split([',', '\n'])
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(remote, local)| (remote.trim().to_owned(), local.trim().to_owned()))
+        .filter(|(remote, local)| !remote.is_empty() && !local.is_empty())
+        .collect()
+}
+
+/// CLion's Remote Debug: GDB (`target remote`) or LLDB (`gdb-remote`) connects to the gdbserver or lldb-server at
+/// `target`, with the program's symbols from `program`. Run lets the remote program go on to its end.
+static REMOTE_DEBUG: Type = Type {
+    id: "remote-debug",
+    label: "Remote Debug",
+    owns_cwd: false,
+    defaults: &[("debugger", "gdb")],
+    fields: &[
+        sel("debugger", "Debugger", NATIVE_DEBUGGERS),
+        req("target", "Target (host:port)"),
+        req("program", "Symbol file"),
+        only(f("pathMappings", "Path mappings (remote=local, \u{2026})"), |q| p(q, "debugger") == "lldb-dap"),
+    ],
+    line: |q| {
+        let (target, program) = (p(q, "target").trim().to_owned(), p(q, "program").trim().to_owned());
+        let (debugger, run, connect) = match p(q, "debugger") {
+            "lldb-dap" => ("lldb", ["--batch", "-o"], format!("gdb-remote {target}")),
+            _ => ("gdb", ["-batch", "-ex"], format!("target remote {target}")),
+        };
+        let args = [run[0], run[1], &connect, run[1], "continue", &program];
+        line(debugger, args.iter().map(|a| (*a).to_owned()).collect())
+    },
+    from: |_| None,
+};
+
+/// A core dump with the executable that wrote it: Debug opens it in LLDB (GDB's debug adapter cannot open one), Run
+/// prints its backtrace.
+static CORE_DUMP: Type = Type {
+    id: "core-dump",
+    label: "Core Dump",
+    owns_cwd: false,
+    defaults: &[],
+    fields: &[req("coreFile", "Core dump"), req("program", "Executable")],
+    line: |q| {
+        let (core, program) = (p(q, "coreFile").trim().to_owned(), p(q, "program").trim().to_owned());
+        line("gdb", vec!["-batch".into(), "-ex".into(), "bt".into(), program, core])
+    },
+    from: |_| None,
+};
+
+static MAKE: Type = Type {
+    id: "make",
+    label: "Makefile",
+    owns_cwd: true,
+    defaults: &[],
+    fields: &[f("target", "Target"), f("makefileDir", "Makefile directory"), f("arguments", "Arguments")],
+    line: |q| {
+        let args = [words(q, "arguments"), words(q, "target")].concat();
+        let dir = p(q, "makefileDir").trim();
+        Line { command: "make".into(), args, cwd: (!dir.is_empty()).then(|| dir.to_owned()) }
+    },
+    from: |c| {
+        if c.command != "make" {
+            return None;
+        }
+        let target = c.args.last().filter(|a| !a.starts_with('-') && !a.contains('='));
+        let rest = &c.args[..c.args.len() - usize::from(target.is_some())];
+        Some(params(&[
+            ("target", target.cloned().unwrap_or_default()),
+            ("makefileDir", dir(c)),
+            ("arguments", join_args(rest)),
+        ]))
+    },
+};
+
+pub static TYPES: [&Type; 23] = [
+    &SHELL,
+    &PROGRAM,
+    &CARGO,
+    &NPM,
+    &NODE,
+    &PYTHON,
+    &PYTEST,
+    &GO,
+    &APPLICATION,
+    &JAR,
+    &GRADLE,
+    &MAVEN,
+    &JUNIT,
+    &RUBY,
+    &RAKE,
+    &RSPEC,
+    &ANDROID,
+    &CC,
+    &CMAKE_APPLICATION,
+    &MESON_APPLICATION,
+    &MAKE,
+    &REMOTE_DEBUG,
+    &CORE_DUMP,
+];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
     TYPES.iter().copied().find(|t| t.id == kind)
@@ -626,6 +1410,14 @@ impl Type {
     /// type reproduces exactly what runs today; `None` when the command line is edited as a command.
     pub fn form_params(&self, config: &RunConfig) -> Option<Params> {
         let own = &config.extras.params;
+        // A CMake target's params are the detection's own (its sources): the form's come from its command line.
+        if matches!(self.id, "cmake-application" | "meson-application") {
+            let mut merged = own.clone();
+            for (key, value) in (self.from)(config)? {
+                merged.entry(key).or_insert(value);
+            }
+            return Some(merged);
+        }
         if !own.is_empty() && (self.id != "go" || own.contains_key("goKind")) {
             return Some(own.clone());
         }
@@ -641,6 +1433,15 @@ impl Type {
     /// `config` with `params` and the command line they produce.
     pub fn apply(&self, mut config: RunConfig, params: Params) -> RunConfig {
         let line = (self.line)(&params);
+        if self.id == "cc" {
+            // The compile step follows the file, compiler and flags.
+            let old = cc_build_line(&config.extras.params);
+            let steps = &mut config.extras.before_launch;
+            steps.retain(|t| !(t.kind == "command" && t.target == old));
+            let build =
+                ide_run::BeforeLaunchTask { kind: "command".into(), target: cc_build_line(&params), project_dir: None };
+            steps.insert(0, build);
+        }
         let new_main = (self.id == "application").then(|| main_class(&line.args).cloned());
         if let Some(main) = new_main {
             config.extras.module = match p(&params, "module") {
@@ -655,11 +1456,42 @@ impl Type {
         if self.owns_cwd {
             config.cwd = line.cwd.map(Into::into);
         }
+        let had_backtrace = self.form_params(&config).is_some_and(|q| !p(&q, "backtrace").is_empty());
         config.extras.params = params;
+        if self.id == "junit" {
+            config.is_test = true;
+        }
+        if self.id == "cargo" {
+            let q = &config.extras.params;
+            config.is_test = matches!(p(q, "command"), "test" | "nextest" | "bench");
+            match p(q, "backtrace") {
+                "" if had_backtrace => {
+                    config.env.remove("RUST_BACKTRACE");
+                }
+                "" => {}
+                value => {
+                    config.env.insert("RUST_BACKTRACE".into(), value.to_owned());
+                }
+            }
+        }
+        if self.id == "android" {
+            let q = &config.extras.params;
+            let stop = vec![adb(), "shell".into(), "am".into(), "force-stop".into(), p(q, "package").trim().to_owned()];
+            config.extras.stop_command = Some(join_args(&stop));
+        }
+        if self.id == "remote-debug" {
+            config.debug_adapter = Some(p(&config.extras.params, "debugger").to_owned()).filter(|d| !d.is_empty());
+        }
+        if self.id == "core-dump" {
+            config.debug_adapter = Some("lldb-dap".into());
+        }
         if self.id == "go" {
             let q = &mut config.extras.params;
             q.insert("programArgv".into(), serde_json::to_string(&split_args(p(q, "programArgs"))).unwrap_or_default());
             config.is_test = p(&config.extras.params, "goKind") == "test";
+            if config.debug_adapter.is_none() {
+                config.debug_adapter = Some("delve".into());
+            }
         }
         config
     }
@@ -696,6 +1528,88 @@ mod tests {
     }
 
     #[test]
+    fn junit_runs_a_package_class_method_or_patterns_through_the_build() {
+        let line = |pairs: &[(&str, &str)]| {
+            let mut q = JUNIT.new_params();
+            q.extend(pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+            let l = (JUNIT.line)(&q);
+            (l.command, l.args.join(" "))
+        };
+        assert_eq!(line(&[("className", "shop.CartSpec")]), ("./gradlew".into(), "test --tests shop.CartSpec".into()));
+        assert_eq!(
+            line(&[("testKind", "method"), ("className", "a.B"), ("methodName", "m"), ("module", "app")]),
+            ("./gradlew".into(), ":app:test --tests a.B.m".into())
+        );
+        assert_eq!(line(&[("testKind", "package"), ("packageName", "a"), ("wrapper", "")]).1, "test --tests a.*");
+        assert_eq!(line(&[("testKind", "pattern"), ("pattern", "*IT, a.**.B")]).1, "test --tests *IT --tests a.**.B");
+        assert_eq!(line(&[("testKind", "all"), ("className", "x")]).1, "test");
+        assert_eq!(
+            line(&[("runner", "maven"), ("testKind", "method"), ("className", "a.B"), ("methodName", "m")]),
+            ("./mvnw".into(), "test -Dtest=a.B#m".into())
+        );
+        let q = JUNIT.new_params();
+        assert_eq!(JUNIT.missing(&q).iter().map(|f| f.key).collect::<Vec<_>>(), ["className"]);
+        assert!(JUNIT.apply(config("junit", "", &[]), q).is_test);
+    }
+
+    #[test]
+    fn the_cpp_forms_read_a_detected_configuration_and_write_its_command_line_back() {
+        // CMake Application: the detection's params and before launch build stay.
+        let mut app = config("cmake-application", "/p/build/app", &["--fast", "a b"]);
+        app.extras.params.insert("cmakeSources".into(), "/p/main.cpp".into());
+        app.extras.before_launch.push(ide_run::BeforeLaunchTask {
+            kind: "build".into(),
+            target: "cmake:target:app:build".into(),
+            project_dir: None,
+        });
+        let q = CMAKE_APPLICATION.form_params(&app).unwrap();
+        assert_eq!(
+            (p(&q, "executable"), p(&q, "programArgs"), p(&q, "cmakeSources")),
+            ("/p/build/app", "--fast \"a b\"", "/p/main.cpp")
+        );
+        let same = CMAKE_APPLICATION.apply(app.clone(), q.clone());
+        assert_eq!((&same.command, &same.args), (&app.command, &app.args));
+        assert_eq!(same.extras.before_launch, app.extras.before_launch);
+        assert_eq!(same.extras.params.get("cmakeSources"), app.extras.params.get("cmakeSources"));
+        let mut edited = q;
+        edited.insert("programArgs".into(), "--slow".into());
+        let edited = CMAKE_APPLICATION.apply(app.clone(), edited);
+        assert_eq!((edited.args.clone(), edited.extras.before_launch.len()), (vec!["--slow".to_owned()], 1));
+
+        // Make: target, directory and arguments.
+        let mut make = config("make", "make", &["-j4", "test"]);
+        make.cwd = Some(std::path::PathBuf::from("/p/sub").into());
+        let q = MAKE.form_params(&make).unwrap();
+        assert_eq!((p(&q, "target"), p(&q, "makefileDir"), p(&q, "arguments")), ("test", "/p/sub", "-j4"));
+        let again = MAKE.apply(make.clone(), q);
+        assert_eq!((&again.command, &again.args, &again.cwd), (&make.command, &make.args, &make.cwd));
+
+        // C/C++ Single File: the binary runs, a before launch step compiles it, and follows the flags.
+        let file = "/p/hello.c";
+        let q: Params = [("file", file), ("compiler", "gcc"), ("flags", "-O1")]
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        let cc = CC.apply(config("cc", "", &[]), q.clone());
+        assert_eq!(cc.command, cc_output(file));
+        assert!(cc.command.ends_with(&format!("hello-{}", cc.command.rsplit('-').next().unwrap())));
+        let step = &cc.extras.before_launch[0];
+        assert_eq!(step.kind, "command");
+        assert!(
+            step.target.starts_with("mkdir -p ")
+                && step.target.ends_with(&format!("gcc -g -O1 -o {} /p/hello.c", cc.command)),
+            "{}",
+            step.target
+        );
+        assert_eq!(CC.form_params(&cc).unwrap(), q);
+        let mut faster = q;
+        faster.insert("flags".into(), "-O2".into());
+        let cc = CC.apply(cc, faster);
+        assert_eq!(cc.extras.before_launch.len(), 1, "the compile step was replaced");
+        assert!(cc.extras.before_launch[0].target.contains("-O2"));
+    }
+
+    #[test]
     fn the_types_make_the_command_lines_of_the_web() {
         let line = |t: &Type, pairs: &[(&str, &str)]| {
             let l = (t.line)(&pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect());
@@ -720,8 +1634,25 @@ mod tests {
             ["test", "-run", "TestX", "./...", "-args", "-v"]
         );
         assert_eq!(
+            line(&GO, &[("goKind", "run"), ("scope", "file"), ("target", "main.go"), ("buildTags", "debug, extra"), ("programArgs", "-port 1")]).1,
+            ["run", "-tags=debug,extra", "main.go", "-port", "1"]
+        );
+        assert_eq!(line(&GO, &[("goKind", "build"), ("target", "./cmd"), ("buildTags", "  ")]).1, ["build", "./cmd"]);
+        assert_eq!(
             line(&PYTHON, &[("mode", "module"), ("module", "http.server"), ("command", "python3"), ("args", "8000")]).1,
             ["-m", "http.server", "8000"]
+        );
+        assert_eq!(
+            line(
+                &PYTHON,
+                &[
+                    ("script", "app.py"),
+                    ("command", "uv"),
+                    ("runnerArgs", "run python"),
+                    ("interpreterOptions", "-X dev")
+                ]
+            ),
+            ("uv".into(), ["run", "python", "-X", "dev", "app.py"].map(String::from).to_vec(), None)
         );
         assert_eq!(
             line(&MAVEN, &[("tasks", "spring-boot:run"), ("vmOptions", "-Xmx1g"), ("activeProfiles", "dev")]).1,
@@ -733,6 +1664,154 @@ mod tests {
         );
         assert_eq!(line(&JAR, &[("jarPath", "app.jar")]).1, ["-jar", "app.jar"]);
         assert_eq!(line(&GRADLE, &[("tasks", "build"), ("wrapper", "true")]).0, "./gradlew");
+    }
+
+    #[test]
+    fn cargo_backtrace_as_in_the_environment_drops_the_variable() {
+        let params = |b: &str| -> Params {
+            [("command", "run"), ("backtrace", b)].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
+        let mut before = config("cargo", "cargo", &[]);
+        before.env.insert("RUST_BACKTRACE".into(), "short".into());
+        let kept = CARGO.apply(before.clone(), params(""));
+        assert_eq!(kept.env.get("RUST_BACKTRACE").map(String::as_str), Some("short"));
+        before.extras.params = params("1");
+        assert!(!CARGO.apply(before, params("")).env.contains_key("RUST_BACKTRACE"));
+        let mut derived = config("cargo", "cargo", &["run"]);
+        derived.env.insert("RUST_BACKTRACE".into(), "1".into());
+        assert!(!CARGO.apply(derived, params("")).env.contains_key("RUST_BACKTRACE"));
+    }
+
+    #[test]
+    fn the_cargo_form_makes_its_command_line_and_reads_it_back() {
+        let q: Params = [
+            ("command", "run"),
+            ("package", "app"),
+            ("targetKind", "bin"),
+            ("target", "srv"),
+            ("features", "x, y"),
+            ("noDefaultFeatures", "true"),
+            ("profile", "release"),
+            ("toolchain", "+nightly"),
+            ("arguments", "--locked"),
+            ("programArgs", "--port 1"),
+            ("backtrace", "1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let made = CARGO.apply(config("cargo", "cargo", &[]), q);
+        assert_eq!(
+            made.args,
+            [
+                "+nightly",
+                "run",
+                "-p",
+                "app",
+                "--bin",
+                "srv",
+                "--features",
+                "x,y",
+                "--no-default-features",
+                "--release",
+                "--locked",
+                "--",
+                "--port",
+                "1"
+            ]
+        );
+        assert_eq!(made.env.get("RUST_BACKTRACE").map(String::as_str), Some("1"));
+        assert!(!made.is_test);
+        let back = CARGO.form_params(&RunConfig { extras: Default::default(), ..made.clone() }).unwrap();
+        assert_eq!((p(&back, "target"), p(&back, "features"), p(&back, "backtrace")), ("srv", "x,y", "1"));
+        assert_eq!(CARGO.apply(made.clone(), back).args, made.args);
+    }
+
+    #[test]
+    fn detected_cargo_lines_and_nextest_fit_the_form() {
+        for args in [&["run", "--bin", "app"][..], &["test"], &["test", "--", "tests::adds", "--exact"], &["build"]] {
+            let c = config("cargo", "cargo", args);
+            let q = CARGO.form_params(&c).unwrap_or_else(|| panic!("{args:?}"));
+            assert_eq!(CARGO.apply(c.clone(), q).args, c.args);
+        }
+        let q: Params = [("command", "nextest"), ("features", "fast")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let nextest = CARGO.apply(config("cargo", "cargo", &[]), q);
+        assert_eq!(nextest.args, ["nextest", "run", "--features", "fast"]);
+        assert!(nextest.is_test);
+        assert_eq!(p(&CARGO.form_params(&nextest).unwrap(), "command"), "nextest");
+        assert!(CARGO.form_params(&config("cargo", "cargo", &["install", "x"])).is_none());
+    }
+
+    #[test]
+    fn ruby_rake_and_rspec_forms_make_the_command_lines_of_the_web_and_read_them_back() {
+        let line = |t: &Type, pairs: &[(&str, &str)]| {
+            let l = (t.line)(&pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect());
+            (l.command, l.args)
+        };
+        assert_eq!(
+            line(&RUBY, &[("script", "bin/shelf"), ("scriptArgs", "--all 'two words'"), ("rubyArgs", "-Ilib -w")]),
+            ("ruby".into(), vec!["-Ilib".into(), "-w".into(), "bin/shelf".into(), "--all".into(), "two words".into()])
+        );
+        assert_eq!(
+            line(&RUBY, &[("script", "bin/shelf"), ("bundler", "true"), ("command", "/v/bin/ruby")]),
+            ("/v/bin/bundle".into(), vec!["exec".into(), "ruby".into(), "bin/shelf".into()])
+        );
+        assert_eq!(
+            line(&RAKE, &[("bundler", "true"), ("task", "db:migrate VERSION=2"), ("options", "--trace")]).1,
+            ["exec", "rake", "--trace", "db:migrate", "VERSION=2"]
+        );
+        assert_eq!(line(&RSPEC, &[("target", "spec/a_spec.rb:12"), ("options", "--format d")]).0, "rspec");
+        assert_eq!(line(&RSPEC, &[("command", "bin/rspec")]).0, "bin/rspec", "a binstub stays");
+
+        let detected = [
+            config("rspec", "bundle", &["exec", "rspec", "spec/a_spec.rb:12", "--format", "d"]),
+            config("rspec", "bundle", &["exec", "rspec", "--format", "documentation", "spec"]),
+            config("rake", "bundle", &["exec", "rake", "db:migrate"]),
+            config("rake", "rake", &[]),
+            config("ruby", "bundle", &["exec", "ruby", "-I", "lib", "bin/shelf", "x"]),
+            config("ruby", "/opt/ruby/bin/ruby", &["bin/shelf"]),
+        ];
+        for c in &detected {
+            let t = type_for(&c.kind).unwrap();
+            let q = t.form_params(c).unwrap_or_else(|| panic!("{} {:?} opens in the form", c.command, c.args));
+            let back = t.apply(c.clone(), q.clone());
+            assert_eq!((&back.command, &back.args), (&c.command, &c.args), "{q:?}");
+        }
+        let q = RSPEC.form_params(&detected[1]).unwrap();
+        assert_eq!(
+            (q["bundler"].as_str(), q["options"].as_str(), q["target"].as_str()),
+            ("true", "--format documentation", "spec")
+        );
+        let q = RUBY.form_params(&detected[4]).unwrap();
+        assert_eq!(
+            (q["rubyArgs"].as_str(), q["script"].as_str(), q["scriptArgs"].as_str()),
+            ("-I lib", "bin/shelf", "x")
+        );
+        assert_eq!(RUBY.form_params(&detected[5]).unwrap()["command"], "/opt/ruby/bin/ruby");
+        assert!(RUBY.form_params(&config("ruby", "ruby", &["-e", "puts 1"])).is_none(), "no script: a command");
+        assert!(RUBY.form_params(&config("ruby", "ruby", &[])).is_some(), "a new configuration");
+    }
+
+    #[test]
+    fn an_android_variant_names_its_task_and_its_apk_folder() {
+        assert_eq!(assemble_task(":app", "debug"), ":app:assembleDebug");
+        assert_eq!(assemble_task(":feature:demo", "freeRelease"), ":feature:demo:assembleFreeRelease");
+        assert_eq!(apk_dir("debug"), "debug");
+        assert_eq!(apk_dir("freeRelease"), "free/release");
+        assert_eq!(apk_dir("freeArmDebug"), "freeArm/debug");
+    }
+
+    #[test]
+    fn an_android_run_shows_its_console_without_a_test_tree() {
+        let mut params = Params::new();
+        params.insert("module".into(), ":app".into());
+        params.insert("package".into(), "com.example.app".into());
+        let app = ANDROID.apply(config("android", "", &[]), params);
+        assert!(app.command.contains("gradle") || app.args.iter().any(|a| a.contains("gradle")));
+        assert!(!crate::testtree::recognised(&app));
     }
 
     #[test]

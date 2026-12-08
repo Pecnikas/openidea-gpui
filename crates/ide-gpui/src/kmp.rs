@@ -1,0 +1,151 @@
+//! Kotlin Multiplatform: the source set a file belongs to (`src/commonMain/kotlin/…`) and the `expect` / `actual`
+//! declarations that pair across source sets, for the status bar and the gutter arrows.
+
+use ide_core::Pos;
+use std::path::{Path, PathBuf};
+
+/// The module folder and source set of a Kotlin file under `src/<set>/kotlin` (or `src/<set>/java`); `main` and `test`
+/// of a plain JVM module are left out: only multiplatform-style names (`commonMain`, `jvmTest`, …) are shown.
+pub fn source_set(path: &Path) -> Option<(PathBuf, String)> {
+    let parts: Vec<_> = path.components().collect();
+    let at = parts.iter().rposition(|c| c.as_os_str() == "src")?;
+    let set = parts.get(at + 1)?.as_os_str().to_str()?;
+    let lang = parts.get(at + 2)?.as_os_str();
+    if !(lang == "kotlin" || lang == "java") || parts.len() <= at + 3 {
+        return None;
+    }
+    let multiplatform = set.len() > 4 && (set.ends_with("Main") || set.ends_with("Test"));
+    multiplatform.then(|| (parts[..at].iter().collect(), set.to_owned()))
+}
+
+const KINDS: [&str; 7] = ["fun", "class", "interface", "object", "val", "var", "typealias"];
+
+/// The `expect` (or `actual`) declarations of `text`: (row, column of the name, name). A declaration is named by the
+/// word after its keyword (`fun`, `class`, …); an extension function `fun Foo.bar` is `bar`.
+pub fn declarations(text: &str, modifier: &str) -> Vec<(u32, u32, String)> {
+    let mut out = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let t = line.trim_start();
+        if t.starts_with("//") || t.starts_with('*') {
+            continue;
+        }
+        let words: Vec<&str> = t.split_whitespace().collect();
+        let Some(m) = words.iter().position(|w| *w == modifier) else { continue };
+        // The modifier comes before the keyword, among other modifiers only.
+        let Some(k) = words[m + 1..].iter().position(|w| KINDS.contains(w)).map(|k| k + m + 1) else { continue };
+        let Some(token) = words.get(k + 1) else { continue };
+        // `fun String.shout()` is named after the receiver's dot, `class Box<T>` before its `<`.
+        let from = if words[k] == "fun" { token.rfind('.').map_or(0, |d| d + 1) } else { 0 };
+        let rest = token[from..].trim_start_matches('<');
+        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if name.is_empty() {
+            continue;
+        }
+        let keyword = line.find(&format!("{} ", words[k])).unwrap_or(0);
+        let at = keyword + line[keyword..].find(token).unwrap_or(0) + from + (token[from..].len() - rest.len());
+        out.push((row as u32, line[..at].encode_utf16().count() as u32, name));
+    }
+    out
+}
+
+/// The package a Kotlin file declares.
+pub fn package(text: &str) -> String {
+    text.lines().find_map(|l| l.trim().strip_prefix("package ")).map(|p| p.trim().to_owned()).unwrap_or_default()
+}
+
+/// The Kotlin files of the module's other source sets (`src/*/kotlin`), at most `limit`.
+pub fn sibling_files(module: &Path, own_set: &str, limit: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(sets) = std::fs::read_dir(module.join("src")) else { return out };
+    let mut dirs: Vec<PathBuf> = sets
+        .flatten()
+        .filter(|e| e.file_name() != own_set)
+        .map(|e| e.path().join("kotlin"))
+        .filter(|d| d.is_dir())
+        .collect();
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "kt") {
+                out.push(p);
+                if out.len() >= limit {
+                    return out;
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// For each `expect` (or `actual`, `wanted` = "expect") declaration of the file at `path`, the matching declarations
+/// in the module's other source sets with the same package: (row of the declaration here, places there).
+pub fn counterparts(path: &Path, text: &str, here: &str, wanted: &str) -> Vec<(u32, Vec<(PathBuf, Pos)>)> {
+    let ours = declarations(text, here);
+    let Some((module, set)) = source_set(path).filter(|_| !ours.is_empty()) else { return Vec::new() };
+    let pkg = package(text);
+    let mut found: Vec<(u32, Vec<(PathBuf, Pos)>)> = ours.iter().map(|d| (d.0, Vec::new())).collect();
+    for file in sibling_files(&module, &set, 2000) {
+        let Ok(other) = std::fs::read_to_string(&file) else { continue };
+        if !other.contains(wanted) || package(&other) != pkg {
+            continue;
+        }
+        for (row, col, name) in declarations(&other, wanted) {
+            for (i, d) in ours.iter().enumerate() {
+                if d.2 == name {
+                    found[i].1.push((file.clone(), Pos::new(row, col)));
+                }
+            }
+        }
+    }
+    found.retain(|f| !f.1.is_empty());
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_multiplatform_source_set_is_named_by_its_folder() {
+        let (module, set) = source_set(Path::new("/p/shared/src/commonMain/kotlin/a/B.kt")).unwrap();
+        assert_eq!((module, set.as_str()), (PathBuf::from("/p/shared"), "commonMain"));
+        assert_eq!(source_set(Path::new("/p/app/src/main/kotlin/a/B.kt")), None);
+        assert_eq!(source_set(Path::new("/p/app/src/jvmTest/kotlin/a/BTest.kt")).unwrap().1, "jvmTest");
+        assert_eq!(source_set(Path::new("/p/app/src/commonMain/resources/x.txt")), None);
+    }
+
+    #[test]
+    fn expect_and_actual_declarations_are_found_by_name() {
+        let text = "package a\n\nexpect fun platform(): String\n// expect fun not(): Int\nexpect class Clock() {\n    fun now(): Long\n}\ninternal expect val name: String\nexpect fun String.shout(): String\n";
+        let found: Vec<(u32, String)> = declarations(text, "expect").into_iter().map(|d| (d.0, d.2)).collect();
+        assert_eq!(found, [(2, "platform".into()), (4, "Clock".into()), (7, "name".into()), (8, "shout".into())]);
+        assert_eq!(declarations(text, "expect")[0].1, 11);
+        let actual = "actual fun platform(): String = \"JVM\"\n";
+        assert_eq!(declarations(actual, "actual"), [(0, 11, "platform".to_owned())]);
+    }
+
+    #[test]
+    fn an_expect_finds_its_actuals_in_the_other_source_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let p = dir.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        let common = "package a\n\nexpect fun platform(): String\n";
+        let file = write("shared/src/commonMain/kotlin/a/Platform.kt", common);
+        let jvm =
+            write("shared/src/jvmMain/kotlin/a/Platform.jvm.kt", "package a\n\nactual fun platform() = \"JVM\"\n");
+        write("shared/src/jsMain/kotlin/b/Platform.js.kt", "package b\n\nactual fun platform() = \"JS\"\n");
+        let found = counterparts(&file, common, "expect", "actual");
+        assert_eq!(found, [(2, vec![(jvm.clone(), Pos::new(2, 11))])]);
+        let back = counterparts(&jvm, "package a\n\nactual fun platform() = \"JVM\"\n", "actual", "expect");
+        assert_eq!(back, [(2, vec![(file, Pos::new(2, 11))])]);
+    }
+}

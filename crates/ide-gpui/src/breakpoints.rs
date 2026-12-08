@@ -3,9 +3,11 @@
 //! The editor reads them through [`Breakpoints`] (a global entity, like `Intel`); clicks in its gutter and
 //! the Debug window change them here. The host keeps them across sessions but not across restarts, so the
 //! file under the config directory is the record; it holds every project's breakpoints, keyed by root.
+//! Java exception breakpoints on chosen classes live beside them, in their own file.
 
 use crate::backend::Backend;
 use gpui_kit::{AssetSource, Context, EventEmitter, SharedString, Task};
+use ide_dap::ExceptionClassBreakpoint;
 use ide_host::ops;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -68,6 +70,79 @@ impl Bp {
             enabled: self.enabled,
         }
     }
+}
+
+/// A breakpoint on a function by its name (Breakpoints dialog): `main`, `my_crate::parse`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionBp {
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(skip)]
+    pub state: Option<Verified>,
+}
+
+/// A watchpoint set from Variables (a DAP data breakpoint): the program stops when the value changes (`write`) or is
+/// read (`read`). `data_id` is the adapter's: an address for native code, `Class#field` for java-debug.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watchpoint {
+    pub data_id: String,
+    /// What the user watched, as Variables showed it (`p.x`).
+    pub label: String,
+    pub access: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(skip)]
+    pub state: Option<Verified>,
+}
+
+/// The function breakpoints and watchpoints of a project, stored next to its line breakpoints.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Others {
+    pub functions: Vec<FunctionBp>,
+    pub watchpoints: Vec<Watchpoint>,
+}
+
+impl Others {
+    fn is_empty(&self) -> bool {
+        self.functions.is_empty() && self.watchpoints.is_empty()
+    }
+
+    /// A native watchpoint is an address of one run: only a `Class#field` id means the same in the next session.
+    fn keep_stable(&mut self) {
+        self.watchpoints.retain(|w| w.data_id.contains('#'));
+    }
+}
+
+/// The function breakpoints and watchpoints of `root` in the file at `path`.
+pub fn load_others(path: &Path, root: &Path) -> Others {
+    let all: BTreeMap<String, Others> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut others = all.get(root.to_string_lossy().as_ref()).cloned().unwrap_or_default();
+    others.keep_stable();
+    others
+}
+
+fn save_others(path: &Path, root: &Path, others: &Others) -> std::io::Result<()> {
+    let mut all: BTreeMap<String, Others> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let key = root.to_string_lossy().into_owned();
+    let mut others = others.clone();
+    others.keep_stable();
+    if others.is_empty() {
+        all.remove(&key);
+    } else {
+        all.insert(key, others);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
+    std::fs::rename(temp, path)
 }
 
 /// One edit in rows: it replaced `start..old_end` with text that now ends at `new_end` (row, column).
@@ -152,6 +227,57 @@ pub fn save(path: &Path, root: &Path, files: &Files) -> std::io::Result<()> {
     std::fs::rename(temp, path)
 }
 
+/// A per-project list in the file at `path` (`{ root: [...] }`); a missing or broken file has none.
+fn load_list<T: serde::de::DeserializeOwned>(path: &Path, root: &Path) -> Vec<T> {
+    let mut all: BTreeMap<String, Vec<T>> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all.remove(root.to_string_lossy().as_ref()).unwrap_or_default()
+}
+
+fn save_list<T: serde::Serialize + serde::de::DeserializeOwned>(
+    path: &Path,
+    root: &Path,
+    list: &[T],
+) -> std::io::Result<()> {
+    let mut all: BTreeMap<String, serde_json::Value> =
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let key = root.to_string_lossy().into_owned();
+    if list.is_empty() {
+        all.remove(&key);
+    } else {
+        all.insert(key, serde_json::to_value(list)?);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
+    std::fs::rename(temp, path)
+}
+
+/// IntelliJ's class filter field: patterns split by spaces, commas or semicolons, `-` before an excluded one.
+pub fn parse_class_filters(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut include, mut exclude) = (Vec::new(), Vec::new());
+    for token in text.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|t| !t.is_empty()) {
+        match token.strip_prefix('-') {
+            Some("") => {}
+            Some(excluded) => exclude.push(excluded.to_owned()),
+            None => include.push(token.to_owned()),
+        }
+    }
+    (include, exclude)
+}
+
+/// The filter field text of a breakpoint's patterns.
+pub fn class_filters_text(b: &ExceptionClassBreakpoint) -> String {
+    b.class_filters
+        .iter()
+        .cloned()
+        .chain(b.class_exclusion_filters.iter().map(|p| format!("-{p}")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub struct Changed;
 
 impl EventEmitter<Changed> for Breakpoints {}
@@ -159,6 +285,8 @@ impl EventEmitter<Changed> for Breakpoints {}
 pub struct Breakpoints {
     backend: Backend,
     store: PathBuf,
+    others_store: PathBuf,
+    others: Others,
     root: Option<PathBuf>,
     trusted: bool,
     files: Files,
@@ -170,12 +298,24 @@ pub struct Breakpoints {
     live: bool,
     /// Muted breakpoints stay listed but the host is given none.
     muted: bool,
+    /// Java exception breakpoints on chosen classes, kept in their own file.
+    exceptions: Vec<ExceptionClassBreakpoint>,
+    exception_store: PathBuf,
+    /// Called once the host has every edit made so far.
+    flushed: Vec<Flushed>,
 }
+
+/// Called once the host has the breakpoints.
+type Flushed = Box<dyn FnOnce(&mut gpui_kit::App)>;
 
 impl Breakpoints {
     pub fn new(backend: Backend) -> Self {
         Breakpoints {
             store: backend.dirs.config.join("breakpoints.json"),
+            exception_store: backend.dirs.config.join("exception-breakpoints.json"),
+            exceptions: Vec::new(),
+            others_store: backend.dirs.config.join("watchpoints.json"),
+            others: Others::default(),
             backend,
             root: None,
             trusted: false,
@@ -185,13 +325,17 @@ impl Breakpoints {
             flusher: None,
             live: false,
             muted: false,
+            flushed: Vec::new(),
         }
     }
 
     /// Switches to a project (and its trust): loads its breakpoints and gives them to the host.
     pub fn set_project(&mut self, root: Option<PathBuf>, trusted: bool, cx: &mut Context<Self>) {
+        let sync = self.root != root || (trusted && !self.trusted);
         if self.root != root {
             self.files = root.as_deref().map(|r| load(&self.store, r)).unwrap_or_default();
+            self.exceptions = root.as_deref().map(|r| load_list(&self.exception_store, r)).unwrap_or_default();
+            self.others = root.as_deref().map(|r| load_others(&self.others_store, r)).unwrap_or_default();
             self.root = root;
             self.replace = true;
         } else if trusted && !self.trusted {
@@ -201,8 +345,91 @@ impl Breakpoints {
         if self.replace {
             self.dirty = self.files.keys().cloned().collect();
             self.flush(cx);
+            self.send_others(cx);
+        }
+        if sync {
+            self.send_exceptions(cx);
         }
         cx.notify();
+    }
+
+    /// The Java exception breakpoints on chosen classes.
+    pub fn exceptions(&self) -> &[ExceptionClassBreakpoint] {
+        &self.exceptions
+    }
+
+    /// Adds a breakpoint on `class_name` (and its subclasses), caught and uncaught, thrown from
+    /// classes matching `filters` (`com.acme.*`; `-` before one excludes it). Returns its id.
+    pub fn add_exception(&mut self, class_name: &str, filters: &str, cx: &mut Context<Self>) -> String {
+        let id = format!(
+            "exc-{}",
+            self.exceptions.iter().map(|b| b.id.trim_start_matches("exc-").parse().unwrap_or(0)).max().unwrap_or(0u64)
+                + 1
+        );
+        let (include, exclude) = parse_class_filters(filters);
+        self.exceptions.push(ExceptionClassBreakpoint {
+            id: id.clone(),
+            class_name: class_name.trim().to_owned(),
+            caught: true,
+            uncaught: true,
+            enabled: true,
+            class_filters: include,
+            class_exclusion_filters: exclude,
+        });
+        self.exceptions_changed(cx);
+        id
+    }
+
+    pub fn update_exception(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut ExceptionClassBreakpoint),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(b) = self.exceptions.iter_mut().find(|b| b.id == id) {
+            f(b);
+            self.exceptions_changed(cx);
+        }
+    }
+
+    pub fn remove_exception(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.exceptions.retain(|b| b.id != id);
+        self.exceptions_changed(cx);
+    }
+
+    fn exceptions_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(root) = &self.root
+            && let Err(e) = save_list(&self.exception_store, root, &self.exceptions)
+        {
+            tracing::warn!("exception breakpoints not saved: {e}");
+        }
+        self.send_exceptions(cx);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Gives the host the list (muted: all disabled); it arms it in every JVM session, and in later ones.
+    fn send_exceptions(&mut self, cx: &mut Context<Self>) {
+        if !self.trusted || self.root.is_none() {
+            return;
+        }
+        let muted = self.muted;
+        let list: Vec<_> = self
+            .exceptions
+            .iter()
+            .filter(|b| !b.class_name.is_empty())
+            .map(|b| ExceptionClassBreakpoint { enabled: b.enabled && !muted, ..b.clone() })
+            .collect();
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_set_exception_class_breakpoints(&host, list).await
+        });
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(e) = task.await {
+                    tracing::warn!("exception breakpoints not sent: {e}");
+                }
+            })
+            .detach();
     }
 
     pub fn in_file(&self, path: &Path) -> &[Bp] {
@@ -227,6 +454,9 @@ impl Breakpoints {
             self.live = live;
             if !live {
                 self.files.values_mut().flatten().for_each(|b| b.state = None);
+                self.others.functions.iter_mut().for_each(|f| f.state = None);
+                self.others.watchpoints.iter_mut().for_each(|w| w.state = None);
+                self.others.keep_stable();
             }
             cx.notify();
         }
@@ -242,6 +472,8 @@ impl Breakpoints {
             self.replace = true;
             self.dirty = self.files.keys().cloned().collect();
             self.flush(cx);
+            self.send_exceptions(cx);
+            self.send_others(cx);
             cx.notify();
         }
     }
@@ -269,6 +501,38 @@ impl Breakpoints {
             f(bp);
             self.changed(path, cx);
         }
+    }
+
+    /// Sets the breakpoint at `bp.line` of `path` (an MCP client's edit), replacing one already there.
+    pub fn put(&mut self, path: &Path, bp: Bp, cx: &mut Context<Self>) {
+        let list = self.files.entry(path.to_path_buf()).or_default();
+        list.retain(|b| b.line != bp.line);
+        list.push(bp);
+        list.sort_by_key(|b| b.line);
+        self.changed(path, cx);
+    }
+
+    /// Removes the breakpoints of `path`, or every breakpoint.
+    pub fn clear(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = match path {
+            Some(path) => self.files.contains_key(path).then(|| path.to_path_buf()).into_iter().collect(),
+            None => self.files.keys().cloned().collect(),
+        };
+        for path in paths {
+            if let Some(list) = self.files.get_mut(&path) {
+                list.clear();
+            }
+            self.changed(&path, cx);
+        }
+    }
+
+    /// Calls `then` once the host has been given every edit made so far.
+    pub fn when_flushed(&mut self, then: impl FnOnce(&mut gpui_kit::App) + 'static, cx: &mut Context<Self>) {
+        if self.flusher.is_none() && (self.dirty.is_empty() && !self.replace || !self.trusted || self.root.is_none()) {
+            return then(cx);
+        }
+        self.flushed.push(Box::new(then));
+        self.flush(cx);
     }
 
     pub fn remove(&mut self, path: &Path, line: u32, cx: &mut Context<Self>) {
@@ -318,7 +582,13 @@ impl Breakpoints {
                 let result = task.await;
                 this.update(cx, |t, cx| t.sent(path, sent, result, cx)).ok();
             }
-            this.update(cx, |t, _| t.flusher = None).ok();
+            this.update(cx, |t, cx| {
+                t.flusher = None;
+                for then in std::mem::take(&mut t.flushed) {
+                    then(cx);
+                }
+            })
+            .ok();
         }));
     }
 
@@ -377,6 +647,153 @@ impl Breakpoints {
         cx.notify();
     }
 
+    pub fn functions(&self) -> &[FunctionBp] {
+        &self.others.functions
+    }
+
+    pub fn watchpoints(&self) -> &[Watchpoint] {
+        &self.others.watchpoints
+    }
+
+    /// Adds a breakpoint on the function `name`, unless there is one.
+    pub fn add_function(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if name.is_empty() || self.others.functions.iter().any(|f| f.name == name) {
+            return;
+        }
+        self.others.functions.push(FunctionBp { name: name.to_owned(), enabled: true, state: None });
+        self.others_changed(cx);
+    }
+
+    /// Adds a watchpoint, or gives the one on the same data the new access.
+    pub fn add_watchpoint(&mut self, data_id: String, label: String, access: &str, cx: &mut Context<Self>) {
+        let list = &mut self.others.watchpoints;
+        match list.iter_mut().find(|w| w.data_id == data_id) {
+            Some(w) => (w.access, w.enabled) = (access.to_owned(), true),
+            None => list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, state: None }),
+        }
+        self.others_changed(cx);
+    }
+
+    /// Adds a watchpoint on writes of the field, or removes the one it has (`Toggle Field Watchpoint` on a JVM field).
+    pub fn toggle_watchpoint(&mut self, data_id: String, label: String, cx: &mut Context<Self>) {
+        match self.others.watchpoints.iter().position(|w| w.data_id == data_id) {
+            Some(at) => self.remove_watchpoint(at, cx),
+            None => self.add_watchpoint(data_id, label, "write", cx),
+        }
+    }
+
+    pub fn set_function_enabled(&mut self, index: usize, on: bool, cx: &mut Context<Self>) {
+        if let Some(f) = self.others.functions.get_mut(index) {
+            f.enabled = on;
+            self.others_changed(cx);
+        }
+    }
+
+    pub fn set_watchpoint_enabled(&mut self, index: usize, on: bool, cx: &mut Context<Self>) {
+        if let Some(w) = self.others.watchpoints.get_mut(index) {
+            w.enabled = on;
+            self.others_changed(cx);
+        }
+    }
+
+    pub fn remove_function(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.others.functions.len() {
+            self.others.functions.remove(index);
+            self.others_changed(cx);
+        }
+    }
+
+    pub fn remove_watchpoint(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.others.watchpoints.len() {
+            self.others.watchpoints.remove(index);
+            self.others_changed(cx);
+        }
+    }
+
+    fn others_changed(&mut self, cx: &mut Context<Self>) {
+        self.others.functions.iter_mut().for_each(|f| f.state = None);
+        self.others.watchpoints.iter_mut().for_each(|w| w.state = None);
+        if let Some(root) = &self.root
+            && let Err(e) = save_others(&self.others_store, root, &self.others)
+        {
+            tracing::warn!("watchpoints not saved: {e}");
+        }
+        self.send_others(cx);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Gives the host this window's function breakpoints and watchpoints (none while muted); the states that come
+    /// back are kept while the lists are still the ones sent.
+    /// At a stop the session is configured: asks its adapter about the function breakpoints and watchpoints it has not
+    /// answered for yet (a session that starts is told about them before it can answer).
+    pub fn verify_others(&mut self, cx: &mut Context<Self>) {
+        let unanswered = self.others.functions.iter().any(|f| f.state.is_none())
+            || self.others.watchpoints.iter().any(|w| w.state.is_none());
+        if self.live && !self.muted && unanswered {
+            self.send_others(cx);
+        }
+    }
+
+    fn send_others(&mut self, cx: &mut Context<Self>) {
+        if !self.trusted || self.root.is_none() {
+            return;
+        }
+        let sent = self.others.clone();
+        let (functions, data) = if self.muted {
+            (Vec::new(), Vec::new())
+        } else {
+            let functions = sent
+                .functions
+                .iter()
+                .map(|f| ide_dap::FunctionBreakpoint {
+                    name: f.name.clone(),
+                    condition: None,
+                    hit_condition: None,
+                    enabled: f.enabled,
+                })
+                .collect();
+            let data = sent
+                .watchpoints
+                .iter()
+                .map(|w| ide_dap::DataBreakpoint {
+                    data_id: w.data_id.clone(),
+                    access_type: Some(w.access.clone()),
+                    condition: None,
+                    hit_condition: None,
+                    enabled: w.enabled,
+                })
+                .collect();
+            (functions, data)
+        };
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let functions = ops::debug::debug_set_function_breakpoints(&host, &w, functions).await?;
+            let data = ops::debug::debug_set_data_breakpoints(&host, &w, data).await?;
+            Ok((functions, data))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok((functions, data)) if this.others == sent && !this.muted => {
+                    let verified =
+                        |s: &ide_dap::BreakpointState| Verified { ok: s.verified, message: s.message.clone() };
+                    for (f, s) in this.others.functions.iter_mut().zip(&functions) {
+                        f.state = this.live.then(|| verified(s));
+                    }
+                    for (w, s) in this.others.watchpoints.iter_mut().zip(&data) {
+                        w.state = this.live.then(|| verified(s));
+                    }
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("function breakpoints and watchpoints not sent: {e}"),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The host re-judged a file (`BreakpointsChanged`).
     pub fn refresh_states(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let at = path.clone();
@@ -395,6 +812,49 @@ impl Breakpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_field_watchpoints_outlive_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("watchpoints.json");
+        let watch = |id: &str| Watchpoint {
+            data_id: id.into(),
+            label: "x".into(),
+            access: "write".into(),
+            enabled: true,
+            state: None,
+        };
+        let others = Others { functions: vec![], watchpoints: vec![watch("0x7fffffffd9cc/4"), watch("a.B#f")] };
+        save_others(&file, Path::new("/p"), &others).unwrap();
+        assert_eq!(load_others(&file, Path::new("/p")).watchpoints, vec![watch("a.B#f")]);
+    }
+
+    #[test]
+    fn class_filters_split_like_intellij_and_lists_are_kept_per_project() {
+        let (include, exclude) = parse_class_filters("com.acme.*, *Test;-com.acme.gen.* -");
+        assert_eq!(
+            (include, exclude),
+            (vec!["com.acme.*".to_owned(), "*Test".to_owned()], vec!["com.acme.gen.*".to_owned()])
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config/exception-breakpoints.json");
+        let npe = ExceptionClassBreakpoint {
+            id: "exc-1".into(),
+            class_name: "java.lang.NullPointerException".into(),
+            caught: false,
+            uncaught: true,
+            enabled: true,
+            class_filters: vec!["com.acme.*".into()],
+            class_exclusion_filters: vec!["com.acme.gen.*".into()],
+        };
+        assert_eq!(class_filters_text(&npe), "com.acme.* -com.acme.gen.*");
+        save_list(&file, Path::new("/p/a"), std::slice::from_ref(&npe)).unwrap();
+        save_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/b"), &[]).unwrap();
+        assert_eq!(load_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/a")), vec![npe]);
+        assert!(load_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/b")).is_empty());
+        std::fs::write(&file, "not json").unwrap();
+        assert!(load_list::<ExceptionClassBreakpoint>(&file, Path::new("/p/a")).is_empty());
+    }
 
     fn at(lines: &[u32]) -> Vec<Bp> {
         lines.iter().map(|l| Bp::new(*l)).collect()

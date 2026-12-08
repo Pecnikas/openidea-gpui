@@ -5,6 +5,7 @@
 
 pub(crate) mod cmake;
 mod dotnet;
+pub(crate) mod meson;
 mod swiftpm;
 pub(crate) mod xcode;
 mod xcode_test;
@@ -111,6 +112,23 @@ fn detect_with_cmake_settings(
                     if matches!(task.kind.as_str(), "run" | "build") && !task.target.is_empty() {
                         task.target = scope.id(&task.target);
                     }
+                }
+                crate::scope::rebase(config, &dir, Some(root));
+            }
+        }
+    }
+    for dir in
+        ide_core::project_roots::discover_matching(root, ide_core::project_roots::SEARCH_DEPTH, true, meson::is_project)
+    {
+        let start = out.len();
+        meson::detect(&dir, &mut out);
+        if dir != root {
+            let scope = Scope::new(root, &dir);
+            for config in &mut out[start..] {
+                config.id = scope.id(&config.id);
+                config.name = scope.name(&config.name);
+                for task in &mut config.extras.before_launch {
+                    task.target = scope.id(&task.target);
                 }
                 crate::scope::rebase(config, &dir, Some(root));
             }
@@ -1389,6 +1407,29 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
             &["-m", &m],
         ));
     }
+    // `[project.scripts]`: each entry point runs as its console script would, `sys.exit(func())`, on the
+    // project interpreter; a src layout's package is found without installing the project.
+    let scripts = read_toml(&root.join("pyproject.toml"));
+    let scripts = scripts.as_ref().and_then(|t| t.get("project")?.get("scripts")?.as_table());
+    for (name, entry) in scripts.into_iter().flatten() {
+        let Some((module, func)) = entry.as_str().and_then(|e| e.split_once(':')) else { continue };
+        let (module, func) = (module.trim(), func.trim());
+        let ident = |s: &str| {
+            !s.is_empty() && s.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        };
+        if !ident(module) || !ident(func) {
+            continue;
+        }
+        let top = module.split('.').next().unwrap_or(module);
+        let src = !root.join(top).exists() && root.join("src").join(top).exists();
+        let (head, attr) = func.split_once('.').unwrap_or((func, ""));
+        let call = if attr.is_empty() { format!("{head}()") } else { format!("{head}.{attr}()") };
+        let code = format!(
+            "import sys; {}from {module} import {head}; sys.exit({call})",
+            if src { "sys.path[:0] = ['src']; " } else { "" }
+        );
+        out.push(py_config(format!("python:script:{name}"), name.clone(), "python", env.python(), &["-c", &code]));
+    }
     // Only an environment of the folder itself makes it a pytest project: one borrowed from a
     // parent would give every folder with a `requirements.txt` its own pytest run.
     let own_pytest = matches!(env, PyEnv::Venv(ref v) if !v.starts_with("../")) && env.has_tool(root, "pytest");
@@ -1543,6 +1584,28 @@ pub(crate) fn rake_tasks(src: &str) -> Vec<String> {
     tasks
 }
 
+/// The `.rake` files Rake loads besides the Rakefile: `rakelib/*.rake` (Rake's default) and
+/// `lib/tasks/**/*.rake` (a Rails application's), in name order.
+fn rake_files(root: &Path) -> Vec<PathBuf> {
+    fn under(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                if deep {
+                    under(&path, deep, out);
+                }
+            } else if path.extension().is_some_and(|x| x == "rake") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    under(&root.join("rakelib"), false, &mut out);
+    under(&root.join("lib/tasks"), true, &mut out);
+    out
+}
+
 /// `bundle exec <tool>` when the project has a Gemfile, else the bare tool.
 fn ruby_tool(root: &Path, tool: &str) -> (String, Vec<String>) {
     if root.join("Gemfile").is_file() {
@@ -1604,7 +1667,15 @@ fn detect_ruby(root: &Path, out: &mut Vec<RunConfig>) {
     if let Some(rakefile) = first_existing(root, &["Rakefile", "rakefile", "Rakefile.rb"])
         && let Some(src) = read(&rakefile)
     {
-        for task in rake_tasks(&src) {
+        let mut tasks = rake_tasks(&src);
+        for file in rake_files(root) {
+            for task in read(&file).map(|s| rake_tasks(&s)).unwrap_or_default() {
+                if !tasks.contains(&task) {
+                    tasks.push(task);
+                }
+            }
+        }
+        for task in tasks {
             let mut c =
                 ruby_config(format!("rake:{task}"), format!("rake {task}"), "rake", ruby_tool(root, "rake"), &[&task]);
             if task == "test" || task == "spec" || task.ends_with(":test") || task.ends_with(":spec") {

@@ -3,15 +3,15 @@ title: "Crates"
 description: "Every Rust crate in the workspace, what it owns, and the dependency rules between them."
 ---
 
-The Cargo workspace is `crates/*` plus `src-tauri` (root `Cargo.toml`). Plugins and the guest SDK build for `wasm32-wasip2` in their own workspaces and are excluded.
+The Cargo workspace is `crates/*` (root `Cargo.toml`). Plugins and the guest SDK build for `wasm32-wasip2` in their own workspaces and are excluded.
 
 ## Rules
 
-- **One domain per crate.** A feature crate owns its domain end to end: data model, I/O, protocol, and conversion to IPC types.
-- **Shared types live in `ide-core`.** Anything that crosses a crate boundary or IPC (ids, `Pos`/`Range`, `IdeError`, `IdeEvent`, settings types) is defined there and derives `specta::Type`.
+- **One domain per crate.** A feature crate owns its domain end to end: data model, I/O, protocol, and conversion to the types the app and the server share.
+- **Shared types live in `ide-core`.** Anything that crosses a crate boundary (ids, `Pos`/`Range`, `IdeError`, `IdeEvent`, settings types) is defined there.
 - **Never reach into another crate's internals.** Use its public API, or move the shared type into `ide-core`.
 - **Convert errors at the crate edge** to `IdeError`.
-- **`ide-host` assembles; `src-tauri` adapts.** `ide-host` wires the crates into a UI-less backend (`Host`, `Project`, `ops/`); `src-tauri` exposes it as Tauri commands. Neither is the place for domain logic that belongs in a feature crate.
+- **`ide-host` assembles; `ide-gpui` presents.** `ide-host` wires the crates into a UI-less backend (`Host`, `Project`, `ops/`); `ide-gpui` draws it. Neither is the place for domain logic that belongs in a feature crate.
 
 Each crate's `lib.rs` opens with a module doc comment describing its contract; read it before changing the crate.
 
@@ -48,7 +48,7 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | `ide-profiler` | Run with Profiler: sampling-profiler launch plans and one call-tree model from their outputs.                                                                                                                                                                      |
 | `ide-sdk`      | SDKs and toolchains: interpreter discovery (Python, Node.js, Rust, Go, TypeScript), virtualenvs, pip, applying the selected toolchain to language servers, runs and terminals. Embeds the JDT LS extension bundles `java-usages` and `kotlin-bridge` from `java/`. |
 | `ide-tools`    | Installer for language servers and debug adapters: registry, detection, download/extract into the managed tools directory, never needing `sudo`. Embeds the patched Lombok agent for JDT LS.                                                                       |
-| `ide-terminal` | Integrated terminal sessions over a native PTY (rendered by xterm.js in the UI).                                                                                                                                                                                   |
+| `ide-terminal` | Integrated terminal sessions over a native PTY (rendered by `ide-gpui` with `alacritty_terminal`).                                                                                                                                                                                   |
 
 ## Tools and integrations
 
@@ -71,7 +71,7 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ide-ssh`    | SSH for every remote feature: configurations and `~/.ssh/config` hosts, host-key trust, authentication, remote commands, SFTP, port forwarding, askpass for `ssh` / `git`.                                                                                                                       |
 | `ide-remote` | SFTP deployment (mappings, upload, download, sync) and run targets (SSH, Docker, Compose). Not remote development itself.                                                                                                                                                                        |
-| `ide-host`   | The IDE backend without a UI toolkit: projects per window, terminals, processes, settings, trust, plugins, MCP and the `ops/` command implementations. Also builds the `openidea-server` binary (remote development) and the `openidea-plugin` CLI (plugin starter templates in `templates.rs`). |
+| `ide-host`   | The IDE backend without a UI toolkit: projects per window, terminals, processes, settings, trust, plugins, MCP and the `ops/` operations. Also builds the `openidea-server` binary (remote development) and the `openidea-plugin` CLI (plugin starter templates in `templates.rs`). |
 
 ## Plugins
 
@@ -80,15 +80,11 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | `ide-extension` | The plugin system's kernel, independent of the Wasm runtime: the `plugin.toml` manifest, capabilities and risk levels, extension points and the contribution registry, UI contributions, the grant ledger, package signatures and the marketplace index. |
 | `ide-plugin`    | The WebAssembly runtime: wasmtime with the component model and WASI preview 2, one sandboxed store and actor thread per plugin, limits.                                                                                                                  |
 
-## Desktop and OS
+## Desktop app
 
-| Crate                            | Responsibility                                                                                                                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ide-cli`                        | The `openidea` command: argument parsing, the request it sends to a running app over a local socket, installing it on `PATH`.                                                   |
-| `ide-clipboard`                  | The OS clipboard's file list (Windows `CF_HDROP`, macOS `NSPasteboard` file URLs) for copying files between the Project view and the file manager.                              |
-| `ide-drag-out`                   | OS file drags out of a window (GTK, OLE, AppKit), so files dragged from the Project view to another app are copied there.                                                       |
-| `ide-fonts`                      | Installed font families for the font pickers, via CoreText, DirectWrite or fontconfig.                                                                                          |
-| `src-tauri` (package `openidea`) | The desktop shell: `AppState`, Tauri commands, the event sink, windows, menus, the remote-development client, the `openidea-plugin` URL scheme for plugin web views. Glue only. |
+| Crate      | Responsibility                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ide-gpui` | The native app (binary `openidea-gpui`), the only shipped product: GPUI windows, views and dialogs, one module per feature in `src/`, actions and keymap, `theme.rs`, the plugin UI. Built on the vendored `gpui-kit` (`vendor/`). |
 
 ## Outside the workspace
 

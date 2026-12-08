@@ -1,0 +1,50 @@
+Test Suite 'All tests' started at 2026-12-08 06:01:36.816
+Test Suite 'debug.xctest' started at 2026-12-08 06:01:36.817
+Test Suite 'TallyXCTests' started at 2026-12-08 06:01:36.817
+Test Case 'TallyXCTests.testDeliberatelyFails' started at 2026-12-08 06:01:36.817
+/work/tally/Tests/TallyTests/TallyXCTests.swift:16: error: TallyXCTests.testDeliberatelyFails : XCTAssertEqual failed: ("4") is not equal to ("5") - 
+Test Case 'TallyXCTests.testDeliberatelyFails' failed (0.001 seconds)
+Test Case 'TallyXCTests.testTotalAddsPrices' started at 2026-12-08 06:01:36.818
+Test Case 'TallyXCTests.testTotalAddsPrices' passed (0.0 seconds)
+Test Case 'TallyXCTests.testTotalOfNothingIsZero' started at 2026-12-08 06:01:36.818
+Test Case 'TallyXCTests.testTotalOfNothingIsZero' passed (0.0 seconds)
+Test Suite 'TallyXCTests' failed at 2026-12-08 06:01:36.818
+	 Executed 3 tests, with 1 failure (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'debug.xctest' failed at 2026-12-08 06:01:36.818
+	 Executed 3 tests, with 1 failure (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'All tests' failed at 2026-12-08 06:01:36.818
+	 Executed 3 tests, with 1 failure (0 unexpected) in 0.001 (0.001) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.4 (5ee435b15ad40ec)
+↳ Target Platform: x86_64-unknown-linux-gnu
+{"kind":"test","payload":{"id":"TallyTests.TallySuite","kind":"suite","name":"TallySuite","sourceLocation":{"_filePath":"\/work\/tally\/Tests\/TallyTests\/TallySwiftTests.swift","column":2,"fileID":"TallyTests\/TallySwiftTests.swift","line":5}},"version":0}
+{"kind":"test","payload":{"id":"TallyTests.TallySuite\/addsPrices()\/TallySwiftTests.swift:6:6","isParameterized":false,"kind":"function","name":"addsPrices()","sourceLocation":{"_filePath":"\/work\/tally\/Tests\/TallyTests\/TallySwiftTests.swift","column":6,"fileID":"TallyTests\/TallySwiftTests.swift","line":6}},"version":0}
+{"kind":"test","payload":{"displayName":"Total of a single price","id":"TallyTests.TallySuite\/singlePrice()\/TallySwiftTests.swift:10:6","isParameterized":false,"kind":"function","name":"singlePrice()","sourceLocation":{"_filePath":"\/work\/tally\/Tests\/TallyTests\/TallySwiftTests.swift","column":6,"fileID":"TallyTests\/TallySwiftTests.swift","line":10}},"version":0}
+{"kind":"test","payload":{"id":"TallyTests.TallySuite\/deliberatelyFails()\/TallySwiftTests.swift:16:6","isParameterized":false,"kind":"function","name":"deliberatelyFails()","sourceLocation":{"_filePath":"\/work\/tally\/Tests\/TallyTests\/TallySwiftTests.swift","column":6,"fileID":"TallyTests\/TallySwiftTests.swift","line":16}},"version":0}
+{"kind":"test","payload":{"id":"TallyTests.freeFunctionTest()\/TallySwiftTests.swift:22:2","isParameterized":false,"kind":"function","name":"freeFunctionTest()","sourceLocation":{"_filePath":"\/work\/tally\/Tests\/TallyTests\/TallySwiftTests.swift","column":2,"fileID":"TallyTests\/TallySwiftTests.swift","line":22}},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.957644805,"since1970":1796709696.843266},"kind":"runStarted","messages":[{"symbol":"default","text":"Test run started."},{"symbol":"details","text":"Testing Library Version: 6.2.4 (5ee435b15ad40ec)"},{"symbol":"details","text":"Target Platform: x86_64-unknown-linux-gnu"}]},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.958105851,"since1970":1796709696.843727},"kind":"testStarted","messages":[{"symbol":"default","text":"Suite TallySuite started."}],"testID":"TallyTests.TallySuite"},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.958192385,"since1970":1796709696.8438137},"kind":"testStarted","messages":[{"symbol":"default","text":"Test freeFunctionTest() started."}],"testID":"TallyTests.freeFunctionTest()\/TallySwiftTests.swift:22:2"},"version":0}◇ Suite TallySuite started.
+◇ Test freeFunctionTest() started.
+
+◇ Test "Total of a single price" started.
+{"kind":"event","payload":{"instant":{"absolute":710.958457253,"since1970":1796709696.8440783},"kind":"testStarted","messages":[{"symbol":"default","text":"Test \"Total of a single price\" started."}],"testID":"TallyTests.TallySuite\/singlePrice()\/TallySwiftTests.swift:10:6"},"version":0}
+✔ Test "Total of a single price" passed after 0.001 seconds.
+✔ Test freeFunctionTest() passed after 0.001 seconds.
+{"kind":"event","payload":{"instant":{"absolute":710.958699764,"since1970":1796709696.844321},"kind":"testEnded","messages":[{"symbol":"pass","text":"Test \"Total of a single price\" passed after 0.001 seconds."}],"testID":"TallyTests.TallySuite\/singlePrice()\/TallySwiftTests.swift:10:6"},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.958716633,"since1970":1796709696.844338},"kind":"testEnded","messages":[{"symbol":"pass","text":"Test freeFunctionTest() passed after 0.001 seconds."}],"testID":"TallyTests.freeFunctionTest()\/TallySwiftTests.swift:22:2"},"version":0}
+◇ Test addsPrices() started.
+◇ Test deliberatelyFails() started.
+{"kind":"event","payload":{"instant":{"absolute":710.95895753,"since1970":1796709696.8445787},"kind":"testStarted","messages":[{"symbol":"default","text":"Test addsPrices() started."}],"testID":"TallyTests.TallySuite\/addsPrices()\/TallySwiftTests.swift:6:6"},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.959002589,"since1970":1796709696.8446238},"kind":"testStarted","messages":[{"symbol":"default","text":"Test deliberatelyFails() started."}],"testID":"TallyTests.TallySuite\/deliberatelyFails()\/TallySwiftTests.swift:16:6"},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.959096739,"since1970":1796709696.844718},"kind":"testEnded","messages":[{"symbol":"pass","text":"Test addsPrices() passed after 0.001 seconds."}],"testID":"TallyTests.TallySuite\/addsPrices()\/TallySwiftTests.swift:6:6"},"version":0}
+✔ Test addsPrices() passed after 0.001 seconds.
+✘ Test deliberatelyFails() recorded an issue at TallySwiftTests.swift:18:9: Expectation failed: (total([1]) → 1) == 2
+{"kind":"event","payload":{"instant":{"absolute":710.959470021,"since1970":1796709696.8450913},"issue":{"_severity":"error","isKnown":false,"sourceLocation":{"_filePath":"\/work\/tally\/Tests\/TallyTests\/TallySwiftTests.swift","column":9,"fileID":"TallyTests\/TallySwiftTests.swift","line":18}},"kind":"issueRecorded","messages":[{"symbol":"fail","text":"Expectation failed: (total([1]) → 1) == 2"}],"testID":"TallyTests.TallySuite\/deliberatelyFails()\/TallySwiftTests.swift:16:6"},"version":0}
+{"kind":"event","payload":{"instant":{"absolute":710.959813619,"since1970":1796709696.845435},"kind":"testEnded","messages":[{"symbol":"fail","text":"Test deliberatelyFails() failed after 0.001 seconds with 1 issue."},{"symbol":"details","text":"\/\/ Fails on purpose with OPENIDEA_FAIL=1, skipped otherwise."}],"testID":"TallyTests.TallySuite\/deliberatelyFails()\/TallySwiftTests.swift:16:6"},"version":0}✘ Test deliberatelyFails() failed after 0.001 seconds with 1 issue.
+↳ // Fails on purpose with OPENIDEA_FAIL=1, skipped otherwise.
+
+✘ Suite TallySuite failed after 0.001 seconds with 1 issue.
+{"kind":"event","payload":{"instant":{"absolute":710.959904092,"since1970":1796709696.8455253},"kind":"testEnded","messages":[{"symbol":"fail","text":"Suite TallySuite failed after 0.001 seconds with 1 issue."}],"testID":"TallyTests.TallySuite"},"version":0}
+✘ Test run with 4 tests in 1 suite failed after 0.002 seconds with 1 issue.
+{"kind":"event","payload":{"instant":{"absolute":710.959971232,"since1970":1796709696.8455925},"kind":"runEnded","messages":[{"symbol":"fail","text":"Test run with 4 tests in 1 suite failed after 0.002 seconds with 1 issue."}]},"version":0}

@@ -1,0 +1,142 @@
+name: Real-server e2e
+# The #[ignore]d tests that need real language servers and build tools, per language: the code
+# intelligence smoke on fixtures/ (crates/ide-host/tests/language_smoke.rs), Gradle sync
+# (project_smoke.rs), the ide-lsp tests against rust-analyzer and jdtls (real_servers.rs) and the
+# ide-gpui tests with gopls. Tool versions: .github/tool-versions.env.
+# Not run here: ide-gpui's gradle_*_e2e and ide-host's gradle_toolchain_e2e, which need the gshop
+# project and a prepared app data folder (GPUI_CHECK_DATA) that are not in the repository.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Compiles the test binaries once for every language below.
+  build:
+    name: Build
+    if: github.event_name != 'schedule' || github.repository == 'Pecnikas/openidea-gpui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: ./.github/actions/setup-rust
+        with: { cache-key: e2e }
+      - name: Test binaries
+        run: |
+          set -euo pipefail
+          mkdir -p e2e-bin
+          cargo test --locked --no-run --message-format=json \
+              -p ide-host --test language_smoke --test project_smoke \
+              -p ide-lsp --test real_servers \
+              -p ide-gpui --test importpaste_gopls --test gopls_docs \
+            | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.kind == ["test"]) | "\(.target.name) \(.executable)"' \
+            | while read -r name exe; do cp "$exe" "e2e-bin/$name"; done
+          ls -l e2e-bin
+          for t in language_smoke project_smoke real_servers importpaste_gopls gopls_docs; do test -x "e2e-bin/$t"; done
+          # A tar keeps the executable bits, which artifacts drop.
+          tar -cf e2e-bin.tar e2e-bin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: e2e-bin, path: e2e-bin.tar, retention-days: 1 }
+
+  e2e:
+    name: ${{ matrix.language }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, go, java, kotlin]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: grep -E '^[A-Z0-9_]+=' .github/tool-versions.env >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: e2e-bin }
+      - run: tar -xf e2e-bin.tar && rm e2e-bin.tar
+      - name: Linux libraries
+        if: matrix.language == 'go'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libwayland-client0 libvulkan1 mesa-vulkan-drivers
+
+      - name: rust-analyzer
+        if: matrix.language == 'rust'
+        run: |
+          version=$(sed -n 's/^rust *= *{ *version *= *"\([^"]*\)".*/\1/p' mise.toml)
+          rustup toolchain install "$version" --profile minimal --component rust-analyzer,rustfmt --no-self-update
+          rustup default "$version"
+
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "stable", cache: false }
+      - if: matrix.language == 'go'
+        run: |
+          go install "golang.org/x/tools/gopls@$GOPLS"
+          echo "OPENIDEA_GOPLS_BIN=$(go env GOPATH)/bin" >> "$GITHUB_ENV"
+
+      - if: matrix.language == 'java' || matrix.language == 'kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "${{ env.JAVA }}" }
+      - if: matrix.language == 'java' || matrix.language == 'kotlin'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with: { gradle-version: "${{ env.GRADLE }}" }
+      # fixtures/java-app is a Maven project.
+      - if: matrix.language == 'java'
+        run: |
+          command -v mvn >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y maven; }
+          mkdir -p "$RUNNER_TEMP/jdtls"
+          curl -fsSL "https://download.eclipse.org/jdtls/milestones/${JDTLS%-*}/jdt-language-server-$JDTLS.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP/jdtls"
+          echo "$RUNNER_TEMP/jdtls/bin" >> "$GITHUB_PATH"
+          echo "OPENIDEA_TEST_JDTLS=$RUNNER_TEMP/jdtls/bin/jdtls" >> "$GITHUB_ENV"
+          echo "OPENIDEA_TEST_GRADLE_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v gradle)")")")" >> "$GITHUB_ENV"
+      - if: matrix.language == 'kotlin'
+        run: |
+          mkdir -p "$RUNNER_TEMP/kotlin-lsp" "$RUNNER_TEMP/bin"
+          curl -fsSL "https://download.jetbrains.com/language-server/kotlin-server/$KOTLIN_LSP/kotlin-server-$KOTLIN_LSP.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP/kotlin-lsp" --strip-components=1
+          ln -s "$RUNNER_TEMP/kotlin-lsp/kotlin-lsp.sh" "$RUNNER_TEMP/bin/kotlin-lsp"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The binaries run from their crate directory, as `cargo test` runs them.
+      - name: Language smoke
+        working-directory: crates/ide-host
+        run: ../../e2e-bin/language_smoke --ignored --exact ${{ matrix.language }}
+      - name: rust-analyzer (ide-lsp)
+        if: matrix.language == 'rust'
+        working-directory: crates/ide-lsp
+        run: ../../e2e-bin/real_servers --ignored --exact rust_analyzer_end_to_end
+      - name: jdtls (ide-lsp)
+        if: matrix.language == 'java'
+        working-directory: crates/ide-lsp
+        run: |
+          ../../e2e-bin/real_servers --ignored --exact \
+            shared_jdtls_imports_independent_gradle_builds_and_external_root \
+            java_searches_skip_indexed_sources_but_keep_exclusions_outside_scope \
+            lombok_generated_members_appear_in_document_symbols \
+            intellij_java_formatter_preserves_manual_breaks_and_wraps_long_lines
+      - name: Gradle sync
+        if: matrix.language == 'kotlin'
+        working-directory: crates/ide-host
+        run: ../../e2e-bin/project_smoke --ignored --exact gradle_sync
+      - name: gopls (ide-gpui)
+        if: matrix.language == 'go'
+        working-directory: crates/ide-gpui
+        run: |
+          xvfb-run --auto-servernum ../../e2e-bin/importpaste_gopls --ignored --test-threads=1
+          xvfb-run --auto-servernum ../../e2e-bin/gopls_docs --ignored --test-threads=1

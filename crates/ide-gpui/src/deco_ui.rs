@@ -313,7 +313,7 @@ fn inspection(view: &DocView, cx: &mut Context<DocView>) -> AnyElement {
         .h(px(22.))
         .rounded(metrics::control_radius())
         .bg(p.island.opacity(0.85))
-        .text_size(metrics::FS_SMALL)
+        .text_size(metrics::fs_small())
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,
@@ -342,12 +342,19 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         let s = view.state.read(cx);
         (s.row_bounds(row as usize)?, s.input_bounds())
     };
-    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
-    let config = crate::targets::config(&target, &view.path, &rel.to_string_lossy())?;
+    let config = crate::decor::target_config(view, row, &target, cx)?;
     let p = *theme::palette(cx);
-    let item = |id: &'static str, label: String, debug: bool, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
+    #[derive(Clone, Copy)]
+    enum How {
+        Run,
+        Debug,
+        Coverage,
+        Profile,
+    }
+    let item = |id: &'static str, label: String, how: How, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .px_2()
             .py_1()
             .rounded(metrics::control_radius())
@@ -357,10 +364,11 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.decor.run_menu = None;
                 let config = Box::new(config.clone());
-                cx.emit(if debug {
-                    crate::editor::DocEvent::Debug(config)
-                } else {
-                    crate::editor::DocEvent::Run(config)
+                cx.emit(match how {
+                    How::Run => crate::editor::DocEvent::Run(config),
+                    How::Debug => crate::editor::DocEvent::Debug(config),
+                    How::Coverage => crate::editor::DocEvent::Coverage(config),
+                    How::Profile => crate::editor::DocEvent::Profile(config),
                 });
                 cx.notify();
             }))
@@ -368,26 +376,42 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     let name = crate::targets::label(&target);
     let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
     let menu = div()
-            .id("run-menu")
-            .debug_selector(|| "run-menu".to_owned())
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(metrics::POPUP_RADIUS)
-            .border_1()
-            .border_color(p.border_popup)
-            .bg(p.popup)
-            .text_color(p.fg)
-            .text_size(metrics::FS_UI)
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.decor.run_menu = None;
-                cx.notify();
-            }))
-            .child(item("run-item", format!("Run '{name}'"), false, config.clone(), cx))
-            .child(item("debug-item", format!("Debug '{name}'"), true, config, cx));
-    Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(2).into_any_element())
+        .id("run-menu")
+        .debug_selector(|| "run-menu".to_owned())
+        .occlude()
+        .flex()
+        .flex_col()
+        .p_1()
+        .rounded(metrics::POPUP_RADIUS)
+        .border_1()
+        .border_color(p.border_popup)
+        .bg(p.popup)
+        .text_color(p.fg)
+        .text_size(metrics::fs_ui())
+        .shadow_md()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.decor.run_menu = None;
+            cx.notify();
+        }))
+        .child(item("run-item", format!("Run '{name}'"), How::Run, config.clone(), cx))
+        .when(crate::targets::can_debug(&target, &config), |m| {
+            m.child(item("debug-item", format!("Debug '{name}'"), How::Debug, config.clone(), cx))
+        })
+        .when(crate::coverage::supports(&config), |d| {
+            d.child(item("coverage-item", format!("Run '{name}' with Coverage"), How::Coverage, config.clone(), cx))
+        })
+        .when(crate::profiler::supports(&config), |d| {
+            d.child(item("profile-item", format!("Profile '{name}'"), How::Profile, config.clone(), cx))
+        })
+        .children(
+            crate::gotargets::with_fuzzing(&target, config)
+                .map(|fuzz| item("fuzz-item", format!("Run '{name}' with Fuzzing"), How::Run, fuzz, cx)),
+        );
+    Some(
+        deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
+            .with_priority(2)
+            .into_any_element(),
+    )
 }
 
 fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
@@ -424,7 +448,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .shadow_md()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.decor.popup = None;
@@ -550,7 +574,7 @@ fn crumb_popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> 
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .shadow_md()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.decor.crumb_popup = None;
@@ -597,7 +621,7 @@ pub fn breadcrumbs(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyEleme
         .px(px(10.))
         .gap(px(2.))
         .overflow_hidden()
-        .text_size(metrics::FS_SMALL)
+        .text_size(metrics::fs_small())
         .text_color(p.fg_secondary)
         .border_t_1()
         .border_color(p.border_gutter);

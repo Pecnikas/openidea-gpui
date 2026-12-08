@@ -1,0 +1,92 @@
+//! The Coverage tool window and editor stripes from an imported JaCoCo report: the tree with line and branch
+//! percentages, Enter on a file opens it, the open editor gets green / yellow / red stripes, and Hide Coverage takes
+//! them away until Show Coverage.
+
+mod common;
+
+use common::{Rig, rig_with};
+use gpui_kit::component::input::RopeExt as _;
+use gpui_kit::{Entity, TestAppContext};
+use ide_gpui::coverage::{CoveragePanel, LineState};
+use ide_gpui::editor::DocView;
+use ide_gpui::workspace::ToolId;
+use std::time::Duration;
+
+const PRICES: &str = "package shop;\n\npublic class Prices {\n    public int total(int a) {\n        if (a > 0) return a;\n        return 0;\n    }\n}\n";
+const REPORT: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="shop"><sessioninfo id="s" start="1" dump="2"/><package name="shop"><class name="shop/Prices" sourcefilename="Prices.java"/><sourcefile name="Prices.java"><line nr="3" mi="0" ci="3" mb="0" cb="0"/><line nr="5" mi="0" ci="4" mb="1" cb="1"/><line nr="6" mi="2" ci="0" mb="0" cb="0"/><counter type="LINE" missed="1" covered="2"/></sourcefile></package></report>"#;
+
+fn wait_for(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !done(rig) {
+        assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
+        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn stripes(rig: &Rig, view: &Entity<DocView>) -> Vec<(u32, LineState)> {
+    view.read_with(&rig.cx, |v, cx| {
+        let text = v.state.read(cx).text().clone();
+        let rows = |offset: usize| text.offset_to_point(offset).row as u32;
+        v.decor.coverage_stripes(cx).into_iter().map(|(r, s)| (rows(r.start), s)).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppContext) {
+    let report = "build/reports/jacoco/test/jacocoTestReport.xml";
+    let mut rig = rig_with(cx, &[("src/main/java/shop/Prices.java", PRICES.as_bytes()), (report, REPORT.as_bytes())]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let panel: Entity<CoveragePanel> = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
+    assert!(panel.read_with(&rig.cx, |p, _| p.active().is_none()));
+
+    // Import while no editor is open; the window shows the module's source folder and the file.
+    let path = rig.project().join(report);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Coverage, cx)));
+    panel.update(&mut rig.cx, |p, cx| p.import(path, cx));
+    let p = panel.clone();
+    wait_for(&mut rig, "the suite", |r| p.read_with(&r.cx, |p, _| p.active().is_some() || p.error().is_some()));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.error().map(str::to_owned)), None);
+    assert_eq!(rig.ws.read_with(&rig.cx, |w, _| w.open_right()), Some(ToolId::Coverage));
+    let (name, runner, branches) = panel.read_with(&rig.cx, |p, _| {
+        let s = p.active().unwrap();
+        (s.name.clone(), s.data.runner.clone(), s.data.has_branches)
+    });
+    assert_eq!((name.as_str(), runner.as_str(), branches), ("jacocoTestReport.xml", "JaCoCo", true));
+    let rows = panel.read_with(&rig.cx, |p, _| p.visible_rows());
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|r| (r.depth, r.name.as_str(), ide_gpui::coverage::format_percent(r.lines.0, r.lines.1)))
+        .collect();
+    assert_eq!(shown, [(0, "src/main/java/shop", "66% (2/3)".to_owned()), (1, "Prices.java", "66% (2/3)".to_owned())]);
+    assert_eq!(ide_gpui::coverage::format_percent(rows[1].branches.0, rows[1].branches.1), "50% (1/2)");
+
+    // Down twice and Enter: the file opens with a stripe on each reported line.
+    panel.update_in(&mut rig.cx, |p, window, cx| window.focus(p.focus_handle(), cx));
+    rig.cx.simulate_keystrokes("down down enter");
+    let ws = rig.ws.clone();
+    wait_for(&mut rig, "the editor", |r| {
+        ws.read_with(&r.cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("Prices.java")))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let v = view.clone();
+    wait_for(&mut rig, "the stripes", |r| !stripes(r, &v).is_empty());
+    let expected = [(2, LineState::Covered), (4, LineState::Partial), (5, LineState::Uncovered)];
+    assert_eq!(stripes(&rig, &view), expected);
+
+    // Hide Coverage clears them; Show Coverage brings them back.
+    rig.cx.dispatch_action(ide_gpui::coverage::HideCoverage);
+    rig.cx.run_until_parked();
+    assert!(!panel.read_with(&rig.cx, |p, _| p.visible()));
+    assert_eq!(stripes(&rig, &view), []);
+    rig.cx.dispatch_action(ide_gpui::coverage::ShowCoverage);
+    rig.cx.run_until_parked();
+    assert_eq!(stripes(&rig, &view), expected);
+
+    // Closing the suite clears the editor too.
+    let id = panel.read_with(&rig.cx, |p, _| p.active().unwrap().id);
+    panel.update(&mut rig.cx, |p, cx| p.close_suite(id, cx));
+    assert_eq!(stripes(&rig, &view), []);
+}

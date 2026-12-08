@@ -1,6 +1,5 @@
-//! Live templates and postfix templates: the web's `features/templates/{live,postfix}` and `editor.ts` without the DOM.
-//! The built-in tables are `data/templates.json`, dumped from the web sources by `data/gen_templates.mjs` (a test
-//! runs the script and compares). A template expands to a snippet (`snippet.rs`): variables become tab stops,
+//! Live templates and postfix templates: built-in tables and expansion without the DOM.
+//! The built-in tables are `data/templates.json`, the source of truth. A template expands to a snippet (`snippet.rs`): variables become tab stops,
 //! repeated ones mirrors, `$END$` the final stop. User changes come from the files named in [`User::load`].
 
 use crate::snippet::{self, Snippet};
@@ -1401,18 +1400,5 @@ mod tests {
         let s = surround_snippet(&e[0], "a();\nb();", "    ", &site("", "java"));
         assert_eq!(snippet::parse(&s).text, "if () {\n        a();\n        b();\n    }");
         assert!(e.iter().any(|x| x.template && x.label == "C" && x.mnemonic.is_some()));
-    }
-
-    /// The tables are the web files' data: regenerate them with node and compare.
-    #[test]
-    fn tables_match_the_web_sources() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/gen_templates.mjs");
-        let Ok(out) = std::process::Command::new("node").arg(&script).arg(&root).output() else { return };
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let fresh: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        let stored: serde_json::Value = serde_json::from_str(include_str!("../data/templates.json")).unwrap();
-        assert_eq!(fresh, stored, "run: node data/gen_templates.mjs ../.. > data/templates.json");
-        assert_eq!(data().live.len(), stored["live"].as_array().unwrap().len());
     }
 }

@@ -72,6 +72,8 @@ pub const GUTTER_RUN_PASSED: &str = "ui-icons/expui/gutter/runSuccess.svg";
 pub const GUTTER_RUN_FAILED: &str = "ui-icons/expui/gutter/runError.svg";
 pub const GUTTER_IMPLEMENTED: &str = "ui-icons/expui/gutter/implementedMethod.svg";
 pub const GUTTER_OVERRIDING: &str = "ui-icons/expui/gutter/overridingMethod.svg";
+/// The web's `gutter-navigate`: a Python declaration's stub, or a stub's implementation.
+pub const GUTTER_STUB: &str = "ui-icons/expui/general/autoscrollToSource.svg";
 pub const GUTTER_BREAKPOINT: &str = "ui-icons/expui/breakpoints/breakpoint.svg";
 pub const GUTTER_BULB: &str = "ui-icons/expui/codeInsight/intentionBulb.svg";
 pub const GUTTER_BP_DISABLED: &str = "ui-icons/expui/breakpoints/breakpointDisabled.svg";
@@ -132,7 +134,7 @@ fn base(name: &str) -> Option<&'static str> {
     Some(table::NAMES[at].1)
 }
 
-/// Draws the icon `name` (the names of `src/ui/icons.tsx`), `size` square; `tint` recolours a monochrome icon.
+/// Draws the icon `name`, `size` square; `tint` recolours a monochrome icon.
 pub fn icon_tinted(name: &str, size: Pixels, tint: Option<gpui_kit::Hsla>, cx: &App) -> AnyElement {
     let Some((base, entry)) = base(name).and_then(|b| cx.try_global::<Icons>()?.0.get(b).map(|e| (b, *e))) else {
         return gpui_kit::div().size(size).into_any_element();
@@ -287,6 +289,13 @@ mod tests {
         let italic = Embedded::get("fonts/InterVariable-Italic.ttf").unwrap().data;
         let family = crate::theme::UI_ITALIC_FONT.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
         assert!(italic.windows(family.len()).any(|w| w == family.as_slice()));
+    }
+
+    #[test]
+    fn every_tool_window_has_its_icon() {
+        for tool in crate::workspace::ToolId::ALL {
+            assert!(known(tool.icon()), "{tool:?}");
+        }
     }
 
     #[test]

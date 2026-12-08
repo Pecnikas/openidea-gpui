@@ -28,8 +28,8 @@ A theme plugin is data only: no code, no WebAssembly, no build step.
    and the reference in the docs gives the Islands Dark and Light values.
    Comments (`//`, `/* */`) are allowed. Delete a line to keep the built-in value.
 
-Porting an IntelliJ theme? `pnpm theme:import-intellij <file.theme.json> [file.icls] --out <dir>`
-in the OpenIDEA repository generates a package in this layout.
+Porting an IntelliJ theme? The app's **Import IntelliJ Theme** action (Plugins page)
+generates a package in this layout.
 
 ## Package and install
 

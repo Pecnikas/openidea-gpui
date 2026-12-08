@@ -13,7 +13,7 @@ This page is about the host side, for contributors changing it. Plugin authors s
 | `ide-plugin`        | The WebAssembly runtime: wasmtime with the component model and WASI preview 2, one `Store` per plugin, the `Actor` thread that owns it, limits, and the host side of the WIT interfaces.                                                                             |
 | `ide-host::plugins` | The `PluginHost` that assembles them: sources, lifecycle, consent, the extension points owned by the host, editor providers, views, remote plugins.                                                                                                                  |
 
-Dependency direction: `ide-core` ← `ide-extension` ← feature crates (their extension points) and `ide-plugin` ← `ide-host` (assembly). `src-tauri` only adapts `PluginHost` to the `plugin_*` Tauri commands.
+Dependency direction: `ide-core` ← `ide-extension` ← feature crates (their extension points) and `ide-plugin` ← `ide-host` (assembly). `ide-gpui` (`plugins.rs`) drives `PluginHost` for the Plugins page, plugin commands and themes.
 
 The plugin host runs **where the project is**: in the desktop app for local projects, in `openidea-server` for remote ones.
 
@@ -86,23 +86,14 @@ Deadlines and cancellation are enforced by wasmtime epoch interruption: the stor
 
 ## How contributions reach the UI
 
-```mermaid
-flowchart LR
-  M["plugin.toml"] --> P["extension points<br/>validate in Rust"]
-  P --> S["UiStore<br/>JSON snapshot + assets"]
-  S -- "plugin_list / plugin_subscribe" --> B["features/plugins/bridge.ts"]
-  B --> J["projection.ts<br/>defineUiPoint"]
-  J --> R["registerAction, registerToolWindow,<br/>registerStatusItem, menus..."]
-  C["plugin code"] -- "set-status-item, notify, tasks" --> E["PluginEvent channel"]
-  E --> B
-```
+Declarative contributions (`plugin.toml`) are validated in Rust by the extension points and committed as JSON into the `UiStore`; large payloads such as icon SVGs go into the store's assets. The app reads the store's snapshot and projects each item onto its own actions, menus, status items and themes (`crates/ide-gpui/src/plugins.rs`). Runtime UI from running code (status item text, notifications, tasks) arrives as `PluginEvent`s on the host's subscription channel.
 
-- **Declarative UI** is validated completely in Rust and committed as JSON into the `UiStore`. The client receives the store's snapshot and projects each item onto an existing workbench `register*` function (`src/features/plugins/projection.ts`). A projection must not fail; if it throws, that item is logged and skipped, nothing is half-registered. Large payloads such as icon SVGs go into the store's assets and are fetched on demand.
-- **Runtime UI** from running code (status item text, notifications, tasks, event subscriptions) arrives as `PluginEvent`s on the `plugin_subscribe` channel and is handled by `runtimeUi.tsx` and `bridge.ts`.
-- **Views and custom editors** whose content plugin code renders are served by the `plugin_view_render` / `plugin_view_event` commands.
-- **Web views** are pages shipped in the package. The client loads them in a sandboxed frame (an opaque origin with no network and no IDE API) from the `openidea-plugin` URL scheme (`src-tauri/src/plugin_web.rs`), with a CSP of their own; the page talks to the IDE only through the frame bridge.
+<Note>
+  Web views and custom editors that plugin code renders were part of the Tauri frontend. `ide-gpui` has no plugin web
+  view (no webview in the app), so those contributions are not shown yet.
+</Note>
 
-Adding a UI contribution type means one Rust extension point plus one `defineUiPoint` in the client; the kernel (projection, store, bridge) isn't touched.
+Adding a UI contribution type means one Rust extension point plus its projection in the app.
 
 ## Remote projects
 
@@ -116,4 +107,4 @@ plugins/build.sh --check                 # what CI runs: nothing stale, everythi
 cargo test -p ide-host --test plugins
 ```
 
-The host's integration tests (`crates/ide-host/tests/plugins.rs` and the other `plugin_*.rs` files) load the checked-in components of the official plugins and the fixtures in `crates/ide-plugin/tests/fixtures/`. Rebuild them after changing a plugin, the SDK or `wit/`. `pnpm perf:rust` includes plugin runtime benchmarks (`plugins/load_50`, `plugins/cold_activation`, `plugins/syntax_highlights_2k_lines`).
+The host's integration tests (`crates/ide-host/tests/plugins.rs` and the other `plugin_*.rs` files) load the checked-in components of the official plugins and the fixtures in `crates/ide-plugin/tests/fixtures/`. Rebuild them after changing a plugin, the SDK or `wit/`.

@@ -671,6 +671,16 @@ fn python_projects() {
     let dir = project(&[("setup.cfg", "[tool:pytest]\ntestpaths = tests\n")]);
     assert_eq!(cmdline(find(&detect(dir.path()), "pytest")), "pytest");
 
+    let dir = project(&[
+        ("pyproject.toml", "[project]\nname = \"t\"\n\n[project.scripts]\ntasks = \"tasks.cli:main\"\nbad = \"x\"\n"),
+        ("src/tasks/cli.py", ""),
+    ]);
+    let c = detect(dir.path());
+    let script = find(&c, "python:script:tasks");
+    assert_eq!((script.name.as_str(), script.kind.as_str()), ("tasks", "python"));
+    assert_eq!(script.args, ["-c", "import sys; sys.path[:0] = ['src']; from tasks.cli import main; sys.exit(main())"]);
+    assert!(!c.iter().any(|c| c.id == "python:script:bad"));
+
     let dir = project(&[("requirements.txt", "requests\n"), ("app/__main__.py", "")]);
     let c = detect(dir.path());
     assert_eq!(ids(&c), ["python:module:app"]);
@@ -1352,6 +1362,26 @@ task default: :build
     assert!(find(&c, "rspec").is_test);
     assert_eq!(find(&c, "rake:build").extras.folder.as_deref(), Some("Rake"));
     assert!(c.iter().all(|c| c.debug_adapter.as_deref() == Some("rdbg")));
+}
+
+#[test]
+fn rake_tasks_of_rakelib_and_lib_tasks_files_are_listed_with_their_namespaces() {
+    let db = "namespace :db do\n  desc \"Load the seed data\"\n  task seed: :environment do\n    puts 1\n  end\nend\n";
+    let dir = project(&[
+        ("Gemfile", "source 'https://rubygems.org'\n"),
+        ("Rakefile", "task :build\n"),
+        ("lib/tasks/db.rake", db),
+        ("lib/tasks/admin/users.rake", "namespace :users do\n  task :purge\nend\n"),
+        ("rakelib/release.rake", "task :release\ntask :build\n"),
+        ("rakelib/notes.txt", "task :ignored\n"),
+    ]);
+    let c = detect(dir.path());
+    let rake: Vec<&str> = ids(&c).into_iter().filter(|id| id.starts_with("rake:")).collect();
+    assert_eq!(rake, ["rake:build", "rake:release", "rake:users:purge", "rake:db:seed"]);
+    assert_eq!(cmdline(find(&c, "rake:db:seed")), "bundle exec rake db:seed");
+    // Without a Rakefile, Rake loads nothing.
+    let dir = project(&[("Gemfile", ""), ("lib/tasks/db.rake", db)]);
+    assert!(!ids(&detect(dir.path())).iter().any(|id| id.starts_with("rake:")));
 }
 
 #[test]

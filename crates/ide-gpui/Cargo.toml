@@ -19,10 +19,26 @@ base64.workspace = true
 dirs.workspace = true
 futures.workspace = true
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
+ide-android.workspace = true
 ide-core.workspace = true
+ide-coverage.workspace = true
+ide-profiler.workspace = true
 ide-dap.workspace = true
+ide-jvm-inspect.workspace = true
 ide-github.workspace = true
+ide-gitlab.workspace = true
+ide-extension.workspace = true
 ide-host.workspace = true
+ide-mcp.workspace = true
+ide-http.workspace = true
+ide-db.workspace = true
+ide-scaffold.workspace = true
+ide-docker = { path = "../ide-docker" }
+ide-remote.workspace = true
+ide-ssh.workspace = true
+ide-agent.workspace = true
+ide-notebook.workspace = true
+ide-plugin.workspace = true
 ide-index.workspace = true
 ide-language.workspace = true
 ide-run.workspace = true
@@ -39,6 +55,8 @@ ide-vcs.workspace = true
 ide-vfs.workspace = true
 ide-workspace.workspace = true
 ide-build.workspace = true
+# The size of a picture in the image diff, from its header.
+imagesize = "0.15"
 lsp-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -58,6 +76,9 @@ test-support = []
 ide-gpui = { path = ".", features = ["test-support"] }
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
 tempfile.workspace = true
+ide-scaffold.workspace = true
+ide-gitlab = { workspace = true, features = ["mock"] }
+ide-ssh = { workspace = true, features = ["testing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

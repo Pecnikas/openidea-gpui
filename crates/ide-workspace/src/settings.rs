@@ -1608,7 +1608,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(tmp.path(), None);
         assert!(!store.effective().appearance.compact_mode);
-        assert!(store.set(SettingsScope::Global, "appearance.compactMode", json!(true)).unwrap().appearance.compact_mode);
+        assert!(
+            store.set(SettingsScope::Global, "appearance.compactMode", json!(true)).unwrap().appearance.compact_mode
+        );
         let text = std::fs::read_to_string(tmp.path().join("settings.toml")).unwrap();
         assert!(text.contains("compactMode = true"), "{text}");
         assert!(SettingsStore::load(tmp.path(), None).effective().appearance.compact_mode);

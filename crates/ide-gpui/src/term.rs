@@ -79,6 +79,9 @@ pub struct Feed {
     armed: Arc<AtomicBool>,
 }
 
+/// Starts a tab's process at the given columns and rows, sending its output to the sink.
+type Spawn = Box<dyn FnOnce(u16, u16, Sink, &mut App) -> Task<ide_core::IdeResult<ide_terminal::TerminalInfo>>>;
+
 pub fn pipe() -> (Sink, Feed) {
     let (tx, rx) = sync_channel(QUEUED_CHUNKS);
     let (wake_tx, wake) = unbounded();
@@ -1048,7 +1051,7 @@ const ANSI: [u32; 16] = [
 
 /// The palette for indices the program has not overridden: 0-15 ANSI, 16-231 cube, 232-255 greys,
 /// then foreground, background, cursor and the dim variants.
-fn default_color(index: usize, cx: &App) -> Hsla {
+pub(crate) fn default_color(index: usize, cx: &App) -> Hsla {
     let theme = cx.theme();
     match index {
         0..=15 => gpui_kit::rgb(ANSI[index]).into(),
@@ -1633,9 +1636,50 @@ impl TermPanel {
             return;
         };
         let root = dir.unwrap_or(root);
+        let backend = self.backend.clone();
+        let spawn: Spawn = Box::new(move |cols, rows, sink, cx| {
+            let options = TerminalOptions {
+                cwd: root.into(),
+                shell,
+                args: Vec::new(),
+                env: Default::default(),
+                cols,
+                rows,
+                shell_integration: false,
+            };
+            backend.call(cx, move |host, w| async move {
+                let channel = Channel::new(move |chunk: String| sink.send(chunk));
+                ops::term::term_spawn(&host, &w, options, channel).await
+            })
+        });
+        self.open_tab(None, spawn, window, cx);
+    }
+
+    /// A tab running agent `id`'s sign-in (`agent_login_spawn`), titled after its `name`.
+    pub fn sign_in_tab(&mut self, id: String, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The panel catches up with the project when it first draws, closing its tabs: catch up first, so this one stays.
+        self.sync_project(window, cx);
+        let backend = self.backend.clone();
+        let spawn: Spawn = Box::new(move |cols, rows, sink, cx| {
+            backend.call(cx, move |host, w| async move {
+                // Its exit comes as the usual `TerminalExited`.
+                let channel = Channel::new(move |event: ide_agent::AgentLoginEvent| {
+                    if let ide_agent::AgentLoginEvent::Output { data } = event {
+                        sink.send(data);
+                    }
+                });
+                ops::agent::agent_login_spawn(&host, &w, id, cols, rows, channel).await
+            })
+        });
+        self.open_tab(Some(format!("Sign In: {name}")), spawn, window, cx);
+    }
+
+    /// A tab whose process `spawn` starts, at the view's size, with its output going to the view; `title` names it for
+    /// good, otherwise it is "Terminal n" until the process names it.
+    fn open_tab(&mut self, title: Option<String>, spawn: Spawn, window: &mut Window, cx: &mut Context<Self>) {
         let group = self.next_group.take().unwrap_or_else(|| self.active_group());
         self.count += 1;
-        let title = format!("Terminal {}", self.count);
+        let default_title = format!("Terminal {}", self.count);
         let id = Rc::new(StdCell::new(None::<TerminalId>));
         let (sink, feed) = pipe();
         let backend = self.backend.clone();
@@ -1671,28 +1715,15 @@ impl TermPanel {
         });
         window.focus(&view.focus_handle(cx), cx);
         let (cols, rows) = view.read(cx).size();
-        let host_sink = sink.clone();
-        let options = TerminalOptions {
-            cwd: root.into(),
-            shell,
-            args: Vec::new(),
-            env: Default::default(),
-            cols,
-            rows,
-            shell_integration: false,
-        };
-        let spawned = self.backend.call(cx, move |host, w| async move {
-            let channel = Channel::new(move |chunk: String| host_sink.send(chunk));
-            ops::term::term_spawn(&host, &w, options, channel).await
-        });
+        let spawned = spawn(cols, rows, sink.clone(), cx);
         let serial = self.count;
         self.tabs.push(Tab_ {
             view: view.clone(),
             id: id.clone(),
             sink: sink.clone(),
             serial: self.count,
-            title,
-            custom: None,
+            title: default_title,
+            custom: title,
             exit: None,
             group,
         });

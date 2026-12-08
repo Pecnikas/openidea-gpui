@@ -210,6 +210,153 @@ impl GitHubHttpFetcher {
     }
 }
 
+/// A folder served in place of GitHub: `owner/repo` is `<root>/<owner>/<repo>`.
+static LOCAL_SOURCE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Serves every `owner/repo` from `<root>/<owner>/<repo>` instead of GitHub, for tests that install
+/// from a local folder; `None` goes back to GitHub.
+pub fn use_local_source(root: Option<PathBuf>) {
+    *LOCAL_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = root;
+}
+
+/// The fetcher skill and plugin installs read from: GitHub, or the folder [`use_local_source`] set.
+pub fn source_fetcher(search_path: &std::ffi::OsStr) -> IdeResult<Box<dyn SkillSourceFetcher>> {
+    match LOCAL_SOURCE.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        Some(root) => Ok(Box::new(LocalDirFetcher { root })),
+        None => Ok(Box::new(GitHubHttpFetcher::new(search_path)?)),
+    }
+}
+
+impl SkillSourceFetcher for Box<dyn SkillSourceFetcher> {
+    fn default_branch(&self, owner: &str, repo: &str, cancel: &CancellationToken) -> IdeResult<String> {
+        (**self).default_branch(owner, repo, cancel)
+    }
+
+    fn git_commit_sha(&self, target: RepoRef<'_>, cancel: &CancellationToken) -> IdeResult<String> {
+        (**self).git_commit_sha(target, cancel)
+    }
+
+    fn git_commit_tree_sha(
+        &self,
+        owner: &str,
+        repo: &str,
+        commit: &str,
+        cancel: &CancellationToken,
+    ) -> IdeResult<String> {
+        (**self).git_commit_tree_sha(owner, repo, commit, cancel)
+    }
+
+    fn git_tree(&self, target: RepoRef<'_>, cancel: &CancellationToken) -> IdeResult<GitTree> {
+        (**self).git_tree(target, cancel)
+    }
+
+    fn read_blob(
+        &self,
+        target: RepoRef<'_>,
+        repo_path: &str,
+        blob_sha: &str,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> IdeResult<Vec<u8>> {
+        (**self).read_blob(target, repo_path, blob_sha, max_bytes, cancel)
+    }
+}
+
+/// Every ref of a repository is its folder as it is now; ids are git blob ids of the files.
+struct LocalDirFetcher {
+    root: PathBuf,
+}
+
+impl LocalDirFetcher {
+    fn dir(&self, owner: &str, repo: &str) -> IdeResult<PathBuf> {
+        validate_repo_coord(owner, "owner")?;
+        validate_repo_coord(repo, "repository")?;
+        let dir = self.root.join(owner).join(repo);
+        if dir.is_dir() { Ok(dir) } else { Err(IdeError::not_found(format!("{owner}/{repo} was not found"))) }
+    }
+
+    fn tree(&self, owner: &str, repo: &str) -> IdeResult<GitTree> {
+        let dir = self.dir(owner, repo)?;
+        let mut entries = Vec::new();
+        let mut pending = vec![dir.clone()];
+        while let Some(at) = pending.pop() {
+            for item in std::fs::read_dir(&at).map_err(|e| IdeError::internal(e.to_string()))? {
+                let path = item.map_err(|e| IdeError::internal(e.to_string()))?.path();
+                if path.file_name().is_some_and(|n| n == ".git") {
+                    continue;
+                }
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                let bytes = std::fs::read(&path).map_err(|e| IdeError::internal(e.to_string()))?;
+                #[cfg(unix)]
+                let executable = std::os::unix::fs::PermissionsExt::mode(
+                    &std::fs::metadata(&path).map_err(|e| IdeError::internal(e.to_string()))?.permissions(),
+                ) & 0o111
+                    != 0;
+                #[cfg(not(unix))]
+                let executable = false;
+                let rel = path.strip_prefix(&dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                entries.push(GitTreeEntry {
+                    path: rel,
+                    mode: if executable { "100755" } else { "100644" }.into(),
+                    kind: "blob".into(),
+                    sha: git_blob_id(&bytes),
+                    size: Some(bytes.len() as u64),
+                });
+            }
+        }
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        let listing: String = entries.iter().map(|e| format!("{} {} {}\n", e.mode, e.sha, e.path)).collect();
+        Ok(GitTree { sha: git_blob_id(listing.as_bytes()), truncated: false, tree: entries })
+    }
+}
+
+impl SkillSourceFetcher for LocalDirFetcher {
+    fn default_branch(&self, owner: &str, repo: &str, _cancel: &CancellationToken) -> IdeResult<String> {
+        self.dir(owner, repo).map(|_| "main".to_owned())
+    }
+
+    fn git_commit_sha(&self, target: RepoRef<'_>, _cancel: &CancellationToken) -> IdeResult<String> {
+        self.tree(target.owner, target.repo).map(|t| t.sha)
+    }
+
+    fn git_commit_tree_sha(
+        &self,
+        owner: &str,
+        repo: &str,
+        _commit: &str,
+        _cancel: &CancellationToken,
+    ) -> IdeResult<String> {
+        self.tree(owner, repo).map(|t| t.sha)
+    }
+
+    fn git_tree(&self, target: RepoRef<'_>, _cancel: &CancellationToken) -> IdeResult<GitTree> {
+        self.tree(target.owner, target.repo)
+    }
+
+    fn read_blob(
+        &self,
+        target: RepoRef<'_>,
+        repo_path: &str,
+        blob_sha: &str,
+        max_bytes: u64,
+        _cancel: &CancellationToken,
+    ) -> IdeResult<Vec<u8>> {
+        let rel = validate_rel_skill_file(repo_path)?;
+        let bytes = std::fs::read(self.dir(target.owner, target.repo)?.join(rel))
+            .map_err(|e| IdeError::not_found(format!("{repo_path}: {e}")))?;
+        if git_blob_id(&bytes) != blob_sha {
+            return Err(IdeError::new(ErrorKind::Protocol, format!("{repo_path} changed since it was listed")));
+        }
+        if bytes.len() as u64 > max_bytes {
+            return Err(IdeError::invalid(format!("{repo_path} is too large")));
+        }
+        Ok(bytes)
+    }
+}
+
 #[derive(Deserialize)]
 struct RepoMeta {
     default_branch: String,
@@ -2131,6 +2278,37 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let preview = preview_main(&fetcher, tmp.path()).unwrap();
         assert!(preview.scan_warnings.iter().any(|w| w.kind == SkillScanWarningKind::AllowedToolsShell));
+    }
+
+    #[test]
+    fn a_local_folder_is_browsed_previewed_and_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("source/acme/skills");
+        std::fs::create_dir_all(repo.join("demo/scripts")).unwrap();
+        std::fs::write(repo.join("demo/SKILL.md"), "---\nname: demo\ndescription: A demo skill\n---\nBody\n").unwrap();
+        std::fs::write(repo.join("demo/scripts/run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        let fetcher = LocalDirFetcher { root: tmp.path().join("source") };
+        let cancel = CancellationToken::new();
+        let found = browse_skills(&fetcher, "acme/skills", &cancel).unwrap();
+        assert_eq!(found.skills.iter().map(|s| s.folder_name.as_str()).collect::<Vec<_>>(), ["demo"]);
+        let target = RepoRef { owner: "acme", repo: "skills", git_ref: &found.git_ref };
+        let preview = preview_skill(&fetcher, target, "demo", None, None, &cancel).unwrap();
+        assert_eq!(preview.description, "A demo skill");
+        assert!(preview.scan_warnings.iter().any(|w| w.kind == SkillScanWarningKind::ExecutableScript));
+        let workspace = tmp.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let req = InstallRemoteSkillRequest {
+            owner: "acme".into(),
+            repo: "skills".into(),
+            git_ref: found.git_ref.clone(),
+            tree_sha: preview.tree_sha.clone(),
+            subpath: "demo".into(),
+            scope: McpScope::Workspace,
+            confirm_warnings: true,
+            overwrite: false,
+        };
+        let dir = install_skill(&fetcher, &req, None, Some(&workspace), &cancel).unwrap();
+        assert!(dir.join("SKILL.md").is_file() && dir.join("scripts/run.sh").is_file(), "{}", dir.display());
     }
 
     #[test]

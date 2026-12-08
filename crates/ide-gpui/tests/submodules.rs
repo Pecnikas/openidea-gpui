@@ -1,0 +1,241 @@
+//! Submodules: both repositories listed, a commit in each, the pointer change and Update on pull, against real
+//! repositories.
+
+mod common;
+
+use common::{Rig, rig_prepared};
+use gpui_kit::{Entity, TestAppContext};
+use ide_gpui::git::{CommitRequest, Git, RepoState};
+use std::path::Path;
+use std::process::Command;
+
+fn git_cli(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn identity(dir: &Path) {
+    for args in [["config", "user.name", "Tester"], ["config", "user.email", "t@example.com"]] {
+        git_cli(dir, &args);
+    }
+}
+
+/// Refreshes until `done` holds: the watcher does not see commits made in a submodule's own `.git` folder.
+fn settle(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
+    let git = git.clone();
+    rig.until(what, |cx| {
+        git.update(cx, |g, cx| {
+            if g.busy.is_none() {
+                g.refresh(cx)
+            }
+        });
+        git.read_with(cx, |g, _| g.busy.is_none() && done(g))
+    });
+}
+
+fn head(dir: &Path) -> String {
+    git_cli(dir, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+fn subject(dir: &Path) -> String {
+    git_cli(dir, &["log", "-1", "--format=%s"]).trim().to_owned()
+}
+
+fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
+    let git = git.clone();
+    rig.until(what, |cx| git.read_with(cx, |g, _| g.busy.is_none() && done(g)));
+}
+
+/// `lib` (a repository next to the project) added to the project as the submodule `lib`.
+fn project_with_submodule(cx: &mut TestAppContext) -> (Rig, Entity<Git>) {
+    open(cx, 2, |dir| {
+        let lib = dir.parent().unwrap().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        git_cli(&lib, &["init", "-q", "-b", "main"]);
+        identity(&lib);
+        std::fs::write(lib.join("x.txt"), "x\n").unwrap();
+        git_cli(&lib, &["add", "-A"]);
+        git_cli(&lib, &["commit", "-qm", "lib first"]);
+        git_cli(dir, &["init", "-q", "-b", "main"]);
+        identity(dir);
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        git_cli(dir, &["submodule", "add", "-q", lib.to_str().unwrap(), "lib"]);
+        identity(&dir.join("lib"));
+        git_cli(dir, &["add", "-A"]);
+        git_cli(dir, &["commit", "-qm", "first"]);
+    })
+}
+
+/// The backend's git clones and fetches submodules over the file protocol, which git refuses by default.
+fn allow_file_protocol() {
+    // SAFETY: every test of this binary sets the same values.
+    unsafe {
+        std::env::set_var("GIT_CONFIG_COUNT", "1");
+        std::env::set_var("GIT_CONFIG_KEY_0", "protocol.file.allow");
+        std::env::set_var("GIT_CONFIG_VALUE_0", "always");
+    }
+}
+
+/// Opens the project prepared by `prepare` once its `roots` repositories are known.
+fn open(cx: &mut TestAppContext, roots: usize, prepare: impl FnOnce(&Path)) -> (Rig, Entity<Git>) {
+    allow_file_protocol();
+    let mut rig = rig_prepared(cx, &[], false, prepare);
+    rig.trust();
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    let probe = git.clone();
+    rig.until("the repositories", |cx| {
+        probe.update(cx, |g, cx| g.sync(cx));
+        probe.update(cx, |g, cx| {
+            if g.busy.is_none() {
+                g.refresh(cx)
+            }
+        });
+        probe.read_with(cx, |g, _| g.repo == RepoState::Repo && g.roots.len() == roots)
+    });
+    (rig, git)
+}
+
+#[gpui_kit::test]
+fn both_repositories_are_listed_and_each_commits_its_own_files(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let dir = rig.project();
+    let lib = dir.join("lib");
+    git.read_with(&rig.cx, |g, _| {
+        let labels = g.repository_labels();
+        assert_eq!(labels.len(), 2, "{labels:?}");
+        assert_eq!(labels[1], ("lib".into(), "main".into()), "{labels:?}");
+        assert!(g.is_submodule(&lib));
+        assert_eq!(g.repository_of(&lib.join("x.txt")).as_deref(), Some("lib"));
+        assert_eq!(g.repository_of(&dir.join("a.txt")), None);
+    });
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.git_bar().update(cx, |b, cx| b.toggle(cx))));
+    rig.cx.run_until_parked();
+    for row in ["git-repo-row-0", "git-repo-row-1"] {
+        assert!(rig.cx.debug_bounds(row).is_some(), "the branch popup lists both repositories");
+    }
+    assert!(rig.cx.debug_bounds("git-act-submodules").is_some(), "Update Submodules is offered");
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.git_bar().update(cx, |b, cx| b.toggle(cx))));
+
+    std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+    std::fs::write(lib.join("x.txt"), "x2\n").unwrap();
+    settle(&mut rig, &git, "both changes", |g| {
+        g.changes.iter().any(|c| c.rel_path.ends_with("x.txt")) && g.changes.len() >= 2
+    });
+    let (parent_before, lib_before) = (head(&dir), head(&lib));
+    let ticked = vec![dir.join("a.txt"), lib.join("x.txt")];
+    let request = CommitRequest { message: "both".into(), include: Some(ticked), ..Default::default() };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    rig.until("both repositories committed", |_| head(&lib) != lib_before && head(&dir) != parent_before);
+    wait(&mut rig, &git, "the commit to finish", |_| true);
+    git.read_with(&rig.cx, |g, _| assert_eq!(g.output, "", "{}", g.output));
+    assert_eq!(subject(&lib), "both");
+    assert_eq!(subject(&dir), "both");
+    let in_lib = git_cli(&lib, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(in_lib.trim(), "x.txt");
+    let in_parent = git_cli(&dir, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(in_parent.trim(), "a.txt", "the parent commits only its own file");
+
+    // The submodule moved: the parent shows its pointer as a change, and commits it.
+    settle(&mut rig, &git, "the pointer", |g| g.changes.len() == 1 && g.changes[0].rel_path == "lib");
+    let request = CommitRequest { message: "bump lib".into(), include: Some(vec![lib.clone()]), ..Default::default() };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    rig.until("the pointer commit", |_| subject(&dir) == "bump lib");
+    let pointer = git_cli(&dir, &["ls-tree", "HEAD", "lib"]);
+    assert!(pointer.contains(&head(&lib)), "{pointer}");
+    settle(&mut rig, &git, "a clean tree", |g| g.changes.is_empty());
+}
+
+#[gpui_kit::test]
+fn rolling_back_a_pointer_returns_the_submodule_to_the_recorded_commit(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let dir = rig.project();
+    let lib = dir.join("lib");
+    let recorded = head(&lib);
+    std::fs::write(lib.join("x.txt"), "x2\n").unwrap();
+    git_cli(&lib, &["commit", "-qam", "lib second"]);
+    settle(&mut rig, &git, "the pointer", |g| g.changes.len() == 1 && g.changes[0].rel_path == "lib");
+
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| git.update(cx, |g, cx| g.confirm_revert(lib.clone(), window, cx)));
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.labels(), ["Revert", "Cancel"]));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Revert", window, cx)));
+    settle(&mut rig, &git, "the rollback", |g| g.changes.is_empty());
+    assert_eq!(head(&lib), recorded);
+    assert_eq!(std::fs::read_to_string(lib.join("x.txt")).unwrap(), "x\n");
+}
+
+#[gpui_kit::test]
+fn update_initializes_submodules_and_pull_brings_them_to_the_recorded_commit(cx: &mut TestAppContext) {
+    let upstream = std::cell::RefCell::new(std::path::PathBuf::new());
+    let (mut rig, git) = open(cx, 1, |dir| {
+        let root = dir.parent().unwrap();
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        git_cli(&lib, &["init", "-q", "-b", "main"]);
+        identity(&lib);
+        std::fs::write(lib.join("x.txt"), "x\n").unwrap();
+        git_cli(&lib, &["add", "-A"]);
+        git_cli(&lib, &["commit", "-qm", "lib first"]);
+        let up = root.join("upstream");
+        std::fs::create_dir_all(&up).unwrap();
+        git_cli(&up, &["init", "-q", "-b", "main"]);
+        identity(&up);
+        std::fs::write(up.join("a.txt"), "a\n").unwrap();
+        git_cli(&up, &["submodule", "add", "-q", lib.to_str().unwrap(), "lib"]);
+        git_cli(&up, &["commit", "-qm", "first"]);
+        std::fs::remove_dir_all(dir).unwrap();
+        git_cli(root, &["clone", "-q", up.to_str().unwrap(), dir.to_str().unwrap()]);
+        identity(dir);
+        *upstream.borrow_mut() = up;
+    });
+    let up = upstream.borrow().clone();
+    let dir = rig.project();
+    let lib = dir.join("lib");
+    settle(&mut rig, &git, "the uninitialized submodule", |g| g.uninitialized_submodules() == ["lib"]);
+    assert!(!lib.join("x.txt").exists());
+
+    git.update(&mut rig.cx, |g, cx| g.update_submodules(cx));
+    settle(&mut rig, &git, "the submodule", |g| g.roots.len() == 2);
+    assert_eq!(std::fs::read_to_string(lib.join("x.txt")).unwrap(), "x\n");
+    git.read_with(&rig.cx, |g, _| {
+        assert!(g.uninitialized_submodules().is_empty());
+        assert_eq!(g.output, "", "{}", g.output);
+    });
+
+    // Upstream moves the submodule; Update Project pulls and checks the submodule out at the new pointer.
+    let up_lib = up.join("lib");
+    identity(&up_lib);
+    std::fs::write(up_lib.join("x.txt"), "x2\n").unwrap();
+    git_cli(&up_lib, &["commit", "-qam", "lib second"]);
+    git_cli(&up_lib, &["push", "-q", "origin", "HEAD:refs/heads/next"]);
+    git_cli(&up, &["commit", "-qam", "bump lib"]);
+    let wanted = head(&up_lib);
+    git.update(&mut rig.cx, |g, cx| g.pull(cx));
+    rig.until("the submodule update", |_| head(&lib) == wanted);
+    assert_eq!(std::fs::read_to_string(lib.join("x.txt")).unwrap(), "x2\n");
+    assert_eq!(subject(&dir), "bump lib");
+    settle(&mut rig, &git, "a clean tree", |g| g.changes.is_empty());
+}
+
+#[gpui_kit::test]
+fn create_patch_exports_a_file_of_the_submodule(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let dir = rig.project();
+    std::fs::write(dir.join("lib/x.txt"), "x2\n").unwrap();
+    std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+    settle(&mut rig, &git, "both changes", |g| g.changes.iter().any(|c| c.rel_path.ends_with("x.txt")));
+    let file = dir.parent().unwrap().join("both.patch");
+    let files = vec![dir.join("a.txt"), dir.join("lib/x.txt")];
+    git.update(&mut rig.cx, |g, cx| g.create_changes_patch(files, Some(file.clone()), cx));
+    wait(&mut rig, &git, "the patch", |_| file.exists());
+    let patch = std::fs::read_to_string(&file).unwrap();
+    assert!(patch.contains("lib/x.txt") && patch.contains("+x2") && patch.contains("+a2"), "{patch}");
+}

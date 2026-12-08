@@ -10,6 +10,32 @@ use ide_core::Severity;
 pub(crate) use ide_core::output_encoding::strip_ansi;
 use serde_json::Value;
 
+/// A folder a build tool says it enters or leaves: `make: Entering directory '/p/sub'` (with
+/// `-w`, or a recursive make), `make[1]: Leaving directory '/p/sub'`, ninja's
+/// ``ninja: Entering directory `build'``.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DirectoryChange<'a> {
+    Enter(&'a str),
+    Leave,
+}
+
+pub(crate) fn directory_change(line: &str) -> Option<DirectoryChange<'_>> {
+    let line = line.trim();
+    let (tool, rest) = line.split_once(": ")?;
+    let tool = tool.split_once('[').map_or(tool, |(name, _)| name);
+    let tool = tool.rsplit(['/', '\\']).next().unwrap_or(tool);
+    if !matches!(tool, "make" | "gmake" | "mingw32-make" | "ninja") {
+        return None;
+    }
+    fn quoted(rest: &str) -> Option<&str> {
+        rest.strip_prefix(['\'', '`'])?.strip_suffix('\'')
+    }
+    if let Some(dir) = rest.strip_prefix("Entering directory ") {
+        return quoted(dir).map(DirectoryChange::Enter);
+    }
+    rest.strip_prefix("Leaving directory ").and_then(quoted).map(|_| DirectoryChange::Leave)
+}
+
 /// Output dialect of a build step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
@@ -31,6 +57,9 @@ pub(crate) enum Format {
     /// Swift's `` `- note: `` in the code excerpt), `App.xcodeproj: App: ld: warning: msg` and
     /// `Undefined symbols for architecture arm64:` with its indented details.
     Xcode,
+    /// `swift build`: [`Format::Xcode`]'s swiftc and linker lines, without SwiftPM's and clang's
+    /// `… command failed with exit code 1` echoes of the errors already printed.
+    Swift,
 }
 
 /// What a printed column counts.
@@ -360,6 +389,15 @@ fn xcode_line(line: &str) -> Option<RawMessage> {
     (!msg.is_empty()).then(|| RawMessage::new(severity, msg, ColUnit::Byte))
 }
 
+/// A `swift build` message. A failed step's `error: link command failed with exit code 1 (use -v
+/// to see invocation)` follows the messages of that step, which say what failed.
+fn swift_line(line: &str) -> Option<RawMessage> {
+    let m = xcode_line(line)?;
+    let echo =
+        m.path.is_none() && m.text.contains(" command failed with exit code ") && m.text.ends_with("invocation)");
+    (!echo).then_some(m)
+}
+
 /// Whether `line` belongs to the pending `xcodebuild` message (and is folded into it).
 fn xcode_detail(msg: &mut RawMessage, line: &str) -> bool {
     let t = line.trim_start();
@@ -469,7 +507,7 @@ impl OutputParser {
                 .map_or(line, |r| r.strip_prefix(' ').unwrap_or(r)),
             _ => line,
         };
-        if format == Format::Xcode {
+        if matches!(format, Format::Xcode | Format::Swift) {
             return xcode_detail(&mut p.msg, line);
         }
         if matches!(format, Format::Maven | Format::Gradle | Format::Tsc)
@@ -508,6 +546,7 @@ impl OutputParser {
             Format::Gcc => gcc_line(&line),
             Format::Msbuild => msbuild_line(&line),
             Format::Xcode => xcode_line(&line),
+            Format::Swift => swift_line(&line),
             Format::Cargo => None,
         };
         if let Some(msg) = parsed {
@@ -530,6 +569,17 @@ impl OutputParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn make_and_ninja_name_the_directories_they_enter() {
+        let enter = |dir| Some(DirectoryChange::Enter(dir));
+        assert_eq!(directory_change("make: Entering directory '/p/sub'"), enter("/p/sub"));
+        assert_eq!(directory_change("make[2]: Entering directory `/p/a b'"), enter("/p/a b"));
+        assert_eq!(directory_change("ninja: Entering directory `build'"), enter("build"));
+        assert_eq!(directory_change("/usr/bin/make[1]: Leaving directory '/p/sub'"), Some(DirectoryChange::Leave));
+        assert_eq!(directory_change("cc: Entering directory '/p'"), None);
+        assert_eq!(directory_change("src/a.c:1:2: error: Entering directory 'x'"), None);
+    }
 
     fn parse(format: Format, text: &str) -> Vec<RawMessage> {
         let mut p = OutputParser::new(format);
@@ -832,6 +882,78 @@ mod tests {
                 ),
                 (Severity::Error, "linker command failed with exit code 1 (use -v to see invocation)", true),
                 (Severity::Error, "Unable to find a destination matching the provided destination specifier", true),
+            ]
+        );
+    }
+
+    // Real `swift build` output (Swift 6.2.4 on Linux), paths shortened.
+    #[test]
+    fn swift_build_error_reported_by_two_steps() {
+        let out = parse(
+            Format::Swift,
+            "Building for debugging...\n\
+             [0/5] Write sources\n\
+             error: emit-module command failed with exit code 1 (use -v to see invocation)\n\
+             [4/7] Emitting module Tally\n\
+             /p/Sources/Tally/Receipt.swift:6:23: error: cannot convert value of type 'String' to specified type 'Int'\n\
+             \x204 | \n\
+             \x205 |     public init() {}\n\
+             \x206 |     var unused: Int = \"x\"\n\
+             \x20  |                       `- error: cannot convert value of type 'String' to specified type 'Int'\n\
+             \x207 | \n\
+             [5/7] Compiling Tally Receipt.swift\n\
+             /p/Sources/Tally/Receipt.swift:6:23: error: cannot convert value of type 'String' to specified type 'Int'\n\
+             \x204 | \n\
+             \x206 |     var unused: Int = \"x\"\n\
+             \x20  |                       `- error: cannot convert value of type 'String' to specified type 'Int'\n",
+        );
+        // Both steps print it; `run` reports it once.
+        assert_eq!(out.len(), 2, "{out:?}");
+        for m in &out {
+            assert_eq!(pos(m), (Severity::Error, "/p/Sources/Tally/Receipt.swift", 6, Some(23)));
+            assert_eq!(m.text, "cannot convert value of type 'String' to specified type 'Int'");
+        }
+    }
+
+    #[test]
+    fn swift_build_warning_and_linker_error() {
+        let out = parse(
+            Format::Swift,
+            "[7/10] Compiling Checkout main.swift\n\
+             /p/Sources/Checkout/main.swift:4:9: warning: variable 'neverMutated' was never mutated; consider changing to 'let' constant\n\
+             2 | \n\
+             3 | func check() {\n\
+             4 |     var neverMutated = 1\n\
+             \x20 |         `- warning: variable 'neverMutated' was never mutated; consider changing to 'let' constant\n\
+             5 |     print(neverMutated)\n\
+             [10/12] Write Objects.LinkFileList\n\
+             error: link command failed with exit code 1 (use -v to see invocation)\n\
+             /p/Sources/Checkout/main.swift:8: error: undefined reference to 'openidea_missing_symbol'\n\
+             clang: error: linker command failed with exit code 1 (use -v to see invocation)\n\
+             [11/12] Linking Checkout\n\
+             Undefined symbols for architecture arm64:\n\
+             \x20 \"_openidea_missing_symbol\", referenced from:\n\
+             \x20     _main in main.swift.o\n\
+             ld: symbol(s) not found for architecture arm64\n",
+        );
+        let found: Vec<_> = out.iter().map(|m| (m.severity, m.text.as_str(), m.line, m.col)).collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    Severity::Warning,
+                    "variable 'neverMutated' was never mutated; consider changing to 'let' constant",
+                    Some(4),
+                    Some(9)
+                ),
+                (Severity::Error, "undefined reference to 'openidea_missing_symbol'", Some(8), None),
+                // macOS's linker, as `swift build` prints it there.
+                (
+                    Severity::Error,
+                    "Undefined symbols\n\"_openidea_missing_symbol\", referenced from:\n_main in main.swift.o",
+                    None,
+                    None
+                ),
             ]
         );
     }

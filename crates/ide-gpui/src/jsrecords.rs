@@ -1,4 +1,4 @@
-//! node:test, Mocha and Jasmine results: the web's reporter and hooks (`src/features/run/testing/*.js`), loaded
+//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/` (from the web version), loaded
 //! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`, web `records.ts`). The test
 //! tree reads the records; the console hides them.
 
@@ -10,9 +10,9 @@ use std::sync::LazyLock;
 
 pub const MARK: &str = "@@openidea:test@@";
 
-const NODE_TEST_REPORTER: &str = include_str!("../../../src/features/run/testing/nodeTestReporter.js");
-const MOCHA_HOOK: &str = include_str!("../../../src/features/run/testing/mochaHook.js");
-const JASMINE_HOOK: &str = include_str!("../../../src/features/run/testing/jasmineHook.js");
+const NODE_TEST_REPORTER: &str = include_str!("../data/nodeTestReporter.js");
+const MOCHA_HOOK: &str = include_str!("../data/mochaHook.js");
+const JASMINE_HOOK: &str = include_str!("../data/jasmineHook.js");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runner {

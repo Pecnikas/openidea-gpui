@@ -29,9 +29,9 @@ Project layout, coding rules, commands, checks and the evidence a PR needs are i
   screenshots; multi-step interactions need a recording. UI that goes away with a removed
   feature, copy-only and non-visual changes don't; write "No visible change" and say what
   you checked instead. [AGENTS.md](AGENTS.md#issues--prs) lists the evidence for each kind of
-  change (tests, smoke output, perf numbers, real-machine logs…).
-- Changes to what users see follow [DESIGN.md](DESIGN.md) and the existing UI: tokens,
-  `src/ui/` primitives, both themes, keyboard access. Restructuring a layout or navigation
+  change (tests, `language_smoke` output, perf numbers, real-machine logs…).
+- Changes to what users see follow [DESIGN.md](DESIGN.md) and the existing UI: `theme.rs`
+  colours and metrics, existing views, both themes, keyboard access. Restructuring a layout or navigation
   needs a maintainer's decision first.
 - If a change needs a product decision you can't make, ask in the issue and stop
   rather than guessing.

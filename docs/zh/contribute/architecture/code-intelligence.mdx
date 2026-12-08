@@ -46,8 +46,8 @@ command = "codelldb"
 
 - **懒启动。** 打开匹配语言的文档时，按 `(服务器名, 工作区根目录)` 启动服务器，根目录由 `root-markers` 决定。
 - **文档同步。** 后端持有每个打开文档的权威副本（`ide-text`）。编辑器发送带基线版本号的变更集，后端应用后再转发 `didChange`。过期的变更集以 `outOfSync` 拒绝，编辑器随即重新同步。
-- **只用 IDE 类型。** 所有请求都使用 IDE 坐标（UTF-16、从 0 开始），返回 `ide_lsp::types` 中的类型，从不暴露 `lsp-types`，无论服务器发来什么，IPC 接口都保持稳定。
-- **能力。** 服务器不支持的请求返回 `unavailable`，消息形如 “jdtls doesn't support inline completion”。编辑器按文档、按功能分别退避（`src/editor/lsp/availability.ts`），一个服务器缺某项能力不会连带关掉其他功能。
+- **只用 IDE 类型。** 所有请求都使用 IDE 坐标（UTF-16、从 0 开始），返回 `ide_lsp::types` 中的类型，从不暴露 `lsp-types`，无论服务器发来什么，应用与服务端共用的接口都保持稳定。
+- **能力。** 服务器不支持的请求返回 `unavailable`，消息形如 “jdtls doesn't support inline completion”。编辑器按文档、按功能分别退避，一个服务器缺某项能力不会连带关掉其他功能。
 - **信任。** 服务器只在受信任的项目里启动，因为它们会执行项目的构建脚本。
 
 单靠 LSP 不够的地方，IDE 会扩展它自带的服务器。Java 方面，JDT LS 会加载 `java/` 下应用自有的扩展包：`java-usages`（带读/写访问区分的语义用法、配置文件导航）、`kotlin-bridge`（把 Kotlin 库放到 Java classpath 上）以及打过补丁的 Lombok agent，由 `ide-sdk` / `ide-tools` 嵌入。`java-usages` 命令缺失或失败时，查找用法会退回到标准的 LSP references。
@@ -75,8 +75,7 @@ command = "codelldb"
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ide-lsp`                                              | 同一语言所有服务器的结果。位置按文件和起点去重；重命名的编辑合并成一个 workspace edit。                                                            |
 | `ide-host::ops::lsp`                                   | 插件 provider 的结果加到服务器结果上：插件补全项追加到服务器列表之后，插件给出的位置和高亮在不重复时加入。只有声明与文档语言匹配的插件才会被调用。 |
-| Search Everywhere（`src/features/search/everywhere/`） | IDE 索引里的符号与语言服务器的 workspace symbols，在 UI 中合并、排序。索引立即返回，服务器结果到达后再并入。                                       |
-| 编辑器导航（`src/editor/navigationProviders.ts`）      | 各功能贡献的可选异步 provider，按编辑器文本版本化，过期的回答会被丢弃。                                                                            |
+| Search Everywhere（`crates/ide-gpui/src/everywhere.rs`） | IDE 索引里的符号与语言服务器的 workspace symbols，在应用中合并、排序。索引立即返回，服务器结果到达后再并入。                                       |
 
 ## 为什么是 LSP 而不是类 PSI 模型
 

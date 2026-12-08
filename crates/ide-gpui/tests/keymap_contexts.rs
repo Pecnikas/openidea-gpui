@@ -49,3 +49,22 @@ fn shifted_punctuation_and_the_ide_zoom_match_what_macos_delivers(cx: &mut TestA
     }
     assert!(bound(cx, "ctrl-?", &["Workspace", "Input mode=editor"]).is_some_and(|n| n.ends_with("CommentBlock")));
 }
+
+#[gpui_kit::test]
+fn execute_selection_is_bound_in_python_editors_and_the_console_only(cx: &mut TestAppContext) {
+    let python = ["Workspace", "PythonEditor", "Input mode=editor"];
+    assert!(bound(cx, "alt-shift-e", &python).is_some_and(|n| n.ends_with("ExecuteSelectionInPythonConsole")));
+    assert!(
+        bound(cx, "alt-shift-e", &["Workspace", "PythonConsole", "Input"])
+            .is_some_and(|n| n.ends_with("ExecuteSelectionInPythonConsole"))
+    );
+    assert_eq!(bound(cx, "alt-shift-e", &["Workspace", "Input mode=editor"]), None);
+}
+
+#[gpui_kit::test]
+fn execute_selection_in_irb_console_is_bound_in_ruby_editors_only(cx: &mut TestAppContext) {
+    let plain = ["Workspace", "Input mode=editor"];
+    let ruby = ["Workspace", "RubyEditor", "Input mode=editor"];
+    assert_eq!(bound(cx, "alt-shift-e", &plain), None);
+    assert!(bound(cx, "alt-shift-e", &ruby).is_some_and(|n| n.ends_with("ExecuteSelectionInIrbConsole")));
+}

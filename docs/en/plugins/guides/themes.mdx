@@ -164,14 +164,9 @@ are also actions (`plugins.importInstalledIntellijTheme`, `plugins.importIntelli
 Only port themes whose licence allows redistribution, keep their licence file, and credit
 the original authors in `authors` and `description`.
 
-`scripts/theme/import-intellij-theme.ts` in the repository converts an IntelliJ
-`.theme.json`, and optionally its `.icls` editor scheme, into a plugin folder you can edit
-before publishing. It needs only Node 22.
-
-```sh
-pnpm theme:import-intellij path/to/MyTheme.theme.json path/to/MyTheme.icls --out ~/my-theme --author "Original Author"
-# or: node scripts/theme/import-intellij-theme.ts …
-```
+The app's **Import IntelliJ Theme** action (Plugins page) converts an IntelliJ
+`.theme.json`, and optionally its `.icls` editor scheme, into a plugin you can edit
+before publishing.
 
 It maps the keys in the tables below, resolves named colours from the theme's `colors`
 section and `*` wildcards, and takes `kind` from `"dark"` (or the `.icls` `parent_scheme`).
@@ -322,16 +317,12 @@ A `fontStyle: "italic"` on comments maps to `"--syn-comment-style": "italic"`.
   selection, the editor with a few languages, Search Everywhere, a popup menu, a tooltip,
   Settings, the terminal (`ls --color`), a diff, and the VCS colours in the Commit tool
   window.
-- Text should keep at least WCAG AA contrast (4.5:1) on its surfaces. The built-in themes
-  are checked by `src/features/settings/__tests__/contrast.test.ts`.
-- For changes to the repository's own template: `pnpm vitest run scripts/theme` validates
-  the template against tokens.css and keeps the token reference current, and
-  `cargo test -p ide-plugin` loads the template through the plugin host.
+- Text should keep at least WCAG AA contrast (4.5:1) on its surfaces.
+- For changes to the repository's own template: `cargo test -p ide-plugin` loads the template through the plugin host.
 
 ## Token reference
 
-The values of the two base themes, generated from `src/styles/tokens.css` (`pnpm
-gen:theme-docs` regenerates the copy in `plugins/themes.md`). Groups marked _UI theme_
+The values of the two base themes, as kept in `plugins/themes.md`. Groups marked _UI theme_
 conventionally go in the theme file, groups marked _editor scheme_ in the scheme file.
 
 256 themeable tokens: 125 in the UI theme file, 131 in the editor colour scheme file.

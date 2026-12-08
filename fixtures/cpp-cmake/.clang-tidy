@@ -1,0 +1,1 @@
+Checks: "-*,bugprone-*,modernize-loop-convert,modernize-use-nullptr"

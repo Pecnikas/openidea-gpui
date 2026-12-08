@@ -202,6 +202,16 @@ pub async fn build_model(host: &Host, window: &str) -> IdeResult<BuildModel> {
     blocking(move || workspace::load_project(&project, &config)).await
 }
 
+/// The Cargo tool window: the workspace's packages, their targets and features (`cargo metadata
+/// --no-deps --offline`, which resolves nothing and runs no build script); cargo's message when it fails.
+#[command(trust = trusted)]
+pub async fn cargo_workspace(host: &Host, window: &str) -> IdeResult<ide_sdk::cargo::CargoWorkspace> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    let (root, settings) = (project.root.clone(), project.settings.effective());
+    blocking(move || ide_sdk::cargo::load(&root, &settings)).await
+}
+
 /// Settings › CMake and the toolbar switcher: every profile, saved ones then presets (with
 /// whether each is enabled), and why the presets file cannot be read, if it cannot.
 #[derive(Clone, Debug, serde::Serialize, specta::Type)]
@@ -263,6 +273,28 @@ fn reset_cmake_cache(build: &std::path::Path) -> IdeResult<String> {
     gone(std::fs::remove_file(&cache))?;
     gone(std::fs::remove_dir_all(build.join("CMakeFiles")))?;
     Ok(build_type)
+}
+
+/// Build › Generate Compilation Database for the Makefile project of the window: writes its
+/// `compile_commands.json` (`bear`, `compiledb`, else read from `make -Bnwk`) for clangd, then
+/// restarts clangd. Cancellable with `cancel_request(request)`.
+#[command(trust = trusted)]
+pub async fn build_compile_database(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+) -> IdeResult<compile::compdb::CompileDatabase> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    let token = host.begin_project_request(window, request);
+    let root = project.root.clone();
+    let result = blocking(move || compile::compdb::generate(&root, &Default::default(), &token, |_, _| {})).await;
+    host.end_request(request);
+    let database = result?;
+    for server in super::lsp::lsp_servers(host, window)?.into_iter().filter(|s| s.name == "clangd") {
+        super::lsp::lsp_restart(host, window, server.id).await.ok();
+    }
+    Ok(database)
 }
 
 /// One tool of a toolchain as Settings › Toolchains shows it: the executable used (chosen, from the
@@ -936,10 +968,29 @@ pub async fn maven_dependency_completion(
     let result = host
         .blocking(move || {
             let snap = project.documents.snapshot(doc)?;
-            if snap.large || snap.read_only || !snap.path.file_name().is_some_and(|name| name == "pom.xml") {
+            let name = snap.path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if snap.large || snap.read_only {
                 return Ok(None);
             }
-            let Some(target) = ide_build::maven::completion::completion_target(&snap.text, offset) else {
+            let target = if name == "pom.xml" {
+                ide_build::maven::completion::completion_target(&snap.text, offset)
+            } else {
+                // Gradle scripts and version catalogs: the `group:artifact:version` string at the caret.
+                use ide_workspace::dependencies::gradle::{Part, completion_target};
+                completion_target(name, &snap.text, offset).map(|t| ide_build::maven::completion::PomCompletionTarget {
+                    from: t.from,
+                    to: t.to,
+                    typed: t.typed,
+                    kind: match t.part {
+                        Part::Group => PomCompletionKind::GroupId,
+                        Part::Artifact => PomCompletionKind::ArtifactId,
+                        Part::Version => PomCompletionKind::Version,
+                    },
+                    group: t.group,
+                    artifact: t.artifact,
+                })
+            };
+            let Some(target) = target else {
                 return Ok(None);
             };
             let settings = project.settings.effective();
@@ -1095,16 +1146,21 @@ pub(crate) fn structure_inputs(
 fn cmake_plan(root: &Path, kind: BuildKind, configs: &[ide_run::RunConfig], id: &str) -> IdeResult<compile::BuildPlan> {
     let commands = ide_run::cmake_build_configs(configs, id)?;
     let title = commands.last().map(|c| c.name.clone()).unwrap_or_default();
+    let system = if commands.iter().any(|c| c.kind == "meson") {
+        compile::BuildSystem::Meson
+    } else {
+        compile::BuildSystem::CMake
+    };
     let mut steps = Vec::new();
     for mut config in commands {
         let cwd = ide_core::project_roots::resolve(root, config.cwd.as_deref().unwrap_or(Path::new("")));
         ide_run::prepare_cmake(&config, &cwd)?;
-        if kind == BuildKind::Rebuild && config.args.first().is_some_and(|a| a == "--build") {
+        if kind == BuildKind::Rebuild && config.kind == "cmake" && config.args.first().is_some_and(|a| a == "--build") {
             config.args.insert(2, "--clean-first".into());
         }
         steps.push(compile::BuildStep::cmake(&config.command, config.args, cwd, config.env));
     }
-    Ok(compile::BuildPlan { system: compile::BuildSystem::CMake, title, steps })
+    Ok(compile::BuildPlan { system, title, steps })
 }
 
 /// Build › Build Project / Rebuild Project / Build Module (`file`: a file or folder of the
@@ -1892,10 +1948,12 @@ mod maven_completion_tests {
 
 ide_command::domain!(
     build:
+    build_compile_database,
     build_compile_file,
     build_model,
     build_run,
     build_sync,
+    cargo_workspace,
     cmake_cache,
     cmake_profiles,
     cmake_reset_cache,

@@ -195,6 +195,26 @@ fn remotes_and_worktrees_are_managed() {
         repo.remotes().unwrap(),
         vec![Remote { name: "upstream".into(), url: "https://example.com/b.git".into(), resolved_url: None }]
     );
+    git(&dir, &["config", "url.https://token@example.com/.insteadOf", "short:"], None);
+    repo.edit_remote(&RemoteEdit::Edit {
+        name: "upstream".into(),
+        new_name: "upstream".into(),
+        url: "short:b.git".into(),
+    })
+    .unwrap();
+    repo.edit_remote(&RemoteEdit::Edit {
+        name: "upstream".into(),
+        new_name: "renamed".into(),
+        url: "https://token@example.com/b.git".into(),
+    })
+    .unwrap();
+    assert_eq!(git(&dir, &["config", "--get", "remote.renamed.url"], None), "short:b.git");
+    repo.edit_remote(&RemoteEdit::Edit {
+        name: "renamed".into(),
+        new_name: "upstream".into(),
+        url: "https://token@example.com/b.git".into(),
+    })
+    .unwrap();
     assert!(repo.edit_remote(&RemoteEdit::Add { name: "--bad".into(), url: "x".into() }).is_err());
     repo.edit_remote(&RemoteEdit::Remove { name: "upstream".into() }).unwrap();
     assert!(repo.remotes().unwrap().is_empty());

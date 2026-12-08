@@ -1477,7 +1477,7 @@ pub async fn agent_skills_browse(
     let cancel = host.begin_request(request);
     let search_path = ide_core::tool_path::search_path();
     let res = blocking(move || {
-        let fetcher = ide_agent::skill_installer::GitHubHttpFetcher::new(&search_path)?;
+        let fetcher = ide_agent::skill_installer::source_fetcher(&search_path)?;
         ide_agent::skill_installer::browse_skills(&fetcher, &source, &cancel)
     })
     .await;
@@ -1501,7 +1501,7 @@ pub async fn agent_skills_preview(
     let home = dirs::home_dir();
     let search_path = ide_core::tool_path::search_path();
     let res = blocking(move || {
-        let fetcher = ide_agent::skill_installer::GitHubHttpFetcher::new(&search_path)?;
+        let fetcher = ide_agent::skill_installer::source_fetcher(&search_path)?;
         ide_agent::skill_installer::preview_skill(
             &fetcher,
             ide_agent::skill_installer::RepoRef { owner: &owner, repo: &repo, git_ref: &git_ref },
@@ -1535,7 +1535,7 @@ pub async fn agent_skills_install(
     let install_home = home.clone();
     let install_ws = ws_root.clone();
     let res = blocking(move || {
-        let fetcher = ide_agent::skill_installer::GitHubHttpFetcher::new(&search_path)?;
+        let fetcher = ide_agent::skill_installer::source_fetcher(&search_path)?;
         ide_agent::skill_installer::install_skill(
             &fetcher,
             &input,
@@ -2153,7 +2153,7 @@ pub async fn agent_plugins_browse_marketplace(
     let home = host.home_dir();
     let search_path = ide_core::tool_path::search_path();
     let res = blocking(move || {
-        let fetcher = ide_agent::skill_installer::GitHubHttpFetcher::new(&search_path)?;
+        let fetcher = ide_agent::skill_installer::source_fetcher(&search_path)?;
         ide_agent::plugins::browse_marketplace(&fetcher, &source, home.as_deref(), ws_root.as_deref(), &cancel)
     })
     .await;
@@ -2176,7 +2176,7 @@ pub async fn agent_plugins_preview(
     let home = host.home_dir();
     let search_path = ide_core::tool_path::search_path();
     let res = blocking(move || {
-        let fetcher = ide_agent::skill_installer::GitHubHttpFetcher::new(&search_path)?;
+        let fetcher = ide_agent::skill_installer::source_fetcher(&search_path)?;
         ide_agent::plugins::preview_plugin(
             &fetcher,
             &source,
@@ -2210,7 +2210,7 @@ pub async fn agent_plugins_install(
     let search_path = ide_core::tool_path::search_path();
     let req_clone = input.clone();
     let install_res = blocking(move || {
-        let fetcher = ide_agent::skill_installer::GitHubHttpFetcher::new(&search_path)?;
+        let fetcher = ide_agent::skill_installer::source_fetcher(&search_path)?;
         ide_agent::plugins::install_plugin(&fetcher, &req_clone, home.as_deref(), ws_root.as_deref(), &cancel)
     })
     .await;

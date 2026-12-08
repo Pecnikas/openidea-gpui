@@ -232,7 +232,9 @@ fn rows(
                     .rounded(metrics::control_radius())
                     .child(div().flex_1().truncate().child(label.clone()))
                     .when(*active, |d| d.child(div().debug_selector(move || check.clone()).child("\u{2713}")))
-                    .children(hint.clone().map(|h| div().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(h)));
+                    .children(
+                        hint.clone().map(|h| div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(h)),
+                    );
                 let lit = if steered { marked == Some(n) } else { *active };
                 let base = if lit { base.bg(p.hover) } else { base };
                 if *enabled {
@@ -309,7 +311,7 @@ pub fn frame(children: Vec<AnyElement>, cx: &App) -> Div {
         .bg(p.popup)
         .shadow(theme::popup_shadow(theme::is_dark(cx)))
         .text_color(p.fg)
-        .text_size(metrics::FS_UI)
+        .text_size(metrics::fs_ui())
         .children(children)
 }
 

@@ -1,0 +1,35 @@
+==================
+WARNING: ThreadSanitizer: data race (pid=28790)
+  Write of size 4 at 0x56425ad10ae8 by thread T2:
+    #0 bump() /home/dev/demo/race.cpp:3:53 (race-clang+0xe0b1c) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #1 void std::__invoke_impl<void, void (*)()>(std::__invoke_other, void (*&&)()) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61:14 (race-clang+0xe1452) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #2 std::__invoke_result<void (*)()>::type std::__invoke<void (*)()>(void (*&&)()) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:96:14 (race-clang+0xe13b5) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #3 void std::thread::_Invoker<std::tuple<void (*)()>>::_M_invoke<0ul>(std::_Index_tuple<0ul>) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:292:13 (race-clang+0xe136d) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #4 std::thread::_Invoker<std::tuple<void (*)()>>::operator()() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:299:11 (race-clang+0xe1315) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #5 std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (*)()>>>::_M_run() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244:13 (race-clang+0xe1189) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #6 <null> <null> (libstdc++.so.6+0xecdb3) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+
+  Previous write of size 4 at 0x56425ad10ae8 by thread T1:
+    #0 bump() /home/dev/demo/race.cpp:3:53 (race-clang+0xe0b1c) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #1 void std::__invoke_impl<void, void (*)()>(std::__invoke_other, void (*&&)()) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:61:14 (race-clang+0xe1452) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #2 std::__invoke_result<void (*)()>::type std::__invoke<void (*)()>(void (*&&)()) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/invoke.h:96:14 (race-clang+0xe13b5) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #3 void std::thread::_Invoker<std::tuple<void (*)()>>::_M_invoke<0ul>(std::_Index_tuple<0ul>) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:292:13 (race-clang+0xe136d) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #4 std::thread::_Invoker<std::tuple<void (*)()>>::operator()() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:299:11 (race-clang+0xe1315) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #5 std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (*)()>>>::_M_run() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_thread.h:244:13 (race-clang+0xe1189) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #6 <null> <null> (libstdc++.so.6+0xecdb3) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+
+  Location is global 'counter' of size 4 at 0x56425ad10ae8 (race-clang+0x150eae8)
+
+  Thread T2 (tid=28793, running) created by main thread at:
+    #0 pthread_create <null> (race-clang+0x6063f) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State>>, void (*)()) <null> (libstdc++.so.6+0xeceb0) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+    #2 main /home/dev/demo/race.cpp:4:35 (race-clang+0xe0b7c) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+
+  Thread T1 (tid=28792, finished) created by main thread at:
+    #0 pthread_create <null> (race-clang+0x6063f) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State>>, void (*)()) <null> (libstdc++.so.6+0xeceb0) (BuildId: 753c6c8608b61d4e67be8f0c890e03e0aa046b8b)
+    #2 main /home/dev/demo/race.cpp:4:26 (race-clang+0xe0b67) (BuildId: d5d5a18d019d64296803c8850e104a7c1b1ff6de)
+
+SUMMARY: ThreadSanitizer: data race /home/dev/demo/race.cpp:3:53 in bump()
+==================
+ThreadSanitizer: reported 1 warnings

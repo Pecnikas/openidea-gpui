@@ -23,6 +23,9 @@ actions!(
         ViewGit,
         ViewProblems,
         ViewTodo,
+        ViewGitHubActions,
+        ViewPullRequests,
+        ViewLogcat,
         ViewStructure,
         ViewBookmarks,
         ViewTerminal,
@@ -33,6 +36,14 @@ actions!(
         DebugContext,
         StopSelected,
         BuildProject,
+        SwiftResolvePackages,
+        SwiftUpdatePackages,
+        RebuildProject,
+        ReloadCMakeProject,
+        ResetCMakeCache,
+        GenerateCompilationDatabase,
+        RunWithValgrindMemcheck,
+        OpenCoreDump,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -46,10 +57,19 @@ actions!(
         GitShowHistoryForSelection,
         GitCommitAndPush,
         GitBranches,
+        GitManageRemotes,
+        GitHubAccounts,
+        GetFromVcs,
+        GitShareGitHub,
+        GitCreatePatch,
+        GitApplyPatch,
+        GitApplyPatchClipboard,
         LocalHistoryShow,
         LocalHistoryPutLabel,
         RecentChanges,
         ToggleCompactMode,
+        RustTestRunner,
+        RustExternalLinter,
     ]
 );
 
@@ -77,6 +97,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             RenameSymbol,
             FindReferences,
             GoToDefinition,
+            crate::lsp::GotoSourceDefinition,
+            crate::lsp::GotoProjectConfig,
+            crate::lsp::OpenTsServerLog,
+            crate::lsp::RestartTypeScriptService,
             ShowCompletions,
             DuplicateLine,
             DeleteLine,
@@ -94,10 +118,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             crate::templates::SurroundWith,
             crate::templates::SurroundWithLiveTemplate,
             OptimizeImports,
+            crate::actions::RemoveUnusedImports,
+            crate::actions::AddMissingImports,
+            crate::actions::FixAllProblems,
+            crate::actions::FixEslintProblems,
             JoinLines,
             ToggleCase,
             StartNewLine,
-            PasteFromHistory
+            PasteFromHistory,
+            CopyReference
         );
     }
     let project = ws.project().map(|p| p.trusted);
@@ -107,8 +136,45 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, ViewFind, |this, window, cx| this.open_tool(ToolId::Search, window, cx));
     on!(true, ViewCommit, |this, window, cx| this.open_tool(ToolId::Commit, window, cx));
     on!(true, ViewGit, |this, window, cx| this.open_tool(ToolId::Git, window, cx));
+    on!(true, crate::services::ViewServices, |this, window, cx| this.open_tool(ToolId::Services, window, cx));
     on!(true, ViewProblems, |this, window, cx| this.open_tool(ToolId::Problems, window, cx));
     on!(true, ViewTodo, |this, window, cx| this.open_tool(ToolId::Todo, window, cx));
+    on!(true, crate::db::ViewDatabase, |this, window, cx| this.open_tool(ToolId::Database, window, cx));
+    on!(true, crate::deploy::BrowseRemoteHost, |this, window, cx| this.open_tool(ToolId::RemoteHost, window, cx));
+    on!(true, crate::notebook::ShowJupyterVariables, |this, window, cx| {
+        this.open_tool(ToolId::JupyterVariables, window, cx)
+    });
+    on!(true, crate::agent::ShowAgent, |this, window, cx| this.open_tool(ToolId::Agent, window, cx));
+    on!(project == Some(true), crate::agent::NewTask, |this, window, cx| {
+        this.show_tool(ToolId::Agent, cx);
+        this.agent_panel().update(cx, |a, cx| a.new_task(window, cx))
+    });
+    on!(project == Some(true), crate::agent::AgentSettings, |this, window, cx| {
+        this.show_tool(ToolId::Agent, cx);
+        this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
+    });
+    on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
+    on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
+        this.upload_to_default_server(window, cx)
+    });
+    on!(project == Some(true), crate::deploy::SyncWithDeployed, |this, window, cx| this.sync_with_deployed(window, cx));
+    on!(true, crate::pypackages::ShowPythonPackages, |this, window, cx| {
+        this.open_tool(ToolId::PythonPackages, window, cx)
+    });
+    on!(project.is_some(), crate::pyconsole::ShowPythonConsole, |this, window, cx| {
+        this.open_tool(ToolId::PythonConsole, window, cx)
+    });
+    on!(true, crate::plots::ShowPlots, |this, window, cx| this.open_tool(ToolId::Plots, window, cx));
+    on!(ws.active_editor(cx).is_some(), crate::pyconsole::ExecuteSelectionInPythonConsole, |this, _, cx| {
+        crate::pyconsole::execute_selection(this, cx)
+    });
+    on!(true, ViewGitHubActions, |this, window, cx| this.open_tool(ToolId::Actions, window, cx));
+    on!(true, ViewPullRequests, |this, window, cx| this.open_tool(ToolId::PullRequests, window, cx));
+    on!(ws.project().is_some(), crate::irb::RunIrbConsole, |this, _, cx| crate::irb::open(this, cx));
+    on!(ws.active_editor(cx).is_some(), crate::irb::ExecuteSelectionInIrbConsole, |this, _, cx| {
+        crate::irb::execute_selection(this, cx)
+    });
+    on!(true, ViewLogcat, |this, window, cx| this.open_tool(ToolId::Logcat, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::bookmarks::ToggleBookmark, |this, _, cx| {
@@ -151,11 +217,76 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         let bar = this.run_bar().clone();
         window.defer(cx, move |_, cx| bar.update(cx, |b, cx| b.start(cx)))
     });
+    on!(project == Some(true), crate::venv::CreateVirtualEnvironment, |this, window, cx| {
+        let bar = this.status_bar().clone();
+        bar.update(cx, |b, cx| b.create_venv(window, cx))
+    });
     on!(project == Some(true), BuildProject, |this, _, cx| {
         this.show_tool(ToolId::Build, cx);
-        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cx));
+        let cmake = this.selected_cmake_build(cx);
+        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Build, cmake, cx));
+    });
+    on!(project == Some(true), RebuildProject, |this, _, cx| {
+        this.show_tool(ToolId::Build, cx);
+        let cmake = this.selected_cmake_build(cx);
+        this.build().update(cx, |b, cx| b.start(ide_build::compile::BuildKind::Rebuild, cmake, cx));
+    });
+    on!(configured, crate::coverage::RunWithCoverage, |this, _, cx| crate::coverage::run_selected(this, cx));
+    on!(configured, crate::profiler::RunWithProfiler, |this, _, cx| {
+        crate::profiler::run_selected(this, ide_profiler::ProfileMode::Cpu, cx)
+    });
+    on!(configured, crate::profiler::ProfileAllocations, |this, _, cx| {
+        crate::profiler::run_selected(this, ide_profiler::ProfileMode::Allocations, cx)
+    });
+    on!(project.is_some(), crate::profiler::OpenProfilerSnapshot, |this, window, cx| {
+        crate::profiler::pick_snapshot(this, window, cx)
+    });
+    on!(project.is_some(), crate::coverage::ImportCoverageReport, |this, window, cx| {
+        this.show_tool(ToolId::Coverage, cx);
+        this.coverage().update(cx, |c, cx| c.pick_import(window, cx))
+    });
+    let shown = ws.coverage().read(cx);
+    on!(shown.active().is_some() && shown.visible(), crate::coverage::HideCoverage, |this, _, cx| {
+        this.coverage().update(cx, |c, cx| c.set_visible(false, cx))
+    });
+    on!(shown.active().is_some() && !shown.visible(), crate::coverage::ShowCoverage, |this, _, cx| {
+        this.show_tool(ToolId::Coverage, cx);
+        this.coverage().update(cx, |c, cx| c.set_visible(true, cx))
+    });
+    on!(project == Some(true), SwiftResolvePackages, |this, _, cx| {
+        this.swift_package(crate::swift::PackageOperation::Resolve, None, cx)
+    });
+    on!(project == Some(true), SwiftUpdatePackages, |this, _, cx| {
+        this.swift_package(crate::swift::PackageOperation::Update, None, cx)
+    });
+    let cmake = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_cmake();
+    on!(cmake, ReloadCMakeProject, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(false, cx));
+    });
+    on!(cmake, ResetCMakeCache, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.reload_cmake(true, cx));
+    });
+    let makefile = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_makefile();
+    on!(makefile, GenerateCompilationDatabase, |this, _, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.generate_compile_database(cx));
+    });
+    // Valgrind does not run on current macOS.
+    let native = cfg!(target_os = "linux")
+        && project == Some(true)
+        && ws.run_bar().read(cx).run().read(cx).selected_config().is_some_and(crate::valgrind::supports);
+    on!(native, RunWithValgrindMemcheck, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.run_with_valgrind(cx));
+    });
+    on!(project == Some(true), OpenCoreDump, |this, window, cx| {
+        let bar = this.run_bar().clone();
+        window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.open_core_dump(window, cx)))
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
+    on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
+    on!(project == Some(true), RustExternalLinter, |this, window, cx| this.choose_rust_linter(window, cx));
     on!(project == Some(true), NewConfiguration, |this, window, cx| {
         let bar = this.run_bar().clone();
         window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)))
@@ -172,6 +303,47 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
     on!(in_repo, GitPull, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_update(window, cx)));
     on!(in_repo, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
+    on!(in_repo, GitManageRemotes, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_remotes(git, window, cx);
+        });
+    });
+    on!(true, GetFromVcs, |this, window, cx| {
+        this.get_from_vcs(window, cx);
+    });
+    on!(project.is_some(), GitShareGitHub, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_share(git, std::sync::Arc::new(crate::forge::GitHub), window, cx);
+        });
+    });
+    on!(in_repo, GitCreatePatch, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| git.update(cx, |g, cx| g.ask_changes_patch(Vec::new(), window, cx)));
+    });
+    on!(in_repo, GitApplyPatch, |this, window, cx| {
+        let git = this.git(cx);
+        window.defer(cx, move |window, cx| {
+            crate::git::open_apply_patch(git, None, window, cx);
+        });
+    });
+    on!(in_repo, GitApplyPatchClipboard, |this, window, cx| {
+        let git = this.git(cx);
+        let text = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.trim().is_empty());
+        match text {
+            Some(text) => window.defer(cx, move |window, cx| {
+                crate::git::open_apply_patch(git, Some(text), window, cx);
+            }),
+            None => this.notify(crate::prompt::Level::Warning, "The clipboard has no patch", cx),
+        }
+    });
+    on!(true, GitHubAccounts, |this, window, cx| {
+        let backend = this.backend().clone();
+        window.defer(cx, move |window, cx| {
+            crate::github::open_accounts(backend, window, cx);
+        });
+    });
     on!(project.is_some() && !in_repo, GitInit, |this, _, cx| this.git(cx).update(cx, |g, cx| g.init_repository(cx)));
     on!(in_repo, GitCommit, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
@@ -197,6 +369,23 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             this.open_local_history(path, cx);
         }
     });
+    on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::File, cx)
+    });
+    on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
+    on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
+        this.go_generate(crate::golang::Scope::Package, cx)
+    });
+    macro_rules! go_module {
+        ($($action:ident $op:ident),*) => {$(
+            on!(project == Some(true), crate::golang::$action, |this, window, cx| {
+                if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
+                    this.go_module(crate::golang::ModOp::$op, path, window, cx)
+                }
+            });
+        )*};
+    }
+    go_module!(GoModTidy Tidy, GoModDownload Download, GoModVendor Vendor, GoWorkSync Sync, GoWorkUse Use);
     on!(true, RecentChanges, |this, window, cx| this.show_recent_changes(window, cx));
     on!(true, crate::viewopts::IncreaseFontSize, |this, _, cx| this.zoom_editors(1, cx));
     on!(true, crate::viewopts::DecreaseFontSize, |this, _, cx| this.zoom_editors(-1, cx));
@@ -207,29 +396,89 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(editing, crate::viewopts::ToggleSoftWrap, |this, window, cx| this.toggle_soft_wrap(window, cx));
     on!(editing, crate::viewopts::ToggleWhitespaces, |this, window, cx| this.toggle_whitespaces(window, cx));
     on!(in_repo, crate::viewopts::ToggleInlineBlame, |this, _, cx| this.toggle_inline_blame(cx));
+    on!(project.is_some(), crate::viewopts::ToggleCodeVision, |this, _, cx| this.toggle_code_vision(cx));
+    on!(true, crate::modes::ToggleDistractionFreeMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::DistractionFree, window, cx)
+    });
+    on!(true, crate::modes::TogglePresentationMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Presentation, window, cx)
+    });
+    on!(true, crate::modes::ToggleZenMode, |this, window, cx| {
+        this.toggle_view_mode(crate::modes::Mode::Zen, window, cx)
+    });
+    on!(true, crate::wintabs::MergeAllWindows, |_this, window, _cx| window.merge_all_windows());
+    on!(true, crate::wintabs::MoveTabToNewWindow, |_this, window, _cx| window.move_tab_to_new_window());
+    on!(true, crate::wintabs::ShowAllTabs, |_this, window, _cx| window.toggle_window_tab_overview());
+    on!(true, crate::vim::ToggleVim, |this, _, cx| this.toggle_vim(cx));
+    on!(true, crate::vim::ReloadRc, |this, _, cx| this.reload_vimrc(cx));
+    on!(true, crate::tbdialog::CustomizeMainToolbar, |this, window, cx| this.customize_main_toolbar(window, cx));
+    on!(true, crate::modes::TogglePresentationAssistant, |this, _, cx| this.toggle_presentation_assistant(cx));
+    on!(true, crate::rainbow::ToggleRainbowBrackets, |this, window, cx| this.toggle_editor_look(0, window, cx));
+    on!(true, crate::rainbow::ToggleRainbowIndentGuides, |this, window, cx| this.toggle_editor_look(1, window, cx));
+    on!(true, crate::rainbow::ToggleMethodSeparators, |this, window, cx| this.toggle_editor_look(2, window, cx));
     on!(true, ToggleCompactMode, |this, window, cx| this.toggle_compact_mode(window, cx));
+    on!(true, crate::settings::OpenSettings, |this, window, cx| {
+        crate::settings::open(this.backend().clone(), None, window, cx)
+    });
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
+    on!(true, crate::gitlab::ShowAccounts, |this, window, cx| {
+        this.gitlab_accounts().update(cx, |d, cx| d.open(window, cx))
+    });
+    on!(true, crate::gitlab::ShowMergeRequests, |this, window, cx| this.open_tool(ToolId::MergeRequests, window, cx));
+    on!(true, crate::gitlab::ShowPipelines, |this, window, cx| this.open_tool(ToolId::Pipelines, window, cx));
+    on!(project == Some(true), crate::gitlab::CreateMergeRequest, |this, window, cx| {
+        this.show_create_merge_request(window, cx)
+    });
+    on!(true, crate::gitlab::CloneFromGitLab, |this, window, cx| this.show_gitlab_clone(window, cx));
+    on!(project == Some(true), crate::gitlab::ShareOnGitLab, |this, window, cx| this.show_gitlab_share(window, cx));
+    on!(project == Some(true), crate::gitlab::CreateSnippet, |this, window, cx| this.show_gitlab_snippet(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
     crate::debug::attach(root, ws, cx)
 }
 
 fn tools() -> Vec<MenuItem> {
-    vec![
+    let mut items = vec![
         MenuItem::action("Project", ViewProject),
         MenuItem::action("Git", ViewGit),
+        MenuItem::action("Services", crate::services::ViewServices),
         MenuItem::action("Problems", ViewProblems),
         MenuItem::action("TODO", ViewTodo),
+        MenuItem::action("Database", crate::db::ViewDatabase),
+        MenuItem::action("Remote Host", crate::deploy::BrowseRemoteHost),
+        MenuItem::action("Jupyter Variables", crate::notebook::ShowJupyterVariables),
+        MenuItem::action("Agent", crate::agent::ShowAgent),
+        MenuItem::action("Python Packages", crate::pypackages::ShowPythonPackages),
+        MenuItem::action("Python Console", crate::pyconsole::ShowPythonConsole),
+        MenuItem::action("Plots", crate::plots::ShowPlots),
+        MenuItem::action("GitHub Actions", ViewGitHubActions),
+        MenuItem::action("Pull Requests", ViewPullRequests),
+        MenuItem::action("Logcat", ViewLogcat),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),
         MenuItem::action("Terminal", ViewTerminal),
+        MenuItem::action("IRB Console", crate::irb::RunIrbConsole),
         MenuItem::action("Run", ViewRun),
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
+        MenuItem::action("Show Bytecode", crate::bytecode::ShowBytecode),
+        MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
+    ];
+    items.extend(crate::modes::menu_items());
+    items.push(MenuItem::action("Customize Main Toolbar\u{2026}", crate::tbdialog::CustomizeMainToolbar));
+    items.extend([
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),
         MenuItem::action("Show Whitespaces", crate::viewopts::ToggleWhitespaces).checked(crate::viewopts::checks()[1]),
+        MenuItem::action("Code Vision", crate::viewopts::ToggleCodeVision).checked(crate::viewopts::checks()[3]),
+        MenuItem::action("Rainbow Brackets", crate::rainbow::ToggleRainbowBrackets)
+            .checked(crate::rainbow::look().brackets),
+        MenuItem::action("Rainbow Indent Guides", crate::rainbow::ToggleRainbowIndentGuides)
+            .checked(crate::rainbow::look().guides),
+        MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
+            .checked(crate::rainbow::look().separators),
+        MenuItem::action("Show Macro Expansion", crate::lsp::ShowMacroExpansion),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),
@@ -237,17 +486,19 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Zoom IDE In", crate::viewopts::ZoomIdeIn),
         MenuItem::action("Zoom IDE Out", crate::viewopts::ZoomIdeOut),
         MenuItem::action("Reset IDE Zoom", crate::viewopts::ZoomIdeReset),
-    ]
+    ]);
+    items
 }
 
 /// Items of the Debug menu; the debugger fills it.
 pub fn debug_items() -> Vec<MenuItem> {
     use crate::debug::{
-        PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut, StepOver, StopDebug,
-        ToggleBreakpoint, ViewBreakpoints,
+        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut, StepOver,
+        StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ViewBreakpoints,
     };
     vec![
         MenuItem::action("Debug", StartDebug),
+        MenuItem::action("Attach to Process\u{2026}", AttachToProcess),
         MenuItem::action("Resume", Resume),
         MenuItem::action("Pause", PauseDebug),
         MenuItem::action("Step Over", StepOver),
@@ -258,6 +509,7 @@ pub fn debug_items() -> Vec<MenuItem> {
         MenuItem::action("Reload Changed Classes", ReloadChangedClasses),
         MenuItem::separator(),
         MenuItem::action("Toggle Breakpoint", ToggleBreakpoint),
+        MenuItem::action("Toggle Field Watchpoint", ToggleFieldWatchpoint),
         MenuItem::action("View Breakpoints\u{2026}", ViewBreakpoints),
     ]
 }
@@ -265,29 +517,78 @@ pub fn debug_items() -> Vec<MenuItem> {
 pub fn menus() -> Vec<Menu> {
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_owned().into(), items, disabled: false };
     let mut run = vec![
+        MenuItem::action("Run Anything\u{2026}", crate::runany::RunAnything),
         MenuItem::action("Run", RunSelected),
         MenuItem::action("Run Context Configuration", RunContext),
         MenuItem::action("Debug Context Configuration", DebugContext),
+        MenuItem::action("Run with Coverage", crate::coverage::RunWithCoverage),
+        MenuItem::action("Profile", crate::profiler::RunWithProfiler),
+        MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
+        MenuItem::action("Rebuild Project", RebuildProject),
+        MenuItem::Submenu(Menu {
+            name: "Swift Packages".into(),
+            items: vec![
+                MenuItem::action(crate::swift::PackageOperation::Resolve.title(), SwiftResolvePackages),
+                MenuItem::action(crate::swift::PackageOperation::Update.title(), SwiftUpdatePackages),
+            ],
+            disabled: false,
+        }),
+        MenuItem::Submenu(Menu {
+            name: "CMake".into(),
+            items: vec![
+                MenuItem::action("Reload CMake Project", ReloadCMakeProject),
+                MenuItem::action("Reset Cache and Reload Project", ResetCMakeCache),
+            ],
+            disabled: false,
+        }),
+        MenuItem::action("Generate Compilation Database", GenerateCompilationDatabase),
+        MenuItem::action("Open Core Dump\u{2026}", OpenCoreDump),
         MenuItem::separator(),
         MenuItem::action("New Configuration\u{2026}", NewConfiguration),
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
+        MenuItem::separator(),
+        MenuItem::action("Import Coverage Report\u{2026}", crate::coverage::ImportCoverageReport),
+        MenuItem::action("Show Coverage", crate::coverage::ShowCoverage),
+        MenuItem::action("Hide Coverage", crate::coverage::HideCoverage),
+        MenuItem::action("Open Profiler Snapshot\u{2026}", crate::profiler::OpenProfilerSnapshot),
+        MenuItem::action("Rust Test Runner\u{2026}", RustTestRunner),
     ];
+    // Valgrind does not run on current macOS: after Profile Allocations on Linux only.
+    if cfg!(target_os = "linux") {
+        run.insert(5, MenuItem::action("Run with Valgrind Memcheck", RunWithValgrindMemcheck));
+    }
     let debug = debug_items();
     if !debug.is_empty() {
         run.push(MenuItem::separator());
         run.extend(debug);
     }
-    vec![
-        menu("OpenIDEA GPUI", vec![MenuItem::action("Quit", Quit)]),
+    let mut menus = vec![
+        menu(
+            "OpenIDEA GPUI",
+            vec![
+                MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Quit", Quit),
+            ],
+        ),
         menu(
             "File",
             vec![
+                MenuItem::action("New Project\u{2026}", crate::newproject::NewProject),
+                MenuItem::action("New Python Project\u{2026}", crate::newpyproject::NewPythonProject),
                 MenuItem::action("New Window", NewWindow),
+                MenuItem::action("New Scratch File\u{2026}", crate::scratch::NewScratchFile),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
                 MenuItem::action("Open in New Window\u{2026}", OpenInNewWindow),
+                MenuItem::action("Get from Version Control\u{2026}", GetFromVcs),
+                MenuItem::separator(),
+                MenuItem::action("Settings\u{2026}", crate::settings::OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Trusted Locations\u{2026}", crate::trust::ManageTrustedLocations),
+                MenuItem::action("Edit File Templates\u{2026}", crate::newproject::EditFileTemplates),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
@@ -303,6 +604,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Cut", Cut),
                 MenuItem::action("Copy", Copy),
+                MenuItem::action("Copy Reference", CopyReference),
                 MenuItem::action("Paste", Paste),
                 MenuItem::action("Paste from History\u{2026}", PasteFromHistory),
                 MenuItem::action("Select All", SelectAll),
@@ -329,7 +631,15 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("File Structure", FileStructure),
                 MenuItem::separator(),
                 MenuItem::action("Go to Definition", GoToDefinition),
+                MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Test", crate::gototest::GotoTest),
+                MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
+                MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
+                MenuItem::action("Switch Header/Source", crate::lsp::SwitchHeaderSource),
+                MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
+                MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),
+                MenuItem::action("Related Symbol\u{2026}", crate::lsp::GotoRelated),
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),
@@ -341,10 +651,21 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
                 MenuItem::action("Optimize Imports", OptimizeImports),
+                MenuItem::action("Code Cleanup", crate::inspect::CodeCleanup),
+                MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),
+                MenuItem::action("Remove Unused Imports", crate::actions::RemoveUnusedImports),
+                MenuItem::action("Add Missing Imports", crate::actions::AddMissingImports),
+                MenuItem::action("Fix All Problems in File", crate::actions::FixAllProblems),
+                MenuItem::action("Fix ESLint Problems", crate::actions::FixEslintProblems),
+                MenuItem::action("Restart TypeScript Service", crate::lsp::RestartTypeScriptService),
                 MenuItem::action("Completion", ShowCompletions),
                 MenuItem::action("Insert Live Template\u{2026}", crate::templates::InsertLiveTemplate),
                 MenuItem::action("Surround With\u{2026}", crate::templates::SurroundWith),
                 MenuItem::action("Surround with Live Template\u{2026}", crate::templates::SurroundWithLiveTemplate),
+                MenuItem::separator(),
+                MenuItem::action("Override Methods\u{2026}", crate::memberchooser::OverrideMethods),
+                MenuItem::action("Implement Methods\u{2026}", crate::memberchooser::ImplementMethods),
+                MenuItem::action("Generate\u{2026}", crate::lsp::GenerateCode),
                 MenuItem::separator(),
                 MenuItem::action("Comment with Line Comment", CommentLine),
                 MenuItem::action("Comment with Block Comment", CommentBlock),
@@ -359,6 +680,11 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Shrink Selection", ShrinkSelection),
                 MenuItem::action("Add Selection for Next Occurrence", AddNextOccurrence),
                 MenuItem::action("Select All Occurrences", SelectAllOccurrences),
+                MenuItem::separator(),
+                MenuItem::action("Inspect Code\u{2026}", crate::inspect::InspectCode),
+                MenuItem::action("Inspect Current File", crate::inspect::InspectCurrentFile),
+                MenuItem::action("Run Inspection by Name\u{2026}", crate::inspect::RunInspectionByName),
+                MenuItem::action("Rust External Linter\u{2026}", RustExternalLinter),
             ],
         ),
         menu("Run", run),
@@ -380,8 +706,54 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Push", GitPush),
                 MenuItem::action("Refresh", GitRefresh),
                 MenuItem::separator(),
+                MenuItem::action("Create Patch from Local Changes\u{2026}", GitCreatePatch),
+                MenuItem::action("Apply Patch\u{2026}", GitApplyPatch),
+                MenuItem::action("Apply Patch from Clipboard\u{2026}", GitApplyPatchClipboard),
+                MenuItem::separator(),
+                MenuItem::action("Manage Remotes\u{2026}", GitManageRemotes),
+                MenuItem::action("GitHub Accounts\u{2026}", GitHubAccounts),
+                MenuItem::action("Share Project on GitHub\u{2026}", GitShareGitHub),
+                MenuItem::action("Pull Requests", ViewPullRequests),
+                MenuItem::action("GitHub Actions", ViewGitHubActions),
                 MenuItem::action("Initialize Repository", GitInit),
+                MenuItem::separator(),
+                MenuItem::submenu(crate::gitlab::menu()),
             ],
         ),
-    ]
+        menu(
+            "Tools",
+            vec![
+                MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
+                MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+                MenuItem::separator(),
+                MenuItem::Submenu(Menu {
+                    name: "Deployment".into(),
+                    items: vec![
+                        MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),
+                        MenuItem::action("Sync with Deployed\u{2026}", crate::deploy::SyncWithDeployed),
+                        MenuItem::action("Browse Remote Host", crate::deploy::BrowseRemoteHost),
+                        MenuItem::separator(),
+                        MenuItem::action("Configuration\u{2026}", crate::deploy::DeploymentConfiguration),
+                    ],
+                    disabled: false,
+                }),
+                MenuItem::separator(),
+                MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
+                MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
+                MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
+                MenuItem::separator(),
+                MenuItem::action("Agent Settings\u{2026}", crate::agent::AgentSettings),
+                MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
+                MenuItem::separator(),
+                MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
+                MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
+            ],
+        ),
+        menu("Help", vec![MenuItem::action("What's New", crate::whatsnew::WhatsNew)]),
+    ];
+    let window = crate::wintabs::menu_items();
+    if !window.is_empty() {
+        menus.push(menu("Window", window));
+    }
+    menus
 }

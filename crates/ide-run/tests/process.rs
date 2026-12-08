@@ -673,14 +673,14 @@ fn ruby_test_runs_load_the_reporter_and_other_runs_do_not() {
         assert_eq!(wait_exit(&h, info.id, Duration::from_secs(10)), Some(0));
         text(&chunks, stdout)
     };
-    for kind in ["ruby", "rake"] {
+    for kind in ["ruby", "rake", "rspec"] {
         let out = run(kind, true);
         // The directory has a space: it is on RUBYLIB and only the bare feature name is in RUBYOPT.
         assert!(out.contains(&format!("lib={}", reporter.display())), "{out}");
         assert!(out.contains("-ropenidea_test_hook") && !out.contains(&format!("-r{}", reporter.display())), "{out}");
         assert!(out.contains("report=1"), "{out}");
     }
-    for (kind, is_test) in [("ruby", false), ("rspec", true), ("pytest", true)] {
+    for (kind, is_test) in [("ruby", false), ("rspec", false), ("pytest", true)] {
         assert!(run(kind, is_test).contains("report=\n"), "{kind} {is_test}");
     }
 }
@@ -793,15 +793,67 @@ fn go_build_runs_with_separate_arguments_environment_and_working_directory() {
     assert!(std::fs::read_dir(h.root.path().join("bin with spaces")).unwrap().next().is_some());
 
     c.extras.params.insert("runAfterBuild".into(), "false".into());
+    c.extras.params.insert("programArgv".into(), "not json".into());
     let (id, out) = start(&h, &c);
     assert_eq!(wait_exit(&h, id, Duration::from_secs(60)), Some(0));
     assert!(text(&out, stdout).is_empty());
 
+    c.extras.params.insert("programArgv".into(), r#"["-tags","two words"]"#.into());
     c.extras.params.insert("runAfterBuild".into(), "true".into());
     c.args = vec!["build".into(), "missing.go".into()];
     let (id, out) = start(&h, &c);
     assert_ne!(wait_exit(&h, id, Duration::from_secs(60)), Some(0));
     assert!(text(&out, stdout).is_empty(), "a failed build must never run an older binary");
+}
+
+#[test]
+fn go_run_kind_passes_env_tags_and_working_directory_and_goos_builds_for_another_system() {
+    let h = harness();
+    let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {
+        eprintln!("skipped: no Go toolchain");
+        return;
+    };
+    let module = h.root.path().join("app");
+    std::fs::create_dir_all(module.join("data")).unwrap();
+    std::fs::write(module.join("go.mod"), "module example.com/app\ngo 1.22\n").unwrap();
+    std::fs::write(module.join("main.go"), "package main\nimport (\"fmt\"; \"os\")\nfunc main(){cwd,_:=os.Getwd();fmt.Printf(\"X=%s tag=%s cwd=%s args=%q\\n\",os.Getenv(\"X\"),tag,cwd,os.Args[1:])}\n").unwrap();
+    std::fs::write(module.join("tag_on.go"), "//go:build extra\n\npackage main\nconst tag = \"on\"\n").unwrap();
+    std::fs::write(module.join("tag_off.go"), "//go:build !extra\n\npackage main\nconst tag = \"off\"\n").unwrap();
+    let mut c = cfg("go-run-kind", &go.to_string_lossy(), &["run", "-tags=extra", ".", "--flag"]);
+    c.kind = "go".into();
+    c.env.insert("X".into(), "1".into());
+    c.extras.params = BTreeMap::from([
+        ("goKind".into(), "run".into()),
+        ("scope".into(), "package".into()),
+        ("target".into(), ".".into()),
+        ("module".into(), "app".into()),
+        ("workDir".into(), "app/data".into()),
+        ("buildTags".into(), "extra".into()),
+    ]);
+    let (id, out) = start(&h, &c);
+    assert_eq!(wait_exit(&h, id, Duration::from_secs(120)), Some(0), "{}", text(&out, stderr));
+    let output = text(&out, stdout);
+    assert!(output.contains("X=1 tag=on"), "{output}");
+    assert!(output.contains(&format!("cwd={}", dunce::canonicalize(module.join("data")).unwrap().display())), "{output}");
+    assert!(output.contains(r#"args=["--flag"]"#), "{output}");
+
+    let mut build = cfg("go-cross", &go.to_string_lossy(), &["build", "."]);
+    build.kind = "go".into();
+    build.extras.params = BTreeMap::from([
+        ("goKind".into(), "build".into()),
+        ("scope".into(), "package".into()),
+        ("target".into(), ".".into()),
+        ("module".into(), "app".into()),
+        ("runAfterBuild".into(), "false".into()),
+        ("outputDir".into(), "out".into()),
+        ("goos".into(), "windows".into()),
+        ("goarch".into(), "amd64".into()),
+    ]);
+    let (id, out) = start(&h, &build);
+    assert_eq!(wait_exit(&h, id, Duration::from_secs(120)), Some(0), "{}", text(&out, stderr));
+    let exe = h.root.path().join("out").join("app.exe");
+    let head = std::fs::read(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+    assert_eq!(&head[..2], b"MZ", "a Windows (PE) binary");
 }
 
 #[test]

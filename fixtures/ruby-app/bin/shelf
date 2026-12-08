@@ -1,0 +1,11 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/shelf"
+
+library = Shelf::Library.new
+library.add("Dune", "Frank Herbert", 1965)
+library.add("Piranesi", "Susanna Clarke", 2020)
+# Set a breakpoint here
+library.each { |book| puts book }
+puts "#{library.classics.size} classic(s)"

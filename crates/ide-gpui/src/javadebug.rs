@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub const JAVA_ADAPTER: &str = "java-debug";
 pub const KOTLIN_ADAPTER: &str = "kotlin-debug-adapter";
-const JAVA_ANALYZER: &str = "java-analyzer";
+pub const JAVA_ANALYZER: &str = "java-analyzer";
 
 pub fn is_jvm_adapter(adapter: &str) -> bool {
     matches!(adapter, JAVA_ADAPTER | KOTLIN_ADAPTER)
@@ -278,6 +278,11 @@ pub async fn java_launch(
 /// module that applies the `application` plugin stands in for it, when there is exactly one. Its classpath holds
 /// the build's other modules, so the frames of those evaluate too.
 fn attach_project_name(dir: &Path, config: &RunConfig) -> Option<String> {
+    // An Android App run names its module (`:feature:demo`); the Java project is that module's.
+    if config.kind == "android" {
+        let module = config.extras.params.get("module").map_or("", |m| m.trim().trim_matches(':'));
+        return Some(java_project_name(&dir.join(module.replace(':', "/"))));
+    }
     let top =
         config.kind == "gradle" && (dir.join("settings.gradle").exists() || dir.join("settings.gradle.kts").exists());
     if !top {
@@ -502,6 +507,9 @@ mod tests {
         std::fs::write(dir.join("tool/build.gradle"), "apply plugin: 'application'\n").unwrap();
         assert_eq!(attach_project_name(&dir, &c), None, "two applications: no guess");
         assert!(attach_project_name(&dir, &config("maven", &["test"])).is_some());
+        let mut android = config("android", &[]);
+        android.extras.params.insert("module".into(), ":feature:demo".into());
+        assert_eq!(attach_project_name(&dir, &android), Some("demo".into()), "an Android run's own module");
         std::fs::remove_dir_all(dir).ok();
     }
 }

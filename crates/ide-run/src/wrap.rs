@@ -115,6 +115,20 @@ pub fn probe(argv: &[String], dir: &Path, config: &RunConfig) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// What `argv` prints on stdout (trimmed), run like [`probe`]; `None` when it cannot run or fails.
+pub fn probe_output(argv: &[String], dir: &Path, config: &RunConfig) -> Option<String> {
+    let (program, args) = argv.split_first()?;
+    let program = resolve(program, config, dir);
+    let out = ide_core::process::prepare(Command::new(program).current_dir(dir))
+        .args(args)
+        .envs(&config.env)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
 /// `program` as spawnable: bare names through the configuration's search path.
 fn resolve(program: &str, config: &RunConfig, dir: &Path) -> PathBuf {
     let p = Path::new(program);

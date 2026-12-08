@@ -191,8 +191,12 @@ pub struct DoubleShift {
 }
 
 impl DoubleShift {
-    pub fn key(&mut self) {
-        self.last = None;
+    /// A key pressed between the two presses cancels the gesture. GPUI also reports a modifier
+    /// released alone as a keystroke named after it, which is the gesture itself, not a key.
+    pub fn key(&mut self, key: &str) {
+        if !matches!(key, "shift" | "control" | "alt" | "platform" | "function") {
+            self.last = None;
+        }
     }
 
     /// `shift` is whether Shift alone is held now; true when this press completes the gesture.
@@ -224,6 +228,8 @@ pub struct Entry {
     pub path: PathBuf,
     pub pos: Option<Pos>,
     pub action: Option<&'static str>,
+    /// The data of `action` (a plugin command names its plugin and command).
+    pub args: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -627,6 +633,7 @@ impl Everywhere {
                 path: PathBuf::new(),
                 pos: None,
                 action: None,
+                args: None,
             })
             .collect();
         let listing = !section.entries.is_empty();
@@ -695,6 +702,16 @@ impl Everywhere {
                         })
                     })
                     .collect();
+                hits.extend(crate::plugins::commands(cx).into_iter().filter_map(|c| {
+                    let title = c.title();
+                    match_text(&title, &query).map(|(score, at)| {
+                        let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
+                        let mut entry = action_entry(&title, crate::plugins::RUN_COMMAND, marks);
+                        entry.detail = c.plugin_name.clone();
+                        entry.args = Some(c.args());
+                        (score, entry)
+                    })
+                }));
                 hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
                 publish(self, hits.into_iter().map(|(_, e)| e).collect(), cx);
             }
@@ -718,6 +735,7 @@ impl Everywhere {
                                     path,
                                     pos: Some(Pos::new(e.line, e.col)),
                                     action: None,
+                                    args: None,
                                 }
                             })
                             .collect::<Vec<_>>())
@@ -778,6 +796,7 @@ impl Everywhere {
                                     path: file.path.to_path_buf(),
                                     pos: Some(Pos::new(m.line, m.text_offset + m.ranges.first().map_or(0, |r| r.0))),
                                     action: None,
+                                    args: None,
                                 });
                             }
                             let snapshot = entries.clone();
@@ -822,6 +841,7 @@ impl Everywhere {
                                     path: m.path.to_path_buf(),
                                     pos: Some(m.range.start),
                                     action: None,
+                                    args: None,
                                 })
                                 .collect::<Vec<_>>()
                         }
@@ -892,9 +912,12 @@ impl Everywhere {
                 let entry = self.sections[sec.index()].entries[n].clone();
                 self.close(window, cx);
                 if let Some(name) = entry.action {
-                    self.recent_actions.retain(|a| *a != name);
-                    self.recent_actions.insert(0, name);
-                    self.recent_actions.truncate(RECENT_LIMIT);
+                    if entry.args.is_none() {
+                        self.recent_actions.retain(|a| *a != name);
+                        self.recent_actions.insert(0, name);
+                        self.recent_actions.truncate(RECENT_LIMIT);
+                    }
+                    crate::plugins::choose_command(entry.args.clone(), cx);
                     if let Ok(action) = cx.build_action(name, None) {
                         window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
                     }
@@ -944,7 +967,7 @@ impl Everywhere {
             .border_color(p.border_popup)
             .bg(p.popup)
             .shadow_lg()
-            .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(title))
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(title))
             .when(self.tab == Tab::Text, |d| d.child(Input::new(&self.mask)))
             .children(rows.into_iter().enumerate().map(|(i, (label, on))| {
                 div()
@@ -969,6 +992,7 @@ fn action_entry(title: &str, name: &'static str, marks: Vec<Range<usize>>) -> En
         path: PathBuf::new(),
         pos: None,
         action: Some(name),
+        args: None,
     }
 }
 
@@ -985,6 +1009,7 @@ fn file_entry(path: PathBuf, rel: String, indices: &[u32], root: &std::path::Pat
         path,
         pos: None,
         action: None,
+        args: None,
     }
 }
 
@@ -1069,7 +1094,7 @@ impl Render for Everywhere {
                             .px_2()
                             .flex()
                             .items_center()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(sec.title())
                             .into_any_element(),
@@ -1116,7 +1141,7 @@ impl Render for Everywhere {
                                 .child(StyledText::new(e.label.clone()).with_highlights(marks))
                                 .child(
                                     div()
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
                                         .child(e.detail.clone()),
                                 )
@@ -1124,7 +1149,7 @@ impl Render for Everywhere {
                                     div()
                                         .ml_auto()
                                         .debug_selector(|| "entry-keys".to_owned())
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
                                         .child(keys)
                                 }))
@@ -1189,7 +1214,7 @@ impl Render for Everywhere {
                                     div()
                                         .flex_none()
                                         .debug_selector(|| "se-hint".to_owned())
-                                        .text_size(metrics::FS_SMALL)
+                                        .text_size(metrics::fs_small())
                                         .text_color(p.fg_subtle)
                                         .child("Type / to see commands"),
                                 )
@@ -1245,10 +1270,21 @@ mod tests {
         assert!(d.modifiers(true, false, at(100)));
         assert!(!d.modifiers(false, false, at(150)));
         assert!(!d.modifiers(true, false, at(200)));
-        d.key();
+        d.key("a");
         assert!(!d.modifiers(false, false, at(210)));
         assert!(!d.modifiers(true, false, at(220)));
         assert!(!d.modifiers(false, false, at(230)));
         assert!(!d.modifiers(true, false, at(800)));
+    }
+
+    #[test]
+    fn the_release_of_shift_reported_as_a_keystroke_does_not_cancel_the_gesture() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut d = DoubleShift::default();
+        assert!(!d.modifiers(true, false, at(0)));
+        assert!(!d.modifiers(false, false, at(50)));
+        d.key("shift");
+        assert!(d.modifiers(true, false, at(100)));
     }
 }

@@ -1,0 +1,35 @@
+name: Set up Rust
+description: >
+  Installs the Rust toolchain pinned in mise.toml, the Linux libraries GPUI links against, and the
+  cargo cache.
+inputs:
+  cache-key:
+    description: Cache key shared by jobs that build the same thing (Swatinem/rust-cache shared-key).
+    required: true
+  save-cache:
+    description: Whether this run saves the cache.
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain from mise.toml
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=$(sed -n 's/^rust *= *{ *version *= *"\([^"]*\)".*/\1/p' mise.toml)
+        [ -n "$version" ] || { echo "::error::no rust version in mise.toml"; exit 1; }
+        rustup toolchain install "$version" --profile minimal --no-self-update
+        rustup default "$version"
+        rustc --version
+    - name: Linux libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends \
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+          libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev subversion
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache }}

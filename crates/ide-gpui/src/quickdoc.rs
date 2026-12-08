@@ -53,6 +53,18 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     out
 }
 
+/// What clangd's hover says a macro expands to: the code after the `// Expands to` line of its code block (web:
+/// `macroExpansion`).
+pub fn macro_expansion(blocks: &[Block]) -> Option<String> {
+    blocks.iter().find_map(|b| {
+        let Block::Code(_, code) = b else { return None };
+        let at = code.lines().position(|l| l.trim() == "// Expands to")?;
+        let expansion = code.lines().skip(at + 1).collect::<Vec<_>>().join("\n");
+        let expansion = expansion.trim();
+        (!expansion.is_empty()).then(|| expansion.to_owned())
+    })
+}
+
 struct Shown {
     blocks: Vec<Block>,
     /// Syntax colours of each block's lines, empty for prose.
@@ -148,6 +160,25 @@ impl QuickDoc {
 
     /// F1: asks for the documentation at the caret. Runs outside the view's own update, the provider reads the view.
     pub fn open(view: Entity<DocView>, provider: &Rc<Provider>, state: &Entity<EditorState>, cx: &mut App) {
+        Self::ask(view, provider, state, false, cx);
+    }
+
+    /// View › Show Macro Expansion (C, C++, Objective-C): the window shows only what the macro at the caret expands
+    /// to; a hint says when there is none.
+    pub fn open_macro_expansion(
+        view: Entity<DocView>,
+        provider: &Rc<Provider>,
+        state: &Entity<EditorState>,
+        cx: &mut App,
+    ) {
+        if !crate::lsp::is_c_family(&view.read(cx).path) {
+            let text = "Macro expansion is shown in C, C++ and Objective-C files".to_owned();
+            return view.update(cx, |v, cx| v.say(crate::prompt::Level::Info, text, cx));
+        }
+        Self::ask(view, provider, state, true, cx);
+    }
+
+    fn ask(view: Entity<DocView>, provider: &Rc<Provider>, state: &Entity<EditorState>, expansion: bool, cx: &mut App) {
         let (text, cursor) = {
             let s = state.read(cx);
             (s.text().clone(), s.cursor())
@@ -164,7 +195,14 @@ impl QuickDoc {
                     return;
                 }
                 let pinned = this.quick.is_pinned();
-                let blocks = answer.map_or_else(Vec::new, contents);
+                let mut blocks = answer.map_or_else(Vec::new, contents);
+                if expansion {
+                    let Some(code) = macro_expansion(&blocks) else {
+                        this.say(crate::prompt::Level::Info, "No macro to expand at the caret".into(), cx);
+                        return;
+                    };
+                    blocks = vec![Block::Code(String::new(), code)];
+                }
                 let styles = blocks
                     .iter()
                     .map(|b| match b {
@@ -293,6 +331,15 @@ fn contents(hover: lsp_types::Hover) -> Vec<Block> {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_macro_expansion_is_the_code_after_expands_to() {
+        let hover =
+            "### macro `SQUARE`\n\n---\n```cpp\n#define SQUARE(x) ((x) * (x))\n\n// Expands to\n((3) * (3))\n```\n";
+        assert_eq!(macro_expansion(&blocks(hover)).as_deref(), Some("((3) * (3))"));
+        let plain = "### function `f`\n\n```cpp\nint f()\n```";
+        assert_eq!(macro_expansion(&blocks(plain)), None);
+    }
 
     #[test]
     fn the_signature_of_a_rust_analyzer_answer_is_a_code_block() {

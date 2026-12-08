@@ -1,0 +1,193 @@
+//! The Settings pages act on the live IDE after Apply: inspection profiles hide squiggles, Code
+//! Style indents reach Reformat Code, the soft wrap and font options reach open editors, and the
+//! list editors write the records other features read.
+
+mod common;
+
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
+use ide_gpui::backend::BackendEvent;
+use ide_gpui::settings::{Draft, PageScope};
+use serde_json::{Value as Json, json};
+use std::path::Path;
+
+fn open(rig: &mut common::Rig, name: &str) -> Entity<ide_gpui::editor::DocView> {
+    let file = rig.project().join(name);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let (ws, path) = (rig.ws.clone(), rig.project().join(name));
+    let is_it = move |w: &ide_gpui::workspace::Workspace, cx: &gpui_kit::App| {
+        w.active_editor(cx).is_some_and(|v| v.read(cx).path == path)
+    };
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| is_it(w, cx)));
+    rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+}
+
+fn draft(rig: &mut common::Rig) -> Entity<Draft> {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.cx.update(|_, cx| cx.new(|_| Draft::new(backend)))
+}
+
+/// Sets `edits` in the user settings and applies them; waits for the write.
+fn apply(rig: &mut common::Rig, edits: &[(&str, Json)]) {
+    apply_in(rig, PageScope::Global, edits)
+}
+
+fn apply_in(rig: &mut common::Rig, scope: PageScope, edits: &[(&str, Json)]) {
+    let draft = draft(rig);
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            if scope != PageScope::Global {
+                d.set_scope(ide_workspace::SettingsScope::Project, cx);
+            }
+            for (key, value) in edits {
+                d.set(key, value.clone(), scope, cx);
+            }
+        })
+    });
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = Draft::apply(&draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true), "{:?}", rig.cx.update(|_, cx| draft.read(cx).error().map(str::to_owned)));
+    rig.cx.run_until_parked();
+}
+
+fn diagnostic(rig: &mut common::Rig, path: &Path, source: &str, code: Option<&str>) {
+    let item = Diagnostic {
+        range: Range::new(Pos::new(0, 0), Pos::new(0, 3)),
+        severity: Severity::Warning,
+        message: format!("{source} says no"),
+        source: None,
+        code: code.map(str::to_owned),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let event = IdeEvent::Diagnostics { path: path.to_path_buf().into(), source: source.into(), items: vec![item] };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(BackendEvent::Ide(event))));
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn disabling_an_inspection_removes_its_squiggle(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"bad code\n")]);
+    let view = open(&mut rig, "a.txt");
+    let file = rig.project().join("a.txt");
+    diagnostic(&mut rig, &file, "rust-analyzer", Some("unused"));
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.diagnostics_shown(cx)), 1);
+
+    apply(&mut rig, &[("inspections.default", json!({ "lsp:rust-analyzer": { "enabled": false } }))]);
+    rig.until("the squiggle goes", |cx| view.read_with(cx, |v, cx| v.diagnostics_shown(cx)) == 0);
+    let counts = rig.ws.read_with(&rig.cx, |w, cx| w.intel().read(cx).counts());
+    assert_eq!(counts, (0, 0), "Problems counts follow the profile");
+
+    // A code's own override: the server's other diagnostics stay.
+    apply(&mut rig, &[("inspections.default", json!({ "lsp:rust-analyzer:unused": { "severity": "error" } }))]);
+    rig.until("the squiggle is back", |cx| view.read_with(cx, |v, cx| v.diagnostics_shown(cx)) == 1);
+    let counts = rig.ws.read_with(&rig.cx, |w, cx| w.intel().read(cx).counts());
+    assert_eq!(counts, (1, 0), "the severity override makes it an error");
+}
+
+#[gpui_kit::test]
+fn a_language_indent_is_what_reformat_code_asks_for(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("A.kt", b"fun main() {\n}\n"), ("a.go", b"package a\n")]);
+    let kotlin = open(&mut rig, "A.kt");
+    assert_eq!(kotlin.read_with(&rig.cx, |v, _| v.format_indent().width()), 4);
+    apply(&mut rig, &[("editor.codeStyle.languages.kotlin.indent", json!(2))]);
+    rig.until("the Kotlin indent", |cx| kotlin.read_with(cx, |v, _| v.format_indent().width()) == 2);
+    assert!(kotlin.read_with(&rig.cx, |v, _| v.format_indent().insert_spaces));
+
+    let go = open(&mut rig, "a.go");
+    apply_in(&mut rig, PageScope::Chosen, &[("editor.codeStyle.languages.go.tabSize", json!(2))]);
+    rig.until("the Go tab size", |cx| go.read_with(cx, |v, _| v.format_indent().tab_size) == 2);
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains("tabSize = 2"), "{text}");
+}
+
+#[gpui_kit::test]
+fn an_unset_override_is_removed_not_stored_as_zero(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("editor.codeStyle.languages.kotlin.indent", json!(2))]);
+    apply(&mut rig, &[("editor.codeStyle.languages.kotlin.indent", Json::Null)]);
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(!text.contains("indent"), "{text}");
+}
+
+#[gpui_kit::test]
+fn soft_wrap_and_the_editor_font_reach_open_editors(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open(&mut rig, "a.txt");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let wraps = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx)[0]);
+    assert!(wraps(&mut rig));
+    apply(&mut rig, &[("editor.softWrap", json!(false))]);
+    rig.until("no soft wrap", |cx| !cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx)[0]));
+
+    apply(&mut rig, &[("editor.fontFamily", json!("DejaVu Sans Mono")), ("editor.fontSize", json!(17.0))]);
+    rig.until("the code font", |_| {
+        let (family, size) = ide_gpui::theme::code_font();
+        family.as_ref() == "DejaVu Sans Mono" && size == 17.0
+    });
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(text.contains("fontSize = 17"), "{text}");
+}
+
+#[gpui_kit::test]
+fn the_parameter_info_delay_is_read_when_the_popup_is_due(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("editor.completion.parameterInfoDelay", json!(250))]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let settings = ide_host::ops::project::settings_get(&backend.host, &backend.window);
+    assert_eq!(settings.editor.completion.parameter_info_delay, 250);
+}
+
+#[gpui_kit::test]
+fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("scopes", json!([{ "name": "Generated", "pattern": "file:gen//*" }]))]);
+    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    assert_eq!(settings.scopes.len(), 1);
+    assert_eq!(settings.scopes[0].pattern, "file:gen//*");
+
+    apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "patterns": ["*.foo"] } }))]);
+    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    assert_eq!(settings.files.file_types["rust"].patterns, vec!["*.foo".to_owned()]);
+}
+
+#[gpui_kit::test]
+fn a_project_map_edit_does_not_copy_the_user_entries_into_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("terminal.env", json!({"TOKEN": "secret", "SHARED": "1"}))]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let own = json!({"SHARED": "1"}).to_string();
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, ide_workspace::SettingsScope::Project, "terminal.env".into(), own)
+        .unwrap();
+    let draft = draft(&mut rig);
+    let shown = rig.cx.update(|_, cx| draft.read(cx).get("terminal.env", PageScope::Chosen));
+    assert_eq!(shown, json!({"TOKEN": "secret", "SHARED": "1"}));
+    let edit = json!({"TOKEN": "secret", "SHARED": "1", "EXTRA": "1"});
+    apply_in(&mut rig, PageScope::Chosen, &[("terminal.env", edit)]);
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains("EXTRA") && text.contains("SHARED") && !text.contains("secret"), "{text}");
+}
+
+#[gpui_kit::test]
+fn project_dictionary_and_profile_choice_go_to_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(
+        &mut rig,
+        &[
+            ("spelling.projectWords", json!(["zork"])),
+            ("spelling.ideWords", json!(["quux"])),
+            ("inspections.profile", json!("project")),
+        ],
+    );
+    let project = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    let global = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(project.contains("zork") && project.contains("profile") && !project.contains("quux"), "{project}");
+    assert!(global.contains("quux") && !global.contains("zork") && !global.contains("profile"), "{global}");
+}

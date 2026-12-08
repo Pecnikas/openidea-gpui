@@ -34,7 +34,7 @@ fn is_maven_test_goal(a: &str) -> bool {
     matches!(a, "test" | "verify" | "integration-test" | "surefire:test" | "failsafe:integration-test")
 }
 
-fn is_gradle_jvm_task(a: &str) -> bool {
+pub fn is_gradle_jvm_task(a: &str) -> bool {
     matches!(a.rsplit(':').next(), Some("test" | "bootRun" | "run" | "integrationTest" | "check"))
 }
 
@@ -84,6 +84,16 @@ pub fn launch(config: &RunConfig, pinned: Option<u16>, script: Option<&str>) -> 
     let mut out = config.clone();
     out.allow_parallel = true;
     let args = &config.args;
+    if config.kind == "android" {
+        // The app starts waiting for a debugger; the run forwards its JDWP port and announces it as an agent does.
+        let mut params = config.extras.params.clone();
+        if params.get("launch").map(String::as_str) == Some("none") {
+            return None;
+        }
+        params.insert("debug".into(), "true".into());
+        out.allow_parallel = false;
+        return Some(crate::runtypes::type_for("android")?.apply(out, params));
+    }
     if is_maven(config) {
         if args
             .iter()

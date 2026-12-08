@@ -60,6 +60,8 @@ pub fn linked_spans(mut spans: Vec<Range<usize>>, primary: &Range<usize>, text: 
 enum Found {
     Dialog,
     Cannot,
+    /// A pytest fixture that is not renamed, and why.
+    Refused(String),
     Session(ide_core::Range, Vec<ide_core::Range>),
 }
 
@@ -74,12 +76,21 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
         return;
     }
     let rev = view.decor.rev;
+    let python = view.language == "python";
     view.ask(
         move |host, w, _, doc, pos| async move {
-            let range = match ide_host::ops::lsp::lsp_prepare_rename(&host, &w, doc, pos).await {
-                Ok(Some(range)) => range,
-                Ok(None) => return Ok(Found::Cannot),
-                Err(_) => return Ok(Found::Dialog),
+            let fixture = match python {
+                true => crate::python::fixture_rename_target(&host, &w, doc, pos).await,
+                false => None,
+            };
+            let range = match fixture {
+                Some(Ok(range)) => range,
+                Some(Err(why)) => return Ok(Found::Refused(why)),
+                None => match ide_host::ops::lsp::lsp_prepare_rename(&host, &w, doc, pos).await {
+                    Ok(Some(range)) => range,
+                    Ok(None) => return Ok(Found::Cannot),
+                    Err(_) => return Ok(Found::Dialog),
+                },
             };
             let found =
                 ide_host::ops::lsp::lsp_document_highlights(&host, &w, doc, range.start).await.unwrap_or_default();
@@ -91,6 +102,7 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
             }
             match found {
                 Found::Cannot => this.say(Level::Info, "This element can't be renamed".into(), cx),
+                Found::Refused(why) => this.say(Level::Info, why, cx),
                 Found::Dialog => {
                     let old = this.word(cx);
                     this.rename_dialog(old, window, cx)
@@ -118,9 +130,14 @@ fn begin(
         view.rename_dialog(old, window, cx);
         return;
     }
-    let all = text.to_string();
-    let old = all[primary.clone()].to_owned();
     let spans = spans.iter().map(offsets).collect();
+    begin_spans(view, primary, spans, cx);
+}
+
+/// Starts renaming the name at `primary` in place; `spans` are its other occurrences in the file.
+pub fn begin_spans(view: &mut DocView, primary: Range<usize>, spans: Vec<Range<usize>>, cx: &mut Context<DocView>) {
+    let all = view.state.read(cx).text().to_string();
+    let Some(old) = all.get(primary.clone()).map(str::to_owned) else { return };
     let others = linked_spans(spans, &primary, &all, &old);
     view.state.update(cx, |s, cx| {
         s.set_selected_range(primary.clone(), cx);
@@ -252,7 +269,7 @@ pub fn hint(view: &DocView, cx: &App) -> Option<AnyElement> {
             .py_1()
             .flex_none()
             .bg(p.elev)
-            .text_size(theme::metrics::FS_SMALL)
+            .text_size(theme::metrics::fs_small())
             .text_color(p.fg_subtle)
             .child("Rename in place: \u{21a9} to finish, \u{238b} to cancel, \u{21e7}F6 for more options")
             .into_any_element(),

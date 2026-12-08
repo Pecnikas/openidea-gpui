@@ -38,10 +38,15 @@ actions!(
         FindPrevious,
         FileStructure,
         OptimizeImports,
+        RemoveUnusedImports,
+        AddMissingImports,
+        FixAllProblems,
+        FixEslintProblems,
         JoinLines,
         ToggleCase,
         StartNewLine,
         PasteFromHistory,
+        CopyReference,
     ]
 );
 
@@ -343,8 +348,9 @@ pub fn move_statement(t: &str, sels: &[Sel], up: bool) -> Option<Out> {
 pub fn comment_tokens(language: &str) -> (Option<&'static str>, Option<(&'static str, &'static str)>) {
     const C: Option<(&str, &str)> = Some(("/*", "*/"));
     match language {
-        "rust" | "java" | "kotlin" | "javascript" | "typescript" | "tsx" | "jsx" | "go" | "c" | "cpp" | "csharp"
-        | "swift" | "scala" | "dart" | "php" | "groovy" | "zig" | "proto" | "jsonc" | "json5" => (Some("//"), C),
+        "rust" | "java" | "kotlin" | "javascript" | "typescript" | "tsx" | "jsx" | "typescriptreact"
+        | "javascriptreact" | "go" | "c" | "cpp" | "csharp" | "swift" | "scala" | "dart" | "php" | "groovy" | "zig"
+        | "proto" | "jsonc" | "json5" => (Some("//"), C),
         "python" | "ruby" | "shellscript" | "bash" | "sh" | "yaml" | "toml" | "makefile" | "dockerfile" | "perl"
         | "r" | "elixir" | "properties" | "gitignore" | "nix" => (Some("#"), None),
         "sql" | "lua" | "haskell" => (Some("--"), if language == "sql" { C } else { None }),
@@ -1079,7 +1085,44 @@ fn edit(
     }
 }
 
+/// Whether every selection's line starts where JSX children do, where `//` is text and a comment is `{/* … */}`.
+fn in_jsx_children(text: &str, sels: &[Sel], language: &str) -> bool {
+    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
+    // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
+    if text.len() > 1 << 20 || !matches!(language, "tsx" | "jsx" | "typescriptreact" | "javascriptreact") {
+        return false;
+    }
+    let lang = ide_core::LanguageId::new(language);
+    let starts: Vec<usize> = sels
+        .iter()
+        .map(|s| {
+            let at = line_start(text, s.range().start);
+            at + leading_ws(&text[at..line_end(text, at)])
+        })
+        .collect();
+    SYNTAX
+        .with_parsed(&lang, text, &|| false, |p| {
+            starts.iter().all(|&at| {
+                let Some(mut node) = p.tree.root_node().descendant_for_byte_range(at, at + 1) else { return false };
+                if node.kind() != "jsx_text" {
+                    while let Some(parent) = node.parent().filter(|n| n.start_byte() == at) {
+                        node = parent;
+                    }
+                    node = match node.parent() {
+                        Some(parent) => parent,
+                        None => return false,
+                    };
+                }
+                matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out> {
+    if in_jsx_children(text, sels, language) {
+        return toggle_block_comment(text, sels, "{/*", "*/}");
+    }
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
         (_, Some((open, close))) => toggle_block_comment(text, sels, open, close),
@@ -1195,10 +1238,11 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
             let found =
                 ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let Some(edit) = found.into_iter().find(|a| a.disabled_reason.is_none()).and_then(|a| a.edit) else {
+            // vtsls leaves the edit to `codeAction/resolve`: applying the action resolves it.
+            let Some(action) = crate::editor::organize_imports_action(found) else {
                 return Ok(false);
             };
-            ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
+            ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, action).await?;
             Ok(true)
         },
         |this, done, _, cx| {
@@ -1209,6 +1253,61 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
         window,
         cx,
     );
+}
+
+/// Applies the source actions of `kinds` (`source.fixAll`, `source.removeUnusedImports`…) to the file: with
+/// `each_server` the first one of every server in turn (vtsls, then ESLint), asked again after each edit; otherwise
+/// the first one found.
+pub(crate) fn source_actions(
+    view: &mut DocView,
+    kinds: &'static [&'static str],
+    each_server: bool,
+    nothing: &'static str,
+    window: &mut Window,
+    cx: &mut Context<DocView>,
+) {
+    view.ask(
+        move |host, w, _, doc, _| async move { apply_source_actions(&host, &w, doc, kinds, each_server).await },
+        move |this, applied, _, cx| {
+            if applied == 0 {
+                this.say(Level::Info, nothing.into(), cx);
+            }
+        },
+        window,
+        cx,
+    );
+}
+
+/// The number of actions applied; see [`source_actions`].
+pub async fn apply_source_actions(
+    host: &ide_host::Host,
+    w: &str,
+    doc: ide_core::DocId,
+    kinds: &[&str],
+    each_server: bool,
+) -> ide_core::IdeResult<usize> {
+    let at = ide_core::Pos::new(0, 0);
+    let only: Vec<String> = kinds.iter().map(|k| (*k).to_owned()).collect();
+    let mut done = Vec::new();
+    loop {
+        let found =
+            ide_host::ops::lsp::lsp_code_actions(host, w, doc, ide_core::Range { start: at, end: at }, only.clone())
+                .await?;
+        let next = found.into_iter().find(|a| {
+            a.disabled_reason.is_none()
+                && !done.contains(&a.server)
+                && a.kind
+                    .as_deref()
+                    .is_some_and(|k| kinds.iter().any(|want| k == *want || k.starts_with(&format!("{want}."))))
+        });
+        let Some(action) = next else { break };
+        done.push(action.server);
+        ide_host::ops::lsp::lsp_apply_code_action(host, w, doc, action).await?;
+        if !each_server {
+            break;
+        }
+    }
+    Ok(done.len())
 }
 
 impl DocView {
@@ -1252,7 +1351,24 @@ fn clip_line(view: &mut DocView, cut: bool, w: &mut Window, cx: &mut Context<Doc
 }
 
 /// The handlers of the editing commands, on the view that holds the editor.
+/// Remove Unused Imports, Add Missing Imports and the Fix All actions: the file's source actions of that kind.
+fn attach_source_actions(root: Div, cx: &mut Context<DocView>) -> Div {
+    root.on_action(cx.listener(|this, _: &RemoveUnusedImports, w, cx| {
+        source_actions(this, &["source.removeUnusedImports"], false, "No unused imports", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &AddMissingImports, w, cx| {
+        source_actions(this, &["source.addMissingImports"], false, "No missing imports to add", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &FixAllProblems, w, cx| {
+        source_actions(this, &["source.fixAll"], true, "Nothing to fix", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &FixEslintProblems, w, cx| {
+        source_actions(this, &["source.fixAll.eslint"], false, "No ESLint problems to fix", w, cx)
+    }))
+}
+
 pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
+    let root = attach_source_actions(root, cx);
     root.capture_action(cx.listener(|this, _: &gpui_kit::base::input::Backspace, w, cx| {
         if !this.focused(w, cx) || this.read_only {
             return;
@@ -1303,6 +1419,9 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             .collect();
         let out = start_new_line(&text, &sels, &|at| indents[&at].clone());
         state.update(cx, |s, cx| apply(s, out, w, cx));
+    }))
+    .on_action(cx.listener(|this, _: &CopyReference, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(this.reference(cx)));
     }))
     .on_action(cx.listener(|this, _: &PasteFromHistory, _, cx| {
         if this.read_only {
@@ -1489,6 +1608,8 @@ pub fn file_structure(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
                         path: path.to_path_buf(),
                         pos: Some(i.selection_range.start),
                         find: None,
+                        run: None,
+                        pinned: false,
                     };
                     out.push((item, crate::deco_ui::symbol_icon(i.kind)));
                     walk(&i.children, path, depth + 1, out);
@@ -1629,6 +1750,20 @@ mod tests {
         let t2 = run(t, &o);
         let o2 = toggle_line_comment(&t2, &[Sel { anchor: 0, head: 8 }], "//").unwrap();
         assert_eq!(run(&t2, &o2), "a\nb\nc");
+    }
+
+    #[test]
+    fn jsx_children_take_a_jsx_comment_and_code_the_line_token() {
+        let jsx = "const v = (\n  <main>\n    <Button />\n  </main>\n);\nconst a = 1;";
+        let at = jsx.find("<Button").unwrap();
+        let o = comment(jsx, &[caret(at)], "typescriptreact", false).unwrap();
+        let commented = run(jsx, &o);
+        assert_eq!(commented, "const v = (\n  <main>\n    {/* <Button /> */}\n  </main>\n);\nconst a = 1;");
+        let o = comment(&commented, &[caret(commented.find("{/*").unwrap())], "tsx", false).unwrap();
+        assert_eq!(run(&commented, &o), jsx);
+        let code = jsx.find("const a").unwrap();
+        let o = comment(jsx, &[caret(code)], "typescriptreact", false).unwrap();
+        assert!(run(jsx, &o).ends_with("//const a = 1;"));
     }
 
     #[test]

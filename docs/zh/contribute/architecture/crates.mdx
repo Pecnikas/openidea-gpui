@@ -3,15 +3,15 @@ title: "Crate 一览"
 description: "workspace 中每个 Rust crate 的职责，以及它们之间的依赖规则。"
 ---
 
-Cargo workspace 由 `crates/*` 加 `src-tauri` 组成（见根目录 `Cargo.toml`）。插件和插件端 SDK 面向 `wasm32-wasip2` 在各自的 workspace 中构建，不在其中。
+Cargo workspace 由 `crates/*` 组成（见根目录 `Cargo.toml`）。插件和插件端 SDK 面向 `wasm32-wasip2` 在各自的 workspace 中构建，不在其中。
 
 ## 规则
 
-- **一个 crate 一个领域。** 功能 crate 端到端负责自己的领域：数据模型、I/O、协议，以及到 IPC 类型的转换。
-- **共享类型放在 `ide-core`。** 任何跨 crate 或跨 IPC 的类型（id、`Pos`/`Range`、`IdeError`、`IdeEvent`、设置类型）都在这里定义，并派生 `specta::Type`。
+- **一个 crate 一个领域。** 功能 crate 端到端负责自己的领域：数据模型、I/O、协议，以及到应用与服务端共用类型的转换。
+- **共享类型放在 `ide-core`。** 任何跨 crate 的类型（id、`Pos`/`Range`、`IdeError`、`IdeEvent`、设置类型）都在这里定义。
 - **不触碰其他 crate 的内部实现。** 只用它的公开 API，或者把共享类型挪进 `ide-core`。
 - **在 crate 边界把错误转换成** `IdeError`。
-- **`ide-host` 负责组装，`src-tauri` 负责适配。** `ide-host` 把各 crate 组装成不依赖 UI 的后端（`Host`、`Project`、`ops/`）；`src-tauri` 把它暴露为 Tauri 命令。属于功能 crate 的领域逻辑两者都不该放。
+- **`ide-host` 负责组装，`ide-gpui` 负责呈现。** `ide-host` 把各 crate 组装成不依赖 UI 的后端（`Host`、`Project`、`ops/`）；`ide-gpui` 负责绘制。属于功能 crate 的领域逻辑两者都不该放。
 
 每个 crate 的 `lib.rs` 开头都有一段模块文档注释，描述它的契约；改动之前先读一读。
 
@@ -48,7 +48,7 @@ Cargo workspace 由 `crates/*` 加 `src-tauri` 组成（见根目录 `Cargo.toml
 | `ide-profiler` | Run with Profiler：采样分析器的启动方案，并把各种输出统一成一个调用树模型。                                                                                                                            |
 | `ide-sdk`      | SDK 与工具链：解释器发现（Python、Node.js、Rust、Go、TypeScript）、virtualenv、pip，把选中的工具链应用到语言服务器、运行配置和终端。嵌入 `java/` 中的 JDT LS 扩展包 `java-usages` 和 `kotlin-bridge`。 |
 | `ide-tools`    | 语言服务器和调试适配器的安装器：注册表、检测、下载解压到托管的工具目录，从不需要 `sudo`。嵌入为 JDT LS 打过补丁的 Lombok agent。                                                                       |
-| `ide-terminal` | 基于原生 PTY 的集成终端会话（UI 中用 xterm.js 渲染）。                                                                                                                                                 |
+| `ide-terminal` | 基于原生 PTY 的集成终端会话（由 `ide-gpui` 用 `alacritty_terminal` 渲染）。                                                                                                                                                 |
 
 ## 工具与集成
 
@@ -80,15 +80,11 @@ Cargo workspace 由 `crates/*` 加 `src-tauri` 组成（见根目录 `Cargo.toml
 | `ide-extension` | 与 Wasm 运行时无关的插件系统内核：`plugin.toml` 清单、capability 与风险等级、扩展点和贡献注册表、UI 贡献、授权账本、包签名和市场索引。 |
 | `ide-plugin`    | WebAssembly 运行时：带组件模型和 WASI preview 2 的 wasmtime，每个插件一个沙箱 store 和 actor 线程，以及各项限制。                      |
 
-## 桌面与操作系统
+## 桌面应用
 
-| Crate                          | 职责                                                                                                                                |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `ide-cli`                      | `openidea` 命令：参数解析、通过本地 socket 发给运行中应用的请求、安装到 `PATH`。                                                    |
-| `ide-clipboard`                | 操作系统剪贴板里的文件列表（Windows `CF_HDROP`、macOS `NSPasteboard` 文件 URL），用于 Project 视图与文件管理器之间复制文件。        |
-| `ide-drag-out`                 | 从窗口发起操作系统文件拖放（GTK、OLE、AppKit），从 Project 视图拖到其他程序的文件由该程序复制。                                     |
-| `ide-fonts`                    | 已安装的字体族，供字体选择器使用，分别通过 CoreText、DirectWrite 或 fontconfig 获取。                                               |
-| `src-tauri`（包名 `openidea`） | 桌面外壳：`AppState`、Tauri 命令、事件 sink、窗口、菜单、远程开发客户端、插件 Web 视图用的 `openidea-plugin` URL scheme。只做胶水。 |
+| Crate      | 职责 |
+| ---------- | ---- |
+| `ide-gpui` | 原生应用（二进制 `openidea-gpui`），唯一发布的产品：GPUI 窗口、视图和对话框，`src/` 中每个功能一个模块，action 与 keymap，`theme.rs`，插件 UI。基于 `vendor/` 中的 `gpui-kit`。 |
 
 ## workspace 之外
 

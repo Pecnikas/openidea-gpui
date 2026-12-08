@@ -3,6 +3,7 @@
 //! background with cancellation and parses the compiler output into messages
 //! for the Build tool window, the Problems view and the editor.
 
+pub mod compdb;
 pub(crate) mod fingerprint;
 mod launch_resources;
 mod modules;
@@ -67,8 +68,14 @@ pub enum BuildSystem {
     CMake,
     #[serde(rename = "dotnet")]
     Dotnet,
+    /// A Makefile project (`make`).
+    Make,
+    /// A Meson project, set up in `build/` (`meson compile`).
+    Meson,
     /// A Java project without a build tool, compiled from its Project Structure.
     Javac,
+    #[serde(rename = "swiftpm")]
+    SwiftPm,
 }
 
 /// One command of a build.
@@ -203,8 +210,14 @@ fn detect_dir(dir: &Path, model: &BuildModel, root: &Path) -> Option<BuildSystem
         Some(BuildSystem::Go)
     } else if has(dir, &["tsconfig.json", "package.json"]) {
         Some(BuildSystem::TypeScript)
+    } else if has(dir, &["Package.swift"]) {
+        Some(BuildSystem::SwiftPm)
     } else if has(dir, &["CMakeLists.txt"]) {
         Some(BuildSystem::CMake)
+    } else if has(dir, &["meson.build"]) {
+        Some(BuildSystem::Meson)
+    } else if has(dir, MAKEFILES) {
+        Some(BuildSystem::Make)
     } else {
         None
     }
@@ -267,7 +280,10 @@ pub fn plan(
         .or(has_gradle.then_some(BuildSystem::Gradle))
         .or(has_maven.then_some(BuildSystem::Maven))
         .ok_or_else(|| {
-            IdeError::not_found("no supported build system (Maven, Gradle, .NET, Cargo, Go, TypeScript, CMake) found")
+            IdeError::not_found(
+                "no supported build system (Maven, Gradle, .NET, Cargo, Go, Swift Package Manager, TypeScript, CMake, \
+                 Meson, Make) found",
+            )
         })?;
     let module = module_dir.as_deref().filter(|d| *d != root);
     let title = match module {
@@ -294,7 +310,10 @@ pub fn plan(
             }
             BuildSystem::TypeScript => ts_steps(&dir, kind),
             BuildSystem::CMake => cmake_steps(&dir, kind, cmake.and_then(<[_]>::first)),
+            BuildSystem::Meson => meson_steps(&dir, kind),
+            BuildSystem::Make => make_steps(&dir, kind),
             BuildSystem::Dotnet => dotnet_steps(&dir, kind)?,
+            BuildSystem::SwiftPm => swiftpm_steps(&dir, kind),
             // Never detected from a folder: it comes from the Project Structure (`structure_plan`).
             BuildSystem::Javac => return Err(IdeError::invalid("no build tool to run")),
         }
@@ -421,6 +440,17 @@ fn cargo_steps(dir: &Path, kind: BuildKind) -> Vec<BuildStep> {
     }
 }
 
+/// AppCode's Build Project for a Swift package: every target, tests included, as `swift test`
+/// would build them. Artifacts is a release build of the products.
+fn swiftpm_steps(dir: &Path, kind: BuildKind) -> Vec<BuildStep> {
+    let build = BuildStep::new("swift", &["build", "--build-tests"], dir, Format::Swift);
+    match kind {
+        BuildKind::Build => vec![build],
+        BuildKind::Rebuild => vec![BuildStep::new("swift", &["package", "clean"], dir, Format::Swift), build],
+        BuildKind::Artifacts => vec![BuildStep::new("swift", &["build", "-c", "release"], dir, Format::Swift)],
+    }
+}
+
 /// CLion's Build Project for a CMake project: configures the build directory when it has no
 /// `CMakeCache.txt` or no File API reply yet, then `cmake --build` (`--clean-first` to rebuild), one job per
 /// logical CPU unless the profile's build arguments choose a count. The directory and
@@ -496,6 +526,44 @@ fn cmake_steps(dir: &Path, kind: BuildKind, profile: Option<&CMakeProfile>) -> V
     append_default_jobs(&mut build.args);
     build.env = env;
     steps.push(build);
+    steps
+}
+
+/// The names GNU make looks for, in its order.
+pub const MAKEFILES: &[&str] = &["GNUmakefile", "makefile", "Makefile"];
+
+/// CLion's Build Project for a Makefile project: `make` builds the default target, `make -B`
+/// rebuilds everything. `-w` prints the directories of recursive makes, so their messages
+/// resolve against the right folder.
+fn make_steps(dir: &Path, kind: BuildKind) -> Vec<BuildStep> {
+    let mut make = BuildStep::new("make", &["-w"], dir, Format::Gcc);
+    if kind == BuildKind::Rebuild {
+        make.args.push("-B".into());
+    }
+    append_default_jobs(&mut make.args);
+    vec![make]
+}
+
+/// The build directory of a Meson project, as CLion's Meson support sets it up.
+pub const MESON_BUILD_DIR: &str = "build";
+
+/// Whether `meson setup` has described the build directory of the Meson project in `dir`.
+pub fn meson_configured(dir: &Path) -> bool {
+    dir.join(MESON_BUILD_DIR).join("meson-info").join("intro-targets.json").is_file()
+}
+
+/// A Meson project: `meson setup build` the first time, then `meson compile -C build`
+/// (`--clean` first to rebuild). Ninja prints the build directory it enters, and the
+/// compilers' paths are relative to it.
+fn meson_steps(dir: &Path, kind: BuildKind) -> Vec<BuildStep> {
+    let mut steps = Vec::new();
+    if !meson_configured(dir) {
+        steps.push(BuildStep::new("meson", &["setup", MESON_BUILD_DIR], dir, Format::Gcc));
+    }
+    if kind == BuildKind::Rebuild {
+        steps.push(BuildStep::new("meson", &["compile", "-C", MESON_BUILD_DIR, "--clean"], dir, Format::Gcc));
+    }
+    steps.push(BuildStep::new("meson", &["compile", "-C", MESON_BUILD_DIR], dir, Format::Gcc));
     steps
 }
 
@@ -722,6 +790,13 @@ fn progress_of(line: &str) -> Option<(String, Option<f32>)> {
     if let Some(krate) = line.strip_prefix("Compiling ") {
         return Some((format!("Compiling {}", krate.split_whitespace().next().unwrap_or(krate)), None));
     }
+    // SwiftPM: `[5/7] Compiling Tally Receipt.swift`.
+    if let Some((step, task)) = line.strip_prefix('[').and_then(|l| l.split_once("] "))
+        && let Some((i, total)) = step.split_once('/')
+        && let (Ok(i), Ok(total)) = (i.parse::<u32>(), total.parse::<u32>())
+    {
+        return Some((task.to_owned(), Some((i as f32 / total.max(1) as f32).min(1.0))));
+    }
     None
 }
 
@@ -776,9 +851,11 @@ pub fn run(
             }
         }
         let mut parser = OutputParser::new(step.format);
-        let mut emit = |raws: Vec<RawMessage>, messages: &mut Vec<BuildMessage>| {
+        // The folders make (`-w`) and ninja say they work in: their compilers' relative paths start there.
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut emit = |raws: Vec<RawMessage>, cwd: &Path, messages: &mut Vec<BuildMessage>| {
             for raw in raws {
-                let m = resolve(raw, &step.cwd, &paths, &mut lines);
+                let m = resolve(raw, cwd, &paths, &mut lines);
                 if seen.insert((m.path.clone().map(Into::into), m.range, m.text.clone())) {
                     on_event(BuildEvent::Message { message: m.clone() });
                     messages.push(m);
@@ -798,10 +875,20 @@ pub fn run(
                 }
             }
             let stripped = parse::strip_ansi(line);
+            emit(parsed.messages, dirs.last().unwrap_or(&step.cwd), &mut messages);
+            match parse::directory_change(&stripped) {
+                Some(parse::DirectoryChange::Enter(dir)) => {
+                    let base = dirs.last().unwrap_or(&step.cwd);
+                    dirs.push(normalize(&base.join(dir)));
+                }
+                Some(parse::DirectoryChange::Leave) => {
+                    dirs.pop();
+                }
+                None => {}
+            }
             if !stripped.trim().is_empty() && !stripped.starts_with('{') {
                 last_error_line = stripped;
             }
-            emit(parsed.messages, &mut messages);
         });
         let out = match out {
             Ok(out) => out,
@@ -821,7 +908,7 @@ pub fn run(
                 break;
             }
         };
-        emit(parser.finish(), &mut messages);
+        emit(parser.finish(), dirs.last().unwrap_or(&step.cwd), &mut messages);
         let code = if out.success { "0" } else { "non-zero" };
         on_event(BuildEvent::Output { text: format!("\nProcess finished with exit code {code}\n"), stderr: false });
         if !out.success {
@@ -1528,6 +1615,52 @@ mod tests {
         assert_eq!(subdir(root.path(), "a//b/"), root.path().join("a").join("b"));
     }
 
+    #[test]
+    fn makefile_and_meson_projects_build_with_their_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plan_of = |root: &Path, kind| {
+            plan(root, &BuildModel::default(), kind, None, None, None, &CancellationToken::new()).unwrap()
+        };
+        let make = tmp.path().join("make");
+        write(&make, "Makefile", "all:\n");
+        let built = plan_of(&make, BuildKind::Rebuild);
+        assert_eq!(built.system, BuildSystem::Make);
+        assert_eq!(built.steps.len(), 1);
+        assert_eq!(built.steps[0].display().split(" -j").next(), Some("make -w -B"));
+
+        let meson = tmp.path().join("meson");
+        write(&meson, "meson.build", "project('a', 'c')\n");
+        write(&meson, "Makefile", "all:\n");
+        let built = plan_of(&meson, BuildKind::Build);
+        assert_eq!(built.system, BuildSystem::Meson);
+        let commands: Vec<String> = built.steps.iter().map(BuildStep::display).collect();
+        assert_eq!(commands, ["meson setup build", "meson compile -C build"]);
+        write(&meson, "build/meson-info/intro-targets.json", "[]");
+        let commands: Vec<String> = plan_of(&meson, BuildKind::Rebuild).steps.iter().map(BuildStep::display).collect();
+        assert_eq!(commands, ["meson compile -C build --clean", "meson compile -C build"]);
+    }
+
+    #[test]
+    fn errors_of_a_recursive_make_point_into_the_folder_it_entered() {
+        let search = ide_core::tool_path::search_path();
+        let found = |tool| ide_core::process::find_executable(tool, &search).is_some();
+        if !found("make") || !found("cc") {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(root, "Makefile", "all:\n\t$(MAKE) -C lib\n");
+        write(root, "lib/Makefile", "util.o: util.c\n\t$(CC) -c util.c\n");
+        write(root, "lib/util.c", "int twice(int x) { return 2 * x }\n");
+        let built = plan(root, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new());
+        let result = run(root, &built.unwrap(), &CancellationToken::new(), &|_| {}).unwrap();
+        assert!(!result.success);
+        let error = result.messages.iter().find(|m| m.severity == Severity::Error).expect("a compiler error");
+        let path: PathBuf = error.path.clone().unwrap().into();
+        assert_eq!(dunce::canonicalize(path).unwrap(), dunce::canonicalize(root.join("lib/util.c")).unwrap());
+        assert_eq!(error.range.unwrap().start.line, 0);
+    }
+
     fn write(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1675,6 +1808,46 @@ mod tests {
         let p = plan(&net, &BuildModel::default(), BuildKind::Artifacts, None, None, None, &CancellationToken::new())
             .unwrap();
         assert_eq!(p.steps[0].args[0], "publish");
+
+        // A JS project with an iOS Package.swift stays a JS project.
+        let mixed = tmp.path().join("mixed");
+        write(&mixed, "Package.swift", "// swift-tools-version:5.9");
+        write(&mixed, "package.json", "{}");
+        let p = plan(&mixed, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new());
+        assert!(p.is_ok_and(|p| p.system == BuildSystem::TypeScript));
+
+        // Swift Package Manager: Build Module builds the file's package.
+        let swift = tmp.path().join("swift");
+        write(&swift, "Package.swift", "// swift-tools-version:5.9");
+        write(&swift, "Sources/App/main.swift", "");
+        let args = |p: &BuildPlan| p.steps.iter().map(|s| (s.program.clone(), s.args.join(" "))).collect::<Vec<_>>();
+        let p = plan(&swift, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(p.system, BuildSystem::SwiftPm);
+        assert_eq!(args(&p), [("swift".to_owned(), "build --build-tests".to_owned())]);
+        let main = swift.join("Sources/App/main.swift");
+        let p = plan(
+            tmp.path(),
+            &BuildModel::default(),
+            BuildKind::Rebuild,
+            Some(&main),
+            None,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(p.steps[0].cwd, swift);
+        assert_eq!(
+            args(&p),
+            [("swift".to_owned(), "package clean".to_owned()), ("swift".to_owned(), "build --build-tests".to_owned())]
+        );
+        let p = plan(&swift, &BuildModel::default(), BuildKind::Artifacts, None, None, None, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(args(&p), [("swift".to_owned(), "build -c release".to_owned())]);
+        assert_eq!(
+            progress_of("[5/10] Compiling Tally Receipt.swift"),
+            Some(("Compiling Tally Receipt.swift".to_owned(), Some(0.5)))
+        );
 
         let cm = tmp.path().join("cm");
         write(&cm, "CMakeLists.txt", "project(app)");

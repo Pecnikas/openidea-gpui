@@ -84,6 +84,7 @@ fn rig(cx: &mut TestAppContext, files: &[(&str, &str)]) -> Rig {
     // The host reports canonical paths (/private/var on macOS).
     let start_dir = project.canonicalize().unwrap();
     let (base, start) = (dir.path().to_path_buf(), project.clone());
+    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
