@@ -10,6 +10,7 @@ mod editor;
 mod files;
 mod go;
 mod java;
+mod python;
 mod rust;
 pub mod templates;
 mod tools;
@@ -57,6 +58,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(rust::pages());
     builtins.extend(go::pages());
     builtins.extend(typescript::pages());
+    builtins.extend(python::pages());
     builtins.extend(tools::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
