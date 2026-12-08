@@ -187,7 +187,7 @@ pub fn needs_more(code: &str) -> bool {
             let rest = &line[i..];
             if let Some(q) = quote {
                 if rest.starts_with('\\') {
-                    i += 2;
+                    i += 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
                     continue;
                 }
                 if rest.starts_with(q) {
@@ -1030,5 +1030,21 @@ mod tests {
         assert_eq!(continuation("def f():"), "    ");
         assert_eq!(continuation("def f():\n    if x:"), "        ");
         assert_eq!(continuation("def f():\n    a = 1"), "    ");
+    }
+
+    #[test]
+    fn a_backslash_before_a_multibyte_character_in_a_string_does_not_split_it() {
+        assert!(!needs_more("print(r'\\\u{e9}')"));
+    }
+
+    #[test]
+    fn completion_lists_attributes_without_running_the_objects_code() {
+        let code = format!(
+            "{PRELUDE}\nclass A:\n    y = 1\n    def __dir__(self):\n        print('side effect')\n        return ['x']\nnamespace = {{'a': A()}}\nprint(_oi_complete('a.y'))"
+        );
+        let out = std::process::Command::new("python3").args(["-c", &code]).output().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert!(!out.contains("side effect"), "{out}");
+        assert!(out.contains("'y'"), "{out}");
     }
 }

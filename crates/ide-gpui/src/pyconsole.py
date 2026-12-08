@@ -49,6 +49,20 @@ def _oi_lookup(chain):
     return value
 
 
+def _oi_names(value):
+    """The attribute names of `value` from the class dicts and the instance dict; `dir()` would call its `__dir__`."""
+    cls = value if isinstance(value, type) else type(value)
+    names = set()
+    for base in cls.__mro__:
+        names.update(base.__dict__)
+    if not isinstance(value, type):
+        try:
+            names.update(object.__getattribute__(value, "__dict__"))
+        except AttributeError:
+            pass
+    return sorted(names)
+
+
 def _oi_complete(text):
     found = _OI_TOKEN.search(text)
     chain, prefix = found.group(1), found.group(2) or ""
@@ -57,7 +71,7 @@ def _oi_complete(text):
         value = _oi_lookup(chain[:-1])
         if value is None:
             return prefix, []
-        for name in dir(value):
+        for name in _oi_names(value):
             if name.startswith(prefix) and (prefix.startswith("_") or not name.startswith("_")):
                 try:
                     items[name] = _oi_kind(_oi_inspect.getattr_static(value, name))
