@@ -203,10 +203,10 @@ fn detect_dir(dir: &Path, model: &BuildModel, root: &Path) -> Option<BuildSystem
         Some(BuildSystem::Cargo)
     } else if has(dir, &["go.mod", "go.work"]) {
         Some(BuildSystem::Go)
-    } else if has(dir, &["Package.swift"]) {
-        Some(BuildSystem::SwiftPm)
     } else if has(dir, &["tsconfig.json", "package.json"]) {
         Some(BuildSystem::TypeScript)
+    } else if has(dir, &["Package.swift"]) {
+        Some(BuildSystem::SwiftPm)
     } else if has(dir, &["CMakeLists.txt"]) {
         Some(BuildSystem::CMake)
     } else {
@@ -1698,6 +1698,13 @@ mod tests {
         let p = plan(&net, &BuildModel::default(), BuildKind::Artifacts, None, None, None, &CancellationToken::new())
             .unwrap();
         assert_eq!(p.steps[0].args[0], "publish");
+
+        // A JS project with an iOS Package.swift stays a JS project.
+        let mixed = tmp.path().join("mixed");
+        write(&mixed, "Package.swift", "// swift-tools-version:5.9");
+        write(&mixed, "package.json", "{}");
+        let p = plan(&mixed, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new());
+        assert!(p.is_ok_and(|p| p.system == BuildSystem::TypeScript));
 
         // Swift Package Manager: Build Module builds the file's package.
         let swift = tmp.path().join("swift");
