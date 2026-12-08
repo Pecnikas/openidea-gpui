@@ -1,16 +1,39 @@
 #!/usr/bin/env python3
 """A scripted ACP agent (newline-delimited JSON-RPC on stdio) for the Agent window's tests.
 
-Each prompt streams a reply in two chunks, then asks permission to run `echo hi`: allowed, the
-tool call completes with its output and the agent says "Done."; rejected, the tool call fails
-and the agent reports the denial. Every message it receives goes to FAKE_ACP_LOG when set.
+The first word of a prompt picks what the agent does:
+
+- (anything else) streams a reply in two chunks, then asks permission to run `echo hi`: allowed,
+  the tool call completes with its output and the agent says "Done."; rejected, the tool call
+  fails and the agent reports the denial.
+- `echo <text>`: replies "You said: <text>", listing the files sent with the prompt.
+- `markdown`: replies with a heading, a list, a fenced code block and a `README.md:1` link.
+- `edit <path> <text>`: writes <text> as the file's only line, reported as an edit with its diff.
+- `plan`: a thought, a plan, then a reply.
+- `slow [n]`: streams `tick 1`… `tick n` (default 40) 0.1 s apart; stops early when cancelled.
+- `ask`: an AskUserQuestion permission (which colour?), then "You picked <answer>.".
+- `form`: an elicitation form (name, size), then "Form: <answer>".
+- `usage`: reports a context window use of 1200 of 200000 tokens, then replies.
+- `fail`: the prompt fails with an error.
+
+Every session offers slash commands (`/review`, `/explain <topic>`) and three settings (model,
+mode, effort). Every message it receives goes to the file named by its first argument (or FAKE_ACP_LOG) when given.
 """
 import json
 import os
+import select
 import sys
+import time
 
-LOG = os.environ.get("FAKE_ACP_LOG")
+LOG = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FAKE_ACP_LOG")
+NAME = os.environ.get("FAKE_ACP_NAME", "fake-acp")
 next_id = 1000
+cancelled = set()
+config = {"model": "fast", "mode": "default", "effort": "medium"}
+COMMANDS = [
+    {"name": "review", "description": "Review the current changes"},
+    {"name": "explain", "description": "Explain a topic", "input": {"hint": "topic"}},
+]
 
 
 def log(message):
@@ -32,70 +55,114 @@ def say(session, text):
     update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
 
 
+class Reader:
+    """Reads stdin a line at a time, with a timeout."""
+
+    def __init__(self):
+        self.buffer = b""
+
+    def poll(self, timeout=None):
+        while b"\n" not in self.buffer:
+            ready, _, _ = select.select([sys.stdin.fileno()], [], [], timeout)
+            if not ready:
+                return None
+            chunk = os.read(sys.stdin.fileno(), 65536)
+            if not chunk:
+                sys.exit(0)
+            self.buffer += chunk
+        line, self.buffer = self.buffer.split(b"\n", 1)
+        if not line.strip():
+            return self.poll(timeout)
+        message = json.loads(line)
+        log(message)
+        return message
+
+
+reader = Reader()
+
+
 def read():
-    line = sys.stdin.readline()
-    if not line:
-        sys.exit(0)
-    message = json.loads(line)
-    log(message)
-    return message
+    return reader.poll()
+
+
+def config_options():
+    def select_option(id, name, category, values):
+        return {"id": id, "name": name, "category": category, "type": "select", "currentValue": config[id],
+                "options": [{"value": v, "name": n} for v, n in values]}
+
+    return [
+        select_option("model", "Model", "model", [("fast", "Fast Model"), ("smart", "Smart Model")]),
+        select_option("mode", "Mode", "mode", [("default", "Default"), ("plan", "Plan")]),
+        select_option("effort", "Effort", "thought_level", [("low", "Low"), ("medium", "Medium"), ("high", "High")]),
+    ]
 
 
 def answer(message):
-    """Answers a request that is not a prompt."""
+    """Answers a request that is not a prompt, and notes cancellations."""
     method = message.get("method")
+    if method == "session/cancel":
+        cancelled.add(message["params"]["sessionId"])
+        return
     if "id" not in message or method is None:
         return
     if method == "initialize":
         result = {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True, "embeddedContext": True}},
+            "agentInfo": {"name": NAME, "version": "1.2.3"},
             "authMethods": [],
         }
     elif method == "session/new":
-        result = {"sessionId": "scripted-1"}
+        result = {"sessionId": "scripted-1", "configOptions": config_options()}
+        send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+        update("scripted-1", {"sessionUpdate": "available_commands_update", "availableCommands": COMMANDS})
+        return
     elif method in ("session/load", "session/resume"):
-        result = {}
+        result = {"configOptions": config_options()}
+    elif method == "session/set_config_option":
+        params = message["params"]
+        config[params["configId"]] = params["value"]
+        result = {"configOptions": config_options()}
     else:
         send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "not supported"}})
         return
     send({"jsonrpc": "2.0", "id": message["id"], "result": result})
 
 
-def ask(session):
-    """Asks to run `echo hi`; returns the chosen option id (None when cancelled)."""
+def request(method, params):
+    """Sends a request to the client and returns its response, answering what arrives meanwhile."""
     global next_id
     next_id += 1
     asked = next_id
-    send({
-        "jsonrpc": "2.0",
-        "id": asked,
-        "method": "session/request_permission",
-        "params": {
-            "sessionId": session,
-            "toolCall": {"toolCallId": "t1", "title": "Run echo hi", "kind": "execute",
-                         "rawInput": {"command": "echo hi"}},
-            "options": [
-                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-                {"optionId": "reject", "name": "Deny", "kind": "reject_once"},
-            ],
-        },
-    })
+    send({"jsonrpc": "2.0", "id": asked, "method": method, "params": params})
     while True:
         message = read()
         if message.get("id") == asked and "method" not in message:
-            outcome = (message.get("result") or {}).get("outcome") or {}
-            return outcome.get("optionId") if outcome.get("outcome") == "selected" else None
+            return message
         answer(message)
 
 
-def prompt(message):
-    session = message["params"]["sessionId"]
+def ask_permission(session, tool_call, options):
+    """Returns the chosen option id (None when cancelled)."""
+    reply = request("session/request_permission", {"sessionId": session, "toolCall": tool_call, "options": options})
+    outcome = (reply.get("result") or {}).get("outcome") or {}
+    return outcome.get("optionId") if outcome.get("outcome") == "selected" else None
+
+
+ALLOW_DENY = [
+    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+    {"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
+    {"optionId": "reject", "name": "Deny", "kind": "reject_once"},
+]
+
+
+def default_turn(session):
     say(session, "Hello from ")
     say(session, "the scripted agent.")
     update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run echo hi", "kind": "execute",
                      "status": "pending", "rawInput": {"command": "echo hi"}})
-    if ask(session) == "allow":
+    tool = {"toolCallId": "t1", "title": "Run echo hi", "kind": "execute", "rawInput": {"command": "echo hi"}}
+    if ask_permission(session, tool, ALLOW_DENY[:1] + ALLOW_DENY[2:]) == "allow":
         update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
                          "content": [{"type": "content", "content": {"type": "text", "text": "hi"}}],
                          "rawOutput": "hi"})
@@ -103,7 +170,128 @@ def prompt(message):
     else:
         update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed"})
         say(session, " The user denied running echo hi.")
-    send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+
+
+MARKDOWN = """# Summary
+
+The entry point is `main`:
+
+- reads the config
+- starts the **server**
+
+```rust
+fn main() {
+    println!("hi");
+}
+```
+
+See README.md:1 for details.
+"""
+
+
+def edit(session, cwd, rest):
+    path, _, text = rest.partition(" ")
+    full = path if os.path.isabs(path) else os.path.join(cwd, path)
+    old = open(full).read() if os.path.exists(full) else None
+    new = text + "\n"
+    update(session, {"sessionUpdate": "tool_call", "toolCallId": "e1", "title": f"Edit {path}", "kind": "edit",
+                     "status": "in_progress", "locations": [{"path": full}]})
+    os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
+    with open(full, "w") as f:
+        f.write(new)
+    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed",
+                     "content": [{"type": "diff", "path": full, "oldText": old, "newText": new}]})
+    say(session, f"Edited {path}.")
+
+
+def slow(session, rest):
+    count = int(rest) if rest.strip().isdigit() else 40
+    for n in range(1, count + 1):
+        message = reader.poll(0.1)
+        while message is not None:
+            answer(message)
+            message = reader.poll(0)
+        if session in cancelled:
+            return "cancelled"
+        say(session, f"tick {n}\n")
+    return "end_turn"
+
+
+def ask(session):
+    questions = [{
+        "header": "Colour",
+        "question": "Which colour?",
+        "multiSelect": False,
+        "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cool"}],
+    }]
+    tool = {"toolCallId": "q1", "title": "AskUserQuestion", "kind": "other", "_meta": {"questions": questions}}
+    reply = request("session/request_permission", {"sessionId": session, "toolCall": tool, "options": [
+        {"optionId": "answer", "name": "Answer", "kind": "allow_once"},
+        {"optionId": "reject", "name": "Skip", "kind": "reject_once"},
+    ]})
+    outcome = (reply.get("result") or {}).get("outcome") or {}
+    picked = outcome.get("optionId")
+    meta = (reply.get("result") or {}).get("_meta") or {}
+    answers = meta.get("answers") or outcome.get("_meta", {}).get("answers")
+    say(session, f"You picked {json.dumps(answers) if answers else picked}.")
+
+
+def form(session):
+    reply = request("elicitation/create", {
+        "sessionId": session,
+        "mode": "form",
+        "message": "Project details",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "title": "Name"},
+                "size": {"type": "string", "title": "Size", "enum": ["small", "large"]},
+            },
+            "required": ["name"],
+        },
+    })
+    say(session, "Form: " + json.dumps(reply.get("result")))
+
+
+def prompt(message):
+    session = message["params"]["sessionId"]
+    blocks = message["params"].get("prompt") or []
+    text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    files = [b.get("resource", {}).get("uri") or b.get("uri") for b in blocks if b.get("type") in ("resource", "resource_link")]
+    word, _, rest = text.partition(" ")
+    cwd = os.getcwd()
+    stop = "end_turn"
+    if word == "echo":
+        say(session, "You said: " + rest + ("" if not files else " (files: " + ", ".join(f for f in files if f) + ")"))
+    elif word == "markdown":
+        say(session, MARKDOWN[:40])
+        say(session, MARKDOWN[40:])
+    elif word == "edit":
+        edit(session, cwd, rest)
+    elif word == "plan":
+        update(session, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Thinking it over.\nSecond line."}})
+        update(session, {"sessionUpdate": "plan", "entries": [
+            {"content": "Read the code", "status": "completed", "priority": "medium"},
+            {"content": "Write the fix", "status": "in_progress", "priority": "medium"},
+            {"content": "Run the tests", "status": "pending", "priority": "medium"},
+        ]})
+        say(session, "Planned.")
+    elif word == "slow":
+        stop = slow(session, rest)
+    elif word == "ask":
+        ask(session)
+    elif word == "form":
+        form(session)
+    elif word == "usage":
+        update(session, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000})
+        say(session, "Counted.")
+    elif word == "fail":
+        send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": "scripted failure"}})
+        return
+    else:
+        default_turn(session)
+    cancelled.discard(session)
+    send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": stop}})
 
 
 while True:
