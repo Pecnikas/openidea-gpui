@@ -536,6 +536,8 @@ pub struct Tree {
     /// The library roots of the External Libraries node, read when it is first expanded.
     /// The library roots with whether each is a folder (a jar is not).
     libs: Option<Vec<(PathBuf, bool)>>,
+    /// Library rows not named after their folder: a Swift dependency and its version.
+    lib_names: HashMap<PathBuf, String>,
     caches: crate::modules::Caches,
     focus: FocusHandle,
     overlay: Entity<Overlay>,
@@ -615,6 +617,7 @@ impl Tree {
             roots: Vec::new(),
             extras: Vec::new(),
             libs: None,
+            lib_names: HashMap::new(),
             caches: crate::modules::Caches::from_env(),
             focus: cx.focus_handle(),
             overlay,
@@ -917,7 +920,9 @@ impl Tree {
                 let dir = *dir;
                 rows.push(Row {
                     path: lib.clone(),
-                    name: lib.file_name().map_or_else(|| lib.display().to_string(), |n| n.to_string_lossy().into_owned()),
+                    name: self.lib_names.get(lib).cloned().unwrap_or_else(|| {
+                        lib.file_name().map_or_else(|| lib.display().to_string(), |n| n.to_string_lossy().into_owned())
+                    }),
                     depth: 1,
                     dir,
                     dimmed: false,
@@ -1055,21 +1060,28 @@ impl Tree {
             let build = ops::build::build_model(&host, &w).await.ok();
             Ok(tokio::task::spawn_blocking(move || {
                 let libs = crate::modules::library_roots(&root, build.as_ref(), &caches);
-                libs.into_iter().map(|l| {
-                    let dir = l.is_dir();
-                    (l, dir)
-                }).collect::<Vec<_>>()
+                let names: HashMap<PathBuf, String> =
+                    crate::modules::swift_dependencies(&root).into_iter().map(|d| (d.dir, d.label)).collect();
+                let libs = libs
+                    .into_iter()
+                    .map(|l| {
+                        let dir = l.is_dir();
+                        (l, dir)
+                    })
+                    .collect::<Vec<_>>();
+                (libs, names)
             })
             .await
             .unwrap_or_default())
         });
         cx.spawn(async move |this, cx| {
-            let libs = task.await.unwrap_or_default();
+            let (libs, names) = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
                 if this.root.as_ref() != Some(&started) {
                     return;
                 }
                 this.libs = Some(libs);
+                this.lib_names = names;
                 this.rebuild();
                 cx.notify();
             })

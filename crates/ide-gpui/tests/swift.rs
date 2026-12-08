@@ -1,5 +1,5 @@
 //! Swift packages with the real toolchain: gutter test runs and their tree, Rerun Failed, debugging a
-//! product and a test with lldb-dap. Skipped without `swift`.
+//! product and a test with lldb-dap, Resolve Swift Packages and External Libraries. Skipped without `swift`.
 
 mod common;
 
@@ -7,6 +7,7 @@ use common::Rig;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
 use ide_gpui::debug::Debugger;
 use ide_gpui::run::Run;
+use ide_gpui::swift::PackageOperation;
 use ide_gpui::targets::{self, Kind, Target};
 use ide_gpui::testtree::TestPanel;
 use std::path::{Path, PathBuf};
@@ -191,4 +192,50 @@ fn debugging_a_product_and_tests_stops_at_their_breakpoints(cx: &mut TestAppCont
     let single = target(&root, "Tests/TallyTests/TallySwiftTests.swift", "singlePrice");
     let config = targets::config(&single, &swift_tests, "Tests/TallyTests/TallySwiftTests.swift").unwrap();
     debug_to(&mut rig, config, &swift_tests, line_of(&swift_tests, "#expect(total([7]) == 7)"));
+}
+
+#[gpui_kit::test]
+fn resolve_swift_packages_lists_a_path_dependency_under_external_libraries(cx: &mut TestAppContext) {
+    if !has_swift() {
+        return;
+    }
+    let mut rig = common::rig_prepared(cx, &[], false, |project| {
+        let lib = project.parent().unwrap().join("Pricing");
+        std::fs::create_dir_all(lib.join("Sources/Pricing")).unwrap();
+        std::fs::write(
+            lib.join("Package.swift"),
+            "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Pricing\", \
+             products: [.library(name: \"Pricing\", targets: [\"Pricing\"])], targets: [.target(name: \"Pricing\")])\n",
+        )
+        .unwrap();
+        std::fs::write(lib.join("Sources/Pricing/Pricing.swift"), "public let currency = \"EUR\"\n").unwrap();
+        std::fs::create_dir_all(project.join("Sources/Shop")).unwrap();
+        std::fs::write(
+            project.join("Package.swift"),
+            "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"Shop\", \
+             dependencies: [.package(path: \"../Pricing\")], \
+             targets: [.executableTarget(name: \"Shop\", dependencies: [\"Pricing\"])])\n",
+        )
+        .unwrap();
+        std::fs::write(project.join("Sources/Shop/main.swift"), "import Pricing\nprint(currency)\n").unwrap();
+    });
+    rig.trust();
+    let root = rig.project().canonicalize().unwrap();
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    rig.until("the libraries node", |cx| tree.read_with(cx, |t, _| !t.extra_roots().is_empty()));
+    // Opened before the dependency is resolved: the list follows Resolve.
+    let at = tree.read_with(&rig.cx, |t, _| t.visible().len());
+    let row: &'static str = Box::leak(format!("tree-row-{at}").into_boxed_str());
+    rig.cx.run_until_parked();
+    let bounds = rig.cx.debug_bounds(row).expect("the External Libraries row");
+    rig.cx.simulate_click(bounds.center(), Modifiers::default());
+    rig.cx.run_until_parked();
+
+    let run = run(&rig);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.swift_package(PackageOperation::Resolve, None, cx)));
+    rig.until("the run tab", |cx| run.read_with(cx, |r, _| r.tab_count() == 1));
+    assert_eq!(wait_exit(&mut rig, &run, 0), Some(0));
+    assert!(root.join(".build/workspace-state.json").is_file());
+    let t = tree.clone();
+    rig.until("the dependency", |cx| t.read_with(cx, |t, _| t.visible().contains(&"Pricing".to_owned())));
 }
