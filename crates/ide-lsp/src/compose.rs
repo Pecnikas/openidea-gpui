@@ -235,8 +235,8 @@ fn openapi_schema(path: &Path, text: &str) -> Option<&'static str> {
         || name.ends_with(".openapi.yaml")
         || name.ends_with(".openapi.yml");
     let mut started = false;
-    for line in text.lines() {
-        // The first document only.
+    // The first document only, and only its head: a spec says what it is at the top.
+    for line in text.lines().take(2000) {
         if line.trim_end() == "---" {
             if started {
                 break;
@@ -259,12 +259,15 @@ fn openapi_schema(path: &Path, text: &str) -> Option<&'static str> {
     None
 }
 
-/// The chart's `values.schema.json` for a Helm values file (`values.yaml`, `values-*.yaml`)
-/// next to one, as a `file://` URI.
-fn helm_values_schema(path: &Path) -> Option<String> {
+/// The chart's `values.schema.json` for a Helm values file (`values*.yaml`: `values.yaml`,
+/// `values-prod.yaml`, `values.prod.yaml`, `values_prod.yaml`) next to one, as a `file://` URI.
+pub fn helm_values_schema(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let stem = name.strip_suffix(".yaml").or_else(|| name.strip_suffix(".yml"))?;
-    if stem != "values" && !stem.starts_with("values-") {
+    if !stem.strip_prefix("values").is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '.', '_'])) {
+        return None;
+    }
+    if stem == "values.schema" {
         return None;
     }
     let schema = path.parent()?.join("values.schema.json");
@@ -275,11 +278,17 @@ fn helm_values_schema(path: &Path) -> Option<String> {
 /// its name does not do that already: the Compose, Kubernetes, OpenAPI or Swagger schema, or a
 /// Helm chart's `values.schema.json`.
 pub fn detected_schema(path: &Path, text: &str) -> Option<Cow<'static, str>> {
+    detected_schema_with(path, helm_values_schema(path).as_deref(), text)
+}
+
+/// [`detected_schema`] with the chart schema `helm` found for the file when it was opened: an
+/// edit changes only what the content gives, so typing does not look for the chart on disk.
+pub fn detected_schema_with(path: &Path, helm: Option<&str>, text: &str) -> Option<Cow<'static, str>> {
     if is_named_compose_file(path) {
         return None;
     }
-    if let Some(schema) = helm_values_schema(path) {
-        return Some(Cow::Owned(schema));
+    if let Some(schema) = helm {
+        return Some(Cow::Owned(schema.to_owned()));
     }
     if let Some(spec) = openapi_schema(path, text) {
         return Some(Cow::Borrowed(spec));
@@ -345,6 +354,16 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_reuses_the_chart_schema_found_at_open() {
+        let path = Path::new("/nowhere/chart/values.yaml");
+        let found = detected_schema_with(path, Some("file:///nowhere/chart/values.schema.json"), "a: 1\n");
+        assert_eq!(found.as_deref(), Some("file:///nowhere/chart/values.schema.json"));
+        assert_eq!(detected_schema_with(path, None, "a: 1\n"), None);
+        let late = format!("{}openapi: 3.1.0\n", "a: 1\n".repeat(3000));
+        assert_eq!(detected_schema_with(Path::new("/r/big.yaml"), None, &late), None, "only the head is read");
+    }
+
+    #[test]
     fn helm_values_files_use_their_charts_schema() {
         let dir = tempfile::tempdir().unwrap();
         let chart = dir.path().join("web");
@@ -354,10 +373,10 @@ mod tests {
         std::fs::write(chart.join("values.schema.json"), "{}").unwrap();
         let uri = crate::uri::path_to_uri_string(&chart.join("values.schema.json"));
         assert!(uri.starts_with("file://"), "{uri}");
-        for name in ["values.yaml", "values.yml", "values-prod.yaml"] {
+        for name in ["values.yaml", "values.yml", "values-prod.yaml", "values.prod.yaml", "values_prod.yml"] {
             assert_eq!(detected(&chart.join(name), "a: 1\n"), Some(uri.as_str()), "{name}");
         }
-        for name in ["Chart.yaml", "values.schema.yaml", "my-values.yaml"] {
+        for name in ["Chart.yaml", "values.schema.yaml", "my-values.yaml", "valuesx.yaml"] {
             assert_eq!(detected(&chart.join(name), "a: 1\n"), None, "{name}");
         }
     }
