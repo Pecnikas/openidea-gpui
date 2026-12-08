@@ -343,3 +343,21 @@ async fn a_real_instance_answers() {
     let projects = c.projects(&ProjectQuery { limit: 5, ..Default::default() }).await.unwrap();
     println!("{} sees {} projects", user.username, projects.len());
 }
+
+#[tokio::test]
+async fn the_token_never_follows_a_redirect_to_another_origin() {
+    let elsewhere = MockServer::start().await;
+    elsewhere.on("GET", "/avatar.png", 200, "png");
+    elsewhere.on("GET", "/api/v4/user", 200, r#"{"id":1,"username":"u","name":"U"}"#);
+    let s = MockServer::start().await;
+    let to = |path: &str| format!("{}{path}", elsewhere.url);
+    s.on_with_headers("GET", "/uploads/avatar.png", 302, &[("Location", &to("/avatar.png"))], "");
+    s.on_with_headers("GET", "/api/v4/user", 302, &[("Location", &to("/api/v4/user"))], "");
+    let c = client(&s, pat());
+    let bytes = c.fetch_bytes(&format!("{}/uploads/avatar.png", s.url)).await.unwrap();
+    assert_eq!(bytes, b"png");
+    assert!(c.current_user().await.is_err());
+    assert_eq!(s.requests_to("GET", "/uploads")[0].header("PRIVATE-TOKEN"), Some("glpat-test"));
+    let seen = elsewhere.requests();
+    assert!(!seen.is_empty() && seen.iter().all(|r| r.header("PRIVATE-TOKEN").is_none()), "{seen:?}");
+}

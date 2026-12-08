@@ -81,7 +81,11 @@ pub(crate) struct Page<T> {
 
 impl Client {
     pub fn new(conn: &Connection) -> IdeResult<Self> {
-        let http = if conn.insecure { insecure_client()? } else { ide_http::client::shared()? };
+        let http = if conn.insecure {
+            insecure_client()?
+        } else {
+            ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), same_origin_redirects())?
+        };
         Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, credential: conn.credential.clone() })
     }
 
@@ -219,7 +223,21 @@ impl Client {
         if url.starts_with(&format!("{}/", self.server)) {
             req = self.authorize(req);
         }
-        let resp = req.send().await.map_err(|e| IdeError::new(ErrorKind::Io, ide_http::client::describe(&e)))?;
+        let mut resp = req.send().await.map_err(|e| IdeError::new(ErrorKind::Io, ide_http::client::describe(&e)))?;
+        if resp.status().is_redirection() {
+            let next = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| url::Url::parse(url).ok()?.join(l).ok())
+                .ok_or_else(|| status_error(resp.status().as_u16(), ""))?;
+            resp = ide_http::client::shared()?
+                .get(next)
+                .timeout(TIMEOUT)
+                .send()
+                .await
+                .map_err(|e| IdeError::new(ErrorKind::Io, ide_http::client::describe(&e)))?;
+        }
         if !resp.status().is_success() {
             return Err(status_error(resp.status().as_u16(), ""));
         }
@@ -316,6 +334,14 @@ pub(crate) fn status_error(status: u16, text: &str) -> IdeError {
     }
 }
 
+/// reqwest keeps custom headers (`PRIVATE-TOKEN`) across a redirect to another host, so only same-origin ones are followed.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| match attempt.previous().last() {
+        Some(prev) if prev.origin() == attempt.url().origin() && attempt.previous().len() < 10 => attempt.follow(),
+        _ => attempt.stop(),
+    })
+}
+
 /// A client that accepts any server certificate, for an instance with a self-signed one; the
 /// account setting says so explicitly.
 fn insecure_client() -> IdeResult<reqwest::Client> {
@@ -329,6 +355,7 @@ fn insecure_client() -> IdeResult<reqwest::Client> {
         .with_no_client_auth();
     let builder = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
+        .redirect(same_origin_redirects())
         .connect_timeout(Duration::from_secs(30))
         .user_agent(concat!("OpenIDEA/", env!("CARGO_PKG_VERSION")));
     ide_http::client::with_proxy(builder, &ide_core::proxy_settings::proxy())
