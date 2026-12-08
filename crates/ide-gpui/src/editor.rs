@@ -1436,13 +1436,24 @@ impl DocView {
     }
 
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.format_with(None, window, cx)
+    }
+
+    /// Reformat Code, or with `tool` (Reformat with Prettier) whatever the settings choose: the selection when there
+    /// is one, else the file.
+    pub(crate) fn format_with(
+        &mut self,
+        tool: Option<ide_core::settings::ExternalFormatter>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let range = {
             let s = self.state.read(cx);
             let r = s.selected_range();
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
-        if range.is_none() && crate::ktlint::applies(&self.path) {
+        if range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
             return self.ktlint_format(window, cx);
         }
         let path = self.path.clone();
@@ -1454,7 +1465,7 @@ impl DocView {
                     tab_size: if format.insert_spaces { format.width() } else { format.tab_size } as u32,
                     insert_spaces: format.insert_spaces,
                     on_save: false,
-                    tool: None,
+                    tool,
                 };
                 let version = ops::doc::doc_snapshot(&host, &w, doc).await?.version;
                 let edits = ide_host::ops::lsp::lsp_format(&host, &w, doc, range, options).await?;

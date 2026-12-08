@@ -158,8 +158,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-cmd-up", GotoRelated, ws),
         KeyBinding::new("ctrl-alt-home", GotoRelated, ws),
         KeyBinding::new("f10", crate::lsp::SwitchHeaderSource, ed),
-        // code.reformat, code.optimizeImports
+        // code.reformat, code.reformatWithPrettier, code.optimizeImports
         KeyBinding::new("cmd-alt-l", FormatDocument, ws),
+        KeyBinding::new("cmd-alt-shift-p", ReformatWithPrettier, ws),
         KeyBinding::new("ctrl-alt-o", OptimizeImports, ws),
         // code.commentLine / commentBlock
         KeyBinding::new("cmd-/", CommentLine, ed),
@@ -464,6 +465,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
         a::<ApplyQuickFix>("Code", "code.applyQuickFix", "Apply Quick Fix"),
         a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),
+        a::<ReformatWithPrettier>("Code", "code.reformatWithPrettier", "Reformat with Prettier"),
         a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
         a::<GenerateCode>("Code", "code.generate", "Generate\u{2026}"),
         a::<crate::templates::InsertLiveTemplate>("Code", "code.insertLiveTemplate", "Insert Live Template\u{2026}"),

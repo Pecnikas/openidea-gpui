@@ -294,3 +294,88 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
     rig.until("the rerun's tree", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 0, "only the failed test ran");
 }
+
+fn editor_text(rig: &Rig) -> String {
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    view.read_with(&rig.cx, |v, cx| v.state.read(cx).text().to_string())
+}
+
+fn select(rig: &mut Rig, range: std::ops::Range<usize>) {
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(range, cx);
+        s.focus(window, cx);
+    });
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn reformat_code_follows_the_projects_prettierrc_for_the_file_and_a_selection(cx: &mut TestAppContext) {
+    if !has("prettier") {
+        eprintln!("skipped: no prettier on PATH");
+        return;
+    }
+    let source = "const a = \"x\";\nconst b = \"y\";\n";
+    let files: &[(&str, &[u8])] = &[
+        ("package.json", br#"{"name": "web"}"#),
+        (".prettierrc.json", br#"{"singleQuote": true, "semi": false}"#),
+        ("src/a.js", source.as_bytes()),
+        ("src/b.js", source.as_bytes()),
+    ];
+    let mut rig = rig_with(cx, files);
+    rig.trust();
+    open(&mut rig, "src/a.js");
+    select(&mut rig, 0..0);
+    rig.cx.simulate_keystrokes("cmd-alt-l");
+    let ws = rig.ws.clone();
+    rig.until("Prettier's output", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx)
+                .is_some_and(|v| v.read(cx).state.read(cx).text() == "const a = 'x'\nconst b = 'y'\n")
+        })
+    });
+
+    let file = rig.project().join("src/b.js");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the second tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 2));
+    rig.cx.run_until_parked();
+    let second = source.find("const b").unwrap();
+    select(&mut rig, second..source.len());
+    rig.cx.simulate_keystrokes("cmd-alt-l");
+    let ws = rig.ws.clone();
+    rig.until("the selection formatted", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| v.read(cx).state.read(cx).text().to_string().contains("'y'"))
+        })
+    });
+    assert_eq!(editor_text(&rig), "const a = \"x\";\nconst b = 'y'\n", "only the selected statement");
+}
+
+#[gpui_kit::test]
+fn reformat_with_prettier_uses_prettier_without_a_configuration(cx: &mut TestAppContext) {
+    if !has("prettier") {
+        eprintln!("skipped: no prettier on PATH");
+        return;
+    }
+    let files: &[(&str, &[u8])] =
+        &[("package.json", br#"{"name": "web"}"#), ("src/a.js", b"const a = 'x'\nfunction f( ){return 1}\n")];
+    let mut rig = rig_with(cx, files);
+    rig.trust();
+    open(&mut rig, "src/a.js");
+    select(&mut rig, 0..0);
+    let in_menu = ide_gpui::menus::menus().iter().find(|m| m.name == "Code").is_some_and(|m| {
+        m.items.iter().any(|i| matches!(i, gpui_kit::MenuItem::Action { name, .. } if name == "Reformat with Prettier"))
+    });
+    assert!(in_menu, "the Code menu has Reformat with Prettier");
+    rig.cx.simulate_keystrokes("cmd-alt-shift-p");
+    let ws = rig.ws.clone();
+    rig.until("Prettier's defaults", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| {
+                v.read(cx).state.read(cx).text() == "const a = \"x\";\nfunction f() {\n  return 1;\n}\n"
+            })
+        })
+    });
+}
