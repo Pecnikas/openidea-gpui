@@ -262,6 +262,8 @@ pub struct AgentPanel {
     pub expanded: HashSet<(String, usize)>,
     /// The UTF-16 length of the streaming message or tool output at (task, entry), as last appended to.
     utf16_len: HashMap<(String, u32), usize>,
+    /// Tasks whose conversation is being read, with the events that arrived meanwhile (replayed on top of it).
+    loading: HashMap<String, Vec<AgentEvent>>,
     /// Whether a path a reply mentions is a file, so it reads as a link.
     files_seen: HashMap<PathBuf, bool>,
     /// Links clicked in replies (the Markdown view's handler must be `Send`).
@@ -411,6 +413,7 @@ impl AgentPanel {
             expanded: HashSet::new(),
             files_seen: HashMap::new(),
             utf16_len: HashMap::new(),
+            loading: HashMap::new(),
             links,
             find: None,
             overlay,
@@ -564,6 +567,17 @@ impl AgentPanel {
     }
 
     fn apply(&mut self, event: AgentEvent, cx: &mut Context<Self>) {
+        let of_task = match &event {
+            AgentEvent::Entry { task, subagent: None, .. }
+            | AgentEvent::Append { task, subagent: None, .. }
+            | AgentEvent::ToolOutput { task, subagent: None, .. }
+            | AgentEvent::Truncated { task, .. } => Some(task.clone()),
+            _ => None,
+        };
+        if let Some(buffer) = of_task.and_then(|task| self.loading.get_mut(&task)) {
+            buffer.push(event);
+            return;
+        }
         match event {
             AgentEvent::Task { task } => {
                 let task = *task;
@@ -586,6 +600,7 @@ impl AgentPanel {
                 }
                 self.tasks.retain(|t| t.id != id);
                 self.entries.remove(&id);
+                self.loading.remove(&id);
                 self.utf16_len.retain(|(t, _), _| *t != id);
                 if self.selected.as_deref() == Some(&id) {
                     self.selected = None;
@@ -647,7 +662,11 @@ impl AgentPanel {
     }
 
     fn load_entries(&mut self, task: &str, cx: &mut Context<Self>) {
+        if self.loading.contains_key(task) {
+            return;
+        }
         let id = task.to_owned();
+        self.loading.insert(id.clone(), Vec::new());
         let read = self.backend.call(cx, {
             let id = id.clone();
             move |host, w| async move { ops::agent::agent_entries(&host, &w, id, None).await }
@@ -655,6 +674,7 @@ impl AgentPanel {
         cx.spawn(async move |this, cx| {
             let result = read.await;
             this.update(cx, |this, cx| {
+                let Some(buffered) = this.loading.remove(&id) else { return };
                 match result {
                     Ok(entries) => {
                         if this.selected.as_deref() == Some(&id) {
@@ -662,6 +682,9 @@ impl AgentPanel {
                         }
                         this.utf16_len.retain(|(t, _), _| *t != id);
                         this.entries.insert(id, entries);
+                        for event in buffered {
+                            this.apply(event, cx);
+                        }
                     }
                     Err(e) => this.error = Some(e.message),
                 }
@@ -908,9 +931,7 @@ impl AgentPanel {
                         if this.task(&id).is_none() {
                             this.tasks.insert(0, task);
                         }
-                        this.entries.entry(id.clone()).or_default();
                         this.select(Some(id.clone()), cx);
-                        this.load_entries(&id, cx);
                     },
                     cx,
                 );
