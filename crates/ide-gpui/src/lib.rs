@@ -32,6 +32,7 @@ pub mod golint;
 pub mod goroutines;
 pub mod gotargets;
 pub mod git;
+pub mod gitlab;
 pub mod github;
 pub mod groups;
 pub mod helm;

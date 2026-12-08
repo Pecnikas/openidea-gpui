@@ -1,0 +1,178 @@
+[
+ {
+  "id": 18712775563,
+  "status": "skipped",
+  "stage": "rebase",
+  "name": "rebase on main",
+  "ref": "main",
+  "created_at": "2026-12-07T10:41:53.169Z",
+  "started_at": null,
+  "finished_at": null,
+  "duration": null,
+  "queued_duration": null,
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/jobs/18712775563",
+  "allow_failure": true,
+  "pipeline": {
+   "id": 3163635291,
+   "iid": 57332,
+   "project_id": 250833,
+   "sha": "013c5ba69f6ae4cf692682cbe74fba8de6092f68",
+   "ref": "main",
+   "status": "failed",
+   "source": "push",
+   "created_at": "2026-12-07T10:41:53.119Z",
+   "updated_at": "2026-12-07T12:32:12.046Z",
+   "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3163635291"
+  },
+  "artifacts": []
+ },
+ {
+  "id": 18712775562,
+  "status": "skipped",
+  "stage": "postrelease",
+  "name": "hosted runners bridge bleeding edge",
+  "ref": "main",
+  "created_at": "2026-12-07T10:41:53.169Z",
+  "started_at": null,
+  "finished_at": null,
+  "duration": null,
+  "queued_duration": null,
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/jobs/18712775562",
+  "allow_failure": false,
+  "pipeline": {
+   "id": 3163635291,
+   "iid": 57332,
+   "project_id": 250833,
+   "sha": "013c5ba69f6ae4cf692682cbe74fba8de6092f68",
+   "ref": "main",
+   "status": "failed",
+   "source": "push",
+   "created_at": "2026-12-07T10:41:53.119Z",
+   "updated_at": "2026-12-07T12:32:12.046Z",
+   "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3163635291"
+  },
+  "artifacts": []
+ },
+ {
+  "id": 18712775561,
+  "status": "skipped",
+  "stage": "postrelease",
+  "name": "notify pulp failure",
+  "ref": "main",
+  "created_at": "2026-12-07T10:41:53.169Z",
+  "started_at": null,
+  "finished_at": null,
+  "duration": null,
+  "queued_duration": null,
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/jobs/18712775561",
+  "allow_failure": false,
+  "pipeline": {
+   "id": 3163635291,
+   "iid": 57332,
+   "project_id": 250833,
+   "sha": "013c5ba69f6ae4cf692682cbe74fba8de6092f68",
+   "ref": "main",
+   "status": "failed",
+   "source": "push",
+   "created_at": "2026-12-07T10:41:53.119Z",
+   "updated_at": "2026-12-07T12:32:12.046Z",
+   "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3163635291"
+  },
+  "artifacts": []
+ },
+ {
+  "id": 18712775560,
+  "status": "success",
+  "stage": "postrelease",
+  "name": "verify bleeding edge resources",
+  "ref": "main",
+  "created_at": "2026-12-07T10:41:53.169Z",
+  "started_at": "2026-12-07T11:18:37.069Z",
+  "finished_at": "2026-12-07T11:25:18.748Z",
+  "duration": 401.679083,
+  "queued_duration": 1.203526,
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/jobs/18712775560",
+  "allow_failure": false,
+  "pipeline": {
+   "id": 3163635291,
+   "iid": 57332,
+   "project_id": 250833,
+   "sha": "013c5ba69f6ae4cf692682cbe74fba8de6092f68",
+   "ref": "main",
+   "status": "failed",
+   "source": "push",
+   "created_at": "2026-12-07T10:41:53.119Z",
+   "updated_at": "2026-12-07T12:32:12.046Z",
+   "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3163635291"
+  },
+  "artifacts": [
+   {
+    "file_type": "trace",
+    "size": 79694,
+    "filename": "job.log",
+    "file_format": null
+   }
+  ]
+ },
+ {
+  "id": 18712775558,
+  "status": "skipped",
+  "stage": "postrelease",
+  "name": "package test variables",
+  "ref": "main",
+  "created_at": "2026-12-07T10:41:53.169Z",
+  "started_at": null,
+  "finished_at": null,
+  "duration": null,
+  "queued_duration": null,
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/jobs/18712775558",
+  "allow_failure": false,
+  "pipeline": {
+   "id": 3163635291,
+   "iid": 57332,
+   "project_id": 250833,
+   "sha": "013c5ba69f6ae4cf692682cbe74fba8de6092f68",
+   "ref": "main",
+   "status": "failed",
+   "source": "push",
+   "created_at": "2026-12-07T10:41:53.119Z",
+   "updated_at": "2026-12-07T12:32:12.046Z",
+   "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3163635291"
+  },
+  "artifacts": []
+ },
+ {
+  "id": 18712775555,
+  "status": "success",
+  "stage": "test kubernetes integration",
+  "name": "destroy integration kubernetes",
+  "ref": "main",
+  "created_at": "2026-12-07T10:41:53.169Z",
+  "started_at": "2026-12-07T11:32:50.351Z",
+  "finished_at": "2026-12-07T11:33:35.059Z",
+  "duration": 44.708001,
+  "queued_duration": 3.544361,
+  "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/jobs/18712775555",
+  "allow_failure": false,
+  "pipeline": {
+   "id": 3163635291,
+   "iid": 57332,
+   "project_id": 250833,
+   "sha": "013c5ba69f6ae4cf692682cbe74fba8de6092f68",
+   "ref": "main",
+   "status": "failed",
+   "source": "push",
+   "created_at": "2026-12-07T10:41:53.119Z",
+   "updated_at": "2026-12-07T12:32:12.046Z",
+   "web_url": "https://gitlab.com/gitlab-org/gitlab-runner/-/pipelines/3163635291"
+  },
+  "artifacts": [
+   {
+    "file_type": "trace",
+    "size": 9453,
+    "filename": "job.log",
+    "file_format": null
+   }
+  ]
+ }
+]

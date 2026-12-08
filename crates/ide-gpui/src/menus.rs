@@ -307,6 +307,17 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         crate::settings::open(this.backend().clone(), None, window, cx)
     });
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
+    on!(true, crate::gitlab::ShowAccounts, |this, window, cx| {
+        this.gitlab_accounts().update(cx, |d, cx| d.open(window, cx))
+    });
+    on!(true, crate::gitlab::ShowMergeRequests, |this, window, cx| this.open_tool(ToolId::MergeRequests, window, cx));
+    on!(true, crate::gitlab::ShowPipelines, |this, window, cx| this.open_tool(ToolId::Pipelines, window, cx));
+    on!(project == Some(true), crate::gitlab::CreateMergeRequest, |this, window, cx| {
+        this.show_create_merge_request(window, cx)
+    });
+    on!(true, crate::gitlab::CloneFromGitLab, |this, window, cx| this.show_gitlab_clone(window, cx));
+    on!(project == Some(true), crate::gitlab::ShareOnGitLab, |this, window, cx| this.show_gitlab_share(window, cx));
+    on!(project == Some(true), crate::gitlab::CreateSnippet, |this, window, cx| this.show_gitlab_snippet(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
     crate::debug::attach(root, ws, cx)
 }
@@ -519,6 +530,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Pull Requests", ViewPullRequests),
                 MenuItem::action("GitHub Actions", ViewGitHubActions),
                 MenuItem::action("Initialize Repository", GitInit),
+                MenuItem::separator(),
+                MenuItem::submenu(crate::gitlab::menu()),
             ],
         ),
     ];

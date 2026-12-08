@@ -119,13 +119,15 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    MergeRequests,
+    Pipelines,
     Actions,
     PullRequests,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 15] = [
+    pub const ALL: [ToolId; 17] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -138,6 +140,8 @@ impl ToolId {
         ToolId::Problems,
         ToolId::Todo,
         ToolId::Git,
+        ToolId::MergeRequests,
+        ToolId::Pipelines,
         ToolId::Hierarchy,
         ToolId::Actions,
         ToolId::PullRequests,
@@ -153,6 +157,8 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::Pipelines => "Pipelines",
+            ToolId::MergeRequests => "Merge Requests",
             ToolId::Actions => "GitHub Actions",
             ToolId::PullRequests => "Pull Requests",
             ToolId::Search => "Find",
@@ -187,6 +193,8 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::Pipelines => "toolwindow-services",
+            ToolId::MergeRequests => "branch",
             ToolId::Actions => "github",
             ToolId::PullRequests => "toolwindow-pull-requests",
             ToolId::Search => "toolwindow-find",
@@ -219,6 +227,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Pipelines | ToolId::MergeRequests => None,
             ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Actions | ToolId::PullRequests => None,
         }
     }
@@ -272,6 +281,12 @@ pub struct Workspace {
     double_shift: crate::everywhere::DoubleShift,
     git_bar: Entity<GitBar>,
     sync_dialog: Entity<SyncDialog>,
+    gitlab: Entity<crate::gitlab::GitLab>,
+    gitlab_accounts: Entity<crate::gitlab::accounts::AccountsDialog>,
+    gitlab_clone: Entity<crate::gitlab::clone::CloneDialog>,
+    gitlab_share: Entity<crate::gitlab::share::ShareDialog>,
+    gitlab_create_mr: Entity<crate::gitlab::create_mr::CreateMrDialog>,
+    gitlab_snippet: Entity<crate::gitlab::snippet::SnippetDialog>,
     conflicts: Entity<ConflictsDialog>,
     project_widget: Entity<crate::titlebar::ProjectWidget>,
     status_bar: Entity<crate::statusbar::StatusBar>,
@@ -355,9 +370,34 @@ impl Workspace {
         let git = cx.new(|cx| Git::new(weak.clone(), backend.clone(), cx));
         let sync_dialog = cx.new(|cx| SyncDialog::new(git.clone(), window, cx));
         let conflicts = cx.new(|cx| ConflictsDialog::new(git.clone(), cx));
+        let gitlab = cx.new(|cx| crate::gitlab::GitLab::new(backend.clone(), cx));
+        let gitlab_accounts =
+            cx.new(|cx| crate::gitlab::accounts::AccountsDialog::new(gitlab.clone(), overlay.clone(), window, cx));
+        let gitlab_clone = cx.new(|cx| crate::gitlab::clone::CloneDialog::new(gitlab.clone(), window, cx));
+        let gitlab_share = cx.new(|cx| crate::gitlab::share::ShareDialog::new(gitlab.clone(), window, cx));
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
+        let gitlab_create_mr =
+            cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
+        let gitlab_snippet =
+            cx.new(|cx| crate::gitlab::snippet::SnippetDialog::new(gitlab.clone(), overlay.clone(), window, cx));
+        for bar in [&git_bar, &status_branch] {
+            let badge = cx.new(|cx| crate::gitlab::commit_status::PipelineBadge::new(gitlab.clone(), git.clone(), cx));
+            bar.update(cx, |b, cx| b.set_badge(badge.into(), cx));
+            let (linked, ws) = (gitlab.clone(), weak.clone());
+            bar.update(cx, |b, _| {
+                b.add_action(crate::git::ExtraAction {
+                    id: "git-act-gitlab-mr",
+                    icon: "branch",
+                    label: "Create Merge Request\u{2026}",
+                    shown: std::rc::Rc::new(move |cx| linked.read(cx).link.is_some()),
+                    run: std::rc::Rc::new(move |window, cx| {
+                        ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                    }),
+                })
+            });
+        }
         let status_bar = cx.new(|cx| {
             crate::statusbar::StatusBar::new(
                 weak.clone(),
@@ -387,12 +427,33 @@ impl Workspace {
                 cx.new(|_| crate::hierarchy::HierarchyPanel::new(editors.clone(), backend.clone())).into(),
             ),
             (ToolId::Commit, cx.new(|cx| CommitPanel::new(git.clone(), weak.clone(), window, cx)).into()),
-            (ToolId::Git, cx.new(|cx| LogPanel::new(git.clone(), weak.clone(), window, cx)).into()),
+            (
+                ToolId::Git,
+                cx.new(|cx| {
+                    let mut log = LogPanel::new(git.clone(), weak.clone(), window, cx);
+                    log.set_gitlab(gitlab.clone(), cx);
+                    log
+                })
+                .into(),
+            ),
             (
                 ToolId::Problems,
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::MergeRequests,
+                cx.new(|cx| crate::gitlab::mr::MrPanel::new(gitlab.clone(), git.clone(), window, cx)).into(),
+            ),
+            (
+                ToolId::Pipelines,
+                cx.new(|cx| {
+                    let mut panel = crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
+                    panel.follow_git(&git, cx);
+                    panel
+                })
+                .into(),
+            ),
             (
                 ToolId::Actions,
                 cx.new(|cx| crate::github::actions::ActionsPanel::new(git.clone(), backend.clone(), cx)).into(),
@@ -483,6 +544,34 @@ impl Workspace {
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
+            }),
+            cx.subscribe(&gitlab_share, |this, _, event: &crate::gitlab::share::Shared, cx| {
+                let url = event.0.clone();
+                let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&url));
+                this.overlay.update(cx, |o, cx| {
+                    o.notify_with(crate::prompt::Level::Info, "Project shared on GitLab", vec![("Open in Browser", open)], cx)
+                });
+                this.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
+            }),
+            cx.subscribe_in(
+                &gitlab_create_mr,
+                window,
+                |this, _, event: &crate::gitlab::create_mr::Created, window, cx| {
+                    let iid = event.0;
+                    this.open_tool(ToolId::MergeRequests, window, cx);
+                    this.merge_requests().update(cx, |p, cx| {
+                        p.reload(cx);
+                        p.select(iid, cx);
+                    });
+                },
+            ),
+            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| {
+                if matches!(event, crate::git::GitEvent::Pushed) {
+                    this.offer_merge_request(cx);
+                }
+            }),
+            cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
+                this.open_cloned(event.0.clone(), window, cx)
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
@@ -649,6 +738,12 @@ impl Workspace {
             double_shift: Default::default(),
             git_bar,
             sync_dialog,
+            gitlab,
+            gitlab_accounts,
+            gitlab_clone: gitlab_clone.clone(),
+            gitlab_share,
+            gitlab_create_mr,
+            gitlab_snippet,
             conflicts,
             project_widget,
             status_bar,
@@ -806,6 +901,126 @@ impl Workspace {
 
     pub fn sync_dialog(&self) -> &Entity<SyncDialog> {
         &self.sync_dialog
+    }
+
+    pub fn gitlab(&self) -> &Entity<crate::gitlab::GitLab> {
+        &self.gitlab
+    }
+
+    pub fn gitlab_accounts(&self) -> &Entity<crate::gitlab::accounts::AccountsDialog> {
+        &self.gitlab_accounts
+    }
+
+    pub fn gitlab_clone(&self) -> &Entity<crate::gitlab::clone::CloneDialog> {
+        &self.gitlab_clone
+    }
+
+    /// Git › GitLab › Clone…: new clones go next to the most recent project.
+    pub fn show_gitlab_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let recent = self.backend.recent.list_live();
+        let parent = recent
+            .first()
+            .and_then(|r| r.path.parent().map(Path::to_path_buf))
+            .or_else(|| self.backend.host.home_dir())
+            .unwrap_or_default();
+        self.gitlab_clone.update(cx, |d, cx| d.open(parent, window, cx));
+    }
+
+    pub fn merge_requests(&self) -> Entity<crate::gitlab::mr::MrPanel> {
+        self.panel(ToolId::MergeRequests).downcast().expect("the merge requests panel")
+    }
+
+    pub fn pipelines(&self) -> Entity<crate::gitlab::pipelines::PipelinesPanel> {
+        self.panel(ToolId::Pipelines).downcast().expect("the pipelines panel")
+    }
+
+    pub fn gitlab_share(&self) -> &Entity<crate::gitlab::share::ShareDialog> {
+        &self.gitlab_share
+    }
+
+    /// Git › GitLab › Share Project on GitLab…: the project's folder name is the suggested name.
+    pub fn show_gitlab_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.project.as_ref().map(|p| p.name.clone()) else { return };
+        self.gitlab_share.update(cx, |d, cx| d.open(name, window, cx));
+    }
+
+    pub fn gitlab_create_mr(&self) -> &Entity<crate::gitlab::create_mr::CreateMrDialog> {
+        &self.gitlab_create_mr
+    }
+
+    /// Git › GitLab › Create Merge Request…: from the current branch.
+    pub fn show_create_merge_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        self.gitlab_create_mr.update(cx, |d, cx| d.open(branch, window, cx));
+    }
+
+    pub fn gitlab_snippet(&self) -> &Entity<crate::gitlab::snippet::SnippetDialog> {
+        &self.gitlab_snippet
+    }
+
+    /// Git › GitLab › Create Snippet…: the active editor's selection (whole lines), or its whole file.
+    pub fn show_gitlab_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else {
+            self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Open a file to make a snippet of it", cx));
+            return;
+        };
+        let (name, text, selected) = {
+            let view = view.read(cx);
+            let state = view.state.read(cx);
+            let name = view.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (name, state.text().to_string(), state.selected_range())
+        };
+        let source = crate::gitlab::snippet::Source::new(name, &text, selected);
+        self.gitlab_snippet.update(cx, |d, cx| d.open(source, window, cx));
+    }
+
+    /// After a push of a branch with no open merge request (and not the default branch), offers one.
+    fn offer_merge_request(&mut self, cx: &mut Context<Self>) {
+        let gitlab = self.gitlab.clone();
+        if gitlab.read(cx).link.is_none() {
+            return;
+        }
+        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        let query = ide_gitlab::MrQuery {
+            source_branch: Some(branch.clone()),
+            limit: 1,
+            ..Default::default()
+        };
+        let pushed = branch.clone();
+        let task = gitlab.read(cx).with_project(cx, move |client, link| async move {
+            let project = client.project(&link.project).await?;
+            if project.default_branch.as_deref() == Some(pushed.as_str()) {
+                return Ok(false);
+            }
+            Ok(client.merge_requests(&link.project, &query).await?.is_empty())
+        });
+        cx.spawn(async move |this, cx| {
+            if !matches!(task.await, Ok(true)) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                let ws = cx.entity().downgrade();
+                let create = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                });
+                let text = format!("Pushed {branch}. Create a merge request for it on GitLab?");
+                this.overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A cloned folder opens in this window when it has no project, else in a new one.
+    fn open_cloned(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.is_none() {
+            self.open_project(root, None, window, cx);
+        } else {
+            // After this update: opening a window reads every workspace, this one included.
+            cx.defer(move |cx| {
+                Workspace::open_target(root, cx);
+            });
+        }
     }
 
     pub fn log_panel(&self) -> Entity<LogPanel> {
@@ -2918,6 +3133,11 @@ impl Render for Workspace {
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
             .child(self.sync_dialog.clone())
+            .child(self.gitlab_accounts.clone())
+            .child(self.gitlab_clone.clone())
+            .child(self.gitlab_share.clone())
+            .child(self.gitlab_create_mr.clone())
+            .child(self.gitlab_snippet.clone())
             .child(self.conflicts.clone())
             .children(self.assistant_popup(cx))
             .child(self.overlay.clone())

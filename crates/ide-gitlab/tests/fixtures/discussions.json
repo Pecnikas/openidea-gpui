@@ -1,0 +1,215 @@
+[
+ {
+  "id": "0f5a1c2b3d4e5f60718293a4b5c6d7e8f9012345",
+  "individual_note": true,
+  "notes": [
+   {
+    "id": 2100000001,
+    "type": null,
+    "body": "added 2 commits\n\n<ul><li>a3956cf4 - Avoid long rate-limit sleeps</li></ul>",
+    "attachment": null,
+    "author": {
+     "id": 1001,
+     "username": "user1",
+     "name": "User 1",
+     "state": "active",
+     "avatar_url": "https://gitlab.example/uploads/avatar/1.png",
+     "web_url": "https://gitlab.com/user1"
+    },
+    "created_at": "2026-12-07T16:00:00.000Z",
+    "updated_at": "2026-12-07T16:00:00.000Z",
+    "system": true,
+    "noteable_id": 583240169,
+    "noteable_type": "MergeRequest",
+    "project_id": 250833,
+    "commit_id": null,
+    "resolvable": false,
+    "confidential": false,
+    "internal": false,
+    "imported": false,
+    "imported_from": "none",
+    "noteable_iid": 8136,
+    "commands_changes": {}
+   }
+  ]
+ },
+ {
+  "id": "1a2b3c4d5e6f708192a3b4c5d6e7f80912345678",
+  "individual_note": false,
+  "notes": [
+   {
+    "id": 2100000002,
+    "type": "DiffNote",
+    "body": "Could the context be built once?\n\n```suggestion:-0+0\n\tctx := withoutRateLimitRetry(context.Background())\n```",
+    "attachment": null,
+    "author": {
+     "id": 1002,
+     "username": "user2",
+     "name": "User 2",
+     "state": "active",
+     "avatar_url": "https://gitlab.example/uploads/avatar/2.png",
+     "web_url": "https://gitlab.com/user2"
+    },
+    "created_at": "2026-12-07T16:10:00.000Z",
+    "updated_at": "2026-12-07T16:10:00.000Z",
+    "system": false,
+    "noteable_id": 583240169,
+    "noteable_type": "MergeRequest",
+    "project_id": 250833,
+    "commit_id": null,
+    "resolvable": true,
+    "confidential": false,
+    "internal": false,
+    "imported": false,
+    "imported_from": "none",
+    "noteable_iid": 8136,
+    "commands_changes": {},
+    "resolved": false,
+    "resolved_by": null,
+    "resolved_at": null,
+    "position": {
+     "base_sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+     "start_sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+     "head_sha": "a3956cf466caf0a5e076de2d166e1bd4925951c1",
+     "position_type": "text",
+     "old_path": "network/gitlab.go",
+     "new_path": "network/gitlab.go",
+     "old_line": null,
+     "new_line": 788,
+     "line_range": null
+    }
+   },
+   {
+    "id": 2100000003,
+    "type": "DiffNote",
+    "body": "Only canceled jobs skip the retry, so it has to stay conditional.",
+    "attachment": null,
+    "author": {
+     "id": 1001,
+     "username": "user1",
+     "name": "User 1",
+     "state": "active",
+     "avatar_url": "https://gitlab.example/uploads/avatar/1.png",
+     "web_url": "https://gitlab.com/user1"
+    },
+    "created_at": "2026-12-07T16:20:00.000Z",
+    "updated_at": "2026-12-07T16:20:00.000Z",
+    "system": false,
+    "noteable_id": 583240169,
+    "noteable_type": "MergeRequest",
+    "project_id": 250833,
+    "commit_id": null,
+    "resolvable": true,
+    "confidential": false,
+    "internal": false,
+    "imported": false,
+    "imported_from": "none",
+    "noteable_iid": 8136,
+    "commands_changes": {},
+    "resolved": false,
+    "resolved_by": null,
+    "resolved_at": null,
+    "position": {
+     "base_sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+     "start_sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+     "head_sha": "a3956cf466caf0a5e076de2d166e1bd4925951c1",
+     "position_type": "text",
+     "old_path": "network/gitlab.go",
+     "new_path": "network/gitlab.go",
+     "old_line": null,
+     "new_line": 788,
+     "line_range": null
+    }
+   }
+  ]
+ },
+ {
+  "id": "2b3c4d5e6f708192a3b4c5d6e7f8091234567890",
+  "individual_note": false,
+  "notes": [
+   {
+    "id": 2100000004,
+    "type": "DiffNote",
+    "body": "Nit: the test name is long.",
+    "attachment": null,
+    "author": {
+     "id": 1003,
+     "username": "user3",
+     "name": "User 3",
+     "state": "active",
+     "avatar_url": "https://gitlab.example/uploads/avatar/3.png",
+     "web_url": "https://gitlab.com/user3"
+    },
+    "created_at": "2026-12-07T16:25:00.000Z",
+    "updated_at": "2026-12-07T16:25:00.000Z",
+    "system": false,
+    "noteable_id": 583240169,
+    "noteable_type": "MergeRequest",
+    "project_id": 250833,
+    "commit_id": null,
+    "resolvable": true,
+    "confidential": false,
+    "internal": false,
+    "imported": false,
+    "imported_from": "none",
+    "noteable_iid": 8136,
+    "commands_changes": {},
+    "resolved": true,
+    "resolved_by": {
+     "id": 1002,
+     "username": "user2",
+     "name": "User 2",
+     "state": "active",
+     "avatar_url": "https://gitlab.example/uploads/avatar/2.png",
+     "web_url": "https://gitlab.com/user2"
+    },
+    "resolved_at": "2026-12-07T16:30:00.000Z",
+    "position": {
+     "base_sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+     "start_sha": "6984936a1f298fe17cd7cacb59ccfeeb81e90a05",
+     "head_sha": "a3956cf466caf0a5e076de2d166e1bd4925951c1",
+     "position_type": "text",
+     "old_path": "network/gitlab_test.go",
+     "new_path": "network/gitlab_test.go",
+     "old_line": null,
+     "new_line": 4514,
+     "line_range": null
+    }
+   }
+  ]
+ },
+ {
+  "id": "3c4d5e6f708192a3b4c5d6e7f809123456789012",
+  "individual_note": true,
+  "notes": [
+   {
+    "id": 2100000005,
+    "type": null,
+    "body": "Thanks! Closes #40231, follows up !8121.",
+    "attachment": null,
+    "author": {
+     "id": 1001,
+     "username": "user1",
+     "name": "User 1",
+     "state": "active",
+     "avatar_url": "https://gitlab.example/uploads/avatar/1.png",
+     "web_url": "https://gitlab.com/user1"
+    },
+    "created_at": "2026-12-07T16:40:00.000Z",
+    "updated_at": "2026-12-07T16:40:00.000Z",
+    "system": false,
+    "noteable_id": 583240169,
+    "noteable_type": "MergeRequest",
+    "project_id": 250833,
+    "commit_id": null,
+    "resolvable": false,
+    "confidential": false,
+    "internal": false,
+    "imported": false,
+    "imported_from": "none",
+    "noteable_iid": 8136,
+    "commands_changes": {}
+   }
+  ]
+ }
+]

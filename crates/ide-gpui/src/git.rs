@@ -32,7 +32,7 @@ pub use graph::{GraphRow, RefKind, lane_color};
 pub use history::{HistoryRow, HistoryTab};
 pub use log::LogPanel;
 pub use merge::{ConflictsDialog, How};
-pub use panel::GitBar;
+pub use panel::{ExtraAction, GitBar};
 pub use worktrees::{
     NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
 };
@@ -76,6 +76,8 @@ pub enum GitEvent {
     /// Git's message for the commit that ends a merge ("Merge branch ...").
     MergeMessage(String),
     TextFilterCleared,
+    /// A push finished; what the forges offer after one (Create Merge Request) hangs on it.
+    Pushed,
 }
 
 impl EventEmitter<GitEvent> for Git {}
@@ -692,7 +694,7 @@ impl Git {
         let op = RemoteOp::Push { force_with_lease: false, set_upstream, tags: None, force: false, no_verify: false };
         let ahead = self.info.as_ref().map_or(0, |i| i.ahead as usize);
         let to = self.info.as_ref().and_then(|i| i.upstream.clone()).unwrap_or_else(|| "the remote".into());
-        self.remote("Pushing\u{2026}", op, push_notice(ahead, &to), cx);
+        self.pushed(op, push_notice(ahead, &to), cx);
     }
 
     /// What the Push dialog shows: where the branch goes and the commits that go with it.
@@ -751,7 +753,7 @@ impl Git {
                 inspected: None,
             },
         };
-        self.remote("Pushing\u{2026}", op, push_notice(count, &to), cx);
+        self.pushed(op, push_notice(count, &to), cx);
     }
 
     fn notify_update(&self, count: usize, rebase: bool, cx: &mut Context<Self>) {
@@ -775,6 +777,13 @@ impl Git {
         if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
             overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
         }
+    }
+
+    fn pushed(&mut self, op: RemoteOp, notice: String, cx: &mut Context<Self>) {
+        self.remote_tracked("Pushing\u{2026}", op, false, cx, move |this, _, cx| {
+            this.done(notice, cx);
+            cx.emit(GitEvent::Pushed);
+        });
     }
 
     fn remote(&mut self, label: &str, op: RemoteOp, notice: String, cx: &mut Context<Self>) {
