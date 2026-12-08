@@ -409,12 +409,11 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let before = v.lens.rows.borrow().clone();
             let mut rows = Vec::new();
             for t in &answer.targets {
-                let usages = v
-                    .lens
-                    .counts
-                    .get(&key(t))
-                    .copied()
-                    .or_else(|| before.iter().find(|r| r.at == t.at && r.name == t.name).and_then(|r| r.usages));
+                // Counts read before usages were turned off are not shown either.
+                let count = usages.then(|| v.lens.counts.get(&key(t)).copied()).flatten();
+                let usages = count.or_else(|| {
+                    before.iter().find(|r| r.at == t.at && r.name == t.name).and_then(|r| r.usages.filter(|_| usages))
+                });
                 let author = blame.as_ref().and_then(|b| author_label(b, t.start as usize, t.end as usize));
                 if usages.is_none() && author.is_none() {
                     continue;
