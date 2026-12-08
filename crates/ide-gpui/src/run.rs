@@ -70,6 +70,16 @@ impl Job {
     }
 }
 
+/// The serial of the only online device, else why there is no way to choose one.
+fn single_device(found: Result<Vec<ide_android::AndroidDevice>, String>) -> Result<String, String> {
+    let online: Vec<String> = found?.into_iter().filter(|d| d.is_online()).map(|d| d.serial).collect();
+    match online.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err("No Android device is connected. Connect one, or choose it in Logcat or the Device field.".into()),
+        _ => Err("More than one Android device is connected: choose one in Logcat or the Device field.".into()),
+    }
+}
+
 pub struct Run {
     workspace: WeakEntity<Workspace>,
     backend: Backend,
@@ -586,7 +596,6 @@ impl Run {
     }
 
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
-        let config = self.for_device(config, cx);
         if !self.trusted(cx) {
             self.message = Some(RESTRICTED.into());
             self.tell(RESTRICTED.into(), cx);
@@ -786,7 +795,32 @@ impl Run {
         }
     }
 
-    fn launch(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+    /// Every start, rerun and restart ends here: an Android run gets its device now, or the one connected device.
+    fn launch(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
+        let config = self.for_device(config, cx);
+        if config.kind != "android" || config.env.contains_key("ANDROID_SERIAL") {
+            return self.launch_on(config, job, cx);
+        }
+        let found = cx.background_spawn(async { ide_android::devices().map_err(|e| e.message) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| match single_device(found) {
+                Ok(serial) => {
+                    let mut config = config;
+                    config.env.insert("ANDROID_SERIAL".into(), serial);
+                    this.launch_on(config, job, cx);
+                }
+                Err(why) => {
+                    this.tell(why, cx);
+                    job.finish(this, false, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn launch_on(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
         let config = testtree::with_reporting(config);
         let pty = config.extras.emulate_terminal;
         let id = Rc::new(Cell::new(None::<RunId>));
@@ -2962,6 +2996,23 @@ impl Render for ConfigForm {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_device_is_picked_only_when_exactly_one_is_online() {
+        let device = |serial: &str, state: &str| ide_android::AndroidDevice {
+            serial: serial.into(),
+            state: state.into(),
+            model: None,
+            product: None,
+            device: None,
+            transport_id: None,
+        };
+        let one = single_device(Ok(vec![device("a", "device"), device("b", "offline")]));
+        assert_eq!(one, Ok("a".to_owned()));
+        assert!(single_device(Ok(vec![])).is_err());
+        assert!(single_device(Ok(vec![device("a", "device"), device("b", "device")])).is_err());
+        assert_eq!(single_device(Err("no adb".into())), Err("no adb".to_owned()));
+    }
 
     #[test]
     fn every_kind_has_its_icon_in_the_table() {
