@@ -270,6 +270,58 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     })
 }
 
+/// Resolve Swift Packages / Update Swift Packages (`swift package resolve|update`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageOperation {
+    Resolve,
+    Update,
+}
+
+impl PackageOperation {
+    pub fn title(self) -> &'static str {
+        match self {
+            PackageOperation::Resolve => "Resolve Swift Packages",
+            PackageOperation::Update => "Update Swift Packages",
+        }
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            PackageOperation::Resolve => "resolve",
+            PackageOperation::Update => "update",
+        }
+    }
+}
+
+/// The manifest a package action runs on: `path` if it is a `Package.swift`, else the project
+/// root's one, if there is one.
+pub fn package_manifest(path: Option<&Path>, root: Option<&Path>) -> Option<PathBuf> {
+    let is_manifest = |p: &Path| p.file_name().is_some_and(|n| n == "Package.swift");
+    match path.filter(|p| is_manifest(p)) {
+        Some(p) => Some(p.to_path_buf()),
+        None => root.map(|r| r.join("Package.swift")).filter(|m| m.is_file()),
+    }
+}
+
+/// `swift package resolve|update` in the folder of `manifest`.
+pub fn package_command(operation: PackageOperation, manifest: &Path) -> Option<RunConfig> {
+    let dir = manifest.parent().filter(|_| manifest.file_name().is_some_and(|n| n == "Package.swift"))?;
+    Some(RunConfig {
+        id: format!("swiftpm:{}:{}", operation.command(), manifest.display()),
+        name: format!("swift package {}", operation.command()),
+        kind: "swiftpm".into(),
+        command: "swift".into(),
+        args: vec!["package".into(), operation.command().into()],
+        cwd: Some(dir.to_path_buf().into()),
+        env: Default::default(),
+        detected: true,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    })
+}
+
 /// The test library a `swift test` configuration debugs (`xctest` or `swift-testing`), and the XCTest selection.
 const TEST_LIBRARY: &str = "swiftTestLibrary";
 const XCTEST: &str = "swiftXCTest";
@@ -407,6 +459,27 @@ fn xcrun_find(tool: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_actions_run_in_the_manifests_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = root.join("Package.swift");
+        let source = root.join("Sources/App/main.swift");
+        assert_eq!(package_manifest(Some(&source), Some(root)), None);
+        std::fs::write(&manifest, "").unwrap();
+        assert_eq!(package_manifest(Some(&source), Some(root)), Some(manifest.clone()));
+        let nested = root.join("Tools/Package.swift");
+        assert_eq!(package_manifest(Some(&nested), Some(root)), Some(nested.clone()));
+        assert_eq!(package_manifest(None, None), None);
+
+        let c = package_command(PackageOperation::Update, &nested).unwrap();
+        assert_eq!((c.command.as_str(), c.args.join(" ")), ("swift", "package update".to_owned()));
+        assert_eq!(c.cwd.map(|p| p.0), Some(root.join("Tools")));
+        assert_eq!(c.name, "swift package update");
+        assert!(package_command(PackageOperation::Resolve, &source).is_none());
+        assert_eq!(PackageOperation::Resolve.title(), "Resolve Swift Packages");
+    }
 
     const SWIFT_TESTS: &str = include_str!("../../../fixtures/swiftpm-app/Tests/TallyTests/TallySwiftTests.swift");
     const XC_TESTS: &str = include_str!("../../../fixtures/swiftpm-app/Tests/TallyTests/TallyXCTests.swift");

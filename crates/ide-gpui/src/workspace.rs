@@ -551,6 +551,7 @@ impl Workspace {
                     let config = (**config).clone();
                     cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                 }
+                TreeEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
             }),
             cx.subscribe(&gitlab_share, |this, _, event: &crate::gitlab::share::Shared, cx| {
                 let url = event.0.clone();
@@ -696,6 +697,7 @@ impl Workspace {
                         let config = (**config).clone();
                         cx.defer(move |cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
                     }
+                    AreaEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
                     AreaEvent::Diff(path) => this.open_diff(path.clone(), cx),
                     AreaEvent::StageHunk(path, start, lines) => {
                         let (path, start, lines) = (path.clone(), *start, *lines);
@@ -1784,6 +1786,42 @@ impl Workspace {
         }
         self.schedule_session_save(cx);
         cx.notify();
+    }
+
+    /// Resolve or Update Swift Packages: `swift package resolve|update` in a Run tab, in the folder of
+    /// `path`, else of the active editor's `Package.swift`, else of the project's. When it ends, the run
+    /// configurations and External Libraries are read again.
+    pub fn swift_package(
+        &mut self,
+        operation: crate::swift::PackageOperation,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self.project.as_ref().map(|p| p.root.clone());
+        let path = path.or_else(|| self.editors.read(cx).active().map(|d| d.read(cx).path.clone()));
+        let config = crate::swift::package_manifest(path.as_deref(), root.as_deref())
+            .and_then(|manifest| crate::swift::package_command(operation, &manifest));
+        let Some(config) = config else {
+            return self.notify(
+                Level::Warning,
+                "No Package.swift found. Open a Package.swift, or a project with one in its root folder.",
+                cx,
+            );
+        };
+        self.show_tool(ToolId::Run, cx);
+        let (run, tree) = (self.run_bar.read(cx).run().clone(), self.tree.clone());
+        cx.defer(move |cx| {
+            run.update(cx, |r, cx| {
+                r.start_then(
+                    config,
+                    move |r, _, cx| {
+                        r.reload(cx);
+                        tree.update(cx, |t, cx| t.reload_libraries(cx));
+                    },
+                    cx,
+                )
+            })
+        });
     }
 
     pub fn notify(&mut self, level: Level, text: impl Into<String>, cx: &mut Context<Self>) {

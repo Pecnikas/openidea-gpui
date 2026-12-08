@@ -100,6 +100,8 @@ mod cmd {
     pub const GO_WORK_ADD: usize = 50;
     pub const COMPARE_DIRS: usize = 51;
     pub const COMPARE_WITH: usize = 52;
+    pub const SWIFT_RESOLVE: usize = 53;
+    pub const SWIFT_UPDATE: usize = 54;
     pub const LOCAL_HISTORY: usize = 38;
     pub const PUT_LABEL: usize = 39;
     pub const NEW_PACKAGE: usize = 100;
@@ -237,6 +239,8 @@ pub enum TreeEvent {
     Debug(Box<ide_run::RunConfig>),
     /// A `go mod` / `go work` command on this `go.mod` or `go.work`.
     GoModule(crate::golang::ModOp, PathBuf),
+    /// Resolve or Update Swift Packages on this `Package.swift`.
+    SwiftPackage(crate::swift::PackageOperation, PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1035,6 +1039,13 @@ impl Tree {
         matches!(self.menu, Some(Pop::Options(_)))
     }
 
+    /// Reads the library roots again once they were shown, after a build tool resolved dependencies.
+    pub fn reload_libraries(&mut self, cx: &mut Context<Self>) {
+        if self.libs.is_some() {
+            self.load_libs(cx);
+        }
+    }
+
     /// The library roots of the project, read off the UI thread.
     fn load_libs(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else { return };
@@ -1777,6 +1788,18 @@ impl Tree {
                 ],
             );
         }
+        if file && sel.first().is_some_and(|p| p.file_name().is_some_and(|n| n == "Package.swift")) {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(
+                at..at,
+                [
+                    MenuRow::item(SWIFT_RESOLVE, crate::swift::PackageOperation::Resolve.title()),
+                    MenuRow::item(SWIFT_UPDATE, crate::swift::PackageOperation::Update.title()),
+                    MenuRow::Sep,
+                ],
+            );
+        }
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
             let title = crate::targets::title(target);
             let at =
@@ -2024,6 +2047,16 @@ impl Tree {
                     if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
                 if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
                     cx.emit(TreeEvent::Run(Box::new(config)));
+                }
+            }
+            SWIFT_RESOLVE | SWIFT_UPDATE => {
+                if let Some(path) = paths.first() {
+                    let operation = if command == SWIFT_RESOLVE {
+                        crate::swift::PackageOperation::Resolve
+                    } else {
+                        crate::swift::PackageOperation::Update
+                    };
+                    cx.emit(TreeEvent::SwiftPackage(operation, path.clone()));
                 }
             }
             BOOKMARK => self.toggle_bookmark(cx),

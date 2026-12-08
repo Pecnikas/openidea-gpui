@@ -3086,6 +3086,8 @@ pub enum AreaEvent {
     StageHunk(PathBuf, u32, u32),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
+    /// Resolve or Update Swift Packages on this `Package.swift`.
+    SwiftPackage(crate::swift::PackageOperation, PathBuf),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3189,6 +3191,8 @@ mod cmd {
     pub const REOPEN: usize = 23;
     pub const REVEAL: usize = 24;
     pub const COPY_REFERENCE: usize = 25;
+    pub const SWIFT_RESOLVE: usize = 26;
+    pub const SWIFT_UPDATE: usize = 27;
     /// Rows of the File Color submenu: `COLOR + index`, then `CLEAR_COLOR`.
     pub const COLOR: usize = 30;
     pub const CLEAR_COLOR: usize = 37;
@@ -4593,6 +4597,13 @@ impl EditorArea {
         if !view.read(cx).is_dirty() {
             rows.push(Row::item(NEW_WINDOW, "Open in New Window"));
         }
+        if view.read(cx).path.file_name().is_some_and(|n| n == "Package.swift") {
+            rows.extend([
+                Row::Sep,
+                Row::item(SWIFT_RESOLVE, crate::swift::PackageOperation::Resolve.title()),
+                Row::item(SWIFT_UPDATE, crate::swift::PackageOperation::Update.title()),
+            ]);
+        }
         rows.extend([
             Row::Sep,
             Row::item(REOPEN, "Reopen Closed Tab").hint("\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
@@ -4673,6 +4684,8 @@ impl EditorArea {
             }
             REOPEN => self.reopen_closed(window, cx),
             REVEAL => cx.reveal_path(&path),
+            SWIFT_RESOLVE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Resolve, path)),
+            SWIFT_UPDATE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Update, path)),
             n @ COLOR..=CLEAR_COLOR => {
                 self.set_file_color(&path, crate::filecolor::NAMES.get(n - COLOR).map(|c| c.0), cx)
             }
