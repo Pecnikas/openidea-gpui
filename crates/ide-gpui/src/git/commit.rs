@@ -454,12 +454,15 @@ impl CommitPanel {
         let window_handle = window.window_handle();
         self.git.update(cx, |g, cx| {
             g.after_saving(
+                // Without unsaved editors this runs at once, inside this update: start once it is over.
                 move |_, cx| {
-                    window_handle
-                        .update(cx, |_, window, cx| {
-                            panel.update(cx, |p, cx| p.start_generation(window, cx)).ok();
-                        })
-                        .ok();
+                    cx.defer(move |cx| {
+                        window_handle
+                            .update(cx, |_, window, cx| {
+                                panel.update(cx, |p, cx| p.start_generation(window, cx)).ok();
+                            })
+                            .ok();
+                    })
                 },
                 cx,
             )

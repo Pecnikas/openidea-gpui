@@ -58,11 +58,20 @@ pub fn fit_patch(patch: &str, budget: usize, per_file: usize) -> String {
 
 /// The patch cut before each `diff --git` line.
 fn split_files(patch: &str) -> Vec<&str> {
-    let mut starts: Vec<usize> = patch.match_indices("diff --git ").map(|(at, _)| at).filter(|&at| at == 0 || patch.as_bytes()[at - 1] == b'\n').collect();
+    let mut starts: Vec<usize> = patch
+        .match_indices("diff --git ")
+        .map(|(at, _)| at)
+        .filter(|&at| at == 0 || patch.as_bytes()[at - 1] == b'\n')
+        .collect();
     if starts.first() != Some(&0) {
         starts.insert(0, 0);
     }
-    starts.iter().zip(starts.iter().skip(1).chain([&patch.len()])).map(|(&a, &b)| &patch[a..b]).filter(|f| !f.is_empty()).collect()
+    starts
+        .iter()
+        .zip(starts.iter().skip(1).chain([&patch.len()]))
+        .map(|(&a, &b)| &patch[a..b])
+        .filter(|f| !f.is_empty())
+        .collect()
 }
 
 /// What the agent is asked. Its first line is the task's title in the Agent window.
@@ -80,7 +89,11 @@ pub fn prompt(patch: &str, subject_limit: u32, recent_subjects: &[String], instr
     ];
     // The project's own conventions (Settings › Version Control › Commit) come before the style of recent commits.
     if !instructions.trim().is_empty() {
-        lines.extend([String::new(), "Follow these conventions for commit messages here:".into(), instructions.trim().into()]);
+        lines.extend([
+            String::new(),
+            "Follow these conventions for commit messages here:".into(),
+            instructions.trim().into(),
+        ]);
     }
     if !recent_subjects.is_empty() {
         lines.extend([String::new(), "Subjects of the latest commits here, for the style to follow:".into()]);
@@ -189,7 +202,10 @@ pub fn asking_choices(options: &[AgentConfigOption]) -> Vec<AgentConfigChoice> {
     }
     let by = |category: &str| options.iter().find(|o| o.category.as_deref() == Some(category));
     if let Some(permissions) = by("permissions")
-        && let Some(off) = permissions.values.iter().find(|v| v.value.eq_ignore_ascii_case("off") || v.value.eq_ignore_ascii_case("false"))
+        && let Some(off) = permissions
+            .values
+            .iter()
+            .find(|v| v.value.eq_ignore_ascii_case("off") || v.value.eq_ignore_ascii_case("false"))
     {
         out.push(AgentConfigChoice { id: permissions.id.clone(), value: off.value.clone() });
     }
@@ -212,7 +228,8 @@ pub struct CommitAgent {
 fn choice(options: &[AgentConfigOption], category: &str, wanted: &str) -> Option<AgentConfigChoice> {
     let option = options.iter().find(|o| o.category.as_deref() == Some(category))?;
     let offered = |v: &str| option.values.iter().any(|x| x.value == v);
-    let value = Some(wanted).filter(|w| !w.is_empty() && offered(w)).or(option.current.as_deref().filter(|c| offered(c)))?;
+    let value =
+        Some(wanted).filter(|w| !w.is_empty() && offered(w)).or(option.current.as_deref().filter(|c| offered(c)))?;
     Some(AgentConfigChoice { id: option.id.clone(), value: value.to_owned() })
 }
 
@@ -233,7 +250,8 @@ pub fn pick_agent(
     draft: Option<&str>,
     settings: &CommitSettings,
 ) -> Option<CommitAgent> {
-    let chosen = Some(settings.agent.as_str()).filter(|a| !a.is_empty()).and_then(|a| installed.iter().find(|p| p.0 == a));
+    let chosen =
+        Some(settings.agent.as_str()).filter(|a| !a.is_empty()).and_then(|a| installed.iter().find(|p| p.0 == a));
     let latest = tasks
         .iter()
         .filter(|t| chosen.map_or_else(|| installed.iter().any(|p| p.0 == t.provider), |c| c.0 == t.provider))
@@ -258,7 +276,12 @@ pub fn pick_agent(
 }
 
 /// What Commit would commit now, one patch per repository: the ticked files (`include`), or the index as it is.
-pub async fn pending_patch(host: &Host, window: &str, roots: &[PathBuf], include: Option<Vec<PathBuf>>) -> IdeResult<String> {
+pub async fn pending_patch(
+    host: &Host,
+    window: &str,
+    roots: &[PathBuf],
+    include: Option<Vec<PathBuf>>,
+) -> IdeResult<String> {
     let status = ops::vcs::vcs_status(host, window).await?;
     let files: Vec<PathBuf> = match &include {
         Some(include) => include.clone(),
@@ -276,7 +299,9 @@ pub async fn pending_patch(host: &Host, window: &str, roots: &[PathBuf], include
         if include.is_some() {
             let own: Vec<FileStatus> = status
                 .iter()
-                .filter(|c| roots.len() < 2 || submodules::owner_of(roots, &c.path.0) == root.as_ref().or(roots.first()))
+                .filter(|c| {
+                    roots.len() < 2 || submodules::owner_of(roots, &c.path.0) == root.as_ref().or(roots.first())
+                })
                 .cloned()
                 .collect();
             super::plan_ticked(&own, &files, &mut options);
@@ -310,7 +335,12 @@ fn failed(message: impl Into<String>) -> IdeError {
 
 /// Asks the agent for the message of the commit being prepared. The task is cancelled if still busy and deleted
 /// in every case; `cancel` stops the wait.
-pub async fn generate(host: std::sync::Arc<Host>, window: std::sync::Arc<str>, request: Request, cancel: CancellationToken) -> IdeResult<String> {
+pub async fn generate(
+    host: std::sync::Arc<Host>,
+    window: std::sync::Arc<str>,
+    request: Request,
+    cancel: CancellationToken,
+) -> IdeResult<String> {
     let patch = pending_patch(&host, &window, &request.roots, request.include.clone()).await?;
     if patch.trim().is_empty() {
         return Err(IdeError::invalid("No changes to describe: include changes in the commit first."));
@@ -319,9 +349,14 @@ pub async fn generate(host: std::sync::Arc<Host>, window: std::sync::Arc<str>, r
     let providers = ops::agent::agent_providers(&host, &window).await?;
     let (tx, mut events) = futures::channel::mpsc::unbounded::<AgentEvent>();
     let subscriber = format!("{window}#commit-message");
-    let tasks = ops::agent::agent_subscribe(&host, &window, Channel::new(move |e| {
-        tx.unbounded_send(e).ok();
-    }), subscriber.clone())?;
+    let tasks = ops::agent::agent_subscribe(
+        &host,
+        &window,
+        Channel::new(move |e| {
+            tx.unbounded_send(e).ok();
+        }),
+        subscriber.clone(),
+    )?;
     let result = async {
         let past: Vec<PastTask> = tasks
             .iter()
@@ -463,21 +498,26 @@ mod tests {
 
     #[test]
     fn a_task_asks_before_it_acts() {
-        let claude = [option("mode", "mode", "bypassPermissions", &["default", "acceptEdits", "plan", "bypassPermissions"])];
+        let claude =
+            [option("mode", "mode", "bypassPermissions", &["default", "acceptEdits", "plan", "bypassPermissions"])];
         assert_eq!(asking_choices(&claude), [AgentConfigChoice { id: "mode".into(), value: "default".into() }]);
         let codex = [option("mode", "mode", "full-access", &["auto", "read-only", "full-access"])];
         assert_eq!(asking_choices(&codex)[0].value, "read-only");
-        let other = [option("perm", "permissions", "on", &["on", "off"]), option("ap", "approval", "never", &["never", "ask"])];
+        let other =
+            [option("perm", "permissions", "on", &["on", "off"]), option("ap", "approval", "never", &["never", "ask"])];
         let got: Vec<_> = asking_choices(&other).into_iter().map(|c| c.value).collect();
         assert_eq!(got, ["off", "ask"]);
     }
 
     #[test]
     fn the_agent_is_the_latest_tasks_unless_settings_choose_one() {
-        let defaults = [option("model", "model", "m1", &["m1", "m2"]), option("effort", "thought_level", "low", &["low", "high"])];
+        let defaults =
+            [option("model", "model", "m1", &["m1", "m2"]), option("effort", "thought_level", "low", &["low", "high"])];
         let installed = [("a", defaults.as_slice()), ("b", defaults.as_slice())];
         let settings = CommitSettings::default();
-        let pick = |tasks: &[PastTask], draft, settings: &CommitSettings| pick_agent(tasks, &installed, draft, settings).unwrap();
+        let pick = |tasks: &[PastTask], draft, settings: &CommitSettings| {
+            pick_agent(tasks, &installed, draft, settings).unwrap()
+        };
         assert_eq!(pick(&[], Some("b"), &settings).provider, "b");
         assert_eq!(pick(&[], Some("gone"), &settings).provider, "a", "the draft's agent is not installed");
         let on_m2 = [option("model", "model", "m2", &["m1", "m2"])];
@@ -487,8 +527,17 @@ mod tests {
             PastTask { provider: "uninstalled", updated_ms: 3.0, config: &defaults },
         ];
         let picked = pick(&tasks, Some("a"), &settings);
-        assert_eq!((picked.provider.as_str(), picked.config[0].value.as_str()), ("b", "m2"), "the latest task, on its model");
-        let chosen = CommitSettings { agent: "a".into(), agent_model: "m2".into(), agent_effort: "high".into(), ..Default::default() };
+        assert_eq!(
+            (picked.provider.as_str(), picked.config[0].value.as_str()),
+            ("b", "m2"),
+            "the latest task, on its model"
+        );
+        let chosen = CommitSettings {
+            agent: "a".into(),
+            agent_model: "m2".into(),
+            agent_effort: "high".into(),
+            ..Default::default()
+        };
         let picked = pick(&tasks, None, &chosen);
         let values: Vec<_> = picked.config.iter().map(|c| c.value.as_str()).collect();
         assert_eq!((picked.provider.as_str(), values.as_slice()), ("a", ["m2", "high"].as_slice()));

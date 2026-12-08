@@ -2097,6 +2097,7 @@ fn generate_commit_message_fills_the_message_box_and_leaves_no_task(cx: &mut Tes
     let prompts = a.received("session/prompt");
     let text = prompts[0]["params"]["prompt"][0]["text"].as_str().unwrap().to_owned();
     assert!(text.starts_with("Write a commit message\n") && text.contains("+More notes."), "{text}");
+    // The Agent window's own session reads the agent's settings; the commit message's is the one not kept.
     let sessions = a.received("session/new");
-    assert_eq!(sessions[0]["params"]["_meta"]["openidea"]["ephemeral"], true, "{sessions:?}");
+    assert_eq!(sessions.last().unwrap()["params"]["_meta"]["openidea"]["ephemeral"], true, "{sessions:?}");
 }
