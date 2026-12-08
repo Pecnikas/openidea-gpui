@@ -497,7 +497,7 @@ impl Workspace {
         let git = cx.new(|cx| Git::new(weak.clone(), backend.clone(), cx));
         let sync_dialog = cx.new(|cx| SyncDialog::new(git.clone(), window, cx));
         let conflicts = cx.new(|cx| ConflictsDialog::new(git.clone(), cx));
-        let gitlab = cx.new(|cx| crate::gitlab::GitLab::new(backend.clone(), cx));
+        let gitlab = cx.new(|cx| crate::gitlab::GitLab::new(backend.clone(), editors.clone(), cx));
         let gitlab_accounts =
             cx.new(|cx| crate::gitlab::accounts::AccountsDialog::new(gitlab.clone(), overlay.clone(), window, cx));
         let gitlab_clone = cx.new(|cx| crate::gitlab::clone::CloneDialog::new(gitlab.clone(), window, cx));
@@ -3744,6 +3744,7 @@ impl Workspace {
                             p.choose(None, cx);
                             p.set_settings(&servers, cx);
                         });
+                        this.gitlab.update(cx, |g, cx| g.reload(cx));
                         this.restore_session(&root, window, cx);
                         // As in IDEA, a Gradle project shows the Gradle stripe button.
                         if crate::backend::is_gradle(&root) {
@@ -3844,6 +3845,7 @@ impl Workspace {
                     }
                     // The build model is read for a trusted project only.
                     this.gradle.update(cx, |g, cx| g.trusted(cx));
+                    this.gitlab.update(cx, |g, cx| g.reload(cx));
                     cx.notify();
                 }
                 Err(e) => this.notify(Level::Error, format!("Cannot trust the project: {}", e.message), cx),

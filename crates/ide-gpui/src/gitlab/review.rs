@@ -196,8 +196,8 @@ impl Review {
         self.write(task, if resolved { "Thread resolved" } else { "Thread reopened" }, |_| {}, cx);
     }
 
-    /// Replaces the commented lines of the file in the working tree with the suggestion. The
-    /// merge request's branch has to be checked out.
+    /// Replaces the commented lines of the file in the working tree with the suggestion, after
+    /// saving the open tabs. The merge request's head has to be checked out.
     pub fn apply_suggestion(&mut self, note: &Note, suggestion: Suggestion, cx: &mut Context<Self>) {
         let Some(pos) = note.position.clone() else { return };
         let (Some(path), Some(line)) = (pos.new_path.clone(), pos.new_line) else {
@@ -205,9 +205,38 @@ impl Review {
             cx.notify();
             return;
         };
-        let branch = self.mr.source_branch.clone();
+        let Some(head_sha) = self.mr.diff_refs.as_ref().map(|r| r.head_sha.clone()) else {
+            self.error = Some("The merge request has no diff yet".into());
+            cx.notify();
+            return;
+        };
+        let note_sha = pos.head_sha.clone();
+        let editors = self.gitlab.read(cx).editors.clone();
+        if editors.read(cx).dirty(cx).is_empty() {
+            return self.apply_saved(head_sha, note_sha, path, line, suggestion, cx);
+        }
+        let review = cx.entity();
+        editors.update(cx, |a, cx| {
+            a.save_all_then(
+                move |_, cx| {
+                    review.update(cx, |this, cx| this.apply_saved(head_sha, note_sha, path, line, suggestion, cx));
+                },
+                cx,
+            )
+        });
+    }
+
+    fn apply_saved(
+        &mut self,
+        head_sha: String,
+        note_sha: String,
+        path: String,
+        line: u32,
+        suggestion: Suggestion,
+        cx: &mut Context<Self>,
+    ) {
         let task = self.gitlab.read(cx).backend.call_trusted(cx, move |host, w| async move {
-            ide_host::gitlab::apply_suggestion(&host, &w, branch, path, line, suggestion).await
+            ide_host::gitlab::apply_suggestion(&host, &w, head_sha, note_sha, path, line, suggestion).await
         });
         self.tasks.push(cx.spawn(async move |this, cx| {
             let result = task.await;

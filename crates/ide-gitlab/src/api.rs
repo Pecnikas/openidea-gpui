@@ -488,7 +488,7 @@ pub fn draft_title(title: &str, draft: bool) -> String {
     loop {
         let before = bare;
         for p in DRAFT_PREFIXES {
-            if bare.len() >= p.len() && bare[..p.len()].eq_ignore_ascii_case(p) {
+            if bare.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)) {
                 bare = bare[p.len()..].trim_start();
             }
         }
@@ -555,6 +555,7 @@ mod tests {
         assert_eq!(draft_title("draft: [Draft] WIP: Fix it", false), "Fix it");
         assert_eq!(draft_title("(Draft) Fix it", false), "Fix it");
         assert_eq!(draft_title("Drafting docs", false), "Drafting docs");
+        assert_eq!(draft_title("修复登录", true), "Draft: 修复登录");
     }
 
     #[test]

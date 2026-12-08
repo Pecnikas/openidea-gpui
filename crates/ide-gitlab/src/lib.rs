@@ -25,7 +25,7 @@ pub use links::{RefKind, Reference, find_references, reference_project, referenc
 pub use model::*;
 pub use remote::{GitLabRemote, parse_remote, project_web_url};
 pub use review::{LinePair, file_patch, line_pair, position_for};
-pub use suggestion::{Suggestion, apply_suggestion, parse_suggestions};
+pub use suggestion::{Suggestion, apply_reviewed_suggestion, apply_suggestion, parse_suggestions};
 pub use trace::{AnsiColor, TraceLine, TraceSpan, parse_trace};
 
 /// gitlab.com, the server an account gets when none is typed.

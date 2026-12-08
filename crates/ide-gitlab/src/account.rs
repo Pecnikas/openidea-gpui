@@ -101,7 +101,7 @@ impl AccountList {
 
 /// The account for a project with `remotes` (`(name, url)`, `origin` preferred): the
 /// project's own choice (`project_account`, if it still exists and its server serves a
-/// remote), else an account whose server serves a remote, the default account first.
+/// remote), else an account whose server serves a remote (the earlier remote first, the default account breaking ties).
 pub fn pick_account<'a>(
     list: &'a AccountList,
     remotes: &[(String, String)],
@@ -120,7 +120,7 @@ pub fn pick_account<'a>(
     }
     let mut candidates: Vec<&Account> = list.accounts.iter().collect();
     candidates.sort_by_key(|a| list.default_account.as_deref() != Some(a.id.as_str()));
-    candidates.into_iter().find_map(|a| serves(a).map(|r| (a, r)))
+    parsed.iter().find_map(|remote| candidates.iter().find_map(|a| remote.relative_to(&a.server).map(|r| (*a, r))))
 }
 
 #[cfg(test)]
@@ -173,6 +173,16 @@ mod tests {
         assert_eq!((a.id.as_str(), remote.path.as_str()), ("b", "me/x"));
         assert_eq!(pick_account(&list, &rs, Some("a")).unwrap().0.id, "a");
         assert_eq!(pick_account(&list, &rs, Some("gone")).unwrap().0.id, "b");
+    }
+
+    #[test]
+    fn the_remote_order_beats_the_default_account() {
+        let list = AccountList {
+            accounts: vec![account("com", "https://gitlab.com"), account("corp", "https://git.corp.example")],
+            default_account: Some("com".into()),
+        };
+        let rs = remotes(&[("origin", "git@git.corp.example:team/x.git"), ("mirror", "git@gitlab.com:me/x.git")]);
+        assert_eq!(pick_account(&list, &rs, None).unwrap().0.id, "corp");
     }
 
     #[test]

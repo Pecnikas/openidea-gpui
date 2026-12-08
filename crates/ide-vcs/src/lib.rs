@@ -1238,6 +1238,12 @@ pub fn init(dir: &Path) -> IdeResult<()> {
     cli::run(dir, &["init", "-q"], None).map(|_| ())
 }
 
+/// Whether git knows who would author a commit made in `dir` (`git var GIT_COMMITTER_IDENT`).
+pub fn committer_identity_known(dir: &Path) -> bool {
+    let _scope = ExecutionScope::enter_with(true, opening_git_executable());
+    cli::run_raw(dir, &["var", "GIT_COMMITTER_IDENT"], None).is_ok_and(|o| o.code == Some(0))
+}
+
 /// Line hunks of `new_text` against `old_text` (CRLF-normalised, Histogram diff), in the
 /// order [`build_partial_patch`] indexes them.
 pub fn diff_hunks(old_text: &str, new_text: &str) -> Vec<LineHunk> {
