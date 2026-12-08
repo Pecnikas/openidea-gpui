@@ -553,3 +553,159 @@ fn without_clangd_switch_header_source_and_related_symbol_find_files_of_the_same
         o.read_with(cx, |o, _| o.log().iter().any(|n| n.text == "No header or source file found"))
     });
 }
+
+const TESTS_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)
+project(checks CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+find_package(GTest REQUIRED)
+find_package(Catch2 3 REQUIRED)
+add_executable(gt gt.cpp)
+target_link_libraries(gt GTest::gtest_main)
+include(GoogleTest)
+gtest_discover_tests(gt)
+add_executable(ct ct.cpp)
+target_link_libraries(ct Catch2::Catch2WithMain)
+include(Catch)
+catch_discover_tests(ct)
+";
+
+const GT: &[u8] = b"#include <gtest/gtest.h>
+
+TEST(Math, Adds) { EXPECT_EQ(1 + 1, 2); }
+
+TEST(Math, Fails) {
+    std::puts(\"printed by the test\");
+    EXPECT_EQ(1 + 1, 3);
+}
+
+TEST(Math, Skips) { GTEST_SKIP() << \"later\"; }
+";
+
+const CT: &[u8] = b"#include <catch2/catch_test_macros.hpp>
+
+TEST_CASE(\"adds, with [brackets]\") { REQUIRE(1 + 1 == 2); }
+
+TEST_CASE(\"fails\") {
+    int x = 1;
+    CHECK(x == 2);
+}
+";
+
+fn double_click(rig: &mut Rig, selector: String) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    let at =
+        rig.cx.debug_bounds(Box::leak(selector.clone().into_boxed_str())).unwrap_or_else(|| panic!("no {selector}"));
+    for click_count in [1, 2] {
+        let position = at.center();
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+        rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count });
+    }
+    rig.cx.run_until_parked();
+}
+
+/// Starts `config` and waits for its run to end; the tab it ran in (the one whose command line has its arguments).
+fn run_to_end(rig: &mut Rig, config: RunConfig) -> usize {
+    let run = run(rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
+    let (r, name) = (run.clone(), config.name.clone());
+    let mut tab = None;
+    until(rig, &format!("{name} to end"), |cx| {
+        r.read_with(cx, |r, cx| {
+            tab = (0..r.tab_count()).rev().find(|&t| {
+                let first = r.view(t).map(|v| v.read(cx).text()).unwrap_or_default();
+                let first = first.lines().next().unwrap_or_default().to_owned();
+                r.tab_name(t) == Some(name.as_str()) && config.args.iter().all(|a| first.contains(a.as_str()))
+            });
+            tab.is_some_and(|t| r.exit_code(t).is_some())
+        })
+    });
+    tab.unwrap()
+}
+
+fn panel_of(rig: &Rig, tab: usize) -> Entity<ide_gpui::testtree::TestPanel> {
+    run(rig).read_with(&rig.cx, |r, _| r.tests(tab).cloned().expect("a test tree"))
+}
+
+fn path(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| (*n).to_owned()).collect()
+}
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler, GoogleTest and Catch2"]
+fn googletest_catch2_and_ctest_runs_fill_the_test_tree_and_rerun_the_failed_test(cx: &mut TestAppContext) {
+    use ide_gpui::testtree::Status::{Failed, Passed};
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", TESTS_CMAKE), ("gt.cpp", GT), ("ct.cpp", CT)]);
+    let root = rig.project().canonicalize().unwrap();
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    let gt = wait_config(&mut rig, "cmake-application", "gt");
+    assert_eq!(gt.extras.test_runner.as_deref(), Some("gtest"));
+
+    // GoogleTest: suites and tests with their states, and the failure's output.
+    let tab = run_to_end(&mut rig, gt.clone());
+    let panel = panel_of(&rig, tab);
+    let p = panel.clone();
+    until(&mut rig, "the GoogleTest results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let state = |rig: &Rig, panel: &Entity<ide_gpui::testtree::TestPanel>, names: &[&str]| {
+        panel.read_with(&rig.cx, |p, _| p.state_of(&path(names)))
+    };
+    assert_eq!(state(&rig, &panel, &["Math", "Adds"]), Some(Passed));
+    assert_eq!(state(&rig, &panel, &["Math", "Fails"]), Some(Failed));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (1, 1, 1));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select_name("Fails", cx)));
+    let output = panel.read_with(&rig.cx, |p, _| p.selected_output()).unwrap_or_default();
+    assert!(output.iter().any(|l| l == "printed by the test"), "{output:?}");
+
+    // The failed test opens its assertion.
+    rig.cx.run_until_parked();
+    double_click(&mut rig, "test-row-Fails".into());
+    let file = root.join("gt.cpp");
+    let (ws, f) = (rig.ws.clone(), file.clone());
+    until(&mut rig, "the assertion", move |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == f))
+    });
+    assert_eq!(caret_line(&rig), Some((file, 7)));
+
+    // Rerun Failed Tests runs that test only.
+    let failed = panel.read_with(&rig.cx, |p, _| p.failed());
+    assert_eq!(failed, [path(&["Math", "Fails"])]);
+    let again = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(gt.clone()), &failed).unwrap();
+    assert!(again.args.iter().any(|a| a == "--gtest_filter=Math.Fails"), "{:?}", again.args);
+    let tab = run_to_end(&mut rig, again);
+    let text = run_text(&rig, tab);
+    assert!(text.contains("[ RUN      ] Math.Fails") && !text.contains("Math.Adds"), "{text}");
+    let panel = panel_of(&rig, tab);
+    let p = panel.clone();
+    until(&mut rig, "the rerun's result", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 0);
+
+    // Catch2, through its TeamCity reporter.
+    let ct = wait_config(&mut rig, "cmake-application", "ct");
+    assert_eq!(ct.extras.test_runner.as_deref(), Some("catch2"));
+    let tab = run_to_end(&mut rig, ct);
+    let panel = panel_of(&rig, tab);
+    let p = panel.clone();
+    until(&mut rig, "the Catch2 results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    assert_eq!(state(&rig, &panel, &["adds, with [brackets]"]), Some(Passed));
+    assert_eq!(state(&rig, &panel, &["fails"]), Some(Failed));
+    assert!(!run_text(&rig, tab).is_empty());
+
+    // CTest: a leaf per registered test.
+    let ctest = wait_config(&mut rig, "cmake", "CTest");
+    let tab = run_to_end(&mut rig, ctest);
+    let panel = panel_of(&rig, tab);
+    let p = panel.clone();
+    until(&mut rig, "the CTest results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 2));
+    for (names, want) in [
+        (&["Math.Adds"][..], Passed),
+        (&["Math.Fails"], Failed),
+        (&["adds, with [brackets]"], Passed),
+        (&["fails"], Failed),
+    ] {
+        assert_eq!(state(&rig, &panel, names), Some(want), "{names:?}");
+    }
+    let skipped = panel.read_with(&rig.cx, |p, _| p.counts().skipped);
+    assert_eq!(skipped, 1, "Math.Skips");
+}
