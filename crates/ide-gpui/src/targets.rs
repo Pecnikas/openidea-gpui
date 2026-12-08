@@ -785,9 +785,10 @@ pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
     })
 }
 
-/// Whether the target can be debugged: rustdoc builds and runs a doctest itself, without an executable to debug.
+/// Whether the target can be debugged: rustdoc builds and runs a doctest itself, and `go generate` runs commands, without
+/// an executable to debug.
 pub fn debuggable(t: &Target) -> bool {
-    t.kind != Kind::Doctest
+    !matches!(t.kind, Kind::Doctest | Kind::Generate)
 }
 
 /// The project's wrapper script when it has one, as the detected build configurations do (`ide-run` `wrapper`).
@@ -1256,6 +1257,8 @@ pub mod inner {
         let config = config(&found[1], file, "src/lib.rs").unwrap();
         assert_eq!(config.args, ["test", "--doc", "--", "Inv::new (line 15)"]);
         assert!(config.is_test && !debuggable(&found[1]));
+        let target = |kind| Target { kind, ..found[1].clone() };
+        assert!(!debuggable(&target(Kind::Generate)) && debuggable(&target(Kind::Main)));
         assert_eq!(title(&found[0]), "Run doctest 'price (line 5)'");
     }
 
