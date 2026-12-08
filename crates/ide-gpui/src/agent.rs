@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod organize;
 pub mod recovery;
 pub mod replies;
+pub mod skills;
 pub mod status;
 pub mod tab;
 mod tasklist;
@@ -303,6 +304,9 @@ pub struct AgentPanel {
     pub settings: Option<mcp::SettingsTab>,
     pub agents: Option<agents::AgentsPage>,
     _agents_search: Option<Subscription>,
+    /// Agent Settings › Skills, while it is open.
+    pub skills_page: Option<skills::SkillsPage>,
+    _skills_search: Option<Subscription>,
     pub mcp: Option<mcp::McpPage>,
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
@@ -421,6 +425,8 @@ impl AgentPanel {
             settings: None,
             agents: None,
             _agents_search: None,
+            skills_page: None,
+            _skills_search: None,
             mcp: None,
             rules: None,
             import: None,
@@ -1035,13 +1041,20 @@ impl AgentPanel {
         }
     }
 
-    /// Turns a skill off for the session, or back on.
+    /// Turns a skill off for the session, or back on in the mode its settings give it.
     pub fn toggle_skill(&mut self, name: &str, cx: &mut Context<Self>) {
-        let base = self.skills.iter().flatten().find(|s| s.skill.name == name).map(|s| s.mode).unwrap_or_default();
-        let mut overrides = self.skill_overrides();
-        let now = overrides.get(name).copied().unwrap_or(base);
-        let next = if now == AgentSkillMode::Off { AgentSkillMode::Auto } else { AgentSkillMode::Off };
-        overrides.insert(name.to_owned(), next);
+        let Some(state) = self.skills.iter().flatten().find(|s| s.skill.name == name).cloned() else { return };
+        let current = self.skill_overrides();
+        let (mode, _, locked) = skills::session_mode(&state, &current);
+        if locked {
+            return;
+        }
+        let overrides = skills::next_skill_overrides(&current, name, state.mode, mode == AgentSkillMode::Off);
+        self.set_skill_overrides(overrides, cx);
+    }
+
+    /// Sets the session's skill overrides: on the selected task, or for the next new task.
+    pub fn set_skill_overrides(&mut self, overrides: BTreeMap<String, AgentSkillMode>, cx: &mut Context<Self>) {
         match self.selected.clone() {
             Some(task) => {
                 let call = self.backend.call(cx, move |host, w| async move {
@@ -1125,21 +1138,63 @@ impl AgentPanel {
                 }
                 Some(skills) => {
                     let overrides = self.skill_overrides();
-                    skills
-                        .iter()
-                        .map(|s| {
-                            let mode = overrides.get(&s.skill.name).copied().unwrap_or(s.mode);
+                    let mut rows = Vec::new();
+                    for &(source, label, paths) in &skills::GROUPS {
+                        let items: Vec<&AgentSkillState> = skills.iter().filter(|s| s.skill.source == source).collect();
+                        if items.is_empty() {
+                            continue;
+                        }
+                        rows.push(
+                            div()
+                                .px_2()
+                                .pt_1()
+                                .text_size(metrics::FS_SMALL)
+                                .text_color(p.fg_muted)
+                                .child(label)
+                                .id(SharedString::from(format!("agent-skill-group-{label}-{paths}")))
+                                .tooltip(theme::tooltip(paths.to_owned()))
+                                .into_any_element(),
+                        );
+                        rows.extend(items.into_iter().map(|s| {
+                            let (mode, overridden, locked) = skills::session_mode(s, &overrides);
                             let name = s.skill.name.clone();
-                            let detail = match mode {
+                            let mut detail = match mode {
                                 AgentSkillMode::Auto => "Auto",
                                 AgentSkillMode::SlashOnly => "/Slash",
-                                AgentSkillMode::Off => "Off",
-                            };
-                            row(format!("agent-skill-{name}"), name.clone(), detail.into(), mode != AgentSkillMode::Off)
-                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_skill(&name, cx)))
+                                AgentSkillMode::Off => "",
+                            }
+                            .to_owned();
+                            if overridden {
+                                detail =
+                                    if detail.is_empty() { "Session".into() } else { format!("{detail} · Session") };
+                            }
+                            if locked {
+                                detail = "Untrusted".into();
+                            }
+                            row(format!("agent-skill-{name}"), name.clone(), detail, mode != AgentSkillMode::Off)
+                                .when(locked, |d| d.opacity(0.5))
+                                .when(!locked, |d| {
+                                    d.on_click(cx.listener(move |this, _, _, cx| this.toggle_skill(&name, cx)))
+                                })
                                 .into_any_element()
-                        })
-                        .collect()
+                        }));
+                    }
+                    if !overrides.is_empty() {
+                        rows.push(
+                            row("agent-skill-reset".into(), "Reset to Settings".into(), String::new(), false)
+                                .on_click(cx.listener(|this, _, _, cx| this.set_skill_overrides(BTreeMap::new(), cx)))
+                                .into_any_element(),
+                        );
+                    }
+                    rows.push(
+                        row("agent-skill-settings".into(), "Skills\u{2026}".into(), String::new(), false)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.picker = None;
+                                this.open_settings(mcp::SettingsTab::Skills, window, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                    rows
                 }
             },
             Some(Picker::Memory) => match &self.memory {

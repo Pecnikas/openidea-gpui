@@ -14,6 +14,7 @@ use gpui_kit::{
     px,
 };
 use ide_agent::{AgentEntry, AgentStatus, AgentToolStatus};
+use ide_core::settings::AgentSkillMode;
 use ide_gpui::agent::AgentPanel;
 use ide_gpui::workspace::{ToolId, Workspace};
 use rig::{AgentRig, agent_rig, click, pending_permission, replies, until};
@@ -1448,4 +1449,109 @@ fn registry_agents_are_installed_and_removed(cx: &mut TestAppContext) {
     click(a.cx(), "agent-settings");
     click(a.cx(), "agent-provider");
     assert!(!rig::shown(a.cx(), "agent-provider-fake-registry-agent"));
+}
+
+/// #261: Agent Settings › Skills lists the project's skill, sets it Off in the workspace's settings, and opens its
+/// SKILL.md; the composer's picker turns it back on for the session; Install Skill… installs one from a local source
+/// after its scan warnings are reviewed, and the list shows it.
+#[gpui_kit::test]
+fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppContext) {
+    let skill = b"---\nname: demo\ndescription: A demo skill\n---\nSay hello.\n";
+    let mut a = agent_rig(cx, &[(".agents/skills/demo/SKILL.md", skill)], false);
+    let dir = a.rig.dir.path().to_path_buf();
+    let repo = dir.join("source/acme/skills/helper");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("SKILL.md"), "---\nname: helper\ndescription: Helps out\n---\nRun the script.\n").unwrap();
+    std::fs::write(repo.join("scripts/run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    std::fs::set_permissions(repo.join("scripts/run.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    ide_agent::skill_installer::use_local_source(Some(dir.join("source")));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ide_agent::skill_installer::use_local_source(None);
+        }
+    }
+    let _reset = Reset;
+    let mode = |a: &AgentRig, name: &str| {
+        a.read(|p, _| {
+            p.skills_page
+                .as_ref()
+                .and_then(|g| g.skills.as_ref())
+                .and_then(|s| s.as_ref().ok())
+                .and_then(|s| s.iter().find(|s| s.skill.name == name).map(|s| s.mode))
+        })
+    };
+
+    // The project's skill is listed under Workspace.
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-settings-tab-skills");
+    a.wait("the skills", |p| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_)))));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-skills-group-workspace"));
+    assert!(rig::shown(a.cx(), "agent-skills-skill-demo"));
+    assert_eq!(mode(&a, "demo"), Some(AgentSkillMode::Auto));
+
+    // Off, written to the workspace's settings, and still Off when the page is opened again.
+    click(a.cx(), "agent-skills-expand-demo");
+    click(a.cx(), "agent-skills-scope-demo-workspace");
+    click(a.cx(), "agent-skills-mode-demo-off");
+    a.wait("the mode", |p| {
+        p.skills_page
+            .as_ref()
+            .and_then(|g| g.skills.as_ref())
+            .and_then(|s| s.as_ref().ok())
+            .is_some_and(|s| s.iter().any(|s| s.skill.name == "demo" && s.mode == AgentSkillMode::Off))
+    });
+    let settings = std::fs::read_to_string(a.rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains(r#"demo = { mode = "off" }"#), "{settings}");
+    click(a.cx(), "agent-settings-tab-agents");
+    click(a.cx(), "agent-settings-tab-skills");
+    a.wait("the skills again", |p| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_)))));
+    assert_eq!(mode(&a, "demo"), Some(AgentSkillMode::Off));
+
+    // Open SKILL.md (the details stay open across tabs) opens it in an editor tab.
+    click(a.cx(), "agent-skills-open-demo");
+    let ws = a.rig.ws.clone();
+    a.rig.until("the SKILL.md tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+
+    // Install Skill…: the local source's one skill is previewed; its executable script must be reviewed first.
+    click(a.cx(), "agent-skills-install");
+    click(a.cx(), "agent-skills-install-source");
+    a.cx().simulate_input("acme/skills");
+    click(a.cx(), "agent-skills-install-fetch");
+    a.wait("the preview", |p| {
+        p.skills_page.as_ref().and_then(|g| g.install.as_ref()).is_some_and(|f| matches!(f.preview, Some(Some(_))))
+    });
+    let preview = a.read(|p, _| match &p.skills_page.as_ref().unwrap().install.as_ref().unwrap().preview {
+        Some(Some(r)) => r.clone(),
+        _ => unreachable!(),
+    });
+    let preview = preview.expect("a preview");
+    assert_eq!(preview.skill_name, "helper");
+    assert!(!preview.scan_warnings.is_empty());
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-skills-install-warnings"));
+    click(a.cx(), "agent-skills-install-workspace");
+    assert!(
+        !a.read(|p, _| ide_gpui::agent::skills::can_install(p.skills_page.as_ref().unwrap().install.as_ref().unwrap()))
+    );
+    click(a.cx(), "agent-skills-install-reviewed");
+    click(a.cx(), "agent-skills-install-run");
+    a.wait("the install", |p| p.skills_page.as_ref().is_some_and(|g| g.install.is_none()));
+    let notice = a.read(|p, _| p.skills_page.as_ref().unwrap().notice.clone());
+    assert_eq!(notice, Some(("Installed helper.".to_owned(), false)));
+    assert!(a.rig.project().join(".agents/skills/helper/scripts/run.sh").is_file());
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-skills-skill-helper"));
+
+    // The session's picker: demo is off by the settings; picking it turns it on for this session only.
+    click(a.cx(), "agent-settings");
+    a.click_until("agent-skills", "the skills picker", |p, _| p.picker == Some(ide_gpui::agent::Picker::Skills));
+    a.wait("the picker's skills", |p| p.skills.as_ref().is_some_and(|s| s.iter().any(|s| s.skill.name == "helper")));
+    click(a.cx(), "agent-skill-demo");
+    let overrides = a.read(|p, _| p.skill_overrides());
+    assert_eq!(overrides.get("demo"), Some(&AgentSkillMode::Auto));
+    click(a.cx(), "agent-skill-reset");
+    assert!(a.read(|p, _| p.skill_overrides()).is_empty());
+    assert_eq!(mode(&a, "demo"), None, "the settings page closed with the gear");
 }
