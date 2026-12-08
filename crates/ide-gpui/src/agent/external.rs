@@ -1,0 +1,538 @@
+//! Import Sessions (`ImportSessionsDialog.tsx`, `store.ts` importExternalSessions / forkExternalSessions): the sessions
+//! of the project that agent CLIs ran outside OpenIDEA (a terminal, another editor), listed newest first with a
+//! filter, and imported as tasks or forked into a copy, one after another. A session another app has open is only
+//! forked, so the two never write to the same session.
+
+use super::{AgentPanel, icon_button};
+use crate::theme::{self, metrics};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ide_agent::ExternalSession;
+use ide_host::ops;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// At most this many matching sessions are listed, newest first.
+pub const LISTED_MAX: usize = 50;
+
+/// The import page, while open in place of the task list.
+pub struct ImportState {
+    /// `None` while the scan runs; `Err` when it failed.
+    pub sessions: Option<Result<Vec<ExternalSession>, String>>,
+    pub filter: Entity<InputState>,
+    /// Chosen sessions by key, and the row the keyboard is on.
+    pub chosen: BTreeSet<String>,
+    pub lead: Option<String>,
+    /// While a batch runs: (done, total, forking).
+    pub progress: Option<(usize, usize, bool)>,
+    pub focus: FocusHandle,
+    _filter: Subscription,
+}
+
+/// `provider:session`, the key a session is chosen by.
+pub fn key(s: &ExternalSession) -> String {
+    format!("{}:{}", s.provider, s.session_id)
+}
+
+/// Where a session ran, relative to the project; empty at the project root.
+pub fn folder(cwd: Option<&str>, root: Option<&Path>) -> String {
+    let Some(cwd) = cwd else { return String::new() };
+    match root {
+        Some(root) if Path::new(cwd) == root => String::new(),
+        Some(root) => Path::new(cwd).strip_prefix(root).map_or_else(|_| cwd.to_owned(), |p| p.display().to_string()),
+        None => cwd.to_owned(),
+    }
+}
+
+/// The sessions matching `query` (title, folder or id), newest first as the backend lists them, and how many matched.
+pub fn matching<'a>(
+    sessions: &'a [ExternalSession],
+    query: &str,
+    root: Option<&Path>,
+) -> (Vec<&'a ExternalSession>, usize) {
+    let q = query.trim().to_lowercase();
+    let all: Vec<&ExternalSession> = sessions
+        .iter()
+        .filter(|s| {
+            q.is_empty()
+                || s.title.to_lowercase().contains(&q)
+                || folder(s.cwd.as_deref(), root).to_lowercase().contains(&q)
+                || s.session_id.to_lowercase().contains(&q)
+        })
+        .collect();
+    let count = all.len();
+    (all.into_iter().take(LISTED_MAX).collect(), count)
+}
+
+/// The labels of Import and Fork for `n` chosen sessions.
+pub fn run_labels(n: usize) -> (String, String) {
+    if n > 1 { (format!("Import {n}"), format!("Fork {n}")) } else { ("Import".into(), "Fork".into()) }
+}
+
+impl AgentPanel {
+    /// Opens the import page and scans for sessions (every time, so sessions started meanwhile show), or closes it.
+    pub fn toggle_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.import.take().is_some() {
+            cx.notify();
+            return;
+        }
+        self.close_settings(cx);
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter sessions"));
+        let sub = cx.subscribe_in(&filter, window, |this, _, e: &InputEvent, window, cx| match e {
+            InputEvent::PressEnter { .. } => this.run_import(None, window, cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        });
+        filter.update(cx, |f, cx| f.focus(window, cx));
+        self.import = Some(ImportState {
+            sessions: None,
+            filter,
+            chosen: BTreeSet::new(),
+            lead: None,
+            progress: None,
+            focus: cx.focus_handle(),
+            _filter: sub,
+        });
+        let call = self
+            .backend
+            .call_trusted(cx, |host, w| async move { ops::agent::agent_external_sessions(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await.map_err(|e| e.message);
+            this.update(cx, |this, cx| {
+                if let Some(import) = this.import.as_mut() {
+                    import.sessions = Some(result);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn project_root(&self) -> Option<std::path::PathBuf> {
+        self.tasks.iter().find_map(|t| t.project_root.as_ref().map(|r| r.0.clone())).or_else(|| self.cwd())
+    }
+
+    /// The listed sessions (the batch's own while it runs).
+    pub fn import_rows(&self, cx: &App) -> Vec<ExternalSession> {
+        let Some(import) = &self.import else { return Vec::new() };
+        let Some(Ok(sessions)) = &import.sessions else { return Vec::new() };
+        let query = import.filter.read(cx).value().to_string();
+        let root = self.project_root();
+        matching(sessions, &query, root.as_deref()).0.into_iter().cloned().collect()
+    }
+
+    /// The sessions an Import or Fork would take: the chosen ones listed, else the lead row.
+    pub fn import_chosen(&self, cx: &App) -> Vec<ExternalSession> {
+        let Some(import) = &self.import else { return Vec::new() };
+        let rows = self.import_rows(cx);
+        let chosen: Vec<ExternalSession> = rows.iter().filter(|s| import.chosen.contains(&key(s))).cloned().collect();
+        if !chosen.is_empty() {
+            return chosen;
+        }
+        let lead = import.lead.as_ref().and_then(|l| rows.iter().find(|s| key(s) == *l)).or(rows.first());
+        lead.cloned().into_iter().collect()
+    }
+
+    /// Chooses row `index`: alone, toggled in (`toggle`), or the run from the lead to it (`extend`).
+    pub fn choose_session(&mut self, index: usize, toggle: bool, extend: bool, cx: &mut Context<Self>) {
+        let rows = self.import_rows(cx);
+        let Some(import) = self.import.as_mut() else { return };
+        if import.progress.is_some() {
+            return;
+        }
+        let Some(row) = rows.get(index) else { return };
+        let k = key(row);
+        if extend && let Some(from) = import.lead.as_ref().and_then(|l| rows.iter().position(|s| key(s) == *l)) {
+            let (a, b) = if from <= index { (from, index) } else { (index, from) };
+            import.chosen = rows[a..=b].iter().map(key).collect();
+        } else if toggle {
+            if !import.chosen.remove(&k) {
+                import.chosen.insert(k.clone());
+            }
+            import.lead = Some(k);
+        } else {
+            import.chosen = BTreeSet::from([k.clone()]);
+            import.lead = Some(k);
+        }
+        cx.notify();
+    }
+
+    /// Chooses every listed session.
+    pub fn choose_all_sessions(&mut self, cx: &mut Context<Self>) {
+        let rows = self.import_rows(cx);
+        if let Some(import) = self.import.as_mut().filter(|i| i.progress.is_none()) {
+            import.chosen = rows.iter().map(key).collect();
+            cx.notify();
+        }
+    }
+
+    fn move_import_lead(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
+        let rows = self.import_rows(cx);
+        let Some(import) = &self.import else { return };
+        if rows.is_empty() {
+            return;
+        }
+        let at = import.lead.as_ref().and_then(|l| rows.iter().position(|s| key(s) == *l));
+        let next = match (at, down) {
+            (None, _) => 0,
+            (Some(i), true) => (i + 1).min(rows.len() - 1),
+            (Some(i), false) => i.saturating_sub(1),
+        };
+        if extend {
+            let k = key(&rows[next]);
+            if let Some(import) = self.import.as_mut() {
+                import.chosen.insert(k.clone());
+                if let Some(i) = at {
+                    import.chosen.insert(key(&rows[i]));
+                }
+                import.lead = Some(k);
+            }
+            cx.notify();
+        } else {
+            self.choose_session(next, false, false, cx);
+        }
+    }
+
+    /// Imports (or with `fork` forks) the chosen sessions one after another; `None` forks when one is in use. A single
+    /// session's task opens; failures are reported together once the batch ends.
+    pub fn run_import(&mut self, fork: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.import_chosen(cx);
+        let root = self.project_root();
+        let Some(import) = self.import.as_mut() else { return };
+        if chosen.is_empty() || import.progress.is_some() || !matches!(import.sessions, Some(Ok(_))) {
+            return;
+        }
+        let in_use = chosen.iter().any(|s| s.in_use);
+        let fork = fork.unwrap_or(in_use);
+        if in_use && !fork {
+            return;
+        }
+        let total = chosen.len();
+        import.chosen = chosen.iter().map(key).collect();
+        import.progress = Some((0, total, fork));
+        cx.spawn_in(window, async move |this, cx| {
+            let mut failures = Vec::new();
+            let mut opened = None;
+            for (done, s) in chosen.into_iter().enumerate() {
+                let (provider, session) = (s.provider.clone(), s.session_id.clone());
+                let cwd = s.cwd.clone().or_else(|| root.as_ref().map(|r| r.display().to_string())).unwrap_or_default();
+                let call = this.update(cx, |this, cx| {
+                    this.backend.call_trusted(cx, move |host, w| async move {
+                        if fork {
+                            ops::agent::agent_fork_session(&host, &w, provider, session, cwd).await
+                        } else {
+                            ops::agent::agent_import_session(&host, &w, provider, session).await
+                        }
+                    })
+                });
+                let Ok(call) = call else { return };
+                match call.await {
+                    Ok(task) => opened = Some(task.id),
+                    Err(e) => failures.push(format!("{}: {}", s.title, e.message)),
+                }
+                let gone = this
+                    .update(cx, |this, cx| {
+                        let Some(import) = this.import.as_mut() else { return true };
+                        import.progress = Some((done + 1, total, fork));
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(true);
+                if gone {
+                    break;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.import = None;
+                if !failures.is_empty() {
+                    let head = if failures.len() == 1 {
+                        "A session could not be imported"
+                    } else {
+                        "Some sessions could not be imported"
+                    };
+                    this.error = Some(format!("{head}: {}", failures.join("; ")));
+                } else if total == 1
+                    && let Some(id) = opened
+                {
+                    this.select(Some(id), cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The import page, while open.
+    pub(super) fn import_view(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let import = self.import.as_ref()?;
+        let p = *theme::palette(cx);
+        let root = self.project_root();
+        let query = import.filter.read(cx).value().to_string();
+        let busy = import.progress.is_some();
+        let shown = matches!(import.sessions, Some(Ok(_)));
+        let (rows, matched) = match &import.sessions {
+            Some(Ok(sessions)) => {
+                let (rows, count) = matching(sessions, &query, root.as_deref());
+                (rows.into_iter().cloned().collect::<Vec<_>>(), count)
+            }
+            _ => (Vec::new(), 0),
+        };
+        let chosen = self.import_chosen(cx);
+        let lead = import.lead.clone().or_else(|| rows.first().map(key));
+        let in_use = chosen.iter().any(|s| s.in_use);
+        let (import_label, fork_label) = run_labels(chosen.len());
+        let now = super::now_ms();
+        let body: Vec<AnyElement> = match &import.sessions {
+            None => vec![div().p_3().text_color(p.fg_muted).child("Looking for sessions\u{2026}").into_any_element()],
+            Some(Err(e)) => vec![
+                div()
+                    .debug_selector(|| "agent-import-error".into())
+                    .p_3()
+                    .text_color(p.danger)
+                    .child(e.clone())
+                    .into_any_element(),
+            ],
+            Some(Ok(_)) if rows.is_empty() => vec![
+                div()
+                    .debug_selector(|| "agent-import-empty".into())
+                    .p_3()
+                    .text_color(p.fg_muted)
+                    .child(if query.trim().is_empty() { "No sessions from other apps" } else { "No matching sessions" })
+                    .into_any_element(),
+            ],
+            Some(Ok(_)) => rows
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let k = key(s);
+                    let selector = format!("agent-import-{i}");
+                    let picked = import.chosen.contains(&k) || (import.chosen.is_empty() && lead.as_ref() == Some(&k));
+                    let provider = self
+                        .providers
+                        .iter()
+                        .find(|pr| pr.id == s.provider)
+                        .map_or(s.provider.clone(), |pr| pr.name.clone());
+                    let place = folder(s.cwd.as_deref(), root.as_deref());
+                    let age = crate::nav::ago(((now - s.updated_ms).max(0.) / 1000.) as u64);
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .cursor_pointer()
+                        .when(picked, |d| d.bg(p.selected))
+                        .when(!picked, |d| d.hover(|d| d.bg(p.hover)))
+                        .child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(provider))
+                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(s.title.clone()))
+                        .when(!place.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .max_w(px(140.))
+                                    .truncate()
+                                    .text_size(metrics::fs_small())
+                                    .text_color(p.fg_muted)
+                                    .child(place),
+                            )
+                        })
+                        .when(s.in_use, |d| {
+                            let mark = format!("agent-import-in-use-{i}");
+                            d.child(
+                                div()
+                                    .debug_selector(move || mark)
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded(metrics::control_radius())
+                                    .bg(p.feedback_warning)
+                                    .text_size(metrics::fs_small())
+                                    .text_color(p.fg_strong)
+                                    .child("In use"),
+                            )
+                        })
+                        .child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(age))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            let m = e.modifiers();
+                            let toggle = m.secondary(cx);
+                            this.choose_session(i, toggle, m.shift, cx);
+                            if e.click_count() > 1 {
+                                this.run_import(None, window, cx);
+                            }
+                        }))
+                        .into_any_element()
+                })
+                .collect(),
+        };
+        let hint = match import.progress {
+            Some((done, total, fork)) => Some(format!(
+                "{} {} of {total}\u{2026}",
+                if fork { "Forking" } else { "Importing" },
+                (done + 1).min(total)
+            )),
+            None if shown && in_use => {
+                Some("Another app has this session open. Fork copies it so both can continue.".to_owned())
+            }
+            None if shown && matched > LISTED_MAX => Some("Only the 50 most recent sessions are shown.".to_owned()),
+            None => None,
+        };
+        let focus = import.focus.clone();
+        let filter_focused = import.filter.read(cx).focus_handle(cx).contains_focused(window, cx);
+        let can_run = !busy && shown && !chosen.is_empty();
+        Some(
+            div()
+                .id("agent-import")
+                .debug_selector(|| "agent-import".into())
+                .track_focus(&focus)
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                    let k = &e.keystroke;
+                    match k.key.as_str() {
+                        "up" | "down" => this.move_import_lead(k.key == "down", k.modifiers.shift, cx),
+                        "enter" if !filter_focused => this.run_import(None, window, cx),
+                        "escape" => this.toggle_import(window, cx),
+                        "a" if k.modifiers.secondary(cx) && !filter_focused => this.choose_all_sessions(cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .child(div().flex_1().child(Input::new(&import.filter).cleanable(true)))
+                        .child(
+                            icon_button("agent-import-close", "close", "Close", cx)
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_import(window, cx))),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("agent-import-list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                if let Some(import) = &this.import {
+                                    window.focus(&import.focus, cx);
+                                }
+                            }),
+                        )
+                        .children(body),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            Button::new("agent-import-select-all")
+                                .debug_selector(|| "agent-import-select-all".into())
+                                .small()
+                                .ghost()
+                                .label("Select All")
+                                .disabled(busy || rows.is_empty())
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_all_sessions(cx))),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "agent-import-hint".into())
+                                .flex_1()
+                                .min_w(px(80.))
+                                .text_size(metrics::fs_small())
+                                .text_color(p.fg_muted)
+                                .children(hint),
+                        )
+                        .child(
+                            Button::new("agent-import-fork")
+                                .debug_selector(|| "agent-import-fork".into())
+                                .small()
+                                .when(in_use, |b| b.primary())
+                                .when(!in_use, |b| b.ghost())
+                                .label(fork_label)
+                                .tooltip("Copy the session into a new task; the original stays as it is")
+                                .disabled(!can_run)
+                                .on_click(cx.listener(|this, _, window, cx| this.run_import(Some(true), window, cx))),
+                        )
+                        .child(
+                            Button::new("agent-import-run")
+                                .debug_selector(|| "agent-import-run".into())
+                                .small()
+                                .when(!in_use, |b| b.primary())
+                                .when(in_use, |b| b.ghost())
+                                .label(import_label)
+                                .tooltip(if in_use {
+                                    "Another app has a chosen session open: fork it instead"
+                                } else {
+                                    "Continue the session as a task"
+                                })
+                                .disabled(!can_run || in_use)
+                                .on_click(cx.listener(|this, _, window, cx| this.run_import(Some(false), window, cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn session(id: &str, title: &str, cwd: Option<&str>) -> ExternalSession {
+        ExternalSession {
+            provider: "claude".into(),
+            session_id: id.into(),
+            title: title.into(),
+            cwd: cwd.map(Into::into),
+            updated_ms: 0.,
+            in_use: false,
+        }
+    }
+
+    #[test]
+    fn sessions_match_title_folder_or_id() {
+        let root = Path::new("/p");
+        let all = [
+            session("aaa", "Fix the parser", Some("/p")),
+            session("bbb", "Write docs", Some("/p/docs")),
+            session("ccc", "Other", None),
+        ];
+        let titles = |q: &str| matching(&all, q, Some(root)).0.iter().map(|s| s.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(""), ["Fix the parser", "Write docs", "Other"]);
+        assert_eq!(titles("PARSER"), ["Fix the parser"]);
+        assert_eq!(titles("docs"), ["Write docs"]);
+        assert_eq!(titles("ccc"), ["Other"]);
+        assert_eq!(folder(Some("/p"), Some(root)), "");
+        assert_eq!(folder(Some("/p/docs"), Some(root)), "docs");
+        assert_eq!(run_labels(1), ("Import".to_owned(), "Fork".to_owned()));
+        assert_eq!(run_labels(3).0, "Import 3");
+        let many: Vec<ExternalSession> = (0..60).map(|i| session(&i.to_string(), "t", None)).collect();
+        assert_eq!(matching(&many, "", None).0.len(), LISTED_MAX);
+        assert_eq!(matching(&many, "", None).1, 60);
+    }
+}

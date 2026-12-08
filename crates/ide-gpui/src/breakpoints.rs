@@ -292,7 +292,12 @@ pub struct Breakpoints {
     /// Java exception breakpoints on chosen classes, kept in their own file.
     exceptions: Vec<ExceptionClassBreakpoint>,
     exception_store: PathBuf,
+    /// Called once the host has every edit made so far.
+    flushed: Vec<Flushed>,
 }
+
+/// Called once the host has the breakpoints.
+type Flushed = Box<dyn FnOnce(&mut gpui_kit::App)>;
 
 impl Breakpoints {
     pub fn new(backend: Backend) -> Self {
@@ -311,6 +316,7 @@ impl Breakpoints {
             flusher: None,
             live: false,
             muted: false,
+            flushed: Vec::new(),
         }
     }
 
@@ -487,6 +493,38 @@ impl Breakpoints {
         }
     }
 
+    /// Sets the breakpoint at `bp.line` of `path` (an MCP client's edit), replacing one already there.
+    pub fn put(&mut self, path: &Path, bp: Bp, cx: &mut Context<Self>) {
+        let list = self.files.entry(path.to_path_buf()).or_default();
+        list.retain(|b| b.line != bp.line);
+        list.push(bp);
+        list.sort_by_key(|b| b.line);
+        self.changed(path, cx);
+    }
+
+    /// Removes the breakpoints of `path`, or every breakpoint.
+    pub fn clear(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = match path {
+            Some(path) => self.files.contains_key(path).then(|| path.to_path_buf()).into_iter().collect(),
+            None => self.files.keys().cloned().collect(),
+        };
+        for path in paths {
+            if let Some(list) = self.files.get_mut(&path) {
+                list.clear();
+            }
+            self.changed(&path, cx);
+        }
+    }
+
+    /// Calls `then` once the host has been given every edit made so far.
+    pub fn when_flushed(&mut self, then: impl FnOnce(&mut gpui_kit::App) + 'static, cx: &mut Context<Self>) {
+        if self.flusher.is_none() && (self.dirty.is_empty() && !self.replace || !self.trusted || self.root.is_none()) {
+            return then(cx);
+        }
+        self.flushed.push(Box::new(then));
+        self.flush(cx);
+    }
+
     pub fn remove(&mut self, path: &Path, line: u32, cx: &mut Context<Self>) {
         if let Some(list) = self.files.get_mut(path) {
             list.retain(|b| b.line != line);
@@ -534,7 +572,13 @@ impl Breakpoints {
                 let result = task.await;
                 this.update(cx, |t, cx| t.sent(path, sent, result, cx)).ok();
             }
-            this.update(cx, |t, _| t.flusher = None).ok();
+            this.update(cx, |t, cx| {
+                t.flusher = None;
+                for then in std::mem::take(&mut t.flushed) {
+                    then(cx);
+                }
+            })
+            .ok();
         }));
     }
 
