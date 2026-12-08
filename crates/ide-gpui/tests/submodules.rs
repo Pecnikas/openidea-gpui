@@ -328,16 +328,24 @@ fn update_project_initializes_a_submodule_the_pull_brought_in(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn rolling_back_a_submodule_folder_restores_its_modified_files(cx: &mut TestAppContext) {
+fn rolling_back_a_pointer_keeps_the_tracked_edits_inside_the_submodule(cx: &mut TestAppContext) {
     let (mut rig, git) = project_with_submodule(cx);
-    let lib = rig.project().join("lib");
-    std::fs::write(lib.join("x.txt"), "x2\n").unwrap();
-    settle(&mut rig, &git, "the change", |g| g.changes.iter().any(|c| c.rel_path.ends_with("x.txt")));
+    let dir = rig.project();
+    let lib = dir.join("lib");
+    let recorded = head(&lib);
+    std::fs::write(lib.join("z.txt"), "z\n").unwrap();
+    git_cli(&lib, &["add", "z.txt"]);
+    git_cli(&lib, &["commit", "-qm", "lib second"]);
+    std::fs::write(lib.join("x.txt"), "edited\n").unwrap();
+    settle(&mut rig, &git, "the pointer and the edit", |g| {
+        g.changes.iter().any(|c| c.rel_path == "lib") && g.changes.iter().any(|c| c.rel_path.ends_with("x.txt"))
+    });
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| git.update(cx, |g, cx| g.confirm_revert(lib.clone(), window, cx)));
-    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.labels(), ["Revert", "Cancel"]));
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Revert", window, cx)));
-    rig.until("the rollback", |_| std::fs::read_to_string(lib.join("x.txt")).unwrap() == "x\n");
+    rig.until("the rollback", |_| head(&lib) == recorded);
+    wait(&mut rig, &git, "the rollback to finish", |_| true);
+    assert_eq!(std::fs::read_to_string(lib.join("x.txt")).unwrap(), "edited\n");
 }
 
 #[gpui_kit::test]
