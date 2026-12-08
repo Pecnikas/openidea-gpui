@@ -285,6 +285,10 @@ struct Listed {
 }
 
 impl Provider {
+    pub fn view(&self) -> WeakEntity<DocView> {
+        self.view.clone()
+    }
+
     /// The end of the range Tab replaces for the listed item `item`, when the server gave one (`replaceRangeTab`).
     pub fn tab_end(&self, item: &lsp_types::CompletionItem, caret: usize) -> Option<usize> {
         let listed = self.listed.borrow();

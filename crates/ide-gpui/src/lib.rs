@@ -8,6 +8,7 @@ pub mod build;
 pub mod bytecode;
 pub mod carets;
 pub mod catalog;
+pub mod chooser;
 pub mod commands;
 pub mod coverage;
 pub mod ctxmenu;

@@ -157,6 +157,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-c", RefactorConstant, ed),
         KeyBinding::new("cmd-alt-n", RefactorInline, ed),
         KeyBinding::new("cmd-n", GenerateCode, ed),
+        // code.overrideMethods, code.implementMethods
+        KeyBinding::new("ctrl-o", crate::chooser::OverrideMethods, ed),
+        KeyBinding::new("ctrl-i", crate::chooser::ImplementMethods, ed),
         // refactor.changeSignature, safeDelete
         KeyBinding::new("cmd-f6", RefactorSignature, ed),
         // localHistory.recentChanges

@@ -294,6 +294,9 @@ impl CodeActionProvider for Fixes {
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let only = self.provider.only.take();
         let kinds = only.map(Only::kinds).unwrap_or_default();
+        // Java's Generate entries open the member chooser instead of jdtls' generate-everything actions.
+        let native = only == Some(Only::Generate)
+            && self.provider.view().upgrade().is_some_and(|v| v.read(cx).language == "java");
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await
         });
@@ -301,18 +304,17 @@ impl CodeActionProvider for Fixes {
         cx.spawn(async move |_| {
             let mut actions = Self::order(ask.await?);
             if let Some(only) = only {
-                actions.retain(|a| only.keeps(a));
+                actions.retain(|a| only.keeps(a) && !(native && crate::chooser::replaced(&a.title)));
             }
             *cache.borrow_mut() = actions.clone();
-            Ok(actions
-                .iter()
-                .map(|a| lsp_types::CodeAction {
-                    title: a.title.clone(),
-                    kind: a.kind.clone().map(lsp_types::CodeActionKind::from),
-                    is_preferred: Some(a.is_preferred),
-                    ..Default::default()
-                })
-                .collect())
+            let listed = actions.iter().map(|a| lsp_types::CodeAction {
+                title: a.title.clone(),
+                kind: a.kind.clone().map(lsp_types::CodeActionKind::from),
+                is_preferred: Some(a.is_preferred),
+                ..Default::default()
+            });
+            let first = if native { crate::chooser::generate_entries() } else { Vec::new() };
+            Ok(first.into_iter().chain(listed).collect())
         })
     }
 
@@ -321,9 +323,17 @@ impl CodeActionProvider for Fixes {
         state: Entity<EditorState>,
         action: lsp_types::CodeAction,
         _: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
+        if let Some(what) = crate::chooser::entry(&action) {
+            // The kit calls this inside `state.update`: the chooser opens once that is over.
+            let view = self.provider.view();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| v.start_generate(what, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
         let wanted = self.cache.borrow().iter().find(|a| a.title == action.title).cloned();
         let Some(wanted) = wanted else { return Task::ready(Ok(())) };
         let (provider, slot) = (self.provider.clone(), self.slot.clone());

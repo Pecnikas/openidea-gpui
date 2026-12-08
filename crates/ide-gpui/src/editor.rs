@@ -153,6 +153,7 @@ pub struct DocView {
     pub hier: Option<crate::pullup::Dialog>,
     pub sig: Option<crate::javadlg::SignatureCard>,
     pub iface: Option<crate::javadlg::InterfaceCard>,
+    pub chooser: Option<crate::chooser::Chooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     sync: DocSync,
@@ -371,6 +372,7 @@ impl DocView {
             hier: None,
             sig: None,
             iface: None,
+            chooser: None,
             note: if info.too_large {
                 Some("The file is too large: editing and code insight are disabled.")
             } else if info.read_only {
@@ -1477,6 +1479,9 @@ impl DocView {
         self.edits += 1;
         // The cards hold a caret offset and the host's answer was computed on the text before this edit.
         (self.hier, self.sig, self.iface) = (None, None, None);
+        if self.chooser.as_ref().is_some_and(|c| !c.busy) {
+            self.close_chooser(window, cx);
+        }
         let by_char = self.state.update(cx, |s, _| s.take_committed_by_char());
         let accepted =
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
@@ -2448,6 +2453,20 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))
+            .on_action(cx.listener(|this, _: &crate::chooser::OverrideMethods, w, cx| {
+                if this.language == "java" {
+                    this.start_generate(ide_lsp::jdtls::JavaGenerate::Override, w, cx)
+                } else {
+                    this.actions_only(Only::Generate, w, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::chooser::ImplementMethods, w, cx| {
+                if this.language == "java" {
+                    this.start_generate(ide_lsp::jdtls::JavaGenerate::Implement, w, cx)
+                } else {
+                    this.actions_only(Only::Generate, w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &RefactorThis, w, cx| this.actions_only(Only::Refactor, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorMove, w, cx| this.actions_only(Only::Move, w, cx)))
             .on_action(cx.listener(|this, _: &RefactorVariable, w, cx| this.actions_only(Only::Variable, w, cx)))
@@ -2579,6 +2598,7 @@ impl Render for DocView {
                         .children(quick_doc)
                         .children(self.hierarchy_view(cx))
                         .children(self.java_card_view(cx))
+                        .children(self.chooser_view(cx))
                         .children(deco_ui::overlays(self, cx))
                         .children(crate::ctxmenu::menu_view(self, window, cx))
                         .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
