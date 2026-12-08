@@ -86,6 +86,7 @@ pub mod signals;
 pub mod snippet;
 pub mod statusbar;
 pub mod structure;
+pub mod swift;
 pub mod syntax;
 pub mod targets;
 pub mod tbdialog;
