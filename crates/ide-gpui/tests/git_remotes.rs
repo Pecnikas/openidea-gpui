@@ -184,6 +184,13 @@ fn push_tags_all_and_push_to_another_remote(cx: &mut TestAppContext) {
             s.set_options(true, true, false, false, cx);
             s.set_all_tags(true, cx);
             s.set_remote("second".into(), cx);
+        })
+    });
+    rig.until("the commits for second", |cx| {
+        sync.read_with(cx, |s, _| !s.counting() && s.plan().is_some_and(|p| p.commits.len() == 2))
+    });
+    rig.cx.update(|window, cx| {
+        sync.update(cx, |s, cx| {
             s.run_push(window, cx);
         })
     });

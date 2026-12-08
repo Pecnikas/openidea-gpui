@@ -723,6 +723,19 @@ impl Git {
         })
     }
 
+    /// The commits a push of HEAD to `remote`/`target` sends: those its tracking branch lacks, else all of HEAD.
+    pub fn outgoing(&self, remote: String, target: String, cx: &App) -> Task<IdeResult<Vec<Commit>>> {
+        self.backend.call(cx, move |host, w| async move {
+            let log = |range: String| {
+                vcs::vcs_log(&host, &w, None, LogQuery { range: Some(range), skip: 0, limit: 200, ..Default::default() })
+            };
+            match log(format!("{remote}/{target}..HEAD")).await {
+                Ok(commits) => Ok(commits),
+                Err(_) => log("HEAD".into()).await,
+            }
+        })
+    }
+
     pub fn push_with(&mut self, plan: PushPlan, options: PushOptions, cx: &mut Context<Self>) {
         let tags = options.tags;
         let remote = options.remote.filter(|r| *r != plan.remote);
