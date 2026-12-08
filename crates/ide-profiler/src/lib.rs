@@ -301,7 +301,7 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
                     String::from_utf8_lossy(&out.stderr).trim()
                 )));
             }
-            let mut symbols = native::Symbols::default();
+            let mut symbols = native::Symbols::for_project(cwd);
             formats::add_perf_script(&mut b, &String::from_utf8_lossy(&out.stdout), &mut symbols);
             if b.is_empty() {
                 return Err(nothing_recorded("perf recorded no samples"));
