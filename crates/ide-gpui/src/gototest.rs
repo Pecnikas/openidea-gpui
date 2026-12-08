@@ -48,7 +48,7 @@ pub fn is_test_name(name: &str) -> bool {
     match e {
         "go" => stem.ends_with("_test"),
         "py" => stem.starts_with("test_") || stem.ends_with("_test") || stem == "conftest",
-        "rb" => stem.ends_with("_spec") || stem.ends_with("_test"),
+        "rb" => stem.ends_with("_spec") || stem.ends_with("_test") || stem.starts_with("test_"),
         _ if JVM.contains(&e) => {
             upper_after_test(stem)
                 || ((stem.ends_with("Test") || stem.ends_with("Tests")) && stem != "Test" && stem != "Tests")
@@ -66,7 +66,7 @@ pub fn test_names_for(name: &str) -> Vec<String> {
         _ if JS.contains(&e) => vec![format!("{stem}.test{ext}"), format!("{stem}.spec{ext}")],
         "go" => vec![format!("{stem}_test.go")],
         "py" => vec![format!("test_{stem}.py"), format!("{stem}_test.py")],
-        "rb" => vec![format!("{stem}_spec.rb"), format!("{stem}_test.rb")],
+        "rb" => vec![format!("{stem}_spec.rb"), format!("{stem}_test.rb"), format!("test_{stem}.rb")],
         "rs" => vec![format!("{stem}.rs"), format!("{stem}_test.rs"), format!("{stem}_tests.rs")],
         _ if JVM.contains(&e) => vec![
             format!("{stem}Test{ext}"),

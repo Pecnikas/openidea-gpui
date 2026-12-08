@@ -197,3 +197,40 @@ fn python_goes_to_its_test_and_back_and_create_test_extends_the_test_file(cx: &m
     assert!(text.contains("\ndef test_helper():\n"), "{text}");
     assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>().is_none()));
 }
+
+/// Ruby: a class goes to its spec and a Minitest test back to its class under `lib/`; Create Test writes the test
+/// the project's framework expects.
+#[gpui_kit::test]
+fn ruby_goes_between_classes_and_tests_and_create_test_writes_a_minitest_test(cx: &mut TestAppContext) {
+    let mut rig = rig_with(
+        cx,
+        &[
+            ("Gemfile", b"source \"https://rubygems.org\"\ngem \"minitest\"\n"),
+            ("lib/shelf/library.rb", b"module Shelf\n  class Library\n  end\nend\n"),
+            ("lib/shelf/cart.rb", b"module Shelf\n  class Cart\n  end\nend\n"),
+            ("test/test_helper.rb", b"require \"minitest/autorun\"\n"),
+            ("test/shelf/library_test.rb", b"require \"test_helper\"\n\nclass LibraryTest < Minitest::Test\nend\n"),
+        ],
+    );
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open(&mut rig, "lib/shelf/library.rb");
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let test = rig.project().join("test/shelf/library_test.rb");
+    wait_active(&mut rig, &test);
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let library = rig.project().join("lib/shelf/library.rb");
+    wait_active(&mut rig, &library);
+
+    open(&mut rig, "lib/shelf/cart.rb");
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let ws = rig.ws.clone();
+    rig.until("the chooser", |cx| ws.read_with(cx, |w, cx| w.quick().read(cx).is_open()));
+    assert_eq!(quick_items(&rig), vec!["Create New Test\u{2026}".to_owned()]);
+    rig.cx.update(|window, cx| rig.ws.read(cx).quick().clone().update(cx, |q, cx| q.choose(0, window, cx)));
+    let made = rig.project().join("test/shelf/cart_test.rb");
+    wait_active(&mut rig, &made);
+    let text = std::fs::read_to_string(&made).unwrap();
+    assert!(text.contains("require \"test_helper\"\n"), "{text}");
+    assert!(text.contains("class CartTest < Minitest::Test"), "{text}");
+}
