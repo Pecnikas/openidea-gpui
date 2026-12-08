@@ -19,9 +19,13 @@ use similar::{Algorithm, DiffOp, capture_diff_slices, group_diff_ops};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+mod imagediff;
 mod panes;
+mod review;
 
+pub use imagediff::{ImageDiff, ImageMode, Picture, decode_data_url, is_image};
 use panes::Panes;
+pub use review::{Poster, Review, ReviewComment, ReviewPost, ReviewThread, threads_of};
 
 actions!(difftab, [NextChange, PreviousChange]);
 
@@ -273,6 +277,11 @@ pub fn recent_label(e: &HistoryEntry, root: &Path) -> String {
 }
 
 /// `YYYY-MM-DD HH:MM` in the local zone of a time in milliseconds.
+/// A revision as the image diff labels it: a commit by its first eight characters.
+fn short_rev(rev: &str) -> String {
+    if rev.len() > 12 && rev.chars().all(|c| c.is_ascii_hexdigit()) { rev[..8].to_owned() } else { rev.to_owned() }
+}
+
 pub fn stamp(ms: f64) -> String {
     stamp_in(ms, &jiff::tz::TimeZone::system())
 }
@@ -331,6 +340,10 @@ pub struct DiffTab {
     /// Sides a load read that no diff has landed for yet: an edit's rebuild builds on them, not on the old ones.
     pending: Option<(String, String)>,
     built: u64,
+    /// The pictures of a changed image, shown in place of a text diff.
+    images: Option<Entity<ImageDiff>>,
+    /// The comment threads of a pull request under review.
+    review: Option<review::Review>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -361,6 +374,18 @@ impl DiffTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let revs = Some(("Shelf".to_owned(), "Shelved".to_owned()));
+        Self::build(git, workspace, vec![ChainFile { path, old: None }], 0, revs, false, Some(sides), cx)
+    }
+
+    /// Two files on disk (Compare Directories): the texts read when it opened, read-only.
+    pub fn two_files(
+        git: Entity<Git>,
+        workspace: WeakEntity<Workspace>,
+        path: PathBuf,
+        sides: (String, String),
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let revs = Some(("Left".to_owned(), "Right".to_owned()));
         Self::build(git, workspace, vec![ChainFile { path, old: None }], 0, revs, false, Some(sides), cx)
     }
 
@@ -438,6 +463,8 @@ impl DiffTab {
             hunks: Vec::new(),
             pending: None,
             built: 0,
+            images: None,
+            review: None,
             _subscriptions: subscriptions,
         };
         tab.load(cx);
@@ -616,6 +643,9 @@ impl DiffTab {
         if self.history.is_some() {
             return self.load_history(generation, cx);
         }
+        if self.fixed.is_none() && is_image(&self.path) {
+            return self.load_images(generation, cx);
+        }
         let revision = self.git.read(cx).revision;
         let git = self.git.read(cx);
         let read = match &self.revs {
@@ -648,6 +678,57 @@ impl DiffTab {
             })
             .ok();
         }));
+    }
+
+    /// The two pictures of an image file, for the image diff.
+    fn load_images(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let revision = self.git.read(cx).revision;
+        let labels = match &self.revs {
+            Some((from, to)) => (short_rev(from), short_rev(to)),
+            None => match self.staging {
+                Staging::All => ("HEAD".to_owned(), "Working Tree".to_owned()),
+                Staging::Staged => ("HEAD".to_owned(), "Index".to_owned()),
+                Staging::Unstaged => ("Index".to_owned(), "Working Tree".to_owned()),
+            },
+        };
+        let read = self.git.read(cx).read_image_sides(
+            self.path.clone(),
+            self.old.clone(),
+            self.revs.clone(),
+            self.staging,
+            cx,
+        );
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            this.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                (this.loaded, this.loading) = (revision, false);
+                match result {
+                    Ok((old, new)) => {
+                        this.changed = old.as_ref().map(|o| &o.1) != new.as_ref().map(|n| &n.1);
+                        let picture = |side: Option<(ImageFormat, Vec<u8>)>| side.map(|(f, b)| Picture::new(f, b));
+                        let (old, new) = (picture(old), picture(new));
+                        match &this.images {
+                            Some(images) => images.update(cx, |i, cx| {
+                                (i.old, i.new) = (old, new);
+                                cx.notify();
+                            }),
+                            None => this.images = Some(cx.new(|cx| ImageDiff::new(old, new, labels, cx))),
+                        }
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e.message),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    pub fn images(&self) -> Option<&Entity<ImageDiff>> {
+        self.images.as_ref()
     }
 
     fn load_history(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -1090,6 +1171,8 @@ impl Render for DiffTab {
             None => Vec::new(),
         };
         let unstage = self.index_change(cx) == Some(true);
+        let annotations = self.review_annotations(window, cx);
+        let on_add = self.on_add_comment(cx);
         let me = cx.entity().downgrade();
         let message = self
             .error
@@ -1103,6 +1186,8 @@ impl Render for DiffTab {
         let history = self.history.is_some();
         let note = self.history.as_ref().and_then(|h| h.note.clone());
         let revert_label = if self.reverts_a_deleted_file() { "Restore" } else { "Revert" };
+        let images = self.images.clone();
+        let text = images.is_none();
         div()
             .key_context("DiffTab")
             .track_focus(&self.focus)
@@ -1145,22 +1230,36 @@ impl Render for DiffTab {
                             Self::next_file,
                         ))
                     })
-                    .child(self.mode_button(
-                        "diff-split",
-                        "diff-side-by-side",
-                        "Side-by-side Viewer",
-                        DiffMode::Split,
-                        cx,
-                    ))
-                    .child(self.mode_button("diff-unified", "diff-unified", "Unified Viewer", DiffMode::Unified, cx))
-                    .child(self.toggle(
-                        "diff-ignore-whitespace",
-                        "Ignore whitespace",
-                        self.ignore_whitespace,
-                        cx,
-                        Self::set_ignore_whitespace,
-                    ))
-                    .child(self.toggle("diff-words", "Highlight words", self.words, cx, Self::set_words))
+                    .when(text, |d| {
+                        d.child(self.mode_button(
+                            "diff-split",
+                            "diff-side-by-side",
+                            "Side-by-side Viewer",
+                            DiffMode::Split,
+                            cx,
+                        ))
+                        .child(self.mode_button(
+                            "diff-unified",
+                            "diff-unified",
+                            "Unified Viewer",
+                            DiffMode::Unified,
+                            cx,
+                        ))
+                        .child(self.toggle(
+                            "diff-ignore-whitespace",
+                            "Ignore whitespace",
+                            self.ignore_whitespace,
+                            cx,
+                            Self::set_ignore_whitespace,
+                        ))
+                        .child(self.toggle(
+                            "diff-words",
+                            "Highlight words",
+                            self.words,
+                            cx,
+                            Self::set_words,
+                        ))
+                    })
                     .when(partly_staged, |d| {
                         d.children(
                             [("All", Staging::All), ("Staged", Staging::Staged), ("Unstaged", Staging::Unstaged)].map(
@@ -1185,17 +1284,19 @@ impl Render for DiffTab {
                             ),
                         )
                     })
-                    .child(
-                        crate::find::icon_button(
-                            "diff-fold",
-                            "collapse-all",
-                            "Collapse Unchanged Fragments".into(),
-                            self.folded,
-                            cx,
+                    .when(text, |d| {
+                        d.child(
+                            crate::find::icon_button(
+                                "diff-fold",
+                                "collapse-all",
+                                "Collapse Unchanged Fragments".into(),
+                                self.folded,
+                                cx,
+                            )
+                            .debug_selector(|| "diff-fold".to_owned())
+                            .on_click(cx.listener(|this, _, _, cx| this.set_folded(!this.folded, cx))),
                         )
-                        .debug_selector(|| "diff-fold".to_owned())
-                        .on_click(cx.listener(|this, _, _, cx| this.set_folded(!this.folded, cx))),
-                    )
+                    })
                     .child(
                         div()
                             .id("diff-heading")
@@ -1254,10 +1355,16 @@ impl Render for DiffTab {
                                     .min_w_0()
                                     .h_full()
                                     .children(note.clone().map(|n| div().p_2().text_color(p.fg_muted).child(n)))
-                                    .when(note.is_none(), |d| {
+                                    .children(images.clone())
+                                    .when(note.is_none() && images.is_none(), |d| {
                                         d.child(
                                             Diff::new(&self.state)
                                                 .bg(crate::theme::code_background(cx))
+                                                .when_some(annotations, |d, (list, render)| {
+                                                    d.annotations(list)
+                                                        .render_annotation(move |a, w, cx| render(a, w, cx))
+                                                })
+                                                .when_some(on_add, |d, add| d.on_add_annotation(add))
                                                 .gutter_markers(markers)
                                                 .render_gutter_marker(move |marker, _, cx| {
                                                     let ElementId::NamedInteger(_, k) = marker.id().clone() else {

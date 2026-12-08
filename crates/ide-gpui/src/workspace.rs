@@ -25,6 +25,7 @@ use crate::theme::{self, metrics};
 use crate::tree::{FileCommand, Tree, TreeEvent};
 use crate::welcome::{Welcome, WelcomeEvent};
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -118,11 +119,13 @@ pub enum ToolId {
     Build,
     Hierarchy,
     Todo,
+    Actions,
+    PullRequests,
 }
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 15] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -136,6 +139,8 @@ impl ToolId {
         ToolId::Todo,
         ToolId::Git,
         ToolId::Hierarchy,
+        ToolId::Actions,
+        ToolId::PullRequests,
     ];
 
     pub fn label(self) -> &'static str {
@@ -148,6 +153,8 @@ impl ToolId {
             ToolId::Git => "Git",
             ToolId::Problems => "Problems",
             ToolId::Todo => "TODO",
+            ToolId::Actions => "GitHub Actions",
+            ToolId::PullRequests => "Pull Requests",
             ToolId::Search => "Find",
             ToolId::Terminal => "Terminal",
             ToolId::Run => "Run",
@@ -162,7 +169,7 @@ impl ToolId {
     }
 
     pub fn is_left(self) -> bool {
-        matches!(self, ToolId::Project | ToolId::Commit | ToolId::Structure | ToolId::Bookmarks)
+        matches!(self, ToolId::Project | ToolId::Commit | ToolId::PullRequests | ToolId::Structure | ToolId::Bookmarks)
     }
 
     pub fn is_right(self) -> bool {
@@ -180,6 +187,8 @@ impl ToolId {
             ToolId::Git => "toolwindow-git",
             ToolId::Problems => "toolwindow-problems",
             ToolId::Todo => "toolwindow-todo",
+            ToolId::Actions => "github",
+            ToolId::PullRequests => "toolwindow-pull-requests",
             ToolId::Search => "toolwindow-find",
             ToolId::Terminal => "toolwindow-terminal",
             ToolId::Run => "toolwindow-run",
@@ -210,7 +219,7 @@ impl ToolId {
             ToolId::Git => Some("\u{2318}9"),
             ToolId::Commit => Some("\u{2318}0"),
             ToolId::Terminal => Some("\u{2325}F12"),
-            ToolId::Build | ToolId::Hierarchy | ToolId::Todo => None,
+            ToolId::Build | ToolId::Hierarchy | ToolId::Todo | ToolId::Actions | ToolId::PullRequests => None,
         }
     }
 }
@@ -384,6 +393,17 @@ impl Workspace {
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
             (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::Actions,
+                cx.new(|cx| crate::github::actions::ActionsPanel::new(git.clone(), backend.clone(), cx)).into(),
+            ),
+            (
+                ToolId::PullRequests,
+                cx.new(|cx| {
+                    crate::github::pulls::PullRequestsPanel::new(git.clone(), backend.clone(), weak.clone(), window, cx)
+                })
+                .into(),
+            ),
             (ToolId::Search, search_panel.clone().into()),
             (ToolId::Terminal, term.clone().into()),
             (ToolId::Build, build.clone().into()),
@@ -442,6 +462,13 @@ impl Workspace {
                         })
                     })
                 }
+                TreeEvent::CompareDirectories(left, right) => {
+                    let (left, right) = (left.clone(), right.clone());
+                    let ws = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        ws.update(cx, |w, cx| w.compare_directories(left, right, window, cx)).ok();
+                    });
+                }
                 TreeEvent::Terminal(dir) => {
                     this.show_tool(ToolId::Terminal, cx);
                     let (dir, term) = (dir.clone(), this.term.clone());
@@ -459,6 +486,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&welcome, window, |this, _, event: &WelcomeEvent, window, cx| match event {
                 WelcomeEvent::Browse => this.browse(window, cx),
+                WelcomeEvent::Clone => {
+                    this.get_from_vcs(window, cx);
+                }
                 WelcomeEvent::Open(path) => this.open_project(path.clone(), None, window, cx),
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
@@ -855,6 +885,18 @@ impl Workspace {
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
+    /// Compare Directories of `left` and `right`.
+    pub fn compare_directories(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::dircompare::DirCompareDialog> {
+        let (backend, git) = (self.backend.clone(), self.git(cx));
+        crate::dircompare::open_dir_compare(backend, git, cx.weak_entity(), left, right, window, cx)
+    }
+
     /// Opens `path` as a tab without showing it, so the diff viewer can edit its document.
     pub fn open_doc_behind(
         &mut self,
@@ -1097,6 +1139,21 @@ impl Workspace {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let tab = cx.new(|cx| crate::difftab::DiffTab::between(git, weak, chain, at, from, to, cx));
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
+    /// Opens a pull request's review diff like [`Self::open_revs_diff`]; the caller hands the tab its threads.
+    pub fn open_review_diff(
+        &mut self,
+        chain: Vec<ChainFile>,
+        at: usize,
+        from: String,
+        to: String,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::difftab::DiffTab> {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::between(git, weak, chain, at, from, to, cx));
+        self.editors.update(cx, |a, cx| a.open_diff(tab.clone(), cx));
+        tab
     }
 
     pub fn open_file(&mut self, path: PathBuf, pos: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1449,6 +1506,8 @@ impl Workspace {
         let focus = match tool {
             ToolId::Project => self.tree.read(cx).focus_handle(cx),
             ToolId::Commit => self.commit_panel().read(cx).focus_handle(cx),
+            ToolId::Actions => self.actions().read(cx).focus_handle(cx),
+            ToolId::PullRequests => self.pull_requests().read(cx).focus_handle(cx),
             ToolId::Terminal => match self.term.read(cx).active_view() {
                 Some(view) => view.read(cx).focus_handle(cx),
                 None => self.focus.clone(),
@@ -1853,6 +1912,18 @@ impl Workspace {
         });
     }
 
+    /// File › Get from Version Control…: clones a repository and opens it here.
+    pub fn get_from_vcs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::clone::CloneDialog> {
+        let dialog = crate::clone::open_clone(self.backend.clone(), crate::forge::all(), window, cx);
+        cx.subscribe_in(&dialog, window, |this, _, event: &crate::clone::CloneEvent, window, cx| {
+            let crate::clone::CloneEvent::Cloned(path) = event;
+            window.close_dialog(cx);
+            this.open_project(path.clone(), None, window, cx);
+        })
+        .detach();
+        dialog
+    }
+
     fn browse_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick_folder(window, cx, |path, _, cx| {
             Workspace::open_target(path, cx);
@@ -2198,6 +2269,14 @@ impl Workspace {
 
     pub fn todo(&self) -> Entity<crate::todo::TodoPanel> {
         self.panel(ToolId::Todo).downcast().expect("the todo panel")
+    }
+
+    pub fn actions(&self) -> Entity<crate::github::actions::ActionsPanel> {
+        self.panel(ToolId::Actions).downcast().expect("the GitHub Actions panel")
+    }
+
+    pub fn pull_requests(&self) -> Entity<crate::github::pulls::PullRequestsPanel> {
+        self.panel(ToolId::PullRequests).downcast().expect("the Pull Requests panel")
     }
 
     pub fn problems(&self) -> Entity<ProblemsPanel> {

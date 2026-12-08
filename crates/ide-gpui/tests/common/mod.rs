@@ -6,6 +6,8 @@ use ide_gpui::workspace::Workspace;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+pub mod gh;
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub ws: Entity<Workspace>,
