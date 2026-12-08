@@ -186,19 +186,70 @@ pub(crate) async fn references(
     doc: DocId,
     pos: Pos,
     include_declaration: bool,
+    project_wide: bool,
 ) -> Option<References> {
     let (path, found) = found_at(host, window, doc, pos, false).await?;
+    let mut elsewhere = Vec::new();
     let (definitions, uses): (Vec<Range>, Vec<Range>) = match found {
         Found::Anchor(anchor) => (vec![anchor.definition], anchor.aliases),
-        Found::Name(names, name) => (
-            names.declarations_of(&name).map(|d| d.range).collect(),
-            names.references_of(&name).map(|r| r.range).collect(),
-        ),
+        Found::Name(names, name) => {
+            if project_wide && name.kind == YamlNameKind::Component {
+                elsewhere = incoming_refs(host, window, path.clone(), name.name.clone()).await;
+            }
+            (
+                names.declarations_of(&name).map(|d| d.range).collect(),
+                names.references_of(&name).map(|r| r.range).collect(),
+            )
+        }
         Found::Path(..) | Found::Link(..) => return None,
     };
     let definitions = definitions.into_iter().filter(|_| include_declaration);
-    let locations = definitions.chain(uses).map(|r| Location::file(path.clone(), r)).collect();
+    let mut locations: Vec<Location> = definitions.chain(uses).map(|r| Location::file(path.clone(), r)).collect();
+    locations.extend(elsewhere);
     Some(References { locations, ..Default::default() })
+}
+
+/// The `$ref`s of `text`, the YAML file `file`, to component `pointer` of the file `target`.
+fn refs_to(syntax: &ide_language::Syntax, file: &Path, text: &str, target: &Path, pointer: &str) -> Vec<Range> {
+    let yaml = ide_core::LanguageId::new("yaml");
+    let names = syntax.with_parsed(&yaml, text, &|| false, |t| t.yaml_names(YamlDialect::OpenApi)).unwrap_or_default();
+    let same = |a: &Path, b: &Path| {
+        a == b || dunce::canonicalize(a).ok().zip(dunce::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
+    };
+    names
+        .paths
+        .into_iter()
+        .filter(|(written, _)| {
+            let Some((relative, to)) = written.split_once('#') else { return false };
+            to == pointer && !relative.is_empty() && file.parent().is_some_and(|d| same(&d.join(relative), target))
+        })
+        .map(|(_, range)| range)
+        .collect()
+}
+
+/// The `$ref`s in the project's other YAML files to component `pointer` of the file `target`.
+async fn incoming_refs(host: &Host, window: &str, target: PathBuf, pointer: String) -> Vec<Location> {
+    let Ok(project) = host.project(window) else { return Vec::new() };
+    let syntax = host.syntax();
+    blocking(move || {
+        let found = std::sync::Mutex::new(Vec::new());
+        ide_vfs::walk_files(&project.root, &project.search_excludes_in(&project.root), |file| {
+            let yaml = file.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "yaml" | "yml"));
+            if !yaml || file == target {
+                return;
+            }
+            let Some(text) = text_of(&project, file).filter(|t| t.contains("$ref")) else { return };
+            let ranges = refs_to(&syntax, file, &text, &target, &pointer);
+            if let Ok(mut found) = found.lock() {
+                found.extend(ranges.into_iter().map(|r| Location::file(file.to_path_buf(), r)));
+            }
+        });
+        let mut found = found.into_inner().unwrap_or_default();
+        found.sort_by(|a, b| (&a.path, a.range.start).cmp(&(&b.path, b.range.start)));
+        Ok(found)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Job names where a value names jobs (`needs`; GitLab CI's `extends`, `dependencies` and
@@ -460,8 +511,8 @@ pub fn chosen_schema(host: &Host, window: &str, path: &Path) -> Option<String> {
 pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: SchemaChoice) -> IdeResult<()> {
     let project = host.project(window)?;
     let owner = owner(&project.root, path);
-    let rel = project_relative(&owner, path)
-        .ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
+    let rel =
+        project_relative(&owner, path).ok_or_else(|| ide_core::IdeError::invalid("The file is outside the project"))?;
     if owner == project.root {
         let value = serde_json::to_string(&chosen_mappings(&project.settings, &rel, &choice))
             .map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
@@ -523,7 +574,10 @@ fn with_choice(mappings: Vec<JsonSchemaMapping>, rel: &str, choice: &SchemaChoic
 
 #[cfg(test)]
 mod tests {
-    use super::{SchemaChoice, chosen_mappings, compose_completion, dialect, entry_word, owner, read_linked, with_choice};
+    use super::{
+        SchemaChoice, chosen_mappings, compose_completion, dialect, entry_word, owner, read_linked, refs_to,
+        with_choice,
+    };
     use ide_core::settings::JsonSchemaMapping;
     use ide_core::{Pos, Range};
     use ide_language::YamlDialect;
@@ -632,6 +686,18 @@ mod tests {
         assert_eq!(owner(&app, &api.join("config.yaml")), api);
         assert_eq!(owner(&app, &app.join("svc/config.yaml")), app.join("svc"));
         assert_eq!(owner(&app, &app.join("ci.yml")), app);
+    }
+
+    #[test]
+    fn refs_to_a_component_from_another_file() {
+        let syntax = ide_language::Syntax::new();
+        let text = "Pet:\n  $ref: ./openapi.yaml#/components/schemas/Pet\nDog:\n  $ref: openapi.yaml#/components/schemas/Dog\nOwn:\n  $ref: '#/Pet'\n";
+        let (file, target) = (Path::new("/r/api/common.yaml"), Path::new("/r/api/openapi.yaml"));
+        let lines =
+            |pointer| refs_to(&syntax, file, text, target, pointer).iter().map(|r| r.start.line).collect::<Vec<_>>();
+        assert_eq!(lines("/components/schemas/Pet"), [1]);
+        assert_eq!(lines("/components/schemas/Dog"), [3]);
+        assert!(refs_to(&syntax, file, text, Path::new("/r/other.yaml"), "/components/schemas/Pet").is_empty());
     }
 
     #[test]
