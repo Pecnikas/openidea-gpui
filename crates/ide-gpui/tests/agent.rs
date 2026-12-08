@@ -732,3 +732,65 @@ fn the_working_row_meters_limits_and_background_tasks_show_what_the_agent_does(c
     rig::refresh(a.cx());
     assert!(!rig::shown(a.cx(), "agent-background"));
 }
+
+fn changes(a: &AgentRig) -> Vec<(String, u32, u32)> {
+    a.read(|p, _| {
+        p.changes
+            .as_ref()
+            .map_or(Vec::new(), |c| c.files.iter().map(|f| (f.rel_path.clone(), f.added, f.removed)).collect())
+    })
+}
+
+/// #251: the files a task changed are listed with their counts, open in a diff against the task's start, roll back
+/// on disk, and a worktree task's change is accepted into the project's checkout.
+#[gpui_kit::test]
+fn a_tasks_changes_are_listed_diffed_rolled_back_and_accepted(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("src/a.txt", b"old\n")], true);
+    let project = a.rig.project();
+    let file = project.join("src/a.txt");
+    let task = a.new_task("edit src/a.txt new");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+
+    // The Changes view lists the file with +1 −1.
+    click(a.cx(), "agent-changes-toggle");
+    a.wait("the changes", |p| p.changes.as_ref().is_some_and(|c| !c.loading));
+    assert_eq!(changes(&a), [("src/a.txt".to_owned(), 1, 1)]);
+    a.update(|p, _, cx| p.set_changes_view(ide_agent::AgentChangesView::LastTurn, cx));
+    a.wait("the last turn's changes", |p| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 1));
+
+    // Enter opens it: the old line on the left, the new one on the right.
+    a.cx().simulate_keystrokes("enter");
+    let ws = a.rig.ws.clone();
+    until(a.cx(), "the diff", |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab()).is_some_and(|(tab, _)| {
+            tab.read_with(cx, |t, _| t.sides().is_some_and(|s| s.0 == "old\n" && s.1 == "new\n"))
+        })
+    });
+
+    // Roll Back asks, then puts the file back and empties the list.
+    click(a.cx(), "agent-changes-rollback");
+    a.answer(None, "Roll Back");
+    a.wait("the rolled-back list", |p| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.is_empty()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old\n");
+    assert!(a.read(|p, _| p.task(&task).is_some()));
+
+    // A worktree task's change is accepted into the project's checkout.
+    click(a.cx(), "agent-changes-toggle");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.update(|p, _, cx| p.set_isolation(ide_agent::Isolation::Worktree, cx));
+    a.wait("the branches", |p| p.branches.is_some());
+    let worktree = a.new_task("edit src/a.txt accepted");
+    let cwd = a.task().unwrap().cwd.0;
+    assert_ne!(cwd, project);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old\n", "the worktree has the change, not the project");
+    click(a.cx(), "agent-changes-toggle");
+    a.wait("the worktree's changes", |p| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 1));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-changes-commits"), "a worktree task groups its changes by commit");
+    click(a.cx(), "agent-changes-accept");
+    a.wait("the accepted change", |p| p.changes.as_ref().is_some_and(|c| c.outcome.is_some()));
+    let outcome = a.read(|p, _| p.changes.as_ref().and_then(|c| c.outcome.clone())).unwrap();
+    assert!(outcome.starts_with("Accepted 1 file"), "{outcome}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "accepted\n");
+    assert_eq!(a.task().unwrap().id, worktree);
+}

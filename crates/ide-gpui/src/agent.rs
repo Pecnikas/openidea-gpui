@@ -3,6 +3,7 @@
 //! and the session's skills and memory.
 
 mod ask;
+pub mod changes;
 mod compose;
 pub mod composer;
 pub mod organize;
@@ -66,6 +67,8 @@ pub enum AgentPanelEvent {
     Attention { task: String, title: String, reason: AgentAttentionReason, shown: bool },
     /// The badge count or the running / waiting tasks changed.
     Counts,
+    /// Open a read-only diff of two texts of `path`, with the names of their sides.
+    OpenDiff { path: PathBuf, sides: (String, String), names: (String, String) },
 }
 
 /// Image types the composer attaches as images rather than as file references.
@@ -271,6 +274,8 @@ pub struct AgentPanel {
     /// The context window breakdown, while open.
     pub context: Option<status::ContextDetails>,
     _ticker: Option<Task<()>>,
+    /// The shown task's Changes view, while it replaces the conversation.
+    pub changes: Option<changes::ChangesState>,
     _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
@@ -371,6 +376,7 @@ impl AgentPanel {
             limits: HashMap::new(),
             context: None,
             _ticker: None,
+            changes: None,
             _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
@@ -477,6 +483,10 @@ impl AgentPanel {
                 if !task.unread && self.marking.as_deref() == Some(&task.id) {
                     self.marking = None;
                 }
+                let was_busy = self.task(&task.id).is_some_and(busy);
+                if was_busy && !busy(&task) && self.changes.as_ref().is_some_and(|c| c.task == task.id) {
+                    self.load_changes(cx);
+                }
                 match self.tasks.iter_mut().find(|t| t.id == task.id) {
                     Some(have) => *have = task,
                     None => self.tasks.push(task),
@@ -568,6 +578,7 @@ impl AgentPanel {
             self.find = None;
             self.context = None;
             self.message_menu = None;
+            self.changes = None;
         }
         self.menu = None;
         if let Some(id) = &task {
@@ -1554,6 +1565,19 @@ impl Render for AgentPanel {
                                 .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
                         )
                         .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(task.title.clone()))
+                        .child(
+                            Button::new("agent-changes-toggle")
+                                .debug_selector(|| "agent-changes-toggle".into())
+                                .small()
+                                .when(self.changes.is_some(), |b| b.primary())
+                                .when(self.changes.is_none(), |b| b.ghost())
+                                .label(match self.changes.as_ref().filter(|c| !c.loading) {
+                                    Some(c) => format!("Changes ({})", c.files.len()),
+                                    None => "Changes".to_owned(),
+                                })
+                                .tooltip("Show the files the task changed, or the conversation again")
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx))),
+                        )
                         .when(busy(task), |d| {
                             d.child(
                                 Button::new("agent-stop")
@@ -1584,7 +1608,9 @@ impl Render for AgentPanel {
                     ),
                 }
             });
+        let changes = self.changes_view(self.worktree_task(), cx);
         let body: AnyElement = match &selected {
+            Some(_) if changes.is_some() => changes.unwrap_or_else(|| div().into_any_element()),
             Some(task) => {
                 let loaded = self.entries.contains_key(&task.id);
                 let weak = cx.weak_entity();

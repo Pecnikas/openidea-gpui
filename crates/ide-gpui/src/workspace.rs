@@ -646,6 +646,9 @@ impl Workspace {
                     this.agent_attention(task.clone(), title, *reason, *shown, cx)
                 }
                 crate::agent::AgentPanelEvent::Counts => cx.notify(),
+                crate::agent::AgentPanelEvent::OpenDiff { path, sides, names } => {
+                    this.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx)
+                }
             }),
             cx.subscribe_in(&remote_host, window, |this, _, event: &crate::deploy::RemoteHostEvent, window, cx| {
                 use crate::deploy::RemoteHostEvent as E;
