@@ -565,7 +565,17 @@ async fn openapi_refs_navigate_within_and_across_files() {
     let usages = ops::lsp::lsp_references(&y.host, WINDOW, RequestId(9), doc, pet.start, false, true, false, partial)
         .await
         .unwrap();
-    assert_eq!(usages.locations.iter().map(|l| l.range.start.line).collect::<Vec<_>>(), [pos.line]);
+    let found: Vec<_> = usages
+        .locations
+        .iter()
+        .map(|l| {
+            (
+                Path::new(&*l.path).strip_prefix(&y.root).unwrap_or(&l.path).to_string_lossy().replace('\\', "/"),
+                l.range.start.line,
+            )
+        })
+        .collect();
+    assert_eq!(found, [(SPEC.to_owned(), pos.line), ("api/common.yaml".to_owned(), 3)], "the other file's `$ref` too");
 
     let (doc, pos) = y.at("api/petstore.yaml", "common.yaml#/Error", "Error").await;
     assert_eq!(y.definition(doc, pos).await, vec![("api/common.yaml".to_owned(), names(0, 0, 5))]);
