@@ -22,6 +22,7 @@ use ide_github::{
     PrStateFilter, PullRequestDetails, PullRequestSummary, ReviewEvent,
 };
 use ide_host::ops::{self, Channel};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// How a pull request is merged (`merge_method` of the REST merge endpoint).
@@ -132,6 +133,9 @@ pub struct PullRequestsPanel {
     comments: Vec<PrReviewComment>,
     details_loading: bool,
     review_body: Entity<InputState>,
+    /// Unsent review texts by repository and pull request, and the pull request the field holds the text of.
+    review_drafts: HashMap<(String, u32), String>,
+    review_for: Option<(String, u32)>,
     busy: Option<&'static str>,
     notice: Option<String>,
     /// The review diffs opened from here, which get the threads again after a comment.
@@ -178,6 +182,8 @@ impl PullRequestsPanel {
             comments: Vec::new(),
             details_loading: false,
             review_body,
+            review_drafts: HashMap::new(),
+            review_for: None,
             busy: None,
             notice: None,
             diffs: Vec::new(),
@@ -413,7 +419,12 @@ impl PullRequestsPanel {
         let threads = self.threads();
         self.diffs.retain(|(_, _, d)| d.upgrade().is_some());
         let repo = self.shown_repo.clone().unwrap_or_default();
-        for tab in self.diffs.iter().filter(|(r, n, _)| *r == repo && Some(*n) == self.selected).filter_map(|(_, _, d)| d.upgrade()) {
+        for tab in self
+            .diffs
+            .iter()
+            .filter(|(r, n, _)| *r == repo && Some(*n) == self.selected)
+            .filter_map(|(_, _, d)| d.upgrade())
+        {
             tab.update(cx, |t, cx| t.set_review_threads(threads.clone(), cx));
         }
     }
@@ -451,9 +462,31 @@ impl PullRequestsPanel {
         cx.notify();
     }
 
+    /// Keeps the review field with the pull request it was typed for: the text of the one left is put aside and the
+    /// shown one's own draft comes back.
+    fn sync_review_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let repo = self.repo().map(|r| r.name_with_owner.clone()).unwrap_or_default();
+        let shown = self.selected.map(|n| (repo, n));
+        if shown == self.review_for {
+            return;
+        }
+        let typed = self.review_body.read(cx).value().to_string();
+        if let Some(left) = self.review_for.take() {
+            if typed.trim().is_empty() {
+                self.review_drafts.remove(&left);
+            } else {
+                self.review_drafts.insert(left, typed);
+            }
+        }
+        let draft = shown.as_ref().and_then(|k| self.review_drafts.get(k)).cloned().unwrap_or_default();
+        self.review_body.update(cx, |f, cx| f.set_value(draft, window, cx));
+        self.review_for = shown;
+    }
+
     /// Submits a review of the shown pull request with the text of the review field.
     pub fn submit_review(&mut self, event: ReviewEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(number) = self.selected else { return };
+        self.sync_review_draft(window, cx);
         let body = self.review_body.read(cx).value().trim().to_owned();
         let field = self.review_body.clone();
         let window = window.window_handle();
@@ -480,13 +513,23 @@ impl PullRequestsPanel {
         let (Some(number), Some(repo)) = (self.selected, self.shown_repo.clone()) else {
             return;
         };
-        let body = serde_json::json!({ "merge_method": method.api() }).to_string();
+        // The head the reviewer saw: GitHub refuses the merge when the branch has moved on since.
+        let Some(sha) = self.details.as_ref().filter(|d| d.summary.number == number).map(|d| d.head_oid.clone()) else {
+            return;
+        };
+        let body = serde_json::json!({ "merge_method": method.api(), "sha": sha }).to_string();
         self.act(
             method.label(),
-            move |this, _: String, cx| {
-                this.notice = Some(format!("#{number} merged"));
+            move |this, merged: Result<String, String>, cx| {
+                match merged {
+                    Ok(_) => {
+                        this.notice = Some(format!("#{number} merged"));
+                        this.refresh(cx);
+                    }
+                    // A notice, as the reload that shows the new head clears errors.
+                    Err(moved) => this.notice = Some(moved),
+                }
                 this.reload(cx);
-                this.refresh(cx);
             },
             move |host, w| async move {
                 let request = GhApiRequest {
@@ -496,7 +539,13 @@ impl PullRequestsPanel {
                     paginate: false,
                     host: None,
                 };
-                ops::github::gh_api(&host, &w, None, request).await
+                match ops::github::gh_api(&host, &w, None, request).await {
+                    Ok(text) => Ok(Ok(text)),
+                    Err(e) if e.message.contains("Head branch was modified") => Ok(Err(
+                        "The pull request has new commits since it was shown; review them and merge again".into(),
+                    )),
+                    Err(e) => Err(e),
+                }
             },
             cx,
         );
@@ -523,8 +572,7 @@ impl PullRequestsPanel {
     /// Opens the review diff of `path` (one of the changed files): the merge base against the head, with the comment
     /// threads; the other changed files are a step away.
     pub fn open_diff(&mut self, path: &str, cx: &mut Context<Self>) {
-        let (Some(number), Some(details), Some(repo)) =
-            (self.selected, self.details.as_ref(), self.shown_repo.clone())
+        let (Some(number), Some(details), Some(repo)) = (self.selected, self.details.as_ref(), self.shown_repo.clone())
         else {
             return;
         };
@@ -1124,7 +1172,8 @@ impl PullRequestsPanel {
 }
 
 impl Render for PullRequestsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_review_draft(window, cx);
         if !self.started {
             cx.spawn(async move |this, cx| this.update(cx, |this, cx| this.start(cx)).ok()).detach();
         }

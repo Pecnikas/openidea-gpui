@@ -114,8 +114,21 @@ async fn applying_patch_reloads_clean_open_documents_before_returning() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn writing_patch_file_reloads_its_clean_open_document() {
     let f = Fixture::new().await;
-    vcs::vcs_write_patch(&f.host, "main", f.path.clone(), OTHER.into(), None).await.unwrap();
+    vcs::vcs_write_patch(&f.host, "main", f.path.clone(), OTHER.into(), None, None).await.unwrap();
     f.assert_clean(OTHER);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_patch_file_never_replaces_one_that_appeared_meanwhile() {
+    let f = Fixture::new().await;
+    let path = f.project.root.join("new.patch");
+    std::fs::write(&path, "someone else's\n").unwrap();
+    let written = vcs::vcs_write_patch(&f.host, "main", path.clone(), "patch\n".into(), None, Some(true)).await;
+    assert!(written.is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "someone else's\n");
+    std::fs::remove_file(&path).unwrap();
+    vcs::vcs_write_patch(&f.host, "main", path.clone(), "patch\n".into(), None, Some(true)).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "patch\n");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -124,15 +137,17 @@ async fn patch_file_encoding_round_trips_without_normalizing_hunks() {
     let path = f.project.root.join("export.patch");
     let patch =
         "diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-Café\r\n+Voilà\r\n";
-    vcs::vcs_write_patch(&f.host, "main", path.clone(), patch.into(), Some("utf-16le".into())).await.unwrap();
+    vcs::vcs_write_patch(&f.host, "main", path.clone(), patch.into(), Some("utf-16le".into()), None).await.unwrap();
     assert!(std::fs::read(&path).unwrap().starts_with(&[0xff, 0xfe]));
     assert_eq!(vcs::vcs_read_patch(&f.host, "main", path.clone()).await.unwrap(), patch);
 
-    vcs::vcs_write_patch(&f.host, "main", path.clone(), patch.into(), Some("windows-1252".into())).await.unwrap();
+    vcs::vcs_write_patch(&f.host, "main", path.clone(), patch.into(), Some("windows-1252".into()), None).await.unwrap();
     let encoded = std::fs::read(&path).unwrap();
     assert!(encoded.windows(5).any(|bytes| bytes == b"Caf\xe9\r"));
     assert!(
-        vcs::vcs_write_patch(&f.host, "main", path.clone(), "你好".into(), Some("windows-1252".into())).await.is_err()
+        vcs::vcs_write_patch(&f.host, "main", path.clone(), "你好".into(), Some("windows-1252".into()), None)
+            .await
+            .is_err()
     );
     assert_eq!(std::fs::read(&path).unwrap(), encoded);
 

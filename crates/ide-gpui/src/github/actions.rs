@@ -632,7 +632,8 @@ impl ActionsPanel {
             let result = task.await;
             this.update(cx, |this, cx| {
                 let Some(log) = this.log.as_mut().filter(|l| l.job == id) else { return };
-                log.key = key;
+                // A failed read leaves the key unset, so the next selection or refresh asks again.
+                log.key = if result.is_ok() { key } else { String::new() };
                 match result {
                     Ok(text) => {
                         log.lines = log_lines(&text);
