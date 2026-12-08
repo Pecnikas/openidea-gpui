@@ -3302,22 +3302,25 @@ fn apply_text_edits(
         })
         .collect();
     ranges.sort_by_key(|(r, _)| r.start);
-    let shift = |at: usize| -> usize {
-        let mut out = at as isize;
-        for (r, text) in &ranges {
-            if r.end <= at {
-                out += text.len() as isize - r.len() as isize;
-            } else if r.start < at {
-                out = r.start as isize + text.len() as isize;
-            }
-        }
-        out.max(0) as usize
-    };
     let sels: Vec<crate::actions::Sel> = crate::actions::selections(state)
         .into_iter()
-        .map(|s| crate::actions::Sel { anchor: shift(s.anchor), head: shift(s.head) })
+        .map(|s| crate::actions::Sel { anchor: shift_through(&ranges, s.anchor), head: shift_through(&ranges, s.head) })
         .collect();
     crate::actions::apply(state, crate::actions::Out { edits: ranges, sels }, window, cx);
+}
+
+/// Where `at` lands once `ranges` (sorted, in the text before them) are applied: moved by the edits before it,
+/// at the end of the new text of an edit around it.
+fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
+    let mut delta = 0isize;
+    for (r, text) in ranges {
+        if r.end <= at {
+            delta += text.len() as isize - r.len() as isize;
+        } else if r.start < at {
+            return (r.start as isize + delta + text.len() as isize).max(0) as usize;
+        }
+    }
+    (at as isize + delta).max(0) as usize
 }
 
 /// Applies formatter edits computed for document `version`; refused when the text moved on since.
@@ -3348,9 +3351,19 @@ fn same_prefix(now: &str, asked: &str, len: usize) -> bool {
 
 #[cfg(test)]
 mod format_tests {
-    use super::{formatted_lines, organize_imports_action, same_prefix};
+    use super::{formatted_lines, organize_imports_action, same_prefix, shift_through};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
+
+    #[test]
+    fn a_caret_inside_a_formatted_range_counts_the_edits_before_it() {
+        let edits = [(0..0, "x".to_owned()), (10..20, "abc".to_owned())];
+        assert_eq!(shift_through(&edits, 15), 14);
+        assert_eq!(shift_through(&edits, 5), 6);
+        assert_eq!(shift_through(&edits, 25), 19);
+        assert_eq!(shift_through(&edits, 10), 11);
+        assert_eq!(shift_through(&[(2..8, String::new())], 5), 2);
+    }
 
     #[test]
     fn late_edits_survive_typing_after_the_insertion_only() {
