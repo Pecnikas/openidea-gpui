@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref }}
+  group: release-${{ inputs.release_tag || github.ref_name }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -44,7 +44,7 @@ jobs:
           version=$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' crates/ide-gpui/Cargo.toml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "ide-gpui $version, release tag '${TAG}'"
-          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ] && [[ "$TAG" != "v$version-"* ]]; then
+          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ] && [[ "$TAG" != "v$version-"?* ]]; then
             echo "::error::tag $TAG does not match the ide-gpui version $version (crates/ide-gpui/Cargo.toml)"
             exit 1
           fi
@@ -52,12 +52,14 @@ jobs:
   macos:
     name: macOS arm64
     needs: version
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/setup-rust
-        with: { cache-key: release-macos }
+        with:
+          cache-key: release-macos
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: cargo build --release --locked -p ide-gpui
       # TODO: Developer ID signing and notarization. Until then bundle.sh signs ad hoc and users
@@ -92,7 +94,9 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: ./.github/actions/setup-rust
-        with: { cache-key: release-linux }
+        with:
+          cache-key: release-linux
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: cargo build --release --locked -p ide-gpui
       - name: Tarball
@@ -154,9 +158,16 @@ jobs:
             echo "::error::tag $TAG is on $target, but this run built $GITHUB_SHA; run the workflow from the tag"
             exit 1
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if info=$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"' 2>/dev/null); then
+            read -r is_draft release_target <<< "$info"
+            if [ "$is_draft" = true ] && [ "$release_target" != "$GITHUB_SHA" ]; then
+              gh release edit "$TAG" --target "$GITHUB_SHA"
+            fi
             # Hand-edited notes stay; only the files are replaced.
             gh release upload "$TAG" artifacts/* --clobber
+            if [ "$is_draft" = true ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+              gh release edit "$TAG" --draft=false
+            fi
             exit 0
           fi
           flags=(--title "OpenIDEA GPUI ${TAG#v}" --notes-file notes.md)
