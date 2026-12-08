@@ -50,6 +50,11 @@ pub fn patch_section(patch: &str, path: &str) -> String {
     out
 }
 
+thread_local! {
+    /// The file the user agreed to replace, for the next `save_patch` on it.
+    static REPLACING: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(super) type MakePatch = Rc<dyn Fn(&mut Git, Option<PathBuf>, &mut Context<Git>)>;
 
 impl Git {
@@ -101,7 +106,11 @@ impl Git {
             body: format!("{} already exists; its contents are lost.", path.display()),
             input: None,
             choices: vec![
-                Choice::new("Replace", move |_, _, cx| git.update(cx, |g, cx| make(g, Some(path), cx))).danger(),
+                Choice::new("Replace", move |_, _, cx| {
+                    REPLACING.set(Some(path.clone()));
+                    git.update(cx, |g, cx| make(g, Some(path), cx))
+                })
+                .danger(),
                 Choice::cancel(),
             ],
         };
@@ -121,12 +130,16 @@ impl Git {
             return;
         }
         let target = file.clone();
+        let replace = REPLACING.take().is_some_and(|p| file.as_ref() == Some(&p));
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let patch = make(host.clone(), w.clone()).await?;
             if patch.is_empty() {
                 return Err(IdeError::invalid("There are no changes to put in a patch"));
             }
             if let Some(path) = target {
+                if !replace && path.exists() {
+                    return Err(IdeError::invalid(format!("{} already exists", path.display())));
+                }
                 vcs::vcs_write_patch(&host, &w, path, patch.clone(), None).await?;
             }
             Ok(patch)
@@ -165,10 +178,11 @@ impl Git {
 
     pub fn create_changes_patch(&mut self, files: Vec<PathBuf>, file: Option<PathBuf>, cx: &mut Context<Self>) {
         let paths = files.into_iter().map(Into::into).collect();
+        let base = self.key.clone();
         self.save_patch(
             file,
             move |host, w| async move {
-                vcs::vcs_create_patch(&host, &w, None, PatchSource::Changes { paths, reverse: false }, None).await
+                vcs::vcs_create_patch(&host, &w, None, PatchSource::Changes { paths, reverse: false }, base).await
             },
             cx,
         );

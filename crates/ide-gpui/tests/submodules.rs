@@ -224,3 +224,18 @@ fn update_initializes_submodules_and_pull_brings_them_to_the_recorded_commit(cx:
     assert_eq!(subject(&dir), "bump lib");
     settle(&mut rig, &git, "a clean tree", |g| g.changes.is_empty());
 }
+
+#[gpui_kit::test]
+fn create_patch_exports_a_file_of_the_submodule(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let dir = rig.project();
+    std::fs::write(dir.join("lib/x.txt"), "x2\n").unwrap();
+    std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+    settle(&mut rig, &git, "both changes", |g| g.changes.iter().any(|c| c.rel_path.ends_with("x.txt")));
+    let file = dir.parent().unwrap().join("both.patch");
+    let files = vec![dir.join("a.txt"), dir.join("lib/x.txt")];
+    git.update(&mut rig.cx, |g, cx| g.create_changes_patch(files, Some(file.clone()), cx));
+    wait(&mut rig, &git, "the patch", |_| file.exists());
+    let patch = std::fs::read_to_string(&file).unwrap();
+    assert!(patch.contains("lib/x.txt") && patch.contains("+x2") && patch.contains("+a2"), "{patch}");
+}

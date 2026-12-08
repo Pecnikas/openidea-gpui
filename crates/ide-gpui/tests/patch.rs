@@ -248,15 +248,30 @@ fn apply_uses_the_mappings_of_the_preview_for_a_moved_file(cx: &mut TestAppConte
     git_cli(&dir, &["add", "-A"]);
     git_cli(&dir, &["commit", "-qm", "lib"]);
     let patch = "diff --git a/src/moved.txt b/src/moved.txt\n--- a/src/moved.txt\n+++ b/src/moved.txt\n@@ -1 +1 @@\n-one\n+two\n";
-    for _ in 0..200 {
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
     let dialog =
         rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(patch.into()), window, cx));
-    previewed(&mut rig, &dialog);
-    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.files().iter().map(|f| d.state(f)).collect::<Vec<_>>()), ["Applies"]);
+    let (probe, text) = (dialog.clone(), patch.to_owned());
+    rig.until("the mapping, once the index is ready", |cx| {
+        probe.update(cx, |d, cx| {
+            if !d.loading() && d.files().iter().all(|f| d.state(f) != "Applies") {
+                d.load_text(text.clone(), cx);
+            }
+        });
+        probe.read_with(cx, |d, _| !d.loading() && d.files().iter().any(|f| d.state(f) == "Applies"))
+    });
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     wait(&mut rig, &git, "the applied patch", |g| g.changes.iter().any(|c| c.rel_path == "lib/moved.txt"));
     assert_eq!(std::fs::read_to_string(dir.join("lib/moved.txt")).unwrap(), "two\n");
+}
+
+#[gpui_kit::test]
+fn create_patch_never_overwrites_a_file_that_was_not_confirmed(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    std::fs::write(dir.join("a.txt"), "a\nlocal\n").unwrap();
+    let file = dir.parent().unwrap().join("taken.patch");
+    std::fs::write(&file, "the only copy\n").unwrap();
+    git.update(&mut rig.cx, |g, cx| g.create_changes_patch(vec![dir.join("a.txt")], Some(file.clone()), cx));
+    wait(&mut rig, &git, "the refusal", |g| g.output.contains("already exists"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "the only copy\n");
 }
