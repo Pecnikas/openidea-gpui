@@ -670,6 +670,10 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&tree, window, |this, _, event: &TreeEvent, window, cx| match event {
+                // A V8 CPU profile opens in a Profiler tab, as File › Open Profiler Snapshot does.
+                TreeEvent::Open(path) if path.extension().is_some_and(|e| e == "cpuprofile") => {
+                    crate::profiler::open_snapshot(this, path.clone(), cx)
+                }
                 TreeEvent::Open(path) => this.open_file(path.clone(), None, window, cx),
                 TreeEvent::InFile(path, command) => this.in_file(path.clone(), *command, window, cx),
                 TreeEvent::Preview(path) => {
