@@ -351,11 +351,31 @@ fn js_debug_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
         }
         _ => {
             extra["runtimeExecutable"] = json!(rc.command);
-            extra["runtimeArgs"] = json!(rc.args);
+            extra["runtimeArgs"] = json!(in_one_process(rc));
         }
     }
     out.extra_json = Some(extra.to_string());
     out
+}
+
+/// A Jest or Vitest run under the debugger keeps its tests in one process, so a breakpoint in a test or in the code
+/// it tests is hit (js-debug attaches to child processes, not to Jest's workers).
+fn in_one_process(rc: &RunConfig) -> Vec<String> {
+    let mut args = rc.args.clone();
+    let runner = rc.extras.test_runner.as_deref().or_else(|| {
+        let name = command_name(&rc.command);
+        let tool =
+            if matches!(name, "npx" | "bunx" | "yarn") { rc.args.first().map(String::as_str) } else { Some(name) };
+        tool.filter(|t| matches!(*t, "jest" | "vitest"))
+    });
+    match runner {
+        Some("jest") if !args.iter().any(|a| a == "--runInBand" || a == "-i") => args.push("--runInBand".into()),
+        Some("vitest") if !args.iter().any(|a| a.starts_with("--no-file-parallelism")) => {
+            args.push("--no-file-parallelism".into())
+        }
+        _ => {}
+    }
+    args
 }
 
 const BOOL_FLAGS: [&str; 14] = [
@@ -1075,6 +1095,20 @@ mod tests {
         let module = debug("uv", &["run", "--project", "member", "--module", "app", "x"]);
         assert_eq!((&extra(&module)["module"], module.args.as_slice()), (&json!("app"), &["x".to_owned()][..]));
         assert_eq!(extra(&module)["python"], json!(["uv", "run", "--project", "member", "python"]));
+    }
+
+    #[test]
+    fn jest_and_vitest_debug_their_tests_in_one_process() {
+        let args = |c: &RunConfig| extra(&launch(c))["runtimeArgs"].clone();
+        let mut jest = rc("node", "/p/node_modules/.bin/jest", &["test/a.test.js", "-t", "^a$"], Some("js-debug"));
+        jest.extras.test_runner = Some("jest".into());
+        assert_eq!(args(&jest), json!(["test/a.test.js", "-t", "^a$", "--runInBand"]));
+        jest.args.push("-i".into());
+        assert_eq!(args(&jest), json!(["test/a.test.js", "-t", "^a$", "-i"]), "already in band");
+        let vitest = rc("node", "npx", &["vitest", "run", "a.test.ts"], Some("js-debug"));
+        assert_eq!(args(&vitest), json!(["vitest", "run", "a.test.ts", "--no-file-parallelism"]));
+        let script = rc("npm", "npm", &["run", "test"], Some("js-debug"));
+        assert_eq!(args(&script), json!(["run", "test"]), "a script's own command line is left alone");
     }
 
     #[test]
