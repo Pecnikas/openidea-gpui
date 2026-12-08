@@ -129,34 +129,80 @@ fn as_str(v: &Json) -> SharedString {
     }
 }
 
+fn escape(text: &str, separators: &[char]) -> String {
+    text.chars().fold(String::new(), |mut out, c| {
+        if c == '\\' || separators.contains(&c) {
+            out.push('\\');
+        }
+        out.push(c);
+        out
+    })
+}
+
+/// Splits at the first `sep` that no backslash escapes; the pieces keep their escapes.
+fn split_unescaped(text: &str, sep: char) -> Vec<&str> {
+    let (mut parts, mut start, mut escaped) = (Vec::new(), 0, false);
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            c if c == sep => {
+                parts.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn unescape(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
+    }
+    out
+}
+
 fn join_list(v: &Json) -> SharedString {
     v.as_array()
-        .map(|a| a.iter().map(|x| as_str(x).to_string()).collect::<Vec<_>>().join(", "))
+        .map(|a| a.iter().map(|x| escape(&as_str(x), &[','])).collect::<Vec<_>>().join(", "))
         .unwrap_or_default()
         .into()
 }
 
-/// `a, b,,c ` → `["a", "b", "c"]`.
+/// `a, b,,c ` → `["a", "b", "c"]`; `\,` and `\\` stand for a comma and a backslash in an entry.
 pub fn split_list(text: &str) -> Json {
-    Json::Array(text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| Json::String(s.to_owned())).collect())
+    let items = split_unescaped(text, ',').into_iter().map(str::trim).filter(|s| !s.is_empty());
+    Json::Array(items.map(|s| Json::String(unescape(s))).collect())
 }
 
 fn join_pairs(v: &Json) -> SharedString {
     v.as_object()
-        .map(|m| m.iter().map(|(k, v)| format!("{k}={}", as_str(v))).collect::<Vec<_>>().join("; "))
+        .map(|m| {
+            let pair = |(k, v): (&String, &Json)| format!("{}={}", escape(k, &[';', '=']), escape(&as_str(v), &[';']));
+            m.iter().map(pair).collect::<Vec<_>>().join("; ")
+        })
         .unwrap_or_default()
         .into()
 }
 
-/// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`.
+/// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`; `\;` and `\\` stand for a semicolon and a backslash.
 pub fn split_pairs(text: &str) -> Json {
     Json::Object(
-        text.split(';')
+        split_unescaped(text, ';')
+            .into_iter()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|pair| {
-                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                (k.trim().to_owned(), Json::String(v.trim().to_owned()))
+                let (k, v) = match split_unescaped(pair, '=').as_slice() {
+                    [k] => (*k, ""),
+                    [k, ..] => (*k, &pair[k.len() + 1..]),
+                    [] => ("", ""),
+                };
+                (unescape(k.trim()), Json::String(unescape(v.trim())))
             })
             .filter(|(k, _)| !k.is_empty())
             .collect(),
@@ -383,5 +429,25 @@ impl SearchFocus for SettingsState {
     fn search_focus(&self, cx: &App) -> FocusHandle {
         use gpui_kit::Focusable as _;
         self.focus_handle(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn j(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn separators_inside_values_survive_an_edit() {
+        let env = j(r#"{"PATH": "C:\\a;C:\\b", "A": "1=2"}"#);
+        let text = join_pairs(&env).to_string() + "; NEW=1";
+        assert_eq!(split_pairs(&text), j(r#"{"PATH": "C:\\a;C:\\b", "A": "1=2", "NEW": "1"}"#));
+        let list = j(r#"["a,b", "c\\d"]"#);
+        assert_eq!(split_list(&join_list(&list)), list);
+        assert_eq!(split_pairs("A=1; B = 2;;C"), j(r#"{"A": "1", "B": "2", "C": ""}"#));
     }
 }
