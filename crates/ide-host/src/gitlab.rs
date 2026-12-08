@@ -861,7 +861,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn share_refuses_a_subfolder_and_a_taken_name_leaves_no_repository() {
+    async fn share_refuses_a_subfolder_and_a_taken_name_leaves_no_commit_or_remote() {
         use_memory_store();
         let dir = tempfile::tempdir().unwrap();
         let base = dunce::canonicalize(dir.path()).unwrap();
@@ -913,17 +913,20 @@ mod tests {
         assert!(err.message.contains("inside the repository"), "{}", err.message);
         assert!(s.requests_to("POST", "/api/v4/projects").is_empty());
 
+        git(&plain, &["init", "-q", "-b", "main"]);
+        git(&plain, &["config", "user.name", "T"]);
+        git(&plain, &["config", "user.email", "t@example.com"]);
         host.open_project("main", &plain).unwrap();
         let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
         assert!(err.message.contains("folder is empty"), "{}", err.message);
         assert!(s.requests_to("POST", "/api/v4/projects").is_empty());
         std::fs::write(plain.join("a.txt"), "a\n").unwrap();
-        for key in ["GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
-            unsafe { std::env::set_var(key, "t@example.com") };
-        }
         let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
         assert!(err.message.contains("has already been taken"), "{}", err.message);
-        assert!(!plain.join(".git").exists());
+        let head = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&plain).output().unwrap();
+        assert!(!head.status.success());
+        let remotes = std::process::Command::new("git").arg("remote").current_dir(&plain).output().unwrap();
+        assert!(remotes.stdout.is_empty());
 
         let parent = base.join("parent");
         std::fs::create_dir_all(parent.join("child")).unwrap();
