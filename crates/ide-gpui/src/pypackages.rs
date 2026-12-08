@@ -356,10 +356,12 @@ impl PackagesPanel {
                 let changed = this.python != python;
                 this.python = python;
                 if changed {
-                    (this.packages, this.newer, this.custom_index) = (None, None, None);
+                    (this.packages, this.newer) = (None, None);
                     this.selected = None;
-                    this.index(cx);
                 }
+                // pip.conf or the environment may have changed under the same interpreter.
+                this.custom_index = None;
+                this.index(cx);
                 this.list(cx);
             })
             .ok();
@@ -890,7 +892,7 @@ impl PackagesPanel {
             .child(div().flex_1().min_w_0().child(Input::new(&self.query)))
             .child(
                 icon_button("packages-reload", "refresh", "Reload List of Packages", cx)
-                    .when(!busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
+                    .when(self.container || !busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
             )
             .when(!self.container, |d| {
                 d.child(
