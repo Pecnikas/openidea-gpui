@@ -5943,7 +5943,7 @@ export type BuildSettings = {
 
 export type BuildSystem = "maven" | "gradle" | "cargo" | "go" | "typescript" | "cmake" | "dotnet" | 
 /**  A Java project without a build tool, compiled from its Project Structure. */
-"javac";
+"javac" | "swiftpm";
 
 export type BuildTool = "maven" | "gradle";
 

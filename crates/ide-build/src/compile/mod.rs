@@ -69,6 +69,8 @@ pub enum BuildSystem {
     Dotnet,
     /// A Java project without a build tool, compiled from its Project Structure.
     Javac,
+    #[serde(rename = "swiftpm")]
+    SwiftPm,
 }
 
 /// One command of a build.
@@ -201,6 +203,8 @@ fn detect_dir(dir: &Path, model: &BuildModel, root: &Path) -> Option<BuildSystem
         Some(BuildSystem::Cargo)
     } else if has(dir, &["go.mod", "go.work"]) {
         Some(BuildSystem::Go)
+    } else if has(dir, &["Package.swift"]) {
+        Some(BuildSystem::SwiftPm)
     } else if has(dir, &["tsconfig.json", "package.json"]) {
         Some(BuildSystem::TypeScript)
     } else if has(dir, &["CMakeLists.txt"]) {
@@ -267,7 +271,7 @@ pub fn plan(
         .or(has_gradle.then_some(BuildSystem::Gradle))
         .or(has_maven.then_some(BuildSystem::Maven))
         .ok_or_else(|| {
-            IdeError::not_found("no supported build system (Maven, Gradle, .NET, Cargo, Go, TypeScript, CMake) found")
+            IdeError::not_found("no supported build system (Maven, Gradle, .NET, Cargo, Go, Swift Package Manager, TypeScript, CMake) found")
         })?;
     let module = module_dir.as_deref().filter(|d| *d != root);
     let title = match module {
@@ -295,6 +299,7 @@ pub fn plan(
             BuildSystem::TypeScript => ts_steps(&dir, kind),
             BuildSystem::CMake => cmake_steps(&dir, kind, cmake.and_then(<[_]>::first)),
             BuildSystem::Dotnet => dotnet_steps(&dir, kind)?,
+            BuildSystem::SwiftPm => swiftpm_steps(&dir, kind),
             // Never detected from a folder: it comes from the Project Structure (`structure_plan`).
             BuildSystem::Javac => return Err(IdeError::invalid("no build tool to run")),
         }
@@ -418,6 +423,17 @@ fn cargo_steps(dir: &Path, kind: BuildKind) -> Vec<BuildStep> {
             vec![BuildStep::new("cargo", &["clean", "--manifest-path", "Cargo.toml"], dir, Format::Cargo), build(false)]
         }
         BuildKind::Artifacts => vec![build(true)],
+    }
+}
+
+/// AppCode's Build Project for a Swift package: every target, tests included, as `swift test`
+/// would build them. Artifacts is a release build of the products.
+fn swiftpm_steps(dir: &Path, kind: BuildKind) -> Vec<BuildStep> {
+    let build = BuildStep::new("swift", &["build", "--build-tests"], dir, Format::Swift);
+    match kind {
+        BuildKind::Build => vec![build],
+        BuildKind::Rebuild => vec![BuildStep::new("swift", &["package", "clean"], dir, Format::Swift), build],
+        BuildKind::Artifacts => vec![BuildStep::new("swift", &["build", "-c", "release"], dir, Format::Swift)],
     }
 }
 
@@ -721,6 +737,13 @@ fn progress_of(line: &str) -> Option<(String, Option<f32>)> {
     }
     if let Some(krate) = line.strip_prefix("Compiling ") {
         return Some((format!("Compiling {}", krate.split_whitespace().next().unwrap_or(krate)), None));
+    }
+    // SwiftPM: `[5/7] Compiling Tally Receipt.swift`.
+    if let Some((step, task)) = line.strip_prefix('[').and_then(|l| l.split_once("] "))
+        && let Some((i, total)) = step.split_once('/')
+        && let (Ok(i), Ok(total)) = (i.parse::<u32>(), total.parse::<u32>())
+    {
+        return Some((task.to_owned(), Some((i as f32 / total.max(1) as f32).min(1.0))));
     }
     None
 }
@@ -1675,6 +1698,39 @@ mod tests {
         let p = plan(&net, &BuildModel::default(), BuildKind::Artifacts, None, None, None, &CancellationToken::new())
             .unwrap();
         assert_eq!(p.steps[0].args[0], "publish");
+
+        // Swift Package Manager: Build Module builds the file's package.
+        let swift = tmp.path().join("swift");
+        write(&swift, "Package.swift", "// swift-tools-version:5.9");
+        write(&swift, "Sources/App/main.swift", "");
+        let args = |p: &BuildPlan| p.steps.iter().map(|s| (s.program.clone(), s.args.join(" "))).collect::<Vec<_>>();
+        let p = plan(&swift, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(p.system, BuildSystem::SwiftPm);
+        assert_eq!(args(&p), [("swift".to_owned(), "build --build-tests".to_owned())]);
+        let main = swift.join("Sources/App/main.swift");
+        let p = plan(
+            tmp.path(),
+            &BuildModel::default(),
+            BuildKind::Rebuild,
+            Some(&main),
+            None,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(p.steps[0].cwd, swift);
+        assert_eq!(
+            args(&p),
+            [("swift".to_owned(), "package clean".to_owned()), ("swift".to_owned(), "build --build-tests".to_owned())]
+        );
+        let p = plan(&swift, &BuildModel::default(), BuildKind::Artifacts, None, None, None, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(args(&p), [("swift".to_owned(), "build -c release".to_owned())]);
+        assert_eq!(
+            progress_of("[5/10] Compiling Tally Receipt.swift"),
+            Some(("Compiling Tally Receipt.swift".to_owned(), Some(0.5)))
+        );
 
         let cm = tmp.path().join("cm");
         write(&cm, "CMakeLists.txt", "project(app)");
