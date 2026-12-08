@@ -440,6 +440,14 @@ impl Provider {
     }
 
     /// Runs a host call on the text of `len` bytes once the host has it.
+    /// Shows `items` as the diagnostics `source` reports for `path`, as if the host had raised them.
+    pub fn publish(&self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut App) {
+        let source = source.to_owned();
+        self.backend.events.update(cx, |_, cx| {
+            cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items }))
+        });
+    }
+
     pub fn ask<T, F>(
         &self,
         slot: &Slot,
@@ -1017,6 +1025,32 @@ fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
     }
 }
 
+impl Provider {
+    /// Cmd+click on a module path or `replace` target of a `go.mod`: its folder (Project tree, or module cache).
+    fn go_mod_folder(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if path.file_name().is_none_or(|n| n != "go.mod") {
+            return None;
+        }
+        let full = text.to_string();
+        let row = full[..offset.min(full.len())].matches('\n').count();
+        let col = offset - full[..offset.min(full.len())].rfind('\n').map_or(0, |i| i + 1);
+        let dir = crate::golang::go_mod_target(&full, row, col, &path, &crate::golang::module_cache()?)?;
+        let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+        *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
+        let word = text
+            .word_range(offset)
+            .map(|r| lsp_types::Range::new(text.offset_to_position(r.start), text.offset_to_position(r.end)));
+        let start = lsp_types::Range::default();
+        Some(lsp_types::LocationLink {
+            origin_selection_range: word,
+            target_uri: uri_of(&dir)?,
+            target_range: start,
+            target_selection_range: start,
+        })
+    }
+}
+
 impl DefinitionProvider for Provider {
     fn definitions(
         &self,
@@ -1026,6 +1060,9 @@ impl DefinitionProvider for Provider {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
         let (text, pos) = (text.clone(), pos_at(text, offset));
+        if let Some(link) = self.go_mod_folder(&text, offset, cx) {
+            return Task::ready(Ok(vec![link]));
+        }
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await
         });

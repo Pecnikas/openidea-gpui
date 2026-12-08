@@ -7154,6 +7154,7 @@ dependencies = [
 name = "ide-profiler"
 version = "0.1.56"
 dependencies = [
+ "flate2",
  "ide-core",
  "ide-jvm-attach",
  "ide-run",
