@@ -139,6 +139,9 @@ impl AccountsDialog {
                 self.app_id.update(cx, |a, cx| a.set_value(id, window, cx));
             }
         }
+        if mode == Mode::AddToken {
+            self.token.update(cx, |t, cx| t.set_value("", window, cx));
+        }
         let field = if mode == Mode::AddToken { &self.token } else { &self.server };
         field.update(cx, |f, cx| f.focus(window, cx));
         cx.notify();
