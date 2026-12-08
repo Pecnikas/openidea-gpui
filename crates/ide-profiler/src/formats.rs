@@ -252,8 +252,9 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut nat
         frames.extend(symbols.frames(sym, offset, dso, caller).into_iter().rev());
     }
     flush(&mut frames, &mut samples);
-    native::one_line_per_function(&mut samples.stacks);
-    for (stack, weight) in samples.stacks.into_iter().zip(samples.weights) {
+    let (mut stacks, weights) = samples.into_ordered();
+    native::one_line_per_function(&mut stacks);
+    for (stack, weight) in stacks.into_iter().zip(weights) {
         b.add_stack(stack, weight);
     }
 }
@@ -261,21 +262,21 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut nat
 /// Identical stacks kept once with their sample count, so a long recording holds its distinct stacks only.
 #[derive(Default)]
 struct DistinctStacks {
-    index: HashMap<Vec<FrameKey>, usize>,
-    stacks: Vec<Vec<FrameKey>>,
-    weights: Vec<f64>,
+    /// Each stack with its first position and its count.
+    seen: HashMap<Vec<FrameKey>, (usize, f64)>,
 }
 
 impl DistinctStacks {
     fn push(&mut self, stack: Vec<FrameKey>) {
-        match self.index.get(&stack) {
-            Some(&i) => self.weights[i] += 1.0,
-            None => {
-                self.index.insert(stack.clone(), self.stacks.len());
-                self.stacks.push(stack);
-                self.weights.push(1.0);
-            }
-        }
+        let next = self.seen.len();
+        self.seen.entry(stack).or_insert((next, 0.0)).1 += 1.0;
+    }
+
+    /// The stacks in the order they first came, with their counts.
+    fn into_ordered(self) -> (Vec<Vec<FrameKey>>, Vec<f64>) {
+        let mut all: Vec<_> = self.seen.into_iter().collect();
+        all.sort_by_key(|(_, (first, _))| *first);
+        all.into_iter().map(|(stack, (_, weight))| (stack, weight)).unzip()
     }
 }
 
@@ -291,8 +292,8 @@ mod tests {
             d.push(vec![FrameKey::named("main"), FrameKey::named("work")]);
         }
         d.push(vec![FrameKey::named("main")]);
-        assert_eq!(d.stacks.len(), 2);
-        assert_eq!(d.weights, vec![3.0, 1.0]);
+        let (stacks, weights) = d.into_ordered();
+        assert_eq!((stacks.len(), weights), (2, vec![3.0, 1.0]));
     }
 
     #[test]
@@ -429,5 +430,17 @@ mod tests {
             root.children.iter().map(|c| p.frames[p.nodes[*c as usize].frame as usize].name.as_str()).collect();
         assert!(names.contains(&"main") && names.contains(&"[unknown]"));
         assert!(p.frames.iter().any(|f| f.name == "app::work"));
+    }
+
+    #[test]
+    fn perf_script_counts_repeated_stacks_as_weight() {
+        let sample = "app 1 1.0: 1 cpu-clock:\n\t 55d0c1 work+0x1 (/bin/app)\n\t 55d0b0 main+0x2 (/bin/app)\n\n";
+        let text = sample.repeat(5) + "app 1 1.0: 1 cpu-clock:\n\t 55d0b0 main+0x2 (/bin/app)\n";
+        let mut b = TreeBuilder::new();
+        add_perf_script(&mut b, &text, &mut native::Symbols::default());
+        let p = b.finish("perf", "samples", ProfileMode::Cpu);
+        assert_eq!(p.total, 6.0);
+        let work = p.nodes.iter().find(|n| p.frames[n.frame as usize].name == "work").unwrap();
+        assert_eq!(work.total, 5.0);
     }
 }

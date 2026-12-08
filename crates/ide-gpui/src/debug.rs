@@ -565,7 +565,7 @@ impl Debugger {
             presentation_hint: None,
             instruction_pointer_reference: None,
         }];
-        self.active = Some(id);
+        self.activate(Some(id));
         cx.notify();
     }
 
@@ -656,7 +656,7 @@ impl Debugger {
                 s.adapter.clone_from(adapter);
                 self.finished = None;
                 if self.active.is_none() {
-                    self.active = Some(id);
+                    self.activate(Some(id));
                 }
                 self.breakpoints.update(cx, |b, cx| b.set_live(true, cx));
                 self.show(cx);
@@ -670,7 +670,7 @@ impl Debugger {
                 s.thread = Some(*thread_id);
                 s.stopped = Some((*thread_id, reason.clone(), *all_threads_stopped));
                 s.reason = description.clone().unwrap_or_else(|| reason.clone());
-                self.active = Some(id);
+                self.activate(Some(id));
                 self.show(cx);
                 self.fetch_stack(id, *thread_id, cx);
                 self.heap_on_stop(id, cx);
@@ -711,7 +711,7 @@ impl Debugger {
         }
         self.finished = Some(Finished { name: s.name, config: s.config, code: s.exit, console: s.console });
         if self.active == Some(id) {
-            self.active = self.sessions.first().map(|s| s.id);
+            self.activate(self.sessions.first().map(|s| s.id));
         }
         let live = self.is_live();
         self.breakpoints.update(cx, |b, cx| b.set_live(live, cx));
@@ -907,13 +907,22 @@ impl Debugger {
         .detach();
     }
 
+    /// Makes `id` the active session; the memory and disassembly views belong to the one they were read from.
+    fn activate(&mut self, id: Option<DebugSessionId>) {
+        if self.active != id {
+            self.memory.address = None;
+            self.memory.label.clear();
+            self.memory.offset = 0;
+            self.memory.block = None;
+            self.memory.error = None;
+            self.disassembly = crate::memview::DisassemblyView { session: id, ..Default::default() };
+        }
+        self.active = id;
+    }
+
     pub fn select_session(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
         if self.sessions.iter().any(|s| s.id == id) {
-            if self.active != Some(id) {
-                self.memory.block = None;
-                self.memory.error = None;
-            }
-            self.active = Some(id);
+            self.activate(Some(id));
             self.refresh_low_level(cx);
             cx.notify();
         }
@@ -1888,8 +1897,11 @@ impl Debugger {
         if self.starting {
             return;
         }
-        let root =
-            self.workspace.as_ref().and_then(|w| w.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok());
+        let root = self
+            .workspace
+            .as_ref()
+            .and_then(|w| w.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok())
+            .flatten();
         self.message = None;
         self.missing = None;
         self.attach_history.retain(|n| *n != process.name);
@@ -1897,17 +1909,26 @@ impl Debugger {
         self.attach_history.truncate(8);
         self.starting = true;
         self.show(cx);
-        let launch = crate::attachdlg::launch(&process, root.flatten().as_deref());
+        let launch = crate::attachdlg::launch(&process, root.as_deref());
         let files = self.breakpoints.read(cx).for_host();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let adapter = launch.adapter.clone();
-            let launch = if adapter == crate::javadebug::JAVA_ADAPTER {
-                let server = ops::java::java_debug_server(&host, &w, PathBuf::new()).await?;
-                crate::attachdlg::with_debug_server(launch, server)
+            let launch = if launch.adapter == crate::javadebug::JAVA_ADAPTER {
+                let root = root.unwrap_or_default();
+                if ops::java::java_debug_adapter(&host, &w, PathBuf::new())? == crate::javadebug::JAVA_ANALYZER {
+                    crate::attachdlg::with_analyzer(launch, &root)
+                } else {
+                    let server = ops::java::java_debug_server(&host, &w, PathBuf::new()).await?;
+                    crate::attachdlg::with_debug_server(
+                        launch,
+                        server,
+                        Some(crate::javadebug::java_project_name(&root)),
+                    )
+                }
             } else {
                 launch
             };
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
+            let adapter = launch.adapter.clone();
             match ops::debug::debug_start(&host, &w, launch).await {
                 Ok(id) => Ok(Started::Session(id, None, None)),
                 Err(e) => match missing_tool(&host, &w, &adapter).await {
@@ -2194,7 +2215,7 @@ impl Debugger {
                 let session = self.session_mut(id);
                 session.config = config;
                 session.module = module;
-                self.active = Some(id);
+                self.activate(Some(id));
                 self.finished = None;
                 cx.notify();
             }

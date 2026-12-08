@@ -456,6 +456,7 @@ impl Breakpoints {
                 self.files.values_mut().flatten().for_each(|b| b.state = None);
                 self.others.functions.iter_mut().for_each(|f| f.state = None);
                 self.others.watchpoints.iter_mut().for_each(|w| w.state = None);
+                self.others.keep_stable();
             }
             cx.notify();
         }

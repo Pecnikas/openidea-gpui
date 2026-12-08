@@ -62,6 +62,22 @@ fn gutter_at(rig: &mut Rig, row: usize) -> gpui_kit::Point<gpui_kit::Pixels> {
 }
 
 #[gpui_kit::test]
+fn a_native_watchpoint_is_gone_when_the_session_ends(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", cx);
+            b.add_watchpoint("a.B#f".into(), "f".into(), "write", cx);
+            b.set_live(true, cx);
+            b.set_live(false, cx);
+        })
+    });
+    let ids: Vec<String> = bps.read_with(&rig.cx, |b, _| b.watchpoints().iter().map(|w| w.data_id.clone()).collect());
+    assert_eq!(ids, ["a.B#f"]);
+}
+
+#[gpui_kit::test]
 fn the_gutter_toggles_breakpoints_and_they_follow_edits_and_restarts(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
