@@ -1365,6 +1365,26 @@ task default: :build
 }
 
 #[test]
+fn rake_tasks_of_rakelib_and_lib_tasks_files_are_listed_with_their_namespaces() {
+    let db = "namespace :db do\n  desc \"Load the seed data\"\n  task seed: :environment do\n    puts 1\n  end\nend\n";
+    let dir = project(&[
+        ("Gemfile", "source 'https://rubygems.org'\n"),
+        ("Rakefile", "task :build\n"),
+        ("lib/tasks/db.rake", db),
+        ("lib/tasks/admin/users.rake", "namespace :users do\n  task :purge\nend\n"),
+        ("rakelib/release.rake", "task :release\ntask :build\n"),
+        ("rakelib/notes.txt", "task :ignored\n"),
+    ]);
+    let c = detect(dir.path());
+    let rake: Vec<&str> = ids(&c).into_iter().filter(|id| id.starts_with("rake:")).collect();
+    assert_eq!(rake, ["rake:build", "rake:release", "rake:users:purge", "rake:db:seed"]);
+    assert_eq!(cmdline(find(&c, "rake:db:seed")), "bundle exec rake db:seed");
+    // Without a Rakefile, Rake loads nothing.
+    let dir = project(&[("Gemfile", ""), ("lib/tasks/db.rake", db)]);
+    assert!(!ids(&detect(dir.path())).iter().any(|id| id.starts_with("rake:")));
+}
+
+#[test]
 fn ruby_minitest_projects_get_a_test_runner() {
     let dir = project(&[("Gemfile", "source 'https://rubygems.org'\n"), ("lib/a.rb", ""), ("test/a_test.rb", "")]);
     let c = detect(dir.path());

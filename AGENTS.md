@@ -125,7 +125,7 @@ Shared agent skills live in `.agents/skills/` (`.claude/skills/` links to them):
 - `pnpm dogfood:all <remote_name> [--restart | --no-restart]` (or `mise run dogfood:all <remote_name>`) — run `dogfood:local` and `dogfood:remote <remote_name>` in parallel.
 - `cargo nextest run --workspace` (or `cargo test`), `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all`.
 - `cargo test -p ide-host --test language_smoke -- --ignored --exact <language>` — code intelligence
-  on `fixtures/` with that language's real server installed (CI: `Language smoke`, pinned versions).
+  on `fixtures/` with that language's real server installed (CI: `Real-server e2e`, pinned versions).
 - `pnpm smoke smoke/run.test.ts -t <language>` — run and test that language's fixture through the
   run store and a real `openidea-server` (build it first: `cargo build -p ide-host --bin openidea-server`).
 - `pnpm smoke smoke/debug.test.ts -t <language>` — debug that fixture's entry point the same way, with
@@ -139,7 +139,7 @@ Shared agent skills live in `.agents/skills/` (`.claude/skills/` links to them):
   usages, gutter markers) in the production workbench against a release `openidea-server` and
   jdtls: time to feedback / first result / complete, results vs `evals/<language>/golden/`.
   Report: `target/eval/report.json`. Goldens and `evals/budgets.json` are changed by people only.
-  Tool versions: `.github/tool-versions.env` (shared with Language smoke).
+  Tool versions: `.github/tool-versions.env` (shared with Real-server e2e).
 - `pnpm release:prepare <version>` — the release commit's changes: app version everywhere,
   `Cargo.lock`, and the plugin API snapshot when `wit/` moved to a new version.
 

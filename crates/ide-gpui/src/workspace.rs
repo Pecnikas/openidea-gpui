@@ -520,7 +520,14 @@ impl Workspace {
                 cx.new(|cx| DebugPanel::new(weak.clone(), debugger.clone(), breakpoints.clone(), window, cx)).into(),
             ),
         ];
+        let rubies = status_bar.read(cx).rubies().clone();
         let subscriptions = vec![
+            // A change of the project Ruby starts a new IRB on it.
+            cx.subscribe(&rubies, |this, _, event: &crate::rubies::RubiesEvent, cx| {
+                if let crate::rubies::RubiesEvent::Selected(_) = event {
+                    crate::irb::restart_if_running(this, cx);
+                }
+            }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 if let WindowBounds::Windowed(b) = window.window_bounds() {
                     let f = |p: Pixels| f32::from(p);
