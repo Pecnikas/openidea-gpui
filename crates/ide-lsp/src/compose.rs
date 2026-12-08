@@ -277,11 +277,8 @@ pub fn helm_values_schema(path: &Path) -> Option<String> {
 /// The `yaml.schemas` key a YAML document is associated with by its content or its chart, when
 /// its name does not do that already: the Compose, Kubernetes, OpenAPI or Swagger schema, or a
 /// Helm chart's `values.schema.json`.
-pub fn detected_schema(path: &Path, text: &str) -> Option<Cow<'static, str>> {
-    detected_schema_with(path, helm_values_schema(path).as_deref(), text)
-}
-
-/// [`detected_schema`] with the chart schema `helm` found for the file when it was opened: an
+///
+/// `helm` is the chart schema [`helm_values_schema`] found for the file when it was opened: an
 /// edit changes only what the content gives, so typing does not look for the chart on disk.
 pub fn detected_schema_with(path: &Path, helm: Option<&str>, text: &str) -> Option<Cow<'static, str>> {
     if is_named_compose_file(path) {
@@ -350,7 +347,8 @@ mod tests {
     use ide_language::LanguageRegistry;
 
     fn detected(path: &Path, text: &str) -> Option<&'static str> {
-        detected_schema(path, text).map(|schema| &*Box::leak(schema.into_owned().into_boxed_str()))
+        let found = detected_schema_with(path, helm_values_schema(path).as_deref(), text);
+        found.map(|schema| &*Box::leak(schema.into_owned().into_boxed_str()))
     }
 
     #[test]
