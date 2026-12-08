@@ -268,10 +268,7 @@ impl Interpreters {
     fn start(&mut self, delay: Duration, cx: &mut Context<Self>) {
         let Some((root, _)) = self.key.clone() else { return };
         let detected = self.detected.clone();
-        let task = self.backend.call_trusted(cx, move |host, w| async move {
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
+        let call = move |host: std::sync::Arc<ide_host::Host>, w: std::sync::Arc<str>| async move {
             let configured = ops::project::settings_get(&host, &w).languages.python.interpreter;
             let visible = has_python_files(&host, &w, &root).await;
             if !visible && configured.trim().is_empty() {
@@ -285,8 +282,13 @@ impl Interpreters {
                 None => ops::sdk::sdk_detect(&host, &w, SdkKind::Python).await?,
             };
             Ok(Status { root, configured, visible, python, missing, sdks })
-        });
+        };
+        // The wait is on the UI side so a newer request drops it; a sweep already running is not cancelled.
         self.refresh = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let Ok(task) = this.update(cx, |this, cx| this.backend.call_trusted(cx, call)) else { return };
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
