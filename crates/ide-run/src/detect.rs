@@ -1389,6 +1389,29 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
             &["-m", &m],
         ));
     }
+    // `[project.scripts]`: each entry point runs as its console script would, `sys.exit(func())`, on the
+    // project interpreter; a src layout's package is found without installing the project.
+    let scripts = read_toml(&root.join("pyproject.toml"));
+    let scripts = scripts.as_ref().and_then(|t| t.get("project")?.get("scripts")?.as_table());
+    for (name, entry) in scripts.into_iter().flatten() {
+        let Some((module, func)) = entry.as_str().and_then(|e| e.split_once(':')) else { continue };
+        let (module, func) = (module.trim(), func.trim());
+        let ident = |s: &str| {
+            !s.is_empty() && s.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        };
+        if !ident(module) || !ident(func) {
+            continue;
+        }
+        let top = module.split('.').next().unwrap_or(module);
+        let src = !root.join(top).exists() && root.join("src").join(top).exists();
+        let (head, attr) = func.split_once('.').unwrap_or((func, ""));
+        let call = if attr.is_empty() { format!("{head}()") } else { format!("{head}.{attr}()") };
+        let code = format!(
+            "import sys; {}from {module} import {head}; sys.exit({call})",
+            if src { "sys.path[:0] = ['src']; " } else { "" }
+        );
+        out.push(py_config(format!("python:script:{name}"), name.clone(), "python", env.python(), &["-c", &code]));
+    }
     // Only an environment of the folder itself makes it a pytest project: one borrowed from a
     // parent would give every folder with a `requirements.txt` its own pytest run.
     let own_pytest = matches!(env, PyEnv::Venv(ref v) if !v.starts_with("../")) && env.has_tool(root, "pytest");

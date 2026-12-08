@@ -439,7 +439,7 @@ impl StructurePanel {
             .hover(|d| d.bg(p.hover))
             .child(icons::icon(symbol_icon(m.kind), metrics::ICON, cx))
             .child(div().truncate().child(m.name))
-            .child(div().truncate().text_size(metrics::FS_SMALL).child(format!("\u{2191}{}", m.owner)))
+            .child(div().truncate().text_size(metrics::fs_small()).child(format!("\u{2191}{}", m.owner)))
             .on_click(move |_, window, cx| {
                 editors.update(cx, |e, cx| e.open(path.clone(), Some(at), window, cx));
             })
@@ -500,7 +500,7 @@ impl StructurePanel {
                     .child(node.name.clone()),
             )
             .children(node.detail.map(|d| {
-                div().flex_1().min_w_0().truncate().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(d)
+                div().flex_1().min_w_0().truncate().text_color(p.fg_muted).text_size(metrics::fs_small()).child(d)
             }))
             .on_click(move |_, window, cx| target.update(cx, |v, cx| v.goto(at, window, cx)))
             .into_any_element()
@@ -623,7 +623,7 @@ impl Render for StructurePanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(
                 div()
                     .p(px(6.))

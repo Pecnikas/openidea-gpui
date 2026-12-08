@@ -161,7 +161,7 @@ impl DocView {
         });
         cx.spawn(async move |_, cx| {
             if let Ok((path, found)) = task.await {
-                intel.update(cx, |intel, cx| intel.set_source(path, SOURCE, found, cx));
+                intel.update(cx, |intel, cx| intel.publish(path, SOURCE, found, cx));
             }
         })
         .detach();

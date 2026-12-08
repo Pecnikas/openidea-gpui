@@ -117,17 +117,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         last_layout: &LastLayout,
         text_style: &TextStyle,
         window: &mut Window,
-    ) -> Option<Path> {
+    ) -> Vec<(Path, Option<Hsla>)> {
         if !state.is_multi_line() || !state.mode.has_indent_guides() {
-            return None;
+            return Vec::new();
         }
+        // OpenIDEA: one path per colour of the rainbow guides; level `k` takes colour `k % n`.
+        let colors = &state.indent_guide_colors;
+        let mut builders: Vec<PathBuilder> =
+            (0..colors.len().max(1)).map(|_| PathBuilder::stroke(px(1.))).collect();
+        let slots = builders.len();
 
         let indent_width =
             self.measure_indent_width(text_style, state.mode.tab_size().tab_size, window);
 
         let tab_size = state.mode.tab_size();
         let line_height = last_layout.line_height;
-        let mut builder = PathBuilder::stroke(px(1.));
         let mut offset_y = last_layout.visible_top;
         let mut last_indents = vec![];
 
@@ -153,13 +157,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
 
                     let (from, to) =
                         guide_segment(x + last_layout.text_origin_x, offset_y, rows, line_height);
+                    let builder = &mut builders[current_indents.len() % slots];
                     builder.move_to(from);
                     builder.line_to(to);
                     current_indents.push(from.x);
                 }
             } else if last_indents.len() > 0 {
-                for x in &last_indents {
+                for (level, x) in last_indents.iter().enumerate() {
                     let (from, to) = guide_segment(*x, offset_y, rows, line_height);
+                    let builder = &mut builders[level % slots];
                     builder.move_to(from);
                     builder.line_to(to);
                 }
@@ -170,9 +176,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             last_indents = current_indents;
         }
 
-        builder.translate(bounds.origin);
-        let path = builder.build().unwrap();
-        Some(path)
+        builders
+            .into_iter()
+            .enumerate()
+            .filter_map(|(ix, mut builder)| {
+                builder.translate(bounds.origin);
+                Some((builder.build().ok()?, colors.get(ix).copied()))
+            })
+            .collect()
     }
 }
 

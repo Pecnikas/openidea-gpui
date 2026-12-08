@@ -197,7 +197,8 @@ impl Results {
     /// The last result of a gutter target: failed when any test whose path ends with `path` failed, else passed.
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
         let mut passed = false;
-        for n in self.nodes.iter().filter(|n| n.children.is_empty() && n.path.ends_with(path)) {
+        let covers = |p: &[String]| p.ends_with(path) || crate::python::pytest_group_of(p, path);
+        for n in self.nodes.iter().filter(|n| n.children.is_empty() && covers(&n.path)) {
             match n.own {
                 Some(Status::Failed) => return Some(Status::Failed),
                 Some(Status::Passed) => passed = true,
@@ -275,8 +276,15 @@ fn seconds(text: &str) -> Option<f64> {
 
 static RUNNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+Running (?:unittests )?(\S+) \(.+\)$").unwrap());
 static DOCTESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Doc-tests (\S+)").unwrap());
-static TEST: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^test (.+?) \.\.\. (ok|FAILED|ignored|bench)(?:,.*?)?(?:\s+<([\d.]+s)>)?$").unwrap());
+static TEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^test (.+?) \.\.\. (ok|FAILED|ignored|bench)(?:,.*?|(:.*?))?(?:\s+<([\d.]+s)>)?$").unwrap()
+});
+/// A doctest's name: `src/lib.rs - Inv::new (line 15) - compile`.
+static DOCTEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) - (.* \(line (\d+)\).*)$").unwrap());
+/// criterion: `Benchmarking fib 10: Analyzing`, and the result line, whose name is on a line of its own when long.
+static CRITERION_STEP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^Benchmarking (.+?)(?:: (?:Warming up|Collecting|Analyzing).*)?$").unwrap());
+static CRITERION_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\S.*?)?\s+time:\s+\[.+\]").unwrap());
 static FAILURE_HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^---- (.+?) (?:stdout|stderr) ----$").unwrap());
 static PANIC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"panicked at (?:'.*', |".*", )?([^\s:'"][^:'"]*):(\d+):(\d+)"#).unwrap());
@@ -287,7 +295,15 @@ static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static NEXTEST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(PASS|FAIL|SKIP|SIGSEGV|SIGABRT|TIMEOUT|LEAK)\s+\[\s*([\d.]+s)\]\s+(\S+)\s+(.+)$").unwrap()
+    Regex::new(
+        r"^\s*(PASS|FAIL|SKIP|SIGSEGV|SIGABRT|SIGBUS|SIGILL|TIMEOUT|LEAK)\s+\[\s*([\d.]+s)\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(.+)$",
+    )
+    .unwrap()
+});
+/// nextest's last line: `Summary [   0.032s] 9 tests run: 8 passed, 1 failed, 1 skipped`.
+static NEXTEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+ tests? run: (\d+) passed(?:.*?(\d+) failed)?")
+        .unwrap()
 });
 static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
 
@@ -295,12 +311,22 @@ static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-
 #[derive(Default)]
 pub struct CargoParser {
     suite: Option<String>,
+    /// The criterion benchmark being measured.
+    bench: Option<String>,
     failure: Option<Vec<String>>,
     totals: (u32, u32, u32, f64),
+    /// nextest printed its summary: the failures it repeats after it have no output of their own.
+    summarised: bool,
 }
 
 impl CargoParser {
+    /// A test's node: under its file for a doctest, whose name keeps its `::`.
     fn path(&self, name: &str) -> Vec<String> {
+        if self.suite.as_ref().is_some_and(|s| s.starts_with("Doc-tests "))
+            && let Some(m) = DOCTEST_NAME.captures(name)
+        {
+            return self.suite.iter().cloned().chain([m[1].to_owned(), m[2].to_owned()]).collect();
+        }
         self.suite.iter().cloned().chain(name.split("::").map(str::to_owned)).collect()
     }
 
@@ -318,7 +344,17 @@ impl CargoParser {
                 "FAILED" => Status::Failed,
                 _ => Status::Skipped,
             };
-            out.push(Event::Result { path: self.path(&m[1]), status, ms: m.get(3).and_then(|d| seconds(d.as_str())) });
+            let path = self.path(&m[1]);
+            out.push(Event::Result { path: path.clone(), status, ms: m.get(4).and_then(|d| seconds(d.as_str())) });
+            if let Some(bench) = m.get(3) {
+                out.push(Event::Output { path: path.clone(), line: format!("bench{}", bench.as_str()) });
+            }
+            // A doctest's panic location is in the code rustdoc generated: its place is the code block.
+            let doctest = path.len() == 3 && path[0].starts_with("Doc-tests ");
+            if let Some(d) = DOCTEST_NAME.captures(&m[1]).filter(|_| doctest) {
+                let target = FileTarget { path: d[1].to_owned(), line: d[3].parse().ok(), col: None, by_name: false };
+                out.push(Event::Location { path, target });
+            }
         } else if let Some(m) = FAILURE_HEADER.captures(line) {
             self.failure = Some(self.path(&m[1]));
         } else if let Some(m) = SUMMARY.captures(line) {
@@ -334,14 +370,41 @@ impl CargoParser {
                 skipped: self.totals.2,
                 ms: Some(self.totals.3),
             });
+        } else if let Some(m) = CRITERION_TIME.captures(line) {
+            let name = m.get(1).map(|n| n.as_str().trim().to_owned()).or_else(|| self.bench.take());
+            if let Some(name) = name {
+                let path = self.path(&name);
+                out.push(Event::Result { path: path.clone(), status: Status::Passed, ms: None });
+                out.push(Event::Output { path, line: line.trim().to_owned() });
+            }
+            self.bench = None;
+        } else if let Some(m) = CRITERION_STEP.captures(line) {
+            if self.bench.as_deref() != Some(&m[1]) {
+                out.push(Event::Result { path: self.path(&m[1]), status: Status::Running, ms: None });
+            }
+            self.bench = Some(m[1].to_owned());
         } else if let Some(m) = NEXTEST.captures(line) {
             let status = match &m[1] {
                 "PASS" => Status::Passed,
                 "SKIP" => Status::Skipped,
                 _ => Status::Failed,
             };
-            let path = std::iter::once(m[3].to_owned()).chain(m[4].split("::").map(str::to_owned)).collect();
+            let path: Vec<String> =
+                std::iter::once(m[3].to_owned()).chain(m[4].split("::").map(str::to_owned)).collect();
+            // The captured output nextest prints for a failure follows its FAIL line.
+            self.failure = (status == Status::Failed && !self.summarised).then(|| path.clone());
             out.push(Event::Result { path, status, ms: seconds(&m[2]) });
+        } else if let Some(m) = NEXTEST_SUMMARY.captures(line) {
+            self.failure = None;
+            self.summarised = true;
+            let n = |i: usize| m.get(i).and_then(|d| d.as_str().parse::<u32>().ok()).unwrap_or(0);
+            // nextest's skipped also counts the tests a name filter left out: only SKIP lines count.
+            out.push(Event::Summary {
+                passed: n(2),
+                failed: n(3),
+                skipped: 0,
+                ms: m[1].parse::<f64>().ok().map(|s| s * 1000.),
+            });
         } else if let Some(path) = self.failure.clone() {
             if line.starts_with("failures:") {
                 self.failure = None;
@@ -369,6 +432,8 @@ pub enum Framework {
     Pytest,
     Jvm,
     Js,
+    /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::python::RecordsParser`).
+    Records,
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -389,9 +454,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "pytest" => return Some(Framework::Pytest),
         "go" => return Some(Framework::Go),
         "gradle" | "maven" | "junit" => return Some(Framework::Jvm),
-        "python" if !cmd.contains("-m unittest") && !cmd.contains("-m doctest") && !cmd.contains("manage.py test") => {
-            return Some(Framework::Pytest);
-        }
+        "unittest" | "doctest" => return Some(Framework::Records),
+        "python" if crate::python::reports_records(config) => return Some(Framework::Records),
+        "python" if !cmd.contains("manage.py test") => return Some(Framework::Pytest),
         _ => {}
     }
     if cmd.contains("cargo") && cmd.split_whitespace().any(|a| matches!(a, "test" | "nextest" | "t")) {
@@ -411,6 +476,11 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 
 /// `go test` prints a line per test only with `-v`; without it a passing package is the only node in the tree.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
+    match framework_of(&config) {
+        Some(Framework::Pytest) => return crate::python::pytest_verbose(config),
+        Some(Framework::Records) => return crate::python::with_reporter(config),
+        _ => {}
+    }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
     let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
     if go_test && !tool_args.clone().any(|a| a == "-v" || a == "-json" || a.starts_with("-v=")) {
@@ -459,7 +529,7 @@ pub fn recognised(config: &RunConfig) -> bool {
     match framework_of(config) {
         Some(Framework::Cargo) => {
             let cmd = std::iter::once(config.command.as_str()).chain(config.args.iter().map(String::as_str));
-            cmd.into_iter().any(|a| matches!(a, "test" | "nextest" | "t"))
+            cmd.into_iter().any(|a| matches!(a, "test" | "nextest" | "t" | "bench"))
         }
         other => other.is_some(),
     }
@@ -484,6 +554,7 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Pytest) => Box::<PytestParser>::default(),
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
         Some(Framework::Js) => Box::<JsParser>::default(),
+        Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -518,6 +589,9 @@ static GO_RESULT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").unwrap());
 static GO_PKG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").unwrap());
+/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS).
+static GO_BENCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+\s+[\d.]+ ns/op").unwrap());
 static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
@@ -567,6 +641,13 @@ impl LineParser for GoParser {
                     Status::Failed => self.totals.1 += 1,
                     _ => self.totals.2 += 1,
                 }
+            }
+            self.current = Some(path);
+        } else if let Some(m) = GO_BENCH.captures(line) {
+            let path: Vec<String> = m[1].split('/').map(str::to_owned).collect();
+            self.buffer.push(result(path.clone(), Status::Passed, None));
+            if path.len() == 1 {
+                self.totals.0 += 1;
             }
             self.current = Some(path);
         } else if let Some(m) = GO_PKG.captures(line) {
@@ -1204,6 +1285,7 @@ pub fn rerun_failed_in(
             return Some(RunConfig { args, env, ..config.clone() });
         }
         Framework::Js => js_args(config, &failed)?,
+        Framework::Records => crate::python::rerun_args(&config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
 }
@@ -1323,23 +1405,39 @@ fn js_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
 }
 
 fn rerun_cargo(config: &RunConfig, failed: Vec<&Vec<String>>) -> Option<RunConfig> {
+    let doctest = |p: &&&Vec<String>| p[0].starts_with("Doc-tests ") && p.len() == 3;
+    let doctests = failed.iter().filter(doctest).count();
     let mut names: Vec<String> = failed
         .iter()
-        .filter(|p| !p[0].starts_with("Doc-tests "))
-        .map(|p| if p.len() > 1 { p[1..].join("::") } else { p.join("::") })
+        .filter(|p| !p[0].starts_with("Doc-tests ") || doctest(p))
+        .map(|p| match p.len() {
+            // rustdoc's whole name: `src/lib.rs - price (line 5)`.
+            3 if doctest(&p) => format!("{} - {}", p[1], p[2]),
+            1 => p.join("::"),
+            _ => p[1..].join("::"),
+        })
         .collect();
     names.sort();
     names.dedup();
     if names.is_empty() {
         return None;
     }
-    let (before, after) = match config.args.iter().position(|a| a == "--") {
+    let (mut before, after) = match config.args.iter().position(|a| a == "--") {
         Some(i) => (config.args[..i].to_vec(), config.args[i + 1..].to_vec()),
         None => (config.args.clone(), Vec::new()),
     };
+    // Only doctests failed: only the doctests are built and run again, when no target was chosen.
+    const TARGETS: [&str; 11] = [
+        "--doc", "--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches",
+        "--all-targets",
+    ];
+    if doctests == failed.len() && !before.iter().any(|a| TARGETS.contains(&a.as_str())) {
+        before.push("--doc".into());
+    }
     let rest = after.into_iter().filter(|a| a != "--exact");
-    let args =
-        before.into_iter().chain(["--".to_owned()]).chain(rest).chain(names).chain(["--exact".to_owned()]).collect();
+    // libtest's `--exact` never matches a doctest's name: with doctests, the (whole) names are substrings.
+    let exact = (doctests == 0).then(|| "--exact".to_owned());
+    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(names).chain(exact).collect();
     Some(RunConfig { args, ..config.clone() })
 }
 
@@ -1573,7 +1671,12 @@ impl TestPanel {
     }
 
     fn jump(&mut self, i: usize, cx: &mut Context<Self>) {
-        let target = self.feed.lock().unwrap().results.get(i).and_then(|n| n.location.clone());
+        let target = {
+            let feed = self.feed.lock().unwrap();
+            let node = feed.results.get(i);
+            // A pytest test that did not fail has no line in the output: its `def`.
+            node.and_then(|n| n.location.clone().or_else(|| crate::python::pytest_declaration(&n.path, &feed.cwd)))
+        };
         if let Some(target) = target {
             cx.emit(TestEvt::Jump(target));
         }
@@ -1840,6 +1943,155 @@ mod tests {
         assert_eq!(r.failed_paths(), [["src/lib.rs", "math", "fails"]]);
     }
 
+    /// `cargo nextest run --no-fail-fast` 0.9.152 on `fixtures/rust-app` with `--features failing-tests`, an excerpt.
+    const NEXTEST_OUTPUT: &[&str] = &[
+        "    Starting 10 tests across 3 binaries",
+        "        PASS [   0.008s] ( 1/10) inventory tests::formats_prices",
+        "        FAIL [   0.125s] ( 5/10) inventory tests::intentionally_failing",
+        "  stderr ───",
+        "    thread 'tests::intentionally_failing' (14898) panicked at src/lib.rs:162:9:",
+        "    assertion `left == right` failed",
+        "        PASS [   0.016s] (10/10) inventory::integration unknown_sku_is_an_error",
+        "────────────",
+        "     Summary [   0.147s] 10 tests run: 9 passed, 1 failed",
+        "        FAIL [   0.125s] ( 5/10) inventory tests::intentionally_failing",
+        "error: test run failed",
+    ];
+
+    #[test]
+    fn nextest_output_becomes_a_tree_by_binary_and_reruns_with_nextest() {
+        let r = run(NEXTEST_OUTPUT);
+        assert_eq!(r.counts(), Counts { passed: 9, failed: 1, skipped: 0, running: 0 });
+        assert_eq!(r.total_ms(), Some(147.));
+        let failing = r.index[&vec!["inventory".to_owned(), "tests".into(), "intentionally_failing".into()]];
+        assert_eq!(
+            r.get(failing).unwrap().location.as_ref().map(|t| (t.path.as_str(), t.line)),
+            Some(("src/lib.rs", Some(162)))
+        );
+        assert!(r.index.contains_key(&vec![
+            "inventory::integration".to_owned(),
+            "unknown_sku_is_an_error".into()
+        ]));
+        let config = RunConfig {
+            id: "n".into(),
+            name: "n".into(),
+            kind: "cargo".into(),
+            command: "cargo".into(),
+            args: vec!["nextest".into(), "run".into()],
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: true,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let again = rerun_failed(&config, &r.failed_paths()).unwrap();
+        assert_eq!(again.args, ["nextest", "run", "--", "tests::intentionally_failing", "--exact"]);
+    }
+
+    /// `cargo test --doc` (rustc 1.100) of a crate with a failing doctest.
+    const DOCTEST_OUTPUT: &[&str] = &[
+        "   Doc-tests probe",
+        "",
+        "running 4 tests",
+        "test src/lib.rs - Inv::new (line 15) - compile ... ok",
+        "test src/lib.rs - inner::X (line 49) ... ignored",
+        "test src/lib.rs - Wrap<T>::get (line 24) ... ok",
+        "test src/lib.rs - Inv::speak (line 38) ... FAILED",
+        "",
+        "failures:",
+        "",
+        "---- src/lib.rs - Inv::speak (line 38) stdout ----",
+        "Test executable failed (exit status: 101).",
+        "",
+        "stderr:",
+        "",
+        "thread 'main' (21571) panicked at src/lib.rs:3:1:",
+        "fails",
+        "",
+        "failures:",
+        "    src/lib.rs - Inv::speak (line 38)",
+        "",
+        "test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.26s",
+    ];
+
+    #[test]
+    fn doctests_are_nodes_under_their_file_at_their_code_block_and_rerun_by_name() {
+        let r = run(DOCTEST_OUTPUT);
+        assert_eq!(r.counts(), Counts { passed: 2, failed: 1, skipped: 1, running: 0 });
+        let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let speak = r.index[&path(&["Doc-tests probe", "src/lib.rs", "Inv::speak (line 38)"])];
+        assert_eq!(
+            r.get(speak).unwrap().location.as_ref().map(|t| (t.path.as_str(), t.line)),
+            Some(("src/lib.rs", Some(38)))
+        );
+        assert!(r.output(speak).iter().any(|l| l == "fails"));
+        assert_eq!(r.state_of(&path(&["Inv::new (line 15) - compile"])), Some(Status::Passed));
+        let config = RunConfig {
+            id: "gutter:src/lib.rs:Inv::speak (line 38)".into(),
+            name: "d".into(),
+            kind: "cargo".into(),
+            command: "cargo".into(),
+            args: vec!["test".into()],
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: true,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let again = rerun_failed(&config, &r.failed_paths()).unwrap();
+        assert_eq!(again.args, ["test", "--doc", "--", "src/lib.rs - Inv::speak (line 38)"]);
+        let mixed = [path(&["src/lib.rs", "tests", "a"]), r.failed_paths()[0].clone()];
+        let again = rerun_failed(&config, &mixed).unwrap();
+        assert_eq!(again.args, ["test", "--", "src/lib.rs - Inv::speak (line 38)", "tests::a"]);
+    }
+
+    #[test]
+    fn benchmarks_are_nodes_with_their_timing() {
+        let r = run(&[
+            "     Running unittests src/lib.rs (target/release/deps/app-1)",
+            "test benches::adds ... bench:          17.21 ns/iter (+/- 0.40)",
+            "     Running benches/fib.rs (target/release/deps/fib-97d2e326223ad600)",
+            "Benchmarking fib 10",
+            "Benchmarking fib 10: Warming up for 200.00 ms",
+            "Benchmarking fib 10: Collecting 100 samples in estimated 500.26 ms (4.3M iterations)",
+            "Benchmarking fib 10: Analyzing",
+            "fib 10                  time:   [113.71 ns 114.00 ns 114.27 ns]",
+            "Found 6 outliers among 100 measurements (6.00%)",
+            "Benchmarking small/a rather long benchmark name: Analyzing",
+            "small/a rather long benchmark name",
+            "                        time:   [9.8623 ns 9.8909 ns 9.9209 ns]",
+            "Benchmarking slow",
+            "Benchmarking slow: Warming up for 3.0000 s",
+        ]);
+        let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let adds = r.index[&path(&["src/lib.rs", "benches", "adds"])];
+        assert_eq!(r.status(adds), Some(Status::Passed));
+        assert_eq!(r.output(adds), ["bench:          17.21 ns/iter (+/- 0.40)"]);
+        let fib = r.index[&path(&["benches/fib.rs", "fib 10"])];
+        assert_eq!(r.output(fib), ["fib 10                  time:   [113.71 ns 114.00 ns 114.27 ns]"]);
+        let long = r.index[&path(&["benches/fib.rs", "small/a rather long benchmark name"])];
+        assert_eq!(r.status(long), Some(Status::Passed));
+        assert_eq!(r.counts(), Counts { passed: 3, failed: 0, skipped: 0, running: 1 });
+        assert!(recognised(&RunConfig {
+            id: "b".into(),
+            name: "b".into(),
+            kind: "cargo".into(),
+            command: "cargo".into(),
+            args: vec!["bench".into()],
+            cwd: None,
+            env: Default::default(),
+            detected: false,
+            is_test: true,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        }));
+    }
+
     #[test]
     fn a_gutter_target_takes_the_last_result_of_its_path() {
         let r = run(OUTPUT);
@@ -2014,6 +2266,17 @@ mod tests {
         assert_eq!(own(&r, &["example.com/calc", "TestTable", "one"]), Some(Status::Skipped));
         assert_eq!(own(&r, &["example.com/util"]), Some(Status::Passed));
         assert_eq!(rerun_args(&c, &r), ["test", "-run", "^TestSub$", "-v", "./..."]);
+    }
+
+    #[test]
+    fn go_benchmark_results_become_nodes() {
+        let c = cfg("go", "go", &["test", "-v", "-run", "^$", "-bench", "^BenchmarkSum$"]);
+        let r = parse(
+            &c,
+            "goos: linux\nBenchmarkSum\nBenchmarkSum-4   \t     100\t        45.50 ns/op\nBenchmarkSum/small\nBenchmarkSum/small-4         \t      10\t        45.50 ns/op\nPASS\nok  \texample.com/calc\t0.016s\n",
+        );
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum", "small"]), Some(Status::Passed));
     }
 
     #[test]

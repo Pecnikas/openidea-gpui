@@ -2214,10 +2214,26 @@ pub async fn vcs_clone(
     if !settings.vcs.git.enabled {
         return Err(ide_core::IdeError::unavailable("Git integration is disabled in Settings › Version Control › Git"));
     }
-    let recurse_submodules = settings.vcs.git.clone_submodules;
+    let options = ide_vcs::CloneOptions { depth, branch: None, recurse_submodules: settings.vcs.git.clone_submodules };
+    vcs_clone_with(host, request, url, dest, options, on_output).await
+}
+
+/// [`vcs_clone`] with the branch and submodules chosen in the native Clone dialog. A failed or cancelled clone
+/// removes the folder it created.
+pub async fn vcs_clone_with(
+    host: &Host,
+    request: RequestId,
+    url: String,
+    dest: PathBuf,
+    options: ide_vcs::CloneOptions,
+    on_output: Channel<String>,
+) -> IdeResult<()> {
+    if !host.global_settings.effective().vcs.git.enabled {
+        return Err(ide_core::IdeError::unavailable("Git integration is disabled in Settings › Version Control › Git"));
+    }
     let cancel = host.begin_request(request);
     let result = tokio::task::spawn_blocking(move || {
-        ide_vcs::clone(&url, &dest, depth, recurse_submodules, &cancel, &|line| {
+        ide_vcs::clone_with(&url, &dest, &options, &cancel, &|line| {
             let _ = on_output.send(line);
         })
     })

@@ -1,0 +1,27 @@
+[0KRunning with gitlab-runner 18.6.0 (a1b2c3d4)
+[0K  on blue-3.saas-linux-small-amd64.runners-manager.gitlab.com/default x7yz, system ID: s_0123456789ab
+section_start:1765104000:prepare_executor[0K[0K[36;1mPreparing the "docker+machine" executor[0;m
+[0KUsing Docker executor with image golang:1.24 ...
+[0KPulling docker image golang:1.24 ...
+section_end:1765104012:prepare_executor[0K
+section_start:1765104012:get_sources[0K[0K[36;1mGetting source from Git repository[0;m
+[32;1mFetching changes with git depth set to 20...[0;m
+Initialized empty Git repository in /builds/group/app/.git/
+[32;1mCreated fresh repository.[0;m
+[32;1mChecking out 013c5ba6 as detached HEAD (ref is main)...[0;m
+section_end:1765104015:get_sources[0K
+section_start:1765104015:step_script[0K[0K[36;1mExecuting "step_script" stage of the job script[0;m
+[32;1m$ go test ./network/...[0;m
+go: downloading github.com/stretchr/testify v1.10.0go: downloading golang.org/x/sync v0.12.0
+=== RUN   TestUpdateJob_CanceledDoesNotSleepOn429
+    gitlab_test.go:4529: 
+        	Error Trace:	/builds/group/app/network/gitlab_test.go:4529
+        	Error:      	Should be less than 2s
+--- FAIL: TestUpdateJob_CanceledDoesNotSleepOn429 (3.01s)
+FAIL
+FAIL	gitlab.com/group/app/network	3.214s
+section_end:1765104261:step_script[0K
+section_start:1765104261:cleanup_file_variables[collapsed=true][0K[0K[36;1mCleaning up project directory and file based variables[0;m
+section_end:1765104262:cleanup_file_variables[0K
+[31;1mERROR: Job failed: exit code 1
+[0;m

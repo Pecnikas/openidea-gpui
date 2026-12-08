@@ -1,0 +1,20 @@
+stages:
+  - build
+  - test
+
+.rust:
+  image: rust:1.85
+
+build:
+  extends: .rust
+  stage: build
+  script:
+    - cargo build
+
+test:
+  extends: .rust
+  stage: test
+  needs: [build]
+  script:
+    - !reference [build, script]
+    - cargo test

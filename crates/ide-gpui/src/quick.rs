@@ -528,7 +528,7 @@ impl Render for QuickOpen {
                         .flex_row()
                         .gap_2()
                         .items_center()
-                        .text_size(metrics::FS_SMALL)
+                        .text_size(metrics::fs_small())
                         .text_color(p.fg_secondary)
                         .child(crate::icons::file_icon(&name, metrics::ICON, cx))
                         .child(name)
@@ -551,7 +551,7 @@ impl Render for QuickOpen {
                     .when(i != self.selected, |d| d.hover(|d| d.bg(p.hover)))
                     .children(self.icons.get(i).map(|name| crate::icons::icon(name, metrics::ICON, cx)))
                     .child(item.label.clone())
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(item.detail.clone()))
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(item.detail.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
                     .into_any_element(),
             );
@@ -598,7 +598,7 @@ impl Render for QuickOpen {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(self.title.clone())
                             .when(self.mode == Mode::List, |d| {
@@ -643,7 +643,7 @@ impl Render for QuickOpen {
                             .border_1()
                             .border_color(p.border_popup)
                             .font_family(theme::CODE_FONT)
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .overflow_hidden()
                             .children(lines.iter().enumerate().map(|(i, (n, text))| {
                                 div()

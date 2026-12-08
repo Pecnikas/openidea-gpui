@@ -602,9 +602,11 @@ fn a_detected_codelldb_configuration_runs_under_lldb_dap_when_codelldb_is_missin
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
     let d = dbg.clone();
-    rig.until("a stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some() || d.missing().is_some()));
+    // The banner that says lldb-dap runs instead shows as soon as the session starts, before the stop.
+    rig.until("a stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some()));
     dbg.read_with(&rig.cx, |d, _| {
         assert!(d.is_stopped(), "{:?} {:?}", d.message(), d.missing());
+        assert!(d.missing().is_none_or(|m| m.tool == "codelldb"), "{:?}", d.missing());
     });
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
 }
@@ -707,8 +709,12 @@ fn debug_pressed_again_replaces_the_session_of_the_same_configuration(cx: &mut T
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
     rig.until("the program of the first session to be gone", |_| !alive(&first));
     let d = dbg.clone();
+    let old = first.clone();
     rig.until("the second stop", |cx| {
-        d.read_with(cx, |d, _| d.is_stopped() && has_var(d, "pid") && d.sessions().len() == 1)
+        d.read_with(cx, |d, _| {
+            let pid = d.variable_rows().iter().find(|v| v.1 == "pid").map(|v| v.2.clone());
+            d.is_stopped() && pid.is_some_and(|p| p != old) && d.sessions().len() == 1
+        })
     });
     let second = pid_of(&mut rig);
     assert_ne!(first, second);
@@ -1213,4 +1219,837 @@ fn exception_choices_are_kept_and_sent_whole(cx: &mut TestAppContext) {
     let choices = dbg.read_with(&rig.cx, |d, _| d.exception_choices().clone());
     assert_eq!(choices, [("caught".to_owned(), true), ("uncaught".to_owned(), false)].into());
     assert_eq!(dbg.read_with(&rig.cx, |d, _| d.exception_error().map(str::to_owned)), None);
+}
+
+const COLLECTIONS: &str = "use std::collections::HashMap;
+
+fn main() {
+    let v: Vec<String> = vec![\"a\".to_owned(), \"b\".to_owned()];
+    let mut m: HashMap<String, i32> = HashMap::new();
+    m.insert(\"one\".to_owned(), 1);
+    let o: Option<i32> = Some(5);
+    println!(\"{} {} {:?}\", v.len(), m.len(), o);
+}
+";
+
+fn row(d: &Debugger, name: &str) -> Option<ide_gpui::debug::VarRow> {
+    d.current_rows().into_iter().find(|r| r.name == name)
+}
+
+fn expand(rig: &mut Rig, dbg: &Entity<Debugger>, name: &str) -> Vec<(String, String)> {
+    let path = dbg.read_with(&rig.cx, |d, _| row(d, name).unwrap().path);
+    expand_at(rig, dbg, path, name)
+}
+
+fn expand_at(rig: &mut Rig, dbg: &Entity<Debugger>, path: Vec<usize>, name: &str) -> Vec<(String, String)> {
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.toggle_node(path.clone(), cx)));
+    let d = dbg.clone();
+    let depth = path.len();
+    let children = move |d: &Debugger| -> Vec<(String, String)> {
+        let rows = d.current_rows();
+        let Some(at) = rows.iter().position(|r| r.path == path) else { return Vec::new() };
+        rows[at + 1..].iter().take_while(|r| r.path.len() > depth).map(|r| (r.name.clone(), r.value.clone())).collect()
+    };
+    rig.until(&format!("the children of {name}"), |cx| d.read_with(cx, |d, _| !children(d).is_empty()));
+    dbg.read_with(&rig.cx, |d, _| children(d))
+}
+
+#[gpui_kit::test]
+fn rust_collections_show_their_items_and_short_types_and_raw_view_shows_their_fields(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, COLLECTIONS).unwrap();
+    open(&mut rig, &file);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, 7, cx)));
+    select(&mut rig, config(&["run", "--target-dir", "target"]));
+    let dbg = debugger(&mut rig);
+    rig.cx.run_until_parked();
+    let button = rig.cx.debug_bounds("run-debug").expect("the Debug button");
+    rig.cx.simulate_click(button.center(), Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the variables", |cx| d.read_with(cx, |d, _| row(d, "o").is_some_and(|r| !r.value.is_empty())));
+
+    let (v, m, o) = dbg.read_with(&rig.cx, |d, _| (row(d, "v").unwrap(), row(d, "m").unwrap(), row(d, "o").unwrap()));
+    println!(
+        "v = {} : {:?}\nm = {} : {:?}\no = {} : {:?}",
+        v.value, v.type_name, m.value, m.type_name, o.value, o.type_name
+    );
+    assert_eq!((v.value.as_str(), v.type_name.as_deref()), ("size=2", Some("Vec<String>")));
+    assert_eq!((m.value.as_str(), m.type_name.as_deref()), ("size=1", Some("HashMap<String, int>")));
+    assert_eq!((o.value.as_str(), o.type_name.as_deref()), ("Some(5)", Some("Option<i32>")));
+    let items = expand(&mut rig, &dbg, "v");
+    assert_eq!(&items[..2], [("[0]".to_owned(), "\"a\"".to_owned()), ("[1]".to_owned(), "\"b\"".to_owned())]);
+    assert_eq!(expand(&mut rig, &dbg, "m"), [("[0]".to_owned(), "(\"one\", 1)".to_owned())]);
+    let entry_path = [m.path.clone(), vec![0]].concat();
+    let entry = expand_at(&mut rig, &dbg, entry_path, "the entry of m");
+    assert_eq!(entry, [("key".to_owned(), "\"one\"".to_owned()), ("value".to_owned(), "1".to_owned())]);
+    // The type is a column of its own.
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let at = dbg.read_with(&rig.cx, |d, _| d.current_rows().iter().position(|r| r.name == "v").unwrap());
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let name_row = rig.cx.debug_bounds(leak(format!("dbg-var-{at}")));
+    let type_cell = rig.cx.debug_bounds(leak(format!("dbg-var-type-{at}")));
+    let (name_row, type_cell) = (name_row.expect("the row of v"), type_cell.expect("the type cell of v"));
+    assert!(
+        type_cell.right() <= name_row.right() && type_cell.left() > name_row.center().x,
+        "{type_cell:?} in {name_row:?}"
+    );
+
+    // Show Raw Rust Values: stored for the project, and the same stop shows the Vec's fields.
+    assert_eq!(dbg.read_with(&rig.cx, |d, cx| d.rust_raw_view(cx)), Some(false));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.toggle_rust_raw_view(cx)));
+    let d = dbg.clone();
+    rig.until("the raw value", |cx| d.read_with(cx, |d, _| row(d, "v").is_some_and(|r| !r.value.contains("size="))));
+    assert_eq!(dbg.read_with(&rig.cx, |d, cx| d.rust_raw_view(cx)), Some(true));
+    let fields: Vec<String> = expand(&mut rig, &dbg, "v").into_iter().map(|(n, _)| n).collect();
+    assert_eq!(fields, ["buf", "len"]);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.toggle_rust_raw_view(cx)));
+    let d = dbg.clone();
+    rig.until("the formatted value again", |cx| {
+        d.read_with(cx, |d, _| row(d, "v").is_some_and(|r| r.value == "size=2"))
+    });
+}
+
+const WATCH: &str = "struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn bump(p: &mut Point) {
+    p.y += 1;
+    p.x += 10;
+}
+
+fn main() {
+    let mut p = Point { x: 1, y: 2 };
+    bump(&mut p);
+    bump(&mut p);
+    println!(\"{} {}\", p.x, p.y);
+}
+";
+
+fn stop_frame(d: &Debugger) -> Option<(String, u32)> {
+    d.is_stopped().then(|| d.frames().first().map(|f| (f.0.clone(), f.2))).flatten()
+}
+
+#[gpui_kit::test]
+fn a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_and_are_kept(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, WATCH).unwrap();
+    let dbg = debugger(&mut rig);
+    let bps = breakpoints(&mut rig);
+
+    // A function breakpoint typed into the Breakpoints dialog.
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+    let field = at(&mut rig, "bpd-function-field").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("main");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let names = bps.read_with(&rig.cx, |b, _| b.functions().iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    assert_eq!(names, ["main"]);
+    assert!(rig.cx.debug_bounds("bpd-functions").is_some(), "the dialog is still open");
+    assert!(rig.cx.debug_bounds("bpd-function-0").is_some(), "listed in the dialog");
+    rig.cx.update(gpui_kit::component::WindowExt::close_dialog);
+    rig.cx.run_until_parked();
+
+    select(&mut rig, config(&["run", "--target-dir", "target"]));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
+    let d = dbg.clone();
+    rig.until("the stop in main", |cx| d.read_with(cx, |d, _| stop_frame(d).is_some() || d.message().is_some()));
+    if let Some(message) = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned)) {
+        panic!("the session did not stop: {message}");
+    }
+    let (frame, line) = dbg.read_with(&rig.cx, |d, _| stop_frame(d).unwrap());
+    assert!(frame.contains("main") && !frame.contains("lang_start"), "{frame}");
+    assert_eq!(line, 11, "the first line of the body of fn main, not the C main of the runtime");
+    let b = bps.clone();
+    rig.until("the adapter's answer", |cx| b.read_with(cx, |b, _| b.functions()[0].state.is_some()));
+    let state = bps.read_with(&rig.cx, |b, _| b.functions()[0].state.clone());
+    assert!(state.as_ref().is_some_and(|s| s.ok), "the adapter verified it: {state:?}");
+
+    // Step over the `let`, then watch p.x from the Variables tree.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.step(ide_dap::StepKind::Over, cx)));
+    let d = dbg.clone();
+    rig.until("the line of the first bump", |cx| d.read_with(cx, |d, _| stop_frame(d).is_some_and(|f| f.1 == 12)));
+    rig.until("p in Variables", |cx| d.read_with(cx, |d, _| row(d, "p").is_some_and(|r| r.expandable)));
+    let fields = expand(&mut rig, &dbg, "p");
+    assert_eq!(fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+    show_debug(&mut rig);
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let x = dbg.read_with(&rig.cx, |d, _| d.current_rows().iter().position(|r| r.name == "x" && r.depth > 0).unwrap());
+    let x = at(&mut rig, leak(format!("dbg-var-{x}"))).center();
+    rig.cx.simulate_mouse_down(x, MouseButton::Right, Modifiers::none());
+    rig.cx.simulate_mouse_up(x, MouseButton::Right, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("dbg-menu-13").is_some(), "Break When Value Is Read");
+    let changes = at(&mut rig, "dbg-menu-12").center();
+    rig.cx.simulate_click(changes, Modifiers::default());
+    let b = bps.clone();
+    rig.until("the watchpoint", |cx| b.read_with(cx, |b, _| b.watchpoints().iter().any(|w| w.state.is_some())));
+    let watch = bps.read_with(&rig.cx, |b, _| b.watchpoints()[0].clone());
+    let (label, access, verified) = (watch.label, watch.access, watch.state);
+    assert_eq!((label.as_str(), access.as_str()), ("p.x", "write"));
+    assert!(verified.is_some_and(|s| s.ok), "the adapter set it");
+
+    // It stops where p.x changes, in bump.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    rig.until("the stop of the watchpoint", |cx| {
+        d.read_with(cx, |d, _| stop_frame(d).is_some_and(|f| f.0.contains("bump")) || !d.is_live())
+    });
+    let (frame, line) = dbg.read_with(&rig.cx, |d, _| stop_frame(d).expect("a stop, not the end"));
+    assert!(frame.contains("bump"), "{frame}");
+    assert!((6..=8).contains(&line), "at or just after `p.x += 10`: {line}");
+
+    // Both are listed in the dialog; removing the watchpoint there lets the program run to its end.
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("bpd-watch-0").is_some() && rig.cx.debug_bounds("bpd-function-0").is_some());
+    let remove = at(&mut rig, "bpd-watch-rm-0").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(bps.read_with(&rig.cx, |b, _| b.watchpoints().is_empty()));
+    rig.cx.update(gpui_kit::component::WindowExt::close_dialog);
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    rig.until("the program runs", |cx| d.read_with(cx, |d, _| !d.is_stopped()));
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live() || d.is_stopped()));
+    let stop = dbg.read_with(&rig.cx, |d, _| stop_frame(d));
+    assert!(!dbg.read_with(&rig.cx, |d, _| d.is_live()), "no stop after the watchpoint was removed: {stop:?}");
+
+    // The function breakpoint is kept for the project.
+    let root = rig.project().canonicalize().unwrap();
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.set_project(None, true, cx)));
+    assert!(bps.read_with(&rig.cx, |b, _| b.functions().is_empty()));
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.set_project(Some(root), true, cx)));
+    let names = bps.read_with(&rig.cx, |b, _| b.functions().iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    assert_eq!(names, ["main"]);
+}
+
+const REQ: &str = "package com.acme;
+
+public class Req {
+    private int count = 0;
+
+    void bump() {
+        int local = 1;
+        count += local;
+    }
+}
+";
+
+#[gpui_kit::test]
+fn the_gutter_of_a_java_field_toggles_a_field_watchpoint_the_host_keeps(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().join("src/com/acme");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.canonicalize().unwrap().join("Req.java");
+    std::fs::write(&file, REQ).unwrap();
+    open(&mut rig, &file);
+    let bps = breakpoints(&mut rig);
+    let gutter_menu = |rig: &mut Rig, row: usize| {
+        let at = gutter_at(rig, row);
+        rig.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        rig.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        rig.cx.run_until_parked();
+    };
+
+    // Only a field's line offers it.
+    gutter_menu(&mut rig, 6);
+    assert!(rig.cx.debug_bounds("gutter-menu-0").is_some() && rig.cx.debug_bounds("gutter-menu-3").is_none());
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+
+    gutter_menu(&mut rig, 3);
+    let item = at(&mut rig, "gutter-menu-3").center();
+    rig.cx.simulate_click(item, Modifiers::default());
+    let b = bps.clone();
+    rig.until("the watchpoint", |cx| b.read_with(cx, |b, _| !b.watchpoints().is_empty()));
+    let watch = bps.read_with(&rig.cx, |b, _| b.watchpoints()[0].clone());
+    assert_eq!(
+        (watch.data_id.as_str(), watch.label.as_str(), watch.access.as_str()),
+        ("com.acme.Req#count", "Req.count", "write")
+    );
+    // The host has it for the next session's adapter.
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    let window = rig.ws.read_with(&rig.cx, |w, _| w.backend().window.clone());
+    rig.until("the host's watchpoints", |_| {
+        let (_, _, data) = ide_host::ops::debug::debug_breakpoints(&host, &window);
+        data.iter().any(|d| d.data_id == "com.acme.Req#count" && d.access_type.as_deref() == Some("write"))
+    });
+
+    // The menu item again removes it.
+    gutter_menu(&mut rig, 3);
+    let item = at(&mut rig, "gutter-menu-3").center();
+    rig.cx.simulate_click(item, Modifiers::default());
+    rig.until("no watchpoint", |cx| b.read_with(cx, |b, _| b.watchpoints().is_empty()));
+}
+
+const MEMORY: &str = "fn main() {
+    let bytes: &[u8] = b\"hello memory\";
+    let n: u32 = 0x11223344;
+    let p: *const u32 = &n;
+    let boxed = Box::new(0x55u64);
+    println!(\"{} {} {:?} {}\", bytes.len(), n, p, boxed);
+}
+";
+
+fn memory_bytes(rig: &mut Rig, dbg: &Entity<Debugger>, what: &str, start: &'static [u8]) {
+    let d = dbg.clone();
+    rig.until(what, |cx| d.read_with(cx, |d, _| d.memory.block.as_ref().is_some_and(|b| b.data.starts_with(start))));
+}
+
+#[gpui_kit::test]
+fn the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_instruction(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, MEMORY).unwrap();
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, 5, cx)));
+    select(&mut rig, config(&["run", "--target-dir", "target"]));
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
+    let d = dbg.clone();
+    rig.until("the variables", |cx| d.read_with(cx, |d, _| row(d, "boxed").is_some()));
+    show_debug(&mut rig);
+    assert!(rig.cx.debug_bounds("dbg-tab-memory").is_some() && rig.cx.debug_bounds("dbg-tab-disassembly").is_some());
+
+    // Show in Memory View on the slice: its bytes, not the pointer and length on the stack.
+    let var = |rig: &mut Rig, name: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let i = dbg.read_with(&rig.cx, |d, _| d.current_rows().iter().position(|r| r.name == name).unwrap());
+        at(rig, leak(format!("dbg-var-{i}"))).center()
+    };
+    let bytes = var(&mut rig, "bytes");
+    rig.cx.simulate_mouse_down(bytes, MouseButton::Right, Modifiers::none());
+    rig.cx.simulate_mouse_up(bytes, MouseButton::Right, Modifiers::none());
+    rig.cx.run_until_parked();
+    let show = at(&mut rig, "dbg-menu-16").center();
+    rig.cx.simulate_click(show, Modifiers::default());
+    memory_bytes(&mut rig, &dbg, "the bytes of the slice", b"hello memory");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let first = dbg.read_with(&rig.cx, |d, _| ide_gpui::memview::rows(d.memory.block.as_ref().unwrap())[0].clone());
+    println!("{} | {} | {}", first.0, first.1, first.2);
+    assert!(first.1.starts_with("68 65 6C 6C 6F 20 6D 65 6D 6F 72 79") && first.2.starts_with("hello memory"));
+    assert!(rig.cx.debug_bounds("dbg-mem-row-0").is_some(), "the Memory tab shows");
+    assert!(rig.cx.debug_bounds("dbg-mem-row-15").is_some(), "a page of 256 bytes");
+
+    // Selecting a pointer in Variables: the Memory tab follows to what it points to.
+    let tab = at(&mut rig, "dbg-tab-threads").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    let p = var(&mut rig, "p");
+    rig.cx.simulate_click(p, Modifiers::default());
+    memory_bytes(&mut rig, &dbg, "the u32 p points to", &[0x44, 0x33, 0x22, 0x11]);
+    let label = dbg.read_with(&rig.cx, |d, _| d.memory.label.clone());
+    assert_eq!(label, "p");
+    let boxed = var(&mut rig, "boxed");
+    rig.cx.simulate_click(boxed, Modifiers::default());
+    memory_bytes(&mut rig, &dbg, "the u64 in the box", &[0x55, 0, 0, 0, 0, 0, 0, 0]);
+
+    // An expression typed in the field.
+    let tab = at(&mut rig, "dbg-tab-memory").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    rig.cx.run_until_parked();
+    let field = at(&mut rig, "dbg-mem-field").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("&n");
+    rig.cx.simulate_keystrokes("enter");
+    memory_bytes(&mut rig, &dbg, "the bytes of n", &[0x44, 0x33, 0x22, 0x11]);
+    assert!(!dbg.read_with(&rig.cx, |d, _| d.memory.follow), "a typed address is kept");
+
+    // Disassembly: the pc's row is marked, and a step by one instruction moves the mark down.
+    let tab = at(&mut rig, "dbg-tab-disassembly").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    rig.until("the instructions", |cx| d.read_with(cx, |d, _| d.disassembly.pc_row().is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let (before, pc) = dbg.read_with(&rig.cx, |d, _| (d.disassembly.pc_row().unwrap(), d.disassembly.pc.clone()));
+    let marker = at(&mut rig, "dbg-asm-pc");
+    assert!(at(&mut rig, leak(format!("dbg-asm-row-{before}"))).contains(&marker.center()));
+    let over = at(&mut rig, "dbg-asm-over").center();
+    rig.cx.simulate_click(over, Modifiers::default());
+    rig.until("the next instruction", |cx| {
+        d.read_with(cx, |d, _| d.is_stopped() && d.disassembly.pc != pc && d.disassembly.pc_row().is_some())
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let after = dbg.read_with(&rig.cx, |d, _| d.disassembly.pc_row().unwrap());
+    println!("pc {pc:?} row {before} -> row {after}");
+    assert_eq!(after, before + 1, "one instruction further, in the same rows");
+    let marker = at(&mut rig, "dbg-asm-pc");
+    assert!(at(&mut rig, leak(format!("dbg-asm-row-{after}"))).contains(&marker.center()));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+const SERVE: &str = "fn tick(i: u64) -> u64 {
+    i.wrapping_mul(3) % 1000
+}
+
+fn main() {
+    let mut i = 0;
+    loop {
+        i = tick(i + 1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+";
+
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+/// Waits, polling the process list, until the rows of the Attach to Process `dialog` satisfy `done`.
+fn attach_rows(
+    rig: &mut Rig,
+    dialog: &Entity<ide_gpui::attachdlg::AttachDialog>,
+    what: &str,
+    done: impl Fn(&[ide_dap::attach::AttachableProcess]) -> bool,
+) -> Vec<ide_dap::attach::AttachableProcess> {
+    let d = dialog.clone();
+    rig.until(what, |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        d.read_with(cx, |d, cx| done(&d.rows(cx)))
+    });
+    dialog.read_with(&rig.cx, |d, cx| d.rows(cx))
+}
+
+fn attach_and_stop(rig: &mut Rig, pid: u32, name: &str, file: &Path, line: u32, function: &str) {
+    let bps = breakpoints(rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(file, line, cx)));
+    let dbg = debugger(rig);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let all = attach_rows(rig, &dialog, "the process listed", |rows| rows.iter().any(|p| p.pid == pid));
+    rig.cx.simulate_input(name);
+    let typed = dialog.read_with(&rig.cx, |d, cx| d.query(cx));
+    assert_eq!(typed, name, "typed into the filter");
+    let rows = attach_rows(rig, &dialog, "the filter", |rows| rows.iter().all(|p| p.name.contains(name)));
+    let named: Vec<_> = rows.iter().map(|p| (p.pid, p.kind)).collect();
+    println!("{} processes, {} named {name}: {named:?}", all.len(), rows.len());
+    assert!(rows.len() < all.len() && rows.iter().any(|p| p.pid == pid), "the filter narrows the list by name");
+    let at = rows.iter().position(|p| p.pid == pid).unwrap();
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let row = at_bounds(rig, &format!("attach-row-{at}"));
+    rig.cx.simulate_click(row, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the stop of the attached process", |cx| {
+        d.read_with(cx, |d, _| {
+            (d.is_stopped() && !d.frames().is_empty()) || d.message().is_some() || d.missing().is_some()
+        })
+    });
+    let frames = dbg.read_with(&rig.cx, |d, _| d.frames());
+    let message = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    println!("attached to {name} ({pid}): {:?} {message:?}", frames.first());
+    assert!(message.is_none(), "{message:?}");
+    assert!(frames.iter().any(|f| f.0.contains(function) && f.2 == line), "{frames:?}");
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.attach_history().to_vec()), [name.to_owned()]);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    rig.until("the end of the session", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+fn at_bounds(rig: &mut Rig, s: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
+    at(rig, leak(s.to_owned())).center()
+}
+
+#[gpui_kit::test]
+fn attach_to_process_lists_filters_and_stops_a_running_rust_program_and_drops_one_that_exits(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        println!("SKIPPED: lldb-dap is not installed on this machine");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    std::fs::write(&file, SERVE).unwrap();
+    let dir = rig.project().canonicalize().unwrap();
+    let built = std::process::Command::new("cargo").args(["build", "--quiet"]).current_dir(&dir).status().unwrap();
+    assert!(built.success());
+    let child = Killed(std::process::Command::new(dir.join("target/debug/dbgtest")).spawn().unwrap());
+    let pid = child.0.id();
+    attach_and_stop(&mut rig, pid, "dbgtest", &file, 1, "tick");
+
+    // Listed again, the recent one first; once it exits, it leaves the open list.
+    let dbg = debugger(&mut rig);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let rows = attach_rows(&mut rig, &dialog, "the process again", |rows| rows.iter().any(|p| p.pid == pid));
+    assert_eq!(rows[0].pid, pid, "the program attached to before comes first");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    drop(child);
+    attach_rows(&mut rig, &dialog, "the exited process gone", |rows| rows.iter().all(|p| p.pid != pid));
+}
+
+const GO_SERVE: &str = "package main
+
+import \"time\"
+
+func tick(i int) int {
+	return (i * 3) % 1000
+}
+
+func main() {
+	i := 0
+	for {
+		i = tick(i + 1)
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+";
+
+#[gpui_kit::test]
+fn attach_to_process_tags_a_go_program_and_stops_it_with_delve(cx: &mut TestAppContext) {
+    let go = ["/usr/local/go/bin/go", "go"]
+        .into_iter()
+        .find(|g| std::process::Command::new(g).arg("version").output().is_ok());
+    let (Some(go), Some(_)) = (go, ide_dap::adapter::resolve_binary("dlv", Path::new("/"))) else {
+        println!("SKIPPED: go or dlv is not installed on this machine");
+        return;
+    };
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module goserve\n\ngo 1.21\n").unwrap();
+    let file = dir.join("main.go");
+    std::fs::write(&file, GO_SERVE).unwrap();
+    let built = std::process::Command::new(go)
+        .args(["build", "-gcflags=all=-N -l", "-o", "goserve", "."])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let child = Killed(std::process::Command::new(dir.join("goserve")).spawn().unwrap());
+    let pid = child.0.id();
+    let list = ide_dap::attach::attachable_processes().unwrap();
+    let listed = list.iter().find(|p| p.pid == pid).expect("listed");
+    let tagged = (listed.kind, ide_gpui::attachdlg::tag(listed.kind), listed.adapter.as_str());
+    assert_eq!(tagged, (ide_dap::attach::AttachKind::Go, "Go", "delve"));
+    attach_and_stop(&mut rig, pid, "goserve", &file, 5, "tick");
+}
+
+const WORKERS: &str = "package main
+
+import (
+	\"context\"
+	\"runtime/pprof\"
+	\"sync\"
+)
+
+func worker(n int, ready, done *sync.WaitGroup, ch chan int) {
+	defer done.Done()
+	ready.Done()
+	<-ch
+}
+
+func main() {
+	ch := make(chan int)
+	var ready, done sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		ready.Add(1)
+		done.Add(1)
+		go worker(i, &ready, &done, ch)
+	}
+	pprof.Do(context.Background(), pprof.Labels(\"job\", \"report\"), func(context.Context) {
+		ready.Add(1)
+		done.Add(1)
+		go worker(-1, &ready, &done, ch)
+	})
+	ready.Wait()
+	close(ch)
+	done.Wait()
+}
+";
+
+fn goroutine_rows(rig: &Rig, dbg: &Entity<Debugger>) -> Vec<(i64, String, String, String)> {
+    dbg.read_with(&rig.cx, |d, _| {
+        d.goroutine_rows().into_iter().map(|(g, status)| (g.id, status, g.function, g.label)).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn goroutines_are_listed_filtered_and_switch_the_frames(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") {
+        println!("SKIPPED: needs delve and go");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module workers\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, WORKERS).unwrap();
+    open(&mut rig, &main);
+    let bps = breakpoints(&mut rig);
+    let close_line = WORKERS.lines().position(|l| l.contains("close(ch)")).unwrap() as u32;
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&main, close_line, cx)));
+    let mut config = config(&["run", "."]);
+    (config.id, config.kind, config.command, config.debug_adapter) =
+        ("go:workers".into(), "go".into(), "go".into(), Some("delve".into()));
+    config.cwd = Some(dir.clone().into());
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some()));
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "debugging refused: {refused:?}");
+    assert!(dbg.read_with(&rig.cx, |d, _| d.is_go()));
+
+    // The Goroutines tab: every goroutine with its status, user frame and pprof labels.
+    show_debug(&mut rig);
+    let tab = rig.cx.debug_bounds("dbg-tab-goroutines").expect("the Goroutines tab").center();
+    rig.cx.simulate_click(tab, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the wait reasons", |cx| {
+        d.read_with(cx, |d, _| d.goroutine_rows().iter().filter(|(_, s)| s == "chan receive").count() >= 40)
+    });
+    let all = goroutine_rows(&rig, &dbg);
+    let workers = all.iter().filter(|g| g.2 == "main.worker").count();
+    assert_eq!(workers, 51, "{all:#?}");
+    assert!(all.iter().any(|g| g.2 == "main.main" && g.1 == "breakpoint"), "{all:#?}");
+    assert!(all.iter().any(|g| g.2 == "main.worker" && g.3 == "job:report"), "{all:#?}");
+    assert!(all.iter().any(|g| g.2.starts_with("runtime.")), "the runtime's own goroutines: {all:#?}");
+
+    // Filtering by text narrows the list.
+    let field = rig.cx.debug_bounds("dbg-goroutines-filter").expect("the filter").center();
+    rig.cx.simulate_click(field, Modifiers::default());
+    rig.cx.simulate_input("worker");
+    rig.cx.run_until_parked();
+    let found = goroutine_rows(&rig, &dbg);
+    assert_eq!(found.len(), 51, "{found:#?}");
+    assert!(found.iter().all(|g| g.2.contains("worker")));
+    for _ in 0.."worker".len() {
+        rig.cx.simulate_keystrokes("backspace");
+    }
+    rig.cx.simulate_input("report");
+    rig.cx.run_until_parked();
+    let found = goroutine_rows(&rig, &dbg);
+    assert_eq!(found.iter().map(|g| g.3.as_str()).collect::<Vec<_>>(), ["job:report"], "by label");
+    for _ in 0.."report".len() {
+        rig.cx.simulate_keystrokes("backspace");
+    }
+    rig.cx.run_until_parked();
+    assert_eq!(goroutine_rows(&rig, &dbg).len(), all.len());
+
+    // Show user code only hides the runtime's goroutines.
+    let user = rig.cx.debug_bounds("dbg-goroutines-user").expect("Show user code only").center();
+    rig.cx.simulate_click(user, Modifiers::default());
+    rig.cx.run_until_parked();
+    let user = goroutine_rows(&rig, &dbg);
+    assert!(user.len() < all.len() && user.len() >= 52, "{user:#?}");
+    assert!(!user.iter().any(|g| g.2.starts_with("runtime.")), "{user:#?}");
+
+    // A click on a goroutine shows its frames.
+    let (id, ..) = user.iter().find(|g| g.2 == "main.worker").cloned().unwrap();
+    let row = rig.cx.debug_bounds(leak(format!("dbg-goroutine-{id}"))).expect("the goroutine's row").center();
+    rig.cx.simulate_click(row, Modifiers::default());
+    let d = dbg.clone();
+    rig.until("the goroutine's frames", |cx| {
+        d.read_with(cx, |d, _| {
+            d.selected_thread() == Some(id) && d.frame_list().iter().any(|f| f.name == "main.worker")
+        })
+    });
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+}
+
+fn go_config(id: &str, params: &[(&str, &str)]) -> RunConfig {
+    let ty = ide_gpui::runtypes::type_for("go").unwrap();
+    let mut q = ty.new_params();
+    q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    let mut config = config(&[]);
+    (config.id, config.name, config.kind, config.debug_adapter) = (id.into(), id.into(), "go".into(), None);
+    ty.apply(config, q)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+const LOOP: &str = "package main
+
+import (
+	\"fmt\"
+	\"time\"
+)
+
+func main() {
+	for i := 0; ; i++ {
+		fmt.Println(\"tick\", i)
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+";
+
+#[gpui_kit::test]
+fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoint(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") {
+        println!("SKIPPED: needs delve and go");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module ticker\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, LOOP).unwrap();
+    let port = free_port();
+    let mut server = std::process::Command::new("dlv")
+        .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
+        .arg(format!("--listen=127.0.0.1:{port}"))
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(std::time::Instant::now() < end, "the Delve server did not start");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    open(&mut rig, &main);
+    let bps = breakpoints(&mut rig);
+    let tick = LOOP.lines().position(|l| l.contains("fmt.Println")).unwrap() as u32;
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&main, tick, cx)));
+    let config = go_config("go:remote", &[("goKind", "remote"), ("host", "127.0.0.1"), ("port", &port.to_string())]);
+    assert_eq!(config.debug_adapter.as_deref(), Some("delve"));
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the stop", |cx| {
+        d.read_with(cx, |d, _| (d.is_stopped() && !d.frame_list().is_empty()) || d.message().is_some())
+    });
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "{refused:?}");
+    let top = dbg.read_with(&rig.cx, |d, _| d.frame_list().first().map(|f| (f.name.clone(), f.line)));
+    assert_eq!(top, Some(("main.main".to_owned(), tick)));
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+    server.kill().ok();
+    server.wait().ok();
+}
+
+#[gpui_kit::test]
+fn a_go_remote_configuration_without_a_server_shows_the_connection_error(cx: &mut TestAppContext) {
+    if !on_path("dlv") {
+        println!("SKIPPED: needs delve");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let port = free_port();
+    let config = go_config("go:remote", &[("goKind", "remote"), ("host", "127.0.0.1"), ("port", &port.to_string())]);
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    show_debug(&mut rig);
+    let d = dbg.clone();
+    rig.until("the failure", |cx| d.read_with(cx, |d, _| d.message().is_some()));
+    let message = dbg.read_with(&rig.cx, |d, _| d.message().unwrap().to_owned());
+    assert!(message.contains(&format!("127.0.0.1:{port}")), "{message}");
+    assert!(!dbg.read_with(&rig.cx, |d, _| d.is_live()), "no session is left behind");
+}
+
+const CRASH: &str = "package main
+
+import \"fmt\"
+
+func crash(xs []int) int {
+	return xs[3]
+}
+
+func main() {
+	fmt.Println(crash([]int{1}))
+}
+";
+
+#[gpui_kit::test]
+fn a_go_core_dump_configuration_opens_the_dump_at_the_crash(cx: &mut TestAppContext) {
+    if !on_path("dlv") || !on_path("go") || !cfg!(target_os = "linux") {
+        println!("SKIPPED: needs delve, go and Linux core dumps");
+        return;
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project().canonicalize().unwrap();
+    std::fs::write(dir.join("go.mod"), "module crash\n\ngo 1.21\n").unwrap();
+    let main = dir.join("main.go");
+    std::fs::write(&main, CRASH).unwrap();
+    let built = std::process::Command::new("go")
+        .args(["build", "-gcflags=all=-N -l", "-o", "crash", "."])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    std::process::Command::new("sh")
+        .args(["-c", "ulimit -c unlimited && GOTRACEBACK=crash ./crash"])
+        .current_dir(&dir)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    let Some(core) = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n == "core" || n.starts_with("core."))
+    else {
+        println!("SKIPPED: the system keeps core dumps elsewhere (kernel.core_pattern)");
+        return;
+    };
+
+    let config = go_config("go:core", &[("goKind", "core"), ("binary", "crash"), ("coreFile", &core)]);
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = dbg.clone();
+    rig.until("the dump", |cx| {
+        d.read_with(cx, |d, _| (d.is_stopped() && !d.frame_list().is_empty()) || d.message().is_some())
+    });
+    let refused = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(refused.is_none(), "{refused:?}");
+    let (frames, at) = dbg.read_with(&rig.cx, |d, _| {
+        let frames: Vec<(String, u32)> = d.frame_list().iter().map(|f| (f.name.clone(), f.line)).collect();
+        (frames, d.frame_index())
+    });
+    let line = CRASH.lines().position(|l| l.contains("xs[3]")).unwrap() as u32;
+    assert_eq!(frames.get(at), Some(&("main.crash".to_owned(), line)), "the crash frame is selected: {frames:#?}");
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    let d = dbg.clone();
+    rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
 }

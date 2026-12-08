@@ -358,8 +358,8 @@ impl Memory {
 }
 
 impl Debugger {
-    pub fn memory(&self) -> &Memory {
-        &self.memory
+    pub fn heap(&self) -> &Memory {
+        &self.heap
     }
 
     pub fn dump(&self) -> Option<&Dump> {
@@ -367,47 +367,47 @@ impl Debugger {
     }
 
     /// The active session debugs a JVM, so it has a Memory tab.
-    pub fn has_memory(&self) -> bool {
+    pub fn has_heap(&self) -> bool {
         self.caps().jvm_memory
     }
 
     /// Whether the Memory tab is waiting for a class table.
-    pub fn memory_loading(&self) -> bool {
-        self.memory.loading
+    pub fn heap_loading(&self) -> bool {
+        self.heap.loading
     }
 
-    fn sync_memory(&mut self) {
-        if self.memory.session != self.active {
-            self.memory.reset(self.active);
+    fn sync_heap(&mut self) {
+        if self.heap.session != self.active {
+            self.heap.reset(self.active);
         }
     }
 
     /// The Memory tab came on screen or left it: on screen it loads the classes unless it has them.
-    pub fn set_memory_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.sync_memory();
-        self.memory.visible = visible;
-        if visible && self.memory.result.is_none() && !self.memory.loading && self.has_memory() {
+    pub fn set_heap_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.sync_heap();
+        self.heap.visible = visible;
+        if visible && self.heap.result.is_none() && !self.heap.loading && self.has_heap() {
             self.load_classes(cx);
         }
     }
 
     /// A stop while the Memory tab shows: the counts and the open instances are read again.
-    pub(super) fn memory_on_stop(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
-        self.sync_memory();
-        if self.memory.session != Some(id) || !self.memory.visible || !self.has_memory() {
+    pub(super) fn heap_on_stop(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
+        self.sync_heap();
+        if self.heap.session != Some(id) || !self.heap.visible || !self.has_heap() {
             return;
         }
         self.load_classes(cx);
-        if let Some(class) = self.memory.instances.as_ref().map(|i| i.class.clone()) {
+        if let Some(class) = self.heap.instances.as_ref().map(|i| i.class.clone()) {
             self.show_instances(class, cx);
         }
     }
 
     pub fn load_classes(&mut self, cx: &mut Context<Self>) {
-        self.sync_memory();
+        self.sync_heap();
         let Some(id) = self.active else { return };
-        self.memory.loading = true;
-        self.memory.error = None;
+        self.heap.loading = true;
+        self.heap.error = None;
         let task = self.backend.call_trusted(cx, move |host, window| async move {
             ops::debug::debug_jvm_memory_classes(&host, &window, id).await
         });
@@ -427,45 +427,45 @@ impl Debugger {
         result: ide_core::IdeResult<JvmMemoryResult>,
         cx: &mut Context<Self>,
     ) {
-        self.sync_memory();
+        self.sync_heap();
         // Another session's answer, or one a newer load already replaced.
-        if self.memory.session != Some(id) || !self.memory.loading {
+        if self.heap.session != Some(id) || !self.heap.loading {
             return;
         }
-        self.memory.loading = false;
+        self.heap.loading = false;
         match result {
             Ok(r) => {
                 if matches!(r, JvmMemoryResult::Ready { .. }) {
-                    self.memory.error = None;
+                    self.heap.error = None;
                 }
                 // An unavailable answer keeps the last table on screen; its note says why it is not fresh.
                 if matches!(r, JvmMemoryResult::Ready { .. })
-                    || !matches!(self.memory.result, Some(JvmMemoryResult::Ready { .. }))
+                    || !matches!(self.heap.result, Some(JvmMemoryResult::Ready { .. }))
                 {
-                    self.memory.result = Some(r);
+                    self.heap.result = Some(r);
                 } else if let JvmMemoryResult::Unavailable { reason, .. } = &r {
-                    self.memory.error = Some(memory_reason(reason));
+                    self.heap.error = Some(memory_reason(reason));
                 }
             }
-            Err(e) => self.memory.error = Some(e.message),
+            Err(e) => self.heap.error = Some(e.message),
         }
-        if self.memory.selected.is_none() {
-            self.memory.selected = self.memory.rows("").first().map(|r| r.name.clone());
+        if self.heap.selected.is_none() {
+            self.heap.selected = self.heap.rows("").first().map(|r| r.name.clone());
         }
         cx.notify();
     }
 
     pub fn select_class(&mut self, name: String, cx: &mut Context<Self>) {
-        self.memory.selected = Some(name);
+        self.heap.selected = Some(name);
         cx.notify();
     }
 
     /// Lists the live instances of `class` beside the table.
     pub fn show_instances(&mut self, class: String, cx: &mut Context<Self>) {
-        self.sync_memory();
+        self.sync_heap();
         let Some(id) = self.active else { return };
-        self.memory.menu = None;
-        self.memory.instances = Some(Instances {
+        self.heap.menu = None;
+        self.heap.instances = Some(Instances {
             class: class.clone(),
             generation: 0,
             rows: Vec::new(),
@@ -494,7 +494,7 @@ impl Debugger {
         cx: &mut Context<Self>,
     ) {
         // The pane was closed, or shows another class or a newer answer by now.
-        if !self.memory.instances.as_ref().is_some_and(|i| i.loading && i.class == class) {
+        if !self.heap.instances.as_ref().is_some_and(|i| i.loading && i.class == class) {
             return;
         }
         let mut shown =
@@ -511,19 +511,19 @@ impl Debugger {
             Ok(JvmInstancesResult::Unavailable { reason }) => shown.note = Some(inspect_reason(&reason)),
             Err(e) => shown.note = Some(e.message),
         }
-        self.memory.instances = Some(shown);
+        self.heap.instances = Some(shown);
         cx.notify();
     }
 
     pub fn close_instances(&mut self, cx: &mut Context<Self>) {
-        self.memory.instances = None;
+        self.heap.instances = None;
         cx.notify();
     }
 
     /// Opens or closes a row of the instances tree; opening reads the object's fields.
     pub fn toggle_instance(&mut self, row: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let Some(inst) = self.memory.instances.as_mut() else { return };
+        let Some(inst) = self.heap.instances.as_mut() else { return };
         let Some(r) = inst.rows.get_mut(row) else { return };
         if r.open {
             r.open = false;
@@ -557,7 +557,7 @@ impl Debugger {
         result: ide_core::IdeResult<JvmFieldsResult>,
         cx: &mut Context<Self>,
     ) {
-        let Some(inst) = self.memory.instances.as_mut() else { return };
+        let Some(inst) = self.heap.instances.as_mut() else { return };
         // The tree changed meanwhile.
         let Some(parent) =
             inst.rows.get_mut(row).filter(|r| r.open && r.loading && r.value.object_id() == Some(object))
@@ -588,7 +588,7 @@ impl Debugger {
 
     /// Opens the project file of `class`, when there is one.
     pub fn jump_to_class(&mut self, class: String, cx: &mut Context<Self>) {
-        self.memory.menu = None;
+        self.heap.menu = None;
         self.open_source(class, None, None, cx);
     }
 
@@ -673,13 +673,13 @@ fn header_cell(text: &'static str, width: Option<f32>) -> Div {
 }
 
 impl DebugPanel {
-    pub(super) fn memory_body(&mut self, stopped: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn heap_body(&mut self, stopped: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let p = *theme::palette(cx);
         let filter = self.memory_filter.read(cx).value().to_string();
         let (rows, note, summary, selected, histogram, instances_title, instance_rows, instances_note, menu) = {
             let d = self.debugger.read(cx);
-            let m = d.memory();
+            let m = d.heap();
             let rows: Vec<JvmClassRow> = m.rows(&filter).into_iter().cloned().collect();
             let histogram = matches!(&m.result, Some(JvmMemoryResult::Ready { snapshot }) if snapshot.source == JvmMemorySource::Histogram);
             (
@@ -695,7 +695,7 @@ impl DebugPanel {
             )
         };
         let can_instances = stopped && self.debugger.read(cx).caps().jvm_instances;
-        let loading = self.debugger.read(cx).memory().loading;
+        let loading = self.debugger.read(cx).heap().loading;
         let (load, show, debugger) = (self.debugger.clone(), self.debugger.clone(), self.debugger.clone());
         let picked = selected.clone();
         let toolbar = div()
@@ -765,7 +765,7 @@ impl DebugPanel {
                 range
                     .map(|i| {
                         let r = &list_rows[i];
-                        let on = this.debugger.read(cx).memory().selected.as_deref() == Some(r.name.as_str());
+                        let on = this.debugger.read(cx).heap().selected.as_deref() == Some(r.name.as_str());
                         let (click, menu_name) = (r.name.clone(), r.name.clone());
                         let grew = r.delta_instances.is_some_and(|d| d > 0);
                         div()
@@ -818,8 +818,8 @@ impl DebugPanel {
                                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                     let (class, at) = (menu_name.clone(), e.position);
                                     this.debugger.update(cx, |d, cx| {
-                                        d.memory.selected = Some(class);
-                                        d.memory.menu = Some(at);
+                                        d.heap.selected = Some(class);
+                                        d.heap.menu = Some(at);
                                         cx.notify();
                                     });
                                 }),
@@ -845,7 +845,7 @@ impl DebugPanel {
                 let at = this
                     .debugger
                     .read(cx)
-                    .memory()
+                    .heap()
                     .selected
                     .as_deref()
                     .and_then(|s| names.iter().position(|n| *n == s));
@@ -940,7 +940,7 @@ impl DebugPanel {
                     let debugger = pick.clone();
                     Box::new(move |_, _, cx| {
                         debugger.update(cx, |d, cx| {
-                            let Some(class) = d.memory.selected.clone() else { return };
+                            let Some(class) = d.heap.selected.clone() else { return };
                             match id {
                                 SHOW_INSTANCES => d.show_instances(class, cx),
                                 _ => d.jump_to_class(class, cx),
@@ -950,7 +950,7 @@ impl DebugPanel {
                 },
                 move |_, cx| {
                     close.update(cx, |d, cx| {
-                        d.memory.menu = None;
+                        d.heap.menu = None;
                         cx.notify();
                     })
                 },

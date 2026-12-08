@@ -941,7 +941,7 @@ impl GradlePanel {
             .children(
                 row.detail
                     .clone()
-                    .map(|d| div().truncate().text_color(p.fg_muted).text_size(metrics::FS_SMALL).child(d)),
+                    .map(|d| div().truncate().text_color(p.fg_muted).text_size(metrics::fs_small()).child(d)),
             )
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.selected = Some(k2.clone());
@@ -1104,7 +1104,7 @@ impl Render for GradlePanel {
                 .flex_none()
                 .px_2()
                 .py_1()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .when(error, |d| d.text_color(p.danger))
                 .when(!error, |d| d.text_color(p.fg_muted))
                 .max_h(px(80.))

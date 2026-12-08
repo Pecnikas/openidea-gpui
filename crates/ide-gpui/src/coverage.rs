@@ -774,7 +774,7 @@ impl Render for CoveragePanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(toolbar)
             .children(self.error.clone().map(|e| div().px_2().text_color(p.danger).child(e)))
             .child(body)

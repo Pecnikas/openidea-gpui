@@ -6,9 +6,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+addr2line = { version = "0.27", default-features = false, features = ["std", "rustc-demangle", "cpp_demangle"] }
+flate2.workspace = true
+gimli = { version = "0.34", default-features = false, features = ["read", "std", "endian-reader"] }
 ide-core.workspace = true
 ide-jvm-attach.workspace = true
 ide-run.workspace = true
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 specta.workspace = true

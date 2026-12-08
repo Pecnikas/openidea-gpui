@@ -13,7 +13,7 @@ pub(crate) use ide_core::tool_path::search_path;
 
 /// The search path of a command about to run: the `PATH` of the project holding its working
 /// directory (its direnv `.envrc`) first.
-fn search_path_for(cmd: &Command) -> std::ffi::OsString {
+pub(crate) fn search_path_for(cmd: &Command) -> std::ffi::OsString {
     match cmd.get_current_dir() {
         Some(dir) => ide_core::tool_path::search_path_in(dir),
         None => search_path(),

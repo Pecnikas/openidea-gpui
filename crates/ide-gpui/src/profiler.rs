@@ -863,6 +863,7 @@ mod tests {
             ],
             methods: vec![MethodStat { frame: 3, self_weight: 60., total: 60., calls: None, primitive_calls: None }],
             calls: vec![],
+            without_debug_info: vec![],
         }
     }
 

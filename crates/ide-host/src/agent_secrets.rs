@@ -33,6 +33,19 @@ impl AgentSecrets {
         )
     }
 
+    /// Another kind of secret kept the same way: `<stem>.json` indexes the credential store,
+    /// `<stem>.local.json` holds what it refused.
+    pub fn named(data_dir: &Path, stem: &str) -> Self {
+        Self::with_store(
+            SecretFile::new(data_dir.join(format!("{stem}.json"))),
+            data_dir.join(format!("{stem}.local.json")),
+        )
+    }
+
+    pub fn local_file(&self) -> &Path {
+        &self.local
+    }
+
     fn with_store(store: SecretFile, local: PathBuf) -> Self {
         Self { store, local, lock: Mutex::new(()) }
     }

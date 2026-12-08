@@ -51,14 +51,17 @@ What is not in the native app yet is tracked as GitHub issues grouped in milesto
 | [Kotlin + Gradle](https://github.com/Pecnikas/openidea-gpui/milestone/1) | [#121](https://github.com/Pecnikas/openidea-gpui/issues/121) | run/test/debug depth, Gradle tool window, coverage, refactoring dialogs, Kotest |
 | [Rust + Cargo](https://github.com/Pecnikas/openidea-gpui/milestone/2) | [#122](https://github.com/Pecnikas/openidea-gpui/issues/122) | Cargo tool window and run form, nextest, coverage, profiling, debugger views |
 | [Go](https://github.com/Pecnikas/openidea-gpui/milestone/3) | [#123](https://github.com/Pecnikas/openidea-gpui/issues/123) | go.mod/go.work actions, run fields, goroutines, coverage, pprof |
+| [Python](https://github.com/Pecnikas/openidea-gpui/milestone/10) | [#169](https://github.com/Pecnikas/openidea-gpui/issues/169) | interpreters and venvs, pytest/unittest trees, debugpy, packages, Python Console |
 | [Git + GitHub](https://github.com/Pecnikas/openidea-gpui/milestone/4) | [#124](https://github.com/Pecnikas/openidea-gpui/issues/124) | pull requests, clone/share, worktrees, rebase plan, patches, submodules, image and directory diff |
 | [GitLab](https://github.com/Pecnikas/openidea-gpui/milestone/5) | [#125](https://github.com/Pecnikas/openidea-gpui/issues/125) | gitlab.com and self-hosted, merge requests, pipelines and job logs |
 | [Settings](https://github.com/Pecnikas/openidea-gpui/milestone/6) | [#126](https://github.com/Pecnikas/openidea-gpui/issues/126) | the Settings window and its pages |
 | [Integrations](https://github.com/Pecnikas/openidea-gpui/milestone/7) | [#127](https://github.com/Pecnikas/openidea-gpui/issues/127) | agents, MCP, databases, Docker, remote development, HTTP client and more |
 | [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | Vim mode, themes, presentation modes |
 | [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
+| [YAML](https://github.com/Pecnikas/openidea-gpui/milestone/13) | [#201](https://github.com/Pecnikas/openidea-gpui/issues/201) | SchemaStore schemas, anchors, Structure, CI jobs, Compose, OpenAPI, Helm, schema picker |
+| [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | vtsls code intelligence, TSX, tsc project errors, run/debug/test of `.ts` files, Vitest and Jest |
 
-I only plan language work for Kotlin, Rust and Go. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+I only plan language work for Kotlin, Rust, Go, Python, TypeScript and YAML. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
 ## Install
 
@@ -85,6 +88,16 @@ packaging/macos/bundle.sh          # dist/OpenIDEA GPUI.app
 packaging/macos/bundle.sh --dmg    # also writes a .dmg
 ```
 
+For a release that opens without the Gatekeeper warning, sign it with a Developer ID and notarize it (Apple Developer account needed):
+
+```sh
+xcrun notarytool store-credentials openidea-notary --apple-id <id> --team-id <TEAMID>   # once
+DEVELOPER_ID="Developer ID Application: <Name> (<TEAMID>)" NOTARY_PROFILE=openidea-notary \
+  packaging/macos/bundle.sh --dmg
+```
+
+The script signs with the hardened runtime, notarizes the app and the .dmg, staples both tickets and checks them with `stapler validate` and `spctl --assess`. Without these variables it signs ad hoc as before.
+
 A clean build takes a long time: gpui, gpui-component and the OpenIDEA crates are compiled from source. Later builds are incremental.
 
 ## Data locations
@@ -98,20 +111,23 @@ Configuration and data share that folder by default; move them separately with t
 - `OPENIDEA_GPUI_CONFIG_DIR` for configuration
 - `OPENIDEA_GPUI_DATA_DIR` for data (UI state, recovery files, caches)
 
+A second launch of the same binary hands its arguments to the running process and exits: a folder opens as a window (or brings its window forward), a file opens in the window whose project contains it. Set `OPENIDEA_GPUI_NEW_INSTANCE=1` to start a separate process instead.
+
 Things that live outside these folders are shared with any other tool, as usual: your projects, the per-project `.openidea/` folder, and toolchain folders such as `~/.cargo` and `~/go` that language support reads.
 
 ## Known limits
 
 - Tested on macOS (Apple Silicon) only. Other platforms are not tested; I do not ship builds for them.
-- Not notarized, ad-hoc signed.
+- Releases so far are ad-hoc signed and not notarized; `packaging/macos/bundle.sh` can sign with a Developer ID and notarize (see Build from source).
 - The six manual-only rows and two partial rows listed under Status.
-- Debugging Rust with lldb-dap works but conditions and expressions use C syntax; CodeLLDB does better and is offered for installation.
+- Without CodeLLDB, Rust is debugged with lldb-dap, which evaluates C: Rust conditions and watches are refused with a message, and CodeLLDB is offered for installation.
 - Run while the same configuration runs opens a second tab instead of replacing it.
 - A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
 - Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.
+- YAML files of a project inside a folder whose name starts with a dot (`~/.dotfiles/ci`) get no SchemaStore schema by their name: yaml-language-server's patterns skip such folders. Pick the schema in the status bar's schema widget; the choice is kept in the project settings.
 
 ## Relationship to upstream
 

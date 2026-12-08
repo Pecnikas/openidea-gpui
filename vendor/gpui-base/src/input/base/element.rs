@@ -1698,6 +1698,28 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         fills.push((path, color));
                     }
                 }
+                // OpenIDEA: a one-pixel line over the first row of the range, across the text area (method separators).
+                RangeDecorationStyle::Rule => {
+                    let color = decoration.color().unwrap_or(state.editor_style.border);
+                    let Some(corners) = Self::layout_range_corners(decoration.range(), last_layout)
+                    else {
+                        continue;
+                    };
+                    let top = bounds.origin.y + corners[0].top_left.y;
+                    let (left, right) = (
+                        bounds.origin.x + last_layout.text_origin_x,
+                        bounds.origin.x + bounds.size.width,
+                    );
+                    let mut builder = gpui::PathBuilder::fill();
+                    builder.move_to(point(left, top));
+                    builder.line_to(point(right, top));
+                    builder.line_to(point(right, top + px(1.)));
+                    builder.line_to(point(left, top + px(1.)));
+                    builder.close();
+                    if let Ok(path) = builder.build() {
+                        fills.push((path, color));
+                    }
+                }
                 RangeDecorationStyle::Frame => {
                     let color = decoration.color().unwrap_or(state.editor_style.foreground);
                     let Some(corners) = Self::layout_range_corners(decoration.range(), last_layout)
@@ -3653,7 +3675,7 @@ pub(super) struct PrepaintState {
     range_decoration_frames: Vec<(Path, Hsla)>,
     gutter_decorations: Vec<PaintQuad>,
     hover_definition_hitbox: Option<Hitbox>,
-    indent_guides_path: Option<Path>,
+    indent_guides_path: Vec<(Path, Option<Hsla>)>,
     /// The whole input, for deciding whether a long press started in it.
     hitbox: Hitbox,
     bounds: Bounds<Pixels>,
@@ -4822,8 +4844,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             }
 
             // Paint indent guides
-            if let Some(path) = prepaint.indent_guides_path.take() {
-                window.paint_path(path, editor_style.border.opacity(0.85));
+            for (path, color) in std::mem::take(&mut prepaint.indent_guides_path) {
+                window.paint_path(path, color.unwrap_or(editor_style.border.opacity(0.85)));
             }
 
             // Application decorations sit below the user's selection.

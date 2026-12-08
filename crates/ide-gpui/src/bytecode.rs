@@ -316,7 +316,7 @@ impl Render for BytecodeView {
             .h(px(30.))
             .border_b_1()
             .border_color(p.border)
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(div().flex_1().min_w_0().truncate().text_color(p.fg_secondary).child(summary))
             .children(self.error.clone().map(|e| div().min_w_0().truncate().text_color(p.danger).child(e)))
             .child(

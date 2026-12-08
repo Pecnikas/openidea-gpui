@@ -10,7 +10,12 @@ use std::path::PathBuf;
 
 pub enum WelcomeEvent {
     Browse,
+    NewPythonProject,
+    /// Clone Repository: Get from Version Control.
+    Clone,
     Open(PathBuf),
+    TrustedLocations,
+    NewProject,
 }
 
 impl EventEmitter<WelcomeEvent> for Welcome {}
@@ -49,7 +54,7 @@ impl Render for Welcome {
                 .when(project.missing, |d| d.opacity(0.5))
                 .when(!project.missing, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(project.name.clone()))
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(format!(
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(format!(
                     "{}{}",
                     path.display(),
                     project.branch.as_deref().map(|b| format!("  \u{2022} {b}")).unwrap_or_default()
@@ -83,16 +88,38 @@ impl Render for Welcome {
                     .child(
                         div()
                             .font_family(theme::CODE_FONT)
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_faint)
                             .child(env!("CARGO_PKG_VERSION")),
                     ),
             )
             .child(
-                Button::new("open-folder")
-                    .primary()
-                    .label("Open\u{2026}")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        Button::new("welcome-new-project")
+                            .debug_selector(|| "welcome-new-project".into())
+                            .label("New Project\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewProject))),
+                    )
+                    .child(
+                        Button::new("open-folder")
+                            .primary()
+                            .label("Open\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Browse))),
+                    )
+                    .child(
+                        Button::new("new-python-project")
+                            .label("New Python Project\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewPythonProject))),
+                    )
+                    .child(
+                        Button::new("clone-repository")
+                            .label("Clone Repository\u{2026}")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::Clone))),
+                    ),
             )
             .child(
                 div()
@@ -101,7 +128,7 @@ impl Render for Welcome {
                     .gap(px(10.))
                     .text_color(p.fg_faint)
                     .child("Open a folder")
-                    .child(div().font_family(theme::CODE_FONT).text_size(metrics::FS_SMALL).child("\u{2318}O")),
+                    .child(div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child("\u{2318}O")),
             )
             .child(
                 div()
@@ -113,6 +140,16 @@ impl Render for Welcome {
                         d.child(div().text_color(p.fg_secondary).px_3().pb_1().child("Recent projects"))
                     })
                     .children(rows),
+            )
+            .child(
+                div()
+                    .id("welcome-trusted-locations")
+                    .debug_selector(|| "welcome-trusted-locations".into())
+                    .cursor_pointer()
+                    .text_color(p.link)
+                    .hover(|d| d.underline())
+                    .child("Trusted Locations\u{2026}")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::TrustedLocations))),
             )
     }
 }

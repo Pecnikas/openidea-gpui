@@ -77,8 +77,8 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
 
     click(&mut rig, "dbg-tab-memory");
     // Showing the tab loads the classes; the host has no such session.
-    rig.until("the first load", |cx| dbg.read_with(cx, |d, _| !d.memory_loading()));
-    let note = dbg.read_with(&rig.cx, |d, _| d.memory().note(true)).unwrap_or_default();
+    rig.until("the first load", |cx| dbg.read_with(cx, |d, _| !d.heap_loading()));
+    let note = dbg.read_with(&rig.cx, |d, _| d.heap().note(true)).unwrap_or_default();
     assert!(note.contains("no debug session"), "{note}");
     assert!(rig.cx.debug_bounds("mem-note").is_some());
 
@@ -103,7 +103,7 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
         })
     });
     rig.cx.run_until_parked();
-    let summary = dbg.read_with(&rig.cx, |d, _| d.memory().summary()).unwrap();
+    let summary = dbg.read_with(&rig.cx, |d, _| d.heap().summary()).unwrap();
     assert_eq!(summary, "3 classes \u{b7} 1204 instances \u{b7} 28.2 KB \u{b7} Diff since the previous load");
     for i in 0..3 {
         assert!(rig.cx.debug_bounds(sel(format!("mem-class-{i}"))).is_some(), "row {i}");
@@ -117,7 +117,7 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("mem-class-2").is_none(), "String is filtered out");
 
     click(&mut rig, "mem-class-0");
-    let selected = |rig: &Rig| dbg.read_with(&rig.cx, |d, _| d.memory().selected().map(str::to_owned));
+    let selected = |rig: &Rig| dbg.read_with(&rig.cx, |d, _| d.heap().selected().map(str::to_owned));
     assert_eq!(selected(&rig).as_deref(), Some("shop.Order"));
     rig.cx.simulate_keystrokes("down");
     assert_eq!(selected(&rig).as_deref(), Some("shop.Cart"));
@@ -126,12 +126,12 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(
-        dbg.read_with(&rig.cx, |d, _| d.memory().instances_title()).as_deref(),
+        dbg.read_with(&rig.cx, |d, _| d.heap().instances_title()).as_deref(),
         Some("Instances of shop.Order (0)"),
         "Enter shows the instances of the selected class"
     );
     rig.until("the host's answer", |cx| {
-        dbg.read_with(cx, |d, _| d.memory().instances_note().is_some_and(|n| n.contains("no debug session")))
+        dbg.read_with(cx, |d, _| d.heap().instances_note().is_some_and(|n| n.contains("no debug session")))
     });
 
     let instances = vec![object(0x10), object(0x11)];
@@ -144,7 +144,7 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
     });
     rig.cx.run_until_parked();
     assert_eq!(
-        dbg.read_with(&rig.cx, |d, _| d.memory().instances_title()).as_deref(),
+        dbg.read_with(&rig.cx, |d, _| d.heap().instances_title()).as_deref(),
         Some("Instances of shop.Order (2)")
     );
     assert!(rig.cx.debug_bounds("mem-inst-1").is_some());
@@ -164,7 +164,7 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
         rig.cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let tree = dbg.read_with(&rig.cx, |d, _| d.memory().instance_rows());
+    let tree = dbg.read_with(&rig.cx, |d, _| d.heap().instance_rows());
     let tree: Vec<(usize, &str, &str, bool, bool)> =
         tree.iter().map(|(d, n, v, e, o)| (*d, n.as_str(), v.as_str(), *e, *o)).collect();
     assert_eq!(
@@ -177,9 +177,9 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
         ]
     );
     click(&mut rig, "mem-inst-0");
-    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.memory().instance_rows().len()), 2, "the row closes");
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.heap().instance_rows().len()), 2, "the row closes");
     click(&mut rig, "mem-inst-close");
-    assert!(dbg.read_with(&rig.cx, |d, _| d.memory().instances_title()).is_none());
+    assert!(dbg.read_with(&rig.cx, |d, _| d.heap().instances_title()).is_none());
 }
 
 const SLEEPER: &str = "package shop;

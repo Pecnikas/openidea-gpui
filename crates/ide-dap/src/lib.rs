@@ -23,6 +23,9 @@ pub mod kotlin;
 pub mod kotlin_lsp;
 mod memory;
 pub mod native;
+pub mod rebuild;
+pub mod rust_formatters;
+pub mod rust_syntax;
 mod session;
 mod stream_trace;
 mod swiftpm;
@@ -749,6 +752,17 @@ pub(crate) fn session_capabilities(session: &Session) -> DebugCapabilities {
     caps
 }
 
+/// A failed evaluation of Rust syntax under lldb-dap, which parsed it as C, explained.
+fn rust_evaluate_error(session: &Session, expression: &str, error: IdeError) -> IdeError {
+    if session.adapter != rust_syntax::LLDB_DAP || !rust_syntax::in_cargo_project(&session.spec.cwd) {
+        return error;
+    }
+    match rust_syntax::rust_only(expression) {
+        Some(fragment) => IdeError::invalid(rust_syntax::lldb_dap_message(expression.trim(), &fragment)),
+        None => error,
+    }
+}
+
 /// States of a file's line breakpoints that no session has been sent.
 fn unsent(breakpoints: &[Breakpoint]) -> Vec<BreakpointState> {
     breakpoints
@@ -924,6 +938,14 @@ impl DebugManager {
             .collect()
     }
 
+    /// The programs that live sessions debug (the adapters' `systemProcessId`).
+    pub fn debuggee_pids(&self) -> Vec<u32> {
+        self.live_sessions()
+            .iter()
+            .filter_map(|s| u32::try_from(s.debuggee_pid.load(Ordering::Acquire)).ok().filter(|p| *p > 0))
+            .collect()
+    }
+
     /// Live sessions of `owner` (all owners when `None`).
     pub fn sessions(&self, owner: Option<&str>) -> Vec<SessionInfo> {
         self.live_sessions()
@@ -1033,6 +1055,10 @@ impl DebugManager {
         // Delve looks up Go before applying the debuggee's launch environment.
         if config.adapter == "delve" {
             spec.env.extend(config.env.iter().map(|(key, value)| (key.clone(), value.clone())));
+            // The goroutines' pprof labels in their thread names, for the Goroutines tab.
+            if let Some(o) = arguments.as_object_mut() {
+                o.entry("showPprofLabels").or_insert_with(|| json!(["*"]));
+            }
         }
         if config.adapter == "rdbg" {
             rdbg_command_line(&mut spec, &config, &cwd)?;
@@ -1108,7 +1134,19 @@ impl DebugManager {
                 });
             })
             .await?;
+            if let Some(krate) = cargo::crate_name(&program) {
+                arguments[RUST_CRATE] = json!(krate);
+            }
             arguments["program"] = json!(program);
+            if config.adapter == "lldb-dap" {
+                let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
+                if let Some(mut load) = rust_formatters::init_commands(&cwd, toolchain).await {
+                    if let Some(Value::Array(own)) = arguments.get("initCommands") {
+                        load.extend(own.iter().filter_map(|c| c.as_str().map(str::to_owned)));
+                    }
+                    arguments["initCommands"] = json!(load);
+                }
+            }
         }
         if let Some(spm) = arguments.as_object_mut().and_then(|o| o.remove("swiftpm")) {
             arguments["program"] = json!(swiftpm::program(&cwd, &spm, &cancel).await?);
@@ -1305,6 +1343,8 @@ impl DebugManager {
         session.exception_classes = exception_classes;
         session.notebook_cells = notebook_cells;
         session.run = take_run_link(&mut arguments);
+        session.rust_crate =
+            arguments.as_object_mut().and_then(|o| o.remove(RUST_CRATE)).and_then(|v| v.as_str().map(str::to_owned));
         let session = Arc::new(session);
         if let Some(launch_type) = arguments.get("type").and_then(Value::as_str) {
             let _ = session.launch_type.set(launch_type.to_owned());
@@ -2020,7 +2060,10 @@ impl DebugManager {
         if let Some(f) = frame_id {
             args["frameId"] = f.into();
         }
-        let body = session.conn.request_timeout("evaluate", args, REQUEST_TIMEOUT).await?;
+        let body = match session.conn.request_timeout("evaluate", args, REQUEST_TIMEOUT).await {
+            Ok(body) => body,
+            Err(e) => return Err(rust_evaluate_error(&session, &expression, e.into())),
+        };
         let result = Variable {
             name: expression.clone(),
             value: body.get("result").and_then(Value::as_str).unwrap_or_default().to_owned(),
@@ -2655,3 +2698,7 @@ impl DebugManager {
 
 #[cfg(test)]
 mod tests;
+
+/// IDE-side launch argument (never sent to the adapter): the crate a Cargo build's executable is the root of, so a
+/// function breakpoint on `main` means that crate's `main`, not the C `main` rustc generates around it.
+const RUST_CRATE: &str = "__rustCrate";

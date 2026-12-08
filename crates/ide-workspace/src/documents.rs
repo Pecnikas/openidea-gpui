@@ -657,6 +657,83 @@ impl Documents {
         Ok(info)
     }
 
+    /// Opens (or re-references) an empty buffer for a file that no longer exists, to put recovered unsaved
+    /// text into. It starts in conflict with the disk as a file deleted under its buffer: an explicit save
+    /// writes the file again, an automatic one does not. Fails when the file exists; open it then.
+    pub fn open_missing(&self, path: &Path) -> IdeResult<DocumentInfo> {
+        let _operation = self.operations.lock();
+        if let Some(info) = self.reopen(path) {
+            return Ok(info);
+        }
+        if path.exists() {
+            return Err(IdeError::invalid(format!("{} exists", path.display())));
+        }
+        let defaults = self.file_defaults();
+        let editorconfig = self.editorconfig_for(path, &defaults);
+        let language = (self.detect_language)(path, None);
+        let ui_mode = (self.detect_ui_mode)(path, &language);
+        let mut doc = Document::new("");
+        doc.set_line_ending(defaults.line_ending);
+        let (mut encoding, mut has_bom) =
+            (defaults.encoding.clone(), defaults.encoding == "utf-8" && defaults.utf8_bom);
+        if let Some(ec) = &editorconfig {
+            if let Some(le) = ec.end_of_line {
+                doc.set_line_ending(le);
+            }
+            if let Some((enc, bom)) = ec.encoding() {
+                (encoding, has_bom) = (enc.to_owned(), bom);
+            }
+        }
+        let state = DocState {
+            path: path.to_path_buf(),
+            doc,
+            language,
+            ui_mode,
+            encoding,
+            has_bom,
+            native_to_ascii: defaults.native_to_ascii_for(path),
+            read_only: false,
+            large: false,
+            too_large: false,
+            editorconfig,
+            observed: true,
+            binary: false,
+            dirty: false,
+            can_reload_encoding: false,
+            encoding_chosen: false,
+            encoding_unsaved: false,
+            disk_mtime: 0.0,
+            disk_len: 0,
+            disk_conflict: true,
+            external_writes: 0,
+            clean_text: None,
+            closed: false,
+            uri: None,
+        };
+        let slot: Slot = Arc::new(Mutex::new(state));
+        let st = slot.lock();
+        let id = {
+            let mut reg = self.registry.lock();
+            if Self::lookup(&reg, path).is_some() {
+                drop(reg);
+                drop(st);
+                return self.reopen(path).ok_or_else(|| IdeError::internal("document vanished while opening"));
+            }
+            let id = DocId::next();
+            let keys = keys_for(path);
+            for k in &keys {
+                reg.by_key.insert(k.clone(), id);
+            }
+            reg.docs.insert(id, RegEntry { slot: slot.clone(), refs: 1, keys });
+            id
+        };
+        let info = Self::info(id, &st);
+        for o in self.observers() {
+            o.opened(&info);
+        }
+        Ok(info)
+    }
+
     /// Opens (or re-references) a read-only virtual document: contents a
     /// language server provides for a non-`file:` URI. It is keyed by the URI,
     /// never touches the disk and cannot be edited or saved. `encoding` /
@@ -1077,6 +1154,10 @@ impl Documents {
         {
             if !st.dirty || st.uri.is_some() {
                 return Ok(());
+            }
+            // A buffer kept over a deleted folder (or recovered after one was deleted) writes the folder again.
+            if let Some(parent) = st.path.parent().filter(|p| !p.as_os_str().is_empty() && !p.exists()) {
+                std::fs::create_dir_all(parent)?;
             }
             let text = st.doc.text_for_save();
             let mtime = if st.native_to_ascii {

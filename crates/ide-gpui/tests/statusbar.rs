@@ -294,3 +294,43 @@ fn an_offer_that_was_taken_loses_its_button_in_the_log(cx: &mut TestAppContext) 
     assert!(overlay.read_with(&rig.cx, |o, _| o.log()[0].actions.is_empty()));
     assert!(overlay.update(&mut rig.cx, |o, _| o.take_action(id, 0)).is_none());
 }
+
+#[gpui_kit::test]
+fn the_memory_indicator_is_shown_from_the_status_bar_menu_and_a_click_frees_memory(cx: &mut TestAppContext) {
+    let (mut rig, _) = open(cx);
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    assert!(!bar.read_with(&rig.cx, |b, _| b.memory_shown()), "hidden by default");
+    assert!(rig.cx.debug_bounds("status-memory").is_none());
+    let menu = |rig: &mut Rig| {
+        let at = rig.cx.debug_bounds("status-bar").expect("the status bar");
+        rig.cx.simulate_mouse_down(at.center(), gpui_kit::MouseButton::Right, Modifiers::default());
+        rig.cx.simulate_mouse_up(at.center(), gpui_kit::MouseButton::Right, Modifiers::default());
+        rig.cx.run_until_parked();
+        click(rig, "status-menu-0");
+    };
+    menu(&mut rig);
+    let shown = bar.clone();
+    rig.until("a memory reading", |cx| shown.read_with(cx, |b, _| b.memory().is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let first = bar.read_with(&rig.cx, |b, _| b.memory()).unwrap();
+    assert!(first.app > 1 << 20, "{first:?}");
+    assert!(first.label().starts_with("OpenIDEA "));
+    rig.until("the stored widget", |cx| {
+        cx.read(|cx| {
+            ide_gpui::backend::Backend::appearance(cx)
+                .is_some_and(|a| a.status_bar_widgets.get(ide_gpui::memory::WIDGET) == Some(&true))
+        })
+    });
+    // A click releases free memory and reads again.
+    click(&mut rig, "status-memory");
+    let read = bar.clone();
+    rig.until("the reading after the click", |cx| read.read_with(cx, |b, _| b.collected() == 1));
+    assert!(bar.read_with(&rig.cx, |b, _| b.memory()).is_some());
+    // Hiding it in the status bar menu removes it.
+    menu(&mut rig);
+    assert!(!bar.read_with(&rig.cx, |b, _| b.memory_shown()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("status-memory").is_none());
+}

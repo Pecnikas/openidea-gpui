@@ -141,3 +141,89 @@ fn replaces_encoded_and_multiline_strings_without_damaging_quotes() {
         assert_eq!(edited.matches('\'').count(), text.matches('\'').count());
     }
 }
+
+fn spot_at(text: &str) -> Option<(CompletionContext, String)> {
+    let at = text.find('|').unwrap();
+    let text = text.replacen('|', "", 1);
+    let spot = completion_at(&text, text[..at].encode_utf16().count() as u32)?;
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    Some((spot.context, String::from_utf16(&utf16[spot.from as usize..spot.to as usize]).unwrap()))
+}
+
+#[test]
+fn completion_finds_names_versions_and_features_of_dependency_tables() {
+    let name = |prefix: &str| CompletionContext::Name { prefix: prefix.into() };
+    let version = |package: &str| CompletionContext::Version { package: package.into() };
+    let feature = |package: &str, requirement: &str| CompletionContext::Feature {
+        package: package.into(),
+        requirement: requirement.into(),
+    };
+    let head = "[package]\nname = \"app\"\n\n";
+    assert_eq!(spot_at(&format!("{head}[dependencies]\nserd|\n")), Some((name("serd"), "serd".into())));
+    assert_eq!(spot_at(&format!("{head}[dev-dependencies]\nse|rd\n")), Some((name("se"), "serd".into())));
+    assert_eq!(spot_at(&format!("{head}[target.'cfg(unix)'.dependencies]\nli|\n")), Some((name("li"), "li".into())));
+    assert_eq!(spot_at(&format!("{head}[workspace.dependencies]\nto|\n")), Some((name("to"), "to".into())));
+    assert_eq!(spot_at(&format!("{head}name|\n")), None, "not a dependency table");
+    assert_eq!(spot_at(&format!("{head}[dependencies]\n# serd|\n")), None);
+
+    assert_eq!(spot_at(&format!("{head}[dependencies]\nserde = \"1.0|\"\n")), Some((version("serde"), "1.0".into())));
+    assert_eq!(spot_at(&format!("{head}[dependencies]\nserde = \"^1|\"\n")), Some((version("serde"), "1".into())));
+    assert_eq!(
+        spot_at(&format!("{head}[dependencies]\nserde = {{ version = \"1|\", features = [] }}\n")),
+        Some((version("serde"), "1".into()))
+    );
+    assert_eq!(
+        spot_at(&format!("{head}[dependencies]\nserde = {{ version = \"1.0\", features = [\"de|\"] }}\n")),
+        Some((feature("serde", "1.0"), "de".into()))
+    );
+    assert_eq!(
+        spot_at(&format!("{head}[dependencies]\nmy = {{ package = \"serde\", features = [\"std\", \"|\n")),
+        Some((feature("serde", ""), "".into()))
+    );
+    assert_eq!(
+        spot_at(&format!("{head}[dependencies.tokio]\nversion = \"1.40\"\nfeatures = [\"rt|\"]\n")),
+        Some((feature("tokio", "1.40"), "rt".into()))
+    );
+    assert_eq!(
+        spot_at(&format!("{head}[dependencies.tokio]\nversion = \"1.|\"\n")),
+        Some((version("tokio"), "1.".into()))
+    );
+    assert_eq!(spot_at(&format!("{head}[dependencies]\nserde = {{ path = \"../s|\" }}\n")), None);
+}
+
+#[test]
+fn features_come_from_the_newest_release_the_requirement_allows() {
+    let index = concat!(
+        r#"{"name":"x","vers":"1.0.0","deps":[{"name":"log","optional":true}],"#,
+        r#""features":{"std":[],"default":["std"]}}"#,
+        "\n",
+        r#"{"name":"x","vers":"1.2.0","deps":[{"name":"log","optional":true},{"name":"rayon","optional":true}],"#,
+        r#""features":{"std":[],"par":["dep:rayon"]},"features2":{"serde":["dep:serde"]}}"#,
+        "\n",
+        r#"{"name":"x","vers":"2.0.0-rc.1","deps":[],"features":{"next":[]}}"#,
+        "\n",
+        r#"{"name":"x","vers":"1.3.0","yanked":true,"deps":[],"features":{"gone":[]}}"#,
+        "\n",
+    );
+    assert_eq!(parse_features(index, "").unwrap(), ["log", "par", "serde", "std"]);
+    assert_eq!(parse_features(index, "=1.0.0").unwrap(), ["log", "std"]);
+    assert!(parse_features(index, "3").is_none());
+}
+
+#[test]
+fn search_puts_names_with_the_typed_prefix_first() {
+    let answer = r#"{"crates":[
+        {"name":"hashbrown","max_stable_version":"0.17.2","max_version":"0.17.2"},
+        {"name":"serde","max_stable_version":"1.0.229","max_version":"1.0.229"},
+        {"name":"serde-json5","max_stable_version":null,"max_version":"0.2.0-beta"},
+        {"name":"toml-serde","max_stable_version":"0.1.0","max_version":"0.1.0"}
+    ]}"#;
+    assert_eq!(
+        parse_search(answer, "serd").unwrap(),
+        ["serde\t1.0.229", "serde-json5\t0.2.0-beta", "toml-serde\t0.1.0"],
+        "hashbrown matched by its description only"
+    );
+    assert_eq!(parse_search(answer, "serde_j").unwrap()[0], "serde-json5\t0.2.0-beta");
+    assert_eq!(search_url("serd").unwrap(), "https://crates.io/api/v1/crates?q=serd&per_page=50&sort=downloads");
+    assert!(search_url("a b").is_none());
+}

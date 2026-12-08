@@ -281,6 +281,35 @@ program = "definitely-not-a-program-openidea"
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn after_steps_run_in_the_final_folder_and_a_failure_keeps_an_empty_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let def = failing_def(
+        r#"
+[[after]]
+label = "Where"
+program = "sh"
+args = ["-c", "pwd -P > where.txt"]
+"#,
+    );
+    let dir = create_with(&def, &request("t", tmp.path(), "p", &[]), &CancellationToken::new(), &|_| {}).unwrap();
+    let ran_in = std::fs::read_to_string(dir.join("where.txt")).unwrap();
+    assert_eq!(Path::new(ran_in.trim()), dir.canonicalize().unwrap());
+
+    std::fs::create_dir(tmp.path().join("q")).unwrap();
+    let def = failing_def(
+        r#"
+[[after]]
+label = "Fail"
+program = "sh"
+args = ["-c", "exit 3"]
+"#,
+    );
+    assert!(create_with(&def, &request("t", tmp.path(), "q", &[]), &CancellationToken::new(), &|_| {}).is_err());
+    assert_eq!(std::fs::read_dir(tmp.path().join("q")).unwrap().count(), 0, "the chosen empty folder stays, empty");
+}
+
 #[test]
 fn an_optional_missing_program_is_skipped() {
     let tmp = tempfile::tempdir().unwrap();

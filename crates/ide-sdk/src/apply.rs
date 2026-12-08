@@ -1529,11 +1529,22 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if !r.check_on_save {
             layer.insert("checkOnSave".into(), json!(false));
         }
+        let mut check = serde_json::Map::new();
         if let Some(cmd) = non_empty(&r.check_command).filter(|c| *c != "check") {
-            layer.insert("check".into(), json!({ "command": cmd }));
+            check.insert("command".into(), json!(cmd));
+        }
+        let check_args: Vec<&str> = r.check_args.split_whitespace().collect();
+        if !check_args.is_empty() {
+            check.insert("extraArgs".into(), json!(check_args));
+        }
+        if !check.is_empty() {
+            layer.insert("check".into(), Value::Object(check));
         }
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
+        }
+        if !r.features.is_empty() {
+            layer.insert("cargo".into(), json!({ "features": r.features }));
         }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));
@@ -1558,13 +1569,21 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if s.languages.go.gofumpt {
             build["gofumpt"] = json!(true);
         }
+        if s.languages.go.staticcheck {
+            build["staticcheck"] = json!(true);
+        }
+        for (name, on) in &s.languages.go.analyses {
+            build["analyses"][name] = json!(on);
+        }
         let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
         // gopls retains omitted keys on reconfiguration. Explicit empty values
         // restore defaults when the last project constraint is cleared.
         // Settings › Language Servers options are merged later, so look at them too.
         let init = cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok());
         let user_init = s.language_servers.get(&cfg.name).and_then(|ls| ls.initialization_options.as_ref());
-        for (key, default) in [("buildFlags", json!([])), ("env", json!({})), ("gofumpt", json!(false))] {
+        let defaults =
+            [("buildFlags", json!([])), ("env", json!({})), ("gofumpt", json!(false)), ("staticcheck", json!(false))];
+        for (key, default) in defaults {
             if settings.get(key).is_none() {
                 let explicit = user_init.and_then(|v| v.get(key)).or_else(|| init.as_ref()?.get(key));
                 settings[key] = explicit.cloned().unwrap_or(default);
@@ -2562,7 +2581,11 @@ pub fn without_derived_in(config: &RunConfig, root: &Path, fallback: Option<&Pat
         }
     }
     let path = Path::new(&config.command);
+    // The interpreter chosen in the Python form stays the configuration's own, also while it is
+    // the project interpreter: choosing another project interpreter later must not move it.
+    let chosen = config.extras.params.get("interpreter").is_some_and(|i| *i == config.command);
     if path.is_absolute()
+        && !chosen
         && let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned())
     {
         // Generated configurations name the bare program (`java`), also on Windows where the

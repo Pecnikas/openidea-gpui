@@ -6,9 +6,10 @@ use crate::actions::{FoldAll, ToggleColumnMode, UnfoldAll};
 use crate::ctxpop::{self, Row};
 use crate::editor::DocView;
 use crate::lsp::{
-    FindReferences, GenerateCode, GotoImplementation, GotoSuperMethod, GotoTypeDeclaration, RefactorConstant,
-    RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp, RefactorPushDown,
-    RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
+    ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoSuperMethod, GotoTypeDeclaration,
+    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
+    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RenameSymbol,
 };
 use crate::menus::{GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow};
 use crate::search::FindInFiles;
@@ -31,7 +32,7 @@ impl Entry {
     }
 }
 
-pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
+pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
     let mut v = vec![item("Show Context Actions", Box::new(ToggleCodeActions)), Entry::Sep];
     if selection {
@@ -99,7 +100,41 @@ pub fn entries(selection: bool, read_only: bool) -> Vec<Entry> {
             item("Show History for Selection", Box::new(GitShowHistoryForSelection)),
         ],
     ));
+    if python {
+        v.push(Entry::Sep);
+        v.push(item(
+            "Execute Selection in Python Console",
+            Box::new(crate::pyconsole::ExecuteSelectionInPythonConsole),
+        ));
+    }
     v
+}
+
+/// A Rust file's menu also has Expand Macro Recursively, after Go To.
+pub fn with_rust_items(mut v: Vec<Entry>) -> Vec<Entry> {
+    let at = v.iter().position(|e| e.label() == Some("Go To")).map_or(v.len(), |i| i + 1);
+    v.insert(at, Entry::Item("Expand Macro Recursively", Box::new(ExpandMacroRecursively), false));
+    v
+}
+
+/// Items that depend on the kind of file: Go's generate commands, and the `go mod` / `go work` commands.
+pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
+    let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("go") => vec![
+            Entry::Sep,
+            item("Go Generate File", Box::new(crate::golang::GoGenerateFile)),
+            item("Go Generate Package", Box::new(crate::golang::GoGeneratePackage)),
+        ],
+        _ => {
+            let ops = crate::golang::ModOp::for_file(path);
+            let mut v: Vec<Entry> = ops.iter().map(|op| item(op.title(), op.action())).collect();
+            if !v.is_empty() {
+                v.insert(0, Entry::Sep);
+            }
+            v
+        }
+    }
 }
 
 /// The right-click menu of an editor that is open.
@@ -115,15 +150,20 @@ pub mod gutter {
     pub const ANNOTATE: usize = 0;
     pub const BOOKMARK: usize = 1;
     pub const RENAME_BOOKMARK: usize = 2;
+    pub const FIELD_WATCHPOINT: usize = 3;
 }
 
-pub fn gutter_rows(annotating: bool, bookmarked: bool) -> Vec<Row> {
+/// `field`: the line declares a Java or Kotlin field, which can be watched.
+pub fn gutter_rows(annotating: bool, bookmarked: bool, field: bool) -> Vec<Row> {
     let mut rows =
         vec![Row::item(gutter::ANNOTATE, if annotating { "Close Annotations" } else { "Annotate with Git Blame" })];
     if bookmarked {
         rows.push(Row::item(gutter::RENAME_BOOKMARK, "Rename Bookmark\u{2026}"));
     }
     rows.push(Row::item(gutter::BOOKMARK, if bookmarked { "Delete Bookmark" } else { "Add Bookmark" }).hint("F3"));
+    if field {
+        rows.extend([Row::Sep, Row::item(gutter::FIELD_WATCHPOINT, "Toggle Field Watchpoint")]);
+    }
     rows
 }
 
@@ -192,12 +232,20 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
     let (at, list, prefix) = match view.menu? {
         Menu::Gutter(at, row) => {
             let marked = view.bookmarks.read(cx).lines_in(&view.path).contains(&(row as u32));
-            (at, gutter_rows(view.blame.read(cx).annotate, marked), "gutter-menu")
+            let field = matches!(view.language.as_str(), "java" | "kotlin")
+                && crate::jvmfield::field_at(&view.path, &view.text(cx), row as u32).is_some();
+            (at, gutter_rows(view.blame.read(cx).annotate, marked, field), "gutter-menu")
         }
         Menu::Text(at) => {
             let selection = !view.state.read(cx).selected_range().is_empty();
             let focus = view.state.read(cx).focus_handle(cx);
-            (at, rows(entries(selection, view.read_only), window, &focus, &mut actions), "editor-menu")
+            let python = view.language == "python";
+            let mut list = entries(selection, view.read_only, python);
+            if view.language == "rust" {
+                list = with_rust_items(list);
+            }
+            list.extend(file_entries(&view.path));
+            (at, rows(list, window, &focus, &mut actions), "editor-menu")
         }
         Menu::Imports(at) => {
             let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();
@@ -236,14 +284,15 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                         if gutter_row.is_some() && id == gutter::ANNOTATE {
                             v.blame.update(cx, |b, cx| b.toggle_annotate(cx));
                         }
-                        if let (Some(row), true) = (gutter_row, id == gutter::BOOKMARK || id == gutter::RENAME_BOOKMARK)
-                        {
+                        let at_row =
+                            [gutter::BOOKMARK, gutter::RENAME_BOOKMARK, gutter::FIELD_WATCHPOINT].contains(&id);
+                        if let (Some(row), true) = (gutter_row, at_row) {
                             let state = v.state.clone();
                             state.update(cx, |s, cx| s.set_cursor_position(Position::new(row as u32, 0), window, cx));
-                            let action: Box<dyn Action> = if id == gutter::BOOKMARK {
-                                Box::new(crate::bookmarks::ToggleBookmark)
-                            } else {
-                                Box::new(crate::bookmarks::RenameBookmarkAtCaret)
+                            let action: Box<dyn Action> = match id {
+                                gutter::BOOKMARK => Box::new(crate::bookmarks::ToggleBookmark),
+                                gutter::FIELD_WATCHPOINT => Box::new(crate::debug::ToggleFieldWatchpoint),
+                                _ => Box::new(crate::bookmarks::RenameBookmarkAtCaret),
                             };
                             let handle = state.read(cx).focus_handle(cx);
                             window.defer(cx, move |window, cx| {

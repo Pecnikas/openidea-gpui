@@ -17,6 +17,8 @@ pub enum Control {
     Area,
     Select(&'static [(&'static str, &'static str)]),
     Check,
+    /// The Python interpreter: Project default, a detected interpreter, or a command of its own.
+    Interpreter,
 }
 
 pub struct Field {
@@ -276,6 +278,24 @@ static NODE: Type = Type {
     },
 };
 
+/// `-tags=a,b` from the form's build tags (spaces or commas between them), or nothing.
+fn go_tags(params: &Params) -> Vec<String> {
+    let tags: Vec<&str> =
+        p(params, "buildTags").split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect();
+    if tags.is_empty() { vec![] } else { vec![format!("-tags={}", tags.join(","))] }
+}
+
+/// The Go kinds that build the program (not Go Remote or Go Core Dump).
+fn builds(params: &Params) -> bool {
+    !matches!(p(params, "goKind"), "remote" | "core")
+}
+
+/// `host:port` of a Go Remote configuration's Delve server.
+pub fn go_remote_address(params: &Params) -> String {
+    let host = p(params, "host").trim();
+    format!("{}:{}", if host.is_empty() { "localhost" } else { host }, p(params, "port").trim())
+}
+
 static GO: Type = Type {
     id: "go",
     label: "Go",
@@ -286,21 +306,43 @@ static GO: Type = Type {
         ("target", "."),
         ("runAfterBuild", "true"),
         ("useTags", "true"),
+        ("host", "localhost"),
+        ("port", "2345"),
     ],
     fields: &[
-        sel("goKind", "Go configuration", &[("build", "Go Build"), ("test", "Go Test")]),
-        sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]),
-        req("target", "Target"),
-        only(f("outputDir", "Output directory"), |q| p(q, "goKind") != "test"),
-        only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") != "test"),
+        sel(
+            "goKind",
+            "Go configuration",
+            &[
+                ("build", "Go Build"),
+                ("run", "Go Run"),
+                ("test", "Go Test"),
+                ("remote", "Go Remote"),
+                ("core", "Go Core Dump"),
+            ],
+        ),
+        only(req("host", "Host"), |q| p(q, "goKind") == "remote"),
+        only(req("port", "Port"), |q| p(q, "goKind") == "remote"),
+        only(req("binary", "Executable"), |q| p(q, "goKind") == "core"),
+        only(req("coreFile", "Core dump"), |q| p(q, "goKind") == "core"),
+        only(sel("scope", "Run kind", &[("directory", "Directory"), ("file", "File"), ("package", "Package")]), builds),
+        only(req("target", "Target"), builds),
+        only(f("outputDir", "Output directory"), |q| p(q, "goKind") == "build"),
+        only(check("runAfterBuild", "Run after build"), |q| p(q, "goKind") == "build"),
+        only(f("workDir", "Working directory"), |q| {
+            p(q, "goKind") == "run" || (p(q, "goKind") == "build" && p(q, "runAfterBuild") == "true")
+        }),
         only(f("pattern", "Pattern"), |q| p(q, "goKind") == "test"),
-        f("toolArgs", "Go tool arguments"),
-        check("useTags", "Use all custom build tags"),
-        f("programArgs", "Program arguments"),
+        only(f("buildTags", "Build tags"), builds),
+        only(f("goos", "GOOS"), builds),
+        only(f("goarch", "GOARCH"), builds),
+        only(f("toolArgs", "Go tool arguments"), builds),
+        only(check("useTags", "Use all custom build tags"), builds),
+        only(f("programArgs", "Program arguments"), builds),
         f("module", "Module"),
     ],
     line: |q| {
-        let tool = words(q, "toolArgs");
+        let tool = [go_tags(q), words(q, "toolArgs")].concat();
         let target = if p(q, "target").trim().is_empty() { "." } else { p(q, "target").trim() };
         let targets: Vec<String> = if p(q, "scope") == "file" {
             target.split('|').map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect()
@@ -308,17 +350,28 @@ static GO: Type = Type {
             vec![target.to_owned()]
         };
         let command = if p(q, "executable").is_empty() { "go" } else { p(q, "executable") };
-        let args = if p(q, "goKind") == "test" {
-            let pattern =
-                if p(q, "pattern").is_empty() { vec![] } else { vec!["-run".to_owned(), p(q, "pattern").to_owned()] };
-            let program = if p(q, "programArgs").trim().is_empty() {
-                vec![]
-            } else {
-                [vec!["-args".to_owned()], words(q, "programArgs")].concat()
-            };
-            [vec!["test".to_owned()], tool, pattern, targets, program].concat()
-        } else {
-            [vec!["build".to_owned()], tool, targets].concat()
+        // Debug-only kinds: run, they open Delve's own client on the server or the dump.
+        match p(q, "goKind") {
+            "remote" => return line("dlv", vec!["connect".into(), go_remote_address(q)]),
+            "core" => return line("dlv", vec!["core".into(), p(q, "binary").into(), p(q, "coreFile").into()]),
+            _ => {}
+        }
+        let args = match p(q, "goKind") {
+            "test" => {
+                let pattern = if p(q, "pattern").is_empty() {
+                    vec![]
+                } else {
+                    vec!["-run".to_owned(), p(q, "pattern").to_owned()]
+                };
+                let program = if p(q, "programArgs").trim().is_empty() {
+                    vec![]
+                } else {
+                    [vec!["-args".to_owned()], words(q, "programArgs")].concat()
+                };
+                [vec!["test".to_owned()], tool, pattern, targets, program].concat()
+            }
+            "run" => [vec!["run".to_owned()], tool, targets, words(q, "programArgs")].concat(),
+            _ => [vec!["build".to_owned()], tool, targets].concat(),
         };
         line(command, args)
     },
@@ -348,7 +401,9 @@ static PYTHON: Type = Type {
         only(req("script", "Script path"), |q| p(q, "mode") != "module"),
         only(req("module", "Module"), |q| p(q, "mode") == "module"),
         f("args", "Arguments"),
-        req("command", "Interpreter"),
+        Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
+        only(req("command", "Command"), crate::python::custom_command_visible),
+        f("interpreterOptions", "Interpreter options"),
         f("runnerArgs", "Runner arguments"),
     ],
     line: |q| {
@@ -360,7 +415,7 @@ static PYTHON: Type = Type {
             (false, false) => vec![target.to_owned()],
         };
         let command = if p(q, "command").trim().is_empty() { "python3" } else { p(q, "command").trim() };
-        line(command, [words(q, "runnerArgs"), program, words(q, "args")].concat())
+        line(command, [words(q, "runnerArgs"), words(q, "interpreterOptions"), program, words(q, "args")].concat())
     },
     from: |c| {
         if c.kind != "python" {
@@ -685,8 +740,161 @@ static JAR: Type = Type {
     },
 };
 
-pub static TYPES: [&Type; 12] =
-    [&SHELL, &PROGRAM, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN, &JUNIT];
+const CARGO_COMMANDS: &[(&str, &str)] = &[
+    ("run", "run"),
+    ("test", "test"),
+    ("nextest", "nextest run"),
+    ("build", "build"),
+    ("check", "check"),
+    ("clippy", "clippy"),
+    ("bench", "bench"),
+    ("doc", "doc"),
+];
+const CARGO_TARGETS: &[(&str, &str)] = &[
+    ("", "Default"),
+    ("bin", "Binary (--bin)"),
+    ("example", "Example (--example)"),
+    ("test", "Integration test (--test)"),
+    ("bench", "Benchmark (--bench)"),
+    ("lib", "Library (--lib)"),
+    ("doc", "Doctests (--doc)"),
+];
+const CARGO_PROFILES: &[(&str, &str)] = &[("dev", "dev"), ("release", "release")];
+const BACKTRACES: &[(&str, &str)] =
+    &[("", "As in the environment"), ("0", "Off (0)"), ("1", "On (1)"), ("full", "Full")];
+
+fn named_target(q: &Params) -> bool {
+    matches!(p(q, "targetKind"), "bin" | "example" | "test" | "bench")
+}
+
+/// Features as cargo takes them: one comma-separated list.
+fn feature_list(text: &str) -> String {
+    text.split([',', ' ']).map(str::trim).filter(|f| !f.is_empty()).collect::<Vec<_>>().join(",")
+}
+
+/// A typed Cargo configuration (RustRover's Cargo command form): `cargo [+toolchain] <command> [-p pkg]
+/// [--bin x] [--features a,b] [--all-features] [--no-default-features] [--release] [args] [-- program args]`.
+static CARGO: Type = Type {
+    id: "cargo",
+    label: "Cargo",
+    owns_cwd: false,
+    defaults: &[("command", "run"), ("profile", "dev")],
+    fields: &[
+        sel("command", "Command", CARGO_COMMANDS),
+        f("package", "Package (-p)"),
+        sel("targetKind", "Target", CARGO_TARGETS),
+        only(req("target", "Target name"), named_target),
+        f("features", "Features"),
+        check("allFeatures", "All features"),
+        check("noDefaultFeatures", "No default features"),
+        sel("profile", "Profile", CARGO_PROFILES),
+        f("toolchain", "Toolchain (+toolchain)"),
+        f("arguments", "Cargo arguments"),
+        f("programArgs", "Program arguments (after --)"),
+        sel("backtrace", "RUST_BACKTRACE", BACKTRACES),
+    ],
+    line: |q| {
+        let mut args = Vec::new();
+        let toolchain = p(q, "toolchain").trim().trim_start_matches('+');
+        if !toolchain.is_empty() {
+            args.push(format!("+{toolchain}"));
+        }
+        match p(q, "command") {
+            "" => args.push("run".into()),
+            "nextest" => args.extend(["nextest".into(), "run".into()]),
+            other => args.push(other.into()),
+        }
+        let package = p(q, "package").trim();
+        if !package.is_empty() {
+            args.extend(["-p".into(), package.into()]);
+        }
+        match p(q, "targetKind") {
+            "lib" => args.push("--lib".into()),
+            "doc" => args.push("--doc".into()),
+            kind if named_target(q) => args.extend([format!("--{kind}"), p(q, "target").trim().to_owned()]),
+            _ => {}
+        }
+        let features = feature_list(p(q, "features"));
+        if !features.is_empty() {
+            args.extend(["--features".into(), features]);
+        }
+        if p(q, "allFeatures") == "true" {
+            args.push("--all-features".into());
+        }
+        if p(q, "noDefaultFeatures") == "true" {
+            args.push("--no-default-features".into());
+        }
+        if p(q, "profile") == "release" {
+            args.push("--release".into());
+        }
+        args.extend(words(q, "arguments"));
+        let program = words(q, "programArgs");
+        if !program.is_empty() {
+            args.push("--".into());
+            args.extend(program);
+        }
+        line("cargo", args)
+    },
+    from: |c| {
+        if name_of(&c.command) != "cargo" {
+            return None;
+        }
+        let (cargo, program) = match c.args.iter().position(|a| a == "--") {
+            Some(i) => (&c.args[..i], Some(&c.args[i + 1..])),
+            None => (&c.args[..], None),
+        };
+        let mut q = params(&[("profile", "dev".into())]);
+        let mut rest = cargo.iter().peekable();
+        if let Some(toolchain) = rest.peek().and_then(|a| a.strip_prefix('+')) {
+            q.insert("toolchain".into(), toolchain.to_owned());
+            rest.next();
+        }
+        let command = rest.next()?;
+        let command = match command.as_str() {
+            "nextest" if rest.next_if(|a| *a == "run").is_some() => "nextest",
+            other if CARGO_COMMANDS.iter().any(|(id, _)| *id == other && other != "nextest") => other,
+            _ => return None,
+        };
+        q.insert("command".into(), command.into());
+        let mut extra = Vec::new();
+        while let Some(a) = rest.next() {
+            let mut value = |key: &str, q: &mut Params| rest.next().map(|v| q.insert(key.into(), v.clone())).is_some();
+            let known = match a.as_str() {
+                "-p" | "--package" if !q.contains_key("package") => value("package", &mut q),
+                "--bin" | "--example" | "--test" | "--bench" if !q.contains_key("targetKind") => {
+                    q.insert("targetKind".into(), a[2..].to_owned());
+                    value("target", &mut q)
+                }
+                "--lib" | "--doc" if !q.contains_key("targetKind") => {
+                    q.insert("targetKind".into(), a[2..].to_owned());
+                    true
+                }
+                "--features" | "-F" if !q.contains_key("features") => value("features", &mut q),
+                "--all-features" => q.insert("allFeatures".into(), "true".into()).is_none(),
+                "--no-default-features" => q.insert("noDefaultFeatures".into(), "true".into()).is_none(),
+                "--release" | "-r" => {
+                    q.insert("profile".into(), "release".into());
+                    true
+                }
+                _ => false,
+            };
+            if !known {
+                extra.push(a.clone());
+            }
+        }
+        q.insert("arguments".into(), join_args(&extra));
+        q.insert("programArgs".into(), program.map(join_args).unwrap_or_default());
+        let backtrace = c.env.get("RUST_BACKTRACE").map_or("", String::as_str);
+        if BACKTRACES.iter().any(|(v, _)| *v == backtrace) {
+            q.insert("backtrace".into(), backtrace.to_owned());
+        }
+        Some(q)
+    },
+};
+
+pub static TYPES: [&Type; 13] = [
+    &SHELL, &PROGRAM, &CARGO, &NPM, &NODE, &PYTHON, &PYTEST, &GO, &APPLICATION, &JAR, &GRADLE, &MAVEN, &JUNIT,
+];
 
 pub fn type_for(kind: &str) -> Option<&'static Type> {
     TYPES.iter().copied().find(|t| t.id == kind)
@@ -734,10 +942,23 @@ impl Type {
         if self.id == "junit" {
             config.is_test = true;
         }
+        if self.id == "cargo" {
+            let q = &config.extras.params;
+            config.is_test = matches!(p(q, "command"), "test" | "nextest" | "bench");
+            match p(q, "backtrace") {
+                "" => {}
+                value => {
+                    config.env.insert("RUST_BACKTRACE".into(), value.to_owned());
+                }
+            }
+        }
         if self.id == "go" {
             let q = &mut config.extras.params;
             q.insert("programArgv".into(), serde_json::to_string(&split_args(p(q, "programArgs"))).unwrap_or_default());
             config.is_test = p(&config.extras.params, "goKind") == "test";
+            if config.debug_adapter.is_none() {
+                config.debug_adapter = Some("delve".into());
+            }
         }
         config
     }
@@ -823,8 +1044,25 @@ mod tests {
             ["test", "-run", "TestX", "./...", "-args", "-v"]
         );
         assert_eq!(
+            line(&GO, &[("goKind", "run"), ("scope", "file"), ("target", "main.go"), ("buildTags", "debug, extra"), ("programArgs", "-port 1")]).1,
+            ["run", "-tags=debug,extra", "main.go", "-port", "1"]
+        );
+        assert_eq!(line(&GO, &[("goKind", "build"), ("target", "./cmd"), ("buildTags", "  ")]).1, ["build", "./cmd"]);
+        assert_eq!(
             line(&PYTHON, &[("mode", "module"), ("module", "http.server"), ("command", "python3"), ("args", "8000")]).1,
             ["-m", "http.server", "8000"]
+        );
+        assert_eq!(
+            line(
+                &PYTHON,
+                &[
+                    ("script", "app.py"),
+                    ("command", "uv"),
+                    ("runnerArgs", "run python"),
+                    ("interpreterOptions", "-X dev")
+                ]
+            ),
+            ("uv".into(), ["run", "python", "-X", "dev", "app.py"].map(String::from).to_vec(), None)
         );
         assert_eq!(
             line(&MAVEN, &[("tasks", "spring-boot:run"), ("vmOptions", "-Xmx1g"), ("activeProfiles", "dev")]).1,
@@ -836,6 +1074,69 @@ mod tests {
         );
         assert_eq!(line(&JAR, &[("jarPath", "app.jar")]).1, ["-jar", "app.jar"]);
         assert_eq!(line(&GRADLE, &[("tasks", "build"), ("wrapper", "true")]).0, "./gradlew");
+    }
+
+    #[test]
+    fn the_cargo_form_makes_its_command_line_and_reads_it_back() {
+        let q: Params = [
+            ("command", "run"),
+            ("package", "app"),
+            ("targetKind", "bin"),
+            ("target", "srv"),
+            ("features", "x, y"),
+            ("noDefaultFeatures", "true"),
+            ("profile", "release"),
+            ("toolchain", "+nightly"),
+            ("arguments", "--locked"),
+            ("programArgs", "--port 1"),
+            ("backtrace", "1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let made = CARGO.apply(config("cargo", "cargo", &[]), q);
+        assert_eq!(
+            made.args,
+            [
+                "+nightly",
+                "run",
+                "-p",
+                "app",
+                "--bin",
+                "srv",
+                "--features",
+                "x,y",
+                "--no-default-features",
+                "--release",
+                "--locked",
+                "--",
+                "--port",
+                "1"
+            ]
+        );
+        assert_eq!(made.env.get("RUST_BACKTRACE").map(String::as_str), Some("1"));
+        assert!(!made.is_test);
+        let back = CARGO.form_params(&RunConfig { extras: Default::default(), ..made.clone() }).unwrap();
+        assert_eq!((p(&back, "target"), p(&back, "features"), p(&back, "backtrace")), ("srv", "x,y", "1"));
+        assert_eq!(CARGO.apply(made.clone(), back).args, made.args);
+    }
+
+    #[test]
+    fn detected_cargo_lines_and_nextest_fit_the_form() {
+        for args in [&["run", "--bin", "app"][..], &["test"], &["test", "--", "tests::adds", "--exact"], &["build"]] {
+            let c = config("cargo", "cargo", args);
+            let q = CARGO.form_params(&c).unwrap_or_else(|| panic!("{args:?}"));
+            assert_eq!(CARGO.apply(c.clone(), q).args, c.args);
+        }
+        let q: Params = [("command", "nextest"), ("features", "fast")]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let nextest = CARGO.apply(config("cargo", "cargo", &[]), q);
+        assert_eq!(nextest.args, ["nextest", "run", "--features", "fast"]);
+        assert!(nextest.is_test);
+        assert_eq!(p(&CARGO.form_params(&nextest).unwrap(), "command"), "nextest");
+        assert!(CARGO.form_params(&config("cargo", "cargo", &["install", "x"])).is_none());
     }
 
     #[test]

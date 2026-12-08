@@ -96,6 +96,7 @@ fn rig_with(cx: &mut TestAppContext, layout: impl FnOnce(&std::path::Path)) -> R
     layout(&project);
     let project = project.canonicalize().unwrap();
     let (start, base) = (project.clone(), dir.path().to_path_buf());
+    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         ide_gpui::keymap::bind(cx);
@@ -272,6 +273,14 @@ fn clicking_a_submenu_row_opens_it_and_kotlin_class_creates_a_file(cx: &mut Test
     let mut rig = rig(cx);
     let name = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     let kotlin = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "Kotlin Class/File").unwrap();
+    // The class template includes "File Header", which the user's file template settings fill.
+    let config = Dirs::under(rig._dir.path()).config;
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join(ide_gpui::newfile::SETTINGS_FILE),
+        r#"{"includes": {"File Header": "/** $NAME$ of $PROJECT_NAME$ */"}}"#,
+    )
+    .unwrap();
     right_click(&mut rig, "tree-row-0");
     rig.click("tree-menu-sub-0");
     let from = (2..40)
@@ -287,7 +296,8 @@ fn clicking_a_submenu_row_opens_it_and_kotlin_class_creates_a_file(cx: &mut Test
     rig.cx.simulate_input("Thing");
     rig.cx.simulate_keystrokes("enter");
     rig.until("the new file", |r| r.project.join("sub/Thing.kt").is_file());
-    assert!(std::fs::read_to_string(rig.project.join("sub/Thing.kt")).unwrap().contains("class Thing"));
+    let text = std::fs::read_to_string(rig.project.join("sub/Thing.kt")).unwrap();
+    assert!(text.contains("/** Thing of project */\nclass Thing"), "{text}");
 }
 
 fn right_click(rig: &mut Rig, selector: &'static str) {
@@ -500,6 +510,27 @@ fn a_row_dragged_onto_a_folder_asks_and_then_moves_into_it(cx: &mut TestAppConte
     assert!(rig.project.join("a.txt").is_file(), "nothing moves before the dialog is confirmed");
     rig.answer("Refactor");
     rig.until("the file inside sub", |r| r.project.join("sub/a.txt").is_file() && !r.project.join("a.txt").exists());
+}
+
+#[gpui_kit::test]
+fn a_row_dropped_onto_a_folder_with_alt_held_asks_to_copy_and_keeps_the_original(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let from = rig.bounds("tree-row-1").center();
+    let to = rig.bounds("tree-row-0").center();
+    let alt = Modifiers { alt: true, ..Default::default() };
+    rig.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for step in 1..=4 {
+        let at = point(from.x, from.y + (to.y - from.y) * (step as f32 / 4.));
+        rig.cx.simulate_mouse_move(at, MouseButton::Left, if step == 4 { alt } else { Modifiers::none() });
+    }
+    rig.cx.simulate_modifiers_change(alt);
+    rig.cx.simulate_mouse_up(to, MouseButton::Left, alt);
+    rig.cx.run_until_parked();
+    rig.cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(rig.prompt().as_deref(), Some("Copy file 'a.txt'"));
+    rig.answer("OK");
+    rig.until("the copy inside sub", |r| r.project.join("sub/a.txt").is_file());
+    assert!(rig.project.join("a.txt").is_file(), "the original stays");
 }
 
 #[gpui_kit::test]

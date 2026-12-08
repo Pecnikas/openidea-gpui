@@ -202,6 +202,16 @@ pub async fn build_model(host: &Host, window: &str) -> IdeResult<BuildModel> {
     blocking(move || workspace::load_project(&project, &config)).await
 }
 
+/// The Cargo tool window: the workspace's packages, their targets and features (`cargo metadata
+/// --no-deps --offline`, which resolves nothing and runs no build script); cargo's message when it fails.
+#[command(trust = trusted)]
+pub async fn cargo_workspace(host: &Host, window: &str) -> IdeResult<ide_sdk::cargo::CargoWorkspace> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    let (root, settings) = (project.root.clone(), project.settings.effective());
+    blocking(move || ide_sdk::cargo::load(&root, &settings)).await
+}
+
 /// Settings › CMake and the toolbar switcher: every profile, saved ones then presets (with
 /// whether each is enabled), and why the presets file cannot be read, if it cannot.
 #[derive(Clone, Debug, serde::Serialize, specta::Type)]
@@ -1915,6 +1925,7 @@ ide_command::domain!(
     build_model,
     build_run,
     build_sync,
+    cargo_workspace,
     cmake_cache,
     cmake_profiles,
     cmake_reset_cache,

@@ -1039,12 +1039,12 @@ impl Render for InspectPanel {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(metrics::FS_UI)
+            .text_size(metrics::fs_ui())
             .child(toolbar)
             .child(
                 div()
                     .px_2()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(status)
                     .children(self.note.clone().map(|n| div().text_color(p.fg_secondary).child(n))),

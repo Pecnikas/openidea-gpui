@@ -1,0 +1,296 @@
+//! `Cargo.toml` newer-version hints, as the web's `cargoCheck` (features/dependencies): an info problem on
+//! each dependency whose requirement leaves out the latest release, and its "Update to X" quick fix. The host
+//! asks the crates.io index, and asks nothing when only the configured registries may be used.
+
+use crate::editor::DocView;
+use crate::lsp::{Provider, Slot};
+use gpui_kit::component::input::EditorState;
+use gpui_kit::*;
+use ide_core::{Diagnostic, Pos, Severity};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+/// The producer of the problems, as the web's inspection names it.
+pub const PRODUCER: &str = "dependency-versions";
+/// How long the text rests before it is checked.
+const DELAY: Duration = Duration::from_millis(500);
+/// Larger manifests are not compared on every frame.
+const MAX_LEN: usize = 256 * 1024;
+
+/// An outdated requirement: UTF-16 offsets of the string's contents, the latest version and the requirement
+/// that allows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outdated {
+    pub package: String,
+    pub requirement: String,
+    pub from: u32,
+    pub to: u32,
+    pub latest: String,
+    pub replacement: String,
+}
+
+/// The answer for one text of the manifest.
+#[derive(Default)]
+pub struct Checked {
+    pub text: String,
+    pub items: Vec<Outdated>,
+}
+
+pub fn is_manifest(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "Cargo.toml")
+}
+
+/// The position of the UTF-16 offset `units` in `text`.
+pub fn pos_of(text: &str, units: u32) -> Pos {
+    let (mut line, mut col, mut seen) = (0, 0, 0);
+    for c in text.chars() {
+        if seen >= units {
+            break;
+        }
+        let n = c.len_utf16() as u32;
+        seen += n;
+        if c == '\n' {
+            line += 1;
+            col = 0;
+        } else {
+            col += n;
+        }
+    }
+    Pos::new(line, col)
+}
+
+/// The UTF-16 length of the first `bytes` of `text`.
+pub fn units(text: &str, bytes: usize) -> u32 {
+    text[..text.floor_char_boundary(bytes)].encode_utf16().count() as u32
+}
+
+pub fn diagnostics(text: &str, items: &[Outdated]) -> Vec<Diagnostic> {
+    items
+        .iter()
+        .map(|o| Diagnostic {
+            range: ide_core::Range::new(pos_of(text, o.from), pos_of(text, o.to)),
+            severity: Severity::Info,
+            message: format!("A newer version is available: {}", o.latest),
+            source: Some("Cargo".into()),
+            code: None,
+            unnecessary: false,
+            deprecated: false,
+            server: Some(PRODUCER.into()),
+        })
+        .collect()
+}
+
+/// The requirements a selection (UTF-16 offsets) touches, one fix each.
+pub fn fixes(items: &[Outdated], from: u32, to: u32) -> Vec<Outdated> {
+    items.iter().filter(|o| from <= o.to && to >= o.from).cloned().collect()
+}
+
+pub fn title(o: &Outdated) -> String {
+    format!("Update to {}", o.replacement)
+}
+
+/// The fixes for the byte range `range` of the editor's text, when its last check still holds.
+pub fn fixes_at(provider: &Provider, text: &str, range: std::ops::Range<usize>) -> Vec<Outdated> {
+    let checked = provider.outdated.borrow();
+    if checked.items.is_empty() || checked.text != text {
+        return Vec::new();
+    }
+    fixes(&checked.items, units(text, range.start), units(text, range.end))
+}
+
+/// Replaces the requirement with the fix's, when it is still what was checked.
+pub fn apply(fix: &Outdated, state: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        let text = s.text().to_string();
+        let byte = |units: u32| {
+            let mut seen = 0;
+            text.char_indices()
+                .find(|(_, c)| {
+                    let at = seen >= units;
+                    seen += c.len_utf16() as u32;
+                    at
+                })
+                .map_or(text.len(), |(i, _)| i)
+        };
+        if text.get(byte(fix.from)..byte(fix.to)) != Some(fix.requirement.as_str()) {
+            return;
+        }
+        s.replace_text_in_range(Some(fix.from as usize..fix.to as usize), &fix.replacement, window, cx);
+    });
+}
+
+/// The check of one `Cargo.toml` tab: 500 ms after it opens or changes, while it stays the same.
+#[derive(Default)]
+pub struct Check {
+    seen: Option<String>,
+    slot: Slot,
+    task: Option<Task<()>>,
+}
+
+impl Check {
+    /// Called from the tab's render.
+    pub fn tick(
+        &mut self,
+        path: &Path,
+        provider: &Rc<Provider>,
+        state: &Entity<EditorState>,
+        cx: &mut Context<DocView>,
+    ) {
+        let rope = state.read(cx).text();
+        if rope.len() > MAX_LEN {
+            return;
+        }
+        if self.seen.as_ref().is_some_and(|seen| seen.len() == rope.len() && *rope == *seen) {
+            return;
+        }
+        let text = rope.to_string();
+        self.seen = Some(text.clone());
+        let stale = !std::mem::take(&mut *provider.outdated.borrow_mut()).items.is_empty();
+        let (provider, slot, state, path) = (provider.clone(), self.slot.clone(), state.clone(), path.to_path_buf());
+        let intel = provider.intel().clone();
+        self.task = Some(cx.spawn(async move |_, cx| {
+            if stale {
+                cx.update(|cx| intel.update(cx, |i, cx| i.publish(path.clone(), PRODUCER, Vec::new(), cx)));
+            }
+            cx.background_executor().timer(DELAY).await;
+            let ask = cx.update(|cx| {
+                provider.ask(&slot, text.len(), cx, move |host, w, id, doc| async move {
+                    let found = ide_host::ops::dependencies::dependency_versions(&host, &w, doc, None, id).await?;
+                    Ok(outdated(found))
+                })
+            });
+            // Offline registries and cancelled checks never interrupt editing.
+            let Ok(items) = ask.await else { return };
+            cx.update(|cx| {
+                if *state.read(cx).text() != text {
+                    return;
+                }
+                let found = diagnostics(&text, &items);
+                *provider.outdated.borrow_mut() = Checked { text, items };
+                intel.update(cx, |i, cx| i.publish(path, PRODUCER, found, cx));
+            });
+        }));
+    }
+}
+
+/// A full `X.Y.Z` (or `^X.Y.Z`) requirement below the latest release, which it may already allow: the latest
+/// release and the requirement that names it, as RustRover offers them. `versions` come newest first.
+pub fn behind(requirement: &str, versions: &[String]) -> Option<(String, String)> {
+    let triple = |v: &str| -> Option<[u64; 3]> {
+        let parts: Vec<u64> = v.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        <[u64; 3]>::try_from(parts).ok()
+    };
+    let caret = requirement.trim().strip_prefix('^').unwrap_or(requirement.trim());
+    let wanted = triple(caret)?;
+    let latest = versions.iter().find(|v| triple(v).is_some())?;
+    (triple(latest)? > wanted).then(|| (latest.clone(), requirement.replacen(caret, latest, 1)))
+}
+
+fn outdated(found: Vec<ide_workspace::dependencies::DependencyVersions>) -> Vec<Outdated> {
+    found
+        .into_iter()
+        .filter_map(|d| {
+            let (latest, replacement) = match d.update {
+                Some(update) => (update.latest, update.replacement),
+                None => behind(&d.dependency.requirement, &d.versions)?,
+            };
+            Some(Outdated {
+                package: d.dependency.package,
+                requirement: d.dependency.requirement,
+                from: d.dependency.from,
+                to: d.dependency.to,
+                latest,
+                replacement,
+            })
+        })
+        .collect()
+}
+
+/// Completion items of a `Cargo.toml` as the editor lists them, in the host's order.
+pub fn completion_list(found: ide_workspace::dependencies::CargoCompletion) -> ide_lsp::types::CompletionList {
+    let items = found
+        .items
+        .into_iter()
+        .enumerate()
+        .map(|(n, item)| ide_lsp::types::CompletionItem {
+            label: item.label.clone(),
+            label_detail: None,
+            label_description: item.detail.clone(),
+            detail: item.detail,
+            kind: Some(ide_lsp::types::CompletionKind::Value),
+            documentation: None,
+            sort_text: Some(format!("{n:04}")),
+            filter_text: Some(item.label),
+            preselect: false,
+            deprecated: false,
+            insert_text: item.insert,
+            is_snippet: false,
+            replace_range: Some(found.range),
+            replace_range_tab: Some(found.range),
+            additional_edits: Vec::new(),
+            commit_characters: Vec::new(),
+            command: None,
+            data: None,
+            server: ide_core::ServerId(0),
+        })
+        .collect();
+    ide_lsp::types::CompletionList { is_incomplete: true, items }
+}
+
+/// Takes the file's problems away once its last tab is gone.
+pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
+    intel.update(cx, |i, cx| i.publish(path, PRODUCER, Vec::new(), cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Outdated, behind, diagnostics, fixes, title, units};
+    use ide_core::{Pos, Severity};
+
+    fn anyhow(text: &str) -> Outdated {
+        let from = text.find("1.0.1").unwrap() as u32;
+        Outdated {
+            package: "anyhow".into(),
+            requirement: "1.0.1".into(),
+            from,
+            to: from + 5,
+            latest: "1.0.98".into(),
+            replacement: "1.0.98".into(),
+        }
+    }
+
+    #[test]
+    fn an_outdated_requirement_is_an_info_problem_with_the_latest_version() {
+        let text = "[package]\nname = \"é\"\n\n[dependencies]\nanyhow = \"1.0.1\"\n";
+        // `é` is one UTF-16 unit but two bytes: offsets are in units.
+        let units_at = units(text, text.find("1.0.1").unwrap());
+        let item = Outdated { from: units_at, to: units_at + 5, ..anyhow(text) };
+        let found = diagnostics(text, std::slice::from_ref(&item));
+        assert_eq!(found[0].range, ide_core::Range::new(Pos::new(4, 10), Pos::new(4, 15)));
+        assert_eq!(found[0].severity, Severity::Info);
+        assert_eq!(found[0].message, "A newer version is available: 1.0.98");
+        assert_eq!(title(&item), "Update to 1.0.98");
+    }
+
+    #[test]
+    fn a_fix_is_offered_where_the_selection_touches_the_requirement() {
+        let text = "[dependencies]\nanyhow = \"1.0.1\"\n";
+        let item = anyhow(text);
+        assert_eq!(fixes(std::slice::from_ref(&item), item.from + 2, item.from + 2).len(), 1);
+        assert_eq!(fixes(std::slice::from_ref(&item), item.to, item.to).len(), 1);
+        assert!(fixes(std::slice::from_ref(&item), 0, 3).is_empty());
+    }
+
+    #[test]
+    fn a_full_version_below_the_latest_release_is_behind_even_when_it_allows_it() {
+        let versions: Vec<String> = ["2.0.0-rc.1", "1.0.98", "1.0.97", "1.0.1"].map(String::from).into();
+        assert_eq!(behind("1.0.1", &versions), Some(("1.0.98".into(), "1.0.98".into())));
+        assert_eq!(behind("^1.0.1", &versions), Some(("1.0.98".into(), "^1.0.98".into())));
+        assert_eq!(behind("1.0.98", &versions), None);
+        // Shorter or ranged requirements are left to the host's rule.
+        assert_eq!(behind("1.0", &versions), None);
+        assert_eq!(behind(">=1.0.1", &versions), None);
+        assert_eq!(behind("~1.0.1", &versions), None);
+    }
+}
