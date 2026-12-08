@@ -417,6 +417,8 @@ pub struct Workspace {
     trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
     /// Deployment Configuration, Sync with Deployed or a password question.
     deploy_dialog: Option<AnyView>,
+    /// Credential prompts of `ssh`, `git` and `svn`, shown while this window is the active one.
+    askpass: Entity<crate::askpass::Askpass>,
     deploy_restore: Option<FocusHandle>,
     /// The first-open question about trusting the project, while unanswered.
     trust_question: Option<Entity<crate::trust::TrustQuestion>>,
@@ -544,6 +546,7 @@ impl Workspace {
         let remote_host = cx.new(|cx| crate::deploy::RemoteHostPanel::new(backend.clone(), cx));
         let cargo = cx.new(|cx| crate::cargo::CargoPanel::new(backend.clone(), window, cx));
         let agent = cx.new(|cx| crate::agent::AgentPanel::new(backend.clone(), overlay.clone(), window, cx));
+        let askpass = cx.new(|cx| crate::askpass::Askpass::new(backend.clone(), window, cx));
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Cargo, cargo.clone().into()),
             (ToolId::Project, tree.clone().into()),
@@ -1004,6 +1007,7 @@ impl Workspace {
             gear: None,
             trust_dialog: None,
             deploy_dialog: None,
+            askpass,
             deploy_restore: None,
             trust_question: None,
             whats_new: None,
@@ -1639,6 +1643,11 @@ impl Workspace {
     /// The deployment settings in force for this window (the project's over the global ones).
     pub fn deployment_settings(&self) -> ide_core::remote_settings::DeploymentSettings {
         ops::project::settings_get(&self.backend.host, &self.backend.window).deployment
+    }
+
+    /// The credential prompts of `ssh`, `git` and `svn` waiting for an answer.
+    pub fn askpass(&self) -> &Entity<crate::askpass::Askpass> {
+        &self.askpass
     }
 
     /// The open deployment dialog, when it is a `T`.
@@ -3233,6 +3242,14 @@ impl Workspace {
                         cx.refresh_windows();
                     }
                 }
+            }
+            BackendEvent::Ide(IdeEvent::Askpass { id, prompt, kind, remember }) => {
+                let prompt =
+                    crate::askpass::Prompt { id: *id, prompt: prompt.clone(), kind: *kind, remember: *remember };
+                self.askpass.update(cx, |a, cx| a.push(prompt, window, cx));
+            }
+            BackendEvent::Ide(IdeEvent::AskpassDone { id }) => {
+                self.askpass.update(cx, |a, cx| a.done(*id, window, cx));
             }
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
@@ -5500,6 +5517,9 @@ impl Render for Workspace {
             .children(self.mcp_confirm.clone())
             .children(self.new_project.clone())
             .children(self.deploy_dialog.clone())
+            .when(window.is_window_active() && self.askpass.read(cx).current().is_some(), |d| {
+                d.child(self.askpass.clone())
+            })
     }
 }
 

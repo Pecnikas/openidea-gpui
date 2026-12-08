@@ -5,6 +5,10 @@ use ide_gpui::workspace::Workspace;
 use std::path::PathBuf;
 
 fn main() {
+    // Started by `ssh` or `git` as their askpass program: hand the prompt to the running app and print its answer.
+    if let Some(code) = ide_ssh::askpass::run_helper() {
+        std::process::exit(code);
+    }
     let raw: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     if let Some(project) = ide_mcp::stdio_request(&raw) {
         let data = Dirs::from_env().data;
