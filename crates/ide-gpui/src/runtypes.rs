@@ -878,8 +878,9 @@ static JAR: Type = Type {
 
 /// Builds an Android app module, installs its APK on the device `ANDROID_SERIAL` names (adb's own variable) and
 /// starts it, then runs while the app does. Arguments: Gradle, its task, the APK folder, the package, the launch
-/// (`default`, `activity` or `none`), the activity, adb.
-pub const ANDROID_SCRIPT: &str = r#"gradle=$1 task=$2 apks=$3 package=$4 launch=$5 activity=$6 adb=$7
+/// (`default`, `activity` or `none`), the activity, adb, and `true` to debug: the app then waits for a debugger, its
+/// JDWP port is forwarded to a free local one, announced as a JVM agent announces its port, and removed at the end.
+pub const ANDROID_SCRIPT: &str = r#"gradle=$1 task=$2 apks=$3 package=$4 launch=$5 activity=$6 adb=$7 debug=$8
 if [ -f "$gradle" ] && [ ! -x "$gradle" ]; then sh "$gradle" "$task"; else "$gradle" "$task"; fi || exit
 apk=$(find "$apks" -maxdepth 1 -name '*.apk' -exec ls -t {} + 2>/dev/null | head -n 1)
 if [ -z "$apk" ]; then echo "No APK in $apks" >&2; exit 1; fi
@@ -891,11 +892,29 @@ case $launch in
   *) component=$("$adb" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" 2>/dev/null | tail -n 1 | tr -d '\r') ;;
 esac
 case $component in
-  */*) started=$("$adb" shell am start -n "$component" 2>&1) ;;
-  *) started=$("$adb" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 2>&1) ;;
+  */*)
+    if [ "$debug" = true ]; then wait=-D; else wait=; fi
+    started=$("$adb" shell am start $wait -n "$component" 2>&1) ;;
+  "") echo "No launcher activity in $package" >&2; exit 1 ;;
+  *) [ "$debug" = true ] && { echo "No launcher activity in $package to debug" >&2; exit 1; }
+    started=$("$adb" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 2>&1) ;;
 esac
 echo "$started"
 case $started in *Error*|*"No activities found"*) exit 1 ;; esac
+if [ "$debug" = true ]; then
+  pid= tries=0
+  while [ -z "$pid" ] && [ $tries -lt 20 ]; do
+    pid=$("$adb" shell pidof "$package" 2>/dev/null | tr -d '\r' | cut -d ' ' -f 1)
+    [ -n "$pid" ] || sleep 1
+    tries=$((tries + 1))
+  done
+  if [ -z "$pid" ]; then echo "$package did not start" >&2; exit 1; fi
+  port=$("$adb" forward tcp:0 "jdwp:$pid" 2>&1 | tr -d '\r')
+  case $port in ''|*[!0-9]*) echo "Cannot forward the debug port of $package: $port" >&2; exit 1 ;; esac
+  trap '"$adb" forward --remove "tcp:$port" >/dev/null 2>&1' EXIT
+  trap 'exit 130' INT TERM HUP
+  echo "Listening for transport dt_socket at address: $port"
+fi
 sleep 1
 # Until the app ends, or the IDE that started this is gone.
 while kill -0 "$PPID" 2>/dev/null && "$adb" shell pidof "$package" >/dev/null 2>&1; do sleep 1; done
@@ -965,6 +984,7 @@ static ANDROID: Type = Type {
             p(q, "launch"),
             p(q, "activity").trim(),
             &adb(),
+            p(q, "debug"),
         ];
         Line {
             command: "sh".into(),

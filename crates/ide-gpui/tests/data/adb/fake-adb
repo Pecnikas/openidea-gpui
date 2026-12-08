@@ -25,6 +25,14 @@ case "$1" in
     # Runs until killed, or until the tests are over.
     while kill -0 "$PPID" 2>/dev/null; do sleep 1; done
     ;;
+  forward)
+    # `forward tcp:0 jdwp:<pid>` prints the local port adb chose.
+    case "$2" in
+      tcp:0) echo 45123 ;;
+      --remove) ;;
+      *) echo "fake adb: unexpected forward: $*" >&2; exit 1 ;;
+    esac
+    ;;
   install)
     if [ -f "$dir/install.exit" ]; then
       echo "Performing Streamed Install"
@@ -42,7 +50,7 @@ case "$1" in
         echo "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true"
         echo "$last/.MainActivity"
         ;;
-      "shell am start -n "*)
+      "shell am start "*)
         echo "Starting: Intent { cmp=$last }"
         touch "$dir/app-running"
         ;;

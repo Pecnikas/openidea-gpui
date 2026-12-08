@@ -207,3 +207,82 @@ fn the_device_field_wins_over_the_watched_device(cx: &mut TestAppContext) {
     assert_eq!(wait_exit(&mut rig, &run), Some(0), "installed, nothing started: {}", text(&rig, &run));
     assert_eq!(calls(), ["[emulator-5554] install -r -t app/build/outputs/apk/debug/app-debug.apk"]);
 }
+
+#[gpui_kit::test]
+fn debug_starts_the_app_waiting_and_announces_its_forwarded_jdwp_port_until_it_ends(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = project(cx);
+    let config = detected(&mut rig);
+    assert!(ide_gpui::jvmagent::debuggable(&config));
+    let mut launch = ide_gpui::jvmagent::launch(&config, None, None).unwrap();
+    launch.env.insert("ANDROID_SERIAL".into(), "emulator-5554".into());
+    let (tx, mut ports) = futures::channel::mpsc::unbounded();
+    let run = run(&rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start_watched(launch, tx, None, cx)));
+    let mut port = None;
+    rig.until("the debug port", |_| {
+        port = port.or_else(|| ports.try_recv().ok());
+        port.is_some()
+    });
+    assert_eq!(port, Some(45123));
+    let made = calls();
+    let at = |call: &str| made.iter().position(|c| c == &format!("[emulator-5554] {call}"));
+    let started = at("shell am start -D -n com.example.app/.MainActivity").expect("am start -D");
+    let forwarded = at("forward tcp:0 jdwp:4242").expect("the forward");
+    assert!(started < forwarded, "{made:#?}");
+
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
+    assert_eq!(wait_exit(&mut rig, &run), Some(0));
+    let made = calls();
+    assert!(made.contains(&"[emulator-5554] shell am force-stop com.example.app".to_owned()), "{made:#?}");
+    assert!(made.contains(&"[emulator-5554] forward --remove tcp:45123".to_owned()), "the forward goes: {made:#?}");
+}
+
+#[test]
+fn an_app_that_is_only_installed_has_nothing_to_debug() {
+    fake(); // adb is looked up once per process: the fake must be there first.
+    let mut config = ide_gpui::android::run_config(
+        Path::new("/p"),
+        &ide_gpui::android::AppModule {
+            dir: "/p/app".into(),
+            path: ":app".into(),
+            application_id: Some("com.example.app".into()),
+            namespace: None,
+        },
+    )
+    .unwrap();
+    assert!(ide_gpui::jvmagent::debuggable(&config));
+    config.extras.params.insert("launch".into(), "none".into());
+    assert!(!ide_gpui::jvmagent::debuggable(&config));
+}
+
+#[gpui_kit::test]
+fn debug_attaches_the_java_debugger_to_the_forwarded_port(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = project(cx);
+    let mut config = detected(&mut rig);
+    config.extras.params.insert("device".into(), "emulator-5554".into());
+    let debugger = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.cx.update(|_, cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let d = debugger.clone();
+    rig.until("the attach", move |cx| {
+        d.read_with(cx, |d, _| d.message().is_some() || d.missing().is_some() || !d.sessions().is_empty())
+    });
+    // In this box the Java debugger is not installed: the attach to the forwarded port is what failed, if anything.
+    let message = debugger.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
+    assert!(
+        message.as_ref().is_none_or(|m| !m.contains("starts no JVM") && !m.contains("ended without")),
+        "{message:?}"
+    );
+    let made = calls();
+    assert!(
+        made.contains(&"[emulator-5554] shell am start -D -n com.example.app/.MainActivity".to_owned()),
+        "{made:#?}"
+    );
+    assert!(made.contains(&"[emulator-5554] forward tcp:0 jdwp:4242".to_owned()), "{made:#?}");
+    // The app still waits for a debugger: Stop ends it and removes the forward.
+    let run = run(&rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
+    wait_exit(&mut rig, &run);
+    assert!(calls().contains(&"[emulator-5554] forward --remove tcp:45123".to_owned()), "{:#?}", calls());
+}
