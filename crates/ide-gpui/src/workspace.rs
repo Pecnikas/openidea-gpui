@@ -2172,6 +2172,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::inspect::RunInspectionByName, window, cx| {
                 crate::inspect::choose_by_name(this, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::bytecode::ShowBytecode, window, cx| {
+                crate::bytecode::show(this, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::inspect::CodeCleanup, window, cx| {
                 crate::inspect::cleanup_current(this, window, cx)
             }))

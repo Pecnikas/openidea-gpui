@@ -237,6 +237,8 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Run", ViewRun),
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
+        MenuItem::action("Show Bytecode", crate::bytecode::ShowBytecode),
+        MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
         MenuItem::separator(),
         MenuItem::action("Soft-Wrap", crate::viewopts::ToggleSoftWrap).checked(crate::viewopts::checks()[0]),

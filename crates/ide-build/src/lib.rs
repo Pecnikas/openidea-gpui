@@ -6,6 +6,7 @@
 //! Maven / Gradle in the background) cached for the project.
 
 pub mod application_update;
+pub mod bytecode;
 pub mod compile;
 pub mod gradle;
 mod gradle_deps;
