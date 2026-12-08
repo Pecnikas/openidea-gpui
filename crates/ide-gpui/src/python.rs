@@ -685,6 +685,22 @@ pub fn pytest_group_of(leaf: &[String], path: &[String]) -> bool {
         && (path.len()..leaf.len()).any(|k| leaf[..k].ends_with(path))
 }
 
+/// Whether the test result at `leaf` belongs to the gutter target `path` of the Python file `file` (relative to
+/// the project, else absolute): a pytest node id names the file relative to the run's folder, a unittest record
+/// its module; the names after it start with the target's, so a class covers its tests and a test its cases.
+pub fn result_of_target(leaf: &[String], file: &str, path: &[String]) -> bool {
+    let Some((first, names)) = leaf.split_first() else { return false };
+    let file = file.replace('\\', "/");
+    let same = if first.ends_with(".py") {
+        let first = first.replace('\\', "/");
+        file == first || file.ends_with(&format!("/{first}"))
+    } else {
+        let module = file.strip_suffix(".py").unwrap_or(&file).replace('/', ".");
+        module == *first || module.ends_with(&format!(".{first}"))
+    };
+    same && !path.is_empty() && names.starts_with(path)
+}
+
 // --- unittest and doctest results (`pythonUnittest.ts`, `pythonDoctest.ts`, `records.ts`) ---
 
 /// What the IDE's reporters print before each record; the test tree reads these lines, the console hides them.
@@ -1371,6 +1387,23 @@ mod tests {
         assert_eq!(with_test_runner(free.clone(), "unittest"), free, "a function stays with pytest");
         let suite = with_test_runner(config("CalcTest"), "pytest");
         assert_eq!(suite.args[2], "tests/test_calc.py::CalcTest");
+    }
+
+    #[test]
+    fn a_gutter_target_covers_the_results_of_its_own_file_only() {
+        let leaf = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let target = leaf(&["TestAPI", "test_fetch"]);
+        let private = leaf(&["tests/test_private.py", "TestAPI", "test_fetch", "[bad]"]);
+        assert!(!result_of_target(&private, "tests/test_public.py", &target));
+        assert!(result_of_target(&private, "tests/test_private.py", &target));
+        assert!(result_of_target(&private, "tests/test_private.py", &leaf(&["TestAPI"])));
+        assert!(!result_of_target(&private, "tests/test_private.py", &leaf(&["test_fetch"])));
+        let from_tests = leaf(&["test_public.py", "TestAPI", "test_fetch"]);
+        assert!(result_of_target(&from_tests, "tests/test_public.py", &target), "a run from the tests folder");
+        let record = leaf(&["tests.test_public", "TestAPI", "test_fetch"]);
+        assert!(result_of_target(&record, "tests/test_public.py", &target));
+        assert!(!result_of_target(&record, "tests/test_private.py", &target));
+        assert!(result_of_target(&leaf(&["test_public", "TestAPI", "test_fetch"]), "tests/test_public.py", &target));
     }
 
     #[test]

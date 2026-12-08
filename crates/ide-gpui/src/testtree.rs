@@ -198,8 +198,12 @@ impl Results {
 
     /// The last result of a gutter target: failed when any test whose path ends with `path` failed, else passed.
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
+        self.state_where(|p| p.ends_with(path) || crate::python::pytest_group_of(p, path))
+    }
+
+    /// The last result of the tests `covers` accepts: failed when any of them failed, else passed.
+    pub fn state_where(&self, covers: impl Fn(&[String]) -> bool) -> Option<Status> {
         let mut passed = false;
-        let covers = |p: &[String]| p.ends_with(path) || crate::python::pytest_group_of(p, path);
         for n in self.nodes.iter().filter(|n| n.children.is_empty() && covers(&n.path)) {
             match n.own {
                 Some(Status::Failed) => return Some(Status::Failed),
@@ -1989,6 +1993,10 @@ impl TestPanel {
 
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
         self.feed.lock().unwrap().results.state_of(path)
+    }
+
+    pub fn state_where(&self, covers: impl Fn(&[String]) -> bool) -> Option<Status> {
+        self.feed.lock().unwrap().results.state_where(covers)
     }
 
     pub fn failed(&self) -> Vec<Vec<String>> {

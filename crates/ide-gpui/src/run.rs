@@ -411,9 +411,19 @@ impl Run {
 
     /// The last test result of the gutter target at `path` (module path of a Rust test), over every test run.
     pub fn test_state(&self, path: &[String], cx: &App) -> Option<testtree::Status> {
+        self.test_state_in(path, None, cx)
+    }
+
+    /// The last result of the gutter target `path`; `python` is its Python file (project-relative), whose name
+    /// the results must have too.
+    pub fn test_state_in(&self, path: &[String], python: Option<&str>, cx: &App) -> Option<testtree::Status> {
         let mut state = None;
         for panel in self.tabs.iter().filter_map(|t| t.tests.as_ref()).map(|t| t.1.read(cx)) {
-            match panel.state_of(path) {
+            let found = match python {
+                Some(file) => panel.state_where(|p| crate::python::result_of_target(p, file, path)),
+                None => panel.state_of(path),
+            };
+            match found {
                 Some(testtree::Status::Failed) => return Some(testtree::Status::Failed),
                 Some(s) => state = Some(s),
                 None => {}
