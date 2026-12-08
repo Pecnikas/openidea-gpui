@@ -379,3 +379,29 @@ fn reformat_with_prettier_uses_prettier_without_a_configuration(cx: &mut TestApp
         })
     });
 }
+
+#[gpui_kit::test]
+fn a_package_without_node_modules_offers_npm_install_and_install_runs_it(cx: &mut TestAppContext) {
+    if !has("npm") {
+        return eprintln!("skipped: no npm");
+    }
+    let package = br#"{"name": "app", "dependencies": {"local": "file:./local"}}"#;
+    let mut rig = rig_with(cx, &[("package.json", package), ("local/package.json", br#"{"name": "local"}"#)]);
+    rig.trust();
+    let text = "Dependencies are not installed. Run 'npm install' to install them.";
+    let ws = rig.ws.clone();
+    rig.until("the notification", move |cx| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text == text))
+    });
+    let actions = rig.ws.read_with(&rig.cx, |w, cx| {
+        let entry = w.overlay().read(cx).log().iter().find(|e| e.text == text).unwrap();
+        entry.actions.iter().map(|(label, f)| (*label, f.clone())).collect::<Vec<_>>()
+    });
+    assert_eq!(actions.iter().map(|(l, _)| *l).collect::<Vec<_>>(), ["Install", "Ignore"]);
+    let install = actions[0].1.clone();
+    rig.cx.update(|window, cx| install(window, cx));
+    let modules = rig.project().join("node_modules/local");
+    rig.until("npm install ran", move |_| modules.exists());
+    let run = run(&rig);
+    assert!(run.read_with(&rig.cx, |r, _| r.tab_config(0).is_some_and(|c| c.name == "npm install")));
+}

@@ -796,6 +796,11 @@ impl Workspace {
                     // The web closes the unmodified tabs of removed files; a path that is back (an atomic save) keeps its tab.
                     let back: Vec<PathBuf> = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
                     let open: Vec<PathBuf> = this.editors.read(cx).tabs().iter().map(|t| t.read(cx).path.clone()).collect();
+                    let manifests: Vec<PathBuf> =
+                        back.iter().filter(|p| crate::npminstall::watched(p)).cloned().collect();
+                    if !manifests.is_empty() {
+                        this.check_npm_install(Some(manifests), cx);
+                    }
                     for gone in removed.iter().filter(|g| open.iter().any(|t| t.starts_with(&***g))) {
                         if back.iter().any(|b| b == &**gone) {
                             continue;
@@ -3768,6 +3773,7 @@ impl Workspace {
                             this.open_file(file, None, window, cx);
                         }
                         this.offer_recovery(window, cx);
+                        this.check_npm_install(None, cx);
                         if !info.trusted {
                             this.ask_trust(root_for_trust.clone(), window, cx);
                         }
@@ -3794,6 +3800,40 @@ impl Workspace {
             if updated.is_err() && opened {
                 backend.host.close_project_detached(&backend.window);
             }
+        })
+        .detach();
+    }
+
+    /// A trusted project's npm packages that are missing or older than package.json: offer to install them.
+    /// `changed` limits the check to the packages of the changed manifests and lockfiles.
+    fn check_npm_install(&mut self, changed: Option<Vec<PathBuf>>, cx: &mut Context<Self>) {
+        let Some(root) = self.project.as_ref().filter(|p| p.trusted).map(|p| p.root.clone()) else { return };
+        let task = cx.background_spawn({
+            let root = root.clone();
+            async move { crate::npminstall::check(&root, changed.as_deref()) }
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            this.update(cx, |this, cx| {
+                if this.project.as_ref().is_none_or(|p| p.root != root) {
+                    return;
+                }
+                type Action = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+                for pending in found.into_iter().filter(crate::npminstall::take_new) {
+                    let ws = cx.entity().downgrade();
+                    let config = crate::npminstall::install_config(&pending.root, pending.manager);
+                    let install: Action = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                        ws.update(cx, |w, cx| w.run_config(config.clone(), cx)).ok();
+                    });
+                    let text = crate::npminstall::message(&pending, &root);
+                    let ignore: Action =
+                        std::rc::Rc::new(move |_: &mut Window, _: &mut App| crate::npminstall::ignore(&pending));
+                    this.overlay.update(cx, |o, cx| {
+                        o.offer(Level::Warning, text, vec![("Install", install), ("Ignore", ignore)], cx)
+                    });
+                }
+            })
+            .ok();
         })
         .detach();
     }
@@ -3855,6 +3895,7 @@ impl Workspace {
                     // The build model is read for a trusted project only.
                     this.gradle.update(cx, |g, cx| g.trusted(cx));
                     this.gitlab.update(cx, |g, cx| g.reload(cx));
+                    this.check_npm_install(None, cx);
                     cx.notify();
                 }
                 Err(e) => this.notify(Level::Error, format!("Cannot trust the project: {}", e.message), cx),
