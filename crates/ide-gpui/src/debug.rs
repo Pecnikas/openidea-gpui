@@ -1958,9 +1958,6 @@ impl Debugger {
             return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
         }
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
-            if let Some(report) = self.report.take() {
-                report(Ok(None), cx);
-            }
             return self.start_agent(config, root, run, cx);
         }
         if check && matches!(config.debug_adapter.as_deref(), Some("codelldb" | "lldb-dap" | "gdb")) {
