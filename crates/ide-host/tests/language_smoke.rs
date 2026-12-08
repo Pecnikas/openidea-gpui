@@ -71,7 +71,7 @@ struct Checks {
     /// Renaming the symbol to the new name edits these files.
     rename: Option<(At, &'static str, &'static [&'static str])>,
     /// Parameter info in a call being typed: a signature naming this parameter.
-    signature: (Typed, &'static str),
+    signature: Option<(Typed, &'static str)>,
     /// The Structure view of a file: these symbols, at any depth.
     outline: (&'static str, &'static [&'static str]),
     /// Completing a name the file doesn't import yet also imports it (None: the language has no imports).
@@ -638,7 +638,9 @@ impl Smoke {
             self.intention(on, title).await;
         }
         self.format(c.format.0, c.indent, c.format.1).await;
-        self.signature(c.signature.0, c.signature.1).await;
+        if let Some((typed, parameter)) = c.signature {
+            self.signature(typed, parameter).await;
+        }
         self.outline(c.outline.0, c.outline.1).await;
         if let Some(import) = c.auto_import {
             self.auto_import(import).await;
@@ -691,7 +693,7 @@ const TYPESCRIPT: Checks = Checks {
         "formatPrice",
         &["src/index.ts", "src/money.ts"],
     )),
-    signature: (typed("src/index.ts", "const total = cart.total();", "  cart.add("), "product"),
+    signature: Some((typed("src/index.ts", "const total = cart.total();", "  cart.add("), "product")),
     outline: ("src/cart.ts", &["Cart", "add", "total"]),
     auto_import: Some(AutoImport {
         typed: typed("src/index.ts", "const total = cart.total();", "  addMon"),
@@ -943,7 +945,7 @@ const PYTHON: Checks = Checks {
         "TaskBoard",
         &["src/tasks/cli.py", "src/tasks/models.py"],
     )),
-    signature: (typed("src/tasks/cli.py", "tasks = build_demo()", "    tasks.add("), "title"),
+    signature: Some((typed("src/tasks/cli.py", "tasks = build_demo()", "    tasks.add("), "title")),
     outline: ("src/tasks/models.py", &["Priority", "Task", "TaskList", "pending"]),
     auto_import: Some(AutoImport {
         typed: typed("src/tasks/cli.py", "tasks = build_demo()", "    stamp = datetim"),
@@ -999,7 +1001,7 @@ const RUST: Checks = Checks {
         "parse_all",
         &["src/main.rs", "src/parser.rs"],
     )),
-    signature: (typed("src/main.rs", "let mut inventory = Inventory::new();", "    inventory.take("), "sku"),
+    signature: Some((typed("src/main.rs", "let mut inventory = Inventory::new();", "    inventory.take("), "sku")),
     outline: ("src/lib.rs", &["Inventory", "Item", "take"]),
     auto_import: Some(AutoImport {
         typed: typed("src/main.rs", "let mut inventory = Inventory::new();", "    let _seen = HashSe"),
@@ -1047,7 +1049,7 @@ const GO: Checks = Checks {
         "Open",
         &["cmd/server/main.go", "internal/store/store.go"],
     )),
-    signature: (typed("cmd/server/main.go", "s := store.New()", "\ts.Create("), "title"),
+    signature: Some((typed("cmd/server/main.go", "s := store.New()", "\ts.Create("), "title")),
     outline: ("internal/store/store.go", &["Store", "New", "(*Store).Create"]),
     auto_import: Some(AutoImport {
         typed: typed("cmd/server/main.go", "s := store.New()", "\t_ = strings.ToUpp"),
@@ -1112,14 +1114,14 @@ const JAVA: Checks = Checks {
         "submit",
         &["src/main/java/com/example/orders/App.java", "src/main/java/com/example/orders/OrderBook.java"],
     )),
-    signature: (
+    signature: Some((
         typed(
             "src/main/java/com/example/orders/App.java",
             "long revenue = book.revenueCents();",
             "        book.place(",
         ),
         "customer",
-    ),
+    )),
     outline: (
         "src/main/java/com/example/orders/OrderBook.java",
         &["OrderBook", "place(String, String, int, long)", "revenueCents()"],
@@ -1194,10 +1196,10 @@ const KOTLIN: Checks = Checks {
         "find",
         &["src/main/kotlin/com/example/library/App.kt", "src/main/kotlin/com/example/library/Library.kt"],
     )),
-    signature: (
+    signature: Some((
         typed("src/main/kotlin/com/example/library/App.kt", "val library = Library()", "    library.lend("),
         "isbn",
-    ),
+    )),
     outline: ("src/main/kotlin/com/example/library/Library.kt", &["Library", "lend", "search"]),
     auto_import: Some(AutoImport {
         typed: typed(
@@ -1252,7 +1254,7 @@ const PHP: Checks = Checks {
     ),
     indent: Indent::Spaces(4),
     rename: None,
-    signature: (typed("bin/quote.php", "$freightCents += $cents;", "        $tariff->freightCents("), "parcel"),
+    signature: Some((typed("bin/quote.php", "$freightCents += $cents;", "        $tariff->freightCents("), "parcel")),
     outline: ("src/Shipping/Shipment.php", &["Shipment", "add", "heaviest", "byStore"]),
     auto_import: Some(AutoImport {
         typed: typed("bin/quote.php", "$freightCents += $cents;", "        $status = ParcelSta"),
