@@ -25,6 +25,12 @@ pub fn distinct(files: Vec<(PathBuf, Vec<Diagnostic>)>) -> Vec<(PathBuf, Vec<Dia
         .collect()
 }
 
+/// Whether the problem at `line` of `path` was reported for an older text of its open tab: an edit since touched
+/// its line or changed the line count above it. The next analysis brings it up to date.
+pub fn out_of_date(editors: &EditorArea, path: &Path, line: u32, cx: &App) -> bool {
+    editors.tabs().iter().any(|t| t.read(cx).path == path && !t.read(cx).diagnostic_current(line))
+}
+
 /// Errors and warnings over every file, each problem once.
 pub fn counts(intel: &Intel) -> (usize, usize) {
     intel.counts()
@@ -523,6 +529,7 @@ impl Render for ProblemsPanel {
                     Severity::Warning => warning,
                     _ => muted,
                 };
+                let old = out_of_date(self.editors.read(cx), &path, d.range.start.line, cx);
                 let open = |pos: Pos, target: PathBuf| {
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         window.focus(&this.focus, cx);
@@ -541,7 +548,24 @@ impl Render for ProblemsPanel {
                         .hover(|s| s.bg(list_hover))
                         .when(self.selected.as_ref() == Some(&(path.clone(), d.range.start)), |s| s.bg(p.selected))
                         .child(div().text_color(colour).child(mark(d.severity)))
-                        .child(div().flex_1().truncate().child(d.message.lines().next().unwrap_or_default().to_owned()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .when(old, |d| d.text_color(muted))
+                                .child(d.message.lines().next().unwrap_or_default().to_owned()),
+                        )
+                        .when(old, |row| {
+                            row.child(
+                                div()
+                                    .id(("problem-old", n * 100_000 + i))
+                                    .debug_selector(|| "problem-out-of-date".to_owned())
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child("out of date")
+                                    .tooltip(theme::tooltip("The file changed here since it was analysed")),
+                            )
+                        })
                         .child(div().text_color(muted).child(format!(
                             "{}:{}",
                             d.range.start.line + 1,
