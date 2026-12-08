@@ -5,6 +5,7 @@
 //! arguments and waits for the answer that they were taken.
 
 use std::io::{Read as _, Write as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,8 @@ const HELLO: &[u8] = b"openidea-gpui open 1\n";
 const TAKEN: &[u8] = b"ok\n";
 /// How long a second launch waits for a first one that is still starting to listen.
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+/// `sun_path` holds 104 bytes on macOS (108 on Linux), the NUL included.
+const SUN_PATH_LIMIT: usize = 100;
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
 pub enum Claim {
@@ -39,7 +42,13 @@ pub struct Primary {
 fn paths(dir: &Path) -> (PathBuf, PathBuf) {
     let exe = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).unwrap_or_default();
     let key = format!("{:08x}", crate::recovery::hash(&exe.to_string_lossy()) as u32);
-    (dir.join(format!("instance-{key}.lock")), dir.join(format!("instance-{key}.sock")))
+    let sock = format!("instance-{key}.sock");
+    let socket = dir.join(&sock);
+    if socket.as_os_str().len() < SUN_PATH_LIMIT {
+        return (dir.join(format!("instance-{key}.lock")), socket);
+    }
+    let uid = std::fs::metadata(dir).map_or(0, |m| m.uid());
+    (dir.join(format!("instance-{key}.lock")), std::env::temp_dir().join(format!("openidea-gpui-{uid}")).join(sock))
 }
 
 /// Takes the lock of `dir` or hands `args` to the process that holds it.
@@ -47,9 +56,9 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
     if std::env::var_os(ENV_NEW_INSTANCE).is_some() {
         return Claim::Alone;
     }
+    let made = std::fs::create_dir_all(dir);
     let (lock, socket) = paths(dir);
-    let file = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock));
+    let file = made.and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock));
     let file = match file {
         Ok(file) => file,
         Err(e) => {
@@ -60,7 +69,12 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
     match file.try_lock() {
         Ok(()) => {
             std::fs::remove_file(&socket).ok();
-            match UnixListener::bind(&socket) {
+            let bound = match socket.parent().filter(|p| p != &dir) {
+                Some(p) => std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p),
+                None => Ok(()),
+            }
+            .and_then(|()| UnixListener::bind(&socket));
+            match bound {
                 Ok(listener) => Claim::Primary(Primary { _lock: file, listener, socket }),
                 Err(e) => {
                     tracing::warn!("single instance: {}: {e}", socket.display());
@@ -164,6 +178,18 @@ mod tests {
         assert_eq!(decode(&encode(&args)), Some(args));
         assert_eq!(decode(&encode(&[])), Some(vec![]));
         assert_eq!(decode(b"something else\n/a\0"), None);
+    }
+
+    #[test]
+    fn a_long_data_folder_still_gets_a_socket_that_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a".repeat(120));
+        let first = primary(claim(&long, &[]));
+        assert!(first.socket().as_os_str().len() < 104);
+        let (tx, rx) = std::sync::mpsc::channel();
+        first.serve(move |args| tx.send(args).unwrap());
+        assert!(matches!(claim(&long, &[PathBuf::from("/p")]), Claim::Forwarded));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![PathBuf::from("/p")]);
     }
 
     #[test]

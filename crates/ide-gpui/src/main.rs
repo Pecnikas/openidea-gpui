@@ -19,7 +19,11 @@ fn main() {
         std::env::args_os().skip(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p)).collect();
     let instance = match instance::claim(&dirs.data, &args) {
         Claim::Forwarded => return,
-        Claim::Primary(primary) => Some(primary),
+        Claim::Primary(primary) => {
+            let (tx, rx) = futures::channel::mpsc::unbounded();
+            primary.serve(move |args| tx.unbounded_send(args).unwrap_or_default());
+            Some(rx)
+        }
         Claim::Alone => None,
     };
     ide_tools::drop_moved_venvs(&dirs.data.join("tools"));
@@ -58,9 +62,7 @@ fn main() {
         if ide_gpui::whatsnew::check_after_update(&Backend::core(cx).host()) {
             Workspace::show_whats_new_in_first(cx);
         }
-        if let Some(primary) = instance {
-            let (tx, mut rx) = futures::channel::mpsc::unbounded();
-            primary.serve(move |args| tx.unbounded_send(args).unwrap_or_default());
+        if let Some(mut rx) = instance {
             cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
                 while let Some(args) = rx.next().await {
                     cx.update(|cx| ide_gpui::commands::open_forwarded(args, cx));
