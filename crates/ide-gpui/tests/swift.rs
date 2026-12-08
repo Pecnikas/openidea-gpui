@@ -239,3 +239,82 @@ fn resolve_swift_packages_lists_a_path_dependency_under_external_libraries(cx: &
     let t = tree.clone();
     rig.until("the dependency", |cx| t.read_with(cx, |t, _| t.visible().contains(&"Pricing".to_owned())));
 }
+
+fn has_swiftlint() -> bool {
+    let found = ide_core::process::find_executable("swiftlint", &ide_core::tool_path::search_path()).is_some();
+    if !found {
+        println!("SKIPPED: swiftlint is not installed on this machine");
+    }
+    found
+}
+
+const LINTED: &[(&str, &[u8])] = &[
+    (".swiftlint.yml", b"only_rules:\n  - force_cast\n"),
+    ("Sources/App/main.swift", b"let any: Any = 1\nlet n = any as! Int\nprint(n)\n"),
+];
+
+fn swiftlint_findings(
+    intel: &Entity<ide_gpui::lsp::Intel>,
+    cx: &gpui_kit::VisualTestContext,
+    file: &Path,
+) -> Vec<ide_core::Diagnostic> {
+    let found = intel.read_with(cx, |i, _| i.diagnostics_for(file));
+    found.into_iter().filter(|d| d.source.as_deref() == Some("SwiftLint")).collect()
+}
+
+fn open_main(rig: &mut Rig) -> PathBuf {
+    let file = rig.project().canonicalize().unwrap().join("Sources/App/main.swift");
+    let at = file.clone();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(at, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    file
+}
+
+#[gpui_kit::test]
+fn swiftlint_findings_show_in_the_editor_and_problems_and_follow_edits(cx: &mut TestAppContext) {
+    if !has_swiftlint() {
+        return;
+    }
+    let mut rig = common::rig_prepared(cx, LINTED, false, |_| {});
+    rig.trust();
+    let file = open_main(&mut rig);
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.until("the force cast", |cx| !swiftlint_findings(&intel, cx, &file).is_empty());
+    let found = swiftlint_findings(&intel, &rig.cx, &file);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].range.start.line, found[0].severity), (1, ide_core::Severity::Error));
+    assert!(found[0].message.contains("Force casts should be avoided"), "{}", found[0].message);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let v = view.clone();
+    rig.until("the editor's marker", |cx| v.read_with(cx, |v, cx| v.diagnostics_shown(cx) > 0));
+    let problems = rig.ws.read_with(&rig.cx, |w, _| w.problems());
+    let listed = problems.read_with(&rig.cx, |p, cx| p.arranged(cx));
+    assert!(listed.iter().any(|(path, items)| path == &file && !items.is_empty()), "{listed:?}");
+
+    // Fixed in the editor, not saved: the buffer is linted.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let from = "let any: Any = 1\nlet n = any ".len();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(from..from + 7, cx);
+        gpui_kit::EntityInputHandler::replace_text_in_range(s, None, "as? Int ?? 0", window, cx);
+    });
+    rig.until("the finding to go", |cx| swiftlint_findings(&intel, cx, &file).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_restricted_project_runs_no_swiftlint(cx: &mut TestAppContext) {
+    if !has_swiftlint() {
+        return;
+    }
+    let mut rig = common::rig_prepared(cx, LINTED, false, |_| {});
+    let file = open_main(&mut rig);
+    // Longer than the host's pause before a lint and a SwiftLint run.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < end {
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    assert!(swiftlint_findings(&intel, &rig.cx, &file).is_empty());
+}
