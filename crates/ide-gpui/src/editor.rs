@@ -453,6 +453,7 @@ impl DocView {
         this.refresh_diags(cx);
         decor::open(&mut this, cx);
         crate::depupdates::schedule(&mut this, true, cx);
+        this.ktlint_check(cx);
         this
     }
 
@@ -1065,6 +1066,9 @@ impl DocView {
     }
 
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::ktlint::applies(&self.path) {
+            return self.ktlint_format(window, cx);
+        }
         let range = {
             let s = self.state.read(cx);
             let r = s.selected_range();
@@ -1087,14 +1091,7 @@ impl DocView {
                 apply_format(&host, &w, path, edits, version).await?;
                 Ok(lines)
             },
-            |this, lines, _, cx| {
-                let text = match lines {
-                    0 => "No lines changed: content is already properly formatted".to_owned(),
-                    1 => "Formatted 1 line".to_owned(),
-                    n => format!("Formatted {n} lines"),
-                };
-                this.say(Level::Info, text, cx);
-            },
+            |this, lines, _, cx| this.say(Level::Info, formatted_message(lines), cx),
             window,
             cx,
         );
@@ -2182,6 +2179,7 @@ impl DocView {
                     Ok(()) => {
                         self.conflict = None;
                         self.base = self.save_base.take().or(self.base);
+                        self.ktlint_check(cx);
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
@@ -2607,6 +2605,15 @@ impl Render for DocView {
             )
             .children(rename_hint)
             .children(crumbs)
+    }
+}
+
+/// What Reformat Code says after changing `lines` lines.
+pub fn formatted_message(lines: usize) -> String {
+    match lines {
+        0 => "No lines changed: content is already properly formatted".to_owned(),
+        1 => "Formatted 1 line".to_owned(),
+        n => format!("Formatted {n} lines"),
     }
 }
 

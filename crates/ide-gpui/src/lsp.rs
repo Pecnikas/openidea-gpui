@@ -1234,21 +1234,7 @@ impl Intel {
                 if is_gradle_script(path) {
                     return;
                 }
-                let path = path.to_path_buf();
-                let by_source = self.diagnostics.entry(path.clone()).or_default();
-                if items.is_empty() {
-                    by_source.remove(source);
-                } else {
-                    by_source.insert(source.clone(), items.clone());
-                }
-                if by_source.is_empty() {
-                    self.diagnostics.remove(&path);
-                    self.tally.remove(&path);
-                } else {
-                    let tally = tally_of(&self.diagnostics_for(&path));
-                    self.tally.insert(path.clone(), tally);
-                }
-                cx.emit(IntelEvent::Diagnostics(path));
+                return self.set_source(path.to_path_buf(), source, items.clone(), cx);
             }
             IdeEvent::LanguageServer { server, name, label, status, message } => {
                 if matches!(status, ServerStatus::Missing | ServerStatus::Misconfigured) {
@@ -1271,6 +1257,31 @@ impl Intel {
             }
             _ => return,
         }
+        cx.notify();
+    }
+
+    /// Replaces the problems `source` reports for `path` (a language server's, or a tool's such as ktlint).
+    pub fn set_source(
+        &mut self,
+        path: PathBuf,
+        source: &str,
+        items: Vec<ide_core::Diagnostic>,
+        cx: &mut Context<Self>,
+    ) {
+        let by_source = self.diagnostics.entry(path.clone()).or_default();
+        if items.is_empty() {
+            by_source.remove(source);
+        } else {
+            by_source.insert(source.to_owned(), items);
+        }
+        if by_source.is_empty() {
+            self.diagnostics.remove(&path);
+            self.tally.remove(&path);
+        } else {
+            let tally = tally_of(&self.diagnostics_for(&path));
+            self.tally.insert(path.clone(), tally);
+        }
+        cx.emit(IntelEvent::Diagnostics(path));
         cx.notify();
     }
 
