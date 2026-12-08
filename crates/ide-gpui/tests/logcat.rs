@@ -359,7 +359,13 @@ fn booted_simulators_join_the_picker_and_their_log_reads_like_logcat(cx: &mut Te
     assert_eq!(messages(&panel, &rig), ["MyApp (com.example.app:lifecycle): App launched"]);
 
     // adb missing and no simulator: the window says so.
-    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_devices(Err("adb was not found".into()), vec![], cx)));
+    let missing = |rig: &mut Rig| {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_devices(Err("adb was not found".into()), vec![], cx)))
+    };
+    missing(&mut rig);
+    assert!(panel.read_with(&rig.cx, |p, _| p.serial().is_some()), "one failed poll keeps the device");
+    missing(&mut rig);
+    missing(&mut rig);
     assert_eq!(
         panel.read_with(&rig.cx, |p, _| p.devices_error().map(str::to_owned)),
         Some("adb was not found".to_owned())

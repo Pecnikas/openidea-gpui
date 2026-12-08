@@ -34,6 +34,8 @@ const WRAP_KEY: &str = "logcatSoftWrap";
 /// How often the device's process table is read again while a `package:` filter is on: a restarted app gets a new pid.
 const PROCESSES_EVERY: Duration = Duration::from_secs(2);
 /// How often `adb devices` is asked while an emulator starts, and how long it may take to come online.
+/// Polls of `adb devices` that must all miss the watched device before it is deselected.
+const GONE_POLLS: u8 = 3;
 const BOOT_POLL: Duration = Duration::from_secs(2);
 const BOOT_WAIT: Duration = Duration::from_secs(300);
 /// Picker row ids of the AVDs start here, after the devices and simulators.
@@ -201,6 +203,8 @@ pub struct LogcatPanel {
     /// pid → process name on the watched device, while a `package:` filter needs it.
     processes: HashMap<i32, String>,
     processes_task: Option<Task<()>>,
+    /// Polls in a row that did not list the watched device.
+    missed_polls: u8,
     /// The open project, and the application ids of its Android modules (`package:mine`).
     root: Option<PathBuf>,
     mine: Vec<String>,
@@ -276,6 +280,7 @@ impl LogcatPanel {
             history_menu: None,
             processes: HashMap::new(),
             processes_task: None,
+            missed_polls: 0,
             root: None,
             mine: Vec::new(),
             mine_task: None,
@@ -546,6 +551,14 @@ impl LogcatPanel {
         self.simulators = simulators;
         self.devices_error = error;
         let keep = self.serial.clone().filter(|s| usable.contains(s));
+        if keep.is_some() {
+            self.missed_polls = 0;
+        } else if self.serial.is_some() && self.missed_polls + 1 < GONE_POLLS {
+            // One failed or empty `adb devices` is a hiccup: the device keeps its log until it stays gone.
+            self.missed_polls += 1;
+            cx.notify();
+            return;
+        }
         self.select(keep.or_else(|| usable.first().cloned()), cx);
     }
 
