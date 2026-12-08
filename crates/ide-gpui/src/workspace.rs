@@ -2400,14 +2400,35 @@ impl Workspace {
     /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
     pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if op != crate::golang::ModOp::Use {
-            if op == crate::golang::ModOp::Tidy {
-                for view in self.editors.read(cx).tabs().to_vec() {
-                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
-                }
+            let Some(config) = crate::golang::module_command(op, &path, None) else { return };
+            if op != crate::golang::ModOp::Tidy {
+                return self.run_config(config, cx);
             }
-            if let Some(config) = crate::golang::module_command(op, &path, None) {
-                self.run_config(config, cx);
-            }
+            // The banner goes once tidy succeeded on the go.mod as saved when it started.
+            let saved: Vec<_> = self
+                .editors
+                .read(cx)
+                .tabs()
+                .iter()
+                .filter_map(|view| Some((view.downgrade(), view.read(cx).tidy_revision(&path)?)))
+                .collect();
+            let run = self.run_bar.read(cx).run().clone();
+            self.show_tool(ToolId::Run, cx);
+            cx.defer(move |cx| {
+                run.update(cx, |r, cx| {
+                    r.start_then(
+                        config,
+                        move |_, exit, cx| {
+                            if exit.is_some_and(|e| e.code == Some(0)) {
+                                for (view, revision) in saved {
+                                    view.update(cx, |v, cx| v.tidy_done(&path, revision, cx)).ok();
+                                }
+                            }
+                        },
+                        cx,
+                    )
+                })
+            });
             return;
         }
         let ws = cx.entity();

@@ -1856,9 +1856,14 @@ impl DocView {
         self.pump(cx);
     }
 
-    /// `go mod tidy` ran on `go_mod`: its banner goes away.
-    pub fn tidy_done(&mut self, go_mod: &Path, cx: &mut Context<Self>) {
-        if self.tidy_due && self.path == go_mod {
+    /// The saved revision of `go_mod` when this editor shows it, for [`Self::tidy_done`].
+    pub fn tidy_revision(&self, go_mod: &Path) -> Option<u64> {
+        (self.path == go_mod).then_some(self.edits_at_save)
+    }
+
+    /// `go mod tidy` succeeded on `go_mod` as saved at `revision`: its banner goes away, unless it was saved since.
+    pub fn tidy_done(&mut self, go_mod: &Path, revision: u64, cx: &mut Context<Self>) {
+        if self.tidy_due && self.path == go_mod && self.edits_at_save == revision {
             self.tidy_due = false;
             cx.notify();
         }
