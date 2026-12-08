@@ -74,6 +74,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
+        // Load selection in IRB console (the Python console's shortcut)
+        KeyBinding::new("alt-shift-e", crate::irb::ExecuteSelectionInIrbConsole, ed),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),

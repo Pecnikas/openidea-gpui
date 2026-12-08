@@ -333,6 +333,41 @@ impl Run {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.stopping)
     }
 
+    /// The running tab of `config_id`, made the active one.
+    pub fn show_running(&mut self, config_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(i) = self.tabs.iter().rposition(|t| t.config.id == config_id && t.exit.is_none()) else {
+            return false;
+        };
+        self.active = i;
+        cx.notify();
+        true
+    }
+
+    /// The running tab of `config_id` once its process has started and printed something (a console's prompt).
+    pub fn ready_tab(&self, config_id: &str, cx: &App) -> Option<usize> {
+        let i = self.tabs.iter().rposition(|t| t.config.id == config_id && t.exit.is_none() && !t.stopping)?;
+        let tab = &self.tabs[i];
+        (tab.id.get().is_some() && !tab.view.read(cx).text().trim().is_empty()).then_some(i)
+    }
+
+    /// Types `text` into the process of `tab`.
+    pub fn send_input(&mut self, tab: usize, text: String, cx: &mut Context<Self>) {
+        let Some(id) = self.tabs.get(tab).filter(|t| t.exit.is_none()).and_then(|t| t.id.get()) else { return };
+        self.backend.call_trusted(cx, move |host, _| async move { ops::run::run_stdin(&host, id, text) }).detach();
+    }
+
+    /// Kills the running instances of `config` and starts it again, without asking: a console answers the
+    /// interrupt of a first Stop with a new prompt, the second Stop kills.
+    pub fn kill_and_restart(&mut self, config: RunConfig, cx: &mut Context<Self>) {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].config.id == config.id && self.tabs[i].exit.is_none() {
+                self.stop(i, cx);
+                self.stop(i, cx);
+            }
+        }
+        self.restart(config, cx);
+    }
+
     /// Stops the running instances of the selected configuration and starts it again, without asking.
     pub fn rerun_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_config().cloned() {

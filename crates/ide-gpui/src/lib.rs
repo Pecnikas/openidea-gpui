@@ -44,6 +44,7 @@ pub mod importpaste;
 pub mod indent;
 pub mod instance;
 pub mod inspections;
+pub mod irb;
 pub mod javadebug;
 pub mod javadlg;
 pub mod javarun;

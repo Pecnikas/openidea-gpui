@@ -509,3 +509,59 @@ fn related_symbol_and_go_to_declaration_follow_rails_conventions(cx: &mut TestAp
     });
     assert_eq!(caret(&rig), (base, 3));
 }
+
+/// The console's tab once IRB shows its prompt: the tab and its process.
+fn console_ready(rig: &mut Rig, other_than: Option<ide_core::RunId>) -> (usize, ide_core::RunId) {
+    let run = run(rig);
+    let r = run.clone();
+    rig.until("the IRB prompt", move |cx| {
+        r.read_with(cx, |r, cx| {
+            r.ready_tab(ide_gpui::irb::CONFIG_ID, cx).and_then(|t| r.run_id(t)).is_some_and(|id| Some(id) != other_than)
+        })
+    });
+    run.read_with(&rig.cx, |r, cx| {
+        let tab = r.ready_tab(ide_gpui::irb::CONFIG_ID, cx).unwrap();
+        (tab, r.run_id(tab).unwrap())
+    })
+}
+
+fn console_shows(rig: &mut Rig, tab: usize, what: &'static str) {
+    let run = run(rig);
+    rig.until(what, move |cx| run.read_with(cx, |r, cx| r.view(tab).is_some_and(|v| v.read(cx).text().contains(what))));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle with irb"]
+fn the_irb_console_runs_on_the_bundle_takes_a_selection_and_restarts(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+    std::fs::write(rig.project().join("sample.rb"), "puts \"count=#{Shelf::Library.new.count + 42}\"\n").unwrap();
+    rig.cx.dispatch_action(ide_gpui::irb::RunIrbConsole);
+    let (tab, first) = console_ready(&mut rig, None);
+    let config = run(&rig).read_with(&rig.cx, |r, _| r.selected_config().cloned());
+    assert!(config.is_none_or(|c| c.id != ide_gpui::irb::CONFIG_ID), "the console is no saved configuration");
+    let run = run(&rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.send_input(tab, "require \"shelf\"\nShelf::VERSION\n".into(), cx)));
+    console_shows(&mut rig, tab, "\"0.1.0\"");
+
+    // The caret's line of a Ruby file, sent from the editor.
+    open_at(&mut rig, "sample.rb", "puts", 0);
+    rig.cx.dispatch_action(ide_gpui::irb::ExecuteSelectionInIrbConsole);
+    console_shows(&mut rig, tab, "count=42");
+    let focused = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).path.clone());
+    assert!(focused.ends_with("sample.rb"));
+
+    // Restart: a new IRB, which has not loaded the library yet.
+    let root = rig.project();
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.kill_and_restart(ide_gpui::irb::console_config(&root), cx)));
+    let (tab, second) = console_ready(&mut rig, Some(first));
+    assert_ne!(first, second);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.send_input(tab, "defined?(Shelf) ? :loaded : :fresh\n".into(), cx)));
+    console_shows(&mut rig, tab, ":fresh");
+
+    // Choosing the project Ruby starts a new IRB on it.
+    let rubies = rubies(&rig);
+    ruby_label(&mut rig, &rubies);
+    rig.cx.update(|_, cx| rubies.update(cx, |r, cx| r.select(PathBuf::new(), cx)));
+    let (_, third) = console_ready(&mut rig, Some(second));
+    assert_ne!(third, second);
+}

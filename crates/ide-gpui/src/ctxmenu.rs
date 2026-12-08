@@ -220,8 +220,15 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let focus = view.state.read(cx).focus_handle(cx);
             let mut list = entries(selection, view.read_only);
             list.extend(file_entries(&view.path));
+            if view.language == "ruby" {
+                list.push(Entry::Sep);
+                list.push(Entry::Item(
+                    "Execute Selection in IRB Console",
+                    Box::new(crate::irb::ExecuteSelectionInIrbConsole),
+                    false,
+                ));
+            }
             (at, rows(list, window, &focus, &mut actions), "editor-menu")
-        }
         Menu::Imports(at) => {
             let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();
             (at, list, "imports-menu")
