@@ -140,6 +140,8 @@ pub struct StatusBar {
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
+    /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
+    typescript: Option<String>,
     _subscription: Subscription,
 }
 
@@ -188,6 +190,7 @@ impl StatusBar {
             tasks: Vec::new(),
             open: None,
             more: false,
+            typescript: None,
             _subscription: subscription,
         }
     }
@@ -242,7 +245,34 @@ impl StatusBar {
 
     pub fn toggle(&mut self, item: Item, cx: &mut Context<Self>) {
         self.open = if self.open == Some(item) { None } else { Some(item) };
+        if self.open == Some(Item::Servers) {
+            self.ask_typescript_version(cx);
+        }
         cx.notify();
+    }
+
+    /// The TypeScript version shown in the servers popup, when the active file is served by vtsls.
+    pub fn typescript_version(&self) -> Option<&str> {
+        self.typescript.as_deref()
+    }
+
+    fn ask_typescript_version(&mut self, cx: &mut Context<Self>) {
+        self.typescript = None;
+        let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
+        let doc = view.read(cx).doc;
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(version) = task.await {
+                this.update(cx, |this, cx| {
+                    this.typescript = Some(version);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn set_bom(&mut self, has_bom: bool, cx: &mut Context<Self>) {
@@ -533,6 +563,7 @@ impl StatusBar {
         };
         Some(match item {
             Item::Servers => {
+                let is_typescript = self.view(cx).is_some_and(|v| v.read(cx).is_typescript());
                 let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
                 frame(260., cx)
@@ -551,6 +582,36 @@ impl StatusBar {
                             .py(px(4.))
                             .child(text)
                     }))
+                    .when(is_typescript, |d| {
+                        let version = match &self.typescript {
+                            Some(version) => format!("TypeScript {version}"),
+                            None => "TypeScript".to_owned(),
+                        };
+                        d.child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(version))
+                            .child(
+                                row("servers-ts-restart".into(), "Restart TypeScript Service".into(), false, cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close(cx);
+                                        if let Some(view) = this.view(cx) {
+                                            view.update(cx, |v, cx| v.restart_typescript(window, cx));
+                                        }
+                                    })),
+                            )
+                            .child(row("servers-ts-log".into(), "Open TS Server Log".into(), false, cx).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.close(cx);
+                                    if let Some(view) = this.view(cx) {
+                                        view.update(cx, |v, cx| {
+                                            v.open_typescript_file(
+                                                ide_lsp::types::TypeScriptFile::ServerLog,
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    }
+                                }),
+                            ))
+                    })
                     .into_any_element()
             }
             Item::LineEnding => {
