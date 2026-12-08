@@ -535,7 +535,10 @@ pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Opt
         is_test: test,
         debug_adapter: Some("debugpy".into()),
         allow_parallel: false,
-        extras: Default::default(),
+        extras: ide_run::RunExtras {
+            module: test.then(|| file.parent().map(|d| ide_core::ipc_path::to_ipc(d))).flatten(),
+            ..Default::default()
+        },
     })
 }
 
@@ -1194,6 +1197,7 @@ mod tests {
         assert_eq!((method.kind.as_str(), method.command.as_str()), ("pytest", "python3"));
         assert_eq!(method.args, ["-m", "pytest", "tests/test_x.py::TestX::test_add"]);
         assert_eq!(method.cwd.unwrap().0, Path::new("/p"));
+        assert_eq!(method.extras.module.as_deref(), Some("/p/tests"), "the interpreter is looked up from the file");
         assert_eq!(method.debug_adapter.as_deref(), Some("debugpy"));
         assert!(method.is_test && method.detected);
         let class = target_config(&found[0], file, "tests/test_x.py", pytest).unwrap();
