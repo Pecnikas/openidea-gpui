@@ -565,3 +565,20 @@ fn the_irb_console_runs_on_the_bundle_takes_a_selection_and_restarts(cx: &mut Te
     let (_, third) = console_ready(&mut rig, Some(second));
     assert_ne!(third, second);
 }
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle"]
+fn opening_a_gemfile_checks_the_bundle_without_writing_a_lock_file(cx: &mut TestAppContext) {
+    let mut rig = rig_prepared(cx, &[("Gemfile", b"source \"https://rubygems.org\"\n")], false, |_| {});
+    rig.trust();
+    let gemfile = rig.project().join("Gemfile");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(gemfile.clone(), None, window, cx)));
+    let (ws, want) = (rig.ws.clone(), gemfile.clone());
+    rig.until("the Gemfile", move |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path == want))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().unwrap().clone());
+    let bundle = view.read_with(&rig.cx, |v, _| v.bundle.clone().expect("a Gemfile has its bundle"));
+    rig.until("the check", move |cx| bundle.read_with(cx, |b, _| !b.busy() && b.check().is_some()));
+    assert!(!rig.project().join("Gemfile.lock").exists(), "bundle check wrote a lock file");
+}

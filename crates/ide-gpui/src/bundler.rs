@@ -156,7 +156,7 @@ impl Bundle {
             tokio::task::spawn_blocking(move || {
                 let (bundle, env) = bundle_command(&root, &settings);
                 let dir = gemfile.parent().unwrap_or(&root).to_path_buf();
-                let out = command(&bundle, &env, &dir, &gemfile, &["check"]).output();
+                let out = command(&bundle, &env, &dir, &gemfile, &["check", "--dry-run"]).output();
                 let missing = match out {
                     Ok(o) if o.status.success() => None,
                     Ok(o) => {
