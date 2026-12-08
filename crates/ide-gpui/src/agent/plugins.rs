@@ -587,7 +587,7 @@ impl AgentPanel {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_secondary)
                                 .child("Active Bundle Projection"),
                         )
@@ -666,7 +666,7 @@ impl AgentPanel {
         let notice = page.notice.as_ref().map(|(text, failed)| {
             div()
                 .debug_selector(|| "agent-plugins-notice".into())
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(if *failed { p.danger } else { p.fg_secondary })
                 .child(text.clone())
         });
@@ -702,7 +702,7 @@ impl AgentPanel {
                         ))
                         .child(
                             div()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_secondary)
                                 .child(format!("{label} \u{b7} {}", scope_label(scope))),
                         )
@@ -711,7 +711,7 @@ impl AgentPanel {
                                 .px_1()
                                 .rounded(metrics::control_radius())
                                 .bg(p.counter_bg)
-                                .text_size(metrics::FS_TINY)
+                                .text_size(metrics::fs_tiny())
                                 .text_color(p.fg_secondary)
                                 .child(items.len().to_string()),
                         )
@@ -719,7 +719,7 @@ impl AgentPanel {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(metrics::FS_SMALL)
+                                .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
                                 .child(group_path(source, scope)),
                         )
@@ -755,7 +755,7 @@ impl AgentPanel {
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(
+                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(
                     "Plugins installed by each agent harness, grouped by harness and scope. Changes update the \
                      harness's own configuration without staging or converting plugin files.",
                 ))
@@ -836,7 +836,7 @@ impl AgentPanel {
             .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
             .child(div().min_w_0().truncate().text_color(p.fg_strong).child(plugin.display_name.clone()))
             .when_some(plugin.version.clone(), |d, v| {
-                d.child(div().flex_none().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!("v{v}")))
+                d.child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("v{v}")))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(page) = this.plugins_page_mut()
@@ -861,7 +861,7 @@ impl AgentPanel {
                 .px_1()
                 .rounded(metrics::control_radius())
                 .bg(p.counter_bg)
-                .text_size(metrics::FS_TINY)
+                .text_size(metrics::fs_tiny())
                 .text_color(p.fg_secondary)
                 .child(text)
         };
@@ -901,7 +901,7 @@ impl AgentPanel {
                     .child(controls),
             )
             .when(!subtitle.is_empty(), |d| {
-                d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(subtitle))
+                d.child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(subtitle))
             })
             .children(details)
             .into_any_element()
@@ -959,7 +959,7 @@ impl AgentPanel {
             .flex_col()
             .gap_1()
             .pt_1()
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .when_some(plugin.version.clone(), |d, v| d.child(row("Version", v)))
             .when_some(plugin.marketplace.clone(), |d, m| d.child(row("Marketplace", m)))
             .when(!plugin.formats.is_empty(), |d| {
@@ -1058,7 +1058,7 @@ impl AgentPanel {
                             .flex_col()
                             .child(div().truncate().text_color(p.fg_strong).child(m.name.clone()))
                             .child(
-                                div().truncate().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!(
+                                div().truncate().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!(
                                     "{} \u{b7} {}",
                                     scope_label(m.scope),
                                     m.source
@@ -1092,7 +1092,7 @@ impl AgentPanel {
             .collect();
         let empty = rows.is_empty().then(|| {
             div()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(p.fg_muted)
                 .child("No marketplaces registered yet. Add a GitHub owner/repo or local marketplace folder above.")
         });
@@ -1270,7 +1270,7 @@ impl AgentPanel {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!(
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!(
                         "{} plugins in {}",
                         found.candidates.len(),
                         found.marketplace_name
@@ -1309,13 +1309,13 @@ impl AgentPanel {
                                     .when(!c.description.is_empty(), |d| {
                                         d.child(
                                             div()
-                                                .text_size(metrics::FS_SMALL)
+                                                .text_size(metrics::fs_small())
                                                 .text_color(p.fg_secondary)
                                                 .child(c.description.clone()),
                                         )
                                     })
                                     .when_some(installed, |d, text| {
-                                        d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(text))
+                                        d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text))
                                     }),
                             )
                             .child(
@@ -1336,7 +1336,7 @@ impl AgentPanel {
         };
         let mut out = vec![
             div()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(p.fg_muted)
                 .child(
                     "Browse a marketplace or a plugin's repository: a GitHub owner/repo, or a local folder. Review a \
@@ -1344,7 +1344,7 @@ impl AgentPanel {
                 )
                 .into_any_element(),
             div()
-                .text_size(metrics::FS_SMALL)
+                .text_size(metrics::fs_small())
                 .text_color(p.fg_secondary)
                 .child("Plugin repository or local folder")
                 .into_any_element(),
@@ -1364,7 +1364,7 @@ impl AgentPanel {
     ) -> Vec<AnyElement> {
         let p = *theme::palette(cx);
         let panel = cx.entity();
-        let label = |text: &'static str| div().text_size(metrics::FS_SMALL).text_color(p.fg_secondary).child(text);
+        let label = |text: &'static str| div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(text);
         let title = match &preview.version {
             Some(v) => format!("{} v{v}", preview.display_name),
             None => preview.display_name.clone(),
@@ -1429,7 +1429,7 @@ impl AgentPanel {
                 p.border
             })
             .when(cap.requires_consent || !preview.scan_warnings.is_empty(), |d| d.bg(p.feedback_warning))
-            .text_size(metrics::FS_SMALL)
+            .text_size(metrics::fs_small())
             .child(div().text_color(p.fg_secondary).child(format!(
                 "{} skills \u{b7} {} MCP servers \u{b7} {} rules \u{b7} {} files",
                 cap.skill_count,
@@ -1466,13 +1466,13 @@ impl AgentPanel {
                 .when(!preview.description.is_empty(), |d| {
                     d.child(
                         div()
-                            .text_size(metrics::FS_SMALL)
+                            .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(preview.description.clone()),
                     )
                 })
                 .when_some(preview.marketplace.clone(), |d, m| {
-                    d.child(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(format!("From {m}")))
+                    d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("From {m}")))
                 })
                 .into_any_element(),
             label("Install scope").into_any_element(),
@@ -1481,12 +1481,12 @@ impl AgentPanel {
             harnesses.into_any_element(),
         ];
         if let Some(reason) = chosen.and_then(|t| t.reason.clone()) {
-            out.push(div().text_size(metrics::FS_SMALL).text_color(p.danger).child(reason).into_any_element());
+            out.push(div().text_size(metrics::fs_small()).text_color(p.danger).child(reason).into_any_element());
         }
         if workspace_blocked {
             out.push(
                 div()
-                    .text_size(metrics::FS_SMALL)
+                    .text_size(metrics::fs_small())
                     .text_color(p.danger)
                     .child("Copilot enables plugins for one repository only when they come from a marketplace.")
                     .into_any_element(),
@@ -1538,7 +1538,7 @@ impl AgentPanel {
             })
             .collect();
         out.push(label("Files").into_any_element());
-        out.push(div().text_size(metrics::FS_SMALL).text_color(p.fg_muted).child(files.join("\n")).into_any_element());
+        out.push(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(files.join("\n")).into_any_element());
         out
     }
 }
