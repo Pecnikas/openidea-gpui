@@ -33,7 +33,7 @@ pub fn split_records(line: &str) -> (Vec<Value>, String) {
     while let Some(at) = rest.find(RECORD) {
         let mut stream = serde_json::Deserializer::from_str(&rest[at..]).into_iter::<Value>();
         match stream.next() {
-            Some(Ok(v)) if v.get("payload").is_some() => {
+            Some(Ok(v)) if is_stream_record(&v) => {
                 text.push_str(&rest[..at]);
                 records.push(v);
                 rest = &rest[at + stream.byte_offset()..];
@@ -46,6 +46,12 @@ pub fn split_records(line: &str) -> (Vec<Value>, String) {
     }
     text.push_str(rest);
     (records, text)
+}
+
+/// A record of the event stream this module asks for (`--experimental-event-stream-version 0`): a `test` or an
+/// `event`, with its payload and version.
+fn is_stream_record(v: &Value) -> bool {
+    matches!(v["kind"].as_str(), Some("test" | "event")) && v.get("payload").is_some() && v["version"] == 0
 }
 
 /// Keeps the event stream out of the console: whole lines pass once they end, without their records.
@@ -126,7 +132,8 @@ pub struct TestParser {
 
 static XC_CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bclass\s+(\w+)\s*:[^{]*\bXCTestCase\b").unwrap());
 
-/// The `XCTestCase` subclasses of a package's test targets (`Tests/<module>/…`), by name.
+/// The `XCTestCase` subclasses of a package's test targets (`Tests/<module>/…`), by name; a name that two targets
+/// declare maps to "" (the output names no module, so the class cannot be told apart).
 pub fn xctest_modules(package: &Path) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Ok(targets) = std::fs::read_dir(package.join("Tests")) else { return out };
@@ -143,7 +150,10 @@ pub fn xctest_modules(package: &Path) -> HashMap<String, String> {
                     files += 1;
                     let text = std::fs::read_to_string(&path).unwrap_or_default();
                     for m in XC_CLASS.captures_iter(&text) {
-                        out.entry(m[1].to_owned()).or_insert_with(|| module.clone());
+                        let known = out.entry(m[1].to_owned()).or_insert_with(|| module.clone());
+                        if *known != module {
+                            known.clear();
+                        }
                     }
                 }
             }
@@ -162,7 +172,7 @@ impl TestParser {
     fn with_module(&mut self, mut path: Vec<String>) -> Vec<String> {
         let package = self.package.clone();
         let modules = self.modules.get_or_insert_with(|| package.as_deref().map(xctest_modules).unwrap_or_default());
-        if let Some(module) = modules.get(&path[0]) {
+        if let Some(module) = modules.get(&path[0]).filter(|m| !m.is_empty()) {
             path.insert(0, module.clone());
         }
         path
@@ -299,11 +309,36 @@ pub fn is_test_run(config: &RunConfig) -> bool {
 /// `swift test` with Swift Testing's event stream on stdout (`/dev/stdout`: not on Windows, where only XCTest
 /// results reach the tree). Swift 6.0's SwiftPM knows only the `--experimental-` spelling, which later
 /// toolchains still accept next to `--event-stream-output-path`.
-pub fn with_event_stream(mut config: RunConfig) -> RunConfig {
+pub fn with_event_stream(config: RunConfig) -> RunConfig {
+    if cfg!(windows) || !is_test_run(&config) {
+        return config;
+    }
+    with_event_stream_for(config, stream_supported())
+}
+
+/// Swift Testing's event stream needs a 6.0 toolchain; `swift --version` is asked once, and a toolchain that
+/// does not answer gets no stream.
+fn stream_supported() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        let path = ide_core::tool_path::search_path();
+        let swift = ide_core::process::find_executable("swift", &path).unwrap_or_else(|| PathBuf::from("swift"));
+        let out = ide_core::process::prepare(std::process::Command::new(swift).arg("--version")).output();
+        out.is_ok_and(|o| swift_major(&String::from_utf8_lossy(&o.stdout)).is_some_and(|m| m >= 6))
+    })
+}
+
+/// The major version of `swift --version` (`Apple Swift version 6.0.3 (swiftlang-…)`).
+fn swift_major(text: &str) -> Option<u32> {
+    let rest = text.split_once("Swift version ")?.1;
+    rest.split('.').next()?.parse().ok()
+}
+
+fn with_event_stream_for(mut config: RunConfig, supported: bool) -> RunConfig {
     let chosen =
         config.args.iter().any(|a| a == "--event-stream-output-path" || a == "--experimental-event-stream-output");
     let list = config.args.iter().any(|a| a == "list" || a == "--list-tests");
-    if cfg!(windows) || chosen || list || !is_test_run(&config) {
+    if cfg!(windows) || !supported || chosen || list || !is_test_run(&config) {
         return config;
     }
     let at = config.args.iter().position(|a| a == "--").unwrap_or(config.args.len());
@@ -531,28 +566,56 @@ mod tests {
     }
 
     #[test]
+    fn the_event_stream_needs_a_swift_6_toolchain() {
+        assert_eq!(swift_major("swift-driver version: 1.115 Apple Swift version 6.0.3 (swiftlang-6.0.3.1.10)"), Some(6));
+        assert_eq!(swift_major("Swift version 5.10 (swift-5.10-RELEASE)"), Some(5));
+        assert_eq!(swift_major("command not found"), None);
+        let c = config("swift", &["test"]);
+        assert_eq!(with_event_stream_for(c.clone(), false).args, c.args);
+    }
+
+    #[test]
+    fn other_json_lines_stay_in_the_console() {
+        let mut filter = ConsoleFilter::default();
+        let line = "{\"kind\":\"metric\",\"payload\":{\"a\":1}}\n";
+        assert_eq!(filter.filter(line), line);
+    }
+
+    #[test]
+    fn a_class_two_targets_declare_is_left_without_a_module() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (module, class) in [("ATests", "Same"), ("BTests", "Same"), ("BTests", "Own")] {
+            let dir = tmp.path().join("Tests").join(module);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{class}.swift")), format!("final class {class}: XCTestCase {{}}")).unwrap();
+        }
+        let m = xctest_modules(tmp.path());
+        assert_eq!((m["Same"].as_str(), m["Own"].as_str()), ("", "BTests"));
+    }
+
+    #[test]
     fn swift_test_gets_the_event_stream_once() {
         assert!(is_test_run(&config("swift", &["test"])));
         assert!(is_test_run(&config("/usr/bin/swift", &["test", "--filter", "x"])));
         assert!(!is_test_run(&config("swift", &["run", "Checkout"])));
         assert!(!is_test_run(&config("swift", &["main.swift"])));
-        let c = with_event_stream(config("swift", &["test", "--filter", "x"]));
+        let c = with_event_stream_for(config("swift", &["test", "--filter", "x"]), true);
         let stream = ["--experimental-event-stream-output", "/dev/stdout", "--experimental-event-stream-version", "0"];
         if cfg!(windows) {
             assert_eq!(c.args, ["test", "--filter", "x"]);
         } else {
             assert_eq!(c.args[3..], stream);
         }
-        assert_eq!(with_event_stream(c.clone()).args, c.args);
+        assert_eq!(with_event_stream_for(c.clone(), true).args, c.args);
         let own = config("swift", &["test", "--event-stream-output-path", "/tmp/e"]);
-        assert_eq!(with_event_stream(own.clone()).args, own.args);
+        assert_eq!(with_event_stream_for(own.clone(), true).args, own.args);
         let list = config("swift", &["test", "list"]);
-        assert_eq!(with_event_stream(list.clone()).args, list.args);
+        assert_eq!(with_event_stream_for(list.clone(), true).args, list.args);
     }
 
     #[test]
     fn rerun_failed_filters_each_test_in_either_form() {
-        let args: Vec<String> = with_event_stream(config("swift", &["test", "--filter", "Tally", "-c", "debug"])).args;
+        let args: Vec<String> = with_event_stream_for(config("swift", &["test", "--filter", "Tally", "-c", "debug"]), true).args;
         let failed = [
             path(&["TallyTests", "TallySuite", "deliberatelyFails()"]),
             path(&["TallyTests", "TallyXCTests", "testDeliberatelyFails"]),
