@@ -176,7 +176,10 @@ impl Chooser {
     fn refilter(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
         self.shown = filter(&self.items, &query, self.per_section);
-        self.selected = if self.free_text && !query.trim().is_empty() { usize::MAX } else { 0 };
+        self.selected = match (self.free_text, query.trim()) {
+            (true, "") | (false, _) => 0,
+            (true, typed) => self.shown.iter().position(|i| self.items[*i].label == typed).unwrap_or(usize::MAX),
+        };
         cx.notify();
     }
 
