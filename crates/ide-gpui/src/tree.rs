@@ -1354,7 +1354,17 @@ impl Tree {
     }
 
     pub fn new_from_template(&mut self, template: usize, kind: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_new(false, None, Some((template, kind)), window, cx);
+        let fixed = crate::newfile::TEMPLATES
+            .get(template)
+            .and_then(|t| t.kinds.get(kind))
+            .and_then(crate::newfile::fixed_name);
+        match (fixed, self.target_dir().or_else(|| self.root.clone())) {
+            (Some(_), Some(dir)) if !self.deny_write(&dir, cx) => {
+                self.create_from_template(dir, String::new(), template, kind, window, cx)
+            }
+            (Some(_), _) => {}
+            (None, _) => self.begin_new(false, None, Some((template, kind)), window, cx),
+        }
     }
 
     fn begin_new(
@@ -1478,6 +1488,7 @@ impl Tree {
         let package = match t.needs {
             nf::Needs::Jvm => nf::jvm_package(&rel, &self.roots),
             nf::Needs::Go => nf::go_package(&target_dir, self.root.as_deref().unwrap_or(&dir)),
+            nf::Needs::Node => nf::ts_test_module(&target_dir, self.root.as_deref().unwrap_or(&dir)).to_owned(),
             _ => String::new(),
         };
         let includes = nf::includes(&self.backend.dirs.config.join(nf::SETTINGS_FILE));

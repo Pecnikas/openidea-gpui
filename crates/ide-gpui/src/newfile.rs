@@ -19,6 +19,8 @@ pub enum Needs {
     Python,
     Go,
     Cpp,
+    /// A folder of a Node.js or TypeScript project: a `package.json` or `tsconfig.json` in it or above it.
+    Node,
 }
 
 pub struct Kind {
@@ -131,19 +133,38 @@ pub const TEMPLATES: &[Template] = &[
             Kind { label: "Header File with Source", body: "#pragma once\n\n$END$\n", extension: Some("h") },
         ],
     },
+    // `$PACKAGE$` of the TypeScript templates is the module of the folder's test runner (`vitest`, `@jest/globals`).
     Template {
         name: "TypeScript File",
         extension: "ts",
         style: Style::AsIs,
-        needs: Needs::Anywhere,
+        needs: Needs::Node,
         kinds: &[
             k("File", "$END$\n"),
             k("Class", "export class $NAME$ {\n  $END$\n}\n"),
-            k(
-                "Test",
-                "import { describe, expect, it } from \"vitest\";\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n",
-            ),
+            Kind {
+                label: "Test",
+                body: "import { describe, expect, it } from \"$PACKAGE$\";\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n",
+                extension: Some("test.ts"),
+            },
         ],
+    },
+    Template {
+        name: "TypeScript JSX File",
+        extension: "tsx",
+        style: Style::Pascal,
+        needs: Needs::Node,
+        kinds: &[k("Component", "export function $NAME$() {\n  return <div>$END$</div>;\n}\n")],
+    },
+    Template {
+        name: "tsconfig.json",
+        extension: "json",
+        style: Style::AsIs,
+        needs: Needs::Node,
+        kinds: &[k(
+            FIXED_TSCONFIG,
+            "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"strict\": true,\n    \"esModuleInterop\": true,\n    \"skipLibCheck\": true,\n    \"outDir\": \"dist\"$END$\n  },\n  \"include\": [\"src\"]\n}\n",
+        )],
     },
     Template {
         name: "JavaScript File",
@@ -205,6 +226,32 @@ pub const TEMPLATES: &[Template] = &[
     },
 ];
 
+/// The kind whose file has a fixed name: it is written at once, without asking for a name.
+pub const FIXED_TSCONFIG: &str = "tsconfig.json";
+
+/// The name a kind always writes, if it has one.
+pub fn fixed_name(kind: &Kind) -> Option<&'static str> {
+    (kind.label == FIXED_TSCONFIG).then_some(FIXED_TSCONFIG)
+}
+
+/// The module a new TypeScript test imports `describe`/`it` from: Jest's (`@jest/globals`) when the nearest package
+/// above `dir` inside `project` uses Jest, else Vitest's.
+pub fn ts_test_module(dir: &Path, project: &Path) -> &'static str {
+    let package = dir.ancestors().take_while(|d| d.starts_with(project)).find_map(|d| {
+        let text = std::fs::read_to_string(d.join("package.json")).ok()?;
+        serde_json::from_str::<serde_json::Value>(&text).ok()
+    });
+    let depends = |json: &serde_json::Value, name: &str| {
+        ["dependencies", "devDependencies"].iter().any(|d| json[d].get(name).is_some())
+    };
+    match package {
+        Some(json) if !depends(&json, "vitest") && (depends(&json, "jest") || json.get("jest").is_some()) => {
+            "@jest/globals"
+        }
+        _ => "vitest",
+    }
+}
+
 /// The templates `dir` offers: those without a requirement, and the ones whose build file sits in `dir` or above it
 /// inside the project (`jvm` is the package kind the tree found for the folder).
 pub fn offered(dir: &Path, project: &Path, jvm: bool, python: bool) -> Vec<usize> {
@@ -220,6 +267,7 @@ pub fn offered(dir: &Path, project: &Path, jvm: bool, python: bool) -> Vec<usize
         Needs::Python => python || marks(&["pyproject.toml", "setup.py", "requirements.txt"]),
         Needs::Go => marks(&["go.mod"]),
         Needs::Cpp => marks(&CPP_PROJECT_FILES),
+        Needs::Node => marks(&["package.json", "tsconfig.json"]),
     };
     (0..TEMPLATES.len()).filter(|i| have(TEMPLATES[*i].needs)).collect()
 }
@@ -338,6 +386,9 @@ pub fn styled(name: &str, style: Style) -> String {
 /// `com.acme.Name` too for the JVM kinds.
 pub fn plan(t: &Template, kind: &Kind, input: &str) -> Option<(Vec<String>, String, String)> {
     let extension = kind.extension.unwrap_or(t.extension);
+    if let Some(fixed) = fixed_name(kind) {
+        return Some((Vec::new(), fixed.trim_end_matches(&format!(".{extension}")).to_owned(), fixed.to_owned()));
+    }
     let mut raw = input.trim().replace('\\', "/");
     raw = raw.trim_matches('/').to_owned();
     if raw.is_empty() {
@@ -642,6 +693,56 @@ mod tests {
 
     fn kotlin() -> (&'static Template, &'static Kind) {
         (&TEMPLATES[0], &TEMPLATES[0].kinds[0])
+    }
+
+    fn template(name: &str) -> &'static Template {
+        TEMPLATES.iter().find(|t| t.name == name).unwrap()
+    }
+
+    #[test]
+    fn typescript_files_tsx_components_and_tsconfig_in_node_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("web/src")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        let names =
+            |dir: &Path| offered(dir, root, false, false).iter().map(|i| TEMPLATES[*i].name).collect::<Vec<_>>();
+        assert!(!names(&root.join("web/src")).contains(&"TypeScript File"));
+        std::fs::write(root.join("web/package.json"), r#"{"devDependencies": {"jest": "^30"}}"#).unwrap();
+        let web = names(&root.join("web/src"));
+        for name in ["TypeScript File", "TypeScript JSX File", "tsconfig.json"] {
+            assert!(web.contains(&name), "{name} in {web:?}");
+        }
+        assert!(!names(&root.join("docs")).contains(&"TypeScript JSX File"));
+
+        let tsx = template("TypeScript JSX File");
+        let (folders, name, file) = plan(tsx, &tsx.kinds[0], "Card").unwrap();
+        assert_eq!((folders.is_empty(), name.as_str(), file.as_str()), (true, "Card", "Card.tsx"));
+        let text = render(tsx.kinds[0].body, &name, &file, "");
+        assert_eq!(text, "export function Card() {\n  return <div></div>;\n}\n");
+        assert_eq!(plan(tsx, &tsx.kinds[0], "user-card.tsx").unwrap().2, "UserCard.tsx");
+
+        let ts = template("TypeScript File");
+        let test = ts.kinds.iter().find(|k| k.label == "Test").unwrap();
+        let (_, name, file) = plan(ts, test, "cart").unwrap();
+        assert_eq!(file, "cart.test.ts");
+        let jest = ts_test_module(&root.join("web/src"), root);
+        assert_eq!(jest, "@jest/globals");
+        assert!(
+            render(test.body, &name, &file, jest)
+                .starts_with("import { describe, expect, it } from \"@jest/globals\";\n\ndescribe(\"cart\"")
+        );
+        std::fs::write(root.join("web/package.json"), r#"{"devDependencies": {"vitest": "^3"}}"#).unwrap();
+        assert_eq!(ts_test_module(&root.join("web/src"), root), "vitest");
+        assert_eq!(ts_test_module(&root.join("docs"), root), "vitest");
+
+        let config = template("tsconfig.json");
+        assert_eq!(fixed_name(&config.kinds[0]), Some("tsconfig.json"));
+        let (_, _, file) = plan(config, &config.kinds[0], "").unwrap();
+        assert_eq!(file, "tsconfig.json");
+        let text = render(config.kinds[0].body, "tsconfig", &file, "");
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["compilerOptions"]["strict"], serde_json::json!(true));
     }
 
     #[test]
