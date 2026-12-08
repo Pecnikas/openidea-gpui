@@ -1863,3 +1863,64 @@ fn memory_disassembly_and_symbolic_breakpoints_work_with_gdb(cx: &mut TestAppCon
     let gdb = ide_dap::adapter::resolve_binary("gdb", Path::new("/")).expect("gdb");
     low_level_debugging(cx, Some(&gdb.to_string_lossy()));
 }
+
+const LEAK_MAIN: &[u8] = b"#include <cstdlib>
+#include <cstdio>
+
+static int *leak() {
+    int *block = static_cast<int *>(std::malloc(4 * sizeof(int)));
+    block[0] = 1;
+    return block;
+}
+
+int main() {
+    int *kept = leak();
+    std::printf(\"%d\\n\", kept[0]);
+    return 0;
+}
+";
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler and valgrind"]
+fn run_with_valgrind_memcheck_lists_a_definite_leak_whose_frame_opens_the_malloc_line(cx: &mut TestAppContext) {
+    use ide_gpui::sanitizers::Sanitizer;
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", LOW_CMAKE), ("main.cpp", LEAK_MAIN)]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let main = rig.project().canonicalize().unwrap().join("main.cpp");
+    let app = wait_config(&mut rig, "cmake-application", "app");
+    let run = run(&rig);
+    rig.cx.update(|_, cx| {
+        run.update(cx, |r, cx| {
+            r.select(&app.id, cx);
+            r.run_with_valgrind(cx);
+        })
+    });
+    let r = run.clone();
+    let mut tab = None;
+    until(&mut rig, "the run under Memcheck to end", |cx| {
+        r.read_with(cx, |r, _| {
+            tab = (0..r.tab_count()).find(|&t| r.tab_name(t) == Some("app (Valgrind Memcheck)"));
+            tab.is_some_and(|t| r.exit_code(t).is_some())
+        })
+    });
+    let tab = tab.unwrap();
+    let text = run_text(&rig, tab);
+    assert!(text.contains("valgrind") && text.contains("--xml=yes"), "{text}");
+    let panel = run.read_with(&rig.cx, |r, _| r.sanitizers(tab).unwrap().clone());
+    let reports = panel.read_with(&rig.cx, |p, _| p.reports());
+    let leak =
+        reports.iter().position(|r| r.title.contains("definitely lost")).unwrap_or_else(|| panic!("{reports:#?}"));
+    assert!(reports.iter().all(|r| r.sanitizer == Sanitizer::Valgrind));
+    assert_eq!(reports[leak].summary.as_deref(), Some("Leak_DefinitelyLost"));
+    let top = reports[leak].top_frame().unwrap();
+    assert_eq!((top.function.as_str(), top.line), ("leak()", Some(5)), "{:#?}", reports[leak]);
+    assert!(run.read_with(&rig.cx, |r, _| r.shows_sanitizers(tab)), "the report shows by itself");
+
+    // The pane is Memcheck's, and a double click on the leak opens the malloc line.
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|window, cx| _ = window.draw(cx));
+    assert!(rig.cx.debug_bounds("run-pane-sanitizers").is_some());
+    double_click(&mut rig, format!("san-report-{leak}"));
+    let (ws, m) = (rig.ws.clone(), main.clone());
+    until(&mut rig, "the malloc line", move |cx| caret_in(&ws, cx) == Some((m.clone(), 5)));
+}

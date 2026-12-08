@@ -40,6 +40,7 @@ actions!(
         ReloadCMakeProject,
         ResetCMakeCache,
         GenerateCompilationDatabase,
+        RunWithValgrindMemcheck,
         NewConfiguration,
         EditConfiguration,
         DeleteConfiguration,
@@ -267,6 +268,14 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     let makefile = project == Some(true) && ws.run_bar().read(cx).run().read(cx).has_makefile();
     on!(makefile, GenerateCompilationDatabase, |this, _, cx| {
         this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.generate_compile_database(cx));
+    });
+    // Valgrind does not run on current macOS.
+    let native = cfg!(target_os = "linux")
+        && project == Some(true)
+        && ws.run_bar().read(cx).run().read(cx).selected_config().is_some_and(crate::valgrind::supports);
+    on!(native, RunWithValgrindMemcheck, |this, _, cx| {
+        this.show_tool(ToolId::Run, cx);
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.run_with_valgrind(cx));
     });
     on!(running, StopSelected, |this, _, cx| this.run_bar().update(cx, |b, cx| b.stop(cx)));
     on!(project == Some(true), RustTestRunner, |this, window, cx| this.choose_rust_test_runner(window, cx));
@@ -537,6 +546,10 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Open Profiler Snapshot\u{2026}", crate::profiler::OpenProfilerSnapshot),
         MenuItem::action("Rust Test Runner\u{2026}", RustTestRunner),
     ];
+    // Valgrind does not run on current macOS: after Profile Allocations on Linux only.
+    if cfg!(target_os = "linux") {
+        run.insert(5, MenuItem::action("Run with Valgrind Memcheck", RunWithValgrindMemcheck));
+    }
     let debug = debug_items();
     if !debug.is_empty() {
         run.push(MenuItem::separator());

@@ -879,6 +879,28 @@ impl Run {
         .detach();
     }
 
+    /// Run with Valgrind Memcheck: the selected native configuration runs under Valgrind (its before launch steps
+    /// first), and Memcheck's errors fill the run's Sanitizers tab when it ends.
+    pub fn run_with_valgrind(&mut self, cx: &mut Context<Self>) {
+        let Some(config) = self.selected_config().cloned() else {
+            return self.tell("No run configuration selected.".into(), cx);
+        };
+        if !crate::valgrind::supports(&config) {
+            return self.tell(format!("Valgrind Memcheck runs native programs; \"{}\" is not one.", config.name), cx);
+        }
+        let root = self.key.as_ref().map(|k| k.0.clone()).unwrap_or_default();
+        let Some(valgrind) = ide_dap::adapter::resolve_binary("valgrind", &root) else {
+            return self.tell("Valgrind is not installed: install it with your package manager (valgrind).".into(), cx);
+        };
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let xml = std::env::temp_dir().join(format!("openidea-memcheck-{}-{stamp}.xml", std::process::id()));
+        std::fs::remove_file(&xml).ok();
+        let mut config = crate::valgrind::wrap(config, &valgrind.to_string_lossy(), &xml);
+        config.id = format!("{}:valgrind", config.id);
+        config.name = format!("{} (Valgrind Memcheck)", config.name);
+        self.start(config, cx);
+    }
+
     pub fn run_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_config().cloned() {
             Some(config) => self.start(config, cx),
@@ -1468,6 +1490,19 @@ impl Run {
         if tab.sanitizers.0.lock().unwrap().finish() {
             cx.notify();
         }
+        if let Some(xml) = crate::valgrind::xml_of(&tab.config) {
+            let root = self.key.as_ref().map(|k| k.0.clone());
+            let found = std::fs::read_to_string(&xml).map(|x| crate::valgrind::parse(&x, root.as_deref()));
+            std::fs::remove_file(&xml).ok();
+            if let Some(found) = found.ok().filter(|f| !f.is_empty()) {
+                tab.sanitizers.0.lock().unwrap().reports.extend(found);
+                tab.show_sanitizers = true;
+                tab.sanitizers.1.update(cx, |_, cx| {
+                    cx.emit(SanitizerEvent::Changed);
+                    cx.notify();
+                });
+            }
+        }
         if let Some((feed, ..)) = &tab.tests {
             feed.lock().unwrap().finish(code);
             let cwd = tab.config.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1885,7 +1920,7 @@ impl Render for Run {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(pane("run-pane-console", "Console".into(), false))
-                .child(pane("run-pane-sanitizers", format!("Sanitizers ({reports})"), true))
+                .child(pane("run-pane-sanitizers", format!("{} ({reports})", reports_label(active, cx)), true))
         });
         let running = active.is_some_and(|t| t.exit.is_none());
         let has = active.is_some();
@@ -2751,6 +2786,14 @@ impl Render for RunBar {
             .child(more)
             .children(popup)
     }
+}
+
+/// The name of a run's reports pane: CLion's Valgrind tab for a run under Memcheck, else Sanitizers.
+fn reports_label(tab: Option<&RunTab>, cx: &App) -> &'static str {
+    let memcheck = tab.is_some_and(|t| {
+        t.sanitizers.1.read(cx).reports().iter().any(|r| r.sanitizer == sanitizers::Sanitizer::Valgrind)
+    });
+    if memcheck { "Memcheck" } else { "Sanitizers" }
 }
 
 const KINDS: [&str; 17] = [

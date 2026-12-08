@@ -38,6 +38,8 @@ pub enum Sanitizer {
     Thread,
     Undefined,
     Memory,
+    /// Valgrind's Memcheck: its errors come from the XML file of a run under it.
+    Valgrind,
     Other,
 }
 
@@ -60,6 +62,7 @@ impl Sanitizer {
             Self::Thread => "ThreadSanitizer",
             Self::Undefined => "UndefinedBehaviorSanitizer",
             Self::Memory => "MemorySanitizer",
+            Self::Valgrind => "Valgrind Memcheck",
             Self::Other => "Sanitizer",
         }
     }
@@ -152,7 +155,7 @@ fn frame(index: u32, rest: &str, root: Option<&Path>, cwd: Option<&Path>) -> Fra
     Frame { index, function, file, line, col, module, project }
 }
 
-fn in_project(file: &str, root: Option<&Path>, cwd: Option<&Path>) -> bool {
+pub(crate) fn in_project(file: &str, root: Option<&Path>, cwd: Option<&Path>) -> bool {
     let Some(root) = root else { return false };
     let path = Path::new(file);
     let path = match (path.is_absolute(), cwd) {
