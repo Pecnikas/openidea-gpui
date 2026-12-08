@@ -173,7 +173,7 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
     assert!(gh.read().get("created").is_none());
     assert!(!rig.project().join(".git").exists());
 
-    // A private repository of the organization: git init, the initial commit, the remote and the push.
+    // The first Share lists the files of the initial commit and commits nothing.
     rig.cx.update(|window, cx| {
         dialog.update(cx, |d, cx| {
             d.set_fields("app", "An app", window, cx);
@@ -181,6 +181,16 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
             d.share(window, cx);
         })
     });
+    let probe = dialog.clone();
+    rig.until("the file list", |cx| probe.read_with(cx, |d, _| !d.sharing() && (d.files().is_some() || d.error().is_some())));
+    let files = dialog.read_with(&rig.cx, |d, _| d.files().map(<[String]>::to_vec));
+    assert!(files.is_some_and(|f| f.len() == 1 && f[0].ends_with("main.txt")));
+    assert!(gh.read().get("created").is_none());
+    let head = Command::new("git").args(["rev-parse", "--verify", "HEAD"]).current_dir(rig.project()).output().unwrap();
+    assert!(!head.status.success(), "nothing is committed before the confirmation");
+
+    // A private repository of the organization: the initial commit, the remote and the push.
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
     let probe = dialog.clone();
     rig.until("the share", |cx| {
         probe.read_with(cx, |d, _| !d.sharing() && (d.shared().is_some() || d.error().is_some()))
@@ -210,4 +220,91 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
         probe.read_with(cx, |g, _| g.busy.is_none() && g.remotes.iter().any(|r| r.url.contains("github.com")))
     });
     assert!(rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge.clone(), window, cx)).is_none());
+}
+
+fn git_identity() {
+    for (key, value) in [
+        ("GIT_AUTHOR_NAME", "Tester"),
+        ("GIT_AUTHOR_EMAIL", "t@example.com"),
+        ("GIT_COMMITTER_NAME", "Tester"),
+        ("GIT_COMMITTER_EMAIL", "t@example.com"),
+    ] {
+        // SAFETY: the same values for every test of this binary.
+        unsafe { std::env::set_var(key, value) };
+    }
+}
+
+fn alice_gh(rig: &Rig) -> common::gh::FakeGh {
+    fake_gh(
+        rig.dir.path(),
+        serde_json::json!({"accounts": [{"login": "alice", "active": true}], "access": {"alice": []}, "orgs": {}}),
+    )
+}
+
+#[gpui_kit::test]
+fn share_refuses_a_project_folder_inside_a_larger_repository(cx: &mut TestAppContext) {
+    git_identity();
+    let mut rig = common::rig_prepared(cx, &[("main.txt", b"hello\n")], false, |dir| {
+        let outer = dir.parent().unwrap();
+        git_cli(outer, &["init", "-q", "-b", "main"]);
+        std::fs::write(outer.join("secret.txt"), "x").unwrap();
+        git_cli(outer, &["add", "-A"]);
+        git_cli(outer, &["commit", "-q", "-m", "monorepo"]);
+    });
+    let gh = alice_gh(&rig);
+    rig.trust();
+    let git = git_model(&rig);
+    let probe = git.clone();
+    rig.until("the repository", |cx| {
+        probe.update(cx, |g, cx| g.sync(cx));
+        probe.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo)
+    });
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge, window, cx)).unwrap();
+    let probe = dialog.clone();
+    rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
+    let probe = dialog.clone();
+    rig.until("the refusal", |cx| probe.read_with(cx, |d, _| !d.sharing() && d.error().is_some()));
+    let error = dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)).unwrap();
+    assert!(error.contains("inside the repository"), "{error}");
+    assert!(gh.read().get("created").is_none());
+}
+
+#[gpui_kit::test]
+fn share_continues_with_the_created_repository_after_a_failed_push(cx: &mut TestAppContext) {
+    git_identity();
+    let mut rig = common::rig_prepared(cx, &[("main.txt", b"hello\n")], false, |dir| {
+        git_cli(dir, &["init", "-q", "-b", "main"]);
+        git_cli(dir, &["add", "-A"]);
+        git_cli(dir, &["commit", "-q", "-m", "first"]);
+        let hook = dir.join(".git/hooks/pre-push");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    });
+    let gh = alice_gh(&rig);
+    rig.trust();
+    let git = git_model(&rig);
+    let probe = git.clone();
+    rig.until("the repository", |cx| {
+        probe.update(cx, |g, cx| g.sync(cx));
+        probe.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo && g.info.is_some())
+    });
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge, window, cx)).unwrap();
+    let probe = dialog.clone();
+    rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
+    let probe = dialog.clone();
+    rig.until("the failed push", |cx| probe.read_with(cx, |d, _| !d.sharing() && d.error().is_some()));
+    assert!(dialog.read_with(&rig.cx, |d, _| d.resuming()));
+    assert_eq!(gh.read()["created"].as_array().unwrap().len(), 1);
+
+    std::fs::remove_file(rig.project().join(".git/hooks/pre-push")).unwrap();
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
+    let probe = dialog.clone();
+    rig.until("the retry", |cx| probe.read_with(cx, |d, _| !d.sharing() && (d.shared().is_some() || d.error().is_some())));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)), None);
+    assert_eq!(gh.read()["created"].as_array().unwrap().len(), 1);
 }
