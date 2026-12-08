@@ -1358,7 +1358,7 @@ const RUBY: Checks = Checks {
         "Volume",
         &["lib/shelf/book.rb", "lib/shelf/library.rb", "spec/book_spec.rb"],
     )),
-    signature: (typed("bin/shelf", "# Set a breakpoint here", "library.add("), "title"),
+    signature: Some((typed("bin/shelf", "# Set a breakpoint here", "library.add("), "title")),
     outline: ("lib/shelf/library.rb", &["Shelf", "Library", "add", "by_author", "classics"]),
     // Ruby has no imports: `require` loads files, and constants resolve at run time.
     auto_import: None,
