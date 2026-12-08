@@ -44,25 +44,30 @@ The two non-core partial rows are dragging tabs to reorder or split (the inserti
 
 ## Roadmap
 
-What is not in the native app yet is tracked as GitHub issues grouped in milestones, and each milestone has an epic issue that lists its issues.
+What is not in the native app yet is tracked as GitHub issues grouped in milestones, and each milestone has an epic issue that lists its issues. Each milestone below that says "merged" had its work land in the pull request named there; "Open" lists what remains.
 
-| Milestone | Epic | What |
+| Milestone | Epic | State |
 | --- | --- | --- |
-| [Kotlin + Gradle](https://github.com/Pecnikas/openidea-gpui/milestone/1) | [#121](https://github.com/Pecnikas/openidea-gpui/issues/121) | run/test/debug depth, Gradle tool window, coverage, refactoring dialogs, Kotest |
-| [Rust + Cargo](https://github.com/Pecnikas/openidea-gpui/milestone/2) | [#122](https://github.com/Pecnikas/openidea-gpui/issues/122) | Cargo tool window and run form, nextest, coverage, profiling, debugger views |
-| [Go](https://github.com/Pecnikas/openidea-gpui/milestone/3) | [#123](https://github.com/Pecnikas/openidea-gpui/issues/123) | go.mod/go.work actions, run fields, goroutines, coverage, pprof |
-| [Python](https://github.com/Pecnikas/openidea-gpui/milestone/10) | [#169](https://github.com/Pecnikas/openidea-gpui/issues/169) | interpreters and venvs, pytest/unittest trees, debugpy, packages, Python Console |
-| [Git + GitHub](https://github.com/Pecnikas/openidea-gpui/milestone/4) | [#124](https://github.com/Pecnikas/openidea-gpui/issues/124) | pull requests, clone/share, worktrees, rebase plan, patches, submodules, image and directory diff |
-| [GitLab](https://github.com/Pecnikas/openidea-gpui/milestone/5) | [#125](https://github.com/Pecnikas/openidea-gpui/issues/125) | gitlab.com and self-hosted, merge requests, pipelines and job logs |
-| [Settings](https://github.com/Pecnikas/openidea-gpui/milestone/6) | [#126](https://github.com/Pecnikas/openidea-gpui/issues/126) | the Settings window and its pages |
-| [Integrations](https://github.com/Pecnikas/openidea-gpui/milestone/7) | [#127](https://github.com/Pecnikas/openidea-gpui/issues/127) | agents, MCP, databases, Docker, remote development, HTTP client and more |
-| [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | Vim mode, themes, presentation modes |
-| [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | manual checks and known defects |
-| [YAML](https://github.com/Pecnikas/openidea-gpui/milestone/13) | [#201](https://github.com/Pecnikas/openidea-gpui/issues/201) | SchemaStore schemas, anchors, Structure, CI jobs, Compose, OpenAPI, Helm, schema picker |
-| [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | vtsls code intelligence, TSX, tsc project errors, run/debug/test of `.ts` files, Vitest and Jest |
-| [Swift](https://github.com/Pecnikas/openidea-gpui/milestone/18) | [#287](https://github.com/Pecnikas/openidea-gpui/issues/287) | Swift packages: sourcekit-lsp, build, run, test and debug, dependencies, coverage; Xcode projects on macOS |
+| [Go](https://github.com/Pecnikas/openidea-gpui/milestone/3) | [#123](https://github.com/Pecnikas/openidea-gpui/issues/123) | done (#203) |
+| [Git + GitHub](https://github.com/Pecnikas/openidea-gpui/milestone/4) | [#124](https://github.com/Pecnikas/openidea-gpui/issues/124) | done (#131) |
+| [GitLab](https://github.com/Pecnikas/openidea-gpui/milestone/5) | [#125](https://github.com/Pecnikas/openidea-gpui/issues/125) | done (#209) |
+| [Workbench + look](https://github.com/Pecnikas/openidea-gpui/milestone/8) | [#128](https://github.com/Pecnikas/openidea-gpui/issues/128) | done (#211) |
+| [Kotlin + Gradle](https://github.com/Pecnikas/openidea-gpui/milestone/1) | [#121](https://github.com/Pecnikas/openidea-gpui/issues/121) | merged #204. Open: [#7](https://github.com/Pecnikas/openidea-gpui/issues/7), [#17](https://github.com/Pecnikas/openidea-gpui/issues/17), [#116](https://github.com/Pecnikas/openidea-gpui/issues/116), [#117](https://github.com/Pecnikas/openidea-gpui/issues/117) (coroutine debugger, Java to Kotlin, Change Signature and Extract Interface dialogs, evaluate expression) |
+| [Rust + Cargo](https://github.com/Pecnikas/openidea-gpui/milestone/2) | [#122](https://github.com/Pecnikas/openidea-gpui/issues/122) | merged #186. Open: [#22](https://github.com/Pecnikas/openidea-gpui/issues/22), [#23](https://github.com/Pecnikas/openidea-gpui/issues/23) (coverage with cargo-llvm-cov, profiling with perf). No gutter Debug for cargo configs yet |
+| [Python](https://github.com/Pecnikas/openidea-gpui/milestone/10) | [#169](https://github.com/Pecnikas/openidea-gpui/issues/169) | merged #205. Open: [#159](https://github.com/Pecnikas/openidea-gpui/issues/159), [#160](https://github.com/Pecnikas/openidea-gpui/issues/160), [#161](https://github.com/Pecnikas/openidea-gpui/issues/161), [#163](https://github.com/Pecnikas/openidea-gpui/issues/163) (coverage, profiling, Settings pages, Go to Test) |
+| [Settings](https://github.com/Pecnikas/openidea-gpui/milestone/6) | [#126](https://github.com/Pecnikas/openidea-gpui/issues/126) | merged #207. Open: [#70](https://github.com/Pecnikas/openidea-gpui/issues/70), [#72](https://github.com/Pecnikas/openidea-gpui/issues/72), [#73](https://github.com/Pecnikas/openidea-gpui/issues/73), [#74](https://github.com/Pecnikas/openidea-gpui/issues/74), [#75](https://github.com/Pecnikas/openidea-gpui/issues/75), [#76](https://github.com/Pecnikas/openidea-gpui/issues/76) (the remaining pages) |
+| [Integrations](https://github.com/Pecnikas/openidea-gpui/milestone/7) | [#127](https://github.com/Pecnikas/openidea-gpui/issues/127) | merged #202. Open: [#83](https://github.com/Pecnikas/openidea-gpui/issues/83) (remote development) |
+| [Parity follow-ups](https://github.com/Pecnikas/openidea-gpui/milestone/9) | [#129](https://github.com/Pecnikas/openidea-gpui/issues/129) | merged #206. Open: the manual checks ([#99](https://github.com/Pecnikas/openidea-gpui/issues/99), [#100](https://github.com/Pecnikas/openidea-gpui/issues/100), [#101](https://github.com/Pecnikas/openidea-gpui/issues/101), [#102](https://github.com/Pecnikas/openidea-gpui/issues/102), [#103](https://github.com/Pecnikas/openidea-gpui/issues/103), [#104](https://github.com/Pecnikas/openidea-gpui/issues/104), [#105](https://github.com/Pecnikas/openidea-gpui/issues/105), [#106](https://github.com/Pecnikas/openidea-gpui/issues/106), [#107](https://github.com/Pecnikas/openidea-gpui/issues/107)), [#112](https://github.com/Pecnikas/openidea-gpui/issues/112) notarized build (bundle.sh supports Developer ID, the workflow lacks the secrets), [#113](https://github.com/Pecnikas/openidea-gpui/issues/113) Windows build (a Linux x86_64 build and CI and release workflows on GitHub Actions came in #314 and #317) |
+| [YAML](https://github.com/Pecnikas/openidea-gpui/milestone/13) | [#201](https://github.com/Pecnikas/openidea-gpui/issues/201) | merged #210. Open: [#197](https://github.com/Pecnikas/openidea-gpui/issues/197) (Docker Compose service references and gutter run icons) |
+| [TypeScript](https://github.com/Pecnikas/openidea-gpui/milestone/11) | [#168](https://github.com/Pecnikas/openidea-gpui/issues/168) | merged #208. 11 issues open, for example Run and Debug a .ts file, Vitest and Jest, source-map debugging, coverage; see the milestone |
+| [JavaScript](https://github.com/Pecnikas/openidea-gpui/milestone/12) | [#185](https://github.com/Pecnikas/openidea-gpui/issues/185) | not started: 15 issues open; see the milestone |
+| [Swift](https://github.com/Pecnikas/openidea-gpui/milestone/18) | [#287](https://github.com/Pecnikas/openidea-gpui/issues/287) | Swift packages: sourcekit-lsp, build, run, test and debug, dependencies, coverage; Xcode projects on macOS. Merged #313. Open: [#276](https://github.com/Pecnikas/openidea-gpui/issues/276) (Swift Error breakpoint) |
+| [Ruby](https://github.com/Pecnikas/openidea-gpui/milestone/14) | [#246](https://github.com/Pecnikas/openidea-gpui/issues/246) | merged #312: code intelligence (ruby-lsp, RuboCop), Minitest and RSpec runs and test tree, rdbg debugging, Rake tasks, Bundler (Gemfile banner, bundle install), Rails navigation, IRB console. All 11 issues closed |
+| [Mobile](https://github.com/Pecnikas/openidea-gpui/milestone/15) | [#227](https://github.com/Pecnikas/openidea-gpui/issues/227) | merged #315: Logcat, Android emulators, run and debug on a device, iOS Simulator log. Open: [#218](https://github.com/Pecnikas/openidea-gpui/issues/218) (Android debug) |
+| [AI agents](https://github.com/Pecnikas/openidea-gpui/milestone/16) | [#265](https://github.com/Pecnikas/openidea-gpui/issues/265) | merged #311: Agent window test rig, conversation with Markdown and tool cards, task list, approvals, task changes with diffs, session import, agent plugins page. All 19 issues closed |
+| [C/C++](https://github.com/Pecnikas/openidea-gpui/milestone/17) | [#310](https://github.com/Pecnikas/openidea-gpui/issues/310) | in progress; see the milestone |
 
-I only plan language work for Kotlin, Rust, Go, Python, TypeScript and YAML. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
+I plan language work for the languages in the table above. Other languages, frameworks and Maven are out of scope, and I list them in [#114](https://github.com/Pecnikas/openidea-gpui/issues/114).
 
 ## Install
 
@@ -170,7 +175,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 - A second launch of the binary starts a second process; only New Window, Open in New Window and several folder arguments share one process.
 - A recovered file that no longer exists on disk is not restored into a tab.
 - Rebuilding over a debuggee that still runs can hang lldb-dap when the program was started by Run or from a terminal.
-- Not in this version: a settings window, plugins, databases, Docker, notebooks, remote development. See Roadmap.
+- Not in this version: remote development ([#83](https://github.com/Pecnikas/openidea-gpui/issues/83)). See Roadmap.
 - Refactorings beyond rename and Local History are included but were outside the parity matrix and are not checked on screen.
 - YAML files of a project inside a folder whose name starts with a dot (`~/.dotfiles/ci`) get no SchemaStore schema by their name: yaml-language-server's patterns skip such folders. Pick the schema in the status bar's schema widget; the choice is kept in the project settings.
 

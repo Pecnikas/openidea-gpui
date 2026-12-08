@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref }}
+  group: release-${{ inputs.release_tag || github.ref_name }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -37,14 +37,14 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: version
         run: |
           set -euo pipefail
           version=$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' crates/ide-gpui/Cargo.toml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "ide-gpui $version, release tag '${TAG}'"
-          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ] && [[ "$TAG" != "v$version-"* ]]; then
+          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ] && [[ "$TAG" != "v$version-"?* ]]; then
             echo "::error::tag $TAG does not match the ide-gpui version $version (crates/ide-gpui/Cargo.toml)"
             exit 1
           fi
@@ -52,12 +52,14 @@ jobs:
   macos:
     name: macOS arm64
     needs: version
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-        with: { cache-key: release-macos }
+        with:
+          cache-key: release-macos
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: cargo build --release --locked -p ide-gpui
       # TODO: Developer ID signing and notarization. Until then bundle.sh signs ad hoc and users
@@ -73,7 +75,7 @@ jobs:
       # `xcrun stapler staple` the DMG, then write its .sha256 again.
       - name: App bundle and DMG
         run: packaging/macos/bundle.sh --dmg
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64
           path: |
@@ -88,16 +90,18 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: ./.github/actions/setup-rust
-        with: { cache-key: release-linux }
+        with:
+          cache-key: release-linux
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: cargo build --release --locked -p ide-gpui
       - name: Tarball
         run: packaging/linux/package.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x86_64
           path: |
@@ -117,9 +121,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: artifacts, merge-multiple: true }
       - name: Check the files
         working-directory: artifacts
@@ -154,9 +158,16 @@ jobs:
             echo "::error::tag $TAG is on $target, but this run built $GITHUB_SHA; run the workflow from the tag"
             exit 1
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if info=$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"' 2>/dev/null); then
+            read -r is_draft release_target <<< "$info"
+            if [ "$is_draft" = true ] && [ "$release_target" != "$GITHUB_SHA" ]; then
+              gh release edit "$TAG" --target "$GITHUB_SHA"
+            fi
             # Hand-edited notes stay; only the files are replaced.
             gh release upload "$TAG" artifacts/* --clobber
+            if [ "$is_draft" = true ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+              gh release edit "$TAG" --draft=false
+            fi
             exit 0
           fi
           flags=(--title "OpenIDEA GPUI ${TAG#v}" --notes-file notes.md)

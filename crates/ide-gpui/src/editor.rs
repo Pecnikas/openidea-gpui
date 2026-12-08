@@ -3384,6 +3384,28 @@ pub struct ExtraTab {
     pub title: SharedString,
     pub icon: &'static str,
     pub view: AnyView,
+    /// A status dot after the title, with its tooltip.
+    pub mark: Option<(TabMark, SharedString)>,
+}
+
+/// The tone of a tab's status dot: work running, something waiting for the user, a failure, or news.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabMark {
+    Busy,
+    Warning,
+    Danger,
+    Success,
+}
+
+impl TabMark {
+    pub fn id(self) -> &'static str {
+        match self {
+            TabMark::Busy => "busy",
+            TabMark::Warning => "warning",
+            TabMark::Danger => "danger",
+            TabMark::Success => "success",
+        }
+    }
 }
 
 /// An editor tab that is not a file: `key` names what it shows, so opening it again brings the same tab forward.
@@ -3849,7 +3871,7 @@ impl EditorArea {
         }
         let view = make(cx);
         let g = self.cur_mut();
-        g.extras.push(ExtraTab { key: key.to_owned(), title: title.into(), icon, view: view.clone() });
+        g.extras.push(ExtraTab { key: key.to_owned(), title: title.into(), icon, view: view.clone(), mark: None });
         (g.extra_front, g.diff_front) = (Some(g.extras.len() - 1), false);
         self.changed(cx);
         view
@@ -3862,6 +3884,16 @@ impl EditorArea {
     pub fn set_extra_title(&mut self, key: &str, title: impl Into<SharedString>, cx: &mut Context<Self>) {
         if let Some((gi, i)) = self.find_extra(key) {
             self.groups[gi].extras[i].title = title.into();
+            cx.notify();
+        }
+    }
+
+    /// Sets or clears the status dot of the tab `key`.
+    pub fn set_extra_mark(&mut self, key: &str, mark: Option<(TabMark, SharedString)>, cx: &mut Context<Self>) {
+        if let Some((gi, i)) = self.find_extra(key)
+            && self.groups[gi].extras[i].mark != mark
+        {
+            self.groups[gi].extras[i].mark = mark;
             cx.notify();
         }
     }
@@ -5377,6 +5409,22 @@ impl EditorArea {
             .when(!front, |d| d.hover(|d| d.bg(p.tab_hover)))
             .child(icons::icon(extra.icon, metrics::ICON, cx))
             .child(extra.title.clone())
+            .children(extra.mark.clone().map(|(mark, tip)| {
+                let selector = format!("extra-tab-mark-{}-{}", extra.key, mark.id());
+                let color = match mark {
+                    TabMark::Busy => p.accent,
+                    TabMark::Warning => p.warning,
+                    TabMark::Danger => p.danger,
+                    TabMark::Success => p.success,
+                };
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(color)
+                    .tooltip(theme::tooltip(tip))
+            }))
             .child(
                 div()
                     .id(SharedString::from(close_selector.clone()))
@@ -5776,7 +5824,7 @@ impl EditorArea {
     /// Shows `tab` in front: the tab with its key wherever it is (its view replaced by the new one), else a new tab in the
     /// focused group.
     pub fn open_view(&mut self, tab: ViewTab, cx: &mut Context<Self>) {
-        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view };
+        let extra = ExtraTab { key: tab.key, title: tab.title, icon: tab.icon, view: tab.view, mark: None };
         let (gi, i) = match self.find_extra(&extra.key) {
             Some((gi, i)) => {
                 self.groups[gi].extras[i] = extra;

@@ -13,6 +13,7 @@ use ide_core::event::McpUiRequest;
 use ide_host::Host;
 use ide_host::mcp::service as mcp;
 use ide_workspace::SettingsScope;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -65,16 +66,98 @@ pub fn respond(backend: &Backend, id: u32, allow: bool, error: Option<String>, c
     backend.call(cx, move |host, w| async move { mcp::mcp_respond(&host, &w, id, allow, error) })
 }
 
-/// What a request the window cannot carry out yet is answered with.
-pub fn unsupported(request: &McpUiRequest) -> String {
-    let what = match request {
-        McpUiRequest::AgentRun { .. } => "running agent commands",
-        McpUiRequest::RunConfiguration { .. } => "starting run configurations",
-        McpUiRequest::DebugConfiguration { .. } => "starting debug sessions",
-        McpUiRequest::SetBreakpoint { .. } | McpUiRequest::RemoveBreakpoints { .. } => "changing breakpoints",
-        _ => "this request",
+/// Like [`respond`], with a value for requests that ask for one (the debug session started).
+pub fn respond_with(
+    backend: &Backend,
+    id: u32,
+    allow: bool,
+    error: Option<String>,
+    value: Option<String>,
+    cx: &App,
+) -> Task<IdeResult<()>> {
+    backend.call(cx, move |host, w| async move { mcp::mcp_respond_with(&host, &w, id, allow, error, value) })
+}
+
+/// The run configuration of the agent tab `name` (`run_command`): the shell line runs with the terminal's shell and
+/// environment, on the target the user approved (`agentConfig.ts`).
+pub fn agent_config(
+    name: &str,
+    command: &str,
+    cwd: ide_core::IpcPath,
+    env: &BTreeMap<String, String>,
+    target: &ide_core::event::McpAgentRunTarget,
+    terminal: &ide_core::workflow_settings::TerminalSettings,
+) -> ide_run::RunConfig {
+    let mut all = terminal.env.clone();
+    all.extend(env.clone());
+    let mut extras = ide_run::RunExtras::default();
+    extras.params.insert(ide_host::mcp::AGENT_PARAM.into(), name.to_owned());
+    extras.params.insert(ide_host::mcp::SHELL_PARAM.into(), terminal.shell_path.clone());
+    extras.params.insert(ide_host::mcp::TARGET_PARAM.into(), serde_json::to_string(target).unwrap_or_default());
+    ide_run::RunConfig {
+        id: format!("mcp-agent:{name}"),
+        name: name.to_owned(),
+        kind: "shell".into(),
+        command: command.to_owned(),
+        args: Vec::new(),
+        cwd: Some(cwd),
+        env: all,
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: true,
+        extras,
+    }
+}
+
+/// The projects the server holds without a window, for the status bar.
+pub fn background_projects(backend: &Backend, cx: &App) -> Task<IdeResult<Vec<ide_host::mcp::McpBackgroundProject>>> {
+    backend.call(cx, |host, _| async move { mcp::mcp_background_projects(&host) })
+}
+
+/// Unloads a background project.
+pub fn unload_background(backend: &Backend, root: ide_core::IpcPath, cx: &App) -> Task<IdeResult<()>> {
+    backend.call(cx, move |host, _| async move { mcp::mcp_unload_background_project(&host, root).await })
+}
+
+/// The focused editor as the server reports it: the selection in lines and UTF-16 columns, and its text up to 65536
+/// UTF-16 units.
+pub fn focused_editor(path: &std::path::Path, text: &str, sel: std::ops::Range<usize>) -> ide_host::mcp::FocusedEditor {
+    let at = |offset: usize| {
+        let offset = offset.min(text.len());
+        let before = &text[..offset];
+        let line = before.matches('\n').count() as u32;
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        ide_core::Pos { line, col: before[start..].encode_utf16().count() as u32 }
     };
-    format!("The IDE window does not support {what} over MCP yet")
+    let selected: String = text
+        .get(sel.clone())
+        .unwrap_or_default()
+        .chars()
+        .scan(0usize, |units, c| {
+            *units += c.len_utf16();
+            (*units <= 65536).then_some(c)
+        })
+        .collect();
+    ide_host::mcp::FocusedEditor {
+        path: path.to_path_buf().into(),
+        selection: ide_core::text::Range::new(at(sel.start), at(sel.end)),
+        selected_text: selected,
+    }
+}
+
+/// Tells the host which files the window has open, and the focused editor's selection.
+pub fn report_editors(
+    backend: &Backend,
+    paths: Vec<std::path::PathBuf>,
+    focused: Option<ide_host::mcp::FocusedEditor>,
+    window_focused: bool,
+    cx: &App,
+) -> Task<IdeResult<()>> {
+    backend.call(cx, move |host, w| async move {
+        ide_host::mcp::mcp_set_open_editors(&host, &w, paths.into_iter().map(Into::into).collect())?;
+        ide_host::mcp::mcp_set_focused_editor(&host, &w, focused, window_focused)
+    })
 }
 
 pub enum ConfirmEvent {
