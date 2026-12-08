@@ -2,7 +2,8 @@
 //! custom and ACP Registry agents with where their command comes from, tests one by starting it, edits a built-in
 //! agent's executable, additional arguments and environment (staged until Apply), adds, imports (`acp.json`) and
 //! removes custom agents, starts an agent's sign-in in a Terminal tab, checks npm-installed CLIs for updates, and picks
-//! the agent new tasks start with.
+//! the agent new tasks start with. Agents of the ACP Registry (`registry.ts`) are offered under Available, installed
+//! with their progress (and Cancel), updated when the registry has a newer version, and removed.
 
 use super::mcp::{join_args, split_args};
 use super::{AgentPanel, AgentPanelEvent};
@@ -13,6 +14,7 @@ use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_agent::registry::{AgentRegistry, RegistryAgent, RegistryDistribution};
 use ide_agent::{
     AcpImportOutcome, AgentCliUpdateResult, AgentCommandReadOnlyReason, AgentProbe, AgentProvider, AgentSource,
     CustomAgentInput,
@@ -37,6 +39,17 @@ pub struct AgentsPage {
     pub import: Option<Entity<TextareaState>>,
     /// The last change's result, and whether it failed.
     pub notice: Option<(String, bool)>,
+    /// The ACP Registry's agents, or why they could not be read; `None` while it loads.
+    pub registry: Option<Result<AgentRegistry, String>>,
+    /// Registry installs started here, by agent.
+    pub installs: HashMap<String, Install>,
+}
+
+/// A registry install in progress: its request (for Cancel) and its latest output.
+pub struct Install {
+    pub request: RequestId,
+    pub status: String,
+    pub fraction: Option<f64>,
 }
 
 /// An npm-installed CLI's update check.
@@ -108,6 +121,20 @@ pub fn runnable(agent: &AgentProvider) -> bool {
 pub fn matches(agent: &AgentProvider, query: &str) -> bool {
     let text = format!("{} {}", agent.name, agent.id).to_lowercase();
     query.to_lowercase().split_whitespace().all(|w| text.contains(w))
+}
+
+/// Whether every word of `query` is in the registry agent's name, id or description.
+pub fn registry_matches(agent: &RegistryAgent, query: &str) -> bool {
+    let text = format!("{} {} {}", agent.name, agent.id, agent.description).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| text.contains(w))
+}
+
+/// An install's latest output, with its progress when known.
+pub fn install_text(install: &Install) -> String {
+    match install.fraction {
+        Some(f) => format!("{} ({}%)", install.status, (f.clamp(0.0, 1.0) * 100.0).round() as u32),
+        None => install.status.clone(),
+    }
 }
 
 /// Where the agent's command comes from (`providerStatus`).
@@ -212,9 +239,113 @@ impl AgentPanel {
                 custom: None,
                 import: None,
                 notice: None,
+                registry: None,
+                installs: HashMap::new(),
             });
+            self.load_registry(cx);
         }
         self.load_providers(cx);
+    }
+
+    /// Reads the ACP Registry (or the copy saved when it was last reached).
+    pub fn load_registry(&mut self, cx: &mut Context<Self>) {
+        let call = self
+            .backend
+            .call(cx, |host, _| async move { ops::agent::agent_registry_list(&host, RequestId::next()).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await.map_err(|e| e.message);
+            this.update(cx, |this, cx| {
+                if let Some(page) = this.agents_page() {
+                    page.registry = Some(result);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn registry_agent(&self, id: &str) -> Option<&RegistryAgent> {
+        self.agents.as_ref()?.registry.as_ref()?.as_ref().ok()?.agents.iter().find(|a| a.id == id)
+    }
+
+    /// Installs (or updates to) the registry's version of `id`, showing its output on the card.
+    pub fn registry_install(&mut self, id: &str, cx: &mut Context<Self>) {
+        let name = self
+            .registry_agent(id)
+            .map(|a| a.name.clone())
+            .or_else(|| self.providers.iter().find(|p| p.id == id).map(|p| p.name.clone()))
+            .unwrap_or_else(|| id.to_owned());
+        let Some(page) = self.agents_page() else { return };
+        if page.installs.contains_key(id) {
+            return;
+        }
+        let request = RequestId::next();
+        page.installs
+            .insert(id.to_owned(), Install { request, status: format!("Installing {name}\u{2026}"), fraction: None });
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<ide_tools::InstallEvent>();
+        let key = id.to_owned();
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(event) = rx.next().await {
+                let (status, fraction) = match event {
+                    ide_tools::InstallEvent::Line { text } => (text, None),
+                    ide_tools::InstallEvent::Progress { fraction, message } => (message, fraction),
+                };
+                let ok = this.update(cx, |this, cx| {
+                    if let Some(install) = this.agents_page().and_then(|p| p.installs.get_mut(&key)) {
+                        if !status.trim().is_empty() {
+                            install.status = status.trim().to_owned();
+                        }
+                        install.fraction = fraction.or(install.fraction);
+                    }
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let (key, id) = (id.to_owned(), id.to_owned());
+        let call = self.backend.call(cx, move |host, _| async move {
+            let channel = ops::Channel::new(move |e| {
+                tx.unbounded_send(e).ok();
+            });
+            ops::agent::agent_registry_install(&host, id, request, channel).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                if let Some(page) = this.agents_page() {
+                    page.installs.remove(&key);
+                    page.notice = Some(match result {
+                        Ok(()) => (format!("Installed {name}."), false),
+                        Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {
+                            (format!("Cancelled installing {name}."), false)
+                        }
+                        Err(e) => (format!("Cannot install {name}: {}", e.message), true),
+                    });
+                }
+                this.load_registry(cx);
+                this.load_providers(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Stops an install started here.
+    pub fn registry_cancel(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(request) = self.agents.as_ref().and_then(|p| p.installs.get(id)).map(|i| i.request) else { return };
+        self.backend
+            .call(cx, move |host, _| async move {
+                ops::project::cancel_request(&host, request);
+                Ok(())
+            })
+            .detach();
     }
 
     fn agents_page(&mut self) -> Option<&mut AgentsPage> {
@@ -232,7 +363,7 @@ impl AgentPanel {
     fn agents_change<T: 'static>(
         &mut self,
         call: Task<IdeResult<T>>,
-        done: impl FnOnce(&mut Self, T) -> Option<String> + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) -> Option<String> + 'static,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -240,7 +371,7 @@ impl AgentPanel {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(value) => {
-                        let text = done(this, value);
+                        let text = done(this, value, cx);
                         if let Some(page) = this.agents_page() {
                             page.notice = text.map(|t| (t, false));
                         }
@@ -453,22 +584,45 @@ impl AgentPanel {
         .detach();
     }
 
-    /// Asks, then removes the custom agent's file.
+    /// Asks, then removes the custom agent's file, or the registry agent and its installed files.
     pub fn agent_remove(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(agent) = self.providers.iter().find(|p| p.id == id).cloned() else { return };
         let panel = cx.entity();
+        let registry = matches!(agent.source, AgentSource::Registry { .. });
         let (id, name) = (agent.id.clone(), agent.name.clone());
         let run = move |_: Option<String>, _: &mut Window, cx: &mut App| {
             panel.update(cx, |this, cx| {
                 let (id, name) = (id.clone(), name.clone());
-                let call =
-                    this.backend.call(cx, move |host, w| async move { ops::agent::remove_custom_agent(&host, &w, id) });
-                this.agents_change(call, move |_, ()| Some(format!("Removed {name}.")), cx);
+                let call = this.backend.call(cx, move |host, w| async move {
+                    if registry {
+                        ops::agent::agent_registry_remove(&host, id).await
+                    } else {
+                        ops::agent::remove_custom_agent(&host, &w, id)
+                    }
+                });
+                this.agents_change(
+                    call,
+                    move |this, (), cx| {
+                        if registry {
+                            this.load_registry(cx);
+                        }
+                        Some(format!("Removed {name}."))
+                    },
+                    cx,
+                );
             })
+        };
+        let body = if registry {
+            format!(
+                "Remove {} from this computer? Its tasks stay, but can't continue until it is installed again.",
+                agent.name
+            )
+        } else {
+            format!("Remove \u{201c}{}\u{201d} and its agent file?", agent.name)
         };
         let prompt = Prompt {
             title: format!("Remove {}", agent.name),
-            body: format!("Remove \u{201c}{}\u{201d} and its agent file?", agent.name),
+            body,
             input: None,
             choices: vec![Choice::new("Remove", run).danger().primary(), Choice::cancel()],
         };
@@ -494,7 +648,7 @@ impl AgentPanel {
         let call = self.backend.call(cx, move |host, w| async move { ops::agent::import_acp_agents(&host, &w, text) });
         self.agents_change(
             call,
-            |this, outcomes| {
+            |this, outcomes, _| {
                 if let Some(page) = this.agents_page() {
                     page.import = None;
                 }
@@ -601,17 +755,43 @@ impl AgentPanel {
                 .child(label)
                 .into_any_element()
         };
+        // The registry's agents not installed yet, after the built-ins not found.
+        let offered: Vec<&RegistryAgent> = match &page.registry {
+            Some(Ok(registry)) => registry
+                .agents
+                .iter()
+                .filter(|r| r.installed.is_none() && !self.providers.iter().any(|p| p.id == r.id))
+                .filter(|r| registry_matches(r, &query))
+                .collect(),
+            _ => Vec::new(),
+        };
         let mut cards: Vec<AnyElement> = Vec::new();
-        for (label, runs) in [("Installed", true), ("Available", false)] {
-            let group: Vec<&AgentProvider> = shown.iter().copied().filter(|a| runnable(a) == runs).collect();
-            if !group.is_empty() {
-                cards.push(header(label));
-                cards.extend(group.into_iter().map(|agent| self.agent_card(agent, page, cx)));
-            }
+        let installed: Vec<&AgentProvider> = shown.iter().copied().filter(|a| runnable(a)).collect();
+        if !installed.is_empty() {
+            cards.push(header("Installed"));
+            cards.extend(installed.into_iter().map(|agent| self.agent_card(agent, page, cx)));
         }
+        let missing: Vec<&AgentProvider> = shown.iter().copied().filter(|a| !runnable(a)).collect();
+        if !missing.is_empty() || !offered.is_empty() {
+            cards.push(header("Available"));
+            cards.extend(missing.into_iter().map(|agent| self.agent_card(agent, page, cx)));
+            cards.extend(offered.into_iter().map(|agent| self.registry_card(agent, page, cx)));
+        }
+        let registry_line = match &page.registry {
+            None => Some(("Loading the ACP Registry\u{2026}".to_owned(), false)),
+            Some(Err(e)) => Some((format!("Cannot load the ACP Registry: {e}"), true)),
+            Some(Ok(registry)) => registry.warning.clone().map(|w| (w, false)),
+        };
+        let registry_line = registry_line.map(|(text, failed)| {
+            div()
+                .debug_selector(|| "agent-agents-registry-status".into())
+                .text_size(metrics::FS_SMALL)
+                .text_color(if failed { p.danger } else { p.fg_muted })
+                .child(text)
+        });
         let empty = if self.providers.is_empty() {
             Some("Loading\u{2026}")
-        } else if shown.is_empty() {
+        } else if cards.is_empty() {
             Some("No agents match.")
         } else {
             None
@@ -631,6 +811,7 @@ impl AgentPanel {
                 .children(notice)
                 .when_some(empty, |d, text| d.child(div().text_color(p.fg_muted).child(text)))
                 .children(cards)
+                .children(registry_line)
                 .into_any_element(),
         )
     }
@@ -724,7 +905,26 @@ impl AgentPanel {
                 );
             }
         }
-        if agent.source == AgentSource::Custom {
+        let install = page.installs.get(&agent.id);
+        if let AgentSource::Registry { update: Some(version), .. } = &agent.source
+            && install.is_none()
+        {
+            let id = agent.id.clone();
+            let selector = format!("agent-agents-registry-update-{}", agent.id);
+            actions.push(
+                Button::new(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .small()
+                    .primary()
+                    .label(SharedString::from(format!("Update to {version}")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.registry_install(&id, cx)))
+                    .into_any_element(),
+            );
+        }
+        if let Some(cancel) = install.map(|_| self.registry_cancel_button(&agent.id, cx)) {
+            actions.push(cancel);
+        }
+        if agent.source != AgentSource::Builtin && install.is_none() {
             let id = agent.id.clone();
             actions.push(
                 button("remove", "Remove", &agent.id)
@@ -733,6 +933,10 @@ impl AgentPanel {
                     .into_any_element(),
             );
         }
+        let (status, failed) = match install {
+            Some(install) => (install_text(install), None),
+            None => (status, failed),
+        };
         let (status, failed) = match update.map(update_text) {
             Some((text, bad)) => (format!("{status}\n{text}"), Some(failed == Some(true) || bad)),
             None => (status, failed),
@@ -744,6 +948,66 @@ impl AgentPanel {
             agent.command.clone(),
             status,
             failed,
+            actions,
+            cx,
+        )
+    }
+
+    fn registry_cancel_button(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (id, selector) = (id.to_owned(), format!("agent-agents-registry-cancel-{id}"));
+        Button::new(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .small()
+            .ghost()
+            .label("Cancel")
+            .on_click(cx.listener(move |this, _, _, cx| this.registry_cancel(&id, cx)))
+            .into_any_element()
+    }
+
+    /// A registry agent not installed yet: what it is, and Install.
+    fn registry_card(&self, agent: &RegistryAgent, page: &AgentsPage, cx: &mut Context<Self>) -> AnyElement {
+        let mut pills = vec!["ACP Registry".to_owned(), agent.version.clone()];
+        pills.push(
+            match agent.distribution {
+                Some(RegistryDistribution::Binary) => "Binary",
+                Some(RegistryDistribution::Npx) => "npm",
+                Some(RegistryDistribution::Uvx) => "uv",
+                None => "Unavailable here",
+            }
+            .to_owned(),
+        );
+        if agent.no_checksum {
+            pills.push("No checksum".into());
+        }
+        let install = page.installs.get(&agent.id);
+        let status = match install {
+            Some(install) => install_text(install),
+            None if agent.installing => "Installing in the background\u{2026}".to_owned(),
+            None => "Not installed".to_owned(),
+        };
+        let mut actions = Vec::new();
+        if install.is_some() {
+            actions.push(self.registry_cancel_button(&agent.id, cx));
+        } else if agent.distribution.is_some() && !agent.installing {
+            let (id, selector) = (agent.id.clone(), format!("agent-agents-registry-install-{}", agent.id));
+            actions.push(
+                Button::new(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .small()
+                    .primary()
+                    .label("Install")
+                    .tooltip(SharedString::from(format!("Install {}", agent.name)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.registry_install(&id, cx)))
+                    .into_any_element(),
+            );
+        }
+        self.mcp_card(
+            format!("agent-agents-registry-{}", agent.id),
+            agent.name.clone(),
+            pills,
+            agent.description.clone(),
+            status,
+            None,
             actions,
             cx,
         )

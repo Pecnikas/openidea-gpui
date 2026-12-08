@@ -1358,3 +1358,94 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     let title = term.read_with(&a.rig.cx, |t, _| t.tab_title(t.active_tab()).map(str::to_owned));
     assert_eq!(title.as_deref(), Some("Sign In: Codex"));
 }
+
+/// #260: with a local ACP Registry index, Agents offers its agent under Available. Install runs npm on the agent's
+/// package (a local folder), after which the agent starts and the composer's picker offers it; Remove asks, then takes
+/// it away again.
+#[gpui_kit::test]
+fn registry_agents_are_installed_and_removed(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    let dir = a.rig.dir.path().to_path_buf();
+    let package = dir.join("registry-package");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{ "name": "fake-registry-agent", "version": "0.1.0", "bin": { "fake-registry-agent": "agent.sh" } }"#,
+    )
+    .unwrap();
+    let log = dir.join("registry.log");
+    let script =
+        format!("#!/bin/sh\nexec python3 {:?} {:?} \"$@\"\n", rig::script("fake_acp.py"), log.display().to_string());
+    std::fs::write(package.join("agent.sh"), script).unwrap();
+    std::fs::set_permissions(package.join("agent.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let index = dir.join("registry-index.json");
+    let entry = serde_json::json!({ "agents": [{
+        "id": "fake-registry-agent",
+        "name": "Registry Agent",
+        "version": "0.1.0",
+        "description": "A scripted agent from a local registry",
+        "distribution": { "npx": { "package": format!("fake-registry-agent@file:{}", package.display()) } },
+    }]});
+    std::fs::write(&index, entry.to_string()).unwrap();
+    ide_agent::registry::use_local_index(Some(index));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ide_agent::registry::use_local_index(None);
+        }
+    }
+    let _reset = Reset;
+
+    click(a.cx(), "agent-settings");
+    a.wait("the registry", |p| p.agents.as_ref().is_some_and(|g| matches!(g.registry, Some(Ok(_)))));
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("registry");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-agents-registry-fake-registry-agent"));
+    click(a.cx(), "agent-agents-registry-install-fake-registry-agent");
+    a.wait("the install", |p| {
+        p.agents.as_ref().is_some_and(|g| g.installs.is_empty() && g.notice.is_some())
+            && p.providers.iter().any(|q| q.id == "fake-registry-agent")
+    });
+    let notice = a.read(|p, _| p.agents.as_ref().unwrap().notice.clone()).unwrap();
+    assert_eq!(notice, ("Installed Registry Agent.".to_owned(), false));
+    let installed = a.read(|p, _| p.providers.iter().find(|q| q.id == "fake-registry-agent").cloned()).unwrap();
+    assert!(installed.installed, "{installed:?}");
+    assert!(matches!(installed.source, ide_agent::AgentSource::Registry { ref version, .. } if version == "0.1.0"));
+
+    // It starts, and the composer's picker offers it.
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-test-fake-registry-agent");
+    a.wait("the probe", |p| {
+        p.agents.as_ref().is_some_and(|g| g.probes.get("fake-registry-agent").is_some_and(Option::is_some))
+    });
+    let probe = a.read(|p, _| p.agents.as_ref().unwrap().probes["fake-registry-agent"].clone()).unwrap().unwrap();
+    assert_eq!(probe.name.as_deref(), Some("fake-acp"), "{probe:?}");
+    // The gear closes the settings again (its title must not push the gear out of a narrow panel).
+    click(a.cx(), "agent-settings");
+    assert_eq!(a.read(|p, _| p.settings), None);
+    click(a.cx(), "agent-provider");
+    assert!(rig::shown(a.cx(), "agent-provider-fake-registry-agent"));
+    click(a.cx(), "agent-provider");
+
+    // Remove asks, then the agent is gone from the picker and offered for install again.
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("registry");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-remove-fake-registry-agent");
+    a.answer(None, "Remove");
+    a.wait("the removal", |p| !p.providers.iter().any(|q| q.id == "fake-registry-agent"));
+    a.wait("the registry offering it again", |p| {
+        p.agents
+            .as_ref()
+            .and_then(|g| g.registry.as_ref())
+            .and_then(|r| r.as_ref().ok())
+            .is_some_and(|r| r.agents.iter().any(|x| x.id == "fake-registry-agent" && x.installed.is_none()))
+    });
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-agents-registry-install-fake-registry-agent"));
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-provider");
+    assert!(!rig::shown(a.cx(), "agent-provider-fake-registry-agent"));
+}
