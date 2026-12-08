@@ -481,6 +481,7 @@ impl Workspace {
         tree.update(cx, |t, _| t.set_bookmarks(bookmarks.clone()));
         let welcome = cx.new(|cx| Welcome::new(backend.clone(), cx));
         let run = cx.new(|cx| Run::new(weak.clone(), backend.clone(), cx));
+        tree.update(cx, |t, _| t.set_runs(&run));
         let term = cx.new(|cx| TermPanel::new(weak.clone(), backend.clone(), cx));
         let build = cx.new(|cx| crate::build::BuildPanel::new(weak.clone(), backend.clone(), cx));
         let gradle = cx.new(|cx| crate::gradle::GradlePanel::new(weak.clone(), backend.clone(), cx));
@@ -804,6 +805,10 @@ impl Workspace {
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
+                if let Some(view) = editors.read(cx).active().cloned() {
+                    let run = this.run_bar.read(cx).run().clone();
+                    view.update(cx, |v, cx| crate::decor::adopt_runs(v, &run, cx));
+                }
                 let path = editors.read(cx).active().map(|v| v.read(cx).path.clone());
                 this.mark_recent(path.clone(), cx);
                 this.tree.update(cx, |t, cx| t.follow(path, window, cx));

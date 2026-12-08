@@ -521,6 +521,9 @@ pub struct Tree {
     menu: Option<Pop>,
     /// What the file under the open context menu can run: its `main` or its tests.
     runnable: Option<crate::targets::Target>,
+    /// The CMake target that runs `runnable` of a C / C++ file.
+    native: Option<ide_run::RunConfig>,
+    runs: Option<gpui::WeakEntity<crate::run::Run>>,
     autoscroll: bool,
     autoscroll_to_source: bool,
     show_root_paths: bool,
@@ -557,6 +560,11 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// The run list the context menu's Run of a C / C++ file looks its CMake target up in.
+    pub fn set_runs(&mut self, run: &Entity<crate::run::Run>) {
+        self.runs = Some(run.downgrade());
+    }
+
     pub fn new(
         overlay: Entity<Overlay>,
         editors: Entity<EditorArea>,
@@ -604,6 +612,8 @@ impl Tree {
             inline: None,
             menu: None,
             runnable: None,
+            native: None,
+            runs: None,
             autoscroll: o.always_select,
             autoscroll_to_source: o.autoscroll_to_source,
             show_root_paths: o.show_root_paths,
@@ -1823,7 +1833,10 @@ impl Tree {
             );
         }
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
-            let title = crate::targets::title(target);
+            let title = match &self.native {
+                Some(config) => format!("Run '{}'", config.name),
+                None => crate::targets::title(target),
+            };
             let at =
                 rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
             rows.splice(
@@ -1880,11 +1893,20 @@ impl Tree {
                     .find(|t| t.kind == crate::targets::Kind::Main)
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite))
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Bench && t.path.is_empty()));
+                self.native = None;
                 let script = pick.is_none().then(|| crate::targets::script(&rel)).flatten();
                 if script.is_some() {
                     crate::targets::warm_node_version();
                 }
-                pick.cloned().or(script)
+                match pick {
+                    Some(t) if crate::targets::is_native(path) => {
+                        let run = self.runs.as_ref().and_then(|r| r.upgrade());
+                        let configs = run.as_ref().map(|r| r.read(cx).configs()).unwrap_or_default();
+                        self.native = crate::targets::native_config(t, path, &rel, "", configs);
+                        self.native.as_ref().map(|_| t.clone())
+                    }
+                    pick => pick.cloned().or(script),
+                }
             }
             _ => None,
         };
@@ -2033,15 +2055,18 @@ impl Tree {
                 }
             }
             RUN | DEBUG => {
-                let config = self.runnable.as_ref().zip(paths.first()).and_then(|(target, file)| {
-                    let rel = self
-                        .root
-                        .as_deref()
-                        .and_then(|r| file.strip_prefix(r).ok())
-                        .unwrap_or(file)
-                        .to_string_lossy()
-                        .into_owned();
-                    crate::targets::config(target, file, &rel)
+                let native = self.native.clone();
+                let config = native.or_else(|| {
+                    self.runnable.as_ref().zip(paths.first()).and_then(|(target, file)| {
+                        let rel = self
+                            .root
+                            .as_deref()
+                            .and_then(|r| file.strip_prefix(r).ok())
+                            .unwrap_or(file)
+                            .to_string_lossy()
+                            .into_owned();
+                        crate::targets::config(target, file, &rel)
+                    })
                 });
                 match config {
                     Some(config) if command == RUN => cx.emit(TreeEvent::Run(Box::new(config))),

@@ -1046,10 +1046,85 @@ fn csharp(text: &str) -> Vec<Target> {
     out
 }
 
+fn cpp(text: &str) -> Vec<Target> {
+    let mut out: Vec<Target> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| is_c_main(l))
+        .map(|(row, _)| Target { row: row as u32, kind: Kind::Main, name: "main".into(), path: Vec::new() })
+        .collect();
+    out.extend(crate::cpptests::declarations(text).into_iter().map(|t| Target {
+        row: t.line,
+        kind: Kind::Test,
+        name: t.path.join("."),
+        path: t.path,
+    }));
+    out.sort_by_key(|t| t.row);
+    out
+}
+
+/// `int main(` / `void main(` at the start of a line (web: `standaloneTargets`).
+fn is_c_main(line: &str) -> bool {
+    let t = line.trim_start();
+    let Some(after) = t.strip_prefix("int").or_else(|| t.strip_prefix("void")) else { return false };
+    let rest = after.trim_start();
+    rest.len() < after.len() && rest.strip_prefix("main").is_some_and(|r| r.trim_start().starts_with('('))
+}
+
+/// A C or C++ source file, whose targets run through the CMake target that builds it.
+pub fn is_native(path: &Path) -> bool {
+    matches!(path.extension().and_then(|e| e.to_str()), Some("c" | "cc" | "cpp" | "cxx" | "c++"))
+}
+
+/// Whether a CMake target's `cmakeSources` (canonical absolute paths, one per line) list `file`.
+fn builds(config: &RunConfig, file: &Path, canonical: &Option<std::path::PathBuf>) -> bool {
+    let Some(sources) = config.extras.params.get("cmakeSources") else { return false };
+    let file = file.to_string_lossy().replace('\\', "/");
+    let canonical = canonical.as_ref().map(|c| c.to_string_lossy().replace('\\', "/"));
+    sources.lines().any(|s| s == file || canonical.as_deref() == Some(s))
+}
+
+/// The CMake target that runs a C / C++ `kind` of `file` (web: `cmakeTargets`, `cppTestExecutable`): for a test, the
+/// GoogleTest, Catch2 or doctest executable built from it; for `main`, its application.
+pub fn native_owner<'a>(kind: Kind, file: &Path, configs: &'a [RunConfig]) -> Option<&'a RunConfig> {
+    let canonical = file.canonicalize().ok().filter(|c| c != file);
+    let mut owners = configs.iter().filter(|c| builds(c, file, &canonical));
+    match kind {
+        Kind::Test => owners.find(|c| {
+            c.extras
+                .test_runner
+                .as_deref()
+                .and_then(crate::cpptests::CppFramework::from_runner)
+                .is_some_and(|f| f != crate::cpptests::CppFramework::Ctest)
+        }),
+        _ => {
+            let owners: Vec<&RunConfig> = owners.collect();
+            owners.iter().find(|c| !c.is_test).or(owners.first()).copied()
+        }
+    }
+}
+
+/// The configuration that runs a C / C++ target (web: `cppTestProduction`): the CMake target, for a test with its
+/// framework's filter for the declaration on `line`.
+pub fn native_config(target: &Target, file: &Path, rel: &str, line: &str, configs: &[RunConfig]) -> Option<RunConfig> {
+    let owner = native_owner(target.kind, file, configs)?;
+    if target.kind != Kind::Test {
+        return Some(owner.clone());
+    }
+    let framework = crate::cpptests::CppFramework::from_runner(owner.extras.test_runner.as_deref()?)?;
+    let test = crate::cpptests::declarations(line).into_iter().next()?;
+    let mut config = owner.clone();
+    config.id = format!("context:target:{}:{rel}:{}", owner.id, test.path.join("/"));
+    config.name = target.name.clone();
+    config.args.extend(crate::cpptests::filter(framework, &test));
+    config.detected = true;
+    Some(config)
+}
+
 /// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
 /// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {
-    if is_rake_file(&path.to_string_lossy()) {
+    if is_rake_file(&path.to_string_lossy()) || is_native(path) {
         return true;
     }
     if path.extension().is_none() {
@@ -1132,6 +1207,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("cs") => csharp(text),
         Some("http" | "rest") => http(text),
         Some("swift") => crate::swift::targets(text, rel),
+        Some("c" | "cc" | "cpp" | "cxx" | "c++") => cpp(text),
         _ => Vec::new(),
     }
 }
@@ -2254,5 +2330,76 @@ end
         assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("rspec", "bundle", true));
         assert_eq!(c.args, ["exec", "rspec", "spec/book_spec.rb:13"]);
         assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+    }
+
+    fn cmake_target(id: &str, runner: Option<&str>, sources: &[&str]) -> RunConfig {
+        let mut extras = ide_run::RunExtras { test_runner: runner.map(Into::into), ..Default::default() };
+        extras.params.insert("cmakeSources".into(), sources.join("\n"));
+        RunConfig {
+            id: id.into(),
+            name: id.rsplit(':').next().unwrap_or(id).into(),
+            kind: "cmake-application".into(),
+            command: format!("/p/build/{id}"),
+            args: vec!["--verbose".into()],
+            cwd: None,
+            env: Default::default(),
+            detected: true,
+            is_test: runner.is_some(),
+            debug_adapter: Some("lldb-dap".into()),
+            allow_parallel: false,
+            extras,
+        }
+    }
+
+    #[test]
+    fn c_and_cpp_find_main_and_the_tests_of_each_framework() {
+        let text = "#include <gtest/gtest.h>\n\nint main(int argc, char** argv) {}\nvoid  main ()\nint mainly() {}\nstatic int main_(void);\nTEST(Math, Adds) {}\nTEST_F(Fix, Works) {}\nTEST_CASE(\"a, b\", \"[x]\") {}\n";
+        let found = find("/p/src/t.cpp", text);
+        let rows: Vec<(u32, Kind, String)> = found.iter().map(|t| (t.row, t.kind, t.name.clone())).collect();
+        assert_eq!(
+            rows,
+            [
+                (2, Kind::Main, "main".into()),
+                (3, Kind::Main, "main".into()),
+                (6, Kind::Test, "Math.Adds".into()),
+                (7, Kind::Test, "Fix.Works".into()),
+                (8, Kind::Test, "a, b".into())
+            ]
+        );
+        assert_eq!(found[2].path, ["Math", "Adds"]);
+        assert_eq!(find("/p/a.c", "int main(void) {}\n").len(), 1);
+        assert!(has_language(Path::new("/p/a.cc")) && !has_language(Path::new("/p/a.h")));
+        // C / C++ targets run through the CMake target that builds the file, never on their own.
+        assert!(config(&found[0], Path::new("/p/src/t.cpp"), "src/t.cpp").is_none());
+    }
+
+    #[test]
+    fn a_cpp_target_runs_its_cmake_target_and_a_test_adds_its_filter() {
+        let configs = [
+            cmake_target("cmake:app", None, &["/p/src/main.cpp", "/p/src/shapes.cpp"]),
+            cmake_target("cmake:gt", Some("gtest"), &["/p/tests/gt.cpp", "/p/src/shapes.cpp"]),
+            cmake_target("cmake:ct", Some("catch2"), &["/p/tests/ct.cpp"]),
+        ];
+        let main = find("/p/src/main.cpp", "int main() {}\n").remove(0);
+        let run = native_config(&main, Path::new("/p/src/main.cpp"), "src/main.cpp", "", &configs).unwrap();
+        assert_eq!((run.id.as_str(), run.args.as_slice()), ("cmake:app", &["--verbose".to_owned()][..]));
+        assert!(native_owner(Kind::Main, Path::new("/p/src/other.cpp"), &configs).is_none());
+
+        let line = "TEST_P(Param, Works) {";
+        let test = find("/p/tests/gt.cpp", line).remove(0);
+        let run = native_config(&test, Path::new("/p/tests/gt.cpp"), "tests/gt.cpp", line, &configs).unwrap();
+        assert_eq!(run.args, ["--verbose", "--gtest_filter=*Param.Works/*"]);
+        assert_eq!(
+            (run.id.as_str(), run.name.as_str()),
+            ("context:target:cmake:gt:tests/gt.cpp:Param/Works", "Param.Works")
+        );
+        assert!(run.is_test && run.detected && run.command == "/p/build/cmake:gt");
+
+        let line = "TEST_CASE(\"adds, with [brackets]\") {";
+        let test = find("/p/tests/ct.cpp", line).remove(0);
+        let run = native_config(&test, Path::new("/p/tests/ct.cpp"), "tests/ct.cpp", line, &configs).unwrap();
+        assert_eq!(run.args.last().unwrap(), "adds\\, with \\[brackets\\]");
+        // A test declared in a file no test executable builds has nothing to run.
+        assert!(native_owner(Kind::Test, Path::new("/p/src/main.cpp"), &configs).is_none());
     }
 }

@@ -709,3 +709,84 @@ fn googletest_catch2_and_ctest_runs_fill_the_test_tree_and_rerun_the_failed_test
     let skipped = panel.read_with(&rig.cx, |p, _| p.counts().skipped);
     assert_eq!(skipped, 1, "Math.Skips");
 }
+
+fn click(rig: &mut Rig, selector: &'static str) {
+    rig.cx.update(|window, cx| _ = window.draw(cx));
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
+    rig.cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
+    rig.cx.run_until_parked();
+}
+
+fn wait_icon(rig: &mut Rig, view: &Entity<DocView>, row: u32) {
+    let v = view.clone();
+    until(rig, &format!("the play icon of line {}", row + 1), move |cx| {
+        cx.update(|window, _| window.refresh());
+        v.read_with(cx, |v, _| v.decor.marks.nth(row, 0).is_some())
+    });
+}
+
+const APP_CMAKE: &[u8] = b"add_executable(app main.cpp)\n";
+const OTHER: &[u8] = b"#include <cstdio>\n\nint main() { return 0; }\n";
+
+#[gpui_kit::test]
+#[ignore = "needs cmake, a C++ compiler, GoogleTest and Catch2"]
+fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_green(cx: &mut TestAppContext) {
+    let cmake = [TESTS_CMAKE, APP_CMAKE].concat();
+    let files: &[(&str, &[u8])] =
+        &[("CMakeLists.txt", &cmake), ("gt.cpp", GT), ("ct.cpp", CT), ("main.cpp", MAIN), ("other.cpp", OTHER)];
+    let mut rig = cmake_project(cx, files);
+    let root = rig.project().canonicalize().unwrap();
+    let app = wait_config(&mut rig, "cmake-application", "app");
+    wait_config(&mut rig, "cmake-application", "gt");
+
+    // A TEST runs its executable with the filter of that test only, and its icon turns green.
+    let view = open_focused(&mut rig, &root.join("gt.cpp"));
+    wait_icon(&mut rig, &view, 2);
+    let look = |rig: &Rig, row| rig.cx.read(|cx| view.read(cx).decor.marks.run_look(row, cx).0);
+    assert_eq!(look(&rig, 2), ide_gpui::icons::GUTTER_RUN);
+    assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.nth(4, 0).is_some() && v.decor.marks.nth(9, 0).is_some()));
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 2, 0, cx)));
+    click(&mut rig, "run-item");
+    let run = run(&rig);
+    let r = run.clone();
+    until(&mut rig, "Math.Adds to end", move |cx| {
+        r.read_with(cx, |r, _| {
+            (0..r.tab_count()).any(|t| r.tab_name(t) == Some("Math.Adds") && r.exit_code(t).is_some())
+        })
+    });
+    let tab = run.read_with(&rig.cx, |r, _| (0..r.tab_count()).find(|&t| r.tab_name(t) == Some("Math.Adds"))).unwrap();
+    let text = run_text(&rig, tab);
+    assert!(text.contains("--gtest_filter=Math.Adds"), "{text}");
+    assert!(text.contains("[ RUN      ] Math.Adds") && !text.contains("Math.Fails"), "{text}");
+    let v = view.clone();
+    until(&mut rig, "the green icon", move |cx| {
+        v.read_with(cx, |v, cx| v.decor.marks.run_look(2, cx).0 == ide_gpui::icons::GUTTER_RUN_PASSED)
+    });
+    assert_eq!(look(&rig, 4), ide_gpui::icons::GUTTER_RUN, "the other tests did not run");
+
+    // Catch2: the test's escaped spec.
+    let view = open_focused(&mut rig, &root.join("ct.cpp"));
+    wait_icon(&mut rig, &view, 2);
+    let config = rig.cx.read(|cx| {
+        let v = view.read(cx);
+        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
+        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+    });
+    assert_eq!(config.args.last().map(String::as_str), Some("adds\\, with \\[brackets\\]"));
+
+    // main runs its CMake application; a file no target builds has no icon.
+    let view = open_focused(&mut rig, &root.join("main.cpp"));
+    wait_icon(&mut rig, &view, 2);
+    let config = rig.cx.read(|cx| {
+        let v = view.read(cx);
+        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
+        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+    });
+    assert_eq!(config, app);
+    let view = open_focused(&mut rig, &root.join("other.cpp"));
+    for _ in 0..20 {
+        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        rig.cx.run_until_parked();
+    }
+    assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.nth(2, 0).is_none()), "other.cpp is in no target");
+}

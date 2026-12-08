@@ -342,8 +342,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         let s = view.state.read(cx);
         (s.row_bounds(row as usize)?, s.input_bounds())
     };
-    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
-    let config = crate::targets::config(&target, &view.path, &rel.to_string_lossy())?;
+    let config = crate::decor::target_config(view, row, &target, cx)?;
     let p = *theme::palette(cx);
     #[derive(Clone, Copy)]
     enum How {
@@ -355,6 +354,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     let item = |id: &'static str, label: String, how: How, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .px_2()
             .py_1()
             .rounded(metrics::control_radius())
