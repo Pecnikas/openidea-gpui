@@ -220,6 +220,17 @@ impl AgentRig {
         });
     }
 
+    /// Clicks `selector` until `done` holds (a row that is still settling can move under the pointer).
+    pub fn click_until(&mut self, selector: &str, what: &str, mut done: impl FnMut(&AgentPanel) -> bool) {
+        for _ in 0..5 {
+            click(&mut self.rig.cx, selector);
+            if self.read(|p, _| done(p)) {
+                return;
+            }
+        }
+        panic!("clicking {selector} gave {what}");
+    }
+
     /// Starts a new task with `text` from the task list and waits for its turn to end; its id.
     pub fn new_task(&mut self, text: &str) -> String {
         self.update(|p, _, cx| p.select(None, cx));

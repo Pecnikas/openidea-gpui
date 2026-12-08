@@ -480,7 +480,8 @@ fn a_worktree_task_starts_from_the_chosen_branch(cx: &mut TestAppContext) {
     a.wait("the agent's settings", |p| p.catalog.is_some());
     click(a.cx(), "agent-isolation");
     a.wait("the branches", |p| p.branches.as_ref().is_some_and(|b| b.len() == 2));
-    click(a.cx(), "agent-base");
+    // Late settings of the agent can still re-flow the wrapping row under the pointer.
+    a.click_until("agent-base", "the branch picker", |p| p.picker == Some(ide_gpui::agent::Picker::Branch));
     click(a.cx(), "agent-branch-feature");
     assert_eq!(a.read(|p, _| p.base.clone()), Some("feature".into()));
     a.turn("echo in a worktree");
