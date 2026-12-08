@@ -1200,11 +1200,17 @@ fn http(text: &str) -> Vec<Target> {
         .collect()
 }
 
+/// `rel` with `/` separators: the layouts targets are found by are written with them, also on Windows.
+fn slashes(rel: &str) -> std::borrow::Cow<'_, str> {
+    if rel.contains('\\') { rel.replace('\\', "/").into() } else { rel.into() }
+}
+
 /// The targets of `text`, a file at `rel` (relative to the project); empty for languages without any.
 pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if text.len() > MAX_SCAN {
         return Vec::new();
     }
+    let rel = &*slashes(rel);
     if is_rake_file(rel) {
         return rake(text);
     }
@@ -1578,6 +1584,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 
 /// [`config`] where a Python file's classification reads `text` (the open buffer) instead of the saved file.
 pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
+    let rel = &*slashes(rel);
     if target.kind == Kind::Generate {
         return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
     }
@@ -1990,6 +1997,20 @@ criterion_main!(benches);
         assert_eq!(args(&found[2]), ["bench", "--bench", "fib"]);
         assert_eq!(title(&found[2]), "Run benchmarks of 'fib'");
         assert!(config(&found[2], file, "benches/fib.rs").unwrap().is_test && debuggable(&found[2]));
+    }
+
+    #[test]
+    fn rust_targets_of_windows_paths() {
+        let doc = "/// ```\n/// f();\n/// ```\npub fn f() {}\n";
+        let found = find("src\\lib.rs", doc);
+        assert_eq!(found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["f (line 1)"]);
+        let found = find("benches\\speed.rs", "criterion_main!(benches);\n");
+        assert_eq!(found[0].name, "speed");
+        let file = Path::new("C:\\work\\app\\benches\\speed.rs");
+        // The package (`-p`) comes from the folders above `file`, which a Linux test cannot have.
+        let args = config(&found[0], file, "benches\\speed.rs").unwrap().args;
+        assert!(args[0] == "bench" && args.ends_with(&["--bench".to_owned(), "speed".to_owned()]), "{args:?}");
+        assert!(find("src\\main.rs", doc).is_empty());
     }
 
     #[test]
