@@ -545,7 +545,7 @@ pub fn click(view: &mut DocView, position: Point<Pixels>, window: &mut Window, c
 pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window, cx: &mut Context<DocView>) {
     match lens.command.as_str() {
         "rust-analyzer.runSingle" | "rust-analyzer.debugSingle" => {
-            let Some(config) = line_config(view, lens.at.line, cx) else {
+            let Some(config) = line_config(view, lens.at.line, runs_doctest(&lens.arguments), cx) else {
                 return view.say(
                     crate::prompt::Level::Info,
                     format!("Nothing to run at line {}", lens.at.line + 1),
@@ -577,7 +577,7 @@ pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window
 }
 
 /// The run configuration of the gutter's play icon on the declaration at `line`.
-fn line_config(view: &DocView, line: u32, cx: &App) -> Option<ide_run::RunConfig> {
+fn line_config(view: &DocView, line: u32, doctest: bool, cx: &App) -> Option<ide_run::RunConfig> {
     let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
     let rel = rel.to_string_lossy();
     let text = view.state.read(cx).text().clone();
@@ -586,13 +586,32 @@ fn line_config(view: &DocView, line: u32, cx: &App) -> Option<ide_run::RunConfig
         line as usize,
     );
     let found = crate::targets::find(&rel, &text.to_string());
-    let target = found.iter().find(|t| (start as u32..=line).contains(&t.row))?;
+    let target = lens_target(&found, start as u32, line, doctest)?;
     crate::targets::config(target, &view.path, &rel)
+}
+
+/// The target a Run lens on the declaration at `line` (its attributes and docs from `start`) means: a doctest only
+/// when the lens runs one (`doctest`, from rust-analyzer's runnable), else the declaration's own target.
+fn lens_target(
+    found: &[crate::targets::Target],
+    start: u32,
+    line: u32,
+    doctest: bool,
+) -> Option<&crate::targets::Target> {
+    let mut near = found.iter().filter(|t| (start..=line).contains(&t.row));
+    let wanted = |t: &&crate::targets::Target| (t.kind == crate::targets::Kind::Doctest) == doctest;
+    near.clone().find(|t| t.row == line && wanted(t)).or_else(|| near.find(wanted))
+}
+
+/// Whether a rust-analyzer runnable (a `runSingle` / `debugSingle` argument) runs a doctest.
+fn runs_doctest(arguments: &[serde_json::Value]) -> bool {
+    let cargo_args = arguments.first().and_then(|r| r.get("args")?.get("cargoArgs")?.as_array());
+    cargo_args.is_some_and(|args| args.iter().any(|a| a == "--doc"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{author_label, day, declaration_start, server_lenses, usages_label};
+    use super::{author_label, day, declaration_start, lens_target, runs_doctest, server_lenses, usages_label};
     use ide_core::{Pos, Range};
     use ide_lsp::types::{CodeLens, Command};
     use ide_vcs::BlameLine;
@@ -603,6 +622,20 @@ mod tests {
         let line = |n: usize| lines[n].to_string();
         assert_eq!(declaration_start(line, 5), 2);
         assert_eq!(declaration_start(line, 0), 0);
+    }
+
+    #[test]
+    fn a_run_lens_runs_the_declaration_s_target_unless_it_runs_a_doctest() {
+        let text = "/// ```\n/// assert!(true);\n/// ```\n#[test]\nfn checks() {}\n";
+        let found = crate::targets::find("src/lib.rs", text);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let kind = |doctest| lens_target(&found, 0, 4, doctest).map(|t| t.kind);
+        assert_eq!(kind(false), Some(crate::targets::Kind::Test));
+        assert_eq!(kind(true), Some(crate::targets::Kind::Doctest));
+        let runnable = |args: serde_json::Value| vec![serde_json::json!({ "kind": "cargo", "args": args })];
+        assert!(runs_doctest(&runnable(serde_json::json!({ "cargoArgs": ["test", "--doc", "--package", "app"] }))));
+        assert!(!runs_doctest(&runnable(serde_json::json!({ "cargoArgs": ["test", "--package", "app", "--lib"] }))));
+        assert!(!runs_doctest(&[]));
     }
 
     #[test]
