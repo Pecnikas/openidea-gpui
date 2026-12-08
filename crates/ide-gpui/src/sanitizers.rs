@@ -179,6 +179,9 @@ fn clean_title(sanitizer: Sanitizer, text: &str) -> String {
     }
 }
 
+/// The most output of an unfinished line that is kept: a longer one drops its oldest bytes.
+const MAX_PENDING: usize = 64 * 1024;
+
 /// The reports found in a run's output so far.
 #[derive(Debug, Default)]
 pub struct Reports {
@@ -205,6 +208,10 @@ impl Reports {
         while let Some(at) = self.pending.find('\n') {
             let line: String = self.pending.drain(..=at).collect();
             changed |= self.line(&ANSI.replace_all(line.trim_end_matches(['\n', '\r']), ""));
+        }
+        if let Some(over) = self.pending.len().checked_sub(MAX_PENDING) {
+            let cut = (over..=self.pending.len()).find(|&i| self.pending.is_char_boundary(i)).unwrap_or(0);
+            self.pending.drain(..cut);
         }
         changed
     }
@@ -297,10 +304,15 @@ impl Reports {
 
 pub type Feed = Arc<Mutex<Reports>>;
 
+/// Whether a run of `config` can print sanitizer reports: a C/C++ application or a CTest run.
+pub fn watches(config: &RunConfig) -> bool {
+    matches!(config.kind.as_str(), "cmake-application" | "meson-application" | "ctest")
+}
+
 /// A C/C++ configuration's run: the sanitizer options that keep reports symbolised, with a stack trace for
 /// UndefinedBehaviorSanitizer, unless the configuration or the IDE's environment sets them.
 pub fn with_defaults(mut config: RunConfig) -> RunConfig {
-    if !matches!(config.kind.as_str(), "cmake-application" | "meson-application" | "ctest") {
+    if !watches(&config) {
         return config;
     }
     for (name, value) in [("ASAN_OPTIONS", "symbolize=1"), ("UBSAN_OPTIONS", "print_stacktrace=1")] {
@@ -629,6 +641,16 @@ mod tests {
         r.push(text);
         r.finish();
         r.reports
+    }
+
+    #[test]
+    fn an_endless_line_keeps_only_its_last_bytes() {
+        let mut r = Reports::new(None, None);
+        for _ in 0..100 {
+            r.push(&"é".repeat(2000));
+        }
+        assert!(r.pending.len() <= MAX_PENDING);
+        assert!(r.pending.len() > MAX_PENDING - 4);
     }
 
     fn titles(report: &Report) -> Vec<&str> {

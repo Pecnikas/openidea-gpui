@@ -1252,6 +1252,7 @@ impl Run {
     fn launch_on(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
         let config = sanitizers::with_defaults(testtree::with_reporting(config));
         let pty = config.extras.emulate_terminal;
+        let watch_sanitizers = sanitizers::watches(&config);
         let id = Rc::new(Cell::new(None::<RunId>));
         let (sink, feed) = pipe();
         let cwd = config.cwd.clone().map(|p| p.0);
@@ -1349,7 +1350,8 @@ impl Run {
                     OutputChunk::Stderr { text } => Some(text),
                     OutputChunk::Stdout { text } if pty => Some(text),
                     _ => None,
-                };
+                }
+                .filter(|_| watch_sanitizers);
                 if report_text.is_some_and(|text| san.0.lock().unwrap().push(text)) {
                     san.1.wake();
                 }
