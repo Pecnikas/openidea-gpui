@@ -470,11 +470,41 @@ pub(crate) fn create_with(
     }
     write_files(def, &values, &project)?;
     write_settings(def, &values, &project)?;
-    for step in def.after.iter().filter(|s| s.applies(&values)) {
+    if cancel.is_cancelled() {
+        return Err(IdeError::cancelled());
+    }
+    // The `after` steps run in the project's own folder: a virtual environment or an installed tool
+    // records its absolute path (`bin/activate`, script shebangs), which the staging folder would leave stale.
+    let was_empty_folder = target.exists();
+    if was_empty_folder {
+        std::fs::remove_dir(&target)?;
+    }
+    std::fs::rename(&project, &target)?;
+    let finished = finish(def, req, &values, &target, &search, cancel, emit);
+    if finished.is_err() {
+        let _ = std::fs::remove_dir_all(&target);
+        if was_empty_folder {
+            let _ = std::fs::create_dir(&target);
+        }
+    }
+    finished.map(|()| target)
+}
+
+/// The `after` steps and the Git repository, in the project's final folder.
+fn finish(
+    def: &Def,
+    req: &CreateRequest,
+    values: &Values,
+    project: &Path,
+    search: &OsString,
+    cancel: &CancellationToken,
+    emit: Emit,
+) -> IdeResult<()> {
+    for step in def.after.iter().filter(|s| s.applies(values)) {
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
-        run_step(step, &values, &project, &search, cancel, emit)?;
+        run_step(step, values, project, search, cancel, emit)?;
     }
     let git_dir = project.join(".git");
     if !(req.git && def.git) && git_dir.is_dir() {
@@ -482,18 +512,14 @@ pub(crate) fn create_with(
         std::fs::remove_dir_all(&git_dir)?;
     } else if req.git && def.git && !git_dir.exists() {
         emit(ScaffoldEvent::Step { text: "Creating Git repository".into() });
-        if let Err(e) = ide_vcs::init(&project) {
+        if let Err(e) = ide_vcs::init(project) {
             emit(ScaffoldEvent::Line { text: e.message.clone() });
         }
     }
     if cancel.is_cancelled() {
         return Err(IdeError::cancelled());
     }
-    if target.exists() {
-        std::fs::remove_dir(&target)?;
-    }
-    std::fs::rename(&project, &target)?;
-    Ok(target)
+    Ok(())
 }
 
 #[cfg(test)]
