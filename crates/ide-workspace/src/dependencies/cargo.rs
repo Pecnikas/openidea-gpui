@@ -315,6 +315,12 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
     }
     let brace = opened.find('{')?;
     let inline = &line[brace..];
+    let own_source = |kv: &str| {
+        kv.split_once('=').is_some_and(|(k, _)| matches!(k.trim(), "registry" | "registry-index" | "git" | "path" | "workspace"))
+    };
+    if inline.split([',', '{', '}']).any(own_source) {
+        return None;
+    }
     let package = string_value(inline, "package").unwrap_or(key);
     if key_of(opened).as_deref() == Some("version") {
         return Some(version_spot(start, package));
