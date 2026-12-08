@@ -297,6 +297,152 @@ fn php(text: &str) -> Vec<Target> {
     out
 }
 
+/// The value of a Ruby string literal or the name of a constant, the way RSpec turns a `describe` argument into a
+/// description; `None` for anything else (a hash, a variable, an interpolation).
+fn rspec_arg(arg: &str) -> Option<String> {
+    let arg = arg.trim();
+    if let Some(q) = arg.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        let body = arg[1..].strip_suffix(q)?;
+        if q == '"' && body.contains("#{") {
+            return None;
+        }
+        let mut out = String::new();
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            match (c, q) {
+                ('\\', _) => out.extend(chars.next()),
+                _ => out.push(c),
+            }
+        }
+        return Some(out);
+    }
+    let constant = arg.starts_with(|c: char| c.is_ascii_uppercase())
+        && arg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':');
+    constant.then(|| arg.to_owned())
+}
+
+/// The arguments of a call up to its block (`do` or `{`), split at the commas outside strings and brackets.
+fn call_args(rest: &str) -> Vec<String> {
+    let (mut args, mut current, mut depth, mut quote) = (Vec::new(), String::new(), 0i32, None::<char>);
+    let mut chars = rest.trim_start().strip_prefix('(').map_or(rest.trim_start(), |r| r).chars().peekable();
+    let mut escaped = false;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            current.push(c);
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, c) if c == q => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                current.push(c);
+            }
+            '(' | '[' => {
+                depth += 1;
+                current.push(c);
+            }
+            ')' | ']' if depth == 0 => break,
+            ')' | ']' => {
+                depth -= 1;
+                current.push(c);
+            }
+            '{' if depth == 0 => break,
+            ',' if depth == 0 => args.push(std::mem::take(&mut current)),
+            '#' if depth == 0 => break,
+            c => current.push(c),
+        }
+        if depth == 0
+            && (current.ends_with(" do") || current == "do")
+            && chars.peek().is_none_or(|c| c.is_whitespace() || *c == '|')
+        {
+            current.truncate(current.len() - 2);
+            break;
+        }
+    }
+    args.push(current);
+    args.into_iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect()
+}
+
+/// RSpec example groups (`describe`, `context`, `feature`) and examples (`it`, `specify`, `example`, `scenario`, and
+/// their `x`/`f` forms), named as RSpec names them in its results.
+fn rspec(text: &str) -> Vec<Target> {
+    const GROUPS: [&str; 10] = [
+        "describe",
+        "context",
+        "feature",
+        "example_group",
+        "xdescribe",
+        "xcontext",
+        "xfeature",
+        "fdescribe",
+        "fcontext",
+        "ffeature",
+    ];
+    const EXAMPLES: [&str; 11] = [
+        "it",
+        "specify",
+        "example",
+        "scenario",
+        "xit",
+        "xspecify",
+        "xexample",
+        "xscenario",
+        "fit",
+        "fspecify",
+        "fexample",
+    ];
+    let mut groups: Vec<(usize, String)> = Vec::new();
+    let mut out = Vec::new();
+    for (row, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = indent_of(line);
+        while groups.last().is_some_and(|g| g.0 >= indent) {
+            groups.pop();
+        }
+        let t = t.strip_prefix("RSpec.").or_else(|| t.strip_prefix("::RSpec.")).unwrap_or(t);
+        let word: String = t.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let rest = &t[word.len()..];
+        if !(rest.is_empty() || rest.starts_with([' ', '(', '{'])) {
+            continue;
+        }
+        let block = rest.contains(" do") || rest.trim_end().ends_with("do") || rest.contains('{');
+        if GROUPS.contains(&word.as_str()) && block {
+            let parts: Vec<String> = call_args(rest).iter().map_while(|a| rspec_arg(a)).collect();
+            if groups.is_empty() && parts.is_empty() {
+                continue;
+            }
+            groups.push((indent, parts.join(" ")));
+            let path: Vec<String> = groups.iter().map(|g| g.1.clone()).collect();
+            out.push(Target {
+                row: row as u32,
+                kind: Kind::Suite,
+                name: crate::testtree::rspec_description(&path),
+                path,
+            });
+        } else if EXAMPLES.contains(&word.as_str()) && block && !groups.is_empty() {
+            let description = call_args(rest).first().and_then(|a| rspec_arg(a));
+            let mut path: Vec<String> = groups.iter().map(|g| g.1.clone()).collect();
+            // An example without a description is named by RSpec after it has run: the line identifies it.
+            path.push(description.unwrap_or_else(|| format!("example at line {}", row + 1)));
+            out.push(Target {
+                row: row as u32,
+                kind: Kind::Test,
+                name: crate::testtree::rspec_description(&path),
+                path,
+            });
+        }
+    }
+    out
+}
+
 /// `#!/usr/bin/env ruby`, `#!/usr/bin/ruby -w` on the first line.
 fn ruby_shebang(text: &str) -> bool {
     text.lines().next().is_some_and(|l| {
@@ -328,6 +474,10 @@ fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str,
     if target.kind == Kind::Main {
         let (command, args) = tool("ruby", vec![rel]);
         return Some(("ruby", command, args, false, root.to_path_buf()));
+    }
+    if rel.ends_with("_spec.rb") {
+        let (command, args) = tool("rspec", vec![format!("{rel}:{}", target.row + 1)]);
+        return Some(("rspec", command, args, true, root.to_path_buf()));
     }
     let full = target.path.first()?;
     let module = || {
@@ -588,6 +738,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("py") => python(text),
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") if js_is_test_file(rel) => js(text),
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
+        Some("rb") if rel.ends_with("_spec.rb") => rspec(text),
         Some("rb")
             if rel.ends_with("_test.rb")
                 || rel.contains("test_")
@@ -1198,4 +1349,63 @@ mod tests {
         assert_eq!(find("tools/report.rb", "#!/usr/bin/ruby -w\n").len(), 1);
     }
 
+    #[test]
+    fn rspec_groups_and_examples_are_named_as_rspec_names_them() {
+        let text = r##"# frozen_string_literal: true
+
+require "spec_helper"
+
+RSpec.describe Shelf::Book do
+  subject(:book) { described_class.new("  Dune ", "Frank Herbert", 1965) }
+
+  it "strips the title" do
+    expect(book.title).to eq("Dune")
+  end
+
+  describe "#classic?" do
+    it 'is true after fifty years' do
+    end
+
+    it("is false for a new book") { expect(1).to eq(1) }
+  end
+
+  context "when \"quoted\"", :slow do
+    xit "is pending" do
+    end
+    it { is_expected.to be_a(Shelf::Book) }
+  end
+
+  describe Shelf::Library, "with books" do
+    specify "counts" do
+    end
+  end
+end
+"##;
+        let found = find("spec/book_spec.rb", text);
+        let got: Vec<(u32, Kind, String)> = found.iter().map(|t| (t.row, t.kind, t.name.clone())).collect();
+        assert_eq!(
+            got,
+            [
+                (4, Kind::Suite, "Shelf::Book".into()),
+                (7, Kind::Test, "Shelf::Book strips the title".into()),
+                (11, Kind::Suite, "Shelf::Book#classic?".into()),
+                (12, Kind::Test, "Shelf::Book#classic? is true after fifty years".into()),
+                (15, Kind::Test, "Shelf::Book#classic? is false for a new book".into()),
+                (18, Kind::Suite, "Shelf::Book when \"quoted\"".into()),
+                (19, Kind::Test, "Shelf::Book when \"quoted\" is pending".into()),
+                (21, Kind::Test, "Shelf::Book when \"quoted\" example at line 22".into()),
+                (24, Kind::Suite, "Shelf::Book Shelf::Library with books".into()),
+                (25, Kind::Test, "Shelf::Book Shelf::Library with books counts".into()),
+            ]
+        );
+        assert_eq!(found[3].path, ["Shelf::Book", "#classic?", "is true after fifty years"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("spec")).unwrap();
+        std::fs::write(dir.path().join("Gemfile"), "").unwrap();
+        let c = config(&found[3], &dir.path().join("spec/book_spec.rb"), "spec/book_spec.rb").unwrap();
+        assert_eq!((c.kind.as_str(), c.command.as_str(), c.is_test), ("rspec", "bundle", true));
+        assert_eq!(c.args, ["exec", "rspec", "spec/book_spec.rb:13"]);
+        assert_eq!(c.debug_adapter.as_deref(), Some("rdbg"));
+    }
 }

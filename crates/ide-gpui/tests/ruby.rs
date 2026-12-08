@@ -120,3 +120,41 @@ fn a_minitest_run_fills_the_tree_keeps_records_out_of_the_console_and_reruns_the
     rig.until("the new tree", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 0);
 }
+
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle with rspec"]
+fn an_rspec_run_nests_groups_and_reruns_the_failed_example_by_its_full_description(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+    let root = rig.project().canonicalize().unwrap();
+    let rspec = config("rspec", "bundle", &["exec", "rspec"], &root, true);
+    let (tab, out) = run_ended(&mut rig, testtree::with_reporting(rspec.clone()));
+    assert!(!out.contains(RECORD_MARK), "{out}");
+    assert!(out.contains("4 examples, 1 failure"), "RSpec's own output is kept: {out}");
+
+    let run = run(&rig);
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(tab).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let state = |path: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&names(path)));
+    assert_eq!(state(&["Shelf::Book", "#classic?", "is true after fifty years"]), Some(Passed));
+    let failing = ["Shelf::Book", "when OPENIDEA_FAIL is set", "fails on purpose"];
+    assert_eq!(state(&failing), Some(Failed));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (3, 1));
+
+    let failed = panel.read_with(&rig.cx, |p, _| p.failed());
+    assert_eq!(failed, [names(&failing)]);
+    let rerun = testtree::rerun_failed(&testtree::with_reporting(rspec), &failed).unwrap();
+    assert_eq!(rerun.args, ["exec", "rspec", "-e", "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"]);
+    let (_, out) = run_ended(&mut rig, rerun);
+    assert!(out.contains("1 example, 1 failure"), "only the failed example ran again: {out}");
+
+    // Without the variable the example is pending: a skipped node.
+    let mut quiet = config("rspec", "bundle", &["exec", "rspec", "spec/book_spec.rb"], &root, true);
+    quiet.env.clear();
+    let (tab, _) = run_ended(&mut rig, testtree::with_reporting(quiet));
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(tab).cloned().expect("a test tree"));
+    let p = panel.clone();
+    rig.until("the skipped example", move |cx| p.read_with(cx, |p, _| p.counts().skipped == 1));
+    assert!(panel.read_with(&rig.cx, |p, _| p.failed().is_empty() && p.state_of(&names(&failing)).is_none()));
+}

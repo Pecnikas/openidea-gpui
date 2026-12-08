@@ -414,7 +414,7 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 /// Minitest likewise (`TESTOPTS=-v` through Rake): the verbose lines are what a run without the host's reporter
 /// (a terminal, an old Minitest) is read from.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
-    if config.is_test && config.kind != "rspec" && framework_of(&config) == Some(Framework::Ruby) {
+    if config.is_test && !is_rspec(&config) && framework_of(&config) == Some(Framework::Ruby) {
         return ruby_verbose(config);
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
@@ -1443,8 +1443,52 @@ pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunCon
     Some(RunConfig { args, ..config.clone() })
 }
 
+/// RSpec's full description of an example from its path: a part starting with `#`, `.` or `::` follows the one
+/// before it without a space (`Shelf::Book#classic? is true`), as RSpec builds it.
+pub fn rspec_description(path: &[String]) -> String {
+    let mut out = String::new();
+    for part in path {
+        if !out.is_empty() && !(part.starts_with('#') || part.starts_with('.') || part.starts_with("::")) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// RSpec reruns its failed examples by their full descriptions (`-e`, which matches a part of one); the run's own
+/// example and line filters go, the files and folders stay. `rake spec` takes them in `SPEC_OPTS`, through a shell.
+fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    let names = unique(failed.iter().map(|p| rspec_description(p)));
+    if names.is_empty() {
+        return None;
+    }
+    if config.kind == "rake" {
+        let mut args: Vec<String> = config.args.iter().filter(|a| !a.starts_with("SPEC_OPTS=")).cloned().collect();
+        let opts = names.iter().map(|n| format!("-e {}", shell_quote(n))).collect::<Vec<_>>().join(" ");
+        args.push(format!("SPEC_OPTS={opts}"));
+        return Some(args);
+    }
+    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb(:\d+)+$|\.rb\[[\d:,]+\]$").unwrap());
+    let mut args = drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]);
+    args.retain(|a| !LOCATION.is_match(a));
+    args.extend(names.into_iter().flat_map(|n| ["-e".to_owned(), n]));
+    Some(args)
+}
+
+fn is_rspec(config: &RunConfig) -> bool {
+    config.kind == "rspec" || (config.kind == "rake" && config.args.iter().any(|a| a == "spec" || a.ends_with(":spec")))
+}
+
 /// Minitest's `--name=` (one argument: rake's loader would `require` the value of `-n x`), through `TESTOPTS=` for Rake.
 fn ruby_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    if is_rspec(config) {
+        return rspec_args(config, failed);
+    }
     let tests = unique(failed.iter().filter(|p| p.len() == 2).map(|p| escape_regex(&format!("{}#{}", p[0], p[1]))));
     // One test is named exactly (`Class#test_x`), unless its name needs escaping.
     if tests.is_empty() {
@@ -2531,5 +2575,53 @@ RuntimeError: boom
         );
         let one = rerun_failed(&cfg("rake", "rake", &["test"]), &[vec!["A::BTest".into(), "test_x".into()]]).unwrap();
         assert_eq!(one.args, ["test", "TESTOPTS=--name=A::BTest#test_x"]);
+    }
+
+    const RSPEC_RECORDS: &str = r##"@@OPENIDEA@@{"t":"group","p":["Shelf::Book"],"f":"/p/spec/book_spec.rb","l":5}
+@@OPENIDEA@@{"t":"start","p":["Shelf::Book","strips the title"],"f":"/p/spec/book_spec.rb","l":8}
+.@@OPENIDEA@@{"t":"result","p":["Shelf::Book","strips the title"],"s":"passed","d":0.000391046,"m":"","f":"/p/spec/book_spec.rb","l":8}
+@@OPENIDEA@@{"t":"group","p":["Shelf::Book","#classic?"],"f":"/p/spec/book_spec.rb","l":12}
+@@OPENIDEA@@{"t":"start","p":["Shelf::Book","#classic?","is true after fifty years"],"f":"/p/spec/book_spec.rb","l":13}
+.@@OPENIDEA@@{"t":"result","p":["Shelf::Book","#classic?","is true after fifty years"],"s":"passed","d":0.000228483,"m":"","f":"/p/spec/book_spec.rb","l":13}
+@@OPENIDEA@@{"t":"group","p":["Shelf::Book","when OPENIDEA_FAIL is set"],"f":"/p/spec/book_spec.rb","l":22}
+@@OPENIDEA@@{"t":"start","p":["Shelf::Book","when OPENIDEA_FAIL is set","fails on purpose"],"f":"/p/spec/book_spec.rb","l":23}
+F@@OPENIDEA@@{"t":"result","p":["Shelf::Book","when OPENIDEA_FAIL is set","fails on purpose"],"s":"failed","d":0.004815414,"m":"expected: \"Dune\"\n     got: \"Dune by Frank Herbert (1965)\"\n\n(compared using ==)\n","f":"/p/spec/book_spec.rb","l":23,"af":"/p/spec/book_spec.rb","al":25}
+*@@OPENIDEA@@{"t":"result","p":["Shelf::Book","later"],"s":"skipped","d":0.0001,"m":"Temporarily skipped with xit","f":"/p/spec/book_spec.rb","l":30}
+
+Finished in 0.00801 seconds (files took 0.05938 seconds to load)
+4 examples, 1 failure, 1 pending
+@@OPENIDEA@@{"t":"summary","runs":4,"passed":2,"failures":1,"errors":0,"skips":1,"d":0.008007272}
+"##;
+
+    #[test]
+    fn rspec_records_become_nested_groups_and_reruns_use_full_descriptions() {
+        let c = cfg("rspec", "bundle", &["exec", "rspec"]);
+        assert!(recognised(&c));
+        assert_eq!(with_reporting(c.clone()).args, c.args, "RSpec runs keep their own format");
+        let r = parse(&c, RSPEC_RECORDS);
+        assert_eq!(own(&r, &["Shelf::Book", "strips the title"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["Shelf::Book", "#classic?", "is true after fifty years"]), Some(Status::Passed));
+        let failed = ["Shelf::Book", "when OPENIDEA_FAIL is set", "fails on purpose"];
+        assert_eq!(own(&r, &failed), Some(Status::Failed));
+        assert_eq!(own(&r, &["Shelf::Book", "later"]), Some(Status::Skipped));
+        assert_eq!(location(&r, &failed), Some(("/p/spec/book_spec.rb".into(), Some(25))));
+        assert_eq!(location(&r, &["Shelf::Book", "#classic?"]), Some(("/p/spec/book_spec.rb".into(), Some(12))));
+        assert_eq!(r.get(at(&r, &["Shelf::Book"]).unwrap()).unwrap().children.len(), 4);
+        assert_eq!(r.summary.map(|s| (s.0, s.1, s.2)), Some((2, 1, 1)));
+
+        assert_eq!(
+            rspec_description(&failed.map(String::from)),
+            "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"
+        );
+        assert_eq!(rspec_description(&["A".into(), "#b".into(), ".c".into(), "::D".into(), "e".into()]), "A#b.c::D e");
+        let narrowed = cfg("rspec", "rspec", &["--format", "d", "spec/book_spec.rb:13", "spec/models", "-e", "old"]);
+        assert_eq!(
+            rerun_args(&narrowed, &r),
+            ["--format", "d", "spec/models", "-e", "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"]
+        );
+        let rake = cfg("rake", "rake", &["spec"]);
+        let it = vec!["Shelf::Book".to_owned(), "it's done".to_owned()];
+        assert_eq!(rerun_failed(&rake, &[it]).unwrap().args, ["spec", "SPEC_OPTS=-e 'Shelf::Book it'\\''s done'"]);
+        assert_eq!(with_reporting(rake).args, ["spec"]);
     }
 }
