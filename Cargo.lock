@@ -6779,6 +6779,7 @@ dependencies = [
  "dirs 6.0.0",
  "futures",
  "gpui-kit",
+ "ide-android",
  "ide-build",
  "ide-core",
  "ide-dap",
