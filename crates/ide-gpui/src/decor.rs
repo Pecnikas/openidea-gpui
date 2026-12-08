@@ -386,9 +386,12 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     crate::lens::later(view, crate::lens::AFTER, cx);
 }
 
-fn rel_of(view: &DocView, cx: &App) -> String {
-    let _ = cx;
-    view.path.to_string_lossy().into_owned()
+fn rel_of(view: &DocView) -> String {
+    relative(&view.path, view.root.as_deref())
+}
+
+fn relative(path: &std::path::Path, root: Option<&std::path::Path>) -> String {
+    root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path).to_string_lossy().into_owned()
 }
 
 fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
@@ -399,7 +402,7 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         cx,
         delay,
         false,
-        |v, cx| (v.state.read(cx).text().clone(), rel_of(v, cx)),
+        |v, cx| (v.state.read(cx).text().clone(), rel_of(v)),
         |_, _, _, (text, rel)| async move { Ok(targets::find(&rel, &text.to_string())) },
         |v, found: Option<Vec<Target>>, cx| {
             let Some(found) = found else { return };
@@ -1133,6 +1136,15 @@ pub fn goto_problem(view: &mut DocView, forward: bool, window: &mut Window, cx: 
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn run_targets_are_found_by_the_path_inside_the_project() {
+        let rel = relative("/home/dev/src/demo/src/lib.rs".as_ref(), Some("/home/dev/src/demo".as_ref()));
+        assert_eq!(rel, "src/lib.rs");
+        let doc = "/// ```\n/// f();\n/// ```\npub fn f() {}\n";
+        assert_eq!(targets::find(&rel, doc)[0].name, "f (line 1)");
+        assert_eq!(relative("/x/a.rs".as_ref(), None), "/x/a.rs");
+    }
 
     #[test]
     fn classes_and_the_methods_of_classes_are_asked_for_subtypes() {
