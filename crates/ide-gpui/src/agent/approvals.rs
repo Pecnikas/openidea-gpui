@@ -198,7 +198,7 @@ impl AgentPanel {
         let (blocked, b) = input("rm -rf *", RuleList::Blocked, window, cx);
         self.rules = Some(Rules { security: None, allowed, blocked, _subscriptions: vec![a, b] });
         let call =
-            self.backend.call(cx, |host, w| async move { Ok(ops::project::settings_get(&host, &w).agent_security) });
+            self.backend.call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).agent_security) });
         self.after(
             call,
             |this, security, _| {
@@ -211,48 +211,62 @@ impl AgentPanel {
         cx.notify();
     }
 
-    fn save_rules(&mut self, security: AgentSecuritySettings, cx: &mut Context<Self>) {
-        if let Some(rules) = self.rules.as_mut() {
-            rules.security = Some(security.clone());
-        }
+    /// Changes the Global rule list `list` on the host, from the file as it is now (another window may have changed
+    /// it), and shows the result.
+    fn edit_rules(&mut self, list: RuleList, pattern: String, add: bool, cx: &mut Context<Self>) {
         let call = self.backend.call(cx, move |host, w| async move {
+            let mut security = ops::project::settings_get_global(&host).agent_security;
+            let patterns = match list {
+                RuleList::Allowed => &mut security.allowed_commands,
+                RuleList::Blocked => &mut security.blocked_commands,
+            };
+            match add {
+                true if !patterns.contains(&pattern) => patterns.push(pattern),
+                true => return Ok(security),
+                false => patterns.retain(|p| *p != pattern),
+            }
             let value = serde_json::to_string(&security).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
-            ops::project::settings_set(&host, &w, SettingsScope::Global, "agentSecurity".into(), value).map(drop)
+            ops::project::settings_set(&host, &w, SettingsScope::Global, "agentSecurity".into(), value)?;
+            Ok(security)
         });
-        self.after(call, |_, _, _| {}, cx);
+        self.after(
+            call,
+            |this, security, _| {
+                if let Some(rules) = this.rules.as_mut() {
+                    rules.security = Some(security);
+                }
+            },
+            cx,
+        );
         cx.notify();
     }
 
     /// Adds the pattern typed under `list`.
     pub fn add_rule(&mut self, list: RuleList, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rules) = self.rules.as_ref() else { return };
-        let Some(mut security) = rules.security.clone() else { return };
+        if rules.security.is_none() {
+            return;
+        }
         let input = match list {
             RuleList::Allowed => rules.allowed.clone(),
             RuleList::Blocked => rules.blocked.clone(),
         };
         let pattern = input.read(cx).value().trim().to_owned();
-        let patterns = match list {
-            RuleList::Allowed => &mut security.allowed_commands,
-            RuleList::Blocked => &mut security.blocked_commands,
-        };
-        if pattern.is_empty() || patterns.contains(&pattern) {
+        if pattern.is_empty() {
             return;
         }
-        patterns.push(pattern);
         input.update(cx, |i, cx| i.set_value("", window, cx));
-        self.save_rules(security, cx);
+        self.edit_rules(list, pattern, true, cx);
     }
 
     pub fn remove_rule(&mut self, list: RuleList, at: usize, cx: &mut Context<Self>) {
-        let Some(mut security) = self.rules.as_ref().and_then(|r| r.security.clone()) else { return };
+        let Some(security) = self.rules.as_ref().and_then(|r| r.security.as_ref()) else { return };
         let patterns = match list {
-            RuleList::Allowed => &mut security.allowed_commands,
-            RuleList::Blocked => &mut security.blocked_commands,
+            RuleList::Allowed => &security.allowed_commands,
+            RuleList::Blocked => &security.blocked_commands,
         };
-        if at < patterns.len() {
-            patterns.remove(at);
-            self.save_rules(security, cx);
+        if let Some(pattern) = patterns.get(at).cloned() {
+            self.edit_rules(list, pattern, false, cx);
         }
     }
 
