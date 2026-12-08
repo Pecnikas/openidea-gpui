@@ -505,6 +505,16 @@ fn is_unittest_module(text: &str) -> bool {
     imports("unittest") && !imports("pytest")
 }
 
+/// The module unittest imports the file at `rel` as: dotted from the project folder, or, for a file
+/// outside the project (an absolute `rel`), its name in its own folder.
+fn unittest_module(rel: &str) -> Option<String> {
+    let path = Path::new(rel);
+    if path.is_absolute() {
+        return path.file_stem().map(|s| s.to_string_lossy().into_owned());
+    }
+    Some(rel.strip_suffix(".py").unwrap_or(rel).replace('/', "."))
+}
+
 /// The project folder of `file` at `rel`, else the file's folder.
 fn project_of<'a>(file: &'a Path, rel: &str) -> Option<&'a Path> {
     if Path::new(rel).is_absolute() {
@@ -522,7 +532,7 @@ pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Opt
     let (kind, args, cwd) = match target.kind {
         Kind::Main => ("python", vec![file.to_string_lossy().into_owned()], file.parent()?),
         _ if in_unittest_class(text, target) && is_unittest_module(text) => {
-            let module = rel.strip_suffix(".py")?.replace('/', ".");
+            let module = unittest_module(&rel).filter(|_| rel.ends_with(".py"))?;
             let dotted = std::iter::once(module).chain(target.path.iter().cloned()).collect::<Vec<_>>().join(".");
             ("unittest", vec!["-m".into(), "unittest".into(), dotted], project_of(file, &rel)?)
         }
@@ -567,7 +577,7 @@ pub fn with_test_runner(mut config: RunConfig, runner: &str) -> RunConfig {
     let Some((rel, names)) = gutter_test(&config) else { return config };
     match (runner, config.kind.as_str()) {
         ("unittest", "pytest") if names.len() >= 2 => {
-            let module = rel.strip_suffix(".py").unwrap_or(&rel).replace('/', ".");
+            let Some(module) = unittest_module(&rel) else { return config };
             let dotted = std::iter::once(module).chain(names).collect::<Vec<_>>().join(".");
             (config.kind, config.args) = ("unittest".into(), vec!["-m".into(), "unittest".into(), dotted]);
         }
@@ -1241,6 +1251,20 @@ mod tests {
         let c = target_config(&main[0], Path::new("/p/src/app.py"), "src/app.py", "").unwrap();
         assert_eq!((c.kind.as_str(), c.args[0].as_str(), c.is_test), ("python", "/p/src/app.py", false));
         assert_eq!(c.cwd.unwrap().0, Path::new("/p/src"));
+    }
+
+    #[test]
+    fn a_unittest_test_outside_the_project_runs_as_a_module_of_its_folder() {
+        let unittest =
+            "import unittest\n\nclass StockTest(unittest.TestCase):\n    def test_take(self):\n        pass\n";
+        let found = targets(unittest);
+        let file = Path::new("/elsewhere/checks/test_stock.py");
+        let c = target_config(&found[1], file, "/elsewhere/checks/test_stock.py", unittest).unwrap();
+        assert_eq!(c.args, ["-m", "unittest", "test_stock.StockTest.test_take"]);
+        assert_eq!(c.cwd.as_ref().unwrap().0, Path::new("/elsewhere/checks"));
+        let pytest = with_test_runner(c, "pytest");
+        let back = with_test_runner(pytest, "unittest");
+        assert_eq!(back.args, ["-m", "unittest", "test_stock.StockTest.test_take"]);
     }
 
     fn pytest_config(command: &str, args: &[&str]) -> RunConfig {
