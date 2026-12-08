@@ -3,7 +3,7 @@
 mod common;
 
 use ide_host::Host;
-use ide_host::ops::settings_sync::{SettingsSyncMode, SettingsSyncResult, has_local_changes, sync_now};
+use ide_host::ops::settings_sync::{SettingsSyncMode, SettingsSyncResult, has_local_changes, sync_now, sync_settings_only};
 use ide_ssh::secrets::testing::use_memory_store;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -159,4 +159,26 @@ async fn a_broken_or_missing_file_never_clears_this_computers_settings() {
     assert!(!result.settings_changed, "{result:?}");
     assert_eq!(a.global_settings.effective().editor.font_size, 15.0);
     assert!(show("editor.json").contains("\"fontSize\": 15"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_only_sync_keeps_repository_storage_and_plugins() {
+    use_memory_store();
+    let tmp = tempfile::tempdir().unwrap();
+    let remote = tmp.path().join("settings.git");
+    assert!(std::process::Command::new("git").args(["init", "--bare", "-q"]).arg(&remote).status().unwrap().success());
+    let a = machine(&tmp.path().join("a"), &remote, "[editor]\nfontSize = 15\n");
+    let b = machine(&tmp.path().join("b"), &remote, "[editor]\ntabSize = 2\n");
+    let a_storage = storage(&[("macros", "openidea.macros.v1", "[\"a\"]"), ("plugins", "acme.minimap", "Minimap")]);
+    sync_now(&a, &a_storage, None, false).unwrap();
+
+    sync_settings_only(&b, &remote.to_string_lossy(), Some(SettingsSyncMode::ReplaceLocal), false).unwrap();
+    sync_settings_only(&b, &remote.to_string_lossy(), None, false).unwrap();
+    sync_settings_only(&b, &remote.to_string_lossy(), Some(SettingsSyncMode::ReplaceRemote), false).unwrap();
+
+    assert!(sync_settings_only(&b, "https://elsewhere.example/other.git", None, false).is_err());
+    let macros = storage(&[("macros", "openidea.macros.v1", "[\"a\"]")]);
+    assert_eq!(sync_now(&a, &macros, None, false).unwrap().storage, Storage::new());
+    let log = std::process::Command::new("git").current_dir(&remote).args(["show", "main:macros.json"]).output().unwrap();
+    assert!(String::from_utf8(log.stdout).unwrap().contains("openidea.macros.v1"));
 }

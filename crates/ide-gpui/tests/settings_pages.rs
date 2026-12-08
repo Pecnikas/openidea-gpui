@@ -157,3 +157,37 @@ fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext)
     let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
     assert_eq!(settings.files.file_types["rust"].patterns, vec!["*.foo".to_owned()]);
 }
+
+#[gpui_kit::test]
+fn a_project_map_edit_does_not_copy_the_user_entries_into_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("terminal.env", json!({"TOKEN": "secret", "SHARED": "1"}))]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let own = json!({"SHARED": "1"}).to_string();
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, ide_workspace::SettingsScope::Project, "terminal.env".into(), own)
+        .unwrap();
+    let draft = draft(&mut rig);
+    let shown = rig.cx.update(|_, cx| draft.read(cx).get("terminal.env", PageScope::Chosen));
+    assert_eq!(shown, json!({"TOKEN": "secret", "SHARED": "1"}));
+    let edit = json!({"TOKEN": "secret", "SHARED": "1", "EXTRA": "1"});
+    apply_in(&mut rig, PageScope::Chosen, &[("terminal.env", edit)]);
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains("EXTRA") && text.contains("SHARED") && !text.contains("secret"), "{text}");
+}
+
+#[gpui_kit::test]
+fn project_dictionary_and_profile_choice_go_to_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(
+        &mut rig,
+        &[
+            ("spelling.projectWords", json!(["zork"])),
+            ("spelling.ideWords", json!(["quux"])),
+            ("inspections.profile", json!("project")),
+        ],
+    );
+    let project = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    let global = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(project.contains("zork") && project.contains("profile") && !project.contains("quux"), "{project}");
+    assert!(global.contains("quux") && !global.contains("zork") && !global.contains("profile"), "{global}");
+}

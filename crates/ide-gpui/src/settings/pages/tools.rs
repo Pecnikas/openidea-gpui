@@ -87,13 +87,26 @@ struct SyncState {
     message: Option<(bool, String)>,
     /// The repository has settings this machine never synced: merge or replace.
     needs_choice: bool,
+    /// The repository that asked for the choice.
+    repository: String,
+}
+
+impl SyncState {
+    fn choice_pending(&self, current: &str) -> bool {
+        self.needs_choice && self.repository == current
+    }
 }
 
 impl Global for SyncState {}
 
+fn current_repository(cx: &App) -> String {
+    crate::backend::Backend::settings(cx).map(|s| s.settings_sync.repository.trim().to_owned()).unwrap_or_default()
+}
+
 fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) -> AnyElement {
+    let current = current_repository(cx);
     let state = cx.default_global::<SyncState>();
-    let (running, message, needs_choice) = (state.running, state.message.clone(), state.needs_choice);
+    let (running, message, needs_choice) = (state.running, state.message.clone(), state.choice_pending(&current));
     let d = draft.read(cx);
     // Sync works on what is saved: Apply first.
     let unsaved = d.is_modified("settingsSync.repository", PageScope::Global);
@@ -128,13 +141,22 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
 }
 
 fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
-    cx.default_global::<SyncState>().running = true;
+    let repository = current_repository(cx);
+    let state = cx.default_global::<SyncState>();
+    if mode.is_some() && !state.choice_pending(&repository) {
+        state.needs_choice = false;
+        state.message = Some((false, "The settings repository changed: sync again.".into()));
+        cx.refresh_windows();
+        return;
+    }
+    state.running = true;
     cx.refresh_windows();
     let backend = draft.read(cx).backend().clone();
+    let expected = repository.clone();
     let task = backend.call(cx, move |host, _| async move {
         let host2 = host.clone();
         tokio::task::spawn_blocking(move || {
-            ide_host::ops::settings_sync::sync_now(&host2, &Default::default(), mode, true)
+            ide_host::ops::settings_sync::sync_settings_only(&host2, &expected, mode, true)
         })
         .await
         .map_err(|e| ide_core::IdeError::invalid(e.to_string()))?
@@ -149,6 +171,7 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
             match result {
                 Ok(SettingsSyncResult { needs_choice: true, .. }) => {
                     state.needs_choice = true;
+                    state.repository = repository;
                     state.message =
                         Some((true, "The repository holds other settings: choose how to combine them.".into()));
                 }
@@ -174,4 +197,17 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_pending_choice_belongs_to_the_repository_that_asked() {
+        let state = SyncState { needs_choice: true, repository: "a.git".into(), ..Default::default() };
+        assert!(state.choice_pending("a.git"));
+        assert!(!state.choice_pending("b.git"));
+    }
 }

@@ -63,7 +63,18 @@ pub fn next_ide_zoom(current: u32, direction: i32) -> u32 {
 
 /// Code font size with the editor zoom applied; UI thread only. The IDE zoom scales the whole window.
 pub fn code_size() -> Pixels {
-    (metrics::fs_code() + px(ZOOM.get() as f32)).round()
+    px(zoomed_size(f32::from(metrics::fs_code()), ZOOM.get()))
+}
+
+const MIN_CODE_SIZE: f32 = 6.;
+const DEFAULT_CODE_SIZE: f32 = 13.;
+
+fn zoomed_size(base: f32, zoom: i32) -> f32 {
+    (base + zoom as f32).round().max(MIN_CODE_SIZE)
+}
+
+fn line_height_for(size: f32) -> f32 {
+    (f32::from(metrics::LH_CODE) * size / DEFAULT_CODE_SIZE).round()
 }
 
 /// The editor zoom in points over the default size; UI thread only.
@@ -77,7 +88,7 @@ pub fn set_editor_zoom(zoom: i32) {
 
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
-    px((f32::from(metrics::LH_CODE) * f32::from(code_size()) / f32::from(metrics::fs_code())).round())
+    px(line_height_for(f32::from(code_size())))
 }
 
 /// Wrapped continuation lines keep the indent of the first line when `editor.general.softWrapIndent` is on.
@@ -281,6 +292,14 @@ mod tests {
         assert!(sets_inline_blame("vcs.git.inlineBlame = true\n"));
         assert!(!sets_inline_blame("[vcs.git]\ninlineBlameClickable = true\n"));
         assert!(!sets_inline_blame("not toml ["));
+    }
+
+    #[test]
+    fn rows_follow_the_effective_font_size_and_never_collapse() {
+        assert_eq!(line_height_for(13.), 22.);
+        assert!(line_height_for(48.) > 48.);
+        assert_eq!(zoomed_size(6., -6), MIN_CODE_SIZE);
+        assert!(line_height_for(zoomed_size(6., -6)) >= 10.);
     }
 
     #[test]

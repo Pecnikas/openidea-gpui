@@ -129,34 +129,96 @@ fn as_str(v: &Json) -> SharedString {
     }
 }
 
+const PAIR_SEPARATORS: &[char] = &[';', '='];
+const LIST_SEPARATORS: &[char] = &[','];
+
+/// A backslash only escapes a separator or another backslash; any other backslash is plain text.
+fn escapes(next: Option<char>, separators: &[char]) -> bool {
+    next.is_some_and(|n| n == '\\' || separators.contains(&n))
+}
+
+fn escape(text: &str, separators: &[char]) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let next = chars.get(i + 1).copied();
+        if separators.contains(&c) || (c == '\\' && (next.is_none() || escapes(next, separators))) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Splits at each `sep` that no backslash escapes; the pieces keep their escapes.
+fn split_unescaped<'a>(text: &'a str, sep: char, separators: &[char]) -> Vec<&'a str> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let (mut parts, mut start, mut i) = (Vec::new(), 0, 0);
+    while i < chars.len() {
+        let (at, c) = chars[i];
+        if c == '\\' && escapes(chars.get(i + 1).map(|x| x.1), separators) {
+            i += 1;
+        } else if c == sep {
+            parts.push(&text[start..at]);
+            start = at + 1;
+        }
+        i += 1;
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+fn unescape(text: &str, separators: &[char]) -> String {
+    let mut chars = text.chars().peekable();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\\' && escapes(chars.peek().copied(), separators) {
+            out.extend(chars.next());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn join_list(v: &Json) -> SharedString {
     v.as_array()
-        .map(|a| a.iter().map(|x| as_str(x).to_string()).collect::<Vec<_>>().join(", "))
+        .map(|a| a.iter().map(|x| escape(&as_str(x), LIST_SEPARATORS)).collect::<Vec<_>>().join(", "))
         .unwrap_or_default()
         .into()
 }
 
-/// `a, b,,c ` → `["a", "b", "c"]`.
+/// `a, b,,c ` → `["a", "b", "c"]`; `\,` stands for a comma in an entry, `\\` for a backslash before a
+/// comma or another backslash; other backslashes are kept.
 pub fn split_list(text: &str) -> Json {
-    Json::Array(text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| Json::String(s.to_owned())).collect())
+    let items = split_unescaped(text, ',', LIST_SEPARATORS).into_iter().map(str::trim).filter(|s| !s.is_empty());
+    Json::Array(items.map(|s| Json::String(unescape(s, LIST_SEPARATORS))).collect())
 }
 
 fn join_pairs(v: &Json) -> SharedString {
     v.as_object()
-        .map(|m| m.iter().map(|(k, v)| format!("{k}={}", as_str(v))).collect::<Vec<_>>().join("; "))
+        .map(|m| {
+            let pair = |(k, v): (&String, &Json)| {
+                format!("{}={}", escape(k, PAIR_SEPARATORS), escape(&as_str(v), PAIR_SEPARATORS))
+            };
+            m.iter().map(pair).collect::<Vec<_>>().join("; ")
+        })
         .unwrap_or_default()
         .into()
 }
 
-/// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`.
+/// `A=1; B = 2;;C` → `{"A": "1", "B": "2", "C": ""}`; `\;` and `\=` stand for those characters in a
+/// name or value, `\\` for a backslash before a separator or another backslash; other backslashes are kept.
 pub fn split_pairs(text: &str) -> Json {
     Json::Object(
-        text.split(';')
+        split_unescaped(text, ';', PAIR_SEPARATORS)
+            .into_iter()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|pair| {
-                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                (k.trim().to_owned(), Json::String(v.trim().to_owned()))
+                let parts = split_unescaped(pair, '=', PAIR_SEPARATORS);
+                let value = parts.get(1).map_or("", |_| &pair[parts[0].len() + 1..]);
+                (unescape(parts[0].trim(), PAIR_SEPARATORS), Json::String(unescape(value.trim(), PAIR_SEPARATORS)))
             })
             .filter(|(k, _)| !k.is_empty())
             .collect(),
@@ -383,5 +445,35 @@ impl SearchFocus for SettingsState {
     fn search_focus(&self, cx: &App) -> FocusHandle {
         use gpui_kit::Focusable as _;
         self.focus_handle(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn j(text: &str) -> Json {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn separators_inside_values_survive_an_edit() {
+        let env = j(r#"{"PATH": "C:\\a;C:\\b", "A": "1=2"}"#);
+        let text = join_pairs(&env).to_string() + "; NEW=1";
+        assert_eq!(split_pairs(&text), j(r#"{"PATH": "C:\\a;C:\\b", "A": "1=2", "NEW": "1"}"#));
+        let list = j(r#"["a,b", "c\\d"]"#);
+        assert_eq!(split_list(&join_list(&list)), list);
+        assert_eq!(split_pairs("A=1; B = 2;;C"), j(r#"{"A": "1", "B": "2", "C": ""}"#));
+    }
+
+    #[test]
+    fn plain_backslashes_are_kept_as_typed() {
+        assert_eq!(split_pairs(r"JAVA_HOME=C:\jdk"), j(r#"{"JAVA_HOME": "C:\\jdk"}"#));
+        assert_eq!(join_pairs(&j(r#"{"JAVA_HOME": "C:\\jdk"}"#)), r"JAVA_HOME=C:\jdk");
+        assert_eq!(split_list(r"C:\Java\jdk, a"), j(r#"["C:\\Java\\jdk", "a"]"#));
+        assert_eq!(split_list(r"\.gen"), j(r#"["\\.gen"]"#));
+        let tricky = j(r#"{"A": "x\\", "B": "\\;\\\\;y"}"#);
+        assert_eq!(split_pairs(&join_pairs(&tricky)), tricky);
     }
 }

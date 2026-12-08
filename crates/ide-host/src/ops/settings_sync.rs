@@ -94,12 +94,41 @@ pub fn sync_now(
     mode: Option<SettingsSyncMode>,
     interactive: bool,
 ) -> IdeResult<SettingsSyncResult> {
+    run(host, Some(storage), mode, interactive)
+}
+
+/// [`sync_now`] for a caller without the frontend storage: the storage categories and the plugin
+/// list stay as the repository has them. Fails when the configured repository is no longer `repository`.
+pub fn sync_settings_only(
+    host: &Host,
+    repository: &str,
+    mode: Option<SettingsSyncMode>,
+    interactive: bool,
+) -> IdeResult<SettingsSyncResult> {
+    if host.global_settings.effective().settings_sync.repository.trim() != repository.trim() {
+        return Err(IdeError::invalid("the settings repository changed: sync again"));
+    }
+    run(host, None, mode, interactive)
+}
+
+fn run(
+    host: &Host,
+    storage: Option<&Storage>,
+    mode: Option<SettingsSyncMode>,
+    interactive: bool,
+) -> IdeResult<SettingsSyncResult> {
     let _running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((repo, enabled)) = repository(host, interactive)? else {
+    let Some((repo, mut enabled)) = repository(host, interactive)? else {
         return Err(IdeError::invalid("choose a settings repository first"));
     };
-    let machine = host.global_settings.effective().settings_sync.plugins.then(|| machine_id(host)).transpose()?;
-    let sync = |mode| sync_once(host, &repo, &enabled, storage, machine.as_deref(), mode);
+    let mut machine =
+        host.global_settings.effective().settings_sync.plugins.then(|| machine_id(host)).transpose()?;
+    if storage.is_none() {
+        enabled.retain(|c| !STORAGE_CATEGORIES.contains(c));
+        machine = None;
+    }
+    let storage = storage.cloned().unwrap_or_default();
+    let sync = |mode| sync_once(host, &repo, &enabled, &storage, machine.as_deref(), mode);
     match sync(mode) {
         // Another machine pushed in between: merge with its settings too.
         Err(e) if e.kind == ErrorKind::OutOfSync => sync(mode),

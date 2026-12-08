@@ -85,6 +85,8 @@ pub struct Draft {
     has_project: bool,
     /// The user layer over the defaults, and the project's effective settings.
     saved: [Json; 2],
+    /// What the project file alone holds (over the defaults).
+    project_layer: Json,
     defaults: Json,
     pending: [BTreeMap<String, Json>; 2],
     error: Option<String>,
@@ -99,6 +101,7 @@ impl Draft {
             scope: SettingsScope::Global,
             has_project: false,
             saved: [Json::Null, Json::Null],
+            project_layer: Json::Null,
             defaults,
             pending: Default::default(),
             error: None,
@@ -114,6 +117,10 @@ impl Draft {
         let global = host.global_settings.layer(SettingsScope::Global);
         let project = host.project(&self.backend.window).ok();
         self.has_project = project.as_ref().is_some_and(|p| p.settings.file(SettingsScope::Project).is_some());
+        self.project_layer = project
+            .as_ref()
+            .map(|p| serde_json::to_value(p.settings.layer(SettingsScope::Project)).unwrap_or_default())
+            .unwrap_or_default();
         let effective = project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective());
         self.saved =
             [serde_json::to_value(global).unwrap_or_default(), serde_json::to_value(effective).unwrap_or_default()];
@@ -142,7 +149,12 @@ impl Draft {
         cx.notify();
     }
 
-    fn scope_of(&self, page: PageScope) -> SettingsScope {
+    fn scope_of(&self, key: &str, page: PageScope) -> SettingsScope {
+        let page = match key {
+            "spelling.ideWords" => PageScope::Global,
+            "spelling.projectWords" | "inspections.profile" => PageScope::Project,
+            _ => page,
+        };
         match page {
             PageScope::Global => SettingsScope::Global,
             PageScope::Chosen => self.scope,
@@ -154,7 +166,7 @@ impl Draft {
     /// The value of `key` as the files hold it in the page's scope (defaults where they say nothing).
     pub fn saved(&self, key: &str, page: PageScope) -> Json {
         let p = pointer(key);
-        self.saved[index(self.scope_of(page))]
+        self.saved[index(self.scope_of(key, page))]
             .pointer(&p)
             .or_else(|| self.defaults.pointer(&p))
             .cloned()
@@ -163,7 +175,7 @@ impl Draft {
 
     /// The value the dialog shows for `key`: an unapplied edit, else the saved value.
     pub fn get(&self, key: &str, page: PageScope) -> Json {
-        match self.pending[index(self.scope_of(page))].get(key) {
+        match self.pending[index(self.scope_of(key, page))].get(key) {
             Some(v) => v.clone(),
             None => self.saved(key, page),
         }
@@ -177,7 +189,7 @@ impl Draft {
     /// Edits `key`; setting it back to its saved value drops the edit.
     pub fn set(&mut self, key: &str, value: Json, page: PageScope, cx: &mut Context<Self>) {
         let saved = self.saved(key, page);
-        let pending = &mut self.pending[index(self.scope_of(page))];
+        let pending = &mut self.pending[index(self.scope_of(key, page))];
         if value == saved {
             pending.remove(key);
         } else {
@@ -194,15 +206,31 @@ impl Draft {
 
     /// Whether `key` has an unapplied edit in the page's scope.
     pub fn is_modified(&self, key: &str, page: PageScope) -> bool {
-        self.pending[index(self.scope_of(page))].contains_key(key)
+        self.pending[index(self.scope_of(key, page))].contains_key(key)
     }
 
     /// The unapplied edits: scope, key, value.
     pub fn changes(&self) -> Vec<(SettingsScope, String, Json)> {
         [SettingsScope::Global, SettingsScope::Project]
             .into_iter()
-            .flat_map(|scope| self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), v.clone())))
+            .flat_map(|scope| {
+                self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), self.stored(scope, k, v)))
+            })
             .collect()
+    }
+
+    /// A project map starts from the effective one: it keeps the entries the project file already holds
+    /// and those that differ from the user's, not the ones only inherited.
+    fn stored(&self, scope: SettingsScope, key: &str, value: &Json) -> Json {
+        let p = pointer(key);
+        let (Json::Object(map), SettingsScope::Project, Some(Json::Object(global))) =
+            (value, scope, self.saved[0].pointer(&p))
+        else {
+            return value.clone();
+        };
+        let own = self.project_layer.pointer(&p).and_then(Json::as_object);
+        let kept = |k: &String, v: &Json| global.get(k) != Some(v) || own.is_some_and(|o| o.contains_key(k));
+        Json::Object(map.iter().filter(|(k, v)| kept(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     /// Reset: drops every unapplied edit.

@@ -119,7 +119,7 @@ pub(super) fn pages() -> Vec<PageSpec> {
 
 /// The profile the page edits, by the profile in effect: `Project Default` lives with the project.
 fn profile_key(draft: &Draft) -> (&'static str, PageScope) {
-    if draft.has_project() && draft.get("inspections.profile", PageScope::Global) == "project" {
+    if draft.has_project() && draft.get("inspections.profile", PageScope::Project) == "project" {
         ("inspections.project", PageScope::Project)
     } else {
         ("inspections.default", PageScope::Global)
