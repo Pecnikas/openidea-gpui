@@ -673,3 +673,62 @@ fn replies_are_copied_quoted_regenerated_forked_and_rolled_back(cx: &mut TestApp
     let composer = a.read(|p, _| p.composer().clone());
     until(a.cx(), "the message back in the composer", |cx| composer.read_with(cx, |c, _| c.value() == "echo two"));
 }
+
+/// #250: a running turn shows its elapsed time and the agent's API retry; the context meter fills from the agent's
+/// usage and opens its breakdown; the account's usage limits show; a background task is listed and stopped.
+#[gpui_kit::test]
+fn the_working_row_meters_limits_and_background_tasks_show_what_the_agent_does(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo hi");
+
+    // A slow turn counts up its seconds.
+    a.send("slow 40");
+    a.wait("the working row", |p| p.working_text().is_some_and(|t| t.starts_with("Working")));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-working"));
+    let seconds = |a: &AgentRig| {
+        a.read(|p, _| p.working_text())
+            .and_then(|t| t.rsplit(' ').next().and_then(|s| s.strip_suffix('s')?.parse::<u32>().ok()))
+    };
+    a.wait("a second of work", |p| p.working_text().is_some_and(|t| t.ends_with("1s")));
+    let first = seconds(&a).unwrap();
+    a.wait("more seconds", |p| p.working_text().is_some_and(|t| t.ends_with("2s") || t.ends_with("3s")));
+    assert!(seconds(&a).unwrap() > first);
+    a.settled("the slow turn");
+    assert_eq!(a.read(|p, _| p.working_text()), None);
+
+    // A retry says so until the agent's next output.
+    a.send("retry 3");
+    a.wait("the retry", |p| p.working_text().is_some_and(|t| t.contains("retrying in") && t.contains("attempt 2/5")));
+    a.settled("the recovered turn");
+
+    // The context meter and cost fill from `usage_update`; a click shows the breakdown.
+    a.turn("usage");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-context") && rig::shown(a.cx(), "agent-cost"));
+    assert_eq!(a.task().unwrap().usage.map(|u| (u.used, u.size)), Some((150_000, 200_000)));
+    click(a.cx(), "agent-context");
+    a.wait("the breakdown", |p| matches!(p.context, Some(ide_gpui::agent::status::ContextDetails::Loaded(_))));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-context-System prompt") && rig::shown(a.cx(), "agent-context-Messages"));
+    assert!(!rig::shown(a.cx(), "agent-context-Free space"));
+    click(a.cx(), "agent-context");
+    assert!(a.read(|p, _| p.context.is_none()));
+
+    // The account's limits show beside it.
+    a.turn("limits");
+    a.wait("the limits", |p| p.limits.values().any(|l| l.len() == 2));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-limit-five_hour") && rig::shown(a.cx(), "agent-limit-seven_day"));
+
+    // A background task is listed and stopped.
+    a.turn("background");
+    a.wait("the background task", |p| p.task(&task).is_some_and(|t| t.background.len() == 1));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-background"));
+    click(a.cx(), "agent-background-stop-bg1");
+    a.wait("the stopped task", |p| p.task(&task).is_some_and(|t| t.background.is_empty()));
+    assert_eq!(a.received("_openidea/stop_task").len(), 1);
+    rig::refresh(a.cx());
+    assert!(!rig::shown(a.cx(), "agent-background"));
+}

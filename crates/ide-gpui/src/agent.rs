@@ -7,6 +7,7 @@ mod compose;
 pub mod composer;
 pub mod organize;
 pub mod replies;
+pub mod status;
 mod tasklist;
 pub mod timeline;
 
@@ -265,6 +266,11 @@ pub struct AgentPanel {
     /// The message just copied, shown with a check for a moment.
     copied: Option<usize>,
     _copied: Option<Task<()>>,
+    /// The account's usage limits each agent last reported, by provider.
+    pub limits: HashMap<String, Vec<ide_agent::AgentLimit>>,
+    /// The context window breakdown, while open.
+    pub context: Option<status::ContextDetails>,
+    _ticker: Option<Task<()>>,
     _composer: Subscription,
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
@@ -362,6 +368,9 @@ impl AgentPanel {
             message_menu: None,
             copied: None,
             _copied: None,
+            limits: HashMap::new(),
+            context: None,
+            _ticker: None,
             _composer: composer_changed,
             counts: (0, (0, 0)),
             _search: search_changed,
@@ -510,6 +519,10 @@ impl AgentPanel {
                     self.load_entries(&task, cx);
                 }
             }
+            AgentEvent::Limits { provider, limits } => {
+                self.limits.insert(provider, limits);
+                cx.notify();
+            }
             AgentEvent::Providers => self.load_providers(cx),
             AgentEvent::ModelCatalog { catalog } => self.set_catalog(catalog, cx),
             AgentEvent::Attention { task, reason, .. } => {
@@ -553,6 +566,8 @@ impl AgentPanel {
         self.picker = None;
         if self.selected != task {
             self.find = None;
+            self.context = None;
+            self.message_menu = None;
         }
         self.menu = None;
         if let Some(id) = &task {
@@ -1518,6 +1533,7 @@ impl Render for AgentPanel {
         self.sync_rows(cx);
         self.mark_shown_read(cx);
         self.prepare_drafts(window, cx);
+        self.tick(cx);
         let p = *theme::palette(cx);
         let selected = self.selected.as_deref().and_then(|id| self.task(id)).cloned();
         let provider_name = self
@@ -1593,17 +1609,10 @@ impl Render for AgentPanel {
                         div().flex_1().p_3().text_color(p.fg_muted).child("Loading\u{2026}").into_any_element()
                     })
                     .when_some(task.error.clone(), |d, e| d.child(div().px_3().py_1().text_color(p.danger).child(e)))
-                    .when(busy(task), |d| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "agent-working".into())
-                                .px_3()
-                                .py_1()
-                                .text_size(metrics::fs_small())
-                                .text_color(p.fg_muted)
-                                .child(format!("{}\u{2026}", status_label(task))),
-                        )
-                    })
+                    .children(self.working_row(cx))
+                    .children(self.background_rows(task, cx))
+                    .children(self.context_popover(cx))
+                    .children(self.status_line(task, cx))
                     .into_any_element()
             }
             None => self.task_list(cx),

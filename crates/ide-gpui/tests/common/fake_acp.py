@@ -15,7 +15,10 @@ The first word of a prompt picks what the agent does:
 - `form`: an elicitation form (name, size), then "Form: <answer>".
 - `async [n]`: asks a non-blocking question (which colour?) and keeps working like `slow`; the reply,
   steered into the turn or sent after it, is answered "Answer: <reply>".
-- `usage`: reports a context window use of 1200 of 200000 tokens, then replies.
+- `usage`: reports a context window use of 150000 of 200000 tokens costing $0.42, then replies.
+- `background`: starts a background task (`npm run watch`) that runs until it is stopped.
+- `retry [s]`: reports a pending API retry (attempt 2/5, Overloaded), waits `s` seconds (2), then replies.
+- `limits`: reports the account's usage limits (5-hour at 85%, weekly at 12%).
 - `fail`: the prompt fails with an error.
 
 Every session offers slash commands (`/review`, `/explain <topic>`) and three settings (model,
@@ -115,7 +118,7 @@ def answer(message):
                 "loadSession": True,
                 "promptCapabilities": {"image": True, "embeddedContext": True},
                 "sessionCapabilities": {"fork": {}},
-                "_meta": {"openidea": {"rollback": True, "steer": True}},
+                "_meta": {"openidea": {"rollback": True, "steer": True, "backgroundTasks": True, "contextUsage": True}},
             },
             "agentInfo": {"name": NAME, "version": "1.2.3"},
             "authMethods": [],
@@ -131,6 +134,24 @@ def answer(message):
         params = message["params"]
         texts = [b.get("text", "") for b in params.get("prompt") or [] if b.get("type") == "text"]
         reply_to(params["sessionId"], texts[-1].strip() if texts else "")
+        result = {}
+    elif method == "_openidea/context_usage":
+        result = {
+            "categories": [
+                {"name": "System prompt", "tokens": 3000, "kind": None, "group": "System"},
+                {"name": "Messages", "tokens": 9000, "kind": None, "group": "User Context"},
+                {"name": "Free space", "tokens": 188000, "kind": "free"},
+            ],
+            "totalTokens": 12000,
+            "maxTokens": 200000,
+            "model": "scripted-model",
+            "isAutoCompactEnabled": True,
+            "autoCompactThreshold": None,
+        }
+    elif method == "_openidea/stop_task":
+        params = message["params"]
+        background.pop(params["taskId"], None)
+        update(params["sessionId"], {"sessionUpdate": "openidea_background_tasks", "tasks": list(background.values())})
         result = {}
     elif method == "session/fork":
         result = {"sessionId": "scripted-fork", "configOptions": config_options()}
@@ -270,6 +291,19 @@ def form(session):
     say(session, "Form: " + json.dumps(reply.get("result")))
 
 
+# The background tasks the session runs, by id.
+background = {}
+
+
+def wait(seconds):
+    """Waits without output, answering what arrives meanwhile."""
+    for _ in range(int(seconds * 10)):
+        message = reader.poll(0.1)
+        while message is not None:
+            answer(message)
+            message = reader.poll(0)
+
+
 QUESTION_REPLY = "<send_user_message_question_reply>"
 
 
@@ -334,8 +368,24 @@ def prompt(message):
         reply_to(session, text)
     elif word == "form":
         form(session)
+    elif word == "background":
+        background["bg1"] = {"task_id": "bg1", "task_type": "local_bash", "description": "npm run watch"}
+        update(session, {"sessionUpdate": "openidea_background_tasks", "tasks": list(background.values())})
+        say(session, "Started a watcher.")
+    elif word == "retry":
+        update(session, {"sessionUpdate": "openidea_retry", "attempt": 2, "maxRetries": 5, "retryDelayMs": 30000,
+                         "error": "Overloaded"})
+        wait(float(rest) if rest.strip() else 2)
+        say(session, "Recovered.")
+    elif word == "limits":
+        update(session, {"sessionUpdate": "openidea_limits", "limits": [
+            {"window": "five_hour", "usedPercent": 85, "resetsMs": time.time() * 1000 + 2 * 3600 * 1000},
+            {"window": "seven_day", "usedPercent": 12},
+        ]})
+        say(session, "Limits.")
     elif word == "usage":
-        update(session, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000})
+        update(session, {"sessionUpdate": "usage_update", "used": 150000, "size": 200000,
+                         "cost": {"amount": 0.42, "currency": "USD"}})
         say(session, "Counted.")
     elif word == "fail":
         send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": "scripted failure"}})
