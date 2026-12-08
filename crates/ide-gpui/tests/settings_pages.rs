@@ -157,3 +157,15 @@ fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext)
     let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
     assert_eq!(settings.files.file_types["rust"].patterns, vec!["*.foo".to_owned()]);
 }
+
+#[gpui_kit::test]
+fn a_project_map_edit_does_not_copy_the_user_entries_into_the_project_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[("terminal.env", json!({"TOKEN": "secret"}))]);
+    let draft = draft(&mut rig);
+    let shown = rig.cx.update(|_, cx| draft.read(cx).get("terminal.env", PageScope::Chosen));
+    assert_eq!(shown, json!({"TOKEN": "secret"}));
+    apply_in(&mut rig, PageScope::Chosen, &[("terminal.env", json!({"TOKEN": "secret", "EXTRA": "1"}))]);
+    let text = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap();
+    assert!(text.contains("EXTRA") && !text.contains("secret"), "{text}");
+}

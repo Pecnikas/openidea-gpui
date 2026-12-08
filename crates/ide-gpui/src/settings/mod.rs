@@ -201,8 +201,20 @@ impl Draft {
     pub fn changes(&self) -> Vec<(SettingsScope, String, Json)> {
         [SettingsScope::Global, SettingsScope::Project]
             .into_iter()
-            .flat_map(|scope| self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), v.clone())))
+            .flat_map(|scope| {
+                self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), self.stored(scope, k, v)))
+            })
             .collect()
+    }
+
+    /// A project map starts from the effective one: only its entries that differ from the user's belong in the project file.
+    fn stored(&self, scope: SettingsScope, key: &str, value: &Json) -> Json {
+        let (Json::Object(map), SettingsScope::Project, Some(Json::Object(global))) =
+            (value, scope, self.saved[0].pointer(&pointer(key)))
+        else {
+            return value.clone();
+        };
+        Json::Object(map.iter().filter(|(k, v)| global.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     /// Reset: drops every unapplied edit.
