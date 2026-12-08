@@ -484,10 +484,9 @@ fn owner(root: &Path, path: &Path) -> PathBuf {
     member.unwrap_or_else(|| root.to_path_buf())
 }
 
-/// The mappings with `choice` for `rel`: the ones in force (the user's too, a project array
-/// replaces them) less the file, plus its choice.
+/// The project's own mappings with `choice` for `rel`; the user's apply on top when settings merge.
 fn chosen_mappings(store: &ide_workspace::SettingsStore, rel: &str, choice: &SchemaChoice) -> Vec<JsonSchemaMapping> {
-    with_choice(store.effective().json_schemas, rel, choice)
+    with_choice(store.layer(ide_workspace::SettingsScope::Project).json_schemas, rel, choice)
 }
 
 /// The schema chosen for the file at `path` with [`choose_schema`]: a project mapping that names it.
@@ -661,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_keeps_the_mappings_the_project_inherits() {
+    fn a_choice_stays_in_the_project_and_the_inherited_mappings_still_apply() {
         let config = tempfile::tempdir().unwrap();
         std::fs::write(
             config.path().join("settings.toml"),
@@ -670,8 +669,13 @@ mod tests {
         .unwrap();
         let project = tempfile::tempdir().unwrap();
         let store = ide_workspace::SettingsStore::load(config.path(), Some(project.path()));
-        let kept = chosen_mappings(&store, "ci.yml", &SchemaChoice::Automatic);
-        assert_eq!(kept.iter().map(|m| m.files.clone()).collect::<Vec<_>>(), [["deploy/*.yaml"]]);
+        let choice = SchemaChoice::Schema { name: "CI".into(), uri: "ci.json".into() };
+        let own = chosen_mappings(&store, "ci.yml", &choice);
+        assert_eq!(own.iter().map(|m| m.files.clone()).collect::<Vec<_>>(), [["ci.yml"]]);
+        store.set(ide_workspace::SettingsScope::Project, "jsonSchemas", serde_json::to_value(&own).unwrap()).unwrap();
+        let files = |s: Vec<JsonSchemaMapping>| s.into_iter().flat_map(|m| m.files).collect::<Vec<_>>();
+        assert_eq!(files(store.layer(ide_workspace::SettingsScope::Project).json_schemas), ["ci.yml"]);
+        assert_eq!(files(store.effective().json_schemas), ["deploy/*.yaml", "ci.yml"]);
     }
 
     #[test]
