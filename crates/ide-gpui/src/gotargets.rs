@@ -20,7 +20,8 @@ fn is_ident(c: char) -> bool {
 
 /// The value of a Go string literal (interpreted or raw).
 fn string_value(text: &str) -> String {
-    let inner = &text[1..text.len().saturating_sub(1).max(1)];
+    let quote = &text[..1];
+    let inner = text[1..].strip_suffix(quote).unwrap_or(&text[1..]);
     if text.starts_with('`') {
         return inner.replace('\r', "");
     }
@@ -474,5 +475,12 @@ func BenchmarkSum(b *tt.B) {
     fn string_values_decode_escapes() {
         assert_eq!(string_value(r#""a\tb\x41é\101""#), "a\tbAéA");
         assert_eq!(string_value("`raw\\n`"), "raw\\n");
+    }
+
+    #[test]
+    fn unterminated_literals_end_at_a_char_boundary() {
+        assert_eq!(string_value("\"café"), "café");
+        assert_eq!(string_value("`日本"), "日本");
+        assert_eq!(string_value("\""), "");
     }
 }
