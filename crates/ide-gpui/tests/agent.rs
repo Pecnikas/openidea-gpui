@@ -1678,3 +1678,157 @@ fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) 
     });
     assert!(!store.join("memory/stale.md").exists());
 }
+
+/// #263: Agent Settings › Plugins registers a local marketplace in the workspace and browses it; previewing its
+/// plugin lists the MCP server it runs and Install waits for that to be approved; installed for Copilot in the
+/// workspace, the plugin is on and its server is on the MCP Servers page. Off and On again; once its server's command
+/// changes it needs approving again, which asks; the marketplace is removed.
+#[gpui_kit::test]
+fn plugins_are_installed_from_a_marketplace_with_consent_and_project_their_servers(cx: &mut TestAppContext) {
+    use ide_agent::{AgentPluginCatalog, AgentPluginState};
+    use ide_gpui::agent::memory::entry_key;
+    let mut a = agent_rig(cx, &[], false);
+    let market = a.rig.dir.path().join("market");
+    let plugin = market.join("plugins/demo");
+    std::fs::create_dir_all(market.join(".claude-plugin")).unwrap();
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        market.join(".claude-plugin/marketplace.json"),
+        r#"{"name":"loc","owner":{"name":"Acme"},"plugins":[{"name":"demo","source":"./plugins/demo","description":"Says hello"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"demo","version":"1.0.0","description":"Says hello"}"#,
+    )
+    .unwrap();
+    let server = |arg: &str| format!(r#"{{"mcpServers":{{"demo-server":{{"command":"demo-mcp","args":["{arg}"]}}}}}}"#);
+    std::fs::write(plugin.join(".mcp.json"), server("--stdio")).unwrap();
+    let catalog = |a: &AgentRig| -> AgentPluginCatalog {
+        a.read(|p, _| p.plugins_page.as_ref().and_then(|g| g.catalog.clone()).and_then(Result::ok).unwrap_or_default())
+    };
+    let demo =
+        |a: &AgentRig| -> Option<AgentPluginState> { catalog(a).plugins.into_iter().find(|s| s.plugin.name == "demo") };
+    let loaded = |p: &AgentPanel| p.plugins_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))));
+
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-settings-tab-plugins");
+    a.wait("the plugins", loaded);
+    assert!(demo(&a).is_none());
+
+    // Marketplaces…: the local marketplace, in the workspace's settings.
+    click(a.cx(), "agent-plugins-marketplaces");
+    click(a.cx(), "agent-plugins-marketplace-scope-workspace");
+    click(a.cx(), "agent-plugins-marketplace-source");
+    a.cx().simulate_input(&market.to_string_lossy());
+    click(a.cx(), "agent-plugins-marketplace-add");
+    a.wait("the marketplace", |p| {
+        p.plugins_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| !c.marketplaces.is_empty())
+    });
+    let marketplace = catalog(&a).marketplaces[0].clone();
+    assert_eq!(marketplace.scope, ide_agent::McpScope::Workspace);
+    let mkey = entry_key(&marketplace.id);
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("agent-plugins-marketplace-{mkey}")));
+
+    // Browse it, and preview its plugin: the server's command is listed and must be approved.
+    click(a.cx(), &format!("agent-plugins-marketplace-browse-{mkey}"));
+    a.wait("the listing", |p| {
+        p.plugins_page.as_ref().and_then(|g| g.install.as_ref()).is_some_and(|f| matches!(f.found, Some(Some(_))))
+    });
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-plugins-install-candidate-demo"));
+    click(a.cx(), "agent-plugins-install-preview-demo");
+    a.wait("the preview", |p| {
+        p.plugins_page.as_ref().and_then(|g| g.install.as_ref()).is_some_and(|f| f.preview.is_some())
+    });
+    let preview = a.read(|p, _| p.plugins_page.as_ref().unwrap().install.as_ref().unwrap().preview.clone().unwrap());
+    assert!(preview.capabilities.requires_consent);
+    assert_eq!(preview.capabilities.mcp_names, vec!["demo-server".to_owned()]);
+    assert!(preview.capabilities.stdio_commands.iter().any(|c| c.contains("demo-mcp")), "{preview:?}");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-plugins-install-capabilities"));
+    click(a.cx(), "agent-plugins-install-scope-workspace");
+    click(a.cx(), "agent-plugins-install-harness-copilot");
+    let can = |a: &AgentRig| {
+        a.read(|p, _| ide_gpui::agent::plugins::can_install(p.plugins_page.as_ref().unwrap().install.as_ref().unwrap()))
+    };
+    assert!(!can(&a), "not before the server is approved");
+    click(a.cx(), "agent-plugins-install-approve");
+    assert!(can(&a));
+    click(a.cx(), "agent-plugins-install-run");
+    a.wait("the install", |p| p.plugins_page.as_ref().is_some_and(|g| g.install.is_none()));
+    let notice = a.read(|p, _| p.plugins_page.as_ref().unwrap().notice.clone());
+    assert_eq!(notice, Some(("Installed demo.".to_owned(), false)));
+    let state = demo(&a).expect("the plugin is listed");
+    assert!(state.enabled && !state.consent_required, "{state:?}");
+    assert_eq!(state.plugin.scope, ide_agent::McpScope::Workspace);
+    assert!(a.rig.project().join(".github/copilot/settings.json").is_file());
+    let key = entry_key(&state.plugin.id);
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-plugins-group-copilotuser-workspace"));
+    assert!(rig::shown(a.cx(), &format!("agent-plugins-plugin-{key}")));
+    assert_eq!(catalog(&a).projected_mcp_servers, 1);
+
+    // Its server is on the MCP Servers page.
+    click(a.cx(), "agent-plugins-projection-mcp");
+    a.wait("the plugin's server", |p| p.mcp_servers().iter().any(|s| s.name == "demo-server" && s.plugin_id.is_some()));
+
+    // Off, and On again.
+    click(a.cx(), "agent-settings-tab-plugins");
+    a.wait("the plugins", loaded);
+    click(a.cx(), &format!("agent-plugins-enable-{key}-off"));
+    a.wait("the plugin off", |p| {
+        p.plugins_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| c.plugins.iter().any(|s| s.plugin.name == "demo" && !s.enabled))
+    });
+    a.wait("the server gone", |p| !p.mcp_servers().iter().any(|s| s.name == "demo-server"));
+    click(a.cx(), &format!("agent-plugins-enable-{key}-on"));
+    a.wait("the plugin on", |p| {
+        p.plugins_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| c.plugins.iter().any(|s| s.plugin.name == "demo" && s.enabled))
+    });
+
+    // The server's command changes in the marketplace's folder: the plugin waits for approval, which asks.
+    std::fs::write(plugin.join(".mcp.json"), server("--verbose")).unwrap();
+    click(a.cx(), "agent-plugins-rescan");
+    a.wait("approval required", |p| {
+        p.plugins_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| c.plugins.iter().any(|s| s.plugin.name == "demo" && s.consent_required))
+    });
+    let key = entry_key(&demo(&a).unwrap().plugin.id);
+    rig::refresh(a.cx());
+    click(a.cx(), &format!("agent-plugins-review-{key}"));
+    a.answer(None, "Trust & Enable Plugin");
+    a.wait("the plugin approved", |p| {
+        p.plugins_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| c.plugins.iter().any(|s| s.plugin.name == "demo" && s.enabled && !s.consent_required))
+    });
+
+    // Remove the marketplace.
+    click(a.cx(), "agent-plugins-marketplaces");
+    click(a.cx(), &format!("agent-plugins-marketplace-remove-{mkey}"));
+    a.wait("the marketplace removed", |p| {
+        p.plugins_page
+            .as_ref()
+            .and_then(|g| g.catalog.as_ref())
+            .and_then(|c| c.as_ref().ok())
+            .is_some_and(|c| !c.marketplaces.iter().any(|m| m.source == marketplace.source))
+    });
+}

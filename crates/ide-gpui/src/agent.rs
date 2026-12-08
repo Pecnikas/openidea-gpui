@@ -12,6 +12,7 @@ mod external;
 pub mod mcp;
 pub mod memory;
 pub mod organize;
+pub mod plugins;
 pub mod recovery;
 pub mod replies;
 pub mod skills;
@@ -329,6 +330,8 @@ pub struct AgentPanel {
     /// Agent Settings › Memory, while it is open.
     pub memory_page: Option<memory::MemoryPage>,
     _memory_search: Option<Subscription>,
+    pub plugins_page: Option<plugins::PluginsPage>,
+    _plugins_search: Option<Subscription>,
     pub mcp: Option<mcp::McpPage>,
     pub rules: Option<approvals::Rules>,
     /// Import Sessions, while open in place of the task list.
@@ -454,6 +457,8 @@ impl AgentPanel {
             _skills_search: None,
             memory_page: None,
             _memory_search: None,
+            plugins_page: None,
+            _plugins_search: None,
             mcp: None,
             rules: None,
             import: None,
