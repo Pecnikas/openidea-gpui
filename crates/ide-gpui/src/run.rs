@@ -60,6 +60,8 @@ pub struct Exit {
     /// Stop was pressed.
     pub stopped: bool,
 }
+/// Called once the process started, or with why it did not (an MCP client waits for that answer).
+pub type Started = Box<dyn FnOnce(&mut Run, Result<(), String>, &mut Context<Run>)>;
 
 /// What a start carries along: the configurations already launching (a cycle is refused) and who waits for the exit.
 #[derive(Default)]
@@ -70,13 +72,25 @@ struct Job {
     ports: Option<(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch)>,
     /// The steps end in a debug session of the configuration, not a run.
     debug: bool,
+    started: Option<Started>,
 }
 
 impl Job {
-    fn finish(self, run: &mut Run, ok: bool, cx: &mut Context<Run>) {
+    fn finish(mut self, run: &mut Run, ok: bool, cx: &mut Context<Run>) {
+        if let Some(started) = self.started.take() {
+            started(run, if ok { Ok(()) } else { Err("The run did not start".to_owned()) }, cx);
+        }
         if let Some(done) = self.done {
             done(run, ok, cx);
         }
+    }
+
+    /// The launch was refused before a process started, for `why`.
+    fn fail(mut self, run: &mut Run, why: String, cx: &mut Context<Run>) {
+        if let Some(started) = self.started.take() {
+            started(run, Err(why), cx);
+        }
+        self.finish(run, false, cx);
     }
 }
 
@@ -104,6 +118,8 @@ pub struct Run {
     restarting: Vec<(RunConfig, Job)>,
     /// Waiting for the exit of the tab with this serial.
     after: Vec<(usize, Done)>,
+    /// Who waits for the start of a launch, by its serial.
+    reporting: Vec<(usize, Started)>,
     key: Option<(PathBuf, bool)>,
     templates: Vec<RunConfig>,
     soft_wrap: bool,
@@ -167,6 +183,7 @@ impl Run {
             early: Vec::new(),
             restarting: Vec::new(),
             after: Vec::new(),
+            reporting: Vec::new(),
             key: None,
             templates: Vec::new(),
             soft_wrap: false,
@@ -629,6 +646,11 @@ impl Run {
         config
     }
 
+    /// Starts `config` as Run would and tells `started` once its process started, or why it did not.
+    pub fn start_reporting(&mut self, config: RunConfig, started: Started, cx: &mut Context<Self>) {
+        self.start_job(config, Job { started: Some(started), ..Job::default() }, cx);
+    }
+
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
         // A gutter run follows the project's Rust test runner.
         let config = if config.id.starts_with("gutter:") {
@@ -642,11 +664,11 @@ impl Run {
             self.message = Some(RESTRICTED.into());
             self.tell(RESTRICTED.into(), cx);
             cx.notify();
-            return job.finish(self, false, cx);
+            return job.fail(self, RESTRICTED.into(), cx);
         }
         if let Err(why) = self.supported(&config, 0) {
-            self.tell(why, cx);
-            return job.finish(self, false, cx);
+            self.tell(why.clone(), cx);
+            return job.fail(self, why, cx);
         }
         job.chain.push(config.id.clone());
         let editors = self.workspace.read_with(cx, |w, _| w.editors().clone()).ok();
@@ -745,8 +767,9 @@ impl Run {
     }
 
     fn step_failed(&mut self, name: &str, label: &str, why: &str, job: Job, cx: &mut Context<Self>) {
-        self.tell(format!("'{name}' was not started. Before launch: {label}: {why}"), cx);
-        job.finish(self, false, cx);
+        let text = format!("'{name}' was not started. Before launch: {label}: {why}");
+        self.tell(text.clone(), cx);
+        job.fail(self, text, cx);
     }
 
     /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`).
@@ -773,12 +796,13 @@ impl Run {
             this.update(cx, |this, cx| match result {
                 Ok(Ok(config)) => this.ready(config, job, cx),
                 Ok(Err(why)) => {
-                    this.tell(why, cx);
-                    job.finish(this, false, cx);
+                    this.tell(why.clone(), cx);
+                    job.fail(this, why, cx);
                 }
                 Err(e) => {
-                    this.tell(format!("Cannot resolve the classpath: {}", e.message), cx);
-                    job.finish(this, false, cx);
+                    let text = format!("Cannot resolve the classpath: {}", e.message);
+                    this.tell(text.clone(), cx);
+                    job.fail(this, text, cx);
                 }
             })
             .ok();
@@ -797,6 +821,9 @@ impl Run {
                 .collect();
             members.into_iter().for_each(|m| self.start(m, cx));
             return job.finish(self, true, cx);
+        }
+        if job.started.is_some() && !config.allow_parallel && self.is_running(&config.id) {
+            return job.fail(self, format!("{} is still running", config.name), cx);
         }
         if job.done.is_none() && !config.allow_parallel && self.is_running(&config.id) {
             let confirm = self
@@ -894,6 +921,9 @@ impl Run {
         if let Some(done) = job.done {
             self.after.push((serial, done));
         }
+        if let Some(started) = job.started.take() {
+            self.reporting.push((serial, started));
+        }
         let tests = testtree::recognised(&config).then(|| {
             let (feed, wake) = testtree::Shared::new(&config);
             let panel = cx.new(|cx| TestPanel::new(feed.clone(), wake, cx));
@@ -988,6 +1018,10 @@ impl Run {
             this.update(cx, |this, cx| match result {
                 Ok(info) => {
                     id.set(Some(info.id));
+                    if let Some(at) = this.reporting.iter().position(|(s, _)| *s == serial) {
+                        let (_, started) = this.reporting.remove(at);
+                        started(this, Ok(()), cx);
+                    }
                     // Stop was asked while it started (Rerun, or its tab was closed). An interrupt this early can
                     // reach the process before it is ready for it, so the second stop, which kills, follows.
                     if this.tabs.iter().find(|t| t.serial == serial).is_none_or(|t| t.stopping) {
@@ -1018,6 +1052,10 @@ impl Run {
                         }
                     }
                     this.tell(format!("Cannot run: {}", e.message), cx);
+                    if let Some(at) = this.reporting.iter().position(|(s, _)| *s == serial) {
+                        let (_, started) = this.reporting.remove(at);
+                        started(this, Err(e.message.clone()), cx);
+                    }
                     for at in (0..this.after.len()).rev() {
                         if this.after[at].0 == serial {
                             let (_, done) = this.after.remove(at);

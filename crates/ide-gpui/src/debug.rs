@@ -276,7 +276,12 @@ enum Started {
     Missing(Box<ide_tools::ToolInfo>),
 }
 
+/// Told the session a start began, `None` when the debugger attaches later (a build tool's JVM), or why it failed.
+pub type DebugReport = Box<dyn FnOnce(Result<Option<DebugSessionId>, String>, &mut App)>;
+
 pub struct Debugger {
+    /// Who waits for the start under way (an MCP client).
+    report: Option<DebugReport>,
     backend: Backend,
     workspace: Option<WeakEntity<Workspace>>,
     breakpoints: Entity<Breakpoints>,
@@ -416,6 +421,7 @@ impl Debugger {
             store,
             key: None,
             starting: false,
+            report: None,
             tab_request: None,
             eval: None,
             menu: None,
@@ -612,6 +618,9 @@ impl Debugger {
     }
 
     fn fail(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(report) = self.report.take() {
+            report(Err(text.clone()), cx);
+        }
         self.tell(Level::Error, text.clone(), cx);
         self.message = Some(text);
         cx.notify();
@@ -1243,7 +1252,8 @@ impl Debugger {
         match self.sessions.iter().find(|s| s.id == id) {
             Some(s) if s.exit.is_some() => {
                 // An adapter may never report `terminated` (kotlin-lsp's): the host still lists the session.
-                let stopped = self.backend.call(cx, move |host, _| async move { ops::debug::debug_stop(&host, id).await });
+                let stopped =
+                    self.backend.call(cx, move |host, _| async move { ops::debug::debug_stop(&host, id).await });
                 cx.spawn(async move |_, _| {
                     stopped.await.ok();
                 })
@@ -1884,6 +1894,15 @@ impl Debugger {
         self.start_with(None, cx)
     }
 
+    /// Debugs `config` as the Debug action would, and tells `report` the session it started or why it did not.
+    pub fn start_reporting(&mut self, config: ide_run::RunConfig, report: DebugReport, cx: &mut Context<Self>) {
+        if self.starting {
+            return report(Err("A debug session is already starting".to_owned()), cx);
+        }
+        self.report = Some(report);
+        self.start_with(Some(config), cx);
+    }
+
     /// Debugs `config`, or the configuration the Run picker shows.
     pub fn start_with(&mut self, config: Option<ide_run::RunConfig>, cx: &mut Context<Self>) {
         self.start_checked(config, true, false, cx)
@@ -1939,6 +1958,9 @@ impl Debugger {
             return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
         }
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
+            if let Some(report) = self.report.take() {
+                report(Ok(None), cx);
+            }
             return self.start_agent(config, root, run, cx);
         }
         if check && matches!(config.debug_adapter.as_deref(), Some("codelldb" | "lldb-dap" | "gdb")) {
@@ -1948,8 +1970,12 @@ impl Debugger {
         self.show(cx);
         self.starting = true;
         // A program that is still running would be rebuilt over: its session stops first.
-        let stale: Vec<DebugSessionId> =
-            self.sessions.iter().filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id)).map(|s| s.id).collect();
+        let stale: Vec<DebugSessionId> = self
+            .sessions
+            .iter()
+            .filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id))
+            .map(|s| s.id)
+            .collect();
         let launched = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
@@ -2124,6 +2150,9 @@ impl Debugger {
         match result {
             Ok(Started::Session(id, module, codelldb)) => {
                 self.starting = false;
+                if let Some(report) = self.report.take() {
+                    report(Ok(Some(id)), cx);
+                }
                 if let Some(info) = codelldb {
                     self.missing = Some(Missing::lldb_dap_instead(&info));
                 }
@@ -2136,6 +2165,9 @@ impl Debugger {
             }
             Ok(Started::Missing(info)) => {
                 self.starting = false;
+                if let Some(report) = self.report.take() {
+                    report(Err(format!("{} is not installed", info.display_name)), cx);
+                }
                 self.prune(cx);
                 self.missing = Some(Missing::of(&info));
                 cx.notify();
@@ -2153,8 +2185,12 @@ impl Debugger {
     fn start_agent(&mut self, config: ide_run::RunConfig, root: PathBuf, run: Entity<Run>, cx: &mut Context<Self>) {
         self.show(cx);
         self.starting = true;
-        let stale: Vec<DebugSessionId> =
-            self.sessions.iter().filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id)).map(|s| s.id).collect();
+        let stale: Vec<DebugSessionId> = self
+            .sessions
+            .iter()
+            .filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id))
+            .map(|s| s.id)
+            .collect();
         let prepared = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
