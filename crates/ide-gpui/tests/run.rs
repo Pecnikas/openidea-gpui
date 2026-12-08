@@ -108,6 +108,24 @@ fn stop_kills_the_process_and_rerun_reuses_the_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_run_with_a_callback_asks_before_a_second_instance(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let run = run(&rig);
+    let config = sh("server", "exec sleep 300");
+    start(&mut rig, config.clone());
+    rig.until("the first run", |cx| run.read_with(cx, |r, _| r.run_id(0).is_some()));
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start_then(config, |_, _, _| {}, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the rerun prompt", |cx| {
+        overlay.read_with(cx, |o, _| o.title().is_some_and(|t| t.contains("\"server\" is running")))
+    });
+    assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_count()), 1);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+}
+
+#[gpui_kit::test]
 fn typed_input_reaches_stdin(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();

@@ -828,6 +828,7 @@ pub fn usage_items(found: &[ide_core::Location]) -> Vec<crate::quick::Item> {
                 pos: Some(l.range.start),
                 find: None,
                 run: None,
+                pinned: false,
             }
         })
         .collect()

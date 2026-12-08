@@ -73,6 +73,7 @@ fn create_test_in_a_go_file_writes_its_test_file(cx: &mut TestAppContext) {
     let ws = rig.ws.clone();
     rig.until("the chooser", |cx| ws.read_with(cx, |w, cx| w.quick().read(cx).is_open()));
     assert_eq!(quick_items(&rig), vec!["Create New Test\u{2026}".to_owned()]);
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).items().iter().all(|i| i.pinned)));
     rig.cx.update(|window, cx| rig.ws.read(cx).quick().clone().update(cx, |q, cx| q.choose(0, window, cx)));
 
     let made = rig.project().join("cart/cart_test.go");

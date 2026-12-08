@@ -452,13 +452,14 @@ fn pick(
                     ("Create New Test\u{2026}".to_owned(), format!("{name} (#[cfg(test)])"), p.clone(), None)
                 }
             };
-            let run = (!matches!(choice, Choice::Open(..))).then(|| {
+            let pinned = !matches!(choice, Choice::Open(..));
+            let run = pinned.then(|| {
                 let (weak, choice) = (weak.clone(), choice.clone());
                 ItemRun::new(move |window, cx| {
                     weak.update(cx, |ws, cx| apply(ws, choice.clone(), window, cx)).ok();
                 })
             });
-            Item { label, detail, path, pos, find: None, run }
+            Item { label, detail, path, pos, find: None, run, pinned }
         })
         .collect();
     ws.quick().update(cx, |q, cx| q.pick(title, items, window, cx));
