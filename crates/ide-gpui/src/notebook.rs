@@ -281,6 +281,15 @@ impl NotebookView {
             .collect()
     }
 
+    /// Edits the host did not take stay pending: the editors keep their text and the next send repeats them.
+    fn unsend(&mut self, edits: &[(String, String)]) {
+        for (cell, text) in edits {
+            if self.sent.get(cell) == Some(text) {
+                self.sent.remove(cell);
+            }
+        }
+    }
+
     /// A cell was typed in: its source goes to the host once typing pauses.
     fn edited(&mut self, cx: &mut Context<Self>) {
         cx.emit(NotebookEvent::Changed);
@@ -303,6 +312,7 @@ impl NotebookView {
         for (cell, text) in &edits {
             self.sent.insert(cell.clone(), text.clone());
         }
+        let sent = edits.clone();
         let task = self.backend.call(cx, move |host, w| async move { send_edits(&host, &w, &id, edits).await });
         Some(cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -313,7 +323,10 @@ impl NotebookView {
                         this.snapshot = Some(snapshot);
                         this.error = None;
                     }
-                    Err(e) => this.error = Some(e.message),
+                    Err(e) => {
+                        this.unsend(&sent);
+                        this.error = Some(e.message);
+                    }
                 }
                 cx.emit(NotebookEvent::Changed);
                 cx.notify();
@@ -361,6 +374,7 @@ impl NotebookView {
         for (cell, text) in &edits {
             self.sent.insert(cell.clone(), text.clone());
         }
+        let sent = edits.clone();
         self.flush = None;
         self.running = true;
         self.error = None;
@@ -413,6 +427,9 @@ impl NotebookView {
                 this.request = None;
                 this.queued.clear();
                 this._events = None;
+                if result.is_err() {
+                    this.unsend(&sent);
+                }
                 match result {
                     Ok(snapshot) => {
                         let id = snapshot.id.clone();
@@ -494,6 +511,7 @@ impl NotebookView {
         for (cell, text) in &edits {
             self.sent.insert(cell.clone(), text.clone());
         }
+        let sent = edits.clone();
         let before: Vec<String> = self.snapshot.iter().flat_map(|s| s.cells.iter().map(|c| c.id.clone())).collect();
         let task = self.backend.call(cx, move |host, w| async move {
             let snapshot = send_edits(&host, &w, &id, edits).await?;
@@ -513,6 +531,7 @@ impl NotebookView {
                     }
                 }
                 Err(e) => {
+                    this.unsend(&sent);
                     this.error = Some(e.message);
                     cx.notify();
                 }
@@ -534,6 +553,7 @@ impl NotebookView {
         for (cell, text) in &edits {
             self.sent.insert(cell.clone(), text.clone());
         }
+        let sent = edits.clone();
         let task = self.backend.call(cx, move |host, w| async move {
             send_edits(&host, &w, &id, edits).await?;
             ops::notebook::notebook_save(&host, &w, id).await
@@ -544,6 +564,7 @@ impl NotebookView {
             this.update_in(cx, |this, window, cx| match result {
                 Ok(snapshot) => this.apply(snapshot, window, cx),
                 Err(e) => {
+                    this.unsend(&sent);
                     this.error = Some(e.message);
                     cx.notify();
                 }
