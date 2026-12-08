@@ -214,15 +214,23 @@ impl AgentPanel {
         }
         let reply = (!skip).then(|| question_reply(&questions, &picked, &typed));
         match asked {
-            Asked::Permission(id) => self.respond(&task, id, Some(reply.unwrap_or_else(|| "reject".into())), cx),
+            Asked::Permission(id) => {
+                self.respond(&task, id, Some(reply.unwrap_or_else(|| "reject".into())), cx);
+                self.drafts.remove(&key);
+            }
             Asked::Question(question) => {
                 let call = self.backend.call_trusted(cx, move |host, w| async move {
                     ops::agent::agent_answer_question(&host, &w, task, question, reply).await
                 });
-                self.after(call, |_, _, _| {}, cx);
+                self.after(
+                    call,
+                    move |this, _, _| {
+                        this.drafts.remove(&key);
+                    },
+                    cx,
+                );
             }
         }
-        self.drafts.remove(&key);
         cx.notify();
     }
 
