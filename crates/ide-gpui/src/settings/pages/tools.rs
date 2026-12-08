@@ -134,7 +134,7 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
     let task = backend.call(cx, move |host, _| async move {
         let host2 = host.clone();
         tokio::task::spawn_blocking(move || {
-            ide_host::ops::settings_sync::sync_now(&host2, &Default::default(), mode, true)
+            ide_host::ops::settings_sync::sync_settings_only(&host2, mode, true)
         })
         .await
         .map_err(|e| ide_core::IdeError::invalid(e.to_string()))?
