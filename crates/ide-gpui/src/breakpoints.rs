@@ -110,23 +110,32 @@ impl Others {
     fn is_empty(&self) -> bool {
         self.functions.is_empty() && self.watchpoints.is_empty()
     }
+
+    /// A native watchpoint is an address of one run: only a `Class#field` id means the same in the next session.
+    fn keep_stable(&mut self) {
+        self.watchpoints.retain(|w| w.data_id.contains('#'));
+    }
 }
 
 /// The function breakpoints and watchpoints of `root` in the file at `path`.
 pub fn load_others(path: &Path, root: &Path) -> Others {
     let all: BTreeMap<String, Others> =
         std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    all.get(root.to_string_lossy().as_ref()).cloned().unwrap_or_default()
+    let mut others = all.get(root.to_string_lossy().as_ref()).cloned().unwrap_or_default();
+    others.keep_stable();
+    others
 }
 
 fn save_others(path: &Path, root: &Path, others: &Others) -> std::io::Result<()> {
     let mut all: BTreeMap<String, Others> =
         std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let key = root.to_string_lossy().into_owned();
+    let mut others = others.clone();
+    others.keep_stable();
     if others.is_empty() {
         all.remove(&key);
     } else {
-        all.insert(key, others.clone());
+        all.insert(key, others);
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -447,6 +456,7 @@ impl Breakpoints {
                 self.files.values_mut().flatten().for_each(|b| b.state = None);
                 self.others.functions.iter_mut().for_each(|f| f.state = None);
                 self.others.watchpoints.iter_mut().for_each(|w| w.state = None);
+                self.others.keep_stable();
             }
             cx.notify();
         }
@@ -802,6 +812,22 @@ impl Breakpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_field_watchpoints_outlive_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("watchpoints.json");
+        let watch = |id: &str| Watchpoint {
+            data_id: id.into(),
+            label: "x".into(),
+            access: "write".into(),
+            enabled: true,
+            state: None,
+        };
+        let others = Others { functions: vec![], watchpoints: vec![watch("0x7fffffffd9cc/4"), watch("a.B#f")] };
+        save_others(&file, Path::new("/p"), &others).unwrap();
+        assert_eq!(load_others(&file, Path::new("/p")).watchpoints, vec![watch("a.B#f")]);
+    }
 
     #[test]
     fn class_filters_split_like_intellij_and_lists_are_kept_per_project() {

@@ -2391,13 +2391,15 @@ impl DocView {
         let Some(provider) = self.provider.clone() else { return };
         let len = self.state.read(cx).text().len();
         let Some(task) = provider.resolve_accepted(index, len, cx) else { return };
+        let asked = self.state.read(cx).text().to_string();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(edits) = task.await else { return };
             this.update_in(cx, |this, window, cx| {
-                if edits.is_empty() {
+                let text = this.state.read(cx).text().clone();
+                // The ranges end before the insertion: typing after it leaves them where they were.
+                if edits.is_empty() || !same_prefix(&text.to_string(), &asked, before) {
                     return;
                 }
-                let text = this.state.read(cx).text().clone();
                 let inside = this.call_inside;
                 this.add_edits(edits, before, &text, window, cx);
                 this.call_inside = inside;
@@ -3336,11 +3338,23 @@ pub async fn apply_format(
     })
 }
 
+/// Whether the first `len` bytes of both texts are the same, so ranges inside them still point at what they did.
+fn same_prefix(now: &str, asked: &str, len: usize) -> bool {
+    matches!((now.get(..len), asked.get(..len)), (Some(a), Some(b)) if a == b)
+}
+
 #[cfg(test)]
 mod format_tests {
-    use super::{formatted_lines, organize_imports_action};
+    use super::{formatted_lines, organize_imports_action, same_prefix};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
+
+    #[test]
+    fn late_edits_survive_typing_after_the_insertion_only() {
+        assert!(same_prefix("foo.bar::new()", "foo.bar", 7));
+        assert!(!same_prefix("fxo.bar", "foo.bar", 7));
+        assert!(!same_prefix("foo", "foo.bar", 7));
+    }
 
     fn edit(from: (u32, u32), to: (u32, u32), text: &str) -> TextEdit {
         TextEdit { range: Range { start: Pos::new(from.0, from.1), end: Pos::new(to.0, to.1) }, new_text: text.into() }

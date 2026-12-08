@@ -61,6 +61,32 @@ pub fn launch(p: &AttachableProcess, cwd: Option<&Path>) -> LaunchConfig {
     }
 }
 
+/// `launch` for a JVM, with the port of the java-debug adapter that talks to it, the project it belongs to and the
+/// time the attach may take.
+pub fn with_debug_server(launch: LaunchConfig, server: u16, project: Option<String>) -> LaunchConfig {
+    let mut extra = json!({"debugServer": server, "timeout": 30_000});
+    if let Some(project) = project {
+        extra["projectName"] = json!(project);
+    }
+    with_extra(launch, extra)
+}
+
+/// `launch` for a JVM through the Java analyzer's adapter, which finds its project by the root.
+pub fn with_analyzer(mut launch: LaunchConfig, root: &Path) -> LaunchConfig {
+    launch.adapter = crate::javadebug::JAVA_ANALYZER.into();
+    with_extra(launch, json!({"projectRoot": root, "timeout": 30_000}))
+}
+
+fn with_extra(mut launch: LaunchConfig, more: serde_json::Value) -> LaunchConfig {
+    let mut extra: serde_json::Value =
+        launch.extra_json.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_else(|| json!({}));
+    for (k, v) in more.as_object().into_iter().flatten() {
+        extra[k] = v.clone();
+    }
+    launch.extra_json = Some(extra.to_string());
+    launch
+}
+
 /// The processes whose name, pid or command line holds `query` (case ignored), the ones named in `recent` first in
 /// that order, the newest of a name first.
 pub fn visible<'a>(all: &'a [AttachableProcess], query: &str, recent: &[String]) -> Vec<&'a AttachableProcess> {
@@ -83,13 +109,20 @@ pub fn visible<'a>(all: &'a [AttachableProcess], query: &str, recent: &[String])
     out
 }
 
+/// The row to select after the list changed from `old` to `new`: the one holding the process selected before,
+/// none when it left, so Enter never attaches to a process the user did not pick.
+fn reselect(old: &[AttachableProcess], selected: Option<usize>, new: &[AttachableProcess]) -> Option<usize> {
+    let Some(p) = selected.and_then(|i| old.get(i)) else { return selected.map(|_| 0) };
+    new.iter().position(|n| n.pid == p.pid)
+}
+
 pub struct AttachDialog {
     debugger: Entity<Debugger>,
     filter: Entity<InputState>,
     all: Vec<AttachableProcess>,
     loaded: bool,
     error: Option<String>,
-    selected: usize,
+    selected: Option<usize>,
     _poll: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -100,10 +133,14 @@ impl AttachDialog {
         let subscriptions =
             vec![cx.subscribe_in(&filter, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.selected = 0;
+                    this.selected = Some(0);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => this.attach(this.selected, window, cx),
+                InputEvent::PressEnter { .. } => {
+                    if let Some(i) = this.selected {
+                        this.attach(i, window, cx);
+                    }
+                }
                 _ => {}
             })];
         let poll = cx.spawn(async move |this, cx| {
@@ -115,10 +152,12 @@ impl AttachDialog {
                 let result = list.await;
                 let alive = this
                     .update(cx, |this, cx| {
+                        let before = this.rows(cx);
                         match result {
                             Ok(all) => (this.all, this.error) = (all, None),
                             Err(e) => this.error = Some(e.message),
                         }
+                        this.selected = reselect(&before, this.selected, &this.rows(cx));
                         this.loaded = true;
                         cx.notify();
                     })
@@ -135,7 +174,7 @@ impl AttachDialog {
             all: Vec::new(),
             loaded: false,
             error: None,
-            selected: 0,
+            selected: Some(0),
             _poll: poll,
             _subscriptions: subscriptions,
         }
@@ -160,8 +199,8 @@ impl AttachDialog {
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let count = self.rows(cx).len();
         match event.keystroke.key.as_str() {
-            "down" if count > 0 => self.selected = (self.selected + 1).min(count - 1),
-            "up" => self.selected = self.selected.saturating_sub(1),
+            "down" if count > 0 => self.selected = Some(self.selected.map_or(0, |s| (s + 1).min(count - 1))),
+            "up" => self.selected = Some(self.selected.map_or(0, |s| s.saturating_sub(1))),
             _ => return,
         }
         cx.stop_propagation();
@@ -174,7 +213,7 @@ impl Render for AttachDialog {
         let theme = cx.theme().clone();
         let rows = self.rows(cx);
         let recent = self.debugger.read(cx).attach_history().to_vec();
-        let selected = self.selected.min(rows.len().saturating_sub(1));
+        let selected = self.selected.map(|s| s.min(rows.len().saturating_sub(1)));
         let list = rows.into_iter().enumerate().map(|(i, p)| {
             let again = recent.contains(&p.name);
             div()
@@ -188,7 +227,7 @@ impl Render for AttachDialog {
                 .gap_2()
                 .rounded(px(4.))
                 .cursor_pointer()
-                .when(i == selected, |d| d.bg(theme.list_active))
+                .when(Some(i) == selected, |d| d.bg(theme.list_active))
                 .hover(|d| d.bg(theme.list_hover))
                 .child(div().w(px(56.)).flex_none().text_color(theme.muted_foreground).child(p.pid.to_string()))
                 .child(div().flex_none().child(p.name.clone()))
@@ -244,7 +283,7 @@ pub fn open(debugger: Entity<Debugger>, window: &mut Window, cx: &mut App) -> En
 
 #[cfg(test)]
 mod tests {
-    use super::{launch, visible};
+    use super::{launch, reselect, visible};
     use ide_dap::attach::{AttachKind, AttachableProcess};
     use serde_json::json;
     use std::path::Path;
@@ -264,6 +303,36 @@ mod tests {
             host: None,
             port,
         }
+    }
+
+    #[test]
+    fn a_jvm_attach_carries_the_adapters_own_port() {
+        let launch = launch(&process(7, "java", AttachKind::Java, Some(5005)), None);
+        let extra: serde_json::Value = serde_json::from_str(
+            super::with_debug_server(launch, 4711, Some("app".into())).extra_json.as_deref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!((extra["debugServer"].as_u64(), extra["port"].as_u64()), (Some(4711), Some(5005)));
+        assert_eq!((extra["projectName"].as_str(), extra["timeout"].as_u64()), (Some("app"), Some(30_000)));
+    }
+
+    #[test]
+    fn an_analyzer_attach_names_its_adapter_root_and_timeout() {
+        let launch = launch(&process(7, "app", AttachKind::Java, Some(5005)), None);
+        let launch = super::with_analyzer(launch, Path::new("/p"));
+        let extra: serde_json::Value = serde_json::from_str(launch.extra_json.as_deref().unwrap()).unwrap();
+        assert_eq!(launch.adapter, "java-analyzer");
+        assert_eq!((extra["projectRoot"].as_str(), extra["timeout"].as_u64()), (Some("/p"), Some(30_000)));
+    }
+
+    #[test]
+    fn selection_follows_its_process_across_a_refresh() {
+        let rows = |pids: &[u32]| pids.iter().map(|p| process(*p, "app", AttachKind::Native, None)).collect::<Vec<_>>();
+        assert_eq!(reselect(&rows(&[1, 2, 3]), Some(0), &rows(&[2, 3])), None);
+        assert_eq!(reselect(&rows(&[1, 2, 3]), Some(2), &rows(&[2, 3])), Some(1));
+        assert_eq!(reselect(&rows(&[1, 2, 3]), Some(1), &rows(&[1, 3])), None);
+        assert_eq!(reselect(&rows(&[1, 2, 3]), None, &rows(&[1, 2, 3])), None);
+        assert_eq!(reselect(&[], Some(0), &rows(&[1])), Some(0));
     }
 
     #[test]

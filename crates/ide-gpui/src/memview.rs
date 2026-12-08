@@ -1,5 +1,6 @@
 //! The Debug window's Memory and Disassembly tabs for native sessions: what they show and the text of their rows.
 
+use ide_core::DebugSessionId;
 use ide_dap::{Instruction, MemoryBlock};
 
 /// Bytes a Memory tab page shows.
@@ -28,6 +29,8 @@ pub struct MemoryView {
 /// The Disassembly tab: instructions around the selected frame's pc.
 #[derive(Default)]
 pub struct DisassemblyView {
+    /// The session the rows were read from.
+    pub session: Option<DebugSessionId>,
     pub pc: Option<String>,
     pub rows: Vec<Instruction>,
     pub error: Option<String>,
@@ -145,6 +148,7 @@ mod tests {
     fn the_pc_row_matches_whatever_case_the_addresses_use() {
         let at = |a: &str| Instruction { address: a.into(), instruction: "nop".into(), bytes: None, symbol: None };
         let view = DisassemblyView {
+            session: None,
             pc: Some("0x5555555698ce".into()),
             rows: vec![at("0x5555555698C0"), at("0x5555555698CE")],
             error: None,

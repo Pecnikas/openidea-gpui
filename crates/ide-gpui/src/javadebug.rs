@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub const JAVA_ADAPTER: &str = "java-debug";
 pub const KOTLIN_ADAPTER: &str = "kotlin-debug-adapter";
-const JAVA_ANALYZER: &str = "java-analyzer";
+pub const JAVA_ANALYZER: &str = "java-analyzer";
 
 pub fn is_jvm_adapter(adapter: &str) -> bool {
     matches!(adapter, JAVA_ADAPTER | KOTLIN_ADAPTER)
