@@ -77,6 +77,12 @@ impl PartialEq for ItemRun {
     }
 }
 
+/// Whether the item stays in a typed list: the Find window item and Create New Test… always, the others by label or file.
+fn listed(i: &Item, q: &str) -> bool {
+    let file = i.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    i.find.is_some() || i.label.starts_with("Create New Test") || i.label.to_lowercase().contains(q) || file.contains(q)
+}
+
 /// `name:12` is the file `name` at line 12.
 pub fn split_line(query: &str) -> (&str, Option<u32>) {
     match query.rsplit_once(':') {
@@ -314,16 +320,7 @@ impl QuickOpen {
         let query = self.input.read(cx).value().to_string();
         if self.mode == Mode::List {
             let q = query.trim().to_lowercase();
-            let file = |i: &Item| i.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            self.items = self
-                .all
-                .iter()
-                .map(|(i, _)| i)
-                .filter(|i| {
-                    i.find.is_some() || i.run.is_some() || i.label.to_lowercase().contains(&q) || file(i).contains(&q)
-                })
-                .cloned()
-                .collect();
+            self.items = self.all.iter().map(|(i, _)| i).filter(|i| listed(i, &q)).cloned().collect();
             self.load_preview(cx);
             return cx.notify();
         }
@@ -663,8 +660,23 @@ impl Render for QuickOpen {
 
 #[cfg(test)]
 mod tests {
-    use super::{preview_lines, split_line};
+    use super::{Item, ItemRun, listed, preview_lines, split_line};
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_typed_list_filters_the_items_that_run_something() {
+        let item = |label: &str| Item {
+            label: label.to_owned(),
+            detail: String::new(),
+            path: "/p".into(),
+            pos: None,
+            find: None,
+            run: Some(ItemRun::new(|_, _| {})),
+        };
+        assert!(listed(&item("kotlin(UNUSED_VARIABLE)"), "unused"));
+        assert!(!listed(&item("java(UNUSED_IMPORT)"), "unused_var"));
+        assert!(listed(&item("Create New Test\u{2026}"), "zzz"));
+    }
 
     #[test]
     fn the_preview_takes_the_lines_around_the_usage() {
