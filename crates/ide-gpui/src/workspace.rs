@@ -3560,7 +3560,9 @@ impl Render for Workspace {
                 this.editors.update(cx, |a, cx| a.recent_locations(cx))
             }))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.editors.update(cx, |a, cx| a.save_active(cx))))
-            .on_action(cx.listener(|this, _: &SaveAll, _, cx| this.editors.update(cx, |a, cx| a.save_all(cx))))
+            .on_action(cx.listener(|this, _: &SaveAll, window, cx| {
+                this.editors.update(cx, |a, cx| a.save_everything_then(|_, _| {}, window, cx))
+            }))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| {
                     this.editors.update(cx, |a, cx| a.close_active(window, cx))

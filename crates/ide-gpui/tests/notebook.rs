@@ -213,3 +213,28 @@ fn save_all_before_quitting_writes_a_dirty_notebook(cx: &mut TestAppContext) {
     rig.until("the continuation", |_| ran.get());
     assert!(std::fs::read_to_string(&path).unwrap().contains("x = 7"));
 }
+
+#[gpui_kit::test]
+fn the_save_all_action_writes_a_dirty_notebook(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    rig.trust();
+    let (path, view) = open_dirty_notebook(&mut rig);
+    rig.cx.dispatch_action(ide_gpui::workspace::SaveAll);
+    rig.until("the notebook to be written", |_| std::fs::read_to_string(&path).is_ok_and(|t| t.contains("x = 7")));
+    assert!(!view.read_with(&rig.cx, |v, cx| v.is_dirty(cx)));
+}
+
+#[gpui_kit::test]
+fn cancel_in_the_unsaved_prompt_does_not_run_the_continuation(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    rig.trust();
+    let (path, view) = open_dirty_notebook(&mut rig);
+    let (ws, ran) = (rig.ws.clone(), std::rc::Rc::new(std::cell::Cell::new(false)));
+    let flag = ran.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.guard_unsaved(move |_, _| flag.set(true), window, cx)));
+    answer(&mut rig, "Cancel");
+    rig.cx.run_until_parked();
+    assert!(!ran.get());
+    assert!(view.read_with(&rig.cx, |v, cx| v.is_dirty(cx)));
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("x = 7"));
+}
