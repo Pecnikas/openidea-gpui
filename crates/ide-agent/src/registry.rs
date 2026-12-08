@@ -444,9 +444,22 @@ fn check_spec(spec: &str) -> IdeResult<()> {
     }
 }
 
+/// An index file read in place of the ACP Registry.
+static LOCAL_INDEX: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Reads the registry's index from the file at `path` instead of the network, for tests that install from a local
+/// package; `None` goes back to the network.
+pub fn use_local_index(path: Option<PathBuf>) {
+    *LOCAL_INDEX.lock().unwrap_or_else(|e| e.into_inner()) = path;
+}
+
 fn fetch(paths: &RegistryPaths, cancel: &CancellationToken) -> IdeResult<String> {
-    let http = http()?;
-    let text = http.get_text_limited(REGISTRY_URL, Some(MAX_REGISTRY_BYTES), cancel)?;
+    let local = LOCAL_INDEX.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let text = match local {
+        Some(path) => fs::read_to_string(&path)
+            .map_err(|e| IdeError::new(ErrorKind::NotFound, format!("cannot read {}: {e}", path.display())))?,
+        None => http()?.get_text_limited(REGISTRY_URL, Some(MAX_REGISTRY_BYTES), cancel)?,
+    };
     parse(&text)?;
     if let Err(e) = write_atomic(&paths.cache_file, text.as_bytes()) {
         tracing::warn!("cannot save the ACP Registry index: {e}");
