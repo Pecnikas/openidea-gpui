@@ -13,6 +13,7 @@ use crate::icons;
 use crate::links::{self, Link};
 use crate::prompt::{Choice, Prompt};
 use crate::runtypes::{self, Control, Params};
+use crate::sanitizers::{self, SanitizerEvent, SanitizerPanel};
 use crate::serial::Serial;
 use crate::term::{Feed, TermView, pipe};
 use crate::testtree::{self, TestEvt, TestPanel};
@@ -64,6 +65,9 @@ struct RunTab {
     stopping: bool,
     started: std::time::SystemTime,
     tests: Option<(testtree::Feed, Entity<TestPanel>, Subscription)>,
+    sanitizers: (sanitizers::Feed, Entity<SanitizerPanel>, Subscription),
+    /// The Sanitizers view is shown instead of the console.
+    show_sanitizers: bool,
 }
 
 /// Called when a before launch step or a launch is over: whether it succeeded.
@@ -368,6 +372,23 @@ impl Run {
 
     pub fn tests(&self, tab: usize) -> Option<&Entity<TestPanel>> {
         self.tabs.get(tab).and_then(|t| t.tests.as_ref()).map(|t| &t.1)
+    }
+
+    /// The sanitizer reports of the tab's run.
+    pub fn sanitizers(&self, tab: usize) -> Option<&Entity<SanitizerPanel>> {
+        self.tabs.get(tab).map(|t| &t.sanitizers.1)
+    }
+
+    pub fn shows_sanitizers(&self, tab: usize) -> bool {
+        self.tabs.get(tab).is_some_and(|t| t.show_sanitizers)
+    }
+
+    /// Shows the tab's Sanitizers view, or its console.
+    pub fn show_sanitizers(&mut self, tab: usize, show: bool, cx: &mut Context<Self>) {
+        if let Some(t) = self.tabs.get_mut(tab) {
+            t.show_sanitizers = show;
+            cx.notify();
+        }
     }
 
     /// The last test result of the gutter target at `path` (module path of a Rust test), over every test run.
@@ -1121,7 +1142,7 @@ impl Run {
     }
 
     fn launch_on(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
-        let config = testtree::with_reporting(config);
+        let config = sanitizers::with_defaults(testtree::with_reporting(config));
         let pty = config.extras.emulate_terminal;
         let id = Rc::new(Cell::new(None::<RunId>));
         let (sink, feed) = pipe();
@@ -1156,6 +1177,21 @@ impl Run {
             (feed, panel, sub)
         });
         let feed = tests.as_ref().map(|t| t.0.clone());
+        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
+        let run_dir = config.cwd.clone().map(|p| match (&root, p.0.is_absolute()) {
+            (Some(root), false) => root.join(&p.0),
+            _ => p.0,
+        });
+        let (san_feed, wake, woken) = sanitizers::feed(root, run_dir.clone());
+        let san_panel = cx.new(|cx| SanitizerPanel::new(san_feed.clone(), woken, cx));
+        let san_sub = cx.subscribe(&san_panel, move |this, _, event: &SanitizerEvent, cx| match event {
+            SanitizerEvent::Changed => cx.notify(),
+            SanitizerEvent::Jump(target) => {
+                let link = Link::File { start: 0, end: 0, target: target.clone() };
+                open_link(link, &this.workspace, this.window.get(), &this.backend, run_dir.clone(), cx);
+            }
+        });
+        let san = (san_feed.clone(), wake);
         let tab = RunTab {
             view: view.clone(),
             id: id.clone(),
@@ -1165,6 +1201,8 @@ impl Run {
             stopping: false,
             started: std::time::SystemTime::now(),
             tests,
+            sanitizers: (san_feed, san_panel, san_sub),
+            show_sanitizers: false,
         };
         // A finished run of the same configuration is replaced; a running one is left alone.
         let reuse = self.tabs.iter().position(|t| t.config.id == config.id && t.exit.is_some());
@@ -1197,6 +1235,15 @@ impl Run {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
                     feed.lock().unwrap().push(text);
+                }
+                // The sanitizers write to stderr; a terminal merges the streams.
+                let report_text = match &chunk {
+                    OutputChunk::Stderr { text } => Some(text),
+                    OutputChunk::Stdout { text } if pty => Some(text),
+                    _ => None,
+                };
+                if report_text.is_some_and(|text| san.0.lock().unwrap().push(text)) {
+                    san.1.wake();
                 }
                 if let (Some(records), OutputChunk::Stdout { text }) = (&records, &mut chunk) {
                     *text = records.lock().unwrap().filter(text);
@@ -1334,6 +1381,9 @@ impl Run {
             return;
         };
         tab.exit = Some(code);
+        if tab.sanitizers.0.lock().unwrap().finish() {
+            cx.notify();
+        }
         if let Some((feed, ..)) = &tab.tests {
             feed.lock().unwrap().finish(code);
             let cwd = tab.config.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1685,6 +1735,15 @@ impl Render for Run {
                     .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| this.move_tab(d.0, i, cx)))
                     .child(icons::icon(icon, px(14.), cx))
                     .child(name)
+                    .when(tab.sanitizers.1.read(cx).count() > 0, |d| {
+                        d.child(
+                            div()
+                                .id(("run-tab-sanitizers", i))
+                                .debug_selector(move || format!("run-tab-sanitizers-{i}"))
+                                .child(icons::icon("warning", px(12.), cx))
+                                .tooltip(theme::tooltip("Sanitizer reports".to_owned())),
+                        )
+                    })
                     .child(
                         div()
                             .id(("run-close", i))
@@ -1708,6 +1767,42 @@ impl Render for Run {
             })
             .collect();
         let active = self.tabs.get(self.active);
+        // CLion's Sanitizers tab, next to the console once the run reported something.
+        let reports = active.map_or(0, |t| t.sanitizers.1.read(cx).count());
+        let showing_reports = reports > 0 && active.is_some_and(|t| t.show_sanitizers);
+        let panes = (reports > 0).then(|| {
+            let pane = |id: &'static str, label: String, sanitizers: bool| {
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .px_2()
+                    .py_0p5()
+                    .cursor_pointer()
+                    .rounded(px(4.))
+                    .when(showing_reports == sanitizers, |d| d.bg(p.tab_selected))
+                    .when(showing_reports != sanitizers, |d| d.hover(|d| d.bg(p.tab_hover)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_sanitizers(this.active, sanitizers, cx);
+                        if let Some(tab) = this.tabs.get(this.active).filter(|_| sanitizers) {
+                            let focus = tab.sanitizers.1.read(cx).focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
+                    }))
+            };
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_0p5()
+                .px_1()
+                .py(px(2.))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(pane("run-pane-console", "Console".into(), false))
+                .child(pane("run-pane-sanitizers", format!("Sanitizers ({reports})"), true))
+        });
         let running = active.is_some_and(|t| t.exit.is_none());
         let has = active.is_some();
         let at_end = active.is_some_and(|t| t.view.read(cx).following());
@@ -1851,10 +1946,10 @@ impl Render for Run {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .when_some(find, |d, input| {
-                                d.child(input)
-                            })
+                            .children(panes)
+                            .when_some(find.filter(|_| !showing_reports), |d, input| d.child(input))
                             .child(div().flex_1().min_h_0().p_1().map(|d| match active {
+                                Some(tab) if showing_reports => d.child(tab.sanitizers.1.clone()),
                                 Some(_) if output_el.is_some() => d.child(output_el.unwrap()),
                                 Some(tab) => d.child(tab.view.clone()),
                                 None => d.text_color(theme.muted_foreground).child(empty),

@@ -1116,3 +1116,88 @@ fn attach_to_process_pauses_a_running_program_in_its_source_and_stop_detaches(cx
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+const SANITIZED_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)
+project(demo CXX)
+add_executable(app main.cpp)
+target_compile_options(app PRIVATE -g -O0 -fno-omit-frame-pointer -fsanitize=address,undefined)
+target_link_options(app PRIVATE -fsanitize=address,undefined)
+";
+
+const USE_AFTER_FREE: &[u8] = b"#include <cstdio>
+
+int* make() { return new int[4]; }
+
+int main() {
+    int* p = make();
+    delete[] p;
+    std::printf(\"%d\\n\", p[1]);
+    return 0;
+}
+";
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler with AddressSanitizer"]
+fn a_use_after_free_shows_one_address_sanitizer_report_whose_frames_open_their_lines(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", SANITIZED_CMAKE), ("main.cpp", USE_AFTER_FREE)]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let main = rig.project().canonicalize().unwrap().join("main.cpp");
+    let app = wait_config(&mut rig, "cmake-application", "app");
+    let tab = run_to_end(&mut rig, app);
+    let run = run(&rig);
+    let panel = run.read_with(&rig.cx, |r, _| r.sanitizers(tab).unwrap().clone());
+    let reports = panel.read_with(&rig.cx, |p, _| p.reports());
+    assert_eq!(reports.len(), 1, "{reports:#?}\n{}", run_text(&rig, tab));
+    let report = &reports[0];
+    assert_eq!(report.sanitizer, ide_gpui::sanitizers::Sanitizer::Address);
+    assert!(report.title.starts_with("heap-use-after-free"), "{}", report.title);
+    let titles: Vec<&str> = report.traces.iter().map(|t| t.title.as_str()).collect();
+    assert!(titles[0].starts_with("READ of size 4"), "{titles:?}");
+    assert!(titles[1].starts_with("freed by thread T0"), "{titles:?}");
+    assert!(titles[2].starts_with("previously allocated by thread T0"), "{titles:?}");
+    let top = report.top_frame().unwrap();
+    assert_eq!((top.function.as_str(), top.line), ("main", Some(8)));
+    assert!(report.traces[0].frames.iter().any(|f| !f.project), "the runtime's frames are not the project's");
+
+    // The tab is marked, and its Sanitizers view replaces the console.
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|window, cx| _ = window.draw(cx));
+    assert!(rig.cx.debug_bounds(Box::leak(format!("run-tab-sanitizers-{tab}").into_boxed_str())).is_some());
+    click(&mut rig, "run-pane-sanitizers");
+    assert!(run.read_with(&rig.cx, |r, _| r.shows_sanitizers(tab)));
+    rig.cx.update(|window, cx| _ = window.draw(cx));
+    double_click(&mut rig, "san-report-0".into());
+    let (ws, m) = (rig.ws.clone(), main.clone());
+    until(&mut rig, "the use of freed memory", move |cx| caret_in(&ws, cx) == Some((m.clone(), 8)));
+    // The keyboard: down the report to the free's frame in main, Enter opens it.
+    use ide_gpui::sanitizers::Row;
+    rig.cx.update(|window, cx| _ = window.draw(cx));
+    click(&mut rig, "san-report-0");
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected()), Some(Row::Report(0)));
+    rig.cx.simulate_keystrokes("left");
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.rows()), [Row::Report(0)], "Left collapses the report");
+    rig.cx.simulate_keystrokes("right");
+    for _ in 0..20 {
+        if panel.read_with(&rig.cx, |p, _| p.selected()) == Some(Row::Frame(0, 1, 1)) {
+            break;
+        }
+        rig.cx.simulate_keystrokes("down");
+    }
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected()), Some(Row::Frame(0, 1, 1)));
+    rig.cx.simulate_keystrokes("enter");
+    let ws = rig.ws.clone();
+    until(&mut rig, "the delete", move |cx| caret_in(&ws, cx) == Some((main.clone(), 7)));
+}
+
+/// The file and 1-based line of the caret.
+fn caret_in(
+    ws: &Entity<ide_gpui::workspace::Workspace>,
+    cx: &mut gpui_kit::VisualTestContext,
+) -> Option<(PathBuf, u32)> {
+    ws.read_with(cx, |w, cx| {
+        let v = w.active_editor(cx)?;
+        let v = v.read(cx);
+        let s = v.state.read(cx);
+        Some((v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1))
+    })
+}

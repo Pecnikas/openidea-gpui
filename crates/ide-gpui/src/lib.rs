@@ -121,6 +121,7 @@ pub mod rubies;
 pub mod run;
 pub mod runany;
 pub mod runtypes;
+pub mod sanitizers;
 pub mod scratch;
 pub mod search;
 pub mod serial;
