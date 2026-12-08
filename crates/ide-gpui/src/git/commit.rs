@@ -971,14 +971,13 @@ impl CommitPanel {
         } else {
             format!("{text} \u{b7} stopped")
         };
-        let step =
-            |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
-                div().debug_selector(move || id.to_owned()).child(
-                    Button::new(id).ghost().small().label(label).on_click(
-                        cx.listener(move |this, _, _, cx| this.git.update(cx, |g, cx| g.rebase_step(op(), cx))),
-                    ),
-                )
-            };
+        let step = |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
+            div().debug_selector(move || id.to_owned()).child(Button::new(id).ghost().small().label(label).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.git.update(cx, |g, cx| g.confirm_rebase_step(op(), window, cx))
+                }),
+            ))
+        };
         div()
             .id("commit-rebase-banner")
             .debug_selector(|| "commit-rebase-banner".to_owned())
