@@ -242,7 +242,23 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
         })
     });
     rig::refresh(a.cx());
-    assert!(scroller.read_with(&a.rig.cx, |s, _| s.is_scrolled_up()), "scrolled up stays up");
+    assert!(scroller.read_with(&a.rig.cx, |s, _| s.is_scrolled_up()), "scrolled up");
+    // It stays up while the stream goes on: the next ticks arrive and are drawn.
+    let ticks = |p: &AgentPanel| {
+        let entries = p.selected.as_ref().and_then(|id| p.entries.get(id));
+        entries.map_or(0, |e| {
+            e.iter()
+                .map(|e| match e {
+                    AgentEntry::Agent { text } => text.matches("tick").count(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+        })
+    };
+    let seen = a.read(|p, _| ticks(p));
+    a.wait("the next tick", move |p| ticks(p) > seen);
+    rig::refresh(a.cx());
+    assert!(scroller.read_with(&a.rig.cx, |s, _| s.is_scrolled_up()), "scrolled up stays up while lines arrive");
     a.settled("the slow turn");
 
     // Find in the conversation steps through the entries that hold the text.
@@ -257,8 +273,27 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
     assert!(rig::shown(a.cx(), "agent-find-count"));
     a.cx().update(|_, cx| panel.update(cx, |p, cx| p.step_find(true, cx)));
     assert_eq!(a.read(|p, _| p.find.as_ref().unwrap().at), 0, "one match wraps to itself");
+    // The conversation goes on while the bar is open: the matches follow it.
+    let before = a.read(|p, _| p.find.as_ref().unwrap().matches.len());
+    a.turn("echo Say more");
+    let after = a.read(|p, _| p.find.as_ref().unwrap().matches.len());
+    assert!(after > before, "the new message and its reply match too: {before} then {after}");
     a.cx().update(|window, cx| panel.update(cx, |p, cx| p.close_find(window, cx)));
     assert!(a.read(|p, _| p.find.is_none()));
+}
+
+/// A reply names a file that a later turn creates: once that turn ends, the name is a link.
+#[gpui_kit::test]
+fn a_file_created_after_a_reply_named_it_becomes_a_link(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("src/main.rs", b"fn main() {}\n")], false);
+    a.turn("markdown");
+    let reply = index_of(&a, |e| matches!(e, AgentEntry::Agent { .. }));
+    let markdown = a.update(|p, _, _| p.reply_markdown(reply)).unwrap();
+    assert!(!markdown.contains("openidea-file:README.md"), "no such file yet: {markdown}");
+    std::fs::write(a.rig.project().join("README.md"), "# demo\n").unwrap();
+    a.turn("plan");
+    let markdown = a.update(|p, _, _| p.reply_markdown(reply)).unwrap();
+    assert!(markdown.contains("[README.md:1](openidea-file:README.md:1)"), "{markdown}");
 }
 
 fn listed(a: &mut AgentRig, task: &str) -> bool {
@@ -492,6 +527,44 @@ fn a_worktree_task_starts_from_the_chosen_branch(cx: &mut TestAppContext) {
     assert_ne!(task.cwd.0, project);
     assert!(task.cwd.0.join("README.md").exists());
     assert_eq!(task.base.as_deref(), Some("feature"));
+}
+
+/// What the composer holds stays with its task: another task gets neither the draft nor its file references.
+#[gpui_kit::test]
+fn the_composer_draft_and_its_references_stay_with_their_task(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let first = a.new_task("echo one");
+    let second = a.new_task("echo two");
+    a.update(|p, _, cx| p.select(Some(first.clone()), cx));
+    a.cx().run_until_parked();
+    a.type_text("draft for one");
+    let readme = a.rig.dir.path().join("README.md");
+    a.update(|p, _, _| p.files.push(readme.clone()));
+    a.update(|p, _, cx| p.select(Some(second.clone()), cx));
+    a.cx().run_until_parked();
+    assert_eq!(a.composer_text(), "");
+    assert!(a.read(|p, _| p.files.is_empty()), "the other task gets no reference");
+    a.update(|p, _, cx| p.select(Some(first.clone()), cx));
+    a.cx().run_until_parked();
+    assert_eq!(a.composer_text(), "draft for one");
+    assert_eq!(a.read(|p, _| p.files.clone()), [readme]);
+}
+
+/// A new task that fails to start leaves the settings chosen for it: the retry gets them.
+#[gpui_kit::test]
+fn a_failed_task_creation_keeps_the_next_tasks_settings(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    let off = std::collections::BTreeMap::from([("fake".to_owned(), false)]);
+    a.update(|p, _, cx| {
+        p.set_session_mcp(off.clone(), cx);
+        p.isolation = ide_agent::Isolation::Worktree;
+        p.base = Some("no-such-branch".into());
+    });
+    a.send("!echo hi");
+    let panel = a.panel.clone();
+    until(a.cx(), "the failed creation", |cx| panel.read_with(cx, |p, _| p.error.is_some()));
+    assert!(a.read(|p, _| p.selected_task().is_none()));
+    assert_eq!(a.read(|p, _| p.mcp_overrides()), off, "the MCP choice is still the next task's");
 }
 
 /// The index of the first unanswered question or form in the shown task.
