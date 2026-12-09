@@ -39,6 +39,19 @@ ide-gpui:debug a_detected_codelldb_configuration_runs_under_lldb_dap_when_codell
 ide-gpui:debug several_sessions_keep_their_own_state_and_can_be_selected # lldb-dap
 ide-gpui:debug debug_menu_items_are_available_only_when_they_can_run # lldb-dap
 ide-gpui:debug run_to_cursor_stops_at_the_cursor_line # lldb-dap
+ide-gpui:debug a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_and_are_kept # lldb-dap
+ide-gpui:debug rust_collections_show_their_items_and_short_types_and_raw_view_shows_their_fields # lldb-dap
+ide-gpui:debug the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_instruction # lldb-dap
+
+# The runner has no Swift toolchain.
+ide-gpui:swift debugging_a_product_and_tests_stops_at_their_breakpoints # no swift
+ide-gpui:swift the_swift_throw_breakpoint_stops_where_an_error_is_thrown # no swift
+
+# The runner's JDK (temurin-17) is not the one these tests provision.
+ide-gpui:gradle_jdk a_gutter_gradle_test_runs_on_the_jdk_gradle_supports # jdk
+ide-gpui:gradle_jdk a_missing_toolchain_jdk_is_offered_at_the_project_open_without_any_server_error # jdk
+ide-gpui:gradle_jdk a_toolchain_the_build_asks_for_is_offered_and_gradle_sees_the_app_jdks # jdk
+ide-gpui:gradle_jdk the_start_balloon_of_a_failed_gradle_sync_offers_the_toolchain_jdk # jdk
 
 # Expects the app menu of 0.1.0 ("OpenIDEA"); 0.1.1 named it "OpenIDEA GPUI".
 ide-gpui:menus every_area_has_a_menu # app name
