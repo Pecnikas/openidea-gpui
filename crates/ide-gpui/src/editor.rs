@@ -599,6 +599,11 @@ impl DocView {
         (self.sync.len_bytes() == len && self.sync.failure().is_none()).then(|| self.sync.is_idle())
     }
 
+    /// The length of the text the host is being brought to.
+    pub fn sync_len(&self) -> usize {
+        self.sync.len_bytes()
+    }
+
     /// The server became ready: lookups that ran while it started are repeated.
     fn ask_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(provider) = self.provider.clone() else { return };
@@ -1933,7 +1938,7 @@ impl DocView {
                 if !taken.edits.is_empty() {
                     self.add_edits(taken.edits, edit.start_byte, after, window, cx);
                 } else if let Some(index) = taken.unresolved {
-                    late = Some((index, edit.start_byte));
+                    late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
             }
             pasted_cr |= insert.contains('\r');
@@ -1956,8 +1961,8 @@ impl DocView {
             }
             last = Some(after);
         }
-        if let Some((index, before)) = late {
-            self.late_edits(index, before, window, cx);
+        if let Some((index, before, end)) = late {
+            self.late_edits(index, before, end, window, cx);
         }
         if let Some((span, indent)) = dedent
             && self.state.read(cx).selected_range().len() == 0
@@ -2388,18 +2393,18 @@ impl DocView {
     /// The imports a completion brings along: edits above the inserted text, applied as ordinary typing.
     /// shortcut: an edit at or after the insertion is dropped; servers put imports above it.
     /// A completion accepted before its resolve answered (vtsls sends auto-imports only there): its edits are asked
-    /// for now and added above the inserted text when they come.
-    fn late_edits(&mut self, index: usize, before: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// for now and added above the inserted text (`before..end`) when they come, unless the text up to its end changed
+    /// since: an edit above it, or the accept undone.
+    fn late_edits(&mut self, index: usize, before: usize, end: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(provider) = self.provider.clone() else { return };
-        let len = self.state.read(cx).text().len();
-        let Some(task) = provider.resolve_accepted(index, len, cx) else { return };
+        let Some(task) = provider.resolve_accepted(index, cx) else { return };
         let asked = self.state.read(cx).text().to_string();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(edits) = task.await else { return };
             this.update_in(cx, |this, window, cx| {
                 let text = this.state.read(cx).text().clone();
                 // The ranges end before the insertion: typing after it leaves them where they were.
-                if edits.is_empty() || !same_prefix(&text.to_string(), &asked, before) {
+                if edits.is_empty() || !same_prefix(&text.to_string(), &asked, end) {
                     return;
                 }
                 let inside = this.call_inside;

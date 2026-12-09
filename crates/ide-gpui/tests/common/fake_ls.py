@@ -255,6 +255,8 @@ def handle(req):
                 {"label": "beta", "kind": 2, "detail": "fn()", "sortText": "2", "data": "beta"},
             ]})
     elif method == "completionItem/resolve":
+        if log and os.path.exists(log.name + ".slow_resolve"):
+            time.sleep(0.5)
         params["documentation"] = {"kind": "markdown", "value": "docs of " + params["label"]}
         params["additionalTextEdits"] = [{"range": {"start": {"line": 0, "character": 0},
                                                     "end": {"line": 0, "character": 0}},
