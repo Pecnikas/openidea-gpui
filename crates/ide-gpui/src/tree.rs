@@ -1902,8 +1902,10 @@ impl Tree {
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Bench && t.path.is_empty()));
                 self.native = None;
                 let script = pick.is_none().then(|| crate::targets::script(&rel)).flatten();
-                if script.is_some() {
-                    crate::targets::warm_node_version();
+                if script.is_some()
+                    && let Some(dir) = crate::targets::script_dir(path, &rel)
+                {
+                    crate::targets::warm_node_version(dir);
                 }
                 match pick {
                     Some(t) if crate::targets::is_native(path) => {
