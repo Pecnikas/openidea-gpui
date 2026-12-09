@@ -2226,3 +2226,33 @@ fn the_coroutines_tab_lists_a_kotlin_stops_coroutines_and_opens_where_one_is_sus
         })
     });
 }
+
+#[gpui_kit::test]
+fn a_flush_whose_breakpoints_did_not_reach_the_host_reports_why(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let root = rig.project();
+    let file = root.join("main.py");
+    std::fs::write(&file, "print(1)\n").unwrap();
+    let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
+    // The host still restricts the project: what the breakpoints send is refused.
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.set_project(Some(root.clone()), true, cx)));
+    let result = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let got = result.clone();
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            let bp = breakpoints::Bp {
+                line: 0,
+                enabled: true,
+                condition: None,
+                hit_condition: None,
+                log_message: None,
+                state: None,
+            };
+            b.put(&file, bp, cx);
+            b.when_flushed(move |r, _| *got.borrow_mut() = Some(r), cx);
+        })
+    });
+    rig.until("the flush", |_| result.borrow().is_some());
+    let result = result.borrow().clone().unwrap();
+    assert!(result.as_ref().is_err_and(|e| e.contains("not sent")), "{result:?}");
+}
