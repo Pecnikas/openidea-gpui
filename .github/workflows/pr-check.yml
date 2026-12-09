@@ -1,8 +1,8 @@
 name: PR check
 on:
-  # pull_request_target so the check can label PRs from forks. It never checks out
-  # or runs PR code: it only reads the PR title, description and changed file names.
-  pull_request_target:
+  # pull_request, because GitHub restricts pull_request_target on public repositories by default.
+  # On a PR from a fork the token is read-only, so this job cannot label/comment there.
+  pull_request:
     types: [opened, edited, reopened, ready_for_review, synchronize]
 
 permissions:

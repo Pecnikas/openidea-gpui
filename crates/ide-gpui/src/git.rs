@@ -502,11 +502,12 @@ impl Git {
 
     /// Asks before throwing away the working tree changes under `paths` (folders included); only
     /// paths that have a change are rolled back, so an ignored or clean file is never touched.
+    /// A moved submodule pointer is matched exactly: the files inside the submodule are left alone.
     /// Cancel changes nothing.
     pub fn confirm_rollback(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let canon: Vec<PathBuf> = paths.iter().map(|p| p.canonicalize().unwrap_or_else(|_| p.clone())).collect();
-        let hit: Vec<&FileStatus> =
-            self.changes.iter().filter(|c| paths.iter().chain(&canon).any(|p| c.path.0.starts_with(p))).collect();
+        let selected: Vec<PathBuf> = paths.iter().chain(&canon).cloned().collect();
+        let hit = rollback_hits(&self.changes, &selected, |p| self.is_submodule(p));
         if hit.is_empty() {
             return;
         }
@@ -515,6 +516,8 @@ impl Git {
         let paths: Vec<PathBuf> = hit.iter().map(|c| c.path.0.clone()).collect();
         let body = if untracked {
             format!("{name}: untracked files are deleted by a rollback; this cannot be undone.")
+        } else if paths.iter().all(|p| self.is_submodule(p)) {
+            format!("{name} goes back to the commit the project records; the files inside it are kept.")
         } else {
             format!("All uncommitted changes to {name} in the working tree are lost; this cannot be undone.")
         };
@@ -578,15 +581,52 @@ impl Git {
                 let status = ops::vcs::vcs_status(&host, &w).await?;
                 plan_ticked(&status, &include, &mut options);
             }
-            vcs::vcs_commit(&host, &w, None, request.message, options).await
+            vcs::vcs_commit(&host, &w, None, request.message, options).await.map(|_| vec![None])
         });
-        self.exec("Committing\u{2026}", task, cx, move |this, _, cx| {
+        self.exec("Committing\u{2026}", task, cx, move |this, committed, cx| {
             this.remember(message);
             this.log_wanted.then(|| this.reload_log(cx));
             cx.emit(GitEvent::Committed);
             if push {
-                this.push(cx);
+                this.push_committed(committed, cx);
             }
+        });
+    }
+
+    /// Commit and Push: pushes every repository a commit went to, submodules before their parents, so the
+    /// parent's new pointer never reaches the remote ahead of the submodule commit it names.
+    fn push_committed(&mut self, committed: Vec<Option<PathBuf>>, cx: &mut Context<Self>) {
+        let primary = self.root_paths().first().cloned();
+        if committed.iter().all(|r| r.is_none() || *r == primary) {
+            return self.push(cx);
+        }
+        if self.busy.is_some() {
+            return;
+        }
+        let upstream = self.info.as_ref().and_then(|i| i.upstream.clone());
+        let pushed = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+            Some((remote, branch)) => PushTarget { remote: remote.to_owned(), branch: branch.to_owned() },
+            None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
+        };
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            for root in &committed {
+                let info = vcs::vcs_branch_info(&host, &w, root.clone()).await?;
+                let set_upstream = info.upstream.is_none();
+                let op = RemoteOp::Push {
+                    force_with_lease: false,
+                    set_upstream,
+                    tags: None,
+                    force: false,
+                    no_verify: false,
+                };
+                let out = Channel::new(|_: String| {});
+                vcs::vcs_remote(&host, &w, root.clone(), RequestId::next(), op, out, None).await?;
+            }
+            Ok(committed.len())
+        });
+        self.exec("Pushing\u{2026}", task, cx, |this, n, cx| {
+            this.done(format!("Pushed {n} {}", if n == 1 { "repository" } else { "repositories" }), cx);
+            cx.emit(GitEvent::Pushed(pushed));
         });
     }
 
@@ -690,10 +730,7 @@ impl Git {
                 this.remote_tracked("Updating\u{2026}", op, true, cx, move |this, received, cx| {
                     this.update_info = received.clone().filter(|(_, n)| *n > 0);
                     this.notify_update(received.map_or(0, |(_, n)| n), rebase, cx);
-                    let detached = this.roots.iter().any(|r| r.head.is_none() && this.is_submodule(&r.root.0));
-                    if detached || !this.uninitialized_submodules().is_empty() {
-                        this.update_submodules(cx);
-                    }
+                    this.update_submodules_after_pull(cx);
                 })
             },
             cx,
@@ -733,7 +770,7 @@ impl Git {
                 target: target.selection.target,
                 set_upstream: target.set_upstream,
                 commits,
-                protected: host.global_settings.effective().vcs.git.protected_branches.clone(),
+                protected: ide_host::ops::project::settings_get(&host, &w).vcs.git.protected_branches,
             })
         })
     }
@@ -1415,6 +1452,21 @@ fn push_notice(count: usize, to: &str) -> String {
     }
 }
 
+/// The changes a rollback of `selected` takes. A file is matched exactly and a folder takes the changes under it,
+/// but a submodule whose pointer moved is matched exactly too: the files inside it belong to its own repository,
+/// and a rollback of the pointer must not discard or delete them.
+fn rollback_hits<'a>(
+    changes: &'a [FileStatus],
+    selected: &[PathBuf],
+    is_submodule: impl Fn(&Path) -> bool,
+) -> Vec<&'a FileStatus> {
+    let pointer = |p: &PathBuf| is_submodule(p) && changes.iter().any(|c| c.path.0 == *p);
+    changes
+        .iter()
+        .filter(|c| selected.iter().any(|p| c.path.0 == *p || (c.path.0.starts_with(p) && !pointer(p))))
+        .collect()
+}
+
 /// A commit in each repository that has something to commit, submodules before their parents.
 async fn commit_each(
     host: &ide_host::Host,
@@ -1424,30 +1476,38 @@ async fn commit_each(
     message: String,
     options: CommitOptions,
     merging: bool,
-) -> IdeResult<String> {
+) -> IdeResult<Vec<Option<PathBuf>>> {
     let status = ops::vcs::vcs_status(host, w).await?;
+    let own = |root: Option<&PathBuf>| -> Vec<FileStatus> {
+        status.iter().filter(|c| submodules::owner_of(roots, &c.path.0) == root.or(roots.first())).cloned().collect()
+    };
+    if merging {
+        // The merge state is the primary repository's: its commit takes only that repository's index.
+        let mut options = options;
+        if let Some(include) = &include {
+            plan_ticked(&own(None), include, &mut options);
+        }
+        vcs::vcs_commit(host, w, None, message, options).await?;
+        return Ok(vec![None]);
+    }
     let files: Vec<PathBuf> = match &include {
         Some(include) => include.clone(),
         None => status.iter().filter(|c| c.staged.is_some()).map(|c| c.path.0.clone()).collect(),
     };
-    let mut last = String::new();
-    for (root, files) in commit_targets(roots, &files, options.amend || merging)? {
+    let mut committed = Vec::new();
+    for (root, files) in commit_targets(roots, &files, options.amend)? {
         let mut options = options.clone();
         if include.is_some() {
-            let own: Vec<FileStatus> = status
-                .iter()
-                .filter(|c| submodules::owner_of(roots, &c.path.0) == root.as_ref().or(roots.first()))
-                .cloned()
-                .collect();
-            plan_ticked(&own, &files, &mut options);
+            plan_ticked(&own(root.as_ref()), &files, &mut options);
         }
-        last = vcs::vcs_commit(host, w, root, message.clone(), options).await?;
+        vcs::vcs_commit(host, w, root.clone(), message.clone(), options).await?;
+        committed.push(root);
     }
-    Ok(last)
+    Ok(committed)
 }
 
-/// The repositories to commit in. With no files, an amend or a merge commit goes to the primary repository
-/// (`None`), which is where the merge state is read from; anything else has nothing to commit.
+/// The repositories to commit in. With no files, an amend goes to the primary repository (`None`); anything
+/// else has nothing to commit.
 fn commit_targets(
     roots: &[PathBuf],
     files: &[PathBuf],
