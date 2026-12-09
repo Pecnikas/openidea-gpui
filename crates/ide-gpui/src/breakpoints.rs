@@ -301,6 +301,9 @@ pub struct Breakpoints {
     /// Java exception breakpoints on chosen classes, kept in their own file.
     exceptions: Vec<ExceptionClassBreakpoint>,
     exception_store: PathBuf,
+    /// Gives the host the exception breakpoints, one list at a time; `exceptions_unsent`: a newer one waits.
+    exception_sender: Option<Task<()>>,
+    exceptions_unsent: bool,
     /// Called once the host has every edit made so far.
     flushed: Vec<Flushed>,
 }
@@ -314,6 +317,8 @@ impl Breakpoints {
             store: backend.dirs.config.join("breakpoints.json"),
             exception_store: backend.dirs.config.join("exception-breakpoints.json"),
             exceptions: Vec::new(),
+            exception_sender: None,
+            exceptions_unsent: false,
             others_store: backend.dirs.config.join("watchpoints.json"),
             others: Others::default(),
             backend,
@@ -408,10 +413,31 @@ impl Breakpoints {
         cx.notify();
     }
 
-    /// Gives the host the list (muted: all disabled); it arms it in every JVM session, and in later ones.
+    /// Gives the host the list (muted: all disabled); it arms it in this window's JVM sessions, and in later
+    /// ones. One call at a time: an older list must not reach the host after a newer one.
     fn send_exceptions(&mut self, cx: &mut Context<Self>) {
         if !self.trusted || self.root.is_none() {
             return;
+        }
+        self.exceptions_unsent = true;
+        if self.exception_sender.is_some() {
+            return;
+        }
+        self.exception_sender = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(task)) = this.update(cx, |t, cx| t.next_exceptions(cx)) else { return };
+                if let Err(e) = task.await {
+                    tracing::warn!("exception breakpoints not sent: {e}");
+                }
+            }
+        }));
+    }
+
+    /// The call that gives the host the current list, if it has not had it yet; else the sender ends.
+    fn next_exceptions(&mut self, cx: &mut Context<Self>) -> Option<Task<ide_core::IdeResult<()>>> {
+        if !std::mem::take(&mut self.exceptions_unsent) || !self.trusted || self.root.is_none() {
+            self.exception_sender = None;
+            return None;
         }
         let muted = self.muted;
         let list: Vec<_> = self
@@ -420,16 +446,9 @@ impl Breakpoints {
             .filter(|b| !b.class_name.is_empty())
             .map(|b| ExceptionClassBreakpoint { enabled: b.enabled && !muted, ..b.clone() })
             .collect();
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_set_exception_class_breakpoints(&host, list).await
-        });
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(e) = task.await {
-                    tracing::warn!("exception breakpoints not sent: {e}");
-                }
-            })
-            .detach();
+        Some(self.backend.call_trusted(cx, move |host, w| async move {
+            ops::debug::debug_set_exception_class_breakpoints(&host, &w, list).await
+        }))
     }
 
     pub fn in_file(&self, path: &Path) -> &[Bp] {

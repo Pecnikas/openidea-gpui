@@ -82,7 +82,9 @@ async fn armed_after_the_exception_filters_and_before_configuration_done() {
         class_exclusion_filters: vec!["*Test".into()],
         ..class_bp("b", "com.acme.Boom")
     };
-    h.manager.set_exception_class_breakpoints(vec![class_bp("a", "java.lang.IllegalStateException"), filtered]).await;
+    h.manager
+        .set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "java.lang.IllegalStateException"), filtered])
+        .await;
     start(&h, attach(), &armer).await;
 
     assert_eq!(armer.before(), [["initialize", "attach", "setExceptionBreakpoints"]]);
@@ -107,7 +109,7 @@ async fn armed_after_the_exception_filters_and_before_configuration_done() {
 async fn armed_again_after_every_set_exception_breakpoints() {
     let h = harness(Script::default());
     let armer = FakeArmer::new(&h);
-    h.manager.set_exception_class_breakpoints(vec![class_bp("a", "com.acme.Boom")]).await;
+    h.manager.set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "com.acme.Boom")]).await;
     start(&h, attach(), &armer).await;
     h.manager.set_exception_breakpoints(BTreeMap::from([("raised".into(), true)])).await.unwrap();
 
@@ -124,8 +126,8 @@ async fn a_new_list_reaches_the_sessions_that_take_it() {
     let other = h.start(attach()).await.unwrap();
     assert!(armer.lists().is_empty(), "nothing to arm at start");
 
-    h.manager.set_exception_class_breakpoints(vec![class_bp("a", "com.acme.Boom")]).await;
-    h.manager.set_exception_class_breakpoints(vec![]).await;
+    h.manager.set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "com.acme.Boom")]).await;
+    h.manager.set_exception_class_breakpoints(&h.owner.key, vec![]).await;
     assert_eq!(armer.lists(), [vec!["com.acme.Boom".to_owned()], vec![]], "an empty list takes them down");
 
     let filters = h.manager.exception_filters(None);
@@ -147,8 +149,30 @@ async fn a_new_list_reaches_the_sessions_that_take_it() {
 async fn nothing_is_sent_before_the_jvm_is_known() {
     let h = harness(Script::default());
     let armer = FakeArmer::new(&h);
-    h.manager.set_exception_class_breakpoints(vec![class_bp("a", "com.acme.Boom")]).await;
+    h.manager.set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "com.acme.Boom")]).await;
     // The fake adapter sends no `process` event before `configurationDone`: no pid to name.
     start(&h, java_config("launch"), &armer).await;
     assert!(armer.lists().is_empty());
+}
+
+#[tokio::test]
+async fn a_window_arms_only_its_own_sessions() {
+    let h = harness(Script::default());
+    let armer = FakeArmer::new(&h);
+    h.manager
+        .set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "java.lang.NullPointerException")])
+        .await;
+    start(&h, attach(), &armer).await;
+    assert_eq!(armer.lists(), [["java.lang.NullPointerException"]]);
+
+    // Another window opens a project without exception breakpoints, then adds one.
+    let (other, _) = recording_owner("other");
+    let other_armer = FakeArmer::new(&h);
+    let backend: Arc<dyn ExceptionClassBreakpoints> = other_armer.clone();
+    h.manager.start_with_exception_classes(attach(), other.clone(), |_| None, Some(backend)).await.unwrap();
+    h.manager.set_exception_class_breakpoints(&other.key, vec![]).await;
+    h.manager.set_exception_class_breakpoints(&other.key, vec![class_bp("b", "com.acme.Boom")]).await;
+
+    assert_eq!(armer.lists(), [["java.lang.NullPointerException"]], "the first window's session keeps its list");
+    assert_eq!(other_armer.lists(), [vec![], vec!["com.acme.Boom".to_owned()]]);
 }

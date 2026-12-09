@@ -668,13 +668,14 @@ pub async fn debug_set_exception_breakpoints(
     host.debugger.set_exception_breakpoints(choices).await
 }
 
-/// Exception breakpoints on chosen classes (all sessions that take them, and later ones).
+/// Exception breakpoints on chosen classes of `window` (its sessions that take them, and later ones).
 #[command(trust = trusted)]
 pub async fn debug_set_exception_class_breakpoints(
     host: &Host,
+    window: &str,
     breakpoints: Vec<ExceptionClassBreakpoint>,
 ) -> IdeResult<()> {
-    host.debugger.set_exception_class_breakpoints(breakpoints).await;
+    host.debugger.set_exception_class_breakpoints(host.owner_window(window), breakpoints).await;
     Ok(())
 }
 
