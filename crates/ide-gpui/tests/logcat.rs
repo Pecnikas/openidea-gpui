@@ -48,6 +48,7 @@ fn lock() -> MutexGuard<'static, ()> {
         if name == "calls"
             || name == "devices-started.txt"
             || name.ends_with(".pid")
+            || name.ends_with(".name")
             || (name.starts_with("logcat-") && name.ends_with(".exit"))
         {
             std::fs::remove_file(path).unwrap();
@@ -163,6 +164,19 @@ fn quitting_the_app_stops_adb_logcat(cx: &mut TestAppContext) {
     let pid = stream_pid(&mut rig, "0a1b2c3d");
     assert!(alive(pid));
     TestAppContext::update(&rig.cx, |cx| cx.shutdown());
+    gone(pid);
+    drop(panel);
+}
+
+/// A SIGTERM exits without the app's quit: the signal handler ends the streams itself.
+#[gpui_kit::test]
+fn an_exit_on_a_signal_stops_adb_logcat(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = open(&mut rig);
+    let pid = stream_pid(&mut rig, "0a1b2c3d");
+    assert!(alive(pid));
+    ide_gpui::logcat::stop_streams(std::time::Duration::from_secs(5));
     gone(pid);
     drop(panel);
 }
@@ -293,6 +307,21 @@ fn filters_are_remembered_across_restarts_and_walked_with_the_arrows(cx: &mut Te
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("up");
     assert_eq!(shown.read_with(&rig.cx, |p, cx| p.filter_text(cx)), "tag:glide");
+
+    // Two windows remember a filter each: neither loses the other's.
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_filter("tag:first", window, cx);
+            p.remember_filter(cx)
+        });
+        again.update(cx, |p, cx| {
+            p.set_filter("tag:second", window, cx);
+            p.remember_filter(cx)
+        })
+    });
+    let fourth = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    let merged = fourth.read_with(&rig.cx, |p, _| p.history().to_vec());
+    assert_eq!(merged[..2], ["tag:second", "tag:first"], "{merged:?}");
 
     rig.cx.update(|_, cx| again.update(cx, |p, cx| p.forget_filters(cx)));
     let third = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
@@ -485,6 +514,35 @@ fn the_shown_lines_are_saved_and_the_selected_ones_copied(cx: &mut TestAppContex
     );
 }
 
+/// Saving over a file writes a new one and renames it into place: a save that fails half way (a full disk)
+/// leaves the old file whole.
+#[cfg(unix)]
+#[test]
+fn saving_over_a_log_replaces_the_file_rather_than_truncating_it() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("log.txt");
+    std::fs::write(&file, "old").unwrap();
+    let before = std::fs::metadata(&file).unwrap().ino();
+    ide_gpui::logcat::write_replacing(&file, "new").unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    assert_ne!(std::fs::metadata(&file).unwrap().ino(), before, "written aside, then renamed over the old one");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temporary file is left");
+}
+
+#[gpui_kit::test]
+fn a_device_list_without_adb_repaints_the_panel(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    let repaints = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = repaints.clone();
+    rig.cx.update(|_, cx| cx.observe(&panel, move |_, _| seen.set(seen.get() + 1)).detach());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_devices(Err("adb not found".into()), Vec::new(), cx)));
+    assert!(!panel.read_with(&rig.cx, |p, _| p.loading_devices()));
+    assert!(repaints.get() > 0, "the panel stops showing that it looks for devices");
+}
+
 #[gpui_kit::test]
 fn select_all_and_copy_work_from_the_keyboard(cx: &mut TestAppContext) {
     use ide_gpui::logcat::format_lines;
@@ -555,6 +613,13 @@ fn the_picker_starts_an_avd_and_watches_its_emulator_once_online(cx: &mut TestAp
         "{notice:?}"
     );
 
+    // An emulator started elsewhere meanwhile, running another AVD, is not the one this start waits for.
+    std::fs::write(
+        fake().join("devices-started.txt"),
+        "emulator-5558          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 transport_id:8\n",
+    )
+    .unwrap();
+    std::fs::write(fake().join("avd-emulator-5558.name"), "Medium_Tablet\n").unwrap();
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.pick(rows[0].0, cx)));
     let starting = avd_rows(&rig);
     assert_eq!(starting[0].2.as_deref(), Some("Starting\u{2026}"));

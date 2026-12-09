@@ -25,6 +25,11 @@ case "$1" in
     # Runs until killed, or until the tests are over.
     while kill -0 "$PPID" 2>/dev/null; do sleep 1; done
     ;;
+  emu)
+    # `emu avd name`: the AVD an emulator runs, then OK.
+    cat "$dir/avd-$serial.name" 2>/dev/null
+    echo OK
+    ;;
   forward)
     # `forward tcp:0 jdwp:<pid>` prints the local port adb chose.
     case "$2" in
@@ -43,13 +48,14 @@ case "$1" in
     echo "Success"
     ;;
   shell)
-    last=$(eval echo "\${$#}")
+    last=$(eval echo "\${$#}" | tr -d "'")
     case "$*" in
       "shell ps -A -o PID,NAME") cat "$dir/ps-$serial.txt" ;;
       "shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "*)
         echo "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true"
         echo "$last/.MainActivity"
         ;;
+      "shell cmd package resolve-activity -n "*) echo "  processName=${last%%/*}" ;;
       "shell am start "*)
         echo "Starting: Intent { cmp=$last }"
         touch "$dir/app-running"

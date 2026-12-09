@@ -188,6 +188,20 @@ pub fn devices() -> IdeResult<Vec<AndroidDevice>> {
     Ok(parse_devices(&out.stdout))
 }
 
+/// The AVD the emulator `serial` runs (`adb -s <serial> emu avd name`); `None` when it does not say.
+pub fn emulator_avd(serial: &str) -> IdeResult<Option<String>> {
+    let adb = executable()?;
+    let mut cmd = Command::new(adb);
+    cmd.args(["-s", serial, "emu", "avd", "name"]);
+    let out = process::run(cmd, DEVICES, None)?;
+    Ok(if out.success { parse_avd_name(&out.stdout) } else { None })
+}
+
+/// The name in what `emu avd name` prints: the name, then `OK`.
+fn parse_avd_name(out: &str) -> Option<String> {
+    out.lines().map(str::trim).find(|l| !l.is_empty() && *l != "OK").map(str::to_owned)
+}
+
 /// Empties the device's log buffers (`adb logcat -c`).
 pub fn clear_log(serial: &str, cancel: &CancellationToken) -> IdeResult<()> {
     let adb = executable()?;
@@ -289,6 +303,12 @@ mod tests {
         };
         assert_eq!(args(Some(1)).last().map(String::as_str), Some("1"));
         assert_eq!(args(None).last().map(String::as_str), Some("threadtime"));
+    }
+
+    #[test]
+    fn an_emulator_names_its_avd_before_ok() {
+        assert_eq!(parse_avd_name("Pixel_9\r\nOK\r\n").as_deref(), Some("Pixel_9"));
+        assert_eq!(parse_avd_name("OK\n"), None);
     }
 
     #[test]
