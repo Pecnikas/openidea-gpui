@@ -1406,6 +1406,44 @@ impl DocView {
         );
     }
 
+    /// What Run Context Configuration runs here: the test or suite on the caret's line, else the file's `main` or first
+    /// suite, else the file itself when it runs as a script (a TypeScript file).
+    pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
+        if !crate::targets::has_language(&self.path) {
+            return None;
+        }
+        let rel = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
+        let rel = rel.to_string_lossy();
+        let state = self.state.read(cx);
+        let text = state.text().to_string();
+        let found = crate::targets::find(&rel, &text);
+        let row = state.cursor_position().line;
+        let kinds = [crate::targets::Kind::Test, crate::targets::Kind::Suite];
+        let found_at = |kind| found.iter().find(|t| t.kind == kind);
+        let target = found
+            .iter()
+            .find(|t| t.row == row && kinds.contains(&t.kind))
+            .or_else(|| found_at(crate::targets::Kind::Main))
+            .or_else(|| found_at(crate::targets::Kind::Suite))
+            .cloned()
+            .or_else(|| crate::targets::script_in(&rel, &text));
+        if target.as_ref().is_some_and(|t| crate::targets::script(&t.name).is_some()) {
+            crate::targets::warm_node_version();
+        }
+        target
+    }
+
+    /// Run or Debug [`Self::context_target`] as its play icon would.
+    pub fn run_context(&mut self, debug: bool, cx: &mut Context<Self>) {
+        let Some(target) = self.context_target(cx) else { return };
+        let Some(config) = crate::decor::target_config(self, target.row, &target, cx) else { return };
+        if debug && !crate::targets::can_debug(&target, &config) {
+            return;
+        }
+        let config = Box::new(config);
+        cx.emit(if debug { DocEvent::Debug(config) } else { DocEvent::Run(config) });
+    }
+
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let range = {
             let s = self.state.read(cx);
@@ -2805,12 +2843,20 @@ impl DocView {
                 BackendEvent::Reloaded { doc, result }
             });
         } else if self.save_wanted {
-            // Tools › Actions on Save: Optimize Imports, then Reformat Code, each on the text the last one left.
+            // Tools › Actions on Save: Optimize Imports, Code Cleanup, then Reformat Code, each on the text the last
+            // one left.
             let (host, window) = (&self.backend.host, &self.backend.window);
+            let script = is_script_language(&self.language);
             let steps = self.save_steps.get_or_insert_with(|| {
                 let settings = ide_host::ops::project::settings_get(host, window);
+                let imports = settings.actions_on_save.optimize_imports;
+                let cleanup = settings.actions_on_save.cleanup;
                 let wanted = [
-                    (SaveStep::OptimizeImports, settings.actions_on_save.optimize_imports),
+                    (SaveStep::Source("source.removeUnusedImports", 0), imports && script),
+                    (SaveStep::OptimizeImports, imports),
+                    // `source.fixAll` of each server in turn: vtsls, then ESLint.
+                    (SaveStep::Source("source.fixAll", 0), cleanup),
+                    (SaveStep::Source("source.fixAll", 1), cleanup),
                     (SaveStep::Reformat, settings.editor.format_on_save),
                 ];
                 wanted.into_iter().filter(|(_, on)| *on && !self.read_only).map(|(step, _)| step).collect()
@@ -3040,6 +3086,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::RunContext, _, cx| this.run_context(false, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::DebugContext, _, cx| this.run_context(true, cx)))
             .on_action(
                 cx.listener(|this, _: &crate::templates::InsertLiveTemplate, w, cx| this.insert_live_template(w, cx)),
             )
@@ -3275,7 +3323,58 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SaveStep {
     OptimizeImports,
+    /// The first source action of this kind (or below it) of the n-th server that offers one.
+    Source(&'static str, usize),
     Reformat,
+}
+
+/// TypeScript and JavaScript: their Optimize Imports removes unused imports first, as the web version does.
+pub(crate) fn is_script_language(language: &str) -> bool {
+    matches!(language, "typescript" | "typescriptreact" | "javascript" | "javascriptreact")
+}
+
+/// The edits of `action` to the file `path`, resolved first when the server leaves them to `codeAction/resolve`.
+async fn action_edits(
+    host: &ide_host::Host,
+    window: &str,
+    doc: DocId,
+    path: &Path,
+    action: Option<ide_lsp::types::CodeAction>,
+) -> ide_core::IdeResult<Vec<ide_core::TextEdit>> {
+    let edit = match action {
+        Some(a) if a.edit.is_none() => ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, a).await?.edit,
+        a => a.and_then(|a| a.edit),
+    };
+    Ok(edit
+        .into_iter()
+        .flat_map(|e| e.files)
+        .filter_map(|f| match f {
+            FileEdit::Edit { path: p, edits, .. } if p == path => Some(edits),
+            _ => None,
+        })
+        .flatten()
+        .collect())
+}
+
+/// The first enabled action of kind `kind` or below of the `nth` server (in answer order) that offers one.
+pub(crate) fn nth_server_action(
+    found: Vec<ide_lsp::types::CodeAction>,
+    kind: &str,
+    nth: usize,
+) -> Option<ide_lsp::types::CodeAction> {
+    let below = format!("{kind}.");
+    let mut servers = Vec::new();
+    found
+        .into_iter()
+        .filter(|a| {
+            a.disabled_reason.is_none() && a.kind.as_deref().is_some_and(|k| k == kind || k.starts_with(&below))
+        })
+        .find(|a| {
+            if !servers.contains(&a.server) {
+                servers.push(a.server);
+            }
+            servers.len() == nth + 1 && servers[nth] == a.server
+        })
 }
 
 /// The first enabled action of kind `source.organizeImports` or below; servers may answer with other kinds too.
@@ -3304,21 +3403,14 @@ async fn save_step(
             let found =
                 ide_host::ops::lsp::lsp_code_actions(host, window, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let edit = match organize_imports_action(found) {
-                Some(a) if a.edit.is_none() => {
-                    ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, a).await?.edit
-                }
-                a => a.and_then(|a| a.edit),
-            };
-            Ok(edit
-                .into_iter()
-                .flat_map(|e| e.files)
-                .filter_map(|f| match f {
-                    FileEdit::Edit { path: p, edits, .. } if p == path => Some(edits),
-                    _ => None,
-                })
-                .flatten()
-                .collect())
+            action_edits(host, window, doc, &path, organize_imports_action(found)).await
+        }
+        SaveStep::Source(kind, nth) => {
+            let path = ops::doc::doc_snapshot(host, window, doc).await?.path;
+            let at = Pos::new(0, 0);
+            let range = ide_core::Range { start: at, end: at };
+            let found = ide_host::ops::lsp::lsp_code_actions(host, window, doc, range, vec![kind.to_owned()]).await?;
+            action_edits(host, window, doc, &path, nth_server_action(found, kind, nth)).await
         }
         SaveStep::Reformat => {
             let options = ide_lsp::types::FormatOptions {
@@ -3395,7 +3487,7 @@ fn same_prefix(now: &str, asked: &str, len: usize) -> bool {
 
 #[cfg(test)]
 mod format_tests {
-    use super::{formatted_lines, organize_imports_action, same_prefix, shift_through};
+    use super::{formatted_lines, nth_server_action, organize_imports_action, same_prefix, shift_through};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
 
@@ -3426,6 +3518,29 @@ mod format_tests {
             "edit": null, "command": null, "data": null, "server": 0
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn cleanup_on_save_takes_the_fix_all_of_each_server_in_turn() {
+        let on = |title: &str, kind: &str, server: u32, disabled: Option<&str>| {
+            let mut a = action(title, kind, disabled);
+            a.server = ide_core::ServerId(server);
+            a
+        };
+        let found = || {
+            vec![
+                on("Off", "source.fixAll.ts", 3, Some("no")),
+                on("Sort", "source.organizeImports", 3, None),
+                on("Fix all (ts)", "source.fixAll.ts", 3, None),
+                on("Fix all (ts) again", "source.fixAll", 3, None),
+                on("Fix all ESLint", "source.fixAll.eslint", 7, None),
+            ]
+        };
+        let title = |nth| nth_server_action(found(), "source.fixAll", nth).map(|a| a.title);
+        assert_eq!(title(0).as_deref(), Some("Fix all (ts)"));
+        assert_eq!(title(1).as_deref(), Some("Fix all ESLint"));
+        assert_eq!(title(2), None);
+        assert!(nth_server_action(found(), "source.fixAllX", 0).is_none());
     }
 
     #[test]

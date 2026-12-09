@@ -32,6 +32,8 @@ actions!(
         ViewRun,
         ViewDebug,
         RunSelected,
+        RunContext,
+        DebugContext,
         StopSelected,
         BuildProject,
         SwiftResolvePackages,
@@ -523,6 +525,8 @@ pub fn menus() -> Vec<Menu> {
     let mut run = vec![
         MenuItem::action("Run Anything\u{2026}", crate::runany::RunAnything),
         MenuItem::action("Run", RunSelected),
+        MenuItem::action("Run Context Configuration", RunContext),
+        MenuItem::action("Debug Context Configuration", DebugContext),
         MenuItem::action("Run with Coverage", crate::coverage::RunWithCoverage),
         MenuItem::action("Profile", crate::profiler::RunWithProfiler),
         MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),

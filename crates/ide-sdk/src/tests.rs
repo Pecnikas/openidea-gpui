@@ -595,6 +595,13 @@ fn typescript_workspace_version() {
     configure_server(&mut cfg, tmp.path(), tmp.path(), &s);
     let opts = serde_json::to_value(cfg.initialization_options.unwrap()).unwrap();
     assert_eq!(opts["typescript"]["tsdk"], lib.to_string_lossy().as_ref());
+    assert_eq!(opts["vtsls"]["autoUseWorkspaceTsdk"], true);
+    // The bundled TypeScript: vtsls keeps its own.
+    s.languages.typescript.version = "bundled".into();
+    let mut cfg = server("vtsls");
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &s);
+    let opts = cfg.initialization_options.map(|o| serde_json::to_value(o).unwrap()).unwrap_or_default();
+    assert!(opts["vtsls"].get("autoUseWorkspaceTsdk").is_none(), "{opts}");
 }
 
 #[test]

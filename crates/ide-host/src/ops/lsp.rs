@@ -2229,7 +2229,15 @@ pub async fn lsp_type_hierarchy(
     pos: Pos,
     direction: HierarchyDirection,
 ) -> IdeResult<Vec<HierarchyItem>> {
-    host.project(window)?.lsp.type_hierarchy(doc, pos, direction).await
+    let served = host.project(window)?.lsp.type_hierarchy(doc, pos, direction).await;
+    if matches!(&served, Ok(items) if !items.is_empty()) || !super::ts_types::applies(&doc_path(host, window, doc)?) {
+        return served;
+    }
+    super::ts_types::related(host, window, doc, pos, direction).await
+}
+
+fn doc_path(host: &Host, window: &str, doc: DocId) -> IdeResult<std::path::PathBuf> {
+    Ok(host.project(window)?.documents.snapshot(doc)?.path.to_path_buf())
 }
 
 #[command(trust = trusted)]
@@ -2239,7 +2247,11 @@ pub async fn lsp_prepare_type_hierarchy(
     doc: DocId,
     pos: Pos,
 ) -> IdeResult<Option<HierarchyItem>> {
-    host.project(window)?.lsp.prepare_type_hierarchy(doc, pos).await
+    let served = host.project(window)?.lsp.prepare_type_hierarchy(doc, pos).await;
+    if matches!(&served, Ok(Some(_))) || !super::ts_types::applies(&doc_path(host, window, doc)?) {
+        return served;
+    }
+    super::ts_types::prepare(host, window, doc, pos).await
 }
 
 #[command(trust = always)]

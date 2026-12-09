@@ -5,6 +5,7 @@
 use ide_dap::LaunchConfig;
 use ide_run::RunConfig;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 
 fn is_absolute(p: &str) -> bool {
     let b = p.as_bytes();
@@ -365,8 +366,49 @@ fn js_debug_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
             extra["runtimeArgs"] = json!(rc.args);
         }
     }
+    // A program compiled by tsc: js-debug looks for its source maps where the TypeScript project writes its output,
+    // which need not be below the working directory.
+    let script = out
+        .program
+        .clone()
+        .or_else(|| rc.args.iter().find(|a| !a.starts_with('-') && is_js_output(a)).map(|a| join(cwd, a)));
+    if let Some(out_dir) =
+        script.as_deref().filter(|s| is_js_output(s)).and_then(|s| ts_out_dir_of(Path::new(s), Path::new(cwd)))
+    {
+        let out_dir = out_dir.to_string_lossy().replace('\\', "/");
+        extra["sourceMaps"] = json!(true);
+        extra["outFiles"] = json!([format!("{out_dir}/**/*.(m|c|)js"), "!**/node_modules/**"]);
+    }
     out.extra_json = Some(extra.to_string());
     out
+}
+
+fn is_js_output(path: &str) -> bool {
+    [".js", ".mjs", ".cjs"].iter().any(|e| path.ends_with(e))
+}
+
+/// The `outDir` that holds `program`, of the nearest TypeScript project above the working directory `cwd` or above
+/// `program` itself.
+fn ts_out_dir_of(program: &Path, cwd: &Path) -> Option<std::path::PathBuf> {
+    let clean = |path: &Path| {
+        let mut out = std::path::PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                part => out.push(part),
+            }
+        }
+        out
+    };
+    let (program, cwd) = (clean(program), clean(cwd));
+    cwd.ancestors().chain(program.ancestors().skip(1)).find_map(|dir| {
+        let config = dir.join("tsconfig.json");
+        let out = config.is_file().then(|| ide_build::compile::ts_out_dir(&config)).flatten()?;
+        program.starts_with(&out).then_some(out)
+    })
 }
 
 const BOOL_FLAGS: [&str; 14] = [
@@ -1052,6 +1094,31 @@ mod tests {
             (flag.program.as_deref(), &extra(&flag)["runtimeArgs"]),
             (None, &json!(["--experimental-strip-types", "a.ts"]))
         );
+    }
+
+    #[test]
+    fn js_debug_finds_the_source_maps_where_tsc_writes_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        std::fs::create_dir_all(dir.path().join("pkg/src")).unwrap();
+        std::fs::write(
+            dir.path().join("pkg/tsconfig.json"),
+            "{\"compilerOptions\": {\"outDir\": \"../build/pkg\", // out\n}}",
+        )
+        .unwrap();
+        let mut node = rc("node", "node", &["../build/pkg/index.js"], Some("js-debug"));
+        node.cwd = Some(dir.path().join("pkg").into());
+        // The program is outside the working directory and the project folder: js-debug's default misses it.
+        let e = extra(&launch_config(&node, &root).unwrap());
+        assert_eq!(e["sourceMaps"], json!(true));
+        assert_eq!(e["outFiles"], json!([format!("{root}/build/pkg/**/*.(m|c|)js"), "!**/node_modules/**"]));
+        let mut flagged = rc("node", "node", &["--enable-source-maps", "../build/pkg/index.js"], Some("js-debug"));
+        flagged.cwd = node.cwd.clone();
+        assert_eq!(extra(&launch_config(&flagged, &root).unwrap())["outFiles"], e["outFiles"]);
+        // A .ts file runs as itself (type stripping, tsx): js-debug's defaults are right.
+        let mut ts = rc("node", "node", &["src/index.ts"], Some("js-debug"));
+        ts.cwd = node.cwd.clone();
+        assert!(extra(&launch_config(&ts, &root).unwrap()).get("outFiles").is_none());
     }
 
     #[test]
