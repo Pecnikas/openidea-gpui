@@ -178,6 +178,29 @@ impl InputHighlighter for TreeSitterInputHighlighter {
         false
     }
 
+    fn is_angle_delimiter(&self, offset: usize) -> bool {
+        const PARENTS: [&str; 14] = [
+            "type_arguments",
+            "type_parameters",
+            "type_argument_list",
+            "type_parameter_list",
+            "template_argument_list",
+            "template_parameter_list",
+            "start_tag",
+            "end_tag",
+            "self_closing_tag",
+            "jsx_opening_element",
+            "jsx_closing_element",
+            "jsx_self_closing_element",
+            "generic_type",
+            "type_constraint",
+        ];
+        let inner = self.inner.borrow();
+        let Some(tree) = inner.tree() else { return false };
+        let Some(node) = tree.root_node().descendant_for_byte_range(offset, offset + 1) else { return false };
+        matches!(node.kind(), "<" | ">" | "</" | "/>") && node.parent().is_some_and(|p| PARENTS.contains(&p.kind()))
+    }
+
     fn tag_names_at(&self, at: std::ops::Range<usize>) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
         const OPEN: [&str; 2] = ["start_tag", "jsx_opening_element"];
         const CLOSE: [&str; 2] = ["end_tag", "jsx_closing_element"];

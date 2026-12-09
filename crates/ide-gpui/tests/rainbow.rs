@@ -105,3 +105,32 @@ fn an_editor_keeps_its_projects_rainbow_options_when_another_project_loads_its_o
     rig.cx.run_until_parked();
     assert!(!view.read_with(&rig.cx, rainbow::coloured).is_empty(), "this project's brackets stay coloured");
 }
+
+#[gpui_kit::test]
+fn angle_brackets_of_generics_are_coloured_and_comparisons_are_not(cx: &mut TestAppContext) {
+    const TEXT: &str = "fn f(v: Vec<Vec<u8>>) -> bool {\n    1 < 2\n}\n";
+    let mut rig = rig_with(cx, &[("main.rs", TEXT.as_bytes())]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    for (key, value) in [("editor.rainbowBrackets", "true"), ("editor.rainbowBracketKinds.angle", "true")] {
+        let scope = ide_workspace::SettingsScope::Global;
+        ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), value.into()).unwrap();
+    }
+    let file = rig.project().join("main.rs");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let outer = TEXT.find("Vec<").unwrap() + 3;
+    wait(&mut rig, "the coloured generics", |cx| {
+        view.read_with(cx, |v, cx| rainbow::coloured(v, cx).iter().any(|(r, _)| r.start == outer))
+    });
+    let coloured: Vec<usize> =
+        view.read_with(&rig.cx, |v, cx| rainbow::coloured(v, cx).into_iter().map(|(r, _)| r.start).collect());
+    let inner = TEXT[outer + 1..].find('<').unwrap() + outer + 1;
+    let closing = TEXT.find(">>").unwrap();
+    for at in [outer, inner, closing, closing + 1] {
+        assert!(coloured.contains(&at), "{at} in {coloured:?}");
+    }
+    assert!(!coloured.contains(&TEXT.find("->").map(|a| a + 1).unwrap()), "the arrow is not a bracket");
+    assert!(!coloured.contains(&TEXT.find(" < ").map(|a| a + 1).unwrap()), "a comparison is not a bracket");
+}
