@@ -6,10 +6,12 @@
 
 use crate::editor::DocView;
 use gpui_kit::*;
-use ide_core::{Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
-use std::io::Write as _;
+use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{LazyLock, Mutex};
 
 /// The producer of the problems in the Problems view.
 pub const SOURCE: &str = "ktlint";
@@ -18,10 +20,9 @@ fn kotlin(file: &Path) -> bool {
     file.extension().is_some_and(|e| e == "kt" || e == "kts")
 }
 
-/// `ktlint` on the `PATH`.
+/// `ktlint` on the `PATH`; on Windows its launcher by `PATHEXT` (`ktlint.bat`, `ktlint.exe`).
 pub fn binary() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join("ktlint")).find(|p| p.is_file())
+    ide_core::process::find_executable("ktlint", &std::env::var_os("PATH")?)
 }
 
 /// Whether an `.editorconfig` content sets up ktlint or Kotlin files.
@@ -52,7 +53,42 @@ pub fn applies(file: &Path) -> bool {
     kotlin(file) && configured(file) && binary().is_some()
 }
 
+/// The newest check of each file, by number: a newer one stops the one running, whose answer is dropped.
+static CHECKS: LazyLock<Mutex<HashMap<PathBuf, (u64, CancellationToken)>>> = LazyLock::new(Default::default);
+
+/// Starts a check of `file`, stopping the one still running: its number and its token.
+fn begin_check(file: &Path) -> (u64, CancellationToken) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let token = CancellationToken::new();
+    if let Some((_, older)) = CHECKS.lock().unwrap().insert(file.to_path_buf(), (number, token.clone())) {
+        older.cancel();
+    }
+    (number, token)
+}
+
+/// Whether check `number` of `file` is still the newest; it is over either way.
+fn end_check(file: &Path, number: u64) -> bool {
+    let mut checks = CHECKS.lock().unwrap();
+    let newest = checks.get(file).is_some_and(|(n, _)| *n == number);
+    if newest {
+        checks.remove(file);
+    }
+    newest
+}
+
 fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<std::process::Output> {
+    run_until(bin, file, text, args, &CancellationToken::new())
+}
+
+/// [`run`], killing ktlint once `cancel` is cancelled.
+fn run_until(
+    bin: &Path,
+    file: &Path,
+    text: &str,
+    args: &[&str],
+    cancel: &CancellationToken,
+) -> IdeResult<std::process::Output> {
     let mut command = Command::new(bin);
     command
         .arg("--stdin")
@@ -67,9 +103,35 @@ fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<std::pro
     let mut stdin = child.stdin.take().ok_or_else(|| IdeError::internal("ktlint: no stdin"))?;
     let input = text.to_owned();
     let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let out = child.wait_with_output().map_err(|e| IdeError::internal(format!("ktlint: {e}")))?;
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                pipe.read_to_end(&mut bytes).ok();
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let failed = |e: std::io::Error| IdeError::internal(format!("ktlint: {e}"));
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            break status;
+        }
+        if cancel.is_cancelled() {
+            child.kill().ok();
+            child.wait().ok();
+            return Err(IdeError::cancelled());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
     writer.join().ok();
-    Ok(out)
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 fn last_line(stderr: &[u8]) -> String {
@@ -109,7 +171,11 @@ pub fn problems(json: &str, text: &str) -> Vec<Diagnostic> {
 
 /// ktlint's violations in `text`, the content of `file`; in stdin mode it reports them on stderr.
 pub fn check(bin: &Path, file: &Path, text: &str) -> IdeResult<Vec<Diagnostic>> {
-    let out = run(bin, file, text, &["--reporter=json"])?;
+    check_until(bin, file, text, &CancellationToken::new())
+}
+
+fn check_until(bin: &Path, file: &Path, text: &str, cancel: &CancellationToken) -> IdeResult<Vec<Diagnostic>> {
+    let out = run_until(bin, file, text, &["--reporter=json"], cancel)?;
     let report = [&out.stderr, &out.stdout].into_iter().find(|b| b.trim_ascii_start().starts_with(b"["));
     match report {
         Some(report) => Ok(problems(&String::from_utf8_lossy(report), text)),
@@ -166,12 +232,18 @@ impl DocView {
         let Some(bin) = binary() else { return };
         let text = self.state.read(cx).text().to_string();
         let intel = self.intel.clone();
+        // One ktlint per file: a check of an older text stops, and only the newest one's problems are shown.
+        let (number, cancel) = begin_check(&path);
         // ktlint runs only in a trusted project, as every tool the project configures.
         let task = self.backend.call_trusted(cx, move |host, _| async move {
-            host.blocking(move || check(&bin, &path, &text).map(|found| (path, found))).await
+            host.blocking(move || check_until(&bin, &path, &text, &cancel).map(|found| (path, found))).await
         });
+        let file = self.path.clone();
         cx.spawn(async move |_, cx| {
-            if let Ok((path, found)) = task.await {
+            let result = task.await;
+            if end_check(&file, number)
+                && let Ok((path, found)) = result
+            {
                 intel.update(cx, |intel, cx| intel.publish(path, SOURCE, found, cx));
             }
         })
@@ -241,6 +313,37 @@ mod tests {
         let (dir, bin) = shim(&format!("echo '{json}' >&2; exit 1"));
         let found = check(&bin, &dir.path().join("A.kt"), "x\n").unwrap();
         assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_newer_check_of_a_file_stops_the_older_one() {
+        let (dir, bin) = shim("sleep 30");
+        let file = dir.path().join("A.kt");
+        let (first, cancel) = begin_check(&file);
+        let running = std::thread::spawn({
+            let (bin, file) = (bin.clone(), file.clone());
+            move || check_until(&bin, &file, "x\n", &cancel)
+        });
+        let (second, _) = begin_check(&file);
+        let started = std::time::Instant::now();
+        let err = running.join().unwrap().unwrap_err();
+        assert_eq!(err.kind, ide_core::error::ErrorKind::Cancelled);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the older ktlint is killed");
+        assert!(!end_check(&file, first), "the older answer is dropped");
+        assert!(end_check(&file, second));
+        assert!(!end_check(&file, second), "once");
+    }
+
+    #[test]
+    fn a_windows_launcher_is_found_by_pathext() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ktlint.bat"), "").unwrap();
+        let search = dir.path().as_os_str();
+        assert_eq!(
+            ide_core::process::find_executable_in("ktlint", search, true, Some(".COM;.EXE;.BAT;.CMD")),
+            Some(dir.path().join("ktlint.bat"))
+        );
+        assert_eq!(ide_core::process::find_executable_in("ktlint", search, false, None), None);
     }
 
     #[test]
