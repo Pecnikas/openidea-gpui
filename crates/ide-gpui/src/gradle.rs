@@ -311,9 +311,24 @@ pub fn all_keys(models: &[GradleModel], configs: &[RunConfig], root: &Path) -> H
     }
 }
 
-/// `:app:test` for a task of `:app`, `test` for one of the root project (`gradleTaskPath`).
+/// The declared dependencies of the projects whose Dependencies row is open (`open`), read again from their scripts.
+fn open_dependencies(models: &[GradleModel], root: &Path, open: &HashSet<String>) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    for m in models {
+        for p in &m.projects {
+            let key = format!("{}:deps", project_key(m, p));
+            if let Some(file) = p.build_file.as_ref().filter(|_| open.contains(&key)) {
+                out.insert(key, declared_dependencies(&root.join(file)));
+            }
+        }
+    }
+    out
+}
+
+/// `:app:test` for a task of `:app`, `:test` for one of the root project (`gradleTaskPath`): a bare `test` would run
+/// the task of every project that has one.
 pub fn task_path(project: &GradleProject, task: &str) -> String {
-    if project.path == ":" { task.to_owned() } else { format!("{}:{task}", project.path) }
+    if project.path == ":" { format!(":{task}") } else { format!("{}:{task}", project.path) }
 }
 
 /// Whether one of the builds has a task named `test`: `-x test` fails a build without one (`gradleHasTestTask`).
@@ -347,7 +362,14 @@ pub fn task_config(
 ) -> RunConfig {
     let mut args: Vec<String> = tasks
         .iter()
-        .map(|t| if t.starts_with('-') || t.starts_with(':') { t.clone() } else { task_path(project, t) })
+        // Names typed for the root project select every project's task, as on Gradle's command line.
+        .map(|t| {
+            if t.starts_with('-') || t.starts_with(':') || project.path == ":" {
+                t.clone()
+            } else {
+                task_path(project, t)
+            }
+        })
         .collect();
     if options.offline && !args.iter().any(|a| a == "--offline") {
         args.push("--offline".into());
@@ -573,7 +595,8 @@ impl GradlePanel {
         let first = self.models.is_empty();
         self.models = model.gradle;
         self.error = self.models.iter().find_map(|m| m.sync_error.clone());
-        self.dependencies.clear();
+        let root = self.root.clone().unwrap_or_default();
+        self.dependencies = open_dependencies(&self.models, &root, &self.open);
         if first {
             // The roots of the builds start open, as in IDEA.
             for m in &self.models {
@@ -699,14 +722,24 @@ impl GradlePanel {
     fn config_with(&self, key: &str, options: bool, cx: &App) -> Option<RunConfig> {
         let row = self.rows(cx).into_iter().find(|r| r.key == key)?;
         let root = self.root.clone().unwrap_or_default();
-        let has_test = has_test_task(&self.models);
+        // Skip Tests excludes `test` only where the build that runs has one: a linked build may have none.
         match row.node {
             Node::Task { build, project, task } => {
                 let model = self.models.get(build)?;
-                Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options, has_test))
+                let has_test = has_test_task(std::slice::from_ref(model));
+                let project = model.projects.get(project)?;
+                let mut config =
+                    task_config(&root, model, project, std::slice::from_ref(&task), self.options, has_test);
+                // The row is the task of its own project only.
+                config.args[0] = task_path(project, &task);
+                Some(config)
             }
             Node::Run { id } => {
-                let config = self.configs(cx).into_iter().find(|c| c.id == id)?;
+                let configs = self.configs(cx);
+                let config = configs.iter().find(|c| c.id == id)?.clone();
+                let owner = (0..self.models.len())
+                    .find(|&b| run_configs(b, &self.models, &configs, &root).iter().any(|c| c.id == id));
+                let has_test = has_test_task(owner.map_or(&self.models[..], |b| &self.models[b..=b]));
                 Some(if options { with_options(config, self.options, has_test) } else { config })
             }
             _ => None,
@@ -732,7 +765,8 @@ impl GradlePanel {
         let Some(model) = self.models.get(b) else { return };
         let Some(project) = model.projects.get(p) else { return };
         let root = self.root.clone().unwrap_or_default();
-        let config = task_config(&root, model, project, &tasks, self.options, has_test_task(&self.models));
+        let has_test = has_test_task(std::slice::from_ref(model));
+        let config = task_config(&root, model, project, &tasks, self.options, has_test);
         let Some(ws) = self.workspace.upgrade() else { return };
         let run = ws.read(cx).run_bar().read(cx).run().clone();
         run.update(cx, |r, cx| r.start(config, cx));
@@ -1276,6 +1310,13 @@ mod tests {
     }
 
     #[test]
+    fn a_task_row_of_the_root_project_names_only_its_own_task() {
+        let m = model();
+        assert_eq!(task_path(&m.projects[0], "hello"), ":hello");
+        assert_eq!(task_path(&m.projects[1], "hello"), ":app:hello");
+    }
+
+    #[test]
     fn saved_configurations_belong_to_the_innermost_build() {
         let outer =
             GradleModel { dir: String::new(), projects: vec![project(":", "shop", None)], ..Default::default() };
@@ -1316,6 +1357,19 @@ mod tests {
             declared_dependencies(&file),
             ["io.ktor:ktor-client-core:2.3.0", "libs.kotlinx.coroutines", "project :core:model"]
         );
+    }
+
+    #[test]
+    fn a_reload_reads_the_open_dependencies_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("app")).unwrap();
+        std::fs::write(dir.path().join("app/build.gradle.kts"), "dependencies {\n    implementation(\"g:a:1\")\n}\n")
+            .unwrap();
+        let m = model();
+        let app = format!("{}:deps", project_key(&m, &m.projects[1]));
+        let open: HashSet<String> = [app.clone()].into();
+        let read = open_dependencies(std::slice::from_ref(&m), dir.path(), &open);
+        assert_eq!(read, HashMap::from([(app, vec!["g:a:1".to_owned()])]), "closed rows are read when opened");
     }
 
     #[test]
