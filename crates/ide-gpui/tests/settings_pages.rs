@@ -32,6 +32,20 @@ fn apply(rig: &mut common::Rig, edits: &[(&str, Json)]) {
     apply_in(rig, PageScope::Global, edits)
 }
 
+/// Applies what `draft` holds now; waits for the write.
+fn apply_draft(rig: &mut common::Rig, draft: &Entity<Draft>) {
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    let d = draft.clone();
+    rig.cx.update(|window, cx| {
+        let task = Draft::apply(&d, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true));
+    rig.cx.run_until_parked();
+}
+
 fn apply_in(rig: &mut common::Rig, scope: PageScope, edits: &[(&str, Json)]) {
     let draft = draft(rig);
     rig.cx.update(|_, cx| {
@@ -147,15 +161,46 @@ fn the_parameter_info_delay_is_read_when_the_popup_is_due(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::files::{FILE_TYPE_COLUMNS, FILE_TYPES};
+    use ide_gpui::settings::rows::{RECORDS, RowsView};
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
-    apply(&mut rig, &[("scopes", json!([{ "name": "Generated", "pattern": "file:gen//*" }]))]);
+    // A field the rows do not show, which the file type codec has to keep.
+    apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "hashbangs": ["rust-script"] } }))]);
+    let draft = draft(&mut rig);
+    let rows = |rig: &mut common::Rig, key, columns, codec| {
+        let d = draft.clone();
+        rig.cx.update(|window, cx| cx.new(|cx| RowsView::new(d, key, columns, codec, PageScope::Global, window, cx)))
+    };
+    let scopes = rows(&mut rig, "scopes", &[("name", "Name"), ("pattern", "Pattern")], RECORDS);
+    let types = rows(&mut rig, "files.fileTypes", FILE_TYPE_COLUMNS, FILE_TYPES);
+    rig.cx.update(|window, cx| {
+        scopes.update(cx, |v, cx| {
+            v.fill(&["Generated", "file:gen//*"], window, cx);
+            v.add(window, cx);
+            v.fill(&["Other", "file:other//*"], window, cx);
+            v.add(window, cx);
+            v.remove(1, cx);
+        });
+        types.update(cx, |v, cx| {
+            v.fill(&["rust", "*.foo"], window, cx);
+            v.add(window, cx);
+            v.fill(&["toml", "*.lock"], window, cx);
+            v.add(window, cx);
+            v.remove(1, cx);
+        });
+    });
+    let shown = rig.cx.update(|_, cx| (scopes.read(cx).items(cx), types.read(cx).items(cx)));
+    assert_eq!(shown.0, [["Generated", "file:gen//*"]]);
+    assert_eq!(shown.1, [["rust", "*.foo"]]);
+    apply_draft(&mut rig, &draft);
+
     let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
     assert_eq!(settings.scopes.len(), 1);
-    assert_eq!(settings.scopes[0].pattern, "file:gen//*");
-
-    apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "patterns": ["*.foo"] } }))]);
-    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
-    assert_eq!(settings.files.file_types["rust"].patterns, vec!["*.foo".to_owned()]);
+    assert_eq!((settings.scopes[0].name.as_str(), settings.scopes[0].pattern.as_str()), ("Generated", "file:gen//*"));
+    let rust = &settings.files.file_types["rust"];
+    assert_eq!(rust.patterns, ["*.foo"]);
+    assert_eq!(rust.hashbangs, ["rust-script"], "the codec keeps what the rows do not show");
+    assert!(!settings.files.file_types.contains_key("toml"));
 }
 
 #[gpui_kit::test]

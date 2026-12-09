@@ -75,7 +75,7 @@ pub struct RowsView {
 }
 
 impl RowsView {
-    fn new(
+    pub fn new(
         draft: Entity<Draft>,
         key: &'static str,
         columns: &'static [Column],
