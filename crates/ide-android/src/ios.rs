@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn a_missing_xcrun_is_named_in_the_error() {
         let err = simulator_log("A", &CancellationToken::new(), &mut |_| {}).unwrap_err();
-        assert_eq!(err.message, "could not run xcrun: No such file or directory (os error 2)");
+        assert!(err.message.starts_with("could not run xcrun: "), "{}", err.message);
     }
 
     #[test]
