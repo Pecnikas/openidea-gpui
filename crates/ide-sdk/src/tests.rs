@@ -553,6 +553,35 @@ fn rust_analyzer_check_command_and_toolchain() {
 }
 
 #[test]
+fn rust_analyzer_gets_quoted_check_arguments_whole_and_the_release_profile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Settings::default();
+    s.languages.rust.check_args = "--target-dir \"build output\" -- -W 'clippy::all'".into();
+    let options = |s: &Settings| {
+        let mut cfg = server("rust-analyzer");
+        configure_server(&mut cfg, tmp.path(), tmp.path(), s);
+        cfg.initialization_options.map(|o| serde_json::to_value(o).unwrap()).unwrap_or_default()
+    };
+    let opts = options(&s);
+    assert_eq!(
+        opts["check"]["extraArgs"],
+        serde_json::json!(["--target-dir", "build output", "--", "-W", "clippy::all"])
+    );
+    assert!(opts["cargo"].get("cfgs").is_none(), "the dev profile keeps rust-analyzer's own cfgs");
+
+    // The release profile of the Cargo tool window: checks build it and `debug_assertions` is off.
+    s.languages.rust.profile = "release".into();
+    let opts = options(&s);
+    assert_eq!(
+        opts["check"]["extraArgs"],
+        serde_json::json!(["--release", "--target-dir", "build output", "--", "-W", "clippy::all"])
+    );
+    assert_eq!(opts["cargo"]["cfgs"], serde_json::json!(["miri"]));
+    s.languages.rust.check_args = "--profile bench".into();
+    assert_eq!(options(&s)["check"]["extraArgs"], serde_json::json!(["--profile", "bench"]), "a profile chosen there");
+}
+
+#[test]
 fn typescript_workspace_version() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = tmp.path().join("node_modules/typescript/lib");

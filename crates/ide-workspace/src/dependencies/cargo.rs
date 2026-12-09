@@ -156,8 +156,9 @@ pub struct CompletionSpot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompletionContext {
-    /// A crate name typed at the start of a line of a dependency table.
-    Name { prefix: String },
+    /// A crate name typed at the start of a line of a dependency table; `assigned` when the line already gives it a
+    /// value, which the completion keeps.
+    Name { prefix: String, assigned: bool },
     /// The version requirement of `package`.
     Version { package: String },
     /// A feature of `package`, at the version `requirement` names (empty: the latest).
@@ -279,10 +280,14 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
         to: utf16(string_end),
     };
     if let Some(package) = dependency_subtable(&header) {
-        let below = text[line_start..].lines().skip(1).take_while(|l| !l.trim_start().starts_with('['));
-        if table.lines().chain(below).any(own_source) {
+        let below: Vec<&str> =
+            text[line_start..].lines().skip(1).take_while(|l| !l.trim_start().starts_with('[')).collect();
+        if table.lines().chain(below.iter().copied()).any(own_source) {
             return None;
         }
+        // The table's keys, those below the caret's line included.
+        let table = format!("{table}\n{}", below.join("\n"));
+        let table = table.as_str();
         let package = string_value(table, "package").unwrap_or_else(|| package.to_owned());
         let start = in_string?;
         let opened = &text[line_start..start - 1];
@@ -305,8 +310,9 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
             return None;
         }
         let end = after.find(|c: char| !is_name_char(c)).unwrap_or(after.len());
+        let assigned = after[end..].trim_start().starts_with(['=', '.']);
         return Some(CompletionSpot {
-            context: CompletionContext::Name { prefix: typed.to_owned() },
+            context: CompletionContext::Name { prefix: typed.to_owned(), assigned },
             from: utf16(byte - typed.len()),
             to: utf16(byte + end),
         });

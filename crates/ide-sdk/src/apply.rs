@@ -1533,7 +1533,7 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
 
     if name == "rust-analyzer" {
         let r = &s.languages.rust;
-        let extra_args: Vec<&str> = r.rustfmt_args.split_whitespace().collect();
+        let extra_args = ide_run::import::split_args(&r.rustfmt_args);
         // Only non-default values: rust-analyzer's own defaults (and the
         // language definition's options) stay untouched otherwise.
         let mut layer = serde_json::Map::new();
@@ -1544,7 +1544,12 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if let Some(cmd) = non_empty(&r.check_command).filter(|c| *c != "check") {
             check.insert("command".into(), json!(cmd));
         }
-        let check_args: Vec<&str> = r.check_args.split_whitespace().collect();
+        let mut check_args = ide_run::import::split_args(&r.check_args);
+        let release = r.profile == "release";
+        // Checks of the release profile build it, as the runs do, unless the arguments pick a profile.
+        if release && !check_args.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile=")) {
+            check_args.insert(0, "--release".into());
+        }
         if !check_args.is_empty() {
             check.insert("extraArgs".into(), json!(check_args));
         }
@@ -1554,8 +1559,16 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
         }
+        let mut cargo = serde_json::Map::new();
         if !r.features.is_empty() {
-            layer.insert("cargo".into(), json!({ "features": r.features }));
+            cargo.insert("features".into(), json!(r.features));
+        }
+        if release {
+            // rust-analyzer's default cfgs less `debug_assertions`, which release builds turn off.
+            cargo.insert("cfgs".into(), json!(["miri"]));
+        }
+        if !cargo.is_empty() {
+            layer.insert("cargo".into(), Value::Object(cargo));
         }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));
