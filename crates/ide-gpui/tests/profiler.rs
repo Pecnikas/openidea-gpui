@@ -7,13 +7,14 @@
 mod common;
 
 use common::{Rig, rig};
-use gpui_kit::{Entity, Modifiers, TestAppContext};
+use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::profiler::{self, Pane, ProfilerView};
 use ide_gpui::workspace::Workspace;
 use ide_profiler::ProfileMode;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const SCRIPT: &str = "def fib(n):
     return n if n < 2 else fib(n - 1) + fib(n - 2)
@@ -116,6 +117,17 @@ fn click(rig: &mut Rig, selector: &'static str, clicks: usize) {
     rig.cx.run_until_parked();
 }
 
+/// A double click as the platform sends it: two presses, the second counted as the second click.
+fn double_click(rig: &mut Rig, selector: &'static str) {
+    let position = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}")).center();
+    for click_count in [1, 2] {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+        rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count });
+    }
+    rig.cx.run_until_parked();
+}
+
 fn editor_at(rig: &mut Rig, file: &Path, line: u32) {
     let ws = rig.ws.clone();
     let file = file.to_path_buf();
@@ -164,20 +176,23 @@ fn a_python_run_under_cprofile_opens_in_the_profiler_tab(cx: &mut TestAppContext
     assert!(methods.first().is_some_and(|m| m.contains("fib")), "fib spends the most: {methods:?}");
     assert_eq!(view.read_with(&rig.cx, |v, _| v.pane()), Pane::Flame);
 
-    // A click on a frame of the flame graph opens its function.
-    click(&mut rig, sel(format!("prof-box-{fib}")), 1);
-    assert_eq!(view.read_with(&rig.cx, |v, _| v.selected()), Some(fib));
-    editor_at(&mut rig, &script, 0);
-
-    front(&mut rig);
-    click(&mut rig, "prof-tab-flame", 1);
-    // A double click zooms into it; Escape goes back to the whole run.
-    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.click_box(fib, 2, cx)));
+    // A double click on a frame of the flame graph zooms into it and opens nothing; Escape goes back to the whole run.
+    double_click(&mut rig, sel(format!("prof-box-{fib}")));
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, _| v.zoom()), fib);
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.selected()), Some(fib));
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).is_none(), "the graph stays in front");
     assert!(rig.cx.debug_bounds("prof-reset").is_some());
     rig.cx.simulate_keystrokes("escape");
     assert_eq!(view.read_with(&rig.cx, |v, _| v.zoom()), 0);
+
+    // A click opens its function once no second click follows.
+    click(&mut rig, sel(format!("prof-box-{fib}")), 1);
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.selected()), Some(fib));
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+    editor_at(&mut rig, &script, 0);
+    front(&mut rig);
 
     // The call tree opens along the hot path down to work and fib.
     click(&mut rig, "prof-tab-tree", 1);

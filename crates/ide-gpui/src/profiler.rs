@@ -24,6 +24,9 @@ actions!(profiler, [RunWithProfiler, ProfileAllocations, OpenProfilerSnapshot]);
 /// Profiles kept per project.
 const KEEP_RUNS: usize = 10;
 const GRADLE_SCRIPT: &str = "openidea-profile.gradle";
+/// How long a click on a flame box waits for a second one before it opens the source (the platforms' double-click
+/// interval is at most this by default).
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 /// Height of a flame graph row.
 const ROW: f32 = 20.;
 /// Frames narrower than this share of the shown root are left out of the flame graph.
@@ -396,6 +399,8 @@ pub struct ProfilerView {
     method: Option<usize>,
     focus: FocusHandle,
     tree_scroll: ScrollHandle,
+    /// The source a single click on a flame box opens, unless a second click makes it a double-click (zoom).
+    pending_open: Option<Task<()>>,
 }
 
 impl ProfilerView {
@@ -412,6 +417,7 @@ impl ProfilerView {
             method: None,
             focus: cx.focus_handle(),
             tree_scroll: ScrollHandle::new(),
+            pending_open: None,
         }
     }
 
@@ -465,11 +471,19 @@ impl ProfilerView {
     /// A click on a flame box: selects it and opens its source; a double click zooms into it.
     pub fn click_box(&mut self, node: u32, count: usize, cx: &mut Context<Self>) {
         self.selected = Some(node);
+        self.pending_open = None;
         if count >= 2 {
             self.zoom = node;
         } else {
             let frame = self.profile.nodes[node as usize].frame;
-            self.open_frame(frame, cx);
+            self.pending_open = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DOUBLE_CLICK).await;
+                this.update(cx, |this, cx| {
+                    this.pending_open = None;
+                    this.open_frame(frame, cx);
+                })
+                .ok();
+            }));
         }
         cx.notify();
     }
