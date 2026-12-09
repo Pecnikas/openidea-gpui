@@ -175,22 +175,32 @@ pub fn rows(roots: &[GradleDependency], open: &HashSet<Vec<usize>>, query: &str,
 pub fn declaration(build_file: &Path, catalog: Option<&Path>, d: &GradleDependency) -> Option<(PathBuf, u32)> {
     let script = std::fs::read_to_string(build_file).ok()?;
     let find = |text: &str, needle: &str| text.lines().position(|l| l.contains(needle)).map(|n| n as u32);
+    let find_whole = |text: &str, needle: &str| text.lines().position(|l| has_whole(l, needle)).map(|n| n as u32);
     if d.project {
         let quoted = [format!("\"{}\"", d.name), format!("'{}'", d.name)];
         return quoted.iter().find_map(|q| find(&script, q)).map(|l| (build_file.to_path_buf(), l));
     }
     let coordinates = format!("{}:{}", d.group, d.name);
-    if let Some(line) = find(&script, &coordinates) {
+    if let Some(line) = find_whole(&script, &coordinates) {
         return Some((build_file.to_path_buf(), line));
     }
     let catalog = catalog?;
     let toml = std::fs::read_to_string(catalog).ok()?;
     let (alias, entry) = catalog_alias(&toml, &d.group, &d.name)?;
     let accessor = format!("libs.{}", alias.replace(['-', '_'], "."));
-    match find(&script, &accessor) {
+    match find_whole(&script, &accessor) {
         Some(line) => Some((build_file.to_path_buf(), line)),
         None => Some((catalog.to_path_buf(), entry)),
     }
+}
+
+/// Whether `line` holds `needle` as a whole: `g:client` is not in `g:client-core:1`, nor `libs.ktor.client` in
+/// `libs.ktor.client.core`. A version (`:1`) or a quote may follow.
+fn has_whole(line: &str, needle: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+    line.match_indices(needle).any(|(i, _)| {
+        !line[..i].chars().next_back().is_some_and(part) && !line[i + needle.len()..].chars().next().is_some_and(part)
+    })
 }
 
 /// The alias of the `[libraries]` entry of `group:name` in a version catalog, and its line.
@@ -208,7 +218,8 @@ pub fn catalog_alias(toml: &str, group: &str, name: &str) -> Option<(String, u32
         }
         let Some((alias, value)) = t.split_once('=') else { continue };
         let value = value.trim();
-        let hit = value.contains(&format!("\"{module}"))
+        let hit = value.contains(&format!("\"{module}\""))
+            || value.contains(&format!("\"{module}:"))
             || (value.contains(&format!("group = \"{group}\"")) && value.contains(&format!("name = \"{name}\"")));
         if hit {
             return Some((alias.trim().trim_matches('"').to_owned(), n as u32));
@@ -663,6 +674,25 @@ mod tests {
         assert_eq!(declaration(&script, Some(&catalog), &t[2]), Some((script.clone(), 1)));
         assert_eq!(declaration(&script, Some(&catalog), &t[0]), Some((script.clone(), 2)));
         assert_eq!(declaration(&script, Some(&catalog), &t[1]), Some((catalog.clone(), 5)));
+    }
+
+    #[test]
+    fn a_declaration_matches_whole_coordinates_and_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("build.gradle.kts");
+        let catalog = dir.path().join("libs.versions.toml");
+        std::fs::write(
+            &script,
+            "dependencies {\n    implementation(\"g:client-core:1\")\n    implementation(\"g:client:1\")\n    implementation(libs.ktor.client.core)\n    implementation(libs.ktor.client)\n}\n",
+        )
+        .unwrap();
+        let toml = "[libraries]\nktor-client-core = { module = \"io.ktor:ktor-client-core\", version = \"2\" }\nktor-client = \"io.ktor:ktor-client:2\"\n";
+        std::fs::write(&catalog, toml).unwrap();
+        let client = dep("g", "client", "1", None, vec![]);
+        assert_eq!(declaration(&script, Some(&catalog), &client), Some((script.clone(), 2)));
+        assert_eq!(catalog_alias(toml, "io.ktor", "ktor-client"), Some(("ktor-client".into(), 2)));
+        let ktor = dep("io.ktor", "ktor-client", "2", None, vec![]);
+        assert_eq!(declaration(&script, Some(&catalog), &ktor), Some((script.clone(), 4)));
     }
 
     #[test]
