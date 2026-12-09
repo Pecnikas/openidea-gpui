@@ -102,12 +102,13 @@ impl Workspace {
             path: path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             ..setting.background
         };
-        let json = serde_json::to_string(&setting.background).unwrap_or_else(|_| "{}".into());
+        // Only the path: other keys of the table (some from a newer build) stay as they are.
+        let json = serde_json::Value::String(setting.background.path.clone()).to_string();
         theme::set_setting(setting, window.appearance() == WindowAppearance::Dark, cx);
         self.backend()
             .call(cx, move |host, w| async move {
                 use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(&host, &w, Global, "appearance.backgroundImage".into(), json)
+                ide_host::ops::project::settings_set(&host, &w, Global, "appearance.backgroundImage.path".into(), json)
                     .map(drop)
             })
             .detach();

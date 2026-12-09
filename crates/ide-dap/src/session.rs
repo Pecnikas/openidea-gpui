@@ -570,7 +570,9 @@ impl Session {
 
     /// Sends field watchpoints (disabled ones omitted); states aligned with `list`.
     pub async fn send_data_breakpoints(&self, list: &[DataBreakpoint]) -> Result<Vec<BreakpointState>, DapError> {
-        let enabled: Vec<usize> = (0..list.len()).filter(|&i| list[i].enabled).collect();
+        // Another adapter's data ids mean nothing here.
+        let enabled: Vec<usize> =
+            (0..list.len()).filter(|&i| list[i].enabled && list[i].is_for(&self.adapter)).collect();
         let sent: Vec<Value> = enabled
             .iter()
             .map(|&i| {

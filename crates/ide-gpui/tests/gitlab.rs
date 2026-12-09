@@ -104,8 +104,9 @@ fn clone_lists_searches_filters_and_clones_a_project(cx: &mut gpui_kit::TestAppC
     std::fs::write(origin.path().join("README.md"), "hello\n").unwrap();
     git(origin.path(), &["add", "-A"]);
     git(origin.path(), &["commit", "-qm", "first"]);
+    // A server that names a parent-relative path and a local repository URL.
     let project = serde_json::json!([{
-        "id": 7, "name": "App", "path": "app", "path_with_namespace": "team/app",
+        "id": 7, "name": "App", "path": "../app", "path_with_namespace": "team/app",
         "description": "The app", "visibility": "private",
         "http_url_to_repo": format!("file://{}", origin.path().display()),
         "ssh_url_to_repo": "git@gitlab.example:team/app.git",
@@ -146,6 +147,9 @@ fn clone_lists_searches_filters_and_clones_a_project(cx: &mut gpui_kit::TestAppC
     });
     rig.until("the projects again", |cx| d.read_with(cx, |d, _| !d.is_loading() && d.selected().is_some()));
 
+    let suggested = d.read_with(&rig.cx, |d, cx| d.directory_input().read(cx).value().to_string());
+    assert!(!suggested.contains(".."), "{suggested}");
+
     let dest = rig.dir.path().join("clones/app");
     let target = dest.to_string_lossy().into_owned();
     rig.cx.update(|window, cx| {
@@ -155,37 +159,37 @@ fn clone_lists_searches_filters_and_clones_a_project(cx: &mut gpui_kit::TestAppC
         })
     });
     rig.until("the clone", |cx| d.read_with(cx, |d, _| !d.is_cloning()));
-    d.read_with(&rig.cx, |d, _| {
-        assert!(d.error().is_none(), "{:?}", d.error());
-        assert!(!d.is_open());
-    });
-    assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "hello\n");
-    let config = std::fs::read_to_string(dest.join(".git/config")).unwrap();
-    assert!(!config.contains("glpat-clone"), "{config}");
+    let error = d.read_with(&rig.cx, |d, _| d.error().map(|e| e.to_string()));
+    assert!(error.as_deref().is_some_and(|e| e.contains("outside the server")), "{error:?}");
+    assert!(!dest.join("README.md").exists());
 }
 
 #[gpui_kit::test]
 fn share_creates_the_project_in_the_chosen_group_and_pushes(cx: &mut gpui_kit::TestAppContext) {
     let server_repo = tempfile::tempdir().unwrap();
     git(server_repo.path(), &["init", "-q", "--bare"]);
-    let created = serde_json::json!({
-        "id": 9, "name": "project", "path": "project", "path_with_namespace": "team/project",
-        "http_url_to_repo": format!("file://{}", server_repo.path().display()),
-        "ssh_url_to_repo": "git@gitlab.example:team/project.git",
-        "web_url": "https://gitlab.example/team/project"
-    });
     let namespaces = serde_json::json!([
         { "id": 3, "name": "user1", "path": "user1", "full_path": "user1", "kind": "user" },
         { "id": 7, "name": "Team", "path": "team", "full_path": "team", "kind": "group" }
     ]);
     let m = mock(|s| {
         s.on("GET", "/api/v4/namespaces", 200, &namespaces.to_string());
-        s.on("POST", "/api/v4/projects", 201, &created.to_string());
     });
+    let repo_url = format!("{}/team/project.git", m.server.url);
+    let created = serde_json::json!({
+        "id": 9, "name": "project", "path": "project", "path_with_namespace": "team/project",
+        "http_url_to_repo": repo_url,
+        "ssh_url_to_repo": "git@gitlab.example:team/project.git",
+        "web_url": "https://gitlab.example/team/project"
+    });
+    m.server.on("POST", "/api/v4/projects", 201, &created.to_string());
     let mut rig = common::rig_prepared(cx, &[("main.rs", b"fn main() {}\n")], false, |dir| {
         git(dir, &["init", "-q", "-b", "main"]);
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-qm", "first"]);
+        // The URL GitLab gives is checked as is; Git then pushes to a local copy.
+        let local = format!("url.file://{}.insteadOf", server_repo.path().display());
+        git(dir, &["config", &local, &repo_url]);
     });
     rig.trust();
     let accounts = dialog(&rig);
@@ -221,6 +225,60 @@ fn share_creates_the_project_in_the_chosen_group_and_pushes(cx: &mut gpui_kit::T
     assert!(pushed.status.success(), "main was not pushed");
     let config = std::fs::read_to_string(rig.project().join(".git/config")).unwrap();
     assert!(config.contains("[remote \"origin\"]") && !config.contains("glpat-share"), "{config}");
+}
+
+#[gpui_kit::test]
+fn share_never_sends_a_group_of_one_server_to_another(cx: &mut gpui_kit::TestAppContext) {
+    let namespaces = serde_json::json!([
+        { "id": 3, "name": "user1", "path": "user1", "full_path": "user1", "kind": "user" },
+        { "id": 7, "name": "Team", "path": "team", "full_path": "team", "kind": "group" }
+    ]);
+    let first = mock(|s| {
+        s.on("GET", "/api/v4/namespaces", 200, &namespaces.to_string());
+    });
+    let second = mock(|s| {
+        s.on("GET", "/api/v4/namespaces", 500, r#"{"message":"500 Internal Server Error"}"#);
+    });
+    let mut rig = common::rig_prepared(cx, &[("main.rs", b"fn main() {}\n")], false, |dir| {
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "first"]);
+    });
+    rig.trust();
+    let accounts = dialog(&rig);
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    add_token(&mut rig, &accounts, &first.server.url, "glpat-first");
+    rig.until("the first account", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.len() == 1));
+    add_token(&mut rig, &accounts, &second.server.url, "glpat-second");
+    rig.until("the second account", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.len() == 2));
+    rig.cx.update(|_, cx| accounts.update(cx, |d, cx| d.close(cx)));
+    let ids: Vec<(String, String)> =
+        gitlab.read_with(&rig.cx, |g, _| g.list.accounts.iter().map(|a| (a.id.clone(), a.server.clone())).collect());
+    let id_of = |server: &str| ids.iter().find(|(_, s)| s == server).unwrap().0.clone();
+
+    let d = rig.ws.read_with(&rig.cx, |w, _| w.gitlab_share().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.show_gitlab_share(window, cx)));
+    let first_id = id_of(&first.server.url);
+    rig.cx.update(|window, cx| d.update(cx, |d, cx| d.set_account(&first_id, window, cx)));
+    rig.until("the first server's groups", |cx| d.read_with(cx, |d, _| d.namespaces().len() == 2));
+    rig.cx.update(|window, cx| d.update(cx, |d, cx| d.set_namespace(Some(7), window, cx)));
+
+    // Another account, and Share before (or without) its groups: nothing is created anywhere.
+    let second_id = id_of(&second.server.url);
+    rig.cx.update(|window, cx| {
+        d.update(cx, |d, cx| {
+            d.set_account(&second_id, window, cx);
+            d.share(cx);
+        })
+    });
+    assert!(d.read_with(&rig.cx, |d, _| d.namespaces().is_empty() && !d.is_sharing()));
+    rig.until("the failed lookup", |_| !second.server.requests_to("GET", "/api/v4/namespaces").is_empty());
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| d.update(cx, |d, cx| d.share(cx)));
+    rig.cx.run_until_parked();
+    assert!(d.read_with(&rig.cx, |d, _| d.error().is_some() && !d.is_sharing()));
+    assert!(second.server.requests_to("POST", "/api/v4/projects").is_empty());
+    assert!(first.server.requests_to("POST", "/api/v4/projects").is_empty());
 }
 
 /// A trusted project whose `origin` is the mock's recorded project, with an account for the mock.
@@ -336,6 +394,29 @@ fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: 
     rig.until("the draft closed", |cx| review.read_with(cx, |r, _| r.draft().is_none()));
 }
 
+#[gpui_kit::test]
+fn a_merge_request_that_fails_to_load_shows_the_error_and_a_retry(cx: &mut gpui_kit::TestAppContext) {
+    use ide_gitlab::mock::{FIXTURE_MR, FIXTURE_PROJECT_ID};
+    let mr = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}/merge_requests/{FIXTURE_MR}");
+    let m = mock(|s| {
+        s.on("GET", &format!("{mr}/discussions"), 404, r#"{"message":"404 Merge Request Not Found"}"#);
+    });
+    let mut rig = linked_rig(cx, &m);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::MergeRequests, window, cx))
+    });
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(FIXTURE_MR, cx)));
+    rig.until("the failed load", |cx| panel.read_with(cx, |p, _| p.status().is_some_and(|s| !s.0)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gitlab-mr-details-error").is_some(), "the error is shown");
+    let retry = rig.cx.debug_bounds("gitlab-mr-details-retry").expect("with a retry");
+    let asked = m.server.requests_to("GET", &format!("{mr}/discussions")).len();
+    rig.cx.simulate_click(retry.center(), gpui_kit::Modifiers::none());
+    rig.until("the retry", |_| m.server.requests_to("GET", &format!("{mr}/discussions")).len() > asked);
+}
+
 fn selected_mr(rig: &mut Rig) -> Entity<ide_gpui::gitlab::mr::MrPanel> {
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.merge_requests());
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(ide_gitlab::mock::FIXTURE_MR, cx)));
@@ -404,6 +485,37 @@ fn a_merge_request_is_approved_merged_with_options_and_marked_as_draft(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn an_action_on_a_shown_merge_request_never_lands_on_the_project_the_remote_names_now(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let m = mock(|_| {});
+    let mut rig = linked_rig(cx, &m);
+    let panel = selected_mr(&mut rig);
+    // The remote now names another project on the same server, which may have a merge request with the same number.
+    git(&rig.project(), &["remote", "set-url", "origin", &format!("{}/other/app.git", m.server.url)]);
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_draft(true, cx)));
+    rig.until("the refusal", |cx| panel.read_with(cx, |p, _| !p.is_busy() && p.status().is_some()));
+    assert_eq!(
+        panel.read_with(&rig.cx, |p, _| p.status().cloned()),
+        Some((false, ide_host::gitlab::PROJECT_CHANGED.to_owned()))
+    );
+    assert!(m.server.requests().iter().all(|r| r.method != "PUT"), "nothing was written");
+}
+
+#[gpui_kit::test]
+fn editing_the_remote_in_an_open_project_links_the_project_it_names_now(cx: &mut gpui_kit::TestAppContext) {
+    let m = mock(|_| {});
+    let mut rig = linked_rig(cx, &m);
+    git(&rig.project(), &["remote", "set-url", "origin", &format!("{}/other/app.git", m.server.url)]);
+    let repo = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    rig.cx.update(|_, cx| repo.update(cx, |g, cx| g.refresh(cx)));
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    rig.until("the new link", |cx| {
+        gitlab.read_with(cx, |g, _| g.link.as_ref().is_some_and(|l| l.project == "other/app"))
+    });
+}
+
+#[gpui_kit::test]
 fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(cx: &mut gpui_kit::TestAppContext) {
     use ide_gitlab::mock::{FIXTURE_PROJECT_ID, fixture};
     let p = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}");
@@ -425,7 +537,8 @@ fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(c
     rig.until("the branch", |cx| git_entity.read_with(cx, |g, _| g.branch_name() == Some("feature/add-login")));
 
     // A push of a branch without a merge request offers one.
-    rig.cx.update(|_, cx| git_entity.update(cx, |_, cx| cx.emit(ide_gpui::git::GitEvent::Pushed)));
+    let pushed = ide_gpui::git::PushTarget { remote: "origin".into(), branch: "feature/add-login".into() };
+    rig.cx.update(|_, cx| git_entity.update(cx, |_, cx| cx.emit(ide_gpui::git::GitEvent::Pushed(pushed))));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the offer", |cx| {
         overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, t)| t.contains("Create a merge request")))
@@ -434,8 +547,18 @@ fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(c
     assert!(asked.iter().any(|r| r.target.contains("source_branch=feature%2Fadd-login")), "{asked:?}");
     m.server.on("GET", &format!("{p}/merge_requests"), 200, fixture::MERGE_REQUESTS);
 
+    // Another branch checked out before the offer is taken: the form is still for the pushed one.
+    git(&rig.project(), &["checkout", "-qb", "other"]);
+    rig.cx.update(|_, cx| git_entity.update(cx, |g, cx| g.refresh(cx)));
+    rig.until("the other branch", |cx| git_entity.read_with(cx, |g, _| g.branch_name() == Some("other")));
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.gitlab_create_mr().clone());
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)));
+    let create = rig.cx.update(|_, cx| {
+        overlay.update(cx, |o, _| {
+            let id = o.log().iter().rev().find(|e| e.text.contains("Create a merge request")).map(|e| e.id).unwrap();
+            o.take_action(id, 0).unwrap()
+        })
+    });
+    rig.cx.update(|window, cx| create(window, cx));
     rig.until("the target", |cx| dialog.read_with(cx, |d, cx| d.target(cx).is_some()));
     dialog.read_with(&rig.cx, |d, cx| {
         assert!(d.is_open());
@@ -616,14 +739,44 @@ fn references_in_messages_link_to_gitlab_and_show_their_title_on_hover(cx: &mut 
     );
     rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
     rig.cx.run_until_parked();
-    let titles = rig.ws.read_with(&rig.cx, |w, cx| w.gitlab().read(cx).titles.clone());
-    let key = (ide_gitlab::mock::FIXTURE_PROJECT.to_owned(), ide_gitlab::RefKind::Issue, 12);
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    let titles = gitlab.read_with(&rig.cx, |g, _| g.titles.clone());
+    let shown = gitlab.read_with(&rig.cx, |g, _| g.link.as_ref().unwrap().key());
+    let key = (shown, ide_gitlab::mock::FIXTURE_PROJECT.to_owned(), ide_gitlab::RefKind::Issue, 12);
     rig.until("the title", |cx| titles.read_with(cx, |t, _| t.get(&key).is_some()));
     let title = titles.read_with(&rig.cx, |t, _| t.get(&key).cloned()).unwrap().unwrap();
     assert_eq!(title.title, "Crash when the log is empty");
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("gitlab-ref-tooltip").is_some(), "the title shows on hover");
+
+    // The same reference under an account on another instance (same host, another port) is read
+    // from that instance, not taken from the first one's cache.
+    let other = mock(|_| {});
+    let accounts = dialog(&rig);
+    add_token(&mut rig, &accounts, &other.server.url, "glpat-other");
+    rig.until("the second account", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.len() == 2));
+    rig.cx.update(|_, cx| accounts.update(cx, |d, cx| d.close(cx)));
+    let url = format!("{}/{}.git", other.server.url, ide_gitlab::mock::FIXTURE_PROJECT);
+    git(&rig.project(), &["remote", "set-url", "origin", &url]);
+    rig.cx.update(|_, cx| git_entity.update(cx, |g, cx| g.refresh(cx)));
+    rig.until("the other instance", |cx| {
+        gitlab.read_with(cx, |g, _| g.link.as_ref().is_some_and(|l| l.account.server == other.server.url))
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(1.)), None, gpui_kit::Modifiers::none());
+    rig.cx.run_until_parked();
+    let links = rig.cx.debug_bounds("git-commit-references-links").expect("the references under the message");
+    rig.cx.simulate_mouse_move(
+        gpui_kit::point(links.left() + gpui_kit::px(6.), links.center().y),
+        None,
+        gpui_kit::Modifiers::none(),
+    );
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    rig.cx.run_until_parked();
+    let issue = format!("/api/v4/projects/{}/issues/12", ide_gitlab::mock::FIXTURE_PROJECT_ID);
+    rig.until("the other instance's title", |_| !other.server.requests_to("GET", &issue).is_empty());
 }
 
 #[gpui_kit::test]

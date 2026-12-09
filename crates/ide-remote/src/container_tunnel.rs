@@ -217,7 +217,20 @@ mod tests {
         }
         let port = tunnel.port();
         tunnel.close().await;
-        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "a dropped tunnel stops listening");
+        assert!(gone(port, ID).await, "a dropped tunnel stops listening");
+    }
+
+    /// Whether `port` no longer leads to the tunnel whose `docker` prints `marker` first. Tests
+    /// running in parallel bind loopback ports too and may get the freed one at once, so a
+    /// connection alone does not mean the tunnel still listens.
+    #[cfg(unix)]
+    async fn gone(port: u16, marker: &str) -> bool {
+        use tokio::io::AsyncReadExt;
+        let Ok(mut socket) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else { return true };
+        let mut first = [0; 256];
+        let read = tokio::time::timeout(Duration::from_millis(500), socket.read(&mut first)).await;
+        let n = read.ok().and_then(Result::ok).unwrap_or(0);
+        !String::from_utf8_lossy(&first[..n]).contains(marker)
     }
 
     #[cfg(unix)]
@@ -235,7 +248,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn dropping_a_tunnel_closes_active_clients_and_reaps_children() {
-        let (_dir, exec) = docker_script("echo $$; exec cat");
+        let (_dir, exec) = docker_script("echo $$ reaped; exec cat");
         let tunnel = Tunnel::listen(exec, 0, "localhost", 8000).await.unwrap();
         let port = tunnel.port();
         let mut clients = Vec::new();
@@ -246,7 +259,7 @@ mod tests {
             let mut pid = String::new();
             use tokio::io::AsyncBufReadExt;
             tokio::time::timeout(Duration::from_secs(5), socket.read_line(&mut pid)).await.unwrap().unwrap();
-            pids.push(pid.trim().parse::<u32>().unwrap());
+            pids.push(pid.split_whitespace().next().unwrap().parse::<u32>().unwrap());
             clients.push(socket);
         }
         drop(tunnel);
@@ -273,7 +286,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        assert!(gone(port, "reaped").await);
     }
 
     #[cfg(unix)]

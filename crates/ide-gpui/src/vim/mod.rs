@@ -28,6 +28,19 @@ struct State {
 
 impl Global for State {}
 
+struct RcHome(PathBuf);
+
+impl Global for RcHome {}
+
+/// Reads `.ideavimrc` from `home` instead of the user's home folder (tests).
+pub fn set_rc_home(home: PathBuf, cx: &mut App) {
+    cx.set_global(RcHome(home));
+}
+
+fn rc_home(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<RcHome>().map(|h| h.0.clone()).or_else(dirs::home_dir)
+}
+
 fn file(cx: &App) -> PathBuf {
     Backend::data_dir(cx).join("vim.json")
 }
@@ -45,7 +58,7 @@ pub fn install(cx: &mut App) {
     let intercept = cx.intercept_keystrokes(on_key);
     cx.set_global(State { on, _intercept: Some(intercept), ..Default::default() });
     SHOWN_ON.set(on);
-    if on && let Some(home) = dirs::home_dir() {
+    if on && let Some(home) = rc_home(cx) {
         load_rc(&home, cx);
     }
 }
@@ -82,8 +95,11 @@ pub fn load_rc(home: &Path, cx: &mut App) -> usize {
     install(cx);
     let found = rc::read(home);
     let parsed = found.as_ref().map(|(_, t)| rc::parse(t)).unwrap_or_default();
+    // Only the command's name: the rest of a line may hold a token (`let g:token = …`).
     for (line, text) in &parsed.ignored {
-        tracing::info!("vimrc line {line} ignored: {text}");
+        let command = text.split_whitespace().next().unwrap_or_default();
+        let command: String = command.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        tracing::info!("vimrc line {line} ignored: unsupported command {command:?}");
     }
     let state = cx.global_mut::<State>();
     state.engine.set_maps(parsed.maps);
@@ -107,7 +123,7 @@ pub fn set_enabled(on: bool, cx: &mut App) {
     if let Err(e) = std::fs::write(&path, serde_json::json!({ "enabled": on }).to_string()) {
         tracing::warn!("cannot save the Vim setting: {e}");
     }
-    if load && let Some(home) = dirs::home_dir() {
+    if load && let Some(home) = rc_home(cx) {
         load_rc(&home, cx);
     }
     cx.set_menus(crate::menus::menus());
@@ -243,7 +259,8 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 /// Runs an IdeaVim action id (`SaveAll`, `GotoDeclaration`…) or an action of this app by its name (`ide::Save`).
 fn run_action(id: &str, window: &mut Window, cx: &mut App) {
     let action: Box<dyn Action> = match id {
-        "SaveAll" | "SaveDocument" => Box::new(crate::workspace::SaveAll),
+        "SaveAll" => Box::new(crate::workspace::SaveAll),
+        "SaveDocument" => Box::new(crate::workspace::Save),
         "GotoDeclaration" | "GotoImplementation" => Box::new(gpui_kit::component::input::GoToDefinition),
         "GotoFile" => Box::new(crate::quick::OpenFile),
         "RecentFiles" => Box::new(crate::quick::RecentFiles),
@@ -303,7 +320,7 @@ impl Workspace {
 
     /// Tools › Reload .ideavimrc.
     pub fn reload_vimrc(&mut self, cx: &mut Context<Self>) {
-        let Some(home) = dirs::home_dir() else { return };
+        let Some(home) = rc_home(cx) else { return };
         let ignored = load_rc(&home, cx);
         let text = match rc_path(cx) {
             Some(path) if ignored > 0 => format!("Vim: {} reloaded, {ignored} lines ignored", path.display()),

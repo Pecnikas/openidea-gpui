@@ -413,11 +413,15 @@ impl StatusBar {
     pub fn collect_memory(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async { crate::memory::collect() });
         cx.spawn(async move |this, cx| {
-            let sample = task.await;
+            let (before, after) = task.await;
             this.update(cx, |this, cx| {
                 this.collected += 1;
                 if this.memory_shown {
-                    this.memory = sample.or(this.memory);
+                    this.memory = after.or(this.memory);
+                }
+                if let (Some(before), Some(after)) = (before, after) {
+                    let text = crate::memory::released(before, after);
+                    this.overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
                 }
                 cx.notify();
             })
