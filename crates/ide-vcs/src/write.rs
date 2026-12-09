@@ -92,9 +92,32 @@ fn append_revision(existing: &str, commit: &str) -> String {
 
 /// Adds `commit` to the list `blame.ignoreRevsFile` names; with none configured, to
 /// `.git-blame-ignore-revs` at the worktree root, which the local config then names.
+/// The ignore list is the repository's own file: a symlink or a path that leads out of the work tree is refused,
+/// so the gutter action never appends to a file the user did not mean to change.
+fn ensure_inside_repository(r: &Repo, path: &Path) -> IdeResult<()> {
+    let refuse = || {
+        Err(IdeError::invalid(format!("{} is outside the repository; add the commit to it by hand", path.display())))
+    };
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return refuse();
+    }
+    let root = r.root().canonicalize()?;
+    // The file may not exist yet: its folder must.
+    let parent = path.parent().map(|p| p.canonicalize()).transpose().ok().flatten();
+    match parent {
+        Some(dir) if dir.starts_with(&root) => Ok(()),
+        Some(_) => refuse(),
+        None if path.starts_with(r.root()) && !path.components().any(|c| c == std::path::Component::ParentDir) => {
+            Ok(())
+        }
+        None => refuse(),
+    }
+}
+
 pub(crate) fn ignore_blame_revision(r: &Repo, commit: &str) -> IdeResult<()> {
     let configured = configured_ignore_revs(r);
     let path = configured.clone().unwrap_or_else(|| r.root().join(BLAME_IGNORE_REVS_FILE));
+    ensure_inside_repository(r, &path)?;
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

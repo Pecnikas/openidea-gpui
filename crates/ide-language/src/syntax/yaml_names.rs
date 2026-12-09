@@ -127,6 +127,27 @@ impl YamlNames {
 }
 
 /// A JSON Pointer token for `key`: `~` as `~0`, `/` as `~1`.
+/// `text` with its `%XX` escapes decoded, as a URI reference's path or fragment is read; as
+/// written when an escape is malformed or decodes to invalid UTF-8.
+pub fn decode_uri_component(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = text.get(i + 1..i + 3).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+            let hex = hex.and_then(|h| u8::from_str_radix(h, 16).ok());
+            let Some(byte) = hex else { return text.to_owned() };
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
 fn pointer_token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
@@ -156,7 +177,7 @@ impl ParsedTree<'_> {
                 found = Some(range);
                 node = value?;
             } else {
-                let item = *index.items(node).get(token.parse::<usize>().ok()?)?;
+                let item = *index.sequence_items(node)?.get(token.parse::<usize>().ok()?)?;
                 found = Some(index.range(item));
                 node = item;
             }
@@ -268,6 +289,23 @@ impl<'a> Index<'a> {
                 item.named_children(&mut cursor).find(|n| matches!(n.kind(), "block_node" | "flow_node"))
             })
             .collect()
+    }
+
+    /// Every item of a sequence value, an empty one (`-` alone) as its item node; none when the
+    /// value is not a sequence.
+    fn sequence_items<'t>(&self, value: Node<'t>) -> Option<Vec<Node<'t>>> {
+        let mut cursor = value.walk();
+        let sequence =
+            value.named_children(&mut cursor).find(|n| matches!(n.kind(), "block_sequence" | "flow_sequence"))?;
+        let mut cursor = sequence.walk();
+        let items = sequence.named_children(&mut cursor).filter(|n| n.kind() != "comment").map(|item| {
+            if item.kind() != "block_sequence_item" {
+                return item;
+            }
+            let mut cursor = item.walk();
+            item.named_children(&mut cursor).find(|n| matches!(n.kind(), "block_node" | "flow_node")).unwrap_or(item)
+        });
+        Some(items.collect())
     }
 
     /// Each scalar of a value that is a scalar or a sequence of scalars.
@@ -397,10 +435,12 @@ impl<'a> Index<'a> {
                 && self.scalar(key).is_some_and(|(k, _)| k == "$ref")
                 && let Some((target, range)) = node.child_by_field_name("value").and_then(|v| self.scalar(v))
             {
-                let local = target.strip_prefix('#').filter(|p| names.declarations.iter().any(|d| d.name == *p));
+                let local = target
+                    .strip_prefix('#')
+                    .map(decode_uri_component)
+                    .filter(|p| names.declarations.iter().any(|d| d.name == *p));
                 match local {
-                    Some(pointer) => {
-                        let name = pointer.to_owned();
+                    Some(name) => {
                         names.references.push(YamlName { kind: YamlNameKind::Component, name, range });
                     }
                     None => names.paths.push((target, range)),
@@ -679,5 +719,28 @@ mod tests {
         assert_eq!(pointer(""), Some(r(0, 0, 0)));
         assert_eq!(pointer("/components/schemas/Dog"), None);
         assert_eq!(pointer("/paths/~1pets~1{id}/get/parameters/3"), None);
+    }
+
+    #[test]
+    fn json_pointers_keep_empty_items_and_do_not_index_scalars() {
+        let text = "examples:\n  -\n  - second\nvalue: 1\nflow: [a, b]\n";
+        let pointer = |p: &str| {
+            Syntax::new().with_parsed(&LanguageId::new("yaml"), text, &|| false, |t| t.yaml_pointer(p)).unwrap()
+        };
+        assert_eq!(pointer("/examples/0").map(|r| r.start), Some(Pos::new(1, 2)), "the empty first item");
+        assert_eq!(pointer("/examples/1").map(|r| r.start), Some(Pos::new(2, 4)));
+        assert_eq!(pointer("/examples/2"), None);
+        assert_eq!(pointer("/value/0"), None, "a scalar has no items");
+        assert_eq!(pointer("/flow/1"), Some(r(4, 10, 11)));
+    }
+
+    #[test]
+    fn percent_encoded_local_refs_name_their_component() {
+        let text = "openapi: 3.0.3\nx:\n  $ref: '#/components/schemas/My%20Pet'\ncomponents:\n  schemas:\n    My Pet:\n      type: object\n";
+        let found = names(text, YamlDialect::OpenApi);
+        let referenced: Vec<_> = found.references.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(referenced, ["/components/schemas/My Pet"]);
+        assert_eq!(super::decode_uri_component("common%20types.yaml"), "common types.yaml");
+        assert_eq!(super::decode_uri_component("100%"), "100%", "not an escape");
     }
 }

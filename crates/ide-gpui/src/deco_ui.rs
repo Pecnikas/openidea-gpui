@@ -393,7 +393,16 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             this.decor.run_menu = None;
             cx.notify();
         }))
-        .child(item("run-item", format!("Run '{name}'"), How::Run, config.clone(), cx))
+        .child(item(
+            "run-item",
+            match target.kind {
+                crate::targets::Kind::Compose => crate::targets::title(&target),
+                _ => format!("Run '{name}'"),
+            },
+            How::Run,
+            config.clone(),
+            cx,
+        ))
         .when(crate::targets::can_debug(&target, &config), |m| {
             m.child(item("debug-item", format!("Debug '{name}'"), How::Debug, config.clone(), cx))
         })

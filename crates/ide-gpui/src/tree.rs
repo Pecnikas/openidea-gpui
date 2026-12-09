@@ -2104,7 +2104,7 @@ impl Tree {
             GO_GENERATE_FILE | GO_GENERATE_PACKAGE => {
                 let scope =
                     if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
-                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
+                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, &[])) {
                     cx.emit(TreeEvent::Run(Box::new(config)));
                 }
             }

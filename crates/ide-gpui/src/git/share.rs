@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 /// A button of a notification.
 type NoticeAction = Rc<dyn Fn(&mut Window, &mut App)>;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// What Share creates and pushes.
 #[derive(Clone, Debug)]
@@ -81,29 +81,36 @@ impl Git {
     }
 
     /// Checks the name, creates the local repository when there is none and lists the files the initial commit
-    /// would hold (none when the branch has a commit already), without committing anything. Whether this call made
-    /// the `.git` folder comes back with the files.
+    /// would hold (none when the branch has a commit already), without committing anything. A `.git` folder this
+    /// call made is recorded in `made`, so a dialog closed meanwhile removes it.
     pub fn share_files(
         &mut self,
         forge: Arc<dyn Forge>,
         form: ShareForm,
+        made: Arc<Mutex<MadeRepository>>,
         cx: &mut Context<Self>,
-    ) -> Task<(bool, IdeResult<Vec<String>>)> {
+    ) -> Task<IdeResult<Vec<String>>> {
         let Some(root) = self.key.clone() else {
-            return Task::ready((false, Err(IdeError::invalid("No project is open"))));
+            return Task::ready(Err(IdeError::invalid("No project is open")));
         };
         let init = !matches!(self.repo, super::RepoState::Repo);
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let mut made = false;
-            let result = list_files(&host, &w, root, init, forge, &form, &mut made).await;
-            Ok((made, result))
+            list_files(&host, &w, root, init, forge, &form, &made).await
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await.unwrap_or_else(|e| (false, Err(e)));
+            let result = task.await;
             this.update(cx, |this, cx| this.refresh(cx)).ok();
             result
         })
     }
+}
+
+/// The `.git` folder Share made for the list of files, and whether its dialog closed: whichever comes second removes
+/// the folder, unless the share went ahead.
+#[derive(Default)]
+pub struct MadeRepository {
+    root: Option<PathBuf>,
+    closed: bool,
 }
 
 async fn list_files(
@@ -113,7 +120,7 @@ async fn list_files(
     init: bool,
     forge: Arc<dyn Forge>,
     form: &ShareForm,
-    made: &mut bool,
+    made: &Mutex<MadeRepository>,
 ) -> IdeResult<Vec<String>> {
     let full = form.full_name();
     let account = form.account.clone();
@@ -124,7 +131,14 @@ async fn list_files(
     if init {
         let existed = root.join(".git").exists();
         vcs::vcs_init(host, w, root.clone()).await?;
-        *made = !existed;
+        if !existed {
+            let mut made = made.lock().unwrap_or_else(|e| e.into_inner());
+            if made.closed {
+                std::fs::remove_dir_all(root.join(".git")).ok();
+                return Err(IdeError::new(ide_core::error::ErrorKind::Cancelled, "The Share dialog was closed"));
+            }
+            made.root = Some(root.clone());
+        }
     }
     check_root(host, w, &root).await?;
     let branch = vcs::vcs_branch_info(host, w, None).await?;
@@ -188,7 +202,9 @@ async fn share_steps(
         let status = ide_host::ops::vcs::vcs_status(host, w).await?;
         let staged = status.iter().filter(|f| f.staged == Some(ChangeKind::Added));
         if staged.clone().any(|f| !confirmed.contains(&f.path)) {
-            return Err(IdeError::invalid("The staged files changed since they were listed. Share again to review them."));
+            return Err(IdeError::invalid(
+                "The staged files changed since they were listed. Share again to review them.",
+            ));
         }
         let stage: Vec<ide_core::IpcPath> = status
             .iter()
@@ -263,7 +279,7 @@ pub struct ShareDialog {
     error: Option<String>,
     shared: Option<RemoteRepo>,
     files: Option<Vec<String>>,
-    init_root: Option<PathBuf>,
+    made: Arc<Mutex<MadeRepository>>,
     started: bool,
     resume: Option<RemoteRepo>,
     task: Option<Task<()>>,
@@ -345,7 +361,7 @@ impl ShareDialog {
             error: None,
             shared: None,
             files: None,
-            init_root: None,
+            made: Arc::default(),
             started: false,
             resume: None,
             task: None,
@@ -492,15 +508,12 @@ impl ShareDialog {
                 || git.info.as_ref().is_some_and(|i| i.head_commit.is_none()));
         (self.sharing, self.error) = (true, None);
         if initial {
-            let root = git.key.clone();
-            let task = self.git.update(cx, |g, cx| g.share_files(self.forge.clone(), form, cx));
+            let made = self.made.clone();
+            let task = self.git.update(cx, |g, cx| g.share_files(self.forge.clone(), form, made, cx));
             self.task = Some(cx.spawn_in(window, async move |this, cx| {
-                let (made, result) = task.await;
+                let result = task.await;
                 this.update_in(cx, |this, _, cx| {
                     this.sharing = false;
-                    if made {
-                        this.init_root = root;
-                    }
                     match result {
                         Ok(files) if !files.is_empty() => this.files = Some(files),
                         Ok(_) => {}
@@ -539,7 +552,9 @@ impl ShareDialog {
 
 impl Drop for ShareDialog {
     fn drop(&mut self) {
-        if let Some(root) = self.init_root.take().filter(|_| !self.started) {
+        let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
+        made.closed = true;
+        if let Some(root) = made.root.take().filter(|_| !self.started) {
             std::fs::remove_dir_all(root.join(".git")).ok();
         }
     }
@@ -629,16 +644,11 @@ impl Render for ShareDialog {
                             "{} files will be committed and pushed. Share again to continue:",
                             files.len()
                         )))
-                        .child(
-                            div().id("share-files").max_h(px(160.)).overflow_y_scroll().children(
-                                files.into_iter().enumerate().map(|(i, f)| {
-                                    div()
-                                        .debug_selector(move || format!("share-file-{i}"))
-                                        .text_color(p.fg_muted)
-                                        .child(f)
-                                }),
-                            ),
-                        ),
+                        .child(div().id("share-files").max_h(px(160.)).overflow_y_scroll().children(
+                            files.into_iter().enumerate().map(|(i, f)| {
+                                div().debug_selector(move || format!("share-file-{i}")).text_color(p.fg_muted).child(f)
+                            }),
+                        )),
                 )
             })
             .child(

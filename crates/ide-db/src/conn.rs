@@ -66,6 +66,13 @@ pub struct TruncatedCell {
     pub hash: u32,
 }
 
+impl TruncatedCell {
+    /// Whether `text` is the whole value this cell was cut from.
+    pub fn is_whole(&self, text: &str) -> bool {
+        text.encode_utf16().count() as u32 == self.length && fnv1a_utf16(text) == self.hash
+    }
+}
+
 /// FNV-1a over UTF-16 code units, one step per unit (the same on the client: see `cutCells.ts`).
 fn fnv1a_utf16(text: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;

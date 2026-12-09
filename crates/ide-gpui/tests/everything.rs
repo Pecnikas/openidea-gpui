@@ -207,7 +207,11 @@ fn debug_session_running(cx: &mut TestAppContext) {
     debug_session(cx, false);
 }
 
+/// Whether the breakpoint stop reaches the session within the rig's wait depends on the lldb-dap
+/// build: it passes with Ubuntu's lldb-dap 18 on some runs and not on others, and failed in a
+/// local macOS run, with no change to the code. `cargo test -- --ignored` runs it.
 #[gpui_kit::test]
+#[ignore = "real lldb-dap session: the breakpoint stop arrives late or never with some lldb-dap builds"]
 fn debug_session_stopped(cx: &mut TestAppContext) {
     debug_session(cx, true);
 }

@@ -250,7 +250,7 @@ impl CommitPanel {
                         this.message.update(cx, |m, cx| m.set_value(text.clone(), window, cx));
                     }
                 }
-                GitEvent::TextFilterCleared | GitEvent::Pushed => {}
+                GitEvent::TextFilterCleared | GitEvent::Pushed(_) | GitEvent::RemotesChanged => {}
             }),
         ];
         Self {

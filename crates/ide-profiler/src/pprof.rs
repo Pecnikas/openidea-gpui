@@ -10,10 +10,12 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Whether `bytes` look like a pprof profile: gzip data, or a protobuf starting with its first fields.
+/// Whether `bytes` look like a pprof profile: gzip data, or a protobuf (its fields in any order) that decodes as
+/// one: sample types, and a string table that starts with the empty string.
 pub(crate) fn looks_like_pprof(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
-        || (bytes.first() == Some(&0x0a) && decode(bytes).is_ok_and(|p| !p.types.is_empty()))
+        || (bytes.len() as u64 <= MAX_EXPANDED
+            && decode(bytes).is_ok_and(|p| !p.types.is_empty() && p.strings.first().is_some_and(String::is_empty)))
 }
 
 /// A protobuf field: number and value (varint, or the bytes of a length-delimited field).
@@ -106,8 +108,8 @@ struct Decoded {
     /// (type, unit) string indices of each sample value.
     types: Vec<(u64, u64)>,
     samples: Vec<(Vec<u64>, Vec<i64>)>,
-    /// Location id → its (function id, 1-based line) pairs, innermost first.
-    locations: HashMap<u64, Vec<(u64, i64)>>,
+    /// Location id → its address and (function id, 1-based line) pairs, innermost first.
+    locations: HashMap<u64, (u64, Vec<(u64, i64)>)>,
     /// Function id → (name, file) string indices.
     functions: HashMap<u64, (u64, u64)>,
     strings: Vec<String>,
@@ -141,10 +143,11 @@ fn decode(bytes: &[u8]) -> Result<Decoded, String> {
                 p.samples.push((locs, values.into_iter().map(|v| v as i64).collect()));
             }
             (4, Value::Bytes(b)) => {
-                let (mut id, mut lines) = (0, Vec::new());
+                let (mut id, mut address, mut lines) = (0, 0, Vec::new());
                 for f in fields(b) {
                     match f? {
                         (1, v) => id = int(v),
+                        (3, v) => address = int(v),
                         (4, Value::Bytes(l)) => {
                             let (mut function, mut line) = (0, 0);
                             for f in fields(l) {
@@ -159,7 +162,7 @@ fn decode(bytes: &[u8]) -> Result<Decoded, String> {
                         _ => {}
                     }
                 }
-                p.locations.insert(id, lines);
+                p.locations.insert(id, (address, lines));
             }
             (5, Value::Bytes(b)) => {
                 let (mut id, mut name, mut file) = (0, 0, 0);
@@ -233,14 +236,20 @@ pub(crate) fn read(bytes: &[u8], profiler: &str) -> Result<Profile, String> {
         let Some(&weight) = values.get(index).filter(|w| **w > 0) else { continue };
         let mut stack = Vec::new();
         for id in locations.iter().rev() {
-            for &(function, line) in p.locations.get(id).into_iter().flatten().rev() {
+            let (address, lines) = p.locations.get(id).map_or((0, &[][..]), |(a, l)| (*a, &l[..]));
+            // An unsymbolized location (native code) is its address.
+            let unnamed = || format!("0x{:x}", if address != 0 { address } else { *id });
+            if lines.is_empty() {
+                stack.push(FrameKey::named(unnamed()));
+            }
+            for &(function, line) in lines.iter().rev() {
                 let (name, file) = p.functions.get(&function).copied().unwrap_or_default();
                 let file = files
                     .entry(file)
                     .or_insert_with(|| Some(PathBuf::from(s(file))).filter(|f| f.is_absolute() && f.is_file()))
                     .clone();
                 let line = file.as_ref().and(u32::try_from(line - 1).ok());
-                let name = if s(name).is_empty() { format!("0x{id:x}") } else { s(name).to_owned() };
+                let name = if s(name).is_empty() { unnamed() } else { s(name).to_owned() };
                 stack.push(FrameKey { name, file, line, ..FrameKey::named("") });
             }
         }
@@ -343,5 +352,38 @@ mod tests {
         }
         assert!(read(b"\x1f\x8b\x08\x00", "x").is_err());
         assert!(!looks_like_pprof(b"\x0a\xff"));
+    }
+
+    #[test]
+    fn a_plain_profile_is_recognised_whatever_its_first_field() {
+        // `time_nanos` (field 9) before the sample types: valid protobuf, which `decode` reads.
+        let mut raw = ints(9, &[7]);
+        raw.extend(profile("/nowhere/main.go"));
+        assert_ne!(raw[0], 0x0a);
+        assert!(looks_like_pprof(&raw));
+        assert!(!looks_like_pprof(b"{\"nodes\":[]}"), "a V8 profile");
+        assert!(!looks_like_pprof(b"\x48\x07"), "no sample types");
+    }
+
+    #[test]
+    fn an_unsymbolized_location_is_a_frame_named_by_its_address() {
+        // `main` calls native code at 0x4a: a location with an address and no lines.
+        let mut p = bytes(1, &[ints(1, &[1]), ints(2, &[2])].concat());
+        let mut sample = bytes(1, &[9, 1]);
+        sample.extend(ints(2, &[5]));
+        p.extend(bytes(2, &sample));
+        let line = bytes(4, &[ints(1, &[1]), ints(2, &[3])].concat());
+        p.extend(bytes(4, &[ints(1, &[1]), line].concat()));
+        p.extend(bytes(4, &[ints(1, &[9]), ints(3, &[0x4a])].concat()));
+        p.extend(bytes(5, &[ints(1, &[1]), ints(2, &[3])].concat()));
+        for s in ["", "samples", "count", "main.main"] {
+            p.extend(bytes(6, s.as_bytes()));
+        }
+        let profile = read(&p, "pprof").unwrap();
+        let name = |n: &crate::ProfileNode| profile.frames[n.frame as usize].name.as_str();
+        let main = &profile.nodes[profile.nodes[0].children[0] as usize];
+        let native = &profile.nodes[main.children[0] as usize];
+        assert_eq!((name(main), main.self_weight), ("main.main", 0.0));
+        assert_eq!((name(native), native.self_weight), ("0x4a", 5.0));
     }
 }

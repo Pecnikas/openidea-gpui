@@ -106,13 +106,29 @@ fn declared_line(unit: gimli::UnitRef<'_, Reader>, mut offset: gimli::UnitOffset
 #[derive(Default)]
 pub(crate) struct Symbols {
     binaries: HashMap<String, Option<Binary>>,
+    /// The frames of each `(dso, symbol, offset, caller)` already looked up.
+    frames: HashMap<(String, String, u64, bool), Vec<FrameKey>>,
+    /// The folder the profiled program was started in: binaries under it are the program's own, wherever it is.
+    project: Option<PathBuf>,
     /// The program's own binaries that have no debug info: their frames have no source.
     pub without_debug_info: BTreeSet<PathBuf>,
 }
 
 impl Symbols {
+    pub fn for_project(project: &Path) -> Self {
+        Self { project: Some(project.to_path_buf()), ..Self::default() }
+    }
+
+    /// A binary the user did not build, whose frames keep perf's names.
+    fn is_system(&self, dso: &str) -> bool {
+        let own = self.project.as_ref().is_some_and(|p| Path::new(dso).starts_with(p))
+            || dso.contains("/target/debug/")
+            || dso.contains("/target/release/");
+        !own && SYSTEM.iter().any(|s| dso.starts_with(s))
+    }
+
     fn binary(&mut self, dso: &str) -> Option<&Binary> {
-        if !dso.starts_with('/') || SYSTEM.iter().any(|s| dso.starts_with(s)) {
+        if !dso.starts_with('/') || self.is_system(dso) {
             return None;
         }
         let without = &mut self.without_debug_info;
@@ -131,6 +147,16 @@ impl Symbols {
     /// The frames of `symbol+offset` in `dso`, outermost first. `caller` is set for every frame but the sampled one:
     /// its address is where the call returns to, one past the call.
     pub fn frames(&mut self, symbol: &str, offset: u64, dso: &str, caller: bool) -> Vec<FrameKey> {
+        let key = (dso.to_owned(), symbol.to_owned(), offset, caller);
+        if let Some(frames) = self.frames.get(&key) {
+            return frames.clone();
+        }
+        let frames = self.look_up(symbol, offset, dso, caller);
+        self.frames.insert(key, frames.clone());
+        frames
+    }
+
+    fn look_up(&mut self, symbol: &str, offset: u64, dso: &str, caller: bool) -> Vec<FrameKey> {
         let named = || vec![FrameKey::named(demangle(symbol))];
         let Some(binary) = self.binary(dso) else { return named() };
         let Some(&start) = binary.symbols.get(symbol) else { return named() };
@@ -166,9 +192,32 @@ pub(crate) fn one_line_per_function(samples: &mut [Vec<FrameKey>]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{demangle, one_line_per_function};
+    use super::{Symbols, demangle, one_line_per_function};
     use crate::tree::FrameKey;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_project_binary_under_a_system_folder_keeps_its_debug_info() {
+        let symbols = Symbols::for_project(Path::new("/opt/work/demo"));
+        assert!(!symbols.is_system("/opt/work/demo/target/debug/demo"));
+        assert!(symbols.is_system("/opt/vendor/lib/libfoo.so"));
+        assert!(symbols.is_system("/usr/lib/x86_64-linux-gnu/libc.so.6"));
+        assert!(!Symbols::default().is_system("/opt/work/demo/target/release/demo"), "a cargo build's output");
+    }
+
+    #[test]
+    fn a_probe_is_looked_up_once() {
+        let exe = std::env::current_exe().unwrap();
+        let dso = exe.to_string_lossy();
+        let mut symbols = Symbols::default();
+        let symbol = symbols
+            .binary(&dso)
+            .and_then(|b| b.symbols.keys().find(|s| s.contains("a_probe_is_looked_up_once")).cloned());
+        let Some(symbol) = symbol else { return };
+        let first = symbols.frames(&symbol, 4, &dso, true);
+        assert_eq!(symbols.frames(&symbol, 4, &dso, true), first);
+        assert_eq!(symbols.frames.len(), 1);
+    }
 
     #[test]
     fn rust_and_cpp_names_are_demangled() {

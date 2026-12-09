@@ -1,7 +1,7 @@
 //! Manage Remotes (add, rename, change the URL, remove) and tag deletion with Restore and Delete on Remote: ports of
 //! `RemotesDialog` in `gitMenuDialogs.tsx` and `deleteTag` / `pushTag` in `branchOps.ts`.
 
-use super::Git;
+use super::{Git, GitEvent};
 use crate::prompt::{Choice, Level, Prompt};
 use crate::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
@@ -43,7 +43,10 @@ impl Git {
         cx.spawn(async move |this, cx| {
             if let Ok(remotes) = task.await {
                 this.update(cx, |this, cx| {
-                    this.remotes = remotes;
+                    if this.remotes != remotes {
+                        this.remotes = remotes;
+                        cx.emit(GitEvent::RemotesChanged);
+                    }
                     cx.notify();
                 })
                 .ok();
