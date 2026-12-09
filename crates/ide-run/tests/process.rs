@@ -561,6 +561,20 @@ fn stop_command_runs_first_with_the_run_environment() {
     assert!(text(&chunks, system).contains("touch \"$OPENIDEA_MARKER\""));
 }
 
+/// Closing a project kills its runs, but first runs their stop commands: an Android run's device forward is removed.
+#[test]
+fn closing_a_project_runs_stop_commands_before_killing() {
+    let h = harness();
+    let mut config = cfg("t:close", "/bin/sh", &["-c", "echo ready; sleep 30"]);
+    config.env.insert("OPENIDEA_MARKER".into(), "stopped".into());
+    config.extras.stop_command = Some("touch \"$OPENIDEA_MARKER\"".into());
+    let (id, chunks) = start(&h, &config);
+    wait_for(&chunks, "ready");
+    h.pm.detach_project_kills(h.root.path()).stop_and_kill();
+    wait_exit(&h, id, Duration::from_secs(10));
+    assert!(h.root.path().join("stopped").exists(), "stop command did not run");
+}
+
 /// A `java` command line past the platform limit starts through a pathing jar
 /// (JDK 8) or an `@argfile` (JDK 9+), which is deleted once the JVM exits.
 #[test]

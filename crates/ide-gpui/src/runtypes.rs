@@ -1111,45 +1111,159 @@ static CARGO: Type = Type {
 /// starts it, then runs while the app does. Arguments: Gradle, its task, the APK folder, the package, the launch
 /// (`default`, `activity` or `none`), the activity, adb, and `true` to debug: the app then waits for a debugger, its
 /// JDWP port is forwarded to a free local one, announced as a JVM agent announces its port, and removed at the end.
+/// It leaves its state where [`ANDROID_STOP_SCRIPT`] finds it.
 pub const ANDROID_SCRIPT: &str = r#"gradle=$1 task=$2 apks=$3 package=$4 launch=$5 activity=$6 adb=$7 debug=$8
+# What a Stop finds (see ANDROID_STOP_SCRIPT): this run's process group, whether it started the app, its forward.
+state=${TMPDIR:-/tmp}/openidea-android-$(id -u)-${ANDROID_SERIAL:-any}-$package
+rm -f "$state.launched" "$state.port"
+echo $$ > "$state.pid"
+port=
+trap 'if [ -n "$port" ]; then "$adb" forward --remove "tcp:$port" >/dev/null 2>&1; fi; rm -f "$state.pid" "$state.launched" "$state.port"' EXIT
+trap 'exit 130' INT TERM HUP
+case $package in
+  *[!A-Za-z0-9_.]*|.*|*.|*..*|[0-9_]*|"") echo "Not a valid application ID: $package" >&2; exit 1 ;;
+esac
+if [ "$launch" = activity ]; then case $activity in
+  *[!A-Za-z0-9_.\$]*|*.|*..*|"") echo "Not a valid activity name: $activity" >&2; exit 1 ;;
+esac; fi
+# One argument for the device's shell, which joins and re-reads what adb shell passes it.
+quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 if [ -f "$gradle" ] && [ ! -x "$gradle" ]; then sh "$gradle" "$task"; else "$gradle" "$task"; fi || exit
-apk=$(find "$apks" -maxdepth 1 -name '*.apk' -exec ls -t {} + 2>/dev/null | head -n 1)
-if [ -z "$apk" ]; then echo "No APK in $apks" >&2; exit 1; fi
+newest() { ls -t "$@" 2>/dev/null | head -n 1; }
+all=$(newest "$apks"/*.apk)
+if [ -z "$all" ]; then echo "No APK in $apks" >&2; exit 1; fi
+apk=$all
+# Several APKs: per-ABI splits of one variant; install the one the device runs, else a universal one.
+if [ "$(ls "$apks"/*.apk | wc -l)" -gt 1 ]; then
+  apk=
+  for abi in $("$adb" shell getprop ro.product.cpu.abilist 2>/dev/null | tr -d '\r' | tr ',' ' '); do
+    apk=$(newest "$apks"/*-"$abi"-*.apk "$apks"/*-"$abi".apk)
+    [ -n "$apk" ] && break
+  done
+  [ -n "$apk" ] || apk=$(newest "$apks"/*-universal-*.apk "$apks"/*-universal.apk)
+  if [ -z "$apk" ]; then
+    apk=$(ls -t "$apks"/*.apk | grep -v -E -e '-(armeabi|armeabi-v7a|arm64-v8a|x86|x86_64)[-.][^/]*$' | head -n 1)
+  fi
+  if [ -z "$apk" ]; then echo "No APK in $apks for the device's ABIs" >&2; exit 1; fi
+fi
 echo "Installing $apk"
 "$adb" install -r -t "$apk" || exit
 case $launch in
   none) exit 0 ;;
   activity) component=$package/$activity ;;
-  *) component=$("$adb" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" 2>/dev/null | tail -n 1 | tr -d '\r') ;;
+  *) component=$("$adb" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$(quote "$package")" 2>/dev/null | tail -n 1 | tr -d '\r') ;;
 esac
 case $component in
   */*)
     if [ "$debug" = true ]; then wait=-D; else wait=; fi
-    started=$("$adb" shell am start $wait -n "$component" 2>&1) ;;
+    started=$("$adb" shell am start $wait -n "$(quote "$component")" 2>&1) ;;
   "") echo "No launcher activity in $package" >&2; exit 1 ;;
   *) [ "$debug" = true ] && { echo "No launcher activity in $package to debug" >&2; exit 1; }
-    started=$("$adb" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 2>&1) ;;
+    started=$("$adb" shell monkey -p "$(quote "$package")" -c android.intent.category.LAUNCHER 1 2>&1) ;;
 esac
+status=$?
 echo "$started"
-case $started in *Error*|*"No activities found"*) exit 1 ;; esac
+[ $status -eq 0 ] || exit $status
+# Older devices end adb shell with 0 whatever the command did: their diagnostics start a line.
+if printf '%s\n' "$started" | grep -q -e '^Error' -e '^\*\* No activities found'; then exit 1; fi
+touch "$state.launched"
+# The process the activity runs in: `android:process` can name another one than the package.
+process=
+case $component in */*)
+  process=$("$adb" shell cmd package resolve-activity -n "$(quote "$component")" 2>/dev/null | tr -d '\r' \
+    | sed -n 's/^ *processName=\([^ ]*\).*/\1/p' | head -n 1) ;;
+esac
+case $process in "$package"|"$package":*) ;; *) process=$package ;; esac
 if [ "$debug" = true ]; then
-  pid= tries=0
-  while [ -z "$pid" ] && [ $tries -lt 20 ]; do
-    pid=$("$adb" shell pidof "$package" 2>/dev/null | tr -d '\r' | cut -d ' ' -f 1)
-    [ -n "$pid" ] || sleep 1
+  tries=0
+  while [ -z "$port" ] && [ $tries -lt 20 ]; do
     tries=$((tries + 1))
+    pid=$("$adb" shell pidof "$(quote "$process")" 2>/dev/null | tr -d '\r' | cut -d ' ' -f 1)
+    if [ -z "$pid" ]; then sleep 1; continue; fi
+    forwarded=$("$adb" forward tcp:0 "jdwp:$pid" 2>&1 | tr -d '\r')
+    case $forwarded in ''|*[!0-9]*) echo "Cannot forward the debug port of $process: $forwarded" >&2; exit 1 ;; esac
+    # The process can end between finding it and forwarding to it: then look again.
+    if [ "$("$adb" shell pidof "$(quote "$process")" 2>/dev/null | tr -d '\r' | cut -d ' ' -f 1)" = "$pid" ]; then
+      port=$forwarded
+      echo "$port" > "$state.port"
+    else
+      "$adb" forward --remove "tcp:$forwarded" >/dev/null 2>&1
+    fi
   done
-  if [ -z "$pid" ]; then echo "$package did not start" >&2; exit 1; fi
-  port=$("$adb" forward tcp:0 "jdwp:$pid" 2>&1 | tr -d '\r')
-  case $port in ''|*[!0-9]*) echo "Cannot forward the debug port of $package: $port" >&2; exit 1 ;; esac
-  trap '"$adb" forward --remove "tcp:$port" >/dev/null 2>&1' EXIT
-  trap 'exit 130' INT TERM HUP
+  if [ -z "$port" ]; then echo "$process did not start" >&2; exit 1; fi
   echo "Listening for transport dt_socket at address: $port"
 fi
 sleep 1
 # Until the app ends, or the IDE that started this is gone.
-while kill -0 "$PPID" 2>/dev/null && "$adb" shell pidof "$package" >/dev/null 2>&1; do sleep 1; done
+while kill -0 "$PPID" 2>/dev/null && "$adb" shell pidof "$(quote "$process")" >/dev/null 2>&1; do sleep 1; done
 echo "$package is no longer running""#;
+
+/// The Stop of an Android run. Arguments: adb and the package. Before the run started the app it cancels the build
+/// or install (an instance already open on the device stays); after, it force-stops the app. Either way it removes
+/// the run's debug forward, which a run killed outright cannot do itself.
+pub const ANDROID_STOP_SCRIPT: &str = r#"adb=$1 package=$2
+state=${TMPDIR:-/tmp}/openidea-android-$(id -u)-${ANDROID_SERIAL:-any}-$package
+if [ -f "$state.launched" ]; then
+  "$adb" shell am force-stop "'$package'"
+else
+  pid=$(cat "$state.pid" 2>/dev/null)
+  if [ -n "$pid" ]; then kill -TERM "-$pid" 2>/dev/null; fi
+fi
+port=$(cat "$state.port" 2>/dev/null)
+if [ -n "$port" ]; then "$adb" forward --remove "tcp:$port" >/dev/null 2>&1; fi
+exit 0"#;
+
+/// Whether `id` can be an application ID: dot-separated Java identifiers, at least two, each starting with a letter.
+pub fn valid_application_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.split('.').collect();
+    parts.len() >= 2
+        && parts.iter().all(|s| {
+            s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// Whether `name` can be an activity: a class name, relative to the package when it starts with a dot. Nested
+/// classes use `$`.
+pub fn valid_activity(name: &str) -> bool {
+    let name = name.strip_prefix('.').unwrap_or(name);
+    !name.is_empty()
+        && name.split('.').all(|s| {
+            s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        })
+}
+
+/// What is wrong with an Android configuration's application ID or activity, by field key.
+pub fn android_errors(q: &Params) -> Vec<(&'static str, &'static str)> {
+    let mut errors = Vec::new();
+    let package = p(q, "package").trim();
+    if !package.is_empty() && !valid_application_id(package) {
+        errors.push(("package", "Not a valid application ID"));
+    }
+    let activity = p(q, "activity").trim();
+    if p(q, "launch") == "activity" && !activity.is_empty() && !valid_activity(activity) {
+        errors.push(("activity", "Not a valid activity name"));
+    }
+    errors
+}
+
+/// The Stop of an Android run as one command line for the platform shell; none for an invalid application ID.
+fn android_stop(package: &str) -> Option<String> {
+    if !valid_application_id(package) {
+        return None;
+    }
+    if cfg!(windows) {
+        return Some(join_args(&[adb(), "shell".into(), "am".into(), "force-stop".into(), package.to_owned()]));
+    }
+    let words = ["sh", "-c", ANDROID_STOP_SCRIPT, "android-stop", &adb(), package];
+    Some(words.iter().map(|w| sh_quote(w)).collect::<Vec<_>>().join(" "))
+}
+
+/// `word` as one POSIX shell word.
+fn sh_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
 
 /// `freeDebug` → `free/debug`: where the Android Gradle plugin puts a variant's APKs under `build/outputs/apk`.
 pub fn apk_dir(variant: &str) -> String {
@@ -1502,8 +1616,7 @@ impl Type {
         }
         if self.id == "android" {
             let q = &config.extras.params;
-            let stop = vec![adb(), "shell".into(), "am".into(), "force-stop".into(), p(q, "package").trim().to_owned()];
-            config.extras.stop_command = Some(join_args(&stop));
+            config.extras.stop_command = android_stop(p(q, "package").trim());
         }
         if self.id == "remote-debug" {
             config.debug_adapter = Some(p(&config.extras.params, "debugger").to_owned()).filter(|d| !d.is_empty());
@@ -1852,5 +1965,228 @@ mod tests {
         let (options, file, rest) =
             split_node_args(&["--require".into(), "./a.js".into(), "main.js".into(), "x".into()]);
         assert_eq!((options.len(), file.as_deref(), rest.len()), (2, Some("main.js"), 1));
+    }
+}
+
+/// The Android run and stop scripts against a fake adb that logs its calls.
+#[cfg(all(test, unix))]
+mod android_script {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, SystemTime};
+
+    /// Answers from files next to it: `started` (and `start.exit`) for `am start`, `resolved` for a component's
+    /// resolution, `process` is the one `pidof` finds while `running` exists.
+    const FAKE_ADB: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/calls"
+last=$(eval echo "\${$#}" | tr -d "'")
+case "$*" in
+  "shell getprop ro.product.cpu.abilist") echo "arm64-v8a,armeabi-v7a" ;;
+  install*) echo Success ;;
+  "shell cmd package resolve-activity --brief "*) echo "$last/.MainActivity" ;;
+  "shell cmd package resolve-activity -n "*) cat "$d/resolved" 2>/dev/null ;;
+  "shell am start "*)
+    if [ -f "$d/started" ]; then cat "$d/started"; else echo "Starting: Intent { cmp=$last }"; fi
+    exit "$(cat "$d/start.exit" 2>/dev/null || echo 0)" ;;
+  "shell pidof "*) [ -f "$d/running" ] && [ "$last" = "$(cat "$d/process")" ] && echo 4242 || exit 1 ;;
+  "forward tcp:0 "*) echo 45123 ;;
+esac
+"#;
+
+    struct Device(tempfile::TempDir);
+
+    impl Device {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let adb = dir.path().join("adb");
+            std::fs::write(&adb, FAKE_ADB).unwrap();
+            std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::create_dir_all(dir.path().join("apks")).unwrap();
+            std::fs::write(dir.path().join("process"), "com.example.app").unwrap();
+            Self(dir)
+        }
+
+        fn path(&self, name: &str) -> std::path::PathBuf {
+            self.0.path().join(name)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.path(name), text).unwrap();
+        }
+
+        /// An APK built `age` seconds ago.
+        fn apk(&self, name: &str, age: u64) {
+            let path = self.path("apks").join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.path("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        fn command(&self, script: &str, name: &str, args: &[&str]) -> Command {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg(script).arg(name).args(args);
+            cmd.current_dir(self.0.path()).env("TMPDIR", self.0.path()).env("ANDROID_SERIAL", "s1");
+            cmd
+        }
+
+        fn run(&self, launch: &str, activity: &str, debug: &str) -> Command {
+            let adb = self.path("adb").display().to_string();
+            self.command(
+                ANDROID_SCRIPT,
+                "android-run",
+                &["true", ":app:assembleDebug", "apks", "com.example.app", launch, activity, &adb, debug],
+            )
+        }
+
+        /// Runs the configuration's Stop as the process manager does: its line through `sh -c`.
+        fn stop(&self) {
+            let mut q = Params::new();
+            q.insert("module".into(), ":app".into());
+            q.insert("package".into(), "com.example.app".into());
+            let mut config = ANDROID.apply(
+                RunConfig {
+                    id: "a".into(),
+                    name: "a".into(),
+                    kind: "android".into(),
+                    command: String::new(),
+                    args: Vec::new(),
+                    cwd: None,
+                    env: Default::default(),
+                    detected: false,
+                    is_test: false,
+                    debug_adapter: None,
+                    allow_parallel: false,
+                    extras: Default::default(),
+                },
+                q,
+            );
+            let line = config.extras.stop_command.take().unwrap();
+            let line = line.replacen(&sh_quote(&adb()), &sh_quote(&self.path("adb").display().to_string()), 1);
+            let status = self.command(&line, "stop", &[]).status().unwrap();
+            assert!(status.success());
+        }
+    }
+
+    #[test]
+    fn a_nested_activity_reaches_am_start_as_one_device_shell_word() {
+        let device = Device::new();
+        device.apk("app-debug.apk", 0);
+        let status = device.run("activity", ".Outer$Inner", "false").status().unwrap();
+        assert!(status.success());
+        assert!(
+            device.calls().contains(&"shell am start -n 'com.example.app/.Outer$Inner'".to_owned()),
+            "{:#?}",
+            device.calls()
+        );
+    }
+
+    #[test]
+    fn an_activity_or_application_id_with_shell_operators_is_refused() {
+        let device = Device::new();
+        device.apk("app-debug.apk", 0);
+        let status = device.run("activity", ".Main;reboot", "false").status().unwrap();
+        assert!(!status.success());
+        assert!(device.calls().iter().all(|c| !c.starts_with("shell am start")), "{:#?}", device.calls());
+
+        let mut q = Params::new();
+        q.insert("package".into(), "com.example;reboot".into());
+        q.insert("launch".into(), "activity".into());
+        q.insert("activity".into(), ".Outer$Inner".into());
+        assert_eq!(android_errors(&q), [("package", "Not a valid application ID")]);
+        assert_eq!(android_stop("com.example;reboot"), None);
+        assert!(valid_application_id("com.example.app_2") && !valid_application_id("app") && !valid_activity("a b"));
+    }
+
+    #[test]
+    fn an_activity_named_error_that_started_is_a_successful_launch() {
+        let device = Device::new();
+        device.apk("app-debug.apk", 0);
+        let status = device.run("activity", ".ErrorActivity", "false").status().unwrap();
+        assert_eq!(status.code(), Some(0));
+    }
+
+    #[test]
+    fn adb_failing_to_start_the_app_fails_the_run() {
+        let device = Device::new();
+        device.apk("app-debug.apk", 0);
+        device.write("started", "error: device offline\n");
+        device.write("start.exit", "1");
+        assert_eq!(device.run("default", "", "false").status().unwrap().code(), Some(1));
+        // An older device ends adb shell with 0 and says what went wrong at the start of a line.
+        device.write("started", "Starting: Intent { cmp=com.example.app/.Main }\nError type 3\n");
+        device.write("start.exit", "0");
+        assert_eq!(device.run("default", "", "false").status().unwrap().code(), Some(1));
+    }
+
+    #[test]
+    fn the_apk_for_the_devices_abi_is_installed_rather_than_the_newest() {
+        let device = Device::new();
+        device.apk("app-arm64-v8a-debug.apk", 60);
+        device.apk("app-x86_64-debug.apk", 0);
+        assert!(device.run("none", "", "false").status().unwrap().success());
+        assert!(
+            device.calls().contains(&"install -r -t apks/app-arm64-v8a-debug.apk".to_owned()),
+            "{:#?}",
+            device.calls()
+        );
+    }
+
+    #[test]
+    fn debug_forwards_the_process_the_activity_runs_in() {
+        let device = Device::new();
+        device.apk("app-debug.apk", 0);
+        device.write("resolved", "  name=.MainActivity\n  processName=com.example.app:ui\n");
+        device.write("process", "com.example.app:ui");
+        device.write("running", "");
+        let mut child = device.run("default", "", "true").stdout(Stdio::piped()).spawn().unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let announced =
+            out.lines().map_while(Result::ok).any(|l| l == "Listening for transport dt_socket at address: 45123");
+        assert!(announced, "{:#?}", device.calls());
+        assert!(device.calls().contains(&"forward tcp:0 jdwp:4242".to_owned()), "{:#?}", device.calls());
+        assert!(device.path(&format!("openidea-android-{}-s1-com.example.app.port", uid())).exists());
+        // Stop force-stops the app it started and removes the forward.
+        device.stop();
+        std::fs::remove_file(device.path("running")).unwrap();
+        child.wait().unwrap();
+        let calls = device.calls();
+        assert!(calls.contains(&"shell am force-stop 'com.example.app'".to_owned()), "{calls:#?}");
+        assert!(calls.contains(&"forward --remove tcp:45123".to_owned()), "{calls:#?}");
+    }
+
+    #[test]
+    fn stop_during_the_build_cancels_it_and_leaves_the_app_alone() {
+        let device = Device::new();
+        let state = device.path(&format!("openidea-android-{}-s1-com.example.app.pid", uid()));
+        // A build in its own process group, as the process manager starts a run.
+        let mut build = {
+            use std::os::unix::process::CommandExt;
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg(format!("echo $$ > '{}'; exec sleep 30", state.display())).process_group(0);
+            cmd.spawn().unwrap()
+        };
+        while !std::fs::read_to_string(&state).is_ok_and(|s| !s.trim().is_empty()) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        device.stop();
+        let ended = build.wait().unwrap();
+        assert!(!ended.success(), "the build was cancelled");
+        assert!(device.calls().iter().all(|c| !c.contains("force-stop")), "{:#?}", device.calls());
+    }
+
+    fn uid() -> String {
+        let out = Command::new("id").arg("-u").output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn the_stop_line_quotes_each_argument_for_the_shell() {
+        assert_eq!(sh_quote("it's"), r"'it'\''s'");
     }
 }
