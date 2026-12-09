@@ -1414,14 +1414,24 @@ impl DocView {
         );
     }
 
+    /// The file's path below the project root, whether or not the project was opened through a symlink (`/var` for
+    /// `/private/var`); the whole path when it is outside.
+    pub(crate) fn rel_path(&self) -> PathBuf {
+        let under = |root: &Path| {
+            self.path.strip_prefix(root).map(Path::to_path_buf).ok().or_else(|| {
+                self.path.canonicalize().ok()?.strip_prefix(root.canonicalize().ok()?).map(Path::to_path_buf).ok()
+            })
+        };
+        self.root.as_deref().and_then(under).unwrap_or_else(|| self.path.clone())
+    }
+
     /// What Run Context Configuration runs here: the test or suite on the caret's line, else the file's `main` or first
     /// suite, else the file itself when it runs as a script (a TypeScript file).
     pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
         if !crate::targets::has_language(&self.path) {
             return None;
         }
-        let rel = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
-        let rel = rel.to_string_lossy();
+        let rel = self.rel_path().to_string_lossy().into_owned();
         let state = self.state.read(cx);
         let text = state.text().to_string();
         let found = crate::targets::find(&rel, &text);
