@@ -18,6 +18,8 @@ pub enum Kind {
     Doctest,
     /// Go: a `//go:generate` directive; its name is the directive's source line.
     Generate,
+    /// Docker Compose: `docker compose up` of the service `name`, or of every service when `name` is empty.
+    Compose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1155,7 +1157,7 @@ pub fn single_file_config(file: &Path, rel: &str) -> Option<RunConfig> {
 /// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
 /// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {
-    if is_rake_file(&path.to_string_lossy()) || is_native(path) {
+    if is_rake_file(&path.to_string_lossy()) || is_native(path) || crate::compose::is_yaml(path) {
         return true;
     }
     if path.extension().is_none() {
@@ -1200,6 +1202,17 @@ fn http(text: &str) -> Vec<Target> {
         .collect()
 }
 
+/// Compose Up on `services:` and on each service of a Docker Compose file.
+fn compose(rel: &str, text: &str) -> Vec<Target> {
+    if !crate::compose::is_compose(Path::new(rel), text) {
+        return Vec::new();
+    }
+    crate::compose::targets(text)
+        .into_iter()
+        .map(|t| Target { row: t.row, kind: Kind::Compose, name: t.service.unwrap_or_default(), path: Vec::new() })
+        .collect()
+}
+
 /// `rel` with `/` separators: the layouts targets are found by are written with them, also on Windows.
 fn slashes(rel: &str) -> std::borrow::Cow<'_, str> {
     if rel.contains('\\') { rel.replace('\\', "/").into() } else { rel.into() }
@@ -1213,6 +1226,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     let rel = &*slashes(rel);
     if is_rake_file(rel) {
         return rake(text);
+    }
+    if crate::compose::is_yaml(Path::new(rel)) {
+        return compose(rel, text);
     }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
@@ -1254,6 +1270,7 @@ pub fn label(t: &Target) -> String {
         Kind::Main if is_script(t) || is_rake_target(t) || t.name != "main" => t.name.clone(),
         Kind::Main => "main".into(),
         Kind::Generate => "go generate".into(),
+        Kind::Compose if t.name.is_empty() => "All Services".into(),
         _ => t.name.clone(),
     }
 }
@@ -1271,6 +1288,7 @@ pub fn title(t: &Target) -> String {
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
+        Kind::Compose => crate::compose::title(Some(t.name.as_str()).filter(|n| !n.is_empty())),
     }
 }
 
@@ -1390,7 +1408,7 @@ pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
 /// Whether the target can be debugged: rustdoc builds and runs a doctest itself, and `go generate` runs commands, without
 /// an executable to debug.
 pub fn debuggable(t: &Target) -> bool {
-    !matches!(t.kind, Kind::Doctest | Kind::Generate)
+    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose)
 }
 
 /// Whether the gutter offers Debug: the target has an executable and `config` names a debugger or runs on the JVM agent.
@@ -1617,6 +1635,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         };
         return crate::golang::generate(file, crate::golang::Scope::File, &directives);
     }
+    if target.kind == Kind::Compose {
+        return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
+    }
     let dir = file.parent()?;
     if rel.ends_with(".swift") {
         return crate::swift::config(target, file, rel);
@@ -1647,7 +1668,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http => return None,
+                Kind::Http | Kind::Compose => return None,
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
                     if let Some(bench) = bench_target(rel) {
