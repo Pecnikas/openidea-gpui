@@ -306,6 +306,8 @@ pub struct Breakpoints {
     exception_store: PathBuf,
     /// Called once the host has every edit made so far.
     flushed: Vec<Flushed>,
+    /// Lists the host refused during this flush, by file (empty for the whole replacement), with why.
+    refused: BTreeMap<PathBuf, String>,
     /// An exception breakpoint list is on its way to the host; `exceptions_again`: send the
     /// current one when it arrives, so that an older list never lands after a newer one.
     exceptions_sending: bool,
@@ -313,7 +315,8 @@ pub struct Breakpoints {
 }
 
 /// Called once the host has the breakpoints.
-type Flushed = Box<dyn FnOnce(&mut gpui_kit::App)>;
+/// Told whether the host took every edit: `Err` names the lists it refused.
+type Flushed = Box<dyn FnOnce(Result<(), String>, &mut gpui_kit::App)>;
 
 impl Breakpoints {
     pub fn new(backend: Backend) -> Self {
@@ -333,6 +336,7 @@ impl Breakpoints {
             live: false,
             muted: false,
             flushed: Vec::new(),
+            refused: BTreeMap::new(),
             exceptions_sending: false,
             exceptions_again: false,
         }
@@ -546,10 +550,14 @@ impl Breakpoints {
         }
     }
 
-    /// Calls `then` once the host has been given every edit made so far.
-    pub fn when_flushed(&mut self, then: impl FnOnce(&mut gpui_kit::App) + 'static, cx: &mut Context<Self>) {
+    /// Calls `then` once the host has been given every edit made so far, with an error when it refused one.
+    pub fn when_flushed(
+        &mut self,
+        then: impl FnOnce(Result<(), String>, &mut gpui_kit::App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.flusher.is_none() && (self.dirty.is_empty() && !self.replace || !self.trusted || self.root.is_none()) {
-            return then(cx);
+            return then(Ok(()), cx);
         }
         self.flushed.push(Box::new(then));
         self.flush(cx);
@@ -604,8 +612,13 @@ impl Breakpoints {
             }
             this.update(cx, |t, cx| {
                 t.flusher = None;
+                let refused = std::mem::take(&mut t.refused);
+                let result = match refused.into_values().next() {
+                    None => Ok(()),
+                    Some(why) => Err(format!("The debugger did not take the breakpoints: {why}")),
+                };
                 for then in std::mem::take(&mut t.flushed) {
-                    then(cx);
+                    then(result.clone(), cx);
                 }
             })
             .ok();
@@ -643,9 +656,16 @@ impl Breakpoints {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(states) if !path.as_os_str().is_empty() => self.apply_states(&path, &lines, &states, cx),
-            Ok(_) => {}
-            Err(e) => tracing::warn!("breakpoints not sent: {e}"),
+            Ok(states) => {
+                self.refused.remove(&path);
+                if !path.as_os_str().is_empty() {
+                    self.apply_states(&path, &lines, &states, cx);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("breakpoints not sent: {e}");
+                self.refused.insert(path, e.message);
+            }
         }
     }
 

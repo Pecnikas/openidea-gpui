@@ -1434,7 +1434,7 @@ impl Workspace {
                 let (path, backend) = (std::path::PathBuf::from(path), self.backend.clone());
                 self.breakpoints.update(cx, |b, cx| {
                     b.put(&path, bp, cx);
-                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                    b.when_flushed(move |result, cx| answer(&backend, id, result, cx), cx);
                 });
             }
             R::RemoveBreakpoints { path, line } => {
@@ -1444,12 +1444,12 @@ impl Workspace {
                         (Some(path), Some(line)) => b.remove(path, line.saturating_sub(1), cx),
                         (path, _) => b.clear(path.as_deref(), cx),
                     }
-                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                    b.when_flushed(move |result, cx| answer(&backend, id, result, cx), cx);
                 });
             }
             R::FlushBreakpoints => {
                 let backend = self.backend.clone();
-                self.breakpoints.update(cx, |b, cx| b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx));
+                self.breakpoints.update(cx, |b, cx| b.when_flushed(move |result, cx| answer(&backend, id, result, cx), cx));
             }
             R::AgentRun { name, command, cwd, env, target } => {
                 let (name, command, cwd, env, target) =
