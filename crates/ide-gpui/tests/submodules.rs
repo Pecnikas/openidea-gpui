@@ -74,10 +74,14 @@ fn project_with_submodule(cx: &mut TestAppContext) -> (Rig, Entity<Git>) {
     })
 }
 
-/// The backend's git clones and fetches submodules over the file protocol, which git refuses by default.
+/// The backend's git reads no global or system configuration (a developer's `commit.gpgsign` would make its
+/// commits wait for a signature), and clones and fetches submodules over the file protocol, which git refuses by
+/// default.
 fn allow_file_protocol() {
     // SAFETY: every test of this binary sets the same values.
     unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         std::env::set_var("GIT_CONFIG_COUNT", "1");
         std::env::set_var("GIT_CONFIG_KEY_0", "protocol.file.allow");
         std::env::set_var("GIT_CONFIG_VALUE_0", "always");
