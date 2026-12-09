@@ -51,6 +51,7 @@ pub mod syntax;
 pub mod term;
 pub mod thread_dump;
 pub mod tools;
+mod ts_types;
 pub mod vcs;
 pub mod web;
 pub mod xcode_bsp;

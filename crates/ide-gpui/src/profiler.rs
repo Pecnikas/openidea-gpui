@@ -24,9 +24,6 @@ actions!(profiler, [RunWithProfiler, ProfileAllocations, OpenProfilerSnapshot]);
 /// Profiles kept per project.
 const KEEP_RUNS: usize = 10;
 const GRADLE_SCRIPT: &str = "openidea-profile.gradle";
-/// How long a click on a flame box waits for a second one before it opens the source (the platforms' double-click
-/// interval is at most this by default).
-const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 /// Height of a flame graph row.
 const ROW: f32 = 20.;
 /// Frames narrower than this share of the shown root are left out of the flame graph.
@@ -116,12 +113,13 @@ fn gradle_plan(root: &Path, config: &RunConfig, out: &Path, mode: ProfileMode) -
         });
     }
     let mut java = RunConfig { command: "java".into(), args: Vec::new(), ..config.clone() };
-    // Empty, not unset: the plan would start from the inherited options, which the build's JVMs get anyway.
-    java.env.insert("JAVA_TOOL_OPTIONS".into(), String::new());
+    // The options the JVMs have anyway, the IDE's own when the configuration sets none: only what the profiler adds
+    // goes into `jvmArgs`, so an inherited agent is not loaded twice.
+    let before = java.env.remove("JAVA_TOOL_OPTIONS").or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
     let plan = ide_profiler::prepare(root, &java, out, mode, "");
     let ProfilePrepared::Ready { profiler, launch, spec } = plan else { return Ok(plan) };
     let after = launch.env.get("JAVA_TOOL_OPTIONS").cloned().unwrap_or_default();
-    let options = added_jvm_options(None, &after);
+    let options = added_jvm_options(before.as_deref(), &after);
     let script = out.join(GRADLE_SCRIPT);
     std::fs::write(&script, gradle_script(&options))?;
     let mut launch = config.clone();
@@ -399,9 +397,12 @@ pub struct ProfilerView {
     method: Option<usize>,
     focus: FocusHandle,
     tree_scroll: ScrollHandle,
-    /// The source a single click on a flame box opens, unless a second click makes it a double-click (zoom).
+    /// The source a single click on a flame box opens once no second click follows.
     pending_open: Option<Task<()>>,
 }
+
+/// How long a click on a flame box waits for a second one before it opens the source.
+pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 
 impl ProfilerView {
     pub fn new(profile: Profile, intel: Entity<Intel>, root: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
@@ -468,9 +469,11 @@ impl ProfilerView {
         self.intel.update(cx, |i, cx| i.open(file, pos, cx));
     }
 
-    /// A click on a flame box: selects it and opens its source; a double click zooms into it.
+    /// A click on a flame box: selects it and, unless a second click follows within
+    /// [`DOUBLE_CLICK`], opens its source; a double click zooms into it instead.
     pub fn click_box(&mut self, node: u32, count: usize, cx: &mut Context<Self>) {
         self.selected = Some(node);
+        // Opening the source at once would put the editor under the pointer before the second click.
         self.pending_open = None;
         if count >= 2 {
             self.zoom = node;

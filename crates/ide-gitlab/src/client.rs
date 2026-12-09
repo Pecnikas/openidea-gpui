@@ -82,12 +82,25 @@ pub(crate) struct Page<T> {
 
 impl Client {
     pub fn new(conn: &Connection) -> IdeResult<Self> {
+        let base = url::Url::parse(&conn.server)
+            .map_err(|e| IdeError::invalid(format!("not a server URL: {} ({e})", conn.server)))?;
+        if conn.credential.is_some() && !secure_enough(&base) {
+            return Err(IdeError::invalid(format!(
+                "{} is plain HTTP: the token would travel unencrypted. Use its https:// address",
+                conn.server
+            )));
+        }
         let http = if conn.insecure {
-            insecure_client()?
+            insecure_client(base)?
         } else {
-            ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), same_origin_redirects())?
+            ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), scoped_redirects(base))?
         };
-        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, insecure: conn.insecure, credential: conn.credential.clone() })
+        Ok(Self {
+            server: conn.server.trim_end_matches('/').to_owned(),
+            http,
+            insecure: conn.insecure,
+            credential: conn.credential.clone(),
+        })
     }
 
     pub fn server(&self) -> &str {
@@ -232,7 +245,11 @@ impl Client {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|l| url::Url::parse(url).ok()?.join(l).ok())
                 .ok_or_else(|| status_error(resp.status().as_u16(), ""))?;
-            let plain = if self.insecure { insecure_client()? } else { ide_http::client::shared()? };
+            let plain = if self.insecure {
+                insecure_client(url::Url::parse(&self.server).map_err(|e| IdeError::invalid(e.to_string()))?)?
+            } else {
+                ide_http::client::shared()?
+            };
             resp = plain
                 .get(next)
                 .timeout(TIMEOUT)
@@ -345,17 +362,57 @@ fn redirect_keeps_origin(prev: &url::Url, next: &url::Url) -> bool {
             && (prev.port() == next.port() || (prev.port().is_none() && next.port().is_none())))
 }
 
-/// reqwest keeps custom headers (`PRIVATE-TOKEN`) across a redirect to another host, so only same-host ones are followed.
-fn same_origin_redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| match attempt.previous().last() {
-        Some(prev) if redirect_keeps_origin(prev, attempt.url()) && attempt.previous().len() < 10 => attempt.follow(),
+/// Whether `next` stays under the instance at `base`: its path is the base path or below it, a whole path
+/// component at a time (`/gitlab` covers `/gitlab/api`, not `/gitlab-sso` or `/sso`).
+fn under_instance(base: &url::Url, next: &url::Url) -> bool {
+    let root = base.path().trim_end_matches('/');
+    let path = next.path();
+    root.is_empty() || path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether `url`, a repository URL the server sent (`http_url_to_repo`), points back at the
+/// instance at `server`: its scheme, host and port, under its path. Anything else (a `file:`
+/// URL, a transport helper, another host) is never handed to Git with the account's credential.
+pub fn repository_url_on(server: &str, url: &str) -> bool {
+    let (Ok(base), Ok(next)) = (url::Url::parse(server), url::Url::parse(url)) else {
+        return false;
+    };
+    matches!(next.scheme(), "https" | "http")
+        && next.scheme() == base.scheme()
+        && next.host_str().map(str::to_ascii_lowercase) == base.host_str().map(str::to_ascii_lowercase)
+        && next.port_or_known_default() == base.port_or_known_default()
+        && under_instance(&base, &next)
+}
+
+/// https, or plain http to this machine only (a local test instance).
+fn secure_enough(base: &url::Url) -> bool {
+    match (base.scheme(), base.host()) {
+        ("https", _) => true,
+        ("http", Some(url::Host::Domain(d))) => d.eq_ignore_ascii_case("localhost"),
+        ("http", Some(url::Host::Ipv4(ip))) => ip.is_loopback(),
+        ("http", Some(url::Host::Ipv6(ip))) => ip.is_loopback(),
+        _ => false,
+    }
+}
+
+/// reqwest keeps custom headers (`PRIVATE-TOKEN`) across a redirect, so only redirects that stay on the instance's
+/// origin and under its path are followed: a proxy's login app next to GitLab never sees the token.
+fn scoped_redirects(base: url::Url) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| match attempt.previous().last() {
+        Some(prev)
+            if redirect_keeps_origin(prev, attempt.url())
+                && under_instance(&base, attempt.url())
+                && attempt.previous().len() < 10 =>
+        {
+            attempt.follow()
+        }
         _ => attempt.stop(),
     })
 }
 
 /// A client that accepts any server certificate, for an instance with a self-signed one; the
 /// account setting says so explicitly.
-fn insecure_client() -> IdeResult<reqwest::Client> {
+fn insecure_client(base: url::Url) -> IdeResult<reqwest::Client> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(AnyCertificate(provider.clone()));
     let tls = rustls::ClientConfig::builder_with_provider(provider)
@@ -366,7 +423,7 @@ fn insecure_client() -> IdeResult<reqwest::Client> {
         .with_no_client_auth();
     let builder = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
-        .redirect(same_origin_redirects())
+        .redirect(scoped_redirects(base))
         .connect_timeout(Duration::from_secs(30))
         .user_agent(concat!("OpenIDEA/", env!("CARGO_PKG_VERSION")));
     ide_http::client::with_proxy(builder, &ide_core::proxy_settings::proxy())
@@ -415,6 +472,42 @@ impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_url_must_point_back_at_the_instance() {
+        let server = "https://example.com/gitlab";
+        assert!(repository_url_on(server, "https://example.com/gitlab/team/app.git"));
+        assert!(repository_url_on(server, "https://EXAMPLE.com:443/gitlab/team/app.git"));
+        assert!(!repository_url_on(server, "file:///srv/team/app.git"));
+        assert!(!repository_url_on(server, "ext::sh -c touch% /tmp/x"));
+        assert!(!repository_url_on(server, "http://example.com/gitlab/team/app.git"));
+        assert!(!repository_url_on(server, "https://example.com:8443/gitlab/team/app.git"));
+        assert!(!repository_url_on(server, "https://evil.example/gitlab/team/app.git"));
+        assert!(!repository_url_on(server, "https://example.com/gitlabx/team/app.git"));
+    }
+
+    #[test]
+    fn a_token_never_goes_over_plain_http_except_to_this_machine() {
+        let token = || Some(Credential::Token { token: "glpat-x".into() });
+        let err = Client::new(&Connection::new("http://gitlab.corp", token())).unwrap_err();
+        assert!(err.message.contains("https://"), "{}", err.message);
+        assert!(Client::new(&Connection::new("https://gitlab.corp", token())).is_ok());
+        assert!(Client::new(&Connection::new("http://127.0.0.1:8080", token())).is_ok());
+        assert!(Client::new(&Connection::new("http://localhost:8080", token())).is_ok());
+        assert!(Client::new(&Connection::new("http://[::1]:8080", token())).is_ok());
+        assert!(Client::new(&Connection::new("http://gitlab.corp", None)).is_ok(), "nothing to protect");
+    }
+
+    #[test]
+    fn a_redirect_stays_under_the_instance_path() {
+        let u = |s: &str| url::Url::parse(s).unwrap();
+        let base = u("https://corp.example/gitlab");
+        assert!(under_instance(&base, &u("https://corp.example/gitlab/api/v4/user")));
+        assert!(under_instance(&base, &u("https://corp.example/gitlab")));
+        assert!(!under_instance(&base, &u("https://corp.example/sso/login")));
+        assert!(!under_instance(&base, &u("https://corp.example/gitlab-sso/login")));
+        assert!(under_instance(&u("https://gitlab.com"), &u("https://gitlab.com/anything")));
+    }
 
     #[test]
     fn server_urls_are_normalized() {

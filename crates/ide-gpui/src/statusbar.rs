@@ -168,6 +168,46 @@ struct SchemaInfo {
     all: Vec<YamlSchema>,
     chosen: Option<String>,
     tries: u32,
+    /// Another, non-YAML tab became active: the mapping may have changed meanwhile.
+    away: bool,
+    /// The row of the popup Enter picks.
+    selected: usize,
+}
+
+/// A row of the schema popup.
+#[derive(Clone, Debug, PartialEq)]
+struct SchemaRow {
+    id: String,
+    label: String,
+    checked: bool,
+    choice: SchemaChoice,
+}
+
+/// The schema popup's rows for the filter `query`: Automatic when the file has its own choice,
+/// No JSON Schema, then the schemas matching `query`; how many more match beyond those shown.
+fn schema_rows(info: &SchemaInfo, query: &str) -> (Vec<SchemaRow>, usize) {
+    let query = query.trim().to_lowercase();
+    let none = info.chosen.as_deref() == Some(NO_SCHEMA_URL);
+    let mut rows = Vec::new();
+    if info.chosen.is_some() {
+        let (id, label) = ("schema-automatic".to_owned(), "Automatic".to_owned());
+        rows.push(SchemaRow { id, label, checked: false, choice: SchemaChoice::Automatic });
+    }
+    let (id, label) = ("schema-none".to_owned(), "No JSON Schema".to_owned());
+    rows.push(SchemaRow { id, label, checked: none, choice: SchemaChoice::NoSchema });
+    let matching: Vec<&YamlSchema> = info
+        .all
+        .iter()
+        .filter(|s| s.label().to_lowercase().contains(&query) || s.uri.to_lowercase().contains(&query))
+        .collect();
+    let more = matching.len().saturating_sub(SCHEMA_ROWS);
+    rows.extend(matching.into_iter().take(SCHEMA_ROWS).enumerate().map(|(i, s)| SchemaRow {
+        id: format!("schema-{i}"),
+        label: s.label(),
+        checked: s.used_for_current_file && !none,
+        choice: SchemaChoice::Schema { name: s.label(), uri: s.uri.clone() },
+    }));
+    (rows, more)
 }
 
 struct Task {
@@ -207,6 +247,8 @@ pub struct StatusBar {
     schema: Option<SchemaInfo>,
     /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
     typescript: Option<String>,
+    /// The last ask for it; an earlier one that answers late is dropped with it.
+    typescript_ask: Option<gpui_kit::Task<()>>,
     /// Projects the MCP server holds open without a window, and where their menu is open.
     pub background: Vec<ide_host::mcp::McpBackgroundProject>,
     background_menu: Option<Point<Pixels>>,
@@ -278,10 +320,15 @@ impl StatusBar {
             this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
         })
         .detach();
-        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+        cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                if let Some(info) = this.schema.as_mut() {
+                    info.selected = 0;
+                }
                 cx.notify();
             }
+            InputEvent::PressEnter { .. } if this.open == Some(Item::Schema) => this.pick_selected_schema(window, cx),
+            _ => {}
         })
         .detach();
         let poll = cx.spawn(async move |this, cx| {
@@ -332,6 +379,7 @@ impl StatusBar {
             menu: None,
             schema: None,
             typescript: None,
+            typescript_ask: None,
             _subscription: subscription,
         };
         bar.show_memory(memory_shown(cx), cx);
@@ -368,11 +416,15 @@ impl StatusBar {
     pub fn collect_memory(&mut self, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async { crate::memory::collect() });
         cx.spawn(async move |this, cx| {
-            let sample = task.await;
+            let (before, after) = task.await;
             this.update(cx, |this, cx| {
                 this.collected += 1;
                 if this.memory_shown {
-                    this.memory = sample.or(this.memory);
+                    this.memory = after.or(this.memory);
+                }
+                if let (Some(before), Some(after)) = (before, after) {
+                    let text = crate::memory::released(before, after);
+                    this.overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
                 }
                 cx.notify();
             })
@@ -479,12 +531,13 @@ impl StatusBar {
 
     fn ask_typescript_version(&mut self, cx: &mut Context<Self>) {
         self.typescript = None;
+        self.typescript_ask = None;
         let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
         let doc = view.read(cx).doc;
         let task = self
             .backend
             .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
-        cx.spawn(async move |this, cx| {
+        self.typescript_ask = Some(cx.spawn(async move |this, cx| {
             if let Ok(version) = task.await {
                 this.update(cx, |this, cx| {
                     this.typescript = Some(version);
@@ -492,8 +545,7 @@ impl StatusBar {
                 })
                 .ok();
             }
-        })
-        .detach();
+        }));
     }
 
     fn set_bom(&mut self, has_bom: bool, cx: &mut Context<Self>) {
@@ -809,10 +861,25 @@ impl StatusBar {
             let v = view.read(cx);
             (v.doc, v.language == "yaml")
         };
-        if !yaml || self.schema.as_ref().is_some_and(|s| s.doc == doc) {
+        if !yaml {
+            if let Some(info) = self.schema.as_mut() {
+                info.away = true;
+            }
             return;
         }
-        self.schema = Some(SchemaInfo { doc, label: None, all: Vec::new(), chosen: None, tries: 0 });
+        match self.schema.as_mut() {
+            // Back from another kind of tab: the label is asked again, kept until the answer.
+            Some(info) if info.doc == doc && info.away => {
+                info.away = false;
+                info.tries = 0;
+            }
+            Some(info) if info.doc == doc => return,
+            _ => {
+                let info =
+                    SchemaInfo { doc, label: None, all: Vec::new(), chosen: None, tries: 0, away: false, selected: 0 };
+                self.schema = Some(info);
+            }
+        }
         self.fetch_schema(cx);
     }
 
@@ -864,6 +931,9 @@ impl StatusBar {
         if self.open != Some(Item::Schema) {
             return;
         }
+        if let Some(info) = self.schema.as_mut() {
+            info.selected = 0;
+        }
         let task = self.backend.call(cx, move |host, w| async move {
             let chosen = ide_host::ops::yaml::chosen_schema(&host, &w, &path);
             let all = ide_host::ops::yaml::schemas(&host, &w, doc, true).await?.unwrap_or_default();
@@ -882,6 +952,35 @@ impl StatusBar {
             }
         })
         .detach();
+    }
+
+    /// Moves the schema popup's selection by `by` rows, wrapping around.
+    fn step_schema(&mut self, by: isize, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value().to_string();
+        let Some(info) = self.schema.as_mut() else { return };
+        let count = schema_rows(info, &query).0.len();
+        if count > 0 {
+            info.selected = (info.selected as isize + by).rem_euclid(count as isize) as usize;
+            cx.notify();
+        }
+    }
+
+    /// Enter in the schema popup: the selected row's schema, then back to the editor.
+    fn pick_selected_schema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value().to_string();
+        let Some(info) = self.schema.as_ref() else { return };
+        let (rows, _) = schema_rows(info, &query);
+        if let Some(row) = rows.into_iter().nth(info.selected) {
+            self.pick_schema(row.choice, window, cx);
+        }
+    }
+
+    fn pick_schema(&mut self, choice: SchemaChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_schema(choice, cx);
+        if let Some(view) = self.view(cx) {
+            let state = view.read(cx).state.clone();
+            state.update(cx, |s, cx| s.focus(window, cx));
+        }
     }
 
     fn choose_schema(&mut self, choice: SchemaChoice, cx: &mut Context<Self>) {
@@ -1154,34 +1253,32 @@ impl StatusBar {
             }
             Item::Schema => {
                 let info = self.schema.as_ref().filter(|s| Some(s.doc) == v.map(|v| v.doc))?;
-                let query = self.search.read(cx).value().trim().to_lowercase();
-                let none = info.chosen.as_deref() == Some(NO_SCHEMA_URL);
-                let matching: Vec<&YamlSchema> = info
-                    .all
-                    .iter()
-                    .filter(|s| s.label().to_lowercase().contains(&query) || s.uri.to_lowercase().contains(&query))
-                    .collect();
-                let more = matching.len().saturating_sub(SCHEMA_ROWS);
+                let (rows, more) = schema_rows(info, &self.search.read(cx).value());
+                let fixed = if info.chosen.is_some() { 2 } else { 1 };
+                let selected = info.selected;
+                let mut list = Vec::with_capacity(rows.len() + 1);
+                for (i, r) in rows.into_iter().enumerate() {
+                    if i == fixed {
+                        list.push(popup_rule(cx).into_any_element());
+                    }
+                    let choice = r.choice;
+                    list.push(
+                        row(r.id, r.label, r.checked, cx)
+                            .when(i == selected, |d| d.bg(p.selected))
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.pick_schema(choice.clone(), window, cx)),
+                            )
+                            .into_any_element(),
+                    );
+                }
                 frame(320., cx)
+                    .key_context("QuickOpen")
+                    .on_action(cx.listener(|this, _: &crate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::quick::QuickDown, _, cx| this.step_schema(1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::quick::QuickClose, _, cx| this.close(cx)))
                     .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
                     .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
-                    .when(info.chosen.is_some(), |d| {
-                        d.child(
-                            row("schema-automatic".into(), "Automatic".into(), false, cx).on_click(
-                                cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::Automatic, cx)),
-                            ),
-                        )
-                    })
-                    .child(
-                        row("schema-none".into(), "No JSON Schema".into(), none, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_schema(SchemaChoice::NoSchema, cx))),
-                    )
-                    .child(popup_rule(cx))
-                    .children(matching.into_iter().take(SCHEMA_ROWS).enumerate().map(|(i, s)| {
-                        let choice = SchemaChoice::Schema { name: s.label(), uri: s.uri.clone() };
-                        row(format!("schema-{i}"), s.label(), s.used_for_current_file && !none, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.choose_schema(choice.clone(), cx)))
-                    }))
+                    .children(list)
                     .when(more > 0, |d| {
                         d.child(
                             div()
@@ -1707,6 +1804,40 @@ impl StatusBar {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn the_schema_popup_rows_follow_the_filter() {
+        let schema = |name: &str, used: bool| YamlSchema {
+            name: Some(name.into()),
+            description: None,
+            uri: format!("https://example.com/{}.json", name.to_lowercase()),
+            used_for_current_file: used,
+        };
+        let mut info = SchemaInfo {
+            doc: DocId(1),
+            label: None,
+            all: vec![schema("Compose", false), schema("Kubernetes", true)],
+            chosen: None,
+            tries: 0,
+            away: false,
+            selected: 0,
+        };
+        let labels = |info: &SchemaInfo, query: &str| {
+            schema_rows(info, query).0.into_iter().map(|r| (r.label, r.checked)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(&info, ""),
+            [("No JSON Schema".into(), false), ("Compose".into(), false), ("Kubernetes".into(), true)]
+        );
+        assert_eq!(labels(&info, "kube"), [("No JSON Schema".into(), false), ("Kubernetes".into(), true)]);
+        info.chosen = Some(NO_SCHEMA_URL.into());
+        let rows = schema_rows(&info, "kube").0;
+        assert_eq!(rows[0].choice, SchemaChoice::Automatic);
+        assert_eq!((rows[1].label.as_str(), rows[1].checked), ("No JSON Schema", true));
+        assert_eq!((rows[2].label.as_str(), rows[2].checked), ("Kubernetes", false), "no schema is in force");
+        let SchemaChoice::Schema { uri, .. } = &rows[2].choice else { panic!("{:?}", rows[2].choice) };
+        assert_eq!(uri, "https://example.com/kubernetes.json");
+    }
 
     #[test]
     fn the_schema_widget_names_the_first_schema() {

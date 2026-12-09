@@ -20,9 +20,10 @@ fn kotlin(file: &Path) -> bool {
     file.extension().is_some_and(|e| e == "kt" || e == "kts")
 }
 
-/// `ktlint` on the `PATH`; on Windows its launcher by `PATHEXT` (`ktlint.bat`, `ktlint.exe`).
+/// `ktlint` on the `PATH` (on Windows `ktlint.exe`, `ktlint.bat`… by `PATHEXT`).
 pub fn binary() -> Option<PathBuf> {
-    ide_core::process::find_executable("ktlint", &std::env::var_os("PATH")?)
+    let path = std::env::var_os("PATH")?;
+    ide_core::process::find_executable("ktlint", &path)
 }
 
 /// Whether an `.editorconfig` content sets up ktlint or Kotlin files.

@@ -296,7 +296,7 @@ mod tests {
     /// A class file `javac` wrote, with `SourceFile` = `Prices.java` after a field and a method with code.
     #[test]
     fn the_source_file_attribute_is_read_past_fields_and_methods() {
-        let Ok(javac) = which("javac") else { return };
+        let Some(javac) = crate::working_javac() else { return };
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("Prices.java");
         std::fs::write(&src, "class Prices { long n = 1L; double d = 2.0; int f() { return 1; } class Inner {} }")
@@ -312,11 +312,5 @@ mod tests {
         let text = disassemble(None, &found).unwrap();
         assert!(text.contains("int f();") && text.contains("iconst_1") && text.contains("LineNumberTable"), "{text}");
         assert!(source_file(b"\xca\xfe\xba\xbe\0\0").is_none());
-    }
-
-    fn which(name: &str) -> Result<PathBuf, ()> {
-        std::env::var_os("PATH")
-            .and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
-            .ok_or(())
     }
 }

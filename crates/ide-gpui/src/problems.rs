@@ -233,19 +233,26 @@ impl ProblemsPanel {
     }
 
     pub fn set_tsc_watch(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Project;
-                ide_host::ops::project::settings_set(
-                    &host,
-                    &w,
-                    Project,
-                    "languages.typescript.watchProblems".into(),
-                    on.to_string(),
-                )
-                .map(drop)
-            })
-            .detach();
+        let task = self.backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Project;
+            ide_host::ops::project::settings_set(
+                &host,
+                &w,
+                Project,
+                "languages.typescript.watchProblems".into(),
+                on.to_string(),
+            )
+            .map(drop)
+        });
+        let overlay = self.editors.read(cx).overlay().clone();
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                let text = format!("TypeScript Project Errors not saved: {}", e.message);
+                overlay.update(cx, |o, cx| o.notify(crate::prompt::Level::Error, text, cx));
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
         cx.notify();
     }
 

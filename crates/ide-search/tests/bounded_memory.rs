@@ -179,5 +179,9 @@ fn searching_a_big_file_holds_a_bounded_part_of_it() {
     let skip = SearchQuery { skip_large_files: true, ..query(SearchContext::Any) };
     let (files, summary, held) = measured_query(expected[0].2.path(), &skip, None);
     assert_eq!((files.len(), summary.matches), (0, 0));
-    assert!(held < MIB, "a skipped file held {} KiB", held / 1024);
+    // Every walker thread builds its own searcher and matcher (about 90 KiB) before it is handed a
+    // file; the walker runs one per core, up to 12 (`engine::walk_files`).
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(12);
+    let allowed = MIB / 4 + threads * MIB / 8;
+    assert!(held < allowed, "a skipped file held {} KiB with {threads} threads", held / 1024);
 }

@@ -32,8 +32,8 @@ pub struct Memory {
     result: Option<JvmMemoryResult>,
     error: Option<String>,
     loading: bool,
-    /// The newest class load: an older one's answer is not shown.
-    request: u64,
+    /// Counts the class loads: only the newest one's answer is shown.
+    load: u64,
     /// The tab is on screen: each stop loads the classes again.
     pub(super) visible: bool,
     pub(super) selected: Option<String>,
@@ -163,13 +163,21 @@ pub fn stack_line(line: &str) -> Option<StackLine> {
 const SKIPPED_DIRS: [&str; 6] = ["build", "target", "out", "node_modules", "bin", "dist"];
 
 /// The project file of class `class` (`shop.Main$Inner`): `file` when the stack names one, else the outer class's
-/// `.java` or `.kt` file, else a Kotlin file of the package that declares it. The package must match the folders.
+/// `.java` or `.kt` file (`Main.kt` for the facade `MainKt`), else a Kotlin file of the package that declares it
+/// or names it with `@file:JvmName`. The package must match the folders.
 pub fn find_source(root: &Path, class: &str, file: Option<&str>) -> Option<PathBuf> {
     let (package, simple) = class.rsplit_once('.').unwrap_or(("", class));
     let outer = simple.split('$').next().unwrap_or(simple);
     let names: Vec<String> = match file {
         Some(f) => vec![f.to_owned()],
-        None => vec![format!("{outer}.java"), format!("{outer}.kt")],
+        None => {
+            let mut names = vec![format!("{outer}.java"), format!("{outer}.kt")];
+            // `MainKt`: the file facade of `Main.kt`.
+            if let Some(stem) = outer.strip_suffix("Kt").filter(|s| !s.is_empty()) {
+                names.push(format!("{stem}.kt"));
+            }
+            names
+        }
     };
     let dir: PathBuf = package.split('.').filter(|s| !s.is_empty()).collect();
     let in_package = |p: &Path| p.parent().is_some_and(|d| d.ends_with(&dir));
@@ -204,11 +212,11 @@ pub fn find_source(root: &Path, class: &str, file: Option<&str>) -> Option<PathB
     let declares = |text: &str| {
         text.contains(&format!("@file:JvmName(\"{outer}\")"))
             || ["class", "object", "interface"].iter().any(|k| {
-                text.match_indices(&format!("{k} {outer}")).any(|(i, m)| {
-                    let after = text[i + m.len()..].chars().next();
-                    !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
-                })
+            text.match_indices(&format!("{k} {outer}")).any(|(i, m)| {
+                let after = text[i + m.len()..].chars().next();
+                !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
+        })
     };
     kotlin.sort();
     if let Some(file) = facade.and_then(|f| kotlin.iter().find(|p| p.file_name().is_some_and(|n| *n == *f)).cloned()) {
@@ -434,20 +442,26 @@ impl Debugger {
         let Some(id) = self.active else { return };
         self.heap.loading = true;
         self.heap.error = None;
-        self.heap.request += 1;
-        let request = self.heap.request;
+        self.heap.load += 1;
+        let load = self.heap.load;
         let task = self.backend.call_trusted(cx, move |host, window| async move {
             ops::debug::debug_jvm_memory_classes(&host, &window, id).await
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.classes_loaded_for(request, id, result, cx)).ok();
+            this.update(cx, |this, cx| {
+                // An earlier load's answer describes an earlier stop.
+                if this.heap.load == load {
+                    this.classes_loaded(id, result, cx)
+                }
+            })
+            .ok();
         })
         .detach();
         cx.notify();
     }
 
-    /// Shows a class table as the newest load's answer; also how tests show one without a JVM.
+    /// Shows a class table; also how tests show one without a JVM.
     #[doc(hidden)]
     pub fn classes_loaded(
         &mut self,
@@ -455,27 +469,9 @@ impl Debugger {
         result: ide_core::IdeResult<JvmMemoryResult>,
         cx: &mut Context<Self>,
     ) {
-        self.classes_loaded_for(self.heap.request, id, result, cx);
-    }
-
-    /// The newest class load, for [`Self::classes_loaded_for`].
-    #[doc(hidden)]
-    pub fn classes_request(&self) -> u64 {
-        self.heap.request
-    }
-
-    /// Shows the answer of class load `request`, unless a newer load was started since.
-    #[doc(hidden)]
-    pub fn classes_loaded_for(
-        &mut self,
-        request: u64,
-        id: DebugSessionId,
-        result: ide_core::IdeResult<JvmMemoryResult>,
-        cx: &mut Context<Self>,
-    ) {
         self.sync_heap();
         // Another session's answer, or one a newer load already replaced.
-        if self.heap.session != Some(id) || !self.heap.loading || request != self.heap.request {
+        if self.heap.session != Some(id) || !self.heap.loading {
             return;
         }
         self.heap.loading = false;
@@ -588,7 +584,12 @@ impl Debugger {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.fields_loaded(row, object, result, cx)).ok();
+            this.update(cx, |this, cx| {
+                if this.heap.instances.as_ref().is_some_and(|i| i.generation == generation) {
+                    this.fields_loaded(row, object, result, cx)
+                }
+            })
+            .ok();
         })
         .detach();
         cx.notify();
@@ -604,10 +605,14 @@ impl Debugger {
         cx: &mut Context<Self>,
     ) {
         let Some(inst) = self.heap.instances.as_mut() else { return };
-        // Rows opened together move as the fields of those above them arrive: the row is found by its object.
+        // Rows opened meanwhile may have moved the object's row: look for it from where it was.
         let waiting = |r: &Inst| r.open && r.loading && r.value.object_id() == Some(object);
-        let Some(row) =
-            inst.rows.get(row).filter(|r| waiting(r)).map(|_| row).or_else(|| inst.rows.iter().position(waiting))
+        let Some(row) = inst
+            .rows
+            .get(row)
+            .filter(|r| waiting(r))
+            .map(|_| row)
+            .or_else(|| inst.rows.iter().position(waiting))
         else {
             return;
         };
@@ -647,7 +652,13 @@ impl Debugger {
         }
     }
 
-    fn open_source(&mut self, class: String, file: Option<String>, line: Option<u32>, cx: &mut Context<Self>) {
+    pub(super) fn open_source(
+        &mut self,
+        class: String,
+        file: Option<String>,
+        line: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(root) = self.key.as_ref().map(|k| k.0.clone()) else { return };
         let intel = self.intel.clone();
         let found = cx.background_spawn(async move { find_source(&root, &class, file.as_deref()) });
@@ -1258,6 +1269,11 @@ JNI global refs: 5, weak refs: 0
         assert_eq!(find_source(root, "shop.Cart", None), Some(kt));
         assert_eq!(find_source(root, "MainKt", Some("Main.kt")), Some(main));
         assert_eq!(find_source(root, "shop.Missing", None), None);
+        // Class lists name file facades without a file.
+        let util = file("src/main/kotlin/shop/Util.kt", "package shop\n\nfun tax() = 1\n");
+        let named = file("src/main/kotlin/shop/Prices.kt", "@file:JvmName(\"PriceTools\")\npackage shop\n");
+        assert_eq!(find_source(root, "shop.UtilKt", None), Some(util));
+        assert_eq!(find_source(root, "shop.PriceTools", None), Some(named));
     }
 
     #[test]

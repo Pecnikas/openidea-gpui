@@ -38,6 +38,89 @@ pub struct HttpExchange {
     pub response: Option<HttpResponse>,
 }
 
+/// What a redacted value reads.
+pub const REDACTED: &str = "<redacted>";
+
+/// Whether a header or query parameter named `name` carries a credential.
+fn secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), "authorization" | "proxy-authorization" | "cookie" | "set-cookie" | "code" | "sig")
+        || [
+            "token",
+            "secret",
+            "password",
+            "passwd",
+            "apikey",
+            "api-key",
+            "api_key",
+            "signature",
+            "session",
+            "credential",
+        ]
+        .iter()
+        .any(|w| name.contains(w))
+        || name.ends_with("key")
+}
+
+/// `url` with the password of its user info and the values of credential query parameters replaced.
+pub fn redact_url(url: &str) -> String {
+    let (head, fragment) = url.split_once('#').map_or((url, None), |(h, f)| (h, Some(f)));
+    let (base, query) = head.split_once('?').map_or((head, None), |(b, q)| (b, Some(q)));
+    let mut out = match base.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+            let authority = match authority.rsplit_once('@') {
+                Some((user, host)) if user.contains(':') => {
+                    format!("{}:{REDACTED}@{host}", user.split(':').next().unwrap_or_default())
+                }
+                Some((_, host)) => format!("{REDACTED}@{host}"),
+                None => authority.to_owned(),
+            };
+            format!("{scheme}://{authority}{path}")
+        }
+        None => base.to_owned(),
+    };
+    if let Some(query) = query {
+        let pairs: Vec<String> = query
+            .split('&')
+            .map(|pair| match pair.split_once('=') {
+                Some((name, _)) if secret_name(name) => format!("{name}={REDACTED}"),
+                _ => pair.to_owned(),
+            })
+            .collect();
+        out = format!("{out}?{}", pairs.join("&"));
+    }
+    match fragment {
+        Some(f) => format!("{out}#{f}"),
+        None => out,
+    }
+}
+
+/// `exchange` as the history keeps it: credential headers, URL passwords and credential query values replaced
+/// by [`REDACTED`]. The request that was sent is not changed.
+pub fn redacted(exchange: &HttpExchange) -> HttpExchange {
+    let mut out = exchange.clone();
+    let hide = |headers: &mut Vec<(String, String)>| {
+        for (name, value) in headers.iter_mut().filter(|(n, _)| secret_name(n)) {
+            // `Bearer x` keeps its scheme: what kind of credential it was still shows.
+            *value = match value.split_once(' ') {
+                Some((scheme, _)) if name.eq_ignore_ascii_case("authorization") => format!("{scheme} {REDACTED}"),
+                _ => REDACTED.to_owned(),
+            };
+        }
+    };
+    hide(&mut out.request.headers);
+    out.request.url = redact_url(&out.request.url);
+    out.entry.url = redact_url(&out.entry.url);
+    if let Some(response) = out.response.as_mut() {
+        hide(&mut response.headers);
+        for hop in &mut response.redirects {
+            hop.location = redact_url(&hop.location);
+        }
+    }
+    out
+}
+
 pub struct History {
     dir: PathBuf,
     lock: Mutex<()>,
@@ -73,9 +156,11 @@ impl History {
     }
 
     /// Saves `exchange`, dropping the oldest entries beyond [`MAX_ENTRIES`].
+    /// Records `exchange` with its credentials [redacted](redacted): the history is a plain file.
     pub fn add(&self, exchange: &HttpExchange) -> IdeResult<()> {
         let _g = self.lock.lock();
         std::fs::create_dir_all(&self.dir)?;
+        let exchange = &redacted(exchange);
         let json = serde_json::to_string(exchange).map_err(|e| IdeError::internal(e.to_string()))?;
         std::fs::write(self.file(&exchange.entry.id)?, json)?;
         let mut index = self.read_index();
@@ -111,6 +196,32 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_never_reach_the_history_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path().to_path_buf());
+        let mut e = exchange("1");
+        e.request.url = "https://me:hunter2@api.example.com/v1?access_token=abc&page=2".into();
+        e.entry.url = e.request.url.clone();
+        e.request.headers = vec![
+            ("Authorization".into(), "Bearer abc".into()),
+            ("X-Api-Key".into(), "abc".into()),
+            ("Accept".into(), "application/json".into()),
+        ];
+        history.add(&e).unwrap();
+        let disk: String = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect();
+        assert!(!disk.contains("abc") && !disk.contains("hunter2"), "{disk}");
+        let saved = history.get("1").unwrap();
+        assert_eq!(saved.request.url, "https://me:<redacted>@api.example.com/v1?access_token=<redacted>&page=2");
+        assert_eq!(saved.request.headers[0].1, "Bearer <redacted>");
+        assert_eq!(saved.request.headers[2].1, "application/json");
+        assert_eq!(history.list()[0].url, saved.request.url);
+        assert_eq!(e.request.headers[0].1, "Bearer abc", "what was sent is not changed");
+    }
 
     fn exchange(id: &str) -> HttpExchange {
         HttpExchange {

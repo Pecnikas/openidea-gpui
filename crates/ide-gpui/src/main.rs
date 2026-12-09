@@ -1,10 +1,15 @@
 use futures::StreamExt as _;
-use ide_gpui::backend::{Backend, Dirs, IDENTITY};
+use ide_gpui::backend::{Backend, Core, Dirs, IDENTITY};
 use ide_gpui::instance::{self, Claim};
 use ide_gpui::workspace::Workspace;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 fn main() {
+    // Started by `ssh` or `git` as their askpass program: hand the prompt to the running app and print its answer.
+    if let Some(code) = ide_ssh::askpass::run_helper() {
+        std::process::exit(code);
+    }
     let raw: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     if let Some(project) = ide_mcp::stdio_request(&raw) {
         let data = Dirs::from_env().data;
@@ -17,13 +22,9 @@ fn main() {
     let dirs = Dirs::from_env();
     let args: Vec<PathBuf> =
         std::env::args_os().skip(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p)).collect();
-    let instance = match instance::claim(&dirs.data, &args) {
+    let primary = match instance::claim(&dirs.data, &args) {
         Claim::Forwarded => return,
-        Claim::Primary(primary) => {
-            let (tx, rx) = futures::channel::mpsc::unbounded();
-            primary.serve(move |args| tx.unbounded_send(args).unwrap_or_default());
-            Some(rx)
-        }
+        Claim::Primary(primary) => Some(primary),
         Claim::Alone => None,
     };
     ide_tools::drop_moved_venvs(&dirs.data.join("tools"));
@@ -32,6 +33,15 @@ fn main() {
     if let Some(refresh) = refresh_shell_path {
         refresh();
     }
+    // Only now may another thread start: the PATH changes above assume there is none.
+    let core = Arc::new(OnceLock::<Arc<Core>>::new());
+    let instance = primary.map(|primary| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let core = core.clone();
+        // While the app quits, a launch opens its own window: the folders it hands over would have none.
+        primary.serve(move |args| core.get().is_none_or(|c| !c.quitting()) && tx.unbounded_send(args).is_ok());
+        rx
+    });
     gpui_kit::application().with_assets(ide_gpui::icons::Assets).run(move |cx| {
         gpui_kit::init(cx);
         if let Err(e) = Backend::init(cx, dirs) {
@@ -39,6 +49,7 @@ fn main() {
             cx.quit();
             return;
         }
+        core.set(Backend::core(cx)).ok();
         ide_gpui::theme::init(cx);
         ide_gpui::look::show_splash(cx);
         ide_gpui::keymap::bind(cx);

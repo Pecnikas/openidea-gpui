@@ -259,3 +259,54 @@ fn escape_closes_the_list_and_keeps_the_stops(cx: &mut TestAppContext) {
     assert_eq!(text(&rig, &state), ("a+a=c ".into(), 6..6), "tab walked on to the last stop");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
+
+/// The text once the server answered the resolve of the selected item and the one asked after the accept (each after
+/// half a second), or after about three seconds.
+fn after_late_resolve(rig: &mut Rig, state: &Entity<EditorState>) -> String {
+    for _ in 0..60 {
+        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        rig.cx.run_until_parked();
+        if rig.asked("completionItem/resolved") >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(20));
+        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        rig.cx.run_until_parked();
+    }
+    text(rig, state).0
+}
+
+#[gpui_kit::test]
+fn the_import_of_an_item_accepted_before_its_resolve_comes_while_typing_goes_on(cx: &mut TestAppContext) {
+    let (mut rig, log) = rig_fake(cx, &[("a.fk", b"")]);
+    std::fs::write(log.with_extension("log.slow_resolve"), "").unwrap();
+    let state = open(&mut rig);
+    accept(&mut rig, &state, "b", 1);
+    rig.cx.simulate_keystrokes("enter");
+    // Typed on before the host has the accepted text.
+    rig.cx.update(|window, cx| window.dispatch_keystroke(gpui_kit::Keystroke::parse("x").unwrap(), cx));
+    assert_eq!(after_late_resolve(&mut rig, &state), "use mod_one::Button;\nButtonx");
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn the_import_of_an_accepted_item_is_dropped_when_the_accept_is_undone(cx: &mut TestAppContext) {
+    let (mut rig, log) = rig_fake(cx, &[("a.fk", b"")]);
+    std::fs::write(log.with_extension("log.slow_resolve"), "").unwrap();
+    let state = open(&mut rig);
+    accept(&mut rig, &state, "b", 1);
+    rig.cx.simulate_keystrokes("enter");
+    let asked = || std::fs::read_to_string(&log).unwrap_or_default().matches("completionItem/resolve ").count();
+    rig.until("the resolve of the accepted item", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(10));
+        asked() >= 2
+    });
+    rig.cx.simulate_keystrokes("secondary-z");
+    let undone = text(&rig, &state).0;
+    assert_eq!(undone, "b");
+    assert_eq!(after_late_resolve(&mut rig, &state), undone);
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}

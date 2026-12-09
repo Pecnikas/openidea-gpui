@@ -1,6 +1,7 @@
 # The Python Console's driver. Reads one JSON request per stdin line ({"code": ...}),
 # runs it in IPython when installed, else in a plain namespace, and after each run writes
-# a record-separator line (\x1e + JSON) with the console's variables.
+# a record-separator line (\x1e + JSON) with the console's variables. Between runs a
+# {"complete": ...} line asks the prelude (`pyconsole.py`) for completions.
 import json
 import os
 import reprlib
@@ -123,6 +124,9 @@ while True:
         request = json.loads(line)
     except ValueError:
         request = None
+    if isinstance(request, dict) and "complete" in request:
+        _oi_answer(request)
+        continue
     if not isinstance(request, dict) or not isinstance(request.get("code"), str):
         continue  # input typed while code ran that nothing read
     try:

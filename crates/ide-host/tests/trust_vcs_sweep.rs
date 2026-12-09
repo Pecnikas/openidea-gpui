@@ -428,3 +428,21 @@ async fn restricted_vcs_commands_run_no_program_of_the_repository() {
         ]
     );
 }
+
+/// The UI calls these directly, past the RPC gate: the commands refuse a restricted project themselves.
+#[tokio::test]
+async fn patch_preview_and_file_diff_refuse_a_restricted_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
+    let root = base.join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    let host = Host::new(common::host_config(&base));
+    host.trust.decide(&root, false, false).unwrap();
+    assert!(!host.open_project("main", &root).unwrap().is_trusted());
+    let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+x\n".to_owned();
+    let preview = vcs::commands::vcs_patch_preview(&host, "main", None, patch.clone(), None, None).await;
+    assert!(preview.is_err(), "the preview runs git for the project");
+    let diff = vcs::commands::vcs_patch_file_diff(&host, "main", None, None, patch, "a.txt".into(), None).await;
+    assert!(diff.is_err(), "the file diff runs git for the project");
+}

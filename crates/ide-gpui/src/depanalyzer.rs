@@ -175,31 +175,35 @@ pub fn rows(roots: &[GradleDependency], open: &HashSet<Vec<usize>>, query: &str,
 pub fn declaration(build_file: &Path, catalog: Option<&Path>, d: &GradleDependency) -> Option<(PathBuf, u32)> {
     let script = std::fs::read_to_string(build_file).ok()?;
     let find = |text: &str, needle: &str| text.lines().position(|l| l.contains(needle)).map(|n| n as u32);
-    let find_whole = |text: &str, needle: &str| text.lines().position(|l| has_whole(l, needle)).map(|n| n as u32);
     if d.project {
         let quoted = [format!("\"{}\"", d.name), format!("'{}'", d.name)];
         return quoted.iter().find_map(|q| find(&script, q)).map(|l| (build_file.to_path_buf(), l));
     }
+    // Whole components only: `g:client` is not `g:client-core`, `libs.client` not `libs.client.core`.
+    let whole = |text: &str, needle: &str, after: &[char]| {
+        text.lines().position(|l| bounded(l, needle, after)).map(|n| n as u32)
+    };
     let coordinates = format!("{}:{}", d.group, d.name);
-    if let Some(line) = find_whole(&script, &coordinates) {
+    if let Some(line) = whole(&script, &coordinates, &[':', '"', '\'', '@']) {
         return Some((build_file.to_path_buf(), line));
     }
     let catalog = catalog?;
     let toml = std::fs::read_to_string(catalog).ok()?;
     let (alias, entry) = catalog_alias(&toml, &d.group, &d.name)?;
     let accessor = format!("libs.{}", alias.replace(['-', '_'], "."));
-    match find_whole(&script, &accessor) {
+    match whole(&script, &accessor, &[')', ',', ' ', '\t']) {
         Some(line) => Some((build_file.to_path_buf(), line)),
         None => Some((catalog.to_path_buf(), entry)),
     }
 }
 
-/// Whether `line` holds `needle` as a whole: `g:client` is not in `g:client-core:1`, nor `libs.ktor.client` in
-/// `libs.ktor.client.core`. A version (`:1`) or a quote may follow.
-fn has_whole(line: &str, needle: &str) -> bool {
-    let part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
-    line.match_indices(needle).any(|(i, _)| {
-        !line[..i].chars().next_back().is_some_and(part) && !line[i + needle.len()..].chars().next().is_some_and(part)
+/// Whether `needle` is in `line` as a whole: no name character before it, and at its end of the line or one of
+/// `after` next.
+fn bounded(line: &str, needle: &str, after: &[char]) -> bool {
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+    line.match_indices(needle).any(|(at, _)| {
+        !line[..at].chars().next_back().is_some_and(name)
+            && line[at + needle.len()..].chars().next().is_none_or(|c| after.contains(&c))
     })
 }
 
@@ -218,8 +222,7 @@ pub fn catalog_alias(toml: &str, group: &str, name: &str) -> Option<(String, u32
         }
         let Some((alias, value)) = t.split_once('=') else { continue };
         let value = value.trim();
-        let hit = value.contains(&format!("\"{module}\""))
-            || value.contains(&format!("\"{module}:"))
+        let hit = value.contains(&format!("\"{module}\"")) || value.contains(&format!("\"{module}:"))
             || (value.contains(&format!("group = \"{group}\"")) && value.contains(&format!("name = \"{name}\"")));
         if hit {
             return Some((alias.trim().trim_matches('"').to_owned(), n as u32));
@@ -260,20 +263,19 @@ impl DepAnalyzer {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let subscriptions = vec![
-            cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            // A closed tab leaves no Gradle run behind.
-            cx.on_release(|this: &mut Self, _| {
-                if let Load::Loading(request) = this.load {
-                    ops::project::cancel_request(&this.backend.host, request);
-                }
-            }),
-        ];
+        let subscriptions = vec![cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })];
         let configuration = default_configuration(&target.configurations);
+        // A closed tab stops its Gradle request, which would otherwise hold up the next one.
+        cx.on_release(|this: &mut Self, _| {
+            if let Load::Loading(request) = this.load {
+                ops::project::cancel_request(&this.backend.host, request);
+            }
+        })
+        .detach();
         let mut this = Self {
             workspace,
             backend,
@@ -674,6 +676,17 @@ mod tests {
         assert_eq!(declaration(&script, Some(&catalog), &t[2]), Some((script.clone(), 1)));
         assert_eq!(declaration(&script, Some(&catalog), &t[0]), Some((script.clone(), 2)));
         assert_eq!(declaration(&script, Some(&catalog), &t[1]), Some((catalog.clone(), 5)));
+
+        // A dependency whose name starts another one's is found at its own line.
+        std::fs::write(
+            &script,
+            "dependencies {\n    implementation(\"g:client-core:1\")\n    implementation(\"g:client:1\")\n    implementation(libs.okhttp.core.extra)\n    implementation(libs.okhttp.core)\n}\n",
+        )
+        .unwrap();
+        let client = GradleDependency { group: "g".into(), name: "client".into(), ..t[2].clone() };
+        assert_eq!(declaration(&script, None, &client), Some((script.clone(), 2)));
+        assert_eq!(declaration(&script, Some(&catalog), &t[0]), Some((script.clone(), 4)));
+        assert!(catalog_alias("[libraries]\na = \"g:client-core:1\"\n", "g", "client").is_none());
     }
 
     #[test]

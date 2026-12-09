@@ -8,38 +8,42 @@ use crate::editor::DocView;
 use crate::lsp::{
     ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RefactorField, RefactorParameter, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis,
+    RefactorTypeAlias, RefactorVariable,
     RenameSymbol,
 };
-use crate::menus::{GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow};
+use crate::menus::{
+    DebugContext, GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow, RunContext,
+};
 use crate::search::FindInFiles;
 use crate::workspace::SplitRight;
 use gpui_kit::component::input::{Copy, Cut, GoToDefinition, Paste, Position, ToggleCodeActions};
 use gpui_kit::*;
 
 pub enum Entry {
-    Item(&'static str, Box<dyn Action>, bool),
+    Item(SharedString, Box<dyn Action>, bool),
     Sub(&'static str, Vec<Entry>),
     Sep,
 }
 
 impl Entry {
-    pub fn label(&self) -> Option<&'static str> {
+    pub fn label(&self) -> Option<&str> {
         match self {
-            Entry::Item(label, ..) | Entry::Sub(label, _) => Some(label),
+            Entry::Item(label, ..) => Some(label.as_ref()),
+            Entry::Sub(label, _) => Some(label),
             Entry::Sep => None,
         }
     }
 }
 
 pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
-    let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
+    let item = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
     let mut v = vec![item("Show Context Actions", Box::new(ToggleCodeActions)), Entry::Sep];
     if selection {
-        v.push(Entry::Item("Cut", Box::new(Cut), read_only));
+        v.push(Entry::Item("Cut".into(), Box::new(Cut), read_only));
         v.push(item("Copy", Box::new(Copy)));
     }
-    v.push(Entry::Item("Paste", Box::new(Paste), read_only));
+    v.push(Entry::Item("Paste".into(), Box::new(Paste), read_only));
     v.push(item("Column Selection Mode", Box::new(ToggleColumnMode)));
     v.push(Entry::Sep);
     if selection {
@@ -63,8 +67,8 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
         vec![item("Expand All", Box::new(UnfoldAll)), item("Collapse All", Box::new(FoldAll))],
     ));
     v.push(Entry::Sep);
-    v.push(Entry::Item("Rename\u{2026}", Box::new(RenameSymbol), read_only));
-    let edit = |label, action: Box<dyn Action>| Entry::Item(label, action, read_only);
+    v.push(Entry::Item("Rename\u{2026}".into(), Box::new(RenameSymbol), read_only));
+    let edit = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, read_only);
     v.push(Entry::Sub(
         "Refactor",
         vec![
@@ -73,6 +77,8 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             edit("Move\u{2026}", Box::new(RefactorMove)),
             edit("Introduce Variable\u{2026}", Box::new(RefactorVariable)),
             edit("Introduce Constant\u{2026}", Box::new(RefactorConstant)),
+            edit("Introduce Field\u{2026}", Box::new(RefactorField)),
+            edit("Introduce Parameter\u{2026}", Box::new(RefactorParameter)),
             edit("Extract Method\u{2026}", Box::new(RefactorMethod)),
             edit("Extract Interface\u{2026}", Box::new(RefactorInterface)),
             edit("Extract Type Alias\u{2026}", Box::new(RefactorTypeAlias)),
@@ -114,13 +120,25 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
 /// A Rust file's menu also has Expand Macro Recursively, after Go To.
 pub fn with_rust_items(mut v: Vec<Entry>) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Go To")).map_or(v.len(), |i| i + 1);
-    v.insert(at, Entry::Item("Expand Macro Recursively", Box::new(ExpandMacroRecursively), false));
+    v.insert(at, Entry::Item("Expand Macro Recursively".into(), Box::new(ExpandMacroRecursively), false));
+    v
+}
+
+/// Run '<name>' and Debug '<name>' for what Run Context Configuration runs here, before Split Right.
+pub fn with_run_items(mut v: Vec<Entry>, name: &str) -> Vec<Entry> {
+    let at = v.iter().position(|e| e.label() == Some("Split Right")).unwrap_or(v.len());
+    let items = [
+        Entry::Item(format!("Run '{name}'").into(), Box::new(RunContext), false),
+        Entry::Item(format!("Debug '{name}'").into(), Box::new(DebugContext), false),
+        Entry::Sep,
+    ];
+    v.splice(at..at, items);
     v
 }
 
 /// Items that depend on the kind of file: Go's generate commands, and the `go mod` / `go work` commands.
 pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
-    let item = |label, action: Box<dyn Action>| Entry::Item(label, action, false);
+    let item = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
     match path.extension().and_then(|e| e.to_str()) {
         Some("go") => vec![
             Entry::Sep,
@@ -245,11 +263,14 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             if view.language == "rust" {
                 list = with_rust_items(list);
             }
+            if let Some(target) = view.context_target(cx) {
+                list = with_run_items(list, &crate::targets::label(&target));
+            }
             list.extend(file_entries(&view.path));
             if view.language == "ruby" {
                 list.push(Entry::Sep);
                 list.push(Entry::Item(
-                    "Execute Selection in IRB Console",
+                    "Execute Selection in IRB Console".into(),
                     Box::new(crate::irb::ExecuteSelectionInIrbConsole),
                     false,
                 ));

@@ -50,6 +50,9 @@ pub fn clone_problem(url: &str, dir: &str, depth: Option<&str>) -> Option<&'stat
     if u.starts_with('-') {
         return Some("Invalid repository URL");
     }
+    if has_credentials(u) {
+        return Some("Remove the password or token from the URL; Git asks for it when needed");
+    }
     if dir.trim().is_empty() {
         return Some("Choose a directory");
     }
@@ -62,6 +65,19 @@ pub fn clone_problem(url: &str, dir: &str, depth: Option<&str>) -> Option<&'stat
         return Some("Enter a positive number of commits");
     }
     None
+}
+
+/// Whether an HTTP(S) URL carries a secret in its user part: a password, or a token used as the user name.
+/// Git would see it in its arguments and keep it in the clone's `origin`.
+fn has_credentials(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let Some((user, _)) = authority.rsplit_once('@') else { return false };
+    const TOKENS: [&str; 7] = ["ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "glpat-", "gloas-"];
+    user.contains(':') || TOKENS.iter().any(|t| user.starts_with(t))
 }
 
 fn parse_depth(text: &str) -> Option<u32> {
@@ -708,6 +724,12 @@ mod tests {
         assert_eq!(clone_problem("u", "rel", None), Some("The directory must be an absolute path"));
         assert_eq!(clone_problem("u", "/tmp/x", Some("0")), Some("Enter a positive number of commits"));
         assert_eq!(clone_problem("u", "/tmp/x", Some("3")), None);
+        let secret = Some("Remove the password or token from the URL; Git asks for it when needed");
+        assert_eq!(clone_problem("https://me:s3cret@example.com/o/r.git", "/tmp/x", None), secret);
+        assert_eq!(clone_problem("https://ghp_abc@github.com/o/r", "/tmp/x", None), secret);
+        assert_eq!(clone_problem("https://me@bitbucket.org/o/r.git", "/tmp/x", None), None);
+        assert_eq!(clone_problem("git@github.com:o/r.git", "/tmp/x", None), None);
+        assert_eq!(clone_problem("https://example.com/o/r?a=b@c", "/tmp/x", None), None);
         assert!(fuzzy("pecnikas/openidea", "opid"));
         assert!(!fuzzy("me/app", "pa x"));
     }

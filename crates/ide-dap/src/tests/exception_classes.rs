@@ -82,9 +82,7 @@ async fn armed_after_the_exception_filters_and_before_configuration_done() {
         class_exclusion_filters: vec!["*Test".into()],
         ..class_bp("b", "com.acme.Boom")
     };
-    h.manager
-        .set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "java.lang.IllegalStateException"), filtered])
-        .await;
+    h.manager.set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "java.lang.IllegalStateException"), filtered]).await;
     start(&h, attach(), &armer).await;
 
     assert_eq!(armer.before(), [["initialize", "attach", "setExceptionBreakpoints"]]);
@@ -156,23 +154,22 @@ async fn nothing_is_sent_before_the_jvm_is_known() {
 }
 
 #[tokio::test]
-async fn a_window_arms_only_its_own_sessions() {
+async fn each_window_arms_only_its_own_sessions() {
     let h = harness(Script::default());
-    let armer = FakeArmer::new(&h);
-    h.manager
-        .set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "java.lang.NullPointerException")])
-        .await;
-    start(&h, attach(), &armer).await;
-    assert_eq!(armer.lists(), [["java.lang.NullPointerException"]]);
+    let (a, b) = (FakeArmer::new(&h), FakeArmer::new(&h));
+    start(&h, attach(), &a).await;
+    let (other, _) = recording_owner("window-b");
+    let backend: Arc<dyn ExceptionClassBreakpoints> = b.clone();
+    h.manager.start_with_exception_classes(attach(), other, |_| None, Some(backend)).await.unwrap();
 
-    // Another window opens a project without exception breakpoints, then adds one.
-    let (other, _) = recording_owner("other");
-    let other_armer = FakeArmer::new(&h);
-    let backend: Arc<dyn ExceptionClassBreakpoints> = other_armer.clone();
-    h.manager.start_with_exception_classes(attach(), other.clone(), |_| None, Some(backend)).await.unwrap();
-    h.manager.set_exception_class_breakpoints(&other.key, vec![]).await;
-    h.manager.set_exception_class_breakpoints(&other.key, vec![class_bp("b", "com.acme.Boom")]).await;
+    h.manager.set_exception_class_breakpoints(&h.owner.key, vec![class_bp("a", "java.lang.NullPointerException")]).await;
+    // The other window syncs its empty list: the first window's session stays armed.
+    h.manager.set_exception_class_breakpoints("window-b", vec![]).await;
+    assert_eq!(a.lists(), [["java.lang.NullPointerException"]]);
+    assert_eq!(b.lists(), [Vec::<String>::new()]);
 
-    assert_eq!(armer.lists(), [["java.lang.NullPointerException"]], "the first window's session keeps its list");
-    assert_eq!(other_armer.lists(), [vec![], vec!["com.acme.Boom".to_owned()]]);
+    // A breakpoint added in the other window is not armed in the first window's JVM.
+    h.manager.set_exception_class_breakpoints("window-b", vec![class_bp("b", "com.acme.Boom")]).await;
+    assert_eq!(a.lists().len(), 1);
+    assert_eq!(b.lists().last().unwrap(), &["com.acme.Boom"]);
 }

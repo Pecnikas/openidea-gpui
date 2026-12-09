@@ -16,7 +16,62 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const KEYWORDS: [&str; 4] = ["TODO", "FIXME", "HACK", "XXX"];
+/// A TODO pattern of the settings (Editor › TODO), compiled.
+#[derive(Clone, Debug)]
+pub struct Pattern {
+    regex: regex::Regex,
+    /// The keyword its items show: the pattern's own word (`\bTODO\b` → `TODO`), else the matched text.
+    label: Option<String>,
+    /// `todo`, `error`, `warning` or `info`.
+    pub icon: String,
+}
+
+impl Pattern {
+    /// The patterns of `settings` with a valid regular expression (case-insensitive ones too: Match Case
+    /// is the search's own switch).
+    pub fn all(settings: &ide_core::settings::TodoSettings) -> Vec<Pattern> {
+        settings
+            .patterns
+            .iter()
+            .filter(|p| !p.pattern.trim().is_empty())
+            .filter_map(|p| {
+                let source = p.pattern.trim();
+                let regex = regex::RegexBuilder::new(&format!("^(?:{source})$")).case_insensitive(true).build().ok()?;
+                let word = source.trim_start_matches("\\b").trim_end_matches("\\b");
+                let label = (!word.is_empty() && word.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                    .then(|| word.to_owned());
+                Some(Pattern { regex, label, icon: p.icon.clone() })
+            })
+            .collect()
+    }
+
+    /// The regular expression the search runs: any of the patterns.
+    fn query(patterns: &[Pattern]) -> Option<String> {
+        let sources: Vec<String> = patterns
+            .iter()
+            .map(|p| {
+                let s = p.regex.as_str();
+                format!("(?:{})", &s[4..s.len() - 2])
+            })
+            .collect();
+        (!sources.is_empty()).then(|| sources.join("|"))
+    }
+
+    /// The pattern a matched text belongs to.
+    fn of<'a>(patterns: &'a [Pattern], matched: &str) -> Option<&'a Pattern> {
+        patterns.iter().find(|p| p.regex.is_match(matched))
+    }
+}
+
+/// The icon of a TODO item whose pattern asks for `name`.
+pub fn icon_of(name: &str) -> &'static str {
+    match name {
+        "error" => "error",
+        "warning" => "warning",
+        "info" => "info",
+        _ => "toolwindow-todo",
+    }
+}
 
 /// Results arriving from a scan show in one batch per this long.
 const FLUSH_AFTER: Duration = Duration::from_millis(150);
@@ -57,6 +112,8 @@ pub struct Item {
     pub keyword: String,
     /// The comment from the keyword on.
     pub text: String,
+    /// The icon of its pattern.
+    pub icon: String,
 }
 
 struct Group {
@@ -99,7 +156,7 @@ pub fn count_label(total: usize, limit_hit: bool) -> String {
 }
 
 /// The TODO items of the lines the search found: (line, text, UTF-16 ranges, column offset of the text).
-fn items_of(lines: &[(u32, String, Vec<(u32, u32)>, u32)]) -> Vec<Item> {
+fn items_of(lines: &[(u32, String, Vec<(u32, u32)>, u32)], patterns: &[Pattern]) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     for (line, text, ranges, offset) in lines {
         for &(from, to) in ranges {
@@ -112,8 +169,10 @@ fn items_of(lines: &[(u32, String, Vec<(u32, u32)>, u32)]) -> Vec<Item> {
                 continue;
             }
             let matched = &text[a..b];
-            let keyword = KEYWORDS.iter().find(|k| k.eq_ignore_ascii_case(matched)).map_or(matched, |k| *k);
-            out.push(Item { line: *line, col, keyword: keyword.to_owned(), text: clean(&text[a..]) });
+            let pattern = Pattern::of(patterns, matched);
+            let keyword = pattern.and_then(|p| p.label.as_deref()).unwrap_or(matched).to_owned();
+            let icon = pattern.map_or_else(String::new, |p| p.icon.clone());
+            out.push(Item { line: *line, col, keyword, text: clean(&text[a..]), icon });
         }
     }
     out.sort_by_key(|i| (i.line, i.col));
@@ -127,6 +186,8 @@ pub struct TodoPanel {
     groups: Vec<Group>,
     collapsed: HashSet<PathBuf>,
     case: bool,
+    /// The patterns of the last scan.
+    patterns: std::rc::Rc<Vec<Pattern>>,
     current_file: bool,
     scope: Option<Scoped>,
     /// Files that arrived from the running scan and are not shown yet.
@@ -158,6 +219,15 @@ impl TodoPanel {
                 }
             }),
             cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| {
+                if let BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) = event
+                    && this.started
+                    && Pattern::all(&this.settings())
+                        .iter()
+                        .map(|p| p.regex.as_str())
+                        .ne(this.patterns.iter().map(|p| p.regex.as_str()))
+                {
+                    this.refresh(cx);
+                }
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
                     let keep = |p: &&ide_core::IpcPath| {
                         !p.components().any(|c| IGNORED.iter().any(|i| c.as_os_str() == *i))
@@ -180,6 +250,7 @@ impl TodoPanel {
             groups: Vec::new(),
             collapsed: HashSet::new(),
             case: true,
+            patterns: Default::default(),
             current_file: false,
             scope: None,
             incoming: Vec::new(),
@@ -280,7 +351,7 @@ impl TodoPanel {
             }
         };
         Some(SearchQuery {
-            pattern: format!("\\b({})\\b", KEYWORDS.join("|")),
+            pattern: Pattern::query(&self.patterns)?,
             is_regex: true,
             case_sensitive: self.case,
             whole_word: false,
@@ -324,6 +395,7 @@ impl TodoPanel {
         self.groups.clear();
         self.limit_hit = false;
         self.scanned_file = self.active(cx);
+        self.patterns = std::rc::Rc::new(Pattern::all(&self.settings()));
         let Some(query) = self.query(cx) else {
             self.running = false;
             return cx.notify();
@@ -355,9 +427,14 @@ impl TodoPanel {
         cx.notify();
     }
 
+    /// The TODO settings of the project (its own patterns over the user's).
+    fn settings(&self) -> ide_core::settings::TodoSettings {
+        self.backend.effective().todo
+    }
+
     fn group_of(&self, file: ide_search::FileMatches) -> Option<Group> {
         let lines: Vec<_> = file.matches.into_iter().map(|m| (m.line, m.text, m.ranges, m.text_offset)).collect();
-        let items = items_of(&lines);
+        let items = items_of(&lines, &self.patterns);
         if items.is_empty() {
             return None;
         }
@@ -616,6 +693,8 @@ impl Render for TodoPanel {
                         .cursor_pointer()
                         .when(selected, |d| d.bg(p.selected))
                         .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
+                        .items_center()
+                        .child(crate::icons::icon(icon_of(&item.icon), metrics::ICON, cx))
                         .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
                         .child(div().flex_none().text_color(p.fg_muted).child(format!("{}:{}", line + 1, col + 1)))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -667,7 +746,25 @@ mod tests {
     use core::prelude::v1::test;
 
     fn one(text: &str, from: u32, to: u32, offset: u32) -> Vec<Item> {
-        items_of(&[(3, text.to_owned(), vec![(from, to)], offset)])
+        items_of(&[(3, text.to_owned(), vec![(from, to)], offset)], &Pattern::all(&Default::default()))
+    }
+
+    #[test]
+    fn a_pattern_of_the_settings_names_its_items_and_gives_their_icon() {
+        let settings = ide_core::settings::TodoSettings {
+            patterns: vec![
+                ide_core::settings::TodoPattern { pattern: "\\bNOTE\\b".into(), icon: "info".into() },
+                ide_core::settings::TodoPattern { pattern: "BUG-\\d+".into(), icon: "error".into() },
+                ide_core::settings::TodoPattern { pattern: "(".into(), icon: String::new() },
+            ],
+        };
+        let patterns = Pattern::all(&settings);
+        assert_eq!(patterns.len(), 2, "an invalid expression is left out");
+        assert_eq!(Pattern::query(&patterns).as_deref(), Some("(?:\\bNOTE\\b)|(?:BUG-\\d+)"));
+        let found = items_of(&[(0, "// note: and BUG-12".to_owned(), vec![(3, 7), (13, 19)], 0)], &patterns);
+        assert_eq!((found[0].keyword.as_str(), found[0].icon.as_str()), ("NOTE", "info"));
+        assert_eq!((found[1].keyword.as_str(), found[1].icon.as_str()), ("BUG-12", "error"));
+        assert_eq!(icon_of(&found[1].icon), "error");
     }
 
     #[test]

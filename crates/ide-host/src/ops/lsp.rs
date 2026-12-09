@@ -17,6 +17,28 @@ async fn position_document(host: &Host, window: &str, doc: DocId, pos: Pos) -> I
     Ok(lsp.injected_document(doc, pos))
 }
 
+/// The server's completion `result` with `local` items the IDE adds; a request cancelled or out
+/// of date stays so, whatever the server or the local completion found.
+fn with_local_items(
+    result: IdeResult<CompletionList>,
+    local: Vec<CompletionItem>,
+    cancel: &ide_core::CancellationToken,
+) -> IdeResult<CompletionList> {
+    if cancel.is_cancelled() {
+        return Err(ide_core::IdeError::cancelled());
+    }
+    if local.is_empty() {
+        return result;
+    }
+    let mut list = match result {
+        Ok(list) => list,
+        Err(e) if matches!(e.kind, ErrorKind::Cancelled | ErrorKind::OutOfSync) => return Err(e),
+        Err(_) => CompletionList { is_incomplete: false, items: Vec::new() },
+    };
+    list.items.extend(local);
+    Ok(list)
+}
+
 async fn begin_position_request(
     host: &Host,
     window: &str,
@@ -104,17 +126,11 @@ pub async fn lsp_completion(
 
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
-    let result = lsp.completion(target, pos, trigger.clone(), cancel).await;
-    host.end_request(request);
+    let result = lsp.completion(target, pos, trigger.clone(), cancel.clone()).await;
     // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
     let jobs = super::yaml::completion(host, window, doc, pos).await;
-    let result = if jobs.is_empty() {
-        result
-    } else {
-        let mut list = result.unwrap_or(CompletionList { is_incomplete: false, items: Vec::new() });
-        list.items.extend(jobs);
-        Ok(list)
-    };
+    host.end_request(request);
+    let result = with_local_items(result, jobs, &cancel);
     // Plugin providers (`[[contributes.providers]]`) add theirs.
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) else { return result };
     let answer = plugin_call(move || plugins.provide_completion_for_editor(&d, pos, trigger.as_deref(), None))
@@ -1674,6 +1690,38 @@ pub async fn lsp_change_signature(
     .await
 }
 
+#[command(trust = trusted)]
+pub async fn lsp_kotlin_introduce_info(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    range: Range,
+) -> IdeResult<KotlinIntroduceInfo> {
+    // The Kotlin expression `range` selects, for Introduce Parameter and Introduce Property.
+    let project = host.project(window)?;
+    blocking(move || project.lsp.kotlin_introduce_info(doc, range)).await
+}
+
+#[command(trust = trusted)]
+pub async fn lsp_kotlin_introduce(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    range: Range,
+    property: bool,
+    name: String,
+    type_name: String,
+) -> IdeResult<WorkspaceEdit> {
+    // The edit introducing the selected Kotlin expression as a parameter or a property, not applied.
+    let project = host.project(window)?;
+    blocking(move || {
+        let mut edit = project.lsp.kotlin_introduce(doc, range, property, &name, &type_name)?;
+        project.documents.prepare_workspace_edit(&mut edit)?;
+        Ok(edit)
+    })
+    .await
+}
+
 fn json_argument(args: &str) -> IdeResult<serde_json::Value> {
     serde_json::from_str(args).map_err(|e| IdeError::invalid(format!("invalid refactoring arguments: {e}")))
 }
@@ -2213,7 +2261,15 @@ pub async fn lsp_type_hierarchy(
     pos: Pos,
     direction: HierarchyDirection,
 ) -> IdeResult<Vec<HierarchyItem>> {
-    host.project(window)?.lsp.type_hierarchy(doc, pos, direction).await
+    let served = host.project(window)?.lsp.type_hierarchy(doc, pos, direction).await;
+    if matches!(&served, Ok(items) if !items.is_empty()) || !super::ts_types::applies(&doc_path(host, window, doc)?) {
+        return served;
+    }
+    super::ts_types::related(host, window, doc, pos, direction).await
+}
+
+fn doc_path(host: &Host, window: &str, doc: DocId) -> IdeResult<std::path::PathBuf> {
+    Ok(host.project(window)?.documents.snapshot(doc)?.path.to_path_buf())
 }
 
 #[command(trust = trusted)]
@@ -2223,7 +2279,11 @@ pub async fn lsp_prepare_type_hierarchy(
     doc: DocId,
     pos: Pos,
 ) -> IdeResult<Option<HierarchyItem>> {
-    host.project(window)?.lsp.prepare_type_hierarchy(doc, pos).await
+    let served = host.project(window)?.lsp.prepare_type_hierarchy(doc, pos).await;
+    if matches!(&served, Ok(Some(_))) || !super::ts_types::applies(&doc_path(host, window, doc)?) {
+        return served;
+    }
+    super::ts_types::prepare(host, window, doc, pos).await
 }
 
 #[command(trust = always)]
@@ -2756,6 +2816,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn local_completion_does_not_turn_a_cancelled_request_into_a_result() {
+        use ide_core::IdeError;
+        let item = super::super::yaml::tests_item("build");
+        let cancel = ide_core::CancellationToken::new();
+        let empty = || Ok(CompletionList { is_incomplete: false, items: Vec::new() });
+        assert_eq!(with_local_items(empty(), vec![item.clone()], &cancel).unwrap().items.len(), 1);
+        let unavailable = Err(IdeError::unavailable("no server"));
+        assert_eq!(with_local_items(unavailable, vec![item.clone()], &cancel).unwrap().items.len(), 1);
+        for kind in [ErrorKind::Cancelled, ErrorKind::OutOfSync] {
+            let result = with_local_items(Err(IdeError::new(kind, "x")), vec![item.clone()], &cancel);
+            assert_eq!(result.unwrap_err().kind, kind);
+        }
+        cancel.cancel();
+        assert_eq!(with_local_items(empty(), vec![item], &cancel).unwrap_err().kind, ErrorKind::Cancelled);
+    }
 
     #[test]
     fn indexed_names_survive_native_refusal_without_hiding_cancellation_or_staleness() {
@@ -3484,6 +3561,8 @@ ide_command::domain!(
     lsp_hierarchy_refactor,
     lsp_hover,
     lsp_implementation_locations,
+    lsp_kotlin_introduce,
+    lsp_kotlin_introduce_info,
     lsp_file_references,
     lsp_switch_source_header,
     lsp_expand_macro,

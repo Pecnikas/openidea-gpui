@@ -180,3 +180,126 @@ pub(super) fn instance_counts(body: &[u8]) -> Result<Vec<u64>, InspectError> {
         Ok(out)
     })
 }
+
+/// Two ids: `Method.LineTable` / `Method.Bytecodes` (class, method), `StackFrame.ThisObject` (thread, frame).
+pub(super) fn two_ids_body(first: u64, first_size: u8, second: u64, second_size: u8) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.id(first, first_size);
+    w.id(second, second_size);
+    w.into_vec()
+}
+
+pub(super) struct MethodInfo {
+    pub(super) id: u64,
+    pub(super) name: String,
+    pub(super) signature: String,
+    pub(super) modifiers: i32,
+}
+
+/// `ReferenceType.Methods`: id, name, signature, modifiers.
+pub(super) fn methods(body: &[u8], sizes: &IdSizes) -> Result<Vec<MethodInfo>, InspectError> {
+    parse(body, |r| {
+        let mut out = Vec::new();
+        for _ in 0..r.count()? {
+            let id = r.id(sizes.method)?;
+            let name = r.string()?;
+            let signature = r.string()?;
+            let modifiers = r.i32()?;
+            out.push(MethodInfo { id, name, signature, modifiers });
+        }
+        Ok(out)
+    })
+}
+
+/// `Method.LineTable`: `(code index, line)`.
+pub(super) fn line_table(body: &[u8]) -> Result<Vec<(u64, i32)>, InspectError> {
+    parse(body, |r| {
+        r.i64()?;
+        r.i64()?;
+        let mut out = Vec::new();
+        for _ in 0..r.count()? {
+            let index = r.i64()?;
+            out.push((u64::try_from(index).map_err(|_| CodecError::BadLength(index as u32))?, r.i32()?));
+        }
+        Ok(out)
+    })
+}
+
+/// `Method.Bytecodes`.
+pub(super) fn bytecodes(body: &[u8]) -> Result<Vec<u8>, InspectError> {
+    parse(body, |r| {
+        let n = r.count()?;
+        let mut out = Vec::with_capacity(n.min(1 << 16));
+        for _ in 0..n {
+            out.push(r.u8()?);
+        }
+        Ok(out)
+    })
+}
+
+/// `VirtualMachine.AllThreads`: `int n; threadID*`.
+pub(super) fn objects(body: &[u8], sizes: &IdSizes) -> Result<Vec<u64>, InspectError> {
+    parse(body, |r| {
+        let mut out = Vec::new();
+        for _ in 0..r.count()? {
+            out.push(r.id(sizes.object)?);
+        }
+        Ok(out)
+    })
+}
+
+/// A JDWP location: the class and method of a frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Location {
+    pub(super) class: u64,
+    pub(super) method: u64,
+    /// The code index in the method.
+    pub(super) index: u64,
+}
+
+/// `ThreadReference.Frames`: `(frameID, location)`.
+pub(super) fn frames(body: &[u8], sizes: &IdSizes) -> Result<Vec<(u64, Location)>, InspectError> {
+    parse(body, |r| {
+        let mut out = Vec::new();
+        for _ in 0..r.count()? {
+            let frame = r.id(sizes.frame)?;
+            r.u8()?;
+            let class = r.id(sizes.reference_type)?;
+            let method = r.id(sizes.method)?;
+            let index = r.i64()? as u64;
+            out.push((frame, Location { class, method, index }));
+        }
+        Ok(out)
+    })
+}
+
+/// A single tagged value: `StackFrame.ThisObject`.
+pub(super) fn tagged(body: &[u8], sizes: &IdSizes) -> Result<Value, InspectError> {
+    parse(body, |r| r.tagged_value(sizes))
+}
+
+/// One entry of `Method.VariableTable`.
+pub(super) struct Variable {
+    pub(super) start: u64,
+    pub(super) name: String,
+    pub(super) signature: String,
+    pub(super) length: u32,
+    pub(super) slot: i32,
+}
+
+/// `Method.VariableTable`: the method's local variables with where in the code each is live.
+pub(super) fn variable_table(body: &[u8]) -> Result<Vec<Variable>, InspectError> {
+    parse(body, |r| {
+        r.i32()?;
+        let mut out = Vec::new();
+        for _ in 0..r.count()? {
+            let start = r.i64()? as u64;
+            let name = r.string()?;
+            let signature = r.string()?;
+            let length = r.i32()? as u32;
+            let slot = r.i32()?;
+            out.push(Variable { start, name, signature, length, slot });
+        }
+        Ok(out)
+    })
+}

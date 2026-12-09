@@ -42,6 +42,26 @@ pub fn initialize_global_locale(config_dir: &Path, system_language: impl FnOnce(
     }
 }
 
+/// Refuses a project settings file (`<project>/.openidea/settings.toml`) that is, or lies in, a link out of the project
+/// folder: writing it would change another project's settings or any file the link names.
+fn confine_project_file(file: &Path) -> IdeResult<()> {
+    let Some(root) = file.parent().and_then(Path::parent) else { return Ok(()) };
+    let Ok(root) = dunce::canonicalize(root) else { return Ok(()) };
+    // The file as the write reaches it, else its folder; neither existing, the write creates them in the project.
+    let real = if std::fs::symlink_metadata(file).is_ok() {
+        dunce::canonicalize(file)
+    } else {
+        match file.parent().filter(|d| std::fs::symlink_metadata(d).is_ok()) {
+            Some(dir) => dunce::canonicalize(dir),
+            None => return Ok(()),
+        }
+    };
+    match real {
+        Ok(real) if real.starts_with(&root) => Ok(()),
+        _ => Err(IdeError::invalid(format!("{} leads outside the project; it was not changed", file.display()))),
+    }
+}
+
 /// Layered settings: defaults → `<app-config>/settings.toml` → `<project>/.openidea/settings.toml`.
 /// Writes go through `toml_edit` so user comments survive.
 ///
@@ -426,6 +446,9 @@ impl SettingsStore {
         value: serde_json::Value,
     ) -> IdeResult<Settings> {
         let file = self.file(scope).ok_or_else(|| IdeError::invalid("no project is open"))?.to_path_buf();
+        if scope == SettingsScope::Project {
+            confine_project_file(&file)?;
+        }
         if segments.iter().any(|s| s.is_empty()) {
             return Err(IdeError::invalid(format!("invalid settings key {key:?}")));
         }
@@ -1497,6 +1520,44 @@ mod tests {
         let empty = tmp.path().join("empty");
         std::fs::create_dir_all(&empty).unwrap();
         assert!(read_jetbrains_settings(&empty).is_err(), "a folder without options/ is not a settings folder");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_settings_are_not_written_through_a_link_out_of_the_project() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let other = tmp.path().join("other/.openidea");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("settings.toml"), "[editor]\ntabSize = 8\n").unwrap();
+        let theirs = || std::fs::read_to_string(other.join("settings.toml")).unwrap();
+
+        // The file is a link.
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(proj.join(".openidea")).unwrap();
+        symlink(other.join("settings.toml"), proj.join(".openidea/settings.toml")).unwrap();
+        let store = SettingsStore::load(&cfg, Some(&proj));
+        assert!(store.set(SettingsScope::Project, "editor.tabSize", json!(2)).is_err());
+        assert_eq!(theirs(), "[editor]\ntabSize = 8\n");
+
+        // `.openidea` is a link.
+        let linked = tmp.path().join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        symlink(&other, linked.join(".openidea")).unwrap();
+        let store = SettingsStore::load(&cfg, Some(&linked));
+        assert!(store.set(SettingsScope::Project, "editor.tabSize", json!(2)).is_err());
+        assert_eq!(theirs(), "[editor]\ntabSize = 8\n");
+
+        // A link that stays in the project is followed.
+        let inside = tmp.path().join("inside");
+        std::fs::create_dir_all(inside.join(".openidea")).unwrap();
+        std::fs::write(inside.join("shared.toml"), "").unwrap();
+        symlink(inside.join("shared.toml"), inside.join(".openidea/settings.toml")).unwrap();
+        let store = SettingsStore::load(&cfg, Some(&inside));
+        store.set(SettingsScope::Project, "editor.tabSize", json!(2)).unwrap();
+        assert!(std::fs::read_to_string(inside.join("shared.toml")).unwrap().contains("tabSize = 2"));
     }
 
     #[cfg(unix)]

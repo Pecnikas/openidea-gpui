@@ -479,41 +479,16 @@ fn pick(
     ws.quick().update(cx, |q, cx| q.pick(title, items, window, cx));
 }
 
-/// Whether `path`, as its nearest existing folder resolves (links followed), lies in the project at `root`. A link at
-/// `path` itself is never written through.
-fn within(root: &Path, path: &Path) -> bool {
-    if path.symlink_metadata().is_ok() {
-        return false;
-    }
-    let Some(existing) = path.ancestors().find(|a| a.exists()) else { return false };
-    match (root.canonicalize(), existing.canonicalize()) {
-        (Ok(root), Ok(at)) => at.starts_with(root),
-        _ => false,
-    }
-}
-
 /// Opens a test or subject, writes a new test from its template, or adds the Rust test module to the file.
 pub fn apply(ws: &mut Workspace, choice: Choice, window: &mut Window, cx: &mut Context<Workspace>) {
     match choice {
         Choice::Open(path, line) => ws.open_file(path, line.map(|l| Pos::new(l, 0)), window, cx),
         Choice::Create(path, text) => {
-            let root = ws.project().map(|p| p.root.clone());
             let task = ws.backend().call(cx, {
                 let path = path.clone();
+                // Only inside the project: a symlinked test folder must not lead the test elsewhere.
                 move |host, w| async move {
-                    // A test root may be a link that leads out of the project; checked again once the folders exist.
-                    let inside = || root.as_deref().is_some_and(|r| within(r, &path));
-                    let outside = || ide_core::IdeError::invalid(format!("{} is outside the project", path.display()));
-                    if !inside() {
-                        return Err(outside());
-                    }
-                    if let Some(dir) = path.parent().filter(|d| !d.exists()) {
-                        ops::fs::fs_create_dir(dir.to_path_buf())?;
-                    }
-                    if !inside() {
-                        return Err(outside());
-                    }
-                    ops::fs::fs_create_file_bytes(&host, &w, path, ide_core::IpcBytes(text.into_bytes())).await
+                    ops::fs::fs_create_project_file(&host, &w, path, ide_core::IpcBytes(text.into_bytes())).await
                 }
             });
             cx.spawn_in(window, async move |this, cx| {

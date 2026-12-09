@@ -89,6 +89,8 @@ pub struct Draft {
     project_layer: Json,
     defaults: Json,
     pending: [BTreeMap<String, Json>; 2],
+    /// Whole files of the config directory a page edits (Live Templates): name → new text.
+    files: BTreeMap<String, String>,
     error: Option<String>,
     applying: bool,
 }
@@ -104,6 +106,7 @@ impl Draft {
             project_layer: Json::Null,
             defaults,
             pending: Default::default(),
+            files: BTreeMap::new(),
             error: None,
             applying: false,
         };
@@ -201,7 +204,24 @@ impl Draft {
 
     /// Whether anything waits for Apply.
     pub fn modified(&self) -> bool {
-        self.pending.iter().any(|p| !p.is_empty())
+        self.pending.iter().any(|p| !p.is_empty()) || !self.files.is_empty()
+    }
+
+    /// The text of the config directory's file `name`: an unapplied edit, else what the disk holds.
+    pub fn file(&self, name: &str) -> Option<String> {
+        self.files.get(name).cloned().or_else(|| std::fs::read_to_string(self.backend.dirs.config.join(name)).ok())
+    }
+
+    /// Edits the config directory's file `name`; Apply writes it, Reset and Cancel drop it.
+    pub fn set_file(&mut self, name: &str, text: String, cx: &mut Context<Self>) {
+        let saved = std::fs::read_to_string(self.backend.dirs.config.join(name)).ok();
+        if saved.as_deref() == Some(text.as_str()) {
+            self.files.remove(name);
+        } else {
+            self.files.insert(name.to_owned(), text);
+        }
+        self.error = None;
+        cx.notify();
     }
 
     /// Whether `key` has an unapplied edit in the page's scope.
@@ -211,12 +231,15 @@ impl Draft {
 
     /// The unapplied edits: scope, key, value.
     pub fn changes(&self) -> Vec<(SettingsScope, String, Json)> {
-        [SettingsScope::Global, SettingsScope::Project]
+        let mut changes: Vec<_> = [SettingsScope::Global, SettingsScope::Project]
             .into_iter()
             .flat_map(|scope| {
                 self.pending[index(scope)].iter().map(move |(k, v)| (scope, k.clone(), self.stored(scope, k, v)))
             })
-            .collect()
+            .collect();
+        // A new proxy host, port or login forgets the saved password: a password typed with them goes last.
+        changes.sort_by_key(|(_, key, _)| key == "proxy.password");
+        changes
     }
 
     /// A project map starts from the effective one: it keeps the entries the project file already holds
@@ -236,6 +259,7 @@ impl Draft {
     /// Reset: drops every unapplied edit.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.pending = Default::default();
+        self.files.clear();
         self.error = None;
         cx.notify();
     }
@@ -249,10 +273,11 @@ impl Draft {
     }
 
     /// Writes the edits; resolves to whether all of them were stored. The edits that were stored
-    /// leave the draft, a failed one stays with the error shown.
+    /// leave the draft (unless they were edited again meanwhile), a failed one stays with the error shown.
     pub fn apply(draft: &Entity<Self>, window: &mut Window, cx: &mut App) -> Task<bool> {
         let changes = draft.read(cx).changes();
-        if changes.is_empty() {
+        let files: Vec<(String, String)> = draft.read(cx).files.clone().into_iter().collect();
+        if changes.is_empty() && files.is_empty() {
             return Task::ready(true);
         }
         draft.update(cx, |d, cx| {
@@ -260,37 +285,55 @@ impl Draft {
             cx.notify();
         });
         let backend = draft.read(cx).backend.clone();
-        let writes = changes.clone();
+        let (writes, file_writes, config) = (changes.clone(), files.clone(), backend.dirs.config.clone());
         let task = backend.call(cx, move |host, w| async move {
             let mut results = Vec::new();
             for (scope, key, value) in writes {
                 let result = ide_host::ops::project::settings_set(&host, &w, scope, key.clone(), value.to_string());
                 results.push(result.map(drop).map_err(|e| format!("{key}: {}", e.message)));
             }
-            Ok(results)
+            let mut file_results = Vec::new();
+            for (name, text) in file_writes {
+                let result = write_config_file(&config, &name, &text).map_err(|e| format!("{name}: {e}"));
+                file_results.push(result);
+            }
+            Ok((results, file_results))
         });
         let draft = draft.clone();
         window.spawn(cx, async move |cx| {
-            let results = task.await.unwrap_or_else(|e| vec![Err(e.message)]);
+            let (results, file_results) = task.await.unwrap_or_else(|e| (vec![Err(e.message)], Vec::new()));
             cx.update(|window, cx| {
                 let mut written = Vec::new();
                 let mut error = None;
+                // A result the host never sent (the call failed as a whole) is a failure, not a write.
+                let lost = || Err("not written".to_owned());
                 draft.update(cx, |d, cx| {
-                    for ((scope, key, _), result) in
-                        changes.iter().zip(results.iter().chain(std::iter::repeat(&Ok(()))))
-                    {
-                        match result {
+                    for (i, (scope, key, value)) in changes.iter().enumerate() {
+                        match results.get(i).cloned().unwrap_or_else(lost) {
                             Ok(()) => {
-                                d.pending[index(*scope)].remove(key);
+                                // An edit made while Apply ran stays for the next Apply.
+                                let pending = &mut d.pending[index(*scope)];
+                                if pending.get(key).is_some_and(|now| written_as(now, value)) {
+                                    pending.remove(key);
+                                }
                                 written.push(key.clone());
                             }
                             Err(e) => {
-                                error.get_or_insert_with(|| e.clone());
+                                error.get_or_insert(e);
                             }
                         }
                     }
-                    if results.len() < changes.len() {
-                        written.clear();
+                    for (i, (name, text)) in files.iter().enumerate() {
+                        match file_results.get(i).cloned().unwrap_or_else(lost) {
+                            Ok(()) => {
+                                if d.files.get(name) == Some(text) {
+                                    d.files.remove(name);
+                                }
+                            }
+                            Err(e) => {
+                                error.get_or_insert(e);
+                            }
+                        }
                     }
                     d.applying = false;
                     d.error = error.clone();
@@ -309,6 +352,27 @@ impl Draft {
             .unwrap_or(false)
         })
     }
+}
+
+/// Whether the pending value `now` is the edit that was written as `stored` (a project map is stored
+/// without the entries it only inherits, so it compares as a subset).
+fn written_as(now: &Json, stored: &Json) -> bool {
+    match (now, stored) {
+        (Json::Object(now), Json::Object(stored)) => stored.iter().all(|(k, v)| now.get(k) == Some(v)),
+        _ => now == stored,
+    }
+}
+
+/// Writes `text` to the config directory's file `name` through a temporary file, so a reader never
+/// sees half of it.
+fn write_config_file(config: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
+    if name.contains(['/', '\\']) || name.starts_with('.') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file of the config directory"));
+    }
+    std::fs::create_dir_all(config)?;
+    let tmp = config.join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, config.join(name))
 }
 
 /// Opens the Settings dialog over the workspace, at the page `page` (its id) if given.

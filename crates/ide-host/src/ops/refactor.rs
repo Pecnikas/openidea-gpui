@@ -57,6 +57,9 @@ pub async fn refactor_file_move_edits(
                 );
                 result.edit.files.extend(python.files);
             }
+            for path in keep_inside(&mut result.edit, &project_roots(&project)) {
+                result.errors.push(format!("{} is outside the project: not updated", path.display()));
+            }
             if token.is_cancelled() {
                 return Err(ide_core::IdeError::cancelled());
             }
@@ -68,6 +71,27 @@ pub async fn refactor_file_move_edits(
     .await;
     host.end_request(request);
     result
+}
+
+/// The project folder and its content roots.
+fn project_roots(project: &crate::Project) -> Vec<PathBuf> {
+    std::iter::once(project.root.clone()).chain(project.content_roots()).collect()
+}
+
+/// Drops the reference edits of files whose real location (links followed) is outside `roots`, so that a link in the
+/// project does not let a move rewrite a file elsewhere; returns those files.
+fn keep_inside(edit: &mut WorkspaceEdit, roots: &[PathBuf]) -> Vec<PathBuf> {
+    let roots: Vec<PathBuf> = roots.iter().filter_map(|r| dunce::canonicalize(r).ok()).collect();
+    let mut outside = Vec::new();
+    edit.files.retain(|file| {
+        let FileEdit::Edit { path, .. } = file else { return true };
+        let inside = dunce::canonicalize(path).is_ok_and(|real| super::fs::inside_any_root(&real, &roots));
+        if !inside {
+            outside.push(path.to_path_buf());
+        }
+        inside
+    });
+    outside
 }
 
 fn is_python(path: &Path) -> bool {
@@ -220,6 +244,9 @@ pub async fn refactor_move_files(
     label: String,
 ) -> IdeResult<u32> {
     let project = host.project(window)?;
+    if let Some(path) = keep_inside(&mut edit.clone(), &project_roots(&project)).first() {
+        return Err(ide_core::IdeError::invalid(format!("{} is outside the project", path.display())));
+    }
     let p = project.clone();
     let moved = moves.clone();
     let id = blocking(move || {
@@ -372,5 +399,39 @@ mod tests {
         assert_eq!(files[1].1[0].range.start, ide_core::Pos { line: 0, col: 5 });
         // A stub without its module.
         assert!(edits("backend/native/_ext.pyi", "backend/native/_ext2.pyi").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reference_edits_through_a_link_out_of_the_project_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("old.py"), "").unwrap();
+        std::fs::write(root.join("main.py"), "import old\n").unwrap();
+        std::fs::write(dir.path().join("external.py"), "import old\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("external.py"), root.join("consumer.py")).unwrap();
+        let roots = ProjectRoots::compute(ide_workspace::roots::detect(&root), &Default::default());
+        let documents = Documents::new(
+            std::sync::Arc::new(|_| {}),
+            Box::new(|_: &Path, _: Option<&str>| ide_core::LanguageId::new("python")),
+        );
+        let moves = vec![FileMove { from: root.join("old.py").into(), to: root.join("new.py").into() }];
+        let mut edit = python_import_edits(&root, &roots, &[], &documents, &Syntax::new(), &moves, &|| false);
+        let edited = |edit: &WorkspaceEdit| {
+            let mut files: Vec<PathBuf> = edit
+                .files
+                .iter()
+                .filter_map(|f| match f {
+                    FileEdit::Edit { path, .. } => Some(path.to_path_buf()),
+                    _ => None,
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        assert_eq!(edited(&edit), [root.join("consumer.py"), root.join("main.py")], "the scan follows the link");
+        assert_eq!(keep_inside(&mut edit, std::slice::from_ref(&root)), [root.join("consumer.py")]);
+        assert_eq!(edited(&edit), [root.join("main.py")]);
     }
 }

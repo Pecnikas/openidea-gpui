@@ -1,12 +1,15 @@
 //! Tools › Terminal, System Settings › HTTP Proxy and Settings Sync (web: `pages/tools.tsx`,
 //! `pages/proxy.tsx`, `pages/SettingsSync.tsx`). A new terminal tab starts with the terminal
-//! settings; the proxy applies to the next request once written.
+//! settings and open tabs take the view options at once; the proxy applies to the next request
+//! once written; automatic sync runs on startup and after a change (`settingsync.rs`).
 
 use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::*;
 use ide_host::ops::settings_sync::{SettingsSyncMode, SettingsSyncResult};
+use serde_json::Value as Json;
 
 pub(super) fn pages() -> Vec<PageSpec> {
     vec![
@@ -24,13 +27,11 @@ pub(super) fn pages() -> Vec<PageSpec> {
             .section(Section::new(
                 "Application Settings",
                 vec![
-                    Opt::text("terminal.shellPath", "Shell path").hint("Empty: the login shell. Applies to new tabs."),
-                    Opt::text("terminal.tabName", "Default tab name"),
-                    Opt::toggle("terminal.audibleBell", "Audible bell"),
-                    Opt::toggle("terminal.closeOnExit", "Close session when it ends"),
-                    Opt::toggle("terminal.mouseReporting", "Mouse reporting"),
+                    Opt::text("terminal.shellPath", "Shell path")
+                        .hint("Empty: the login shell. Applies to new tabs; not in an untrusted project."),
+                    Opt::toggle("terminal.mouseReporting", "Mouse reporting")
+                        .hint("Clicks and the wheel go to programs that ask for them; Shift keeps them for selection."),
                     Opt::toggle("terminal.copyOnSelection", "Copy to clipboard on selection"),
-                    Opt::toggle("terminal.shellIntegration", "Shell integration"),
                     Opt::select(
                         "terminal.cursorShape",
                         "Cursor shape",
@@ -56,15 +57,25 @@ pub(super) fn pages() -> Vec<PageSpec> {
                 Opt::int("proxy.port", "Port number", 0, 65_535),
                 Opt::text("proxy.noProxy", "No proxy for").hint("Comma-separated hosts; * matches any characters."),
                 Opt::toggle("proxy.authenticate", "Proxy authentication"),
-                Opt::text("proxy.login", "Login"),
+                Opt::text("proxy.login", "Login")
+                    .hint("The password is kept in the system's saved passwords; a new host, port or login forgets it."),
+                Opt::custom("Password", &["proxy password"], |draft, _, window, cx| {
+                    let draft = draft.clone();
+                    window
+                        .use_keyed_state("settings-proxy-password", cx, |window, cx| {
+                            PasswordField::new(draft, window, cx)
+                        })
+                        .into_any_element()
+                }),
             ])),
         PageSpec::new("tools.settingsSync", groups::TOOLS, "Settings Sync")
             .order(90)
             .keywords(&["sync", "repository", "backup settings", "share settings"])
             .section(Section::plain(vec![
                 Opt::text("settingsSync.repository", "Repository URL")
-                    .hint("A Git repository the settings are pushed to and pulled from; empty turns sync off."),
-                Opt::toggle("settingsSync.auto", "Sync automatically"),
+                    .hint("A Git repository the settings are pushed to and pulled from; empty turns sync off. No login or token in the URL: git's credential helper or SSH keys sign in."),
+                Opt::toggle("settingsSync.auto", "Sync automatically")
+                    .hint("On startup and a few seconds after a setting changes; Sync Now answers a first-sync question."),
             ]))
             .section(Section::new(
                 "Categories",
@@ -78,6 +89,44 @@ pub(super) fn pages() -> Vec<PageSpec> {
             ))
             .section(Section::plain(vec![Opt::custom("Sync now", &["sync now", "push settings"], render_sync)])),
     ]
+}
+
+/// The proxy password, masked; written with Apply like the other options, never into settings.toml.
+pub struct PasswordField {
+    draft: Entity<Draft>,
+    input: Entity<InputState>,
+    _subs: Vec<Subscription>,
+}
+
+const PASSWORD_KEY: &str = "proxy.password";
+
+impl PasswordField {
+    fn new(draft: Entity<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved = draft.read(cx).get(PASSWORD_KEY, PageScope::Global).as_str().unwrap_or_default().to_owned();
+        let input = cx.new(|cx| InputState::new(window, cx).masked(true).default_value(saved));
+        let subs = vec![
+            cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = Json::String(input.read(cx).value().to_string());
+                    this.draft.update(cx, |d, cx| d.set(PASSWORD_KEY, value, PageScope::Global, cx));
+                }
+            }),
+            // Reset and Cancel put the saved password back.
+            cx.observe_in(&draft, window, |this, draft, window, cx| {
+                let want = draft.read(cx).get(PASSWORD_KEY, PageScope::Global).as_str().unwrap_or_default().to_owned();
+                if &*this.input.read(cx).value() != want.as_str() {
+                    this.input.update(cx, |i, cx| i.set_value(want, window, cx));
+                }
+            }),
+        ];
+        Self { draft, input, _subs: subs }
+    }
+}
+
+impl Render for PasswordField {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(240.)).debug_selector(|| "settings-proxy-password".to_owned()).child(Input::new(&self.input).small())
+    }
 }
 
 /// The last Sync Now: running, or its outcome.

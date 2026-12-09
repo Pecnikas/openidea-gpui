@@ -137,7 +137,7 @@ impl ParsedTree<'_> {
 /// object's kind and name (`Deployment web`) or else `Document <n>`; a sequence item that
 /// is a mapping with a `name` (else `id`) scalar is named by its value.
 pub fn shape_yaml_outline(items: Vec<OutlineItem>, documents: &[Range]) -> Vec<OutlineItem> {
-    let mut items: Vec<OutlineItem> = items.into_iter().map(name_items).collect();
+    let mut items = name_items(items);
     if documents.len() < 2 {
         return items;
     }
@@ -178,15 +178,22 @@ fn kubernetes_name(items: &[OutlineItem]) -> Option<String> {
     Some(name.map_or_else(|| kind.to_owned(), |name| format!("{kind} {name}")))
 }
 
-fn name_items(mut item: OutlineItem) -> OutlineItem {
-    item.children = std::mem::take(&mut item.children).into_iter().map(name_items).collect();
-    if !item.name.is_empty() && item.name.bytes().all(|b| b.is_ascii_digit()) {
-        let named = scalar(&item.children, "name").or_else(|| scalar(&item.children, "id"));
-        if let Some(named) = named {
-            item.name = named.to_owned();
-        }
-    }
-    item
+/// Names the sequence items among `items` by their `name` (else `id`) scalar. A server names a
+/// sequence's items by their index, `0` to `n - 1` in order; a mapping's numeric keys
+/// (`8080:`) keep their name.
+fn name_items(items: Vec<OutlineItem>) -> Vec<OutlineItem> {
+    let sequence = items.iter().enumerate().all(|(i, item)| item.name == i.to_string());
+    items
+        .into_iter()
+        .map(|mut item| {
+            item.children = name_items(std::mem::take(&mut item.children));
+            let named = scalar(&item.children, "name").or_else(|| scalar(&item.children, "id"));
+            if let Some(named) = named.filter(|_| sequence) {
+                item.name = named.to_owned();
+            }
+            item
+        })
+        .collect()
 }
 
 /// One step of a key path: a mapping key, or the index of a sequence item.
@@ -429,6 +436,17 @@ mod tests {
         let shaped = super::shape_yaml_outline(items, &[Range::default()]);
         assert_eq!(names(&shaped), ["steps"]);
         assert_eq!(names(&shaped[0].children), ["0", "Build", "lint", "3"]);
+    }
+
+    #[test]
+    fn numeric_mapping_keys_keep_their_name() {
+        let port = |n: &str| item(n, None, (1, 2), vec![item("name", Some("http"), (2, 2), vec![])]);
+        let items = vec![item("ports", None, (0, 3), vec![port("8080"), port("9090")])];
+        let shaped = super::shape_yaml_outline(items, &[Range::default()]);
+        assert_eq!(names(&shaped[0].children), ["8080", "9090"]);
+        let items = vec![item("ports", None, (0, 3), vec![port("0")])];
+        let shaped = super::shape_yaml_outline(items, &[Range::default()]);
+        assert_eq!(names(&shaped[0].children), ["http"], "a sequence of one item");
     }
 
     #[test]

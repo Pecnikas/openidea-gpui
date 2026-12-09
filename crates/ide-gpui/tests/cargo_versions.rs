@@ -1,5 +1,6 @@
-//! `Cargo.toml` newer-version hints against the real crates.io index: an info problem on an outdated
-//! requirement, its Update quick fix, and nothing asked when only the configured registries may be used.
+//! `Cargo.toml` newer-version hints: an info problem on an outdated requirement, its Update quick fix, and nothing
+//! asked when only the configured registries may be used. crates.io's answers come from a seeded cache, so the
+//! tests run offline and do not change with new releases.
 
 mod common;
 
@@ -7,11 +8,28 @@ use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use ide_core::Severity;
 use ide_gpui::editor::DocView;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MANIFEST: &[u8] =
     b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nanyhow = \"1.0.1\"\n";
+
+/// Answers crates.io as `key` (the version cache's file name) with `rows`, fresh for the next hour.
+fn seed(rig: &common::Rig, key: &str, rows: &[&str]) {
+    let dir = rig.dir.path().join("data/cache/dependency-versions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let fetched = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let entry = serde_json::json!({ "fetched": fetched, "versions": rows });
+    std::fs::write(dir.join(format!("{key}.json")), entry.to_string()).unwrap();
+}
+
+/// The cache key of a lookup whose argument is not a file name: a search, or features at a requirement.
+fn hashed(id: &str, argument: &str) -> String {
+    let mut hash = DefaultHasher::new();
+    argument.hash(&mut hash);
+    format!("{id}-{:016x}", hash.finish())
+}
 
 fn open(rig: &mut common::Rig) -> Entity<DocView> {
     let file = rig.project().join("Cargo.toml");
@@ -43,6 +61,7 @@ fn text(view: &Entity<DocView>, cx: &VisualTestContext) -> String {
 #[gpui_kit::test]
 fn an_outdated_crate_is_a_problem_and_alt_enter_updates_it(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/lib.rs", b"")]);
+    seed(&rig, "crates-io-anyhow", &["1.0.99", "1.0.98", "1.0.1", "1.0.0"]);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let path = rig.project().join("Cargo.toml");
@@ -60,7 +79,7 @@ fn an_outdated_crate_is_a_problem_and_alt_enter_updates_it(cx: &mut TestAppConte
     assert_eq!(found[0].severity, Severity::Info);
     assert_eq!((found[0].range.start.line, found[0].range.start.col, found[0].range.end.col), (6, 10, 15));
     let latest = found[0].message.strip_prefix("A newer version is available: ").unwrap().to_owned();
-    assert!(latest.starts_with("1.0.") && latest != "1.0.1", "{latest}");
+    assert_eq!(latest, "1.0.99");
     // Problems lists it with the rest of the project's problems.
     assert!(intel.read_with(&rig.cx, |i, _| i.files()).iter().any(|(p, list)| p == &path && !list.is_empty()));
 
@@ -138,6 +157,10 @@ fn listed(state: &Entity<gpui_kit::component::input::EditorState>, cx: &mut Visu
 fn typing_a_crate_name_offers_it_from_crates_io_with_its_latest_version(cx: &mut TestAppContext) {
     let manifest = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/lib.rs", b"")]);
+    for typed in ["s", "se", "ser", "serd"] {
+        seed(&rig, &hashed("crates-io-search", typed), &["serde\t1.0.228", "serde_json\t1.0.145"]);
+    }
+    seed(&rig, "crates-io-serde", &["1.0.228", "1.0.227", "1.0.1", "1.0.0"]);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let state = open_at(&mut rig, Position::new(6, 0));
@@ -149,7 +172,7 @@ fn typing_a_crate_name_offers_it_from_crates_io_with_its_latest_version(cx: &mut
     rig.until("the inserted line", move |cx| s.read_with(cx, |s, _| s.text().to_string().contains("\nserde = \"1.")));
     let text = state.read_with(&rig.cx, |s, _| s.text().to_string());
     let line = text.lines().find(|l| l.starts_with("serde = ")).unwrap().to_owned();
-    assert!(line.ends_with('"') && !line.contains("serd ") && line.len() > "serde = \"1.0.0\"".len() - 1, "{line}");
+    assert_eq!(line, "serde = \"1.0.228\"");
 
     // Inside the version, the versions of serde, newest first.
     let row = text.lines().position(|l| l.starts_with("serde = ")).unwrap() as u32;
@@ -158,7 +181,7 @@ fn typing_a_crate_name_offers_it_from_crates_io_with_its_latest_version(cx: &mut
     let s = state.clone();
     rig.until("the versions", move |cx| listed(&s, cx).first().is_some_and(|l| l.starts_with("1.")));
     let versions = listed(&state, &mut rig.cx);
-    assert!(versions[0].starts_with("1.0.") && versions.contains(&"1.0.0".to_owned()), "{versions:?}");
+    assert_eq!(versions, ["1.0.228", "1.0.227", "1.0.1", "1.0.0"]);
 }
 
 #[gpui_kit::test]
@@ -166,6 +189,7 @@ fn a_features_list_offers_the_features_of_its_crate(cx: &mut TestAppContext) {
     let manifest = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
 serde = { version = \"1.0\", features = [\"\"] }\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/lib.rs", b"")]);
+    seed(&rig, &hashed("crates-io-features", "serde\n1.0"), &["alloc", "derive", "rc", "serde_derive", "std"]);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let at = "serde = { version = \"1.0\", features = [\"".len() as u32;

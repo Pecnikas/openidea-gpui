@@ -273,6 +273,47 @@ pub async fn fs_create_file_bytes(host: &Host, window: &str, path: PathBuf, data
     .await
 }
 
+/// Creates the file `path` with `data` inside `window`'s project (its folder or a content root), with the folders
+/// it needs. Each folder is resolved before the next one is made, so a symlinked folder cannot lead the file out of
+/// the project. Fails when the file exists.
+#[command(trust = always)]
+pub async fn fs_create_project_file(host: &Host, window: &str, path: PathBuf, data: IpcBytes) -> IdeResult<()> {
+    let project = host.project(window)?;
+    let roots: Vec<PathBuf> = std::iter::once(project.root.clone())
+        .chain(project.content_roots())
+        .filter_map(|root| dunce::canonicalize(root).ok())
+        .collect();
+    host.blocking(move || {
+        let outside = || IdeError::invalid(format!("{}: outside the project", path.display()));
+        let lexical = path.is_absolute() && !path.components().any(|c| c == std::path::Component::ParentDir);
+        let parent = path.parent().filter(|_| lexical && path.file_name().is_some()).ok_or_else(outside)?;
+        let inside = |dir: &Path| -> IdeResult<()> {
+            let real = dunce::canonicalize(dir).map_err(|_| outside())?;
+            if inside_any_root(&real, &roots) { Ok(()) } else { Err(outside()) }
+        };
+        let mut missing = Vec::new();
+        let mut existing = parent;
+        while !existing.exists() {
+            missing.push(existing);
+            existing = existing.parent().ok_or_else(outside)?;
+        }
+        inside(existing)?;
+        for dir in missing.into_iter().rev() {
+            match std::fs::create_dir(dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => inside(dir)?,
+            }
+        }
+        // A new file is never opened through a symlink: `create_new` refuses any existing name.
+        ide_vfs::create_file_bytes(&path, &data)?;
+        if let Err(e) = project.with_backend_of(&path, |r| r.files_added(std::slice::from_ref(&path))) {
+            tracing::debug!("vcs files_added for {}: {e}", path.display());
+        }
+        Ok(())
+    })
+    .await
+}
+
 #[command(trust = always)]
 pub fn fs_create_dir(path: PathBuf) -> IdeResult<()> {
     ide_vfs::create_dir(&path)
@@ -467,7 +508,7 @@ pub(crate) fn inside_any_root(path: &Path, roots: &[PathBuf]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{fs_canonicalize, inside_any_root};
+    use super::{fs_canonicalize, fs_create_project_file, inside_any_root};
     use crate::{Host, HostConfig};
     use ide_core::error::ErrorKind;
     use std::path::{Path, PathBuf};
@@ -534,6 +575,37 @@ mod tests {
         // Unknown window with no open project is rejected.
         assert!(fs_canonicalize(&host, "other", inside).await.is_err());
     }
+
+    #[tokio::test]
+    async fn project_files_are_created_inside_the_project_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
+        let (root, outside) = (base.join("project"), base.join("outside"));
+        std::fs::create_dir_all(root.join("src/main")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
+        host.open_project("main", &root).unwrap();
+        let create = |path: PathBuf| fs_create_project_file(&host, "main", path, ide_core::IpcBytes(b"x".to_vec()));
+
+        let test = root.join("src/test/kotlin/shop/FooTest.kt");
+        create(test.clone()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&test).unwrap(), "x");
+        assert_eq!(create(test).await.unwrap_err().kind, ErrorKind::AlreadyExists);
+        assert_eq!(create(root.join("../outside/a.kt")).await.unwrap_err().kind, ErrorKind::InvalidInput);
+        assert_eq!(create(outside.join("a.kt")).await.unwrap_err().kind, ErrorKind::InvalidInput);
+
+        // A symlinked test root that leads out of the project gets no folder and no file.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, root.join("src/linked")).unwrap();
+            let err = create(root.join("src/linked/kotlin/shop/FooTest.kt")).await.unwrap_err();
+            assert_eq!(err.kind, ErrorKind::InvalidInput);
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+            std::os::unix::fs::symlink(outside.join("b.kt"), root.join("src/main/b.kt")).unwrap();
+            create(root.join("src/main/b.kt")).await.unwrap_err();
+            assert!(!outside.join("b.kt").exists());
+        }
+    }
 }
 
 ide_command::domain!(
@@ -545,6 +617,7 @@ ide_command::domain!(
     fs_create_dir,
     fs_create_file,
     fs_create_file_bytes,
+    fs_create_project_file,
     fs_delete,
     fs_delete_with_undo,
     fs_entry_kind,

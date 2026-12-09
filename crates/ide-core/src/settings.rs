@@ -80,6 +80,8 @@ pub struct Settings {
     pub scopes: Vec<NamedScope>,
     /// Appearance & Behavior › File Colors.
     pub file_colors: FileColorSettings,
+    /// Editor › TODO.
+    pub todo: TodoSettings,
     /// Database › Query Execution, Languages & Frameworks › SQL Resolution Scopes.
     pub database: DatabaseSettings,
     /// Settings › Settings Sync (global only, never synced itself).
@@ -988,6 +990,7 @@ impl Default for Settings {
             scopes: Vec::new(),
             json_schemas: Vec::new(),
             file_colors: FileColorSettings::default(),
+            todo: TodoSettings::default(),
             database: DatabaseSettings::default(),
             settings_sync: SettingsSyncSettings::default(),
             plugins: BTreeMap::new(),
@@ -1653,6 +1656,7 @@ pub struct LanguagesSettings {
     pub ruff: ExternalFormatterSettings,
     pub black: ExternalFormatterSettings,
     pub java: JavaSettings,
+    pub kotlin: KotlinSettings,
     pub ruby: RubySettings,
     pub markdown: MarkdownSettings,
     pub arduino: ArduinoSettings,
@@ -1687,6 +1691,7 @@ impl Default for LanguagesSettings {
                 ..ExternalFormatterSettings::default()
             },
             java: JavaSettings::default(),
+            kotlin: KotlinSettings::default(),
             ruby: RubySettings::default(),
             markdown: MarkdownSettings::default(),
             arduino: ArduinoSettings::default(),
@@ -2106,6 +2111,27 @@ pub struct JavaSettings {
     pub gradle: GradleSettings,
 }
 
+/// Build › Compiler › Kotlin Compiler. Gradle builds get it through an init script that sets the
+/// `compilerOptions` of every Kotlin compile task; empty values keep the build script's own.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KotlinSettings {
+    /// `-language-version` (`2.0`); empty = the build's.
+    pub language_version: String,
+    /// `-api-version` (`2.0`); empty = the build's.
+    pub api_version: String,
+    /// `-jvm-target` (`1.8`, `17`); empty = the build's.
+    pub jvm_target: String,
+    /// `-Werror`.
+    pub warnings_as_errors: bool,
+}
+
+impl KotlinSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Build Tools › Gradle.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
@@ -2121,6 +2147,11 @@ pub struct GradleSettings {
     pub user_home: String,
     /// IDEA's "Build and run using": who builds and launches an Application main.
     pub run_using: GradleRunUsing,
+    /// Offline work (`--offline`) for every Gradle run of the project, on top of the Gradle tool
+    /// window's own toggle.
+    pub offline: bool,
+    /// Build decoupled projects in parallel (`--parallel`).
+    pub parallel: bool,
 }
 
 /// IDEA's "Build and run using" for Gradle builds; IDEA defaults to Gradle.
@@ -3112,10 +3143,32 @@ mod gradle_settings_tests {
                 user_home: "/cache/gradle".into(),
                 run_using: GradleRunUsing::Ide,
                 linked_projects: Some(vec!["backend".into(), "../shared".into()]),
+                offline: true,
+                parallel: true,
             };
             let restored: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
             assert_eq!(restored.languages.java.gradle, settings.languages.java.gradle);
         }
+    }
+
+    #[test]
+    fn kotlin_compiler_settings_default_to_the_build_and_round_trip() {
+        // Settings written before the Kotlin Compiler page have no `languages.kotlin`.
+        let old: Settings = serde_json::from_str(r#"{"languages":{"java":{"jdk":"/jdk"}}}"#).unwrap();
+        assert!(old.languages.kotlin.is_default());
+        assert!(!old.languages.java.gradle.offline && !old.languages.java.gradle.parallel);
+        let mut settings = Settings::default();
+        settings.languages.kotlin = KotlinSettings {
+            language_version: "2.0".into(),
+            api_version: "1.9".into(),
+            jvm_target: "17".into(),
+            warnings_as_errors: true,
+        };
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["languages"]["kotlin"]["languageVersion"], "2.0");
+        assert_eq!(json["languages"]["kotlin"]["warningsAsErrors"], true);
+        let restored: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.languages.kotlin, settings.languages.kotlin);
     }
 }
 

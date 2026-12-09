@@ -134,6 +134,15 @@ pub(super) struct Prepared {
     pub(super) messages: Vec<String>,
 }
 
+/// What Undo of a rewrite needs: the repository, the branch that was rewritten and its tip before and after.
+#[derive(Clone)]
+struct Rewritten {
+    root: Option<PathBuf>,
+    branch: Option<String>,
+    before: String,
+    after: String,
+}
+
 struct Refusal {
     title: &'static str,
     body: String,
@@ -144,7 +153,7 @@ fn in_progress(op: &Option<String>) -> Option<&str> {
 }
 
 async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Option<String>> {
-    let patterns = host.global_settings.effective().vcs.git.protected_branches.clone();
+    let patterns = crate::backend::effective_settings(host, w).vcs.git.protected_branches;
     let protected: Vec<String> = vcs::vcs_branches(host, w, None)
         .await?
         .into_iter()
@@ -161,9 +170,10 @@ async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Op
         .map(|name| format!("The commit has already been pushed to protected branch '{name}'.")))
 }
 
-async fn head_of(host: &Host, w: &str) -> IdeResult<Option<String>> {
-    let query = LogQuery { limit: 1, ..Default::default() };
-    Ok(vcs::vcs_log(host, w, None, query).await?.into_iter().next().map(|c| c.id))
+/// The branch HEAD is on and the commit it points at.
+async fn head_of(host: &Host, w: &str) -> IdeResult<(Option<String>, Option<String>)> {
+    let info = vcs::vcs_branch_info(host, w, None).await?;
+    Ok((info.head, info.head_commit))
 }
 
 async fn history(host: &Host, w: &str, tip: &str, base: Option<&str>) -> IdeResult<Vec<Commit>> {
@@ -242,7 +252,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         branch: info.head,
         tip,
         pushed,
-        confirm_drop: host.global_settings.effective().vcs.confirmation.confirm_drop_commits,
+        confirm_drop: crate::backend::effective_settings(host, w).vcs.confirmation.confirm_drop_commits,
         messages,
     }))
 }
@@ -425,37 +435,43 @@ impl Git {
             return;
         }
         let base = prep.range.base.clone();
+        let (before, branch) = (prep.tip.clone(), prep.branch.clone());
+        let root = self.key.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             recheck(&host, &w, &prep).await?;
-            let before = head_of(&host, &w).await?;
             let sink = Channel::new(|_: String| {});
             let op = GitOperation::InteractiveRebase { base, entries: plan };
             vcs::vcs_operation(&host, &w, None, RequestId::next(), op, sink).await?;
-            Ok((before, head_of(&host, &w).await?))
+            let (on, after) = head_of(&host, &w).await?;
+            // Undo is offered only while the rebased branch is the one checked out.
+            Ok(after.filter(|_| on == branch).map(|after| Rewritten { root, branch, before, after }))
         });
-        self.exec(label, task, cx, move |this, (before, after), cx| this.done_with_undo(notice, before, after, cx));
+        self.exec(label, task, cx, move |this, rewritten, cx| this.done_with_undo(notice, rewritten, cx));
     }
 
-    /// The web's balloon of a rewrite: Undo goes back to the old HEAD while HEAD is still the new one.
-    fn done_with_undo(&self, text: String, before: Option<String>, after: Option<String>, cx: &mut Context<Self>) {
-        let (Some(before), Some(after), Ok(overlay)) =
-            (before, after, self.workspace.read_with(cx, |w, _| w.overlay().clone()))
+    /// The web's balloon of a rewrite: Undo goes back to the old HEAD while the branch is still at the new one.
+    fn done_with_undo(&self, text: String, rewritten: Option<Rewritten>, cx: &mut Context<Self>) {
+        let (Some(rewritten), Ok(overlay)) = (rewritten, self.workspace.read_with(cx, |w, _| w.overlay().clone()))
         else {
             return self.done(text, cx);
         };
         let git = cx.entity();
         let undo = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-            git.update(cx, |g, cx| g.restore_head(before.clone(), after.clone(), cx))
+            git.update(cx, |g, cx| g.restore_head(rewritten.clone(), cx))
         });
         overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Undo", undo)], cx));
     }
 
-    fn restore_head(&mut self, before: String, after: String, cx: &mut Context<Self>) {
+    fn restore_head(&mut self, rewritten: Rewritten, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
+        if self.key != rewritten.root {
+            return self.fail("The project's repository changed since; undo is no longer possible".into(), cx);
+        }
+        let Rewritten { branch, before, after, .. } = rewritten;
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            vcs::vcs_restore_head(&host, &w, None, before, after, None, None).await
+            vcs::vcs_restore_head(&host, &w, None, before, after, branch, None).await
         });
         self.exec("Undoing\u{2026}", task, cx, |this, (), cx| this.done("Undone".into(), cx));
     }

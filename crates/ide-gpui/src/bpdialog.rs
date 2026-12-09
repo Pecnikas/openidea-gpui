@@ -97,7 +97,7 @@ impl BreakpointsDialog {
             return;
         }
         let filters = self.filter_input.read(cx).value().to_string();
-        // The entry being edited may have been removed meanwhile: the form then adds it again.
+        // The entry being edited may have been removed meanwhile: the form then adds a new one.
         let editing =
             self.editing.take().filter(|id| self.breakpoints.read(cx).exceptions().iter().any(|e| &e.id == id));
         match editing {
