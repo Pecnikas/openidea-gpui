@@ -192,6 +192,8 @@ struct DocState {
     closed: bool,
     /// URI of a virtual document (no file behind it).
     uri: Option<String>,
+    /// Unix permission bits the file gets when a save creates it (a recovered file that no longer exists).
+    create_mode: Option<u32>,
 }
 
 impl DocState {
@@ -265,6 +267,24 @@ fn turned_binary(st: &DocState, loaded: &ide_vfs::LoadedText) -> IdeResult<bool>
         && !loaded.encoding.starts_with("utf-16")
         && ide_vfs::probe(&st.path)?.binary
         && !st.bytes_for_save(&st.doc).is_ok_and(|bytes| ide_vfs::looks_binary(&bytes)))
+}
+
+/// Creates the empty file `path` with the permission bits `mode` (on Unix), so the save that fills it keeps them:
+/// a recovered private file does not come back readable by everyone through the umask.
+fn create_with_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        options.mode(mode);
+        options.open(path)?.set_permissions(std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        options.open(path).map(drop)
+    }
 }
 
 fn disk_len(path: &Path) -> u64 {
@@ -625,6 +645,7 @@ impl Documents {
             external_writes: 0,
             clean_text,
             closed: false,
+            create_mode: None,
             uri: None,
         };
         let slot: Slot = Arc::new(Mutex::new(state));
@@ -660,7 +681,10 @@ impl Documents {
     /// Opens (or re-references) an empty buffer for a file that no longer exists, to put recovered unsaved
     /// text into. It starts in conflict with the disk as a file deleted under its buffer: an explicit save
     /// writes the file again, an automatic one does not. Fails when the file exists; open it then.
-    pub fn open_missing(&self, path: &Path) -> IdeResult<DocumentInfo> {
+    ///
+    /// `mode`: the permission bits the file had (Unix); the save that creates it again gives it those, or owner-only
+    /// access when they are not known.
+    pub fn open_missing(&self, path: &Path, mode: Option<u32>) -> IdeResult<DocumentInfo> {
         let _operation = self.operations.lock();
         if let Some(info) = self.reopen(path) {
             return Ok(info);
@@ -712,6 +736,7 @@ impl Documents {
             external_writes: 0,
             clean_text: None,
             closed: false,
+            create_mode: Some(mode.unwrap_or(0o600) & 0o7777),
             uri: None,
         };
         let slot: Slot = Arc::new(Mutex::new(state));
@@ -783,6 +808,7 @@ impl Documents {
             external_writes: 0,
             clean_text: None,
             closed: false,
+            create_mode: None,
             uri: Some(uri.to_owned()),
         };
         let slot: Slot = Arc::new(Mutex::new(state));
@@ -846,6 +872,7 @@ impl Documents {
             external_writes: 0,
             clean_text: None,
             closed: false,
+            create_mode: None,
             uri: Some(key.to_string_lossy().into_owned()),
         };
         let slot: Slot = Arc::new(Mutex::new(state));
@@ -1171,6 +1198,11 @@ impl Documents {
                 std::fs::create_dir_all(parent)?;
             }
             let text = st.doc.text_for_save();
+            if let Some(mode) = st.create_mode.take()
+                && !st.path.exists()
+            {
+                create_with_mode(&st.path, mode)?;
+            }
             let mtime = if st.native_to_ascii {
                 ide_vfs::save_properties_text(&st.path, &text)?
             } else {

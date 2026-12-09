@@ -3631,8 +3631,12 @@ mod format_tests {
 }
 
 enum DocOp {
-    /// The path, and whether it is a recovered file that no longer exists.
-    Open(PathBuf, bool, futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>),
+    /// The path, and for a recovered file that no longer exists the permission bits it had (`Some(None)`: unknown).
+    Open(
+        PathBuf,
+        Option<Option<u32>>,
+        futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>,
+    ),
     Close(DocId),
 }
 
@@ -3910,10 +3914,10 @@ impl EditorArea {
                 match op {
                     DocOp::Open(path, missing, reply) => {
                         let uri = path.to_string_lossy().into_owned();
-                        let opened = if missing {
+                        let opened = if let Some(mode) = missing {
                             match host.project(&w) {
                                 Ok(project) => host
-                                    .blocking(move || project.documents.open_missing(&path))
+                                    .blocking(move || project.documents.open_missing(&path, mode))
                                     .await
                                     .map(|info| (info, false, Library::default())),
                                 Err(e) => Err(e),
@@ -4692,7 +4696,7 @@ impl EditorArea {
             return self.changed(cx);
         }
         let (reply, answer) = futures::channel::oneshot::channel();
-        let missing = self.recovered.contains_key(&path) && !path.exists();
+        let missing = self.recovered.get(&path).filter(|_| !path.exists()).map(|found| found.entry.mode);
         self.docs.push(DocOp::Open(path.clone(), missing, reply));
         cx.spawn_in(window, async move |this, cx| {
             let opened = answer.await.unwrap_or_else(|_| Err(ide_core::IdeError::cancelled()));
