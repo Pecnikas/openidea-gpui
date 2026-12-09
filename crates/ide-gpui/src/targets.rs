@@ -1668,9 +1668,12 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     d.join("pom.xml").exists() || d.join("build.gradle").exists() || d.join("build.gradle.kts").exists()
                 })?;
                 let class = target.path.first()?;
-                // A Kotest spec runs as a class; Kotest itself picks the tests from `kotest_filter_*`.
+                // A Kotest spec runs as a class; Kotest itself picks the tests from `kotest_filter_*`. A JUnit class
+                // beside a spec in the same file stays a JUnit one.
                 let source = rel.ends_with(".kt").then(|| std::fs::read_to_string(file).ok()).flatten();
-                let spec = source.is_some_and(|t| t.contains("io.kotest") && !kotest(&t).is_empty());
+                let spec = source.is_some_and(|t| {
+                    t.contains("io.kotest") && kotest(&t).iter().any(|k| k.path.first() == Some(class))
+                });
                 if spec {
                     env.insert("kotest_filter_specs".to_owned(), class.clone());
                     if target.path.len() > 1 {
@@ -2279,6 +2282,26 @@ class OrderSpec : BehaviorSpec({
         let spec = config(&found[0], &file, "src/test/kotlin/shop/CartSpec.kt").unwrap();
         assert_eq!(spec.args, ["test", "--tests", "shop.CartSpec"]);
         assert!(!spec.env.contains_key("kotest_filter_tests"));
+    }
+
+    #[test]
+    fn a_junit_class_beside_a_kotest_spec_runs_only_its_method() {
+        let text = "package shop\n\nimport io.kotest.core.spec.style.FunSpec\nimport org.junit.jupiter.api.Test\n\nclass PriceTest {\n    @Test\n    fun adds() {}\n\n    @Test\n    fun subtracts() {}\n}\n\nclass CartSpec : FunSpec({\n    test(\"empty\") {}\n})\n";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("build.gradle.kts"), "").unwrap();
+        let rel = "src/test/kotlin/shop/PriceTest.kt";
+        let file = dir.path().join(rel);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        let found = find(rel, text);
+        let adds = found.iter().find(|t| t.path == ["shop.PriceTest", "adds"]).expect("adds");
+        let c = config(adds, &file, rel).unwrap();
+        assert_eq!(c.args, ["test", "--tests", "shop.PriceTest.adds"]);
+        assert!(c.env.is_empty(), "{:?}", c.env);
+        let spec = found.iter().find(|t| t.path == ["shop.CartSpec", "empty"]).expect("the spec's test");
+        let c = config(spec, &file, rel).unwrap();
+        assert_eq!(c.args, ["test", "--tests", "shop.CartSpec"]);
+        assert_eq!(c.env["kotest_filter_tests"], "empty( -- *)?");
     }
 
     #[test]
