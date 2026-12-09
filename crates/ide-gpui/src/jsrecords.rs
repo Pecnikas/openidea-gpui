@@ -1,6 +1,7 @@
 //! node:test, Mocha and Jasmine results: the reporter and hooks in `data/` (from the web version), loaded
 //! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`, web `records.ts`). The test
-//! tree reads the records; the console hides them.
+//! tree reads the records; the console hides them. Jest and Vitest print their own JSON report instead
+//! ([`ReportParser`]).
 
 use crate::links::FileTarget;
 use crate::testtree::{Event, LineParser, Status};
@@ -108,18 +109,156 @@ impl LineParser for RecordsParser {
     }
 }
 
+/// Starts the one-line JSON report Jest (`--json`) prints on stdout.
+pub const JEST_REPORT: &str = "{\"numFailedTestSuites\":";
+/// Starts the one-line JSON report Vitest (`--reporter=json`) prints on stdout.
+pub const VITEST_REPORT: &str = "{\"numTotalTestSuites\":";
+
+/// Jest's and Vitest's results from their JSON report, which has the same shape in both: a file's tests with their
+/// describe chain, status, duration, failure messages and (Jest's `--testLocationInResults`) declaration.
+/// Paths are relative to the run's folder, as the runners print them and take them back. The tests a name filter
+/// (`-t`) left out are in the report as skipped: they are left out of the tree.
+#[derive(Default)]
+pub struct ReportParser {
+    cwd: String,
+    selected: Option<regex::Regex>,
+}
+
+#[derive(serde::Deserialize)]
+struct Report {
+    #[serde(rename = "testResults", default)]
+    files: Vec<FileReport>,
+}
+
+#[derive(serde::Deserialize)]
+struct FileReport {
+    name: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    message: String,
+    #[serde(rename = "assertionResults", default)]
+    tests: Vec<TestReport>,
+}
+
+#[derive(serde::Deserialize)]
+struct TestReport {
+    #[serde(rename = "ancestorTitles", default)]
+    ancestors: Vec<String>,
+    title: String,
+    status: String,
+    duration: Option<f64>,
+    #[serde(rename = "failureMessages", default)]
+    failures: Vec<String>,
+    location: Option<Declared>,
+}
+
+#[derive(serde::Deserialize)]
+struct Declared {
+    line: u32,
+    column: Option<u32>,
+}
+
+/// Where in `file` (absolute, as the report names it) a failure's stack first is: `…/a.test.js:21:49`.
+fn failure_at(messages: &[String], file: &str) -> Option<(u32, u32)> {
+    let at = format!("{file}:");
+    messages.iter().find_map(|m| {
+        m.match_indices(&at).find_map(|(i, _)| {
+            let mut numbers = m[i + at.len()..].splitn(3, |c: char| !c.is_ascii_digit());
+            Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+        })
+    })
+}
+
+impl ReportParser {
+    /// `name_filter` is the run's `-t`, matched against a test's describe chain and name, space separated.
+    pub fn new(name_filter: Option<&str>) -> Self {
+        let selected = name_filter.and_then(|f| regex::RegexBuilder::new(f).case_insensitive(true).build().ok());
+        Self { cwd: String::new(), selected }
+    }
+
+    fn relative(&self, file: &str) -> String {
+        let file = file.replace('\\', "/");
+        let cwd = self.cwd.replace('\\', "/");
+        let cwd = cwd.trim_end_matches('/');
+        match file.strip_prefix(cwd).and_then(|r| r.strip_prefix('/')) {
+            Some(rel) if !cwd.is_empty() => rel.to_owned(),
+            _ => file,
+        }
+    }
+}
+
+impl LineParser for ReportParser {
+    fn set_cwd(&mut self, cwd: &str) {
+        self.cwd = cwd.to_owned();
+    }
+
+    fn feed(&mut self, line: &str) -> Vec<Event> {
+        let Some(at) = line.find(JEST_REPORT).or_else(|| line.find(VITEST_REPORT)) else { return Vec::new() };
+        let Ok(report) = serde_json::from_str::<Report>(&line[at..]) else { return Vec::new() };
+        let mut events = Vec::new();
+        for f in report.files {
+            let file = self.relative(&f.name);
+            if f.tests.is_empty() && f.status == "failed" {
+                // The file failed to run (a syntax error, a failing import): it is the failed node.
+                let path = vec![file.clone()];
+                events.push(Event::Result { path: path.clone(), status: Status::Failed, ms: None });
+                for text in f.message.lines() {
+                    events.push(Event::Output { path: path.clone(), line: text.to_owned() });
+                }
+            }
+            for t in f.tests {
+                let path: Vec<String> =
+                    std::iter::once(file.clone()).chain(t.ancestors).chain(std::iter::once(t.title)).collect();
+                let status = match t.status.as_str() {
+                    "passed" => Status::Passed,
+                    "failed" => Status::Failed,
+                    _ => Status::Skipped,
+                };
+                let full_name = path[1..].join(" ");
+                if status == Status::Skipped && self.selected.as_ref().is_some_and(|r| !r.is_match(&full_name)) {
+                    continue;
+                }
+                events.push(Event::Result { path: path.clone(), status, ms: t.duration });
+                let failed_at = failure_at(&t.failures, &f.name).filter(|_| status == Status::Failed);
+                let at = failed_at.or_else(|| t.location.as_ref().map(|l| (l.line, l.column.unwrap_or(1))));
+                if let Some((line, col)) = at {
+                    let target = FileTarget { path: file.clone(), line: Some(line), col: Some(col), by_name: false };
+                    events.push(Event::Location { path: path.clone(), target });
+                }
+                for text in t.failures.iter().flat_map(|m| m.lines()) {
+                    events.push(Event::Output { path: path.clone(), line: text.to_owned() });
+                }
+            }
+        }
+        events
+    }
+}
+
 /// The console side: what a run prints, without the records (from the mark to the end of its line; Jasmine's
 /// progress dots share a line with them). A chunk may end inside a record, or inside the mark.
-#[derive(Default)]
 pub struct RecordFilter {
+    mark: &'static str,
     held: String,
 }
 
+impl Default for RecordFilter {
+    fn default() -> Self {
+        Self { mark: MARK, held: String::new() }
+    }
+}
+
 impl RecordFilter {
+    /// Hides the lines from `mark` on: Jest's or Vitest's JSON report ([`JEST_REPORT`], [`VITEST_REPORT`]).
+    pub fn with_mark(mark: &'static str) -> Self {
+        Self { mark, held: String::new() }
+    }
+
     pub fn filter(&mut self, text: &str) -> String {
         let mut rest = std::mem::take(&mut self.held) + text;
         let mut out = String::new();
-        while let Some(at) = rest.find(MARK) {
+        let mark = self.mark;
+        while let Some(at) = rest.find(mark) {
             out.push_str(&rest[..at]);
             match rest[at..].find('\n') {
                 Some(end) => rest = rest[at + end + 1..].to_owned(),
@@ -129,10 +268,10 @@ impl RecordFilter {
                 }
             }
         }
-        let start = (1..MARK.len().min(rest.len() + 1))
+        let start = (1..mark.len().min(rest.len() + 1))
             .rev()
             .map(|n| rest.len() - n)
-            .find(|&i| rest.is_char_boundary(i) && MARK.starts_with(&rest[i..]))
+            .find(|&i| rest.is_char_boundary(i) && mark.starts_with(&rest[i..]))
             .unwrap_or(rest.len());
         out.push_str(&rest[..start]);
         self.held = rest[start..].to_owned();
@@ -142,7 +281,7 @@ impl RecordFilter {
     /// What is held back when the run ends: the start of a line that turned out not to be a record.
     pub fn finish(&mut self) -> String {
         let held = std::mem::take(&mut self.held);
-        if held.starts_with(MARK) { String::new() } else { held }
+        if held.starts_with(self.mark) { String::new() } else { held }
     }
 }
 
@@ -167,6 +306,76 @@ mod tests {
         assert_eq!(output, ["AssertionError: 1 !== 2", "    at x"]);
         assert!(RecordsParser.feed("  ✔ counts received stock (0.6ms)").is_empty());
         assert!(RecordsParser.feed("@@openidea:test@@{not json").is_empty());
+    }
+
+    fn kinds(events: &[Event]) -> Vec<String> {
+        events
+            .iter()
+            .map(|e| match e {
+                Event::Result { path, status, ms } => format!("result {} {status:?} {ms:?}", path.join(" > ")),
+                Event::Location { path, target } => {
+                    format!("at {} {}:{:?}:{:?}", path.join(" > "), target.path, target.line, target.col)
+                }
+                Event::Output { path, line } => format!("out {}: {line}", path.join(" > ")),
+                Event::Summary { .. } => "summary".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn jests_json_report_gives_the_tests_durations_failures_and_where_they_failed() {
+        // Trimmed from `jest --json --testLocationInResults` on fixtures/js-app.
+        let line = r#"{"numFailedTestSuites":1,"numFailedTests":1,"testResults":[{"assertionResults":[{"ancestorTitles":["Ledger"],"duration":4,"failureMessages":[],"fullName":"Ledger sums the entries","location":{"column":3,"line":5},"status":"passed","title":"sums the entries"},{"ancestorTitles":["Ledger","formatting"],"duration":1,"failureMessages":["Error: expect(received).toBe(expected)\n\nExpected: 2\nReceived: 1\n    at Object.toBe (/w/js-app/node_modules/x.js:1:1)\n    at Object.toBe (/w/js-app/test/ledger.test.js:21:49)"],"location":{"column":5,"line":20},"status":"failed","title":"fails on request"},{"ancestorTitles":[],"duration":null,"failureMessages":[],"status":"pending","title":"later"}],"message":"","name":"/w/js-app/test/ledger.test.js","status":"failed"},{"assertionResults":[],"message":"SyntaxError: Unexpected token","name":"/w/js-app/test/broken.test.js","status":"failed"}]}"#;
+        let mut parser = ReportParser::default();
+        parser.set_cwd("/w/js-app/");
+        assert!(parser.feed("PASS test/ledger.test.js").is_empty());
+        let file = "test/ledger.test.js";
+        assert_eq!(
+            kinds(&parser.feed(line)),
+            [
+                format!("result {file} > Ledger > sums the entries Passed Some(4.0)"),
+                format!("at {file} > Ledger > sums the entries {file}:Some(5):Some(3)"),
+                format!("result {file} > Ledger > formatting > fails on request Failed Some(1.0)"),
+                format!("at {file} > Ledger > formatting > fails on request {file}:Some(21):Some(49)"),
+                format!("out {file} > Ledger > formatting > fails on request: Error: expect(received).toBe(expected)"),
+                format!("out {file} > Ledger > formatting > fails on request: "),
+                format!("out {file} > Ledger > formatting > fails on request: Expected: 2"),
+                format!("out {file} > Ledger > formatting > fails on request: Received: 1"),
+                format!(
+                    "out {file} > Ledger > formatting > fails on request:     at Object.toBe (/w/js-app/node_modules/x.js:1:1)"
+                ),
+                format!(
+                    "out {file} > Ledger > formatting > fails on request:     at Object.toBe (/w/js-app/test/ledger.test.js:21:49)"
+                ),
+                format!("result {file} > later Skipped None"),
+                "result test/broken.test.js Failed None".into(),
+                "out test/broken.test.js: SyntaxError: Unexpected token".into(),
+            ]
+        );
+    }
+
+    #[test]
+    fn vitests_json_report_reads_like_jests_and_its_line_is_hidden_from_the_console() {
+        // Trimmed from `vitest run --reporter=default --reporter=json` (Vitest 3): no declarations without
+        // `includeTaskLocation`, the failure's frame without `Object.` in front.
+        let line = r#"{"numTotalTestSuites":3,"numPassedTestSuites":0,"testResults":[{"assertionResults":[{"ancestorTitles":["Stock","shipping"],"fullName":"Stock shipping fails on request","status":"failed","title":"fails on request","duration":4.8,"failureMessages":["AssertionError: expected 1 to be 2 // Object.is equality\n    at /w/app/packages/stock/test/stock.test.js:20:60"],"meta":{}}],"startTime":1,"endTime":2,"status":"failed","message":"","name":"/w/app/packages/stock/test/stock.test.js"}]}"#;
+        let mut parser = ReportParser::default();
+        parser.set_cwd("/w/app/packages/stock");
+        let events = kinds(&parser.feed(line));
+        let test = "test/stock.test.js > Stock > shipping > fails on request";
+        assert_eq!(events[0], format!("result {test} Failed Some(4.8)"));
+        assert_eq!(events[1], format!("at {test} test/stock.test.js:Some(20):Some(60)"));
+        assert_eq!(events[2], format!("out {test}: AssertionError: expected 1 to be 2 // Object.is equality"));
+
+        let skipped = r#"{"numTotalTestSuites":1,"testResults":[{"assertionResults":[{"ancestorTitles":["Stock"],"title":"receives goods","status":"skipped","failureMessages":[]},{"ancestorTitles":["Stock"],"title":"waits","status":"skipped","failureMessages":[]}],"status":"passed","message":"","name":"/w/app/packages/stock/test/stock.test.js"}]}"#;
+        let mut parser = ReportParser::new(Some("^(?:Stock waits)$"));
+        parser.set_cwd("/w/app/packages/stock");
+        assert_eq!(kinds(&parser.feed(skipped)), ["result test/stock.test.js > Stock > waits Skipped None"]);
+
+        let mut f = RecordFilter::with_mark(VITEST_REPORT);
+        let printed = format!(" Tests  1 failed | 3 passed (4)\n{line}\n");
+        let shown: String = printed.as_bytes().chunks(9).map(|c| f.filter(std::str::from_utf8(c).unwrap())).collect();
+        assert_eq!(shown + &f.finish(), " Tests  1 failed | 3 passed (4)\n");
     }
 
     #[test]
