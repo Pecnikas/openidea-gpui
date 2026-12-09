@@ -1,12 +1,13 @@
 //! One process per data folder: a second launch hands its folders and files to the running process and exits.
 //!
-//! The first process holds `instance-<key>.lock` for its whole life (the OS drops it however the process ends)
-//! and listens on `instance-<key>.sock` next to it. A launch that cannot take the lock connects to the socket, sends its
-//! arguments and waits for the answer that they were taken.
+//! The first process holds `instance-<key>.lock` for its whole life (the OS drops it however the process ends),
+//! listens on `instance-<key>.sock` next to it (in the runtime folder when that path is too long) and writes the
+//! socket's path into the lock file. A launch that cannot take the lock connects to the socket written there, sends
+//! its arguments and waits for the answer that they were taken.
 
 use std::io::{Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -21,6 +22,8 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// `sun_path` holds 104 bytes on macOS (108 on Linux), the NUL included.
 const SUN_PATH_LIMIT: usize = 100;
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// The largest hand-off read: the hello line and a few thousand paths.
+const REQUEST_LIMIT: u64 = 1 << 20;
 
 pub enum Claim {
     /// This process is the first: arguments of later launches arrive through `Primary::serve`.
@@ -40,6 +43,11 @@ pub struct Primary {
 /// One pair per executable: a development build started from a terminal does not hand its folders to the
 /// installed app that shares the data folder.
 fn paths(dir: &Path) -> (PathBuf, PathBuf) {
+    paths_in(dir, || std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()))
+}
+
+/// `runtime` is the folder for a socket whose path in `dir` is too long; the system temp folder without one.
+fn paths_in(dir: &Path, runtime: impl FnOnce() -> Option<PathBuf>) -> (PathBuf, PathBuf) {
     let exe = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).unwrap_or_default();
     let key = format!("{:08x}", crate::recovery::hash(&exe.to_string_lossy()) as u32);
     let sock = format!("instance-{key}.sock");
@@ -49,8 +57,7 @@ fn paths(dir: &Path) -> (PathBuf, PathBuf) {
     }
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute());
-    let base = base.unwrap_or_else(std::env::temp_dir);
+    let base = runtime().unwrap_or_else(std::env::temp_dir);
     (dir.join(format!("instance-{key}.lock")), base.join(format!("openidea-gpui-{uid}")).join(sock))
 }
 
@@ -72,8 +79,11 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
     if std::env::var_os(ENV_NEW_INSTANCE).is_some() {
         return Claim::Alone;
     }
+    claim_at(dir, paths(dir), args)
+}
+
+fn claim_at(dir: &Path, (lock, socket): (PathBuf, PathBuf), args: &[PathBuf]) -> Claim {
     let made = std::fs::create_dir_all(dir);
-    let (lock, socket) = paths(dir);
     let file = made.and_then(|()| std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock));
     let file = match file {
         Ok(file) => file,
@@ -90,20 +100,33 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
         Ok(()) => {
             std::fs::remove_file(&socket).ok();
             match UnixListener::bind(&socket) {
-                Ok(listener) => Claim::Primary(Primary { _lock: file, listener, socket }),
+                Ok(listener) => {
+                    // Only this user may connect, whatever the umask or the folder's group allows.
+                    use std::os::unix::fs::PermissionsExt as _;
+                    if let Err(e) = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)) {
+                        tracing::warn!("single instance: {}: {e}", socket.display());
+                    }
+                    // A later launch may pick another runtime folder (an ssh shell has its own): it reads this one.
+                    if let Err(e) = file.set_len(0).and_then(|()| (&file).write_all(socket.as_os_str().as_bytes())) {
+                        tracing::warn!("single instance: {}: {e}", lock.display());
+                    }
+                    Claim::Primary(Primary { _lock: file, listener, socket })
+                }
                 Err(e) => {
                     tracing::warn!("single instance: {}: {e}", socket.display());
                     Claim::Alone
                 }
             }
         }
-        Err(std::fs::TryLockError::WouldBlock) => match forward(&socket, args) {
-            Ok(()) => Claim::Forwarded,
-            Err(e) => {
-                tracing::warn!("single instance: the running process did not take the arguments: {e}");
-                Claim::Alone
+        Err(std::fs::TryLockError::WouldBlock) => {
+            match forward(|| recorded(dir, &lock).unwrap_or(socket.clone()), args) {
+                Ok(()) => Claim::Forwarded,
+                Err(e) => {
+                    tracing::warn!("single instance: the running process did not take the arguments: {e}");
+                    Claim::Alone
+                }
             }
-        },
+        }
         Err(std::fs::TryLockError::Error(e)) => {
             tracing::warn!("single instance: {}: {e}", lock.display());
             Claim::Alone
@@ -111,10 +134,18 @@ pub fn claim(dir: &Path, args: &[PathBuf]) -> Claim {
     }
 }
 
-fn forward(socket: &Path, args: &[PathBuf]) -> std::io::Result<()> {
+/// The socket the process holding `lock` listens on, as it wrote it: in `dir` or a private folder of this user.
+fn recorded(dir: &Path, lock: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(lock).ok().filter(|b| !b.is_empty())?;
+    let socket = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    let parent = socket.parent().filter(|_| socket.is_absolute())?;
+    (parent == dir || private_dir(parent).is_ok()).then_some(socket)
+}
+
+fn forward(socket: impl Fn() -> PathBuf, args: &[PathBuf]) -> std::io::Result<()> {
     let end = Instant::now() + CONNECT_LIMIT;
     let mut stream = loop {
-        match UnixStream::connect(socket) {
+        match UnixStream::connect(socket()) {
             Ok(stream) => break stream,
             // The first process holds the lock but may not listen yet.
             Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
@@ -127,6 +158,52 @@ fn forward(socket: &Path, args: &[PathBuf]) -> std::io::Result<()> {
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer)?;
     if answer == TAKEN { Ok(()) } else { Err(std::io::Error::other("no answer")) }
+}
+
+/// The request of one launch: at most [`REQUEST_LIMIT`] bytes within [`ANSWER_LIMIT`] in all, else `None`.
+fn read_request(stream: &mut UnixStream) -> Option<Vec<u8>> {
+    let end = Instant::now() + ANSWER_LIMIT;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        stream.set_read_timeout(Some(left)).ok()?;
+        let n = stream.read(&mut chunk).ok()?;
+        if n == 0 {
+            return Some(bytes);
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        // Anything that is not a hand-off is dropped as soon as that shows.
+        let head = bytes.len().min(HELLO.len());
+        if bytes.len() as u64 > REQUEST_LIMIT || bytes[..head] != HELLO[..head] {
+            return None;
+        }
+    }
+}
+
+/// Whether the process at the other end of `stream` runs as this user.
+fn same_user(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let fd = stream.as_raw_fd();
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
+    #[cfg(target_os = "linux")]
+    {
+        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: `cred` and `len` are valid for writes of the sizes given; `fd` is an open socket.
+        let ok =
+            unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &raw mut len) }
+                == 0;
+        ok && cred.uid == me
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let (mut uid, mut gid) = (0, 0);
+        // SAFETY: `uid` and `gid` are valid for writes; `fd` is an open socket.
+        let ok = unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0;
+        ok && uid == me
+    }
 }
 
 /// The hello line, then each argument followed by a NUL: a path holds any byte but NUL.
@@ -146,9 +223,9 @@ fn decode(bytes: &[u8]) -> Option<Vec<PathBuf>> {
 }
 
 impl Primary {
-    /// Calls `take` on a thread of its own with the arguments of every later launch; the launch exits once
-    /// `take` returned.
-    pub fn serve(self, take: impl Fn(Vec<PathBuf>) + Send + 'static) {
+    /// Calls `take` on a thread of its own with the arguments of every later launch of this user; the launch
+    /// exits once `take` returned `true` (accepted), and opens its own window when it returned `false`.
+    pub fn serve(self, take: impl Fn(Vec<PathBuf>) -> bool + Send + 'static) {
         let Primary { _lock: lock, listener, .. } = self;
         std::thread::Builder::new()
             .name("single-instance".into())
@@ -157,13 +234,13 @@ impl Primary {
                 let _lock = lock;
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { continue };
-                    stream.set_read_timeout(Some(ANSWER_LIMIT)).ok();
-                    let mut bytes = Vec::new();
-                    if stream.read_to_end(&mut bytes).is_err() {
+                    if !same_user(&stream) {
                         continue;
                     }
-                    if let Some(args) = decode(&bytes) {
-                        take(args);
+                    let Some(bytes) = read_request(&mut stream) else { continue };
+                    if let Some(args) = decode(&bytes)
+                        && take(args)
+                    {
                         stream.write_all(TAKEN).ok();
                     }
                 }
@@ -202,9 +279,51 @@ mod tests {
         let first = primary(claim(&long, &[]));
         assert!(first.socket().as_os_str().len() < 104);
         let (tx, rx) = std::sync::mpsc::channel();
-        first.serve(move |args| tx.send(args).unwrap());
+        first.serve(move |args| tx.send(args).is_ok());
         assert!(matches!(claim(&long, &[PathBuf::from("/p")]), Claim::Forwarded));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![PathBuf::from("/p")]);
+    }
+
+    #[test]
+    fn a_launch_with_another_runtime_folder_still_finds_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("a".repeat(120));
+        let (one, two) = (dir.path().join("run-1"), dir.path().join("run-2"));
+        let first = primary(claim_at(&long, paths_in(&long, || Some(one.clone())), &[]));
+        assert!(first.socket().starts_with(&one));
+        let (tx, rx) = std::sync::mpsc::channel();
+        first.serve(move |args| tx.send(args).is_ok());
+        let second = claim_at(&long, paths_in(&long, || Some(two.clone())), &[PathBuf::from("/p")]);
+        assert!(matches!(second, Claim::Forwarded));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![PathBuf::from("/p")]);
+    }
+
+    #[test]
+    fn a_launch_the_first_process_cannot_take_opens_its_own_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = primary(claim(dir.path(), &[]));
+        first.serve(|_| false);
+        assert!(matches!(claim(dir.path(), &[PathBuf::from("/p")]), Claim::Alone));
+    }
+
+    #[test]
+    fn a_request_that_is_not_a_hand_off_is_dropped_without_reading_it_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = primary(claim(dir.path(), &[]));
+        let socket = first.socket().to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        first.serve(move |args| tx.send(args).is_ok());
+        let mut other = UnixStream::connect(&socket).unwrap();
+        other.write_all(b"GET / HTTP/1.1\r\n").unwrap();
+        // The server closed it: a later write fails, or the read ends with nothing.
+        let mut answer = Vec::new();
+        other.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let _ = other.read_to_end(&mut answer);
+        assert!(answer.is_empty());
+        assert!(matches!(claim(dir.path(), &[PathBuf::from("/p")]), Claim::Forwarded), "the next launch is served");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![PathBuf::from("/p")]);
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
@@ -226,7 +345,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first = primary(claim(dir.path(), &[]));
         let (tx, rx) = std::sync::mpsc::channel();
-        first.serve(move |args| tx.send(args).unwrap());
+        first.serve(move |args| tx.send(args).is_ok());
         let args = vec![PathBuf::from("/one"), PathBuf::from("/two/file.rs")];
         assert!(matches!(claim(dir.path(), &args), Claim::Forwarded));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), args);
@@ -243,7 +362,7 @@ mod tests {
         assert!(paths(dir.path()).1.exists(), "the file stays, as after a crash");
         let again = primary(claim(dir.path(), &[]));
         let (tx, rx) = std::sync::mpsc::channel();
-        again.serve(move |args| tx.send(args).unwrap());
+        again.serve(move |args| tx.send(args).is_ok());
         assert!(matches!(claim(dir.path(), &[PathBuf::from("/p")]), Claim::Forwarded));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), vec![PathBuf::from("/p")]);
     }

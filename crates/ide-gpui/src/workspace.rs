@@ -822,6 +822,7 @@ impl Workspace {
                 this.gfx.activation(window, cx);
                 this.schedule_mcp_report(window, cx);
                 if window.is_window_active() {
+                    this.sync_mode_menus(cx);
                     this.sync_from_disk(cx);
                 } else {
                     this.save_session(cx);
@@ -1042,8 +1043,10 @@ impl Workspace {
         };
         crate::modes::set_assistant(assistant.enabled);
         crate::vim::install(cx);
-        this._subscriptions.push(cx.observe_keystrokes(|this, event, _, cx| {
-            let Some(action) = event.action.as_ref() else { return };
+        // Every window hears every keystroke: the assistant shows only those typed in its own window.
+        let own = window.window_handle();
+        this._subscriptions.push(cx.observe_keystrokes(move |this, event, window, cx| {
+            let Some(action) = event.action.as_ref().filter(|_| window.window_handle() == own) else { return };
             let keystroke = crate::ctxmenu::keystroke_label(&event.keystroke);
             this.present(action.as_ref(), Some(keystroke), cx);
         }));
@@ -3705,11 +3708,45 @@ impl Workspace {
             return window.defer(cx, move |_, cx| Workspace::show(handle, &other, file, cx));
         }
         let this = cx.entity();
-        self.guard_unsaved(
-            move |window, cx| this.update(cx, |this, cx| this.load_project(root, file, window, cx)),
-            window,
-            cx,
-        );
+        let consoles = self.consoles_with_sql(cx);
+        if consoles == 0 {
+            return self.guard_unsaved(
+                move |window, cx| this.update(cx, |this, cx| this.load_project(root, file, window, cx)),
+                window,
+                cx,
+            );
+        }
+        // A query console closes with its project and keeps no file: its SQL would go without a word.
+        let prompt = Prompt {
+            title: format!("Close {consoles} query console{} with SQL?", if consoles == 1 { "" } else { "s" }),
+            body: "The SQL typed in them is lost when another project opens.".into(),
+            input: None,
+            choices: vec![
+                Choice::new("Open Project", move |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        let then = cx.entity();
+                        this.guard_unsaved(
+                            move |window, cx| then.update(cx, |this, cx| this.load_project(root, file, window, cx)),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// The open query consoles that hold SQL.
+    pub fn consoles_with_sql(&self, cx: &App) -> usize {
+        let editors = self.editors.read(cx);
+        let consoles = editors.extra_keys().into_iter().filter(|k| k.starts_with("db-console-"));
+        consoles
+            .filter_map(|k| editors.extra(&k)?.downcast::<crate::db::Console>().ok())
+            .filter(|c| c.read(cx).has_text(cx))
+            .count()
     }
 
     pub fn load_project(&mut self, root: PathBuf, file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
@@ -3841,18 +3878,25 @@ impl Workspace {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Trust Project: the root is trusted; the window leaves Restricted Mode once every attached project is too.
     pub fn trust_project(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
         let task = self.backend.call(cx, {
             let root = root.clone();
-            move |host, _| async move { ops::project::project_trust_set(&host, root, true, false).await }
+            move |host, w| async move {
+                ops::project::project_trust_set(&host, root, true, false).await?;
+                Ok(window_trusted(&host, &w))
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(()) => {
+                Ok(trusted) => {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
-                        p.trusted = true;
+                        p.trusted = trusted;
+                    }
+                    if !trusted {
+                        this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
                     // The build model is read for a trusted project only.
                     this.gradle.update(cx, |g, cx| g.trusted(cx));
@@ -3904,15 +3948,21 @@ impl Workspace {
     pub fn decide_trust(&mut self, root: PathBuf, decision: crate::trust::Decision, cx: &mut Context<Self>) {
         let task = self.backend.call(cx, {
             let root = root.clone();
-            move |host, _| async move { crate::trust::decide(&host, &root, decision).await }
+            move |host, w| async move {
+                crate::trust::decide(&host, &root, decision).await?;
+                Ok(window_trusted(&host, &w))
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(()) => {
+                Ok(trusted) => {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
-                        p.trusted = decision != crate::trust::Decision::Restricted;
+                        p.trusted = trusted;
                         p.banner_dismissed = false;
+                    }
+                    if !trusted && decision != crate::trust::Decision::Restricted {
+                        this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
                     cx.notify();
                 }
@@ -4231,12 +4281,15 @@ impl Workspace {
     }
 
     pub fn run_target(&mut self, target: crate::runany::Target, cx: &mut Context<Self>) {
-        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let Some((root, trusted)) = self.project.as_ref().map(|p| (p.root.clone(), p.trusted)) else { return };
         let run = self.run_bar.read(cx).run().clone();
         let config = match target {
             crate::runany::Target::Config(id) => run.read(cx).configs().iter().find(|c| c.id == id).cloned(),
             crate::runany::Target::Line(line) => {
-                crate::runany::push_history(&crate::runany::history_file(&self.backend.dirs.data, &root), &line);
+                // A line Restricted Mode refuses to run is not remembered either.
+                if trusted {
+                    crate::runany::push_history(&crate::runany::history_file(&self.backend.dirs.data, &root), &line);
+                }
                 Some(crate::runany::shell_config(&line, &root))
             }
         };
@@ -5550,4 +5603,11 @@ fn answer(backend: &Backend, id: u32, result: Result<(), String>, cx: &App) {
         Err(e) => (false, Some(e)),
     };
     crate::mcp::respond(backend, id, allow, error, cx).detach();
+}
+
+const STILL_RESTRICTED: &str = "An attached project is not trusted yet, so this window stays in Restricted Mode.";
+
+/// Whether the host lets the project of window `w` run code: its root and every attached project trusted.
+fn window_trusted(host: &ide_host::Host, w: &str) -> bool {
+    host.project(w).is_ok_and(|p| p.is_trusted())
 }
