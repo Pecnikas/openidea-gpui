@@ -67,8 +67,8 @@ fn a_native_watchpoint_is_gone_when_the_session_ends(cx: &mut TestAppContext) {
     let bps = breakpoints(&mut rig);
     rig.cx.update(|_, cx| {
         bps.update(cx, |b, cx| {
-            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", cx);
-            b.add_watchpoint("a.B#f".into(), "f".into(), "write", cx);
+            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", Some("lldb-dap"), cx);
+            b.add_watchpoint("a.B#f".into(), "f".into(), "write", Some("java-debug"), cx);
             b.set_live(true, cx);
             b.set_live(false, cx);
         })
@@ -1703,6 +1703,10 @@ fn at_bounds(rig: &mut Rig, s: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
 
 #[gpui_kit::test]
 fn attach_to_process_lists_filters_and_stops_a_running_rust_program_and_drops_one_that_exits(cx: &mut TestAppContext) {
+    if std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").is_ok_and(|scope| scope.trim() != "0") {
+        eprintln!("skipped: ptrace_scope is not 0, so attaching to another process is refused");
+        return;
+    }
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
         println!("SKIPPED: lldb-dap is not installed on this machine");
         return;
@@ -1944,14 +1948,17 @@ fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoin
     let main = dir.join("main.go");
     std::fs::write(&main, LOOP).unwrap();
     let port = free_port();
-    let mut server = std::process::Command::new("dlv")
-        .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
-        .arg(format!("--listen=127.0.0.1:{port}"))
-        .current_dir(&dir)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    // Stopped and reaped however the test ends: a failed assertion must not leave the server running.
+    let _server = Killed(
+        std::process::Command::new("dlv")
+            .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
+            .arg(format!("--listen=127.0.0.1:{port}"))
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
         assert!(std::time::Instant::now() < end, "the Delve server did not start");
@@ -1978,8 +1985,6 @@ fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoin
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
     let d = dbg.clone();
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
-    server.kill().ok();
-    server.wait().ok();
 }
 
 #[gpui_kit::test]

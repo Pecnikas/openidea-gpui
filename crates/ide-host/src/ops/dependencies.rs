@@ -353,12 +353,13 @@ pub async fn cargo_completion(
                 detail,
             };
             let items = match spot.context {
-                cargo::CompletionContext::Name { prefix } => cache
+                cargo::CompletionContext::Name { prefix, assigned } => cache
                     .versions(&CratesSearch, &prefix, &cancel)?
                     .into_iter()
                     .filter_map(|row| {
                         let (name, version) = row.split_once('\t')?;
-                        Some(item(name.to_owned(), format!("{name} = \"{version}\""), Some(version.to_owned())))
+                        let insert = if assigned { name.to_owned() } else { format!("{name} = \"{version}\"") };
+                        Some(item(name.to_owned(), insert, Some(version.to_owned())))
                     })
                     .collect(),
                 cargo::CompletionContext::Version { package } => cache

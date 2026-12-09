@@ -399,7 +399,8 @@ fn literal_type(value: Node, text: &str) -> Option<&'static str> {
         "dictionary" | "dictionary_comprehension" => "dict",
         "set" | "set_comprehension" => "set",
         "tuple" => "tuple",
-        "concatenated_string" => "str",
+        // Python joins only literals of one kind: the first part's is the whole's.
+        "concatenated_string" => literal_type(value.named_child(0)?, text)?,
         "string" => {
             let quoted = slice(text, value);
             let prefix = quoted[..quoted.find(['"', '\'']).unwrap_or(0)].to_ascii_lowercase();
@@ -563,5 +564,13 @@ mod tests {
         );
         let typed = "def f(a: int = 1):\n    pass\n";
         assert!(intentions(typed, "f(", &[], "rest").iter().all(|i| !i.title.starts_with("Add type")));
+    }
+
+    #[test]
+    fn an_implicitly_concatenated_literal_has_the_type_of_its_parts() {
+        let text = "def packet(tag=b'A' b'B', name='a' \"b\"):\n    pass\n";
+        let all = intentions(text, "packet", &[], "rest");
+        let hints = titled(&all, "Add type hints for function 'packet'");
+        assert_eq!(apply(text, hints), "def packet(tag: bytes = b'A' b'B', name: str = 'a' \"b\"):\n    pass\n");
     }
 }

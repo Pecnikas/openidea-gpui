@@ -7,6 +7,7 @@
 mod branchmenu;
 pub(crate) mod checks;
 mod commit;
+pub mod commitmsg;
 mod graph;
 mod history;
 mod log;
@@ -15,15 +16,15 @@ mod mutate;
 mod panel;
 mod patch;
 mod rebaseplan;
-mod revtree;
 mod remotes;
-mod share;
-mod worktrees;
+mod revtree;
 mod rewrite;
+mod share;
 mod shelf;
 mod stash;
 mod submodules;
 mod sync;
+mod worktrees;
 
 pub use branchmenu::rows as branch_menu_rows;
 pub use checks::{Check, Sender as ChecksSender};
@@ -33,17 +34,17 @@ pub use history::{HistoryRow, HistoryTab};
 pub use log::LogPanel;
 pub use merge::{ConflictsDialog, How};
 pub use panel::{ExtraAction, GitBar};
-pub use worktrees::{
-    NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
-};
 pub use patch::{ApplyPatchDialog, open_apply_patch};
 pub use rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};
-pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
 pub use revtree::RevisionBrowser;
+pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
 pub use shelf::ShelfPanel;
 pub use stash::StashPanel;
 pub use sync::{Mode as SyncMode, SyncDialog};
+pub use worktrees::{
+    NewWorktreeDialog, WorktreesView, default_location as worktree_location, open_new_worktree, worktree_problem,
+};
 
 use crate::backend::{Backend, BackendEvent};
 use crate::prompt::{Choice, Level, Prompt};
@@ -77,7 +78,17 @@ pub enum GitEvent {
     MergeMessage(String),
     TextFilterCleared,
     /// A push finished; what the forges offer after one (Create Merge Request) hangs on it.
-    Pushed,
+    Pushed(PushTarget),
+    /// The remotes are not what they were (Manage Remotes, or `git remote` outside the IDE): which GitLab or
+    /// GitHub project they name may have changed.
+    RemotesChanged,
+}
+
+/// Where a push went: the remote (empty when the push named none) and the branch on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushTarget {
+    pub remote: String,
+    pub branch: String,
 }
 
 impl EventEmitter<GitEvent> for Git {}
@@ -492,11 +503,12 @@ impl Git {
 
     /// Asks before throwing away the working tree changes under `paths` (folders included); only
     /// paths that have a change are rolled back, so an ignored or clean file is never touched.
+    /// A moved submodule pointer is matched exactly: the files inside the submodule are left alone.
     /// Cancel changes nothing.
     pub fn confirm_rollback(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let canon: Vec<PathBuf> = paths.iter().map(|p| p.canonicalize().unwrap_or_else(|_| p.clone())).collect();
-        let hit: Vec<&FileStatus> =
-            self.changes.iter().filter(|c| paths.iter().chain(&canon).any(|p| c.path.0.starts_with(p))).collect();
+        let selected: Vec<PathBuf> = paths.iter().chain(&canon).cloned().collect();
+        let hit = rollback_hits(&self.changes, &selected, |p| self.is_submodule(p));
         if hit.is_empty() {
             return;
         }
@@ -505,6 +517,8 @@ impl Git {
         let paths: Vec<PathBuf> = hit.iter().map(|c| c.path.0.clone()).collect();
         let body = if untracked {
             format!("{name}: untracked files are deleted by a rollback; this cannot be undone.")
+        } else if paths.iter().all(|p| self.is_submodule(p)) {
+            format!("{name} goes back to the commit the project records; the files inside it are kept.")
         } else {
             format!("All uncommitted changes to {name} in the working tree are lost; this cannot be undone.")
         };
@@ -636,15 +650,52 @@ impl Git {
                 let status = ops::vcs::vcs_status(&host, &w).await?;
                 plan_ticked(&status, &include, &mut options);
             }
-            vcs::vcs_commit(&host, &w, None, request.message, options).await
+            vcs::vcs_commit(&host, &w, None, request.message, options).await.map(|_| vec![None])
         });
-        self.exec("Committing\u{2026}", task, cx, move |this, _, cx| {
+        self.exec("Committing\u{2026}", task, cx, move |this, committed, cx| {
             this.remember(message);
             this.log_wanted.then(|| this.reload_log(cx));
             cx.emit(GitEvent::Committed);
             if push {
-                this.push(cx);
+                this.push_committed(committed, cx);
             }
+        });
+    }
+
+    /// Commit and Push: pushes every repository a commit went to, submodules before their parents, so the
+    /// parent's new pointer never reaches the remote ahead of the submodule commit it names.
+    fn push_committed(&mut self, committed: Vec<Option<PathBuf>>, cx: &mut Context<Self>) {
+        let primary = self.root_paths().first().cloned();
+        if committed.iter().all(|r| r.is_none() || *r == primary) {
+            return self.push(cx);
+        }
+        if self.busy.is_some() {
+            return;
+        }
+        let upstream = self.info.as_ref().and_then(|i| i.upstream.clone());
+        let pushed = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+            Some((remote, branch)) => PushTarget { remote: remote.to_owned(), branch: branch.to_owned() },
+            None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
+        };
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            for root in &committed {
+                let info = vcs::vcs_branch_info(&host, &w, root.clone()).await?;
+                let set_upstream = info.upstream.is_none();
+                let op = RemoteOp::Push {
+                    force_with_lease: false,
+                    set_upstream,
+                    tags: None,
+                    force: false,
+                    no_verify: false,
+                };
+                let out = Channel::new(|_: String| {});
+                vcs::vcs_remote(&host, &w, root.clone(), RequestId::next(), op, out, None).await?;
+            }
+            Ok(committed.len())
+        });
+        self.exec("Pushing\u{2026}", task, cx, |this, n, cx| {
+            this.done(format!("Pushed {n} {}", if n == 1 { "repository" } else { "repositories" }), cx);
+            cx.emit(GitEvent::Pushed(pushed));
         });
     }
 
@@ -748,10 +799,7 @@ impl Git {
                 this.remote_tracked("Updating\u{2026}", op, true, cx, move |this, received, cx| {
                     this.update_info = received.clone().filter(|(_, n)| *n > 0);
                     this.notify_update(received.map_or(0, |(_, n)| n), rebase, cx);
-                    let detached = this.roots.iter().any(|r| r.head.is_none() && this.is_submodule(&r.root.0));
-                    if detached || !this.uninitialized_submodules().is_empty() {
-                        this.update_submodules(cx);
-                    }
+                    this.update_submodules_after_pull(cx);
                 })
             },
             cx,
@@ -762,8 +810,13 @@ impl Git {
         let set_upstream = self.info.as_ref().is_some_and(|i| i.upstream.is_none());
         let op = RemoteOp::Push { force_with_lease: false, set_upstream, tags: None, force: false, no_verify: false };
         let ahead = self.info.as_ref().map_or(0, |i| i.ahead as usize);
-        let to = self.info.as_ref().and_then(|i| i.upstream.clone()).unwrap_or_else(|| "the remote".into());
-        self.pushed(op, push_notice(ahead, &to), cx);
+        let upstream = self.info.as_ref().and_then(|i| i.upstream.clone());
+        let pushed = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+            Some((remote, branch)) => PushTarget { remote: remote.to_owned(), branch: branch.to_owned() },
+            None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
+        };
+        let to = upstream.unwrap_or_else(|| "the remote".into());
+        self.pushed(op, push_notice(ahead, &to), pushed, cx);
     }
 
     /// What the Push dialog shows: where the branch goes and the commits that go with it.
@@ -795,7 +848,12 @@ impl Git {
     pub fn outgoing(&self, remote: String, target: String, cx: &App) -> Task<IdeResult<Vec<Commit>>> {
         self.backend.call(cx, move |host, w| async move {
             let log = |range: String| {
-                vcs::vcs_log(&host, &w, None, LogQuery { range: Some(range), skip: 0, limit: 200, ..Default::default() })
+                vcs::vcs_log(
+                    &host,
+                    &w,
+                    None,
+                    LogQuery { range: Some(range), skip: 0, limit: 200, ..Default::default() },
+                )
             };
             match log(format!("{remote}/{target}..HEAD")).await {
                 Ok(commits) => Ok(commits),
@@ -807,11 +865,13 @@ impl Git {
     pub fn push_with(&mut self, plan: PushPlan, options: PushOptions, cx: &mut Context<Self>) {
         let tags = options.tags;
         let remote = options.remote.filter(|r| *r != plan.remote);
-        let target = if remote.is_some() { options.target.or_else(|| Some(plan.target.clone())) } else { options.target };
-        let (count, to) = (
-            plan.commits.len(),
-            format!("{}/{}", remote.as_deref().unwrap_or(&plan.remote), target.as_deref().unwrap_or(&plan.target)),
-        );
+        let target =
+            if remote.is_some() { options.target.or_else(|| Some(plan.target.clone())) } else { options.target };
+        let pushed = PushTarget {
+            remote: remote.clone().unwrap_or_else(|| plan.remote.clone()),
+            branch: target.clone().unwrap_or_else(|| plan.target.clone()),
+        };
+        let (count, to) = (plan.commits.len(), format!("{}/{}", pushed.remote, pushed.branch));
         let op = match target {
             None => RemoteOp::Push {
                 force_with_lease: options.force_with_lease,
@@ -835,7 +895,7 @@ impl Git {
                 inspected: None,
             },
         };
-        self.pushed(op, push_notice(count, &to), cx);
+        self.pushed(op, push_notice(count, &to), pushed, cx);
     }
 
     fn notify_update(&self, count: usize, rebase: bool, cx: &mut Context<Self>) {
@@ -861,10 +921,10 @@ impl Git {
         }
     }
 
-    fn pushed(&mut self, op: RemoteOp, notice: String, cx: &mut Context<Self>) {
+    fn pushed(&mut self, op: RemoteOp, notice: String, target: PushTarget, cx: &mut Context<Self>) {
         self.remote_tracked("Pushing\u{2026}", op, false, cx, move |this, _, cx| {
             this.done(notice, cx);
-            cx.emit(GitEvent::Pushed);
+            cx.emit(GitEvent::Pushed(target));
         });
     }
 
@@ -1461,6 +1521,21 @@ fn push_notice(count: usize, to: &str) -> String {
     }
 }
 
+/// The changes a rollback of `selected` takes. A file is matched exactly and a folder takes the changes under it,
+/// but a submodule whose pointer moved is matched exactly too: the files inside it belong to its own repository,
+/// and a rollback of the pointer must not discard or delete them.
+fn rollback_hits<'a>(
+    changes: &'a [FileStatus],
+    selected: &[PathBuf],
+    is_submodule: impl Fn(&Path) -> bool,
+) -> Vec<&'a FileStatus> {
+    let pointer = |p: &PathBuf| is_submodule(p) && changes.iter().any(|c| c.path.0 == *p);
+    changes
+        .iter()
+        .filter(|c| selected.iter().any(|p| c.path.0 == *p || (c.path.0.starts_with(p) && !pointer(p))))
+        .collect()
+}
+
 /// A commit in each repository that has something to commit, submodules before their parents.
 async fn commit_each(
     host: &ide_host::Host,
@@ -1470,26 +1545,34 @@ async fn commit_each(
     message: String,
     options: CommitOptions,
     merging: bool,
-) -> IdeResult<String> {
+) -> IdeResult<Vec<Option<PathBuf>>> {
     let status = ops::vcs::vcs_status(host, w).await?;
+    let own = |root: Option<&PathBuf>| -> Vec<FileStatus> {
+        status.iter().filter(|c| submodules::owner_of(roots, &c.path.0) == root.or(roots.first())).cloned().collect()
+    };
+    if merging {
+        // The merge state is the primary repository's: its commit takes only that repository's index.
+        let mut options = options;
+        if let Some(include) = &include {
+            plan_ticked(&own(None), include, &mut options);
+        }
+        vcs::vcs_commit(host, w, None, message, options).await?;
+        return Ok(vec![None]);
+    }
     let files: Vec<PathBuf> = match &include {
         Some(include) => include.clone(),
         None => status.iter().filter(|c| c.staged.is_some()).map(|c| c.path.0.clone()).collect(),
     };
-    let mut last = String::new();
-    for (root, files) in commit_targets(roots, &files, options.amend || merging)? {
+    let mut committed = Vec::new();
+    for (root, files) in commit_targets(roots, &files, options.amend)? {
         let mut options = options.clone();
         if include.is_some() {
-            let own: Vec<FileStatus> = status
-                .iter()
-                .filter(|c| submodules::owner_of(roots, &c.path.0) == root.as_ref().or(roots.first()))
-                .cloned()
-                .collect();
-            plan_ticked(&own, &files, &mut options);
+            plan_ticked(&own(root.as_ref()), &files, &mut options);
         }
-        last = vcs::vcs_commit(host, w, root, message.clone(), options).await?;
+        vcs::vcs_commit(host, w, root.clone(), message.clone(), options).await?;
+        committed.push(root);
     }
-    Ok(last)
+    Ok(committed)
 }
 
 /// The ticked files over `limit` bytes, as each repository would commit them.
@@ -1513,8 +1596,8 @@ async fn large_files(
     Ok(found)
 }
 
-/// The repositories to commit in. With no files, an amend or a merge commit goes to the primary repository
-/// (`None`), which is where the merge state is read from; anything else has nothing to commit.
+/// The repositories to commit in. With no files, an amend goes to the primary repository (`None`); anything
+/// else has nothing to commit.
 fn commit_targets(
     roots: &[PathBuf],
     files: &[PathBuf],

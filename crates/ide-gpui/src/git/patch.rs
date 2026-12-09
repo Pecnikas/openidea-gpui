@@ -137,10 +137,7 @@ impl Git {
                 return Err(IdeError::invalid("There are no changes to put in a patch"));
             }
             if let Some(path) = target {
-                if !replace && path.exists() {
-                    return Err(IdeError::invalid(format!("{} already exists", path.display())));
-                }
-                vcs::vcs_write_patch(&host, &w, path, patch.clone(), None).await?;
+                vcs::vcs_write_patch(&host, &w, path, patch.clone(), None, Some(!replace)).await?;
             }
             Ok(patch)
         });
@@ -425,7 +422,7 @@ impl ApplyPatchDialog {
         }
         let seq = self.seq;
         let patch = text.clone();
-        let task = self.git.read(cx).backend.call(cx, move |host, w| async move {
+        let task = self.git.read(cx).backend.call_trusted(cx, move |host, w| async move {
             let preview = vcs::vcs_patch_preview(&host, &w, None, patch.clone(), None, None).await?;
             let base: Option<PathBuf> = preview.base.map(Into::into);
             let mappings = preview.automatic_mappings;

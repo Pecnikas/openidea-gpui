@@ -390,11 +390,15 @@ fn xcode_line(line: &str) -> Option<RawMessage> {
 }
 
 /// A `swift build` message. A failed step's `error: link command failed with exit code 1 (use -v
-/// to see invocation)` follows the messages of that step, which say what failed.
+/// to see invocation)` follows the messages of that step, which say what failed; since Swift 6.3 it
+/// reads `error: SwiftCompile normal x86_64 failed with a nonzero exit code. Command line: …`, and
+/// the build ends with `error: Build failed`.
 fn swift_line(line: &str) -> Option<RawMessage> {
     let m = xcode_line(line)?;
-    let echo =
-        m.path.is_none() && m.text.contains(" command failed with exit code ") && m.text.ends_with("invocation)");
+    let echo = m.path.is_none()
+        && (m.text.contains(" command failed with exit code ") && m.text.ends_with("invocation)")
+            || m.text.contains(" failed with a nonzero exit code")
+            || m.text == "Build failed");
     (!echo).then_some(m)
 }
 
@@ -913,6 +917,28 @@ mod tests {
             assert_eq!(pos(m), (Severity::Error, "/p/Sources/Tally/Receipt.swift", 6, Some(23)));
             assert_eq!(m.text, "cannot convert value of type 'String' to specified type 'Int'");
         }
+    }
+
+    // `swift build` of Swift 6.4.3 on Linux, as CI's runner printed it (paths shortened).
+    #[test]
+    fn swift_build_6_3_task_failure_and_summary_are_not_errors_of_their_own() {
+        let out = parse(
+            Format::Swift,
+            "[5/7] Compiling Tally Receipt.swift\n\
+             /p/Sources/Tally/Receipt.swift:6:23: error: cannot convert value of type 'String' to specified type 'Int'\n\
+             \x204 | \n\
+             \x206 |     var count: Int = \"two\"\n\
+             \x20  |                       `- error: cannot convert value of type 'String' to specified type 'Int'\n\
+             error: SwiftCompile normal x86_64 failed with a nonzero exit code. Command line:     cd /p\n\
+             \x20   /usr/bin/swiftc -module-name Tally -c /p/Sources/Tally/Receipt.swift\n\
+             error: Build failed\n",
+        );
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(pos(&out[0]), (Severity::Error, "/p/Sources/Tally/Receipt.swift", 6, Some(23)));
+        assert_eq!(out[0].text, "cannot convert value of type 'String' to specified type 'Int'");
+        // A failure that names a file is still one.
+        let named = parse(Format::Swift, "/p/a.swift:1:1: error: Build failed\n");
+        assert_eq!(named.len(), 1, "{named:?}");
     }
 
     #[test]

@@ -17,6 +17,7 @@ use ide_run::RunConfig;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 const MAX_OUTPUT_LINES: usize = 400;
@@ -198,8 +199,12 @@ impl Results {
 
     /// The last result of a gutter target: failed when any test whose path ends with `path` failed, else passed.
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
+        self.state_where(|p| p.ends_with(path) || crate::python::pytest_group_of(p, path))
+    }
+
+    /// The last result of the tests `covers` accepts: failed when any of them failed, else passed.
+    pub fn state_where(&self, covers: impl Fn(&[String]) -> bool) -> Option<Status> {
         let mut passed = false;
-        let covers = |p: &[String]| p.ends_with(path) || crate::python::pytest_group_of(p, path);
         for n in self.nodes.iter().filter(|n| n.children.is_empty() && covers(&n.path)) {
             match n.own {
                 Some(Status::Failed) => return Some(Status::Failed),
@@ -628,9 +633,11 @@ static GO_RESULT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").unwrap());
 static GO_PKG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").unwrap());
-/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS).
-static GO_BENCH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+\s+[\d.]+ ns/op").unwrap());
+/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS), its metrics
+/// value-and-unit pairs of any unit (`b.ReportMetric` can replace `ns/op`).
+static GO_BENCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+(?:\s+[-+]?[\d.]+(?:[eE][-+]?\d+)?\s+\S+)+\s*$").unwrap()
+});
 static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
@@ -722,10 +729,12 @@ impl LineParser for GoParser {
 // --- pytest ---
 
 const OUTCOME: &str = r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)";
+/// A node id: the file (whose path may hold spaces) up to the first `::`, then the names.
+const NODE_ID: &str = r"(?:[A-Za-z]:)?[^\s:][^:]*?\.py::.+?";
 static PY_VERBOSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^(\S+\.py::.+?)\s+{OUTCOME}(?:\s|$)")).unwrap());
+    LazyLock::new(|| Regex::new(&format!(r"^({NODE_ID})\s+{OUTCOME}(?:\s|$)")).unwrap());
 static PY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+(\S+\.py::.+?)(?:\s+-\s+.*)?$")).unwrap()
+    Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+({NODE_ID})(?:\s+-\s+.*)?$")).unwrap()
 });
 static PY_PROGRESS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxX]+)\s*(?:\[\s*\d+%\])?$").unwrap());
@@ -1833,6 +1842,15 @@ fn rerun_cargo(config: &RunConfig, failed: Vec<&Vec<String>>) -> Option<RunConfi
     Some(RunConfig { args, ..config.clone() })
 }
 
+/// The folder a run works in: its own (relative to the project), else the project's.
+pub fn run_dir(cwd: Option<&Path>, root: Option<&Path>) -> Option<PathBuf> {
+    match (cwd, root) {
+        (Some(cwd), Some(root)) if !cwd.is_absolute() => Some(root.join(cwd)),
+        (Some(cwd), _) => Some(cwd.to_path_buf()),
+        (None, root) => root.map(Path::to_path_buf),
+    }
+}
+
 /// What the host thread that delivers a run's output keeps: the unfinished line, the parser and the results.
 pub struct Shared {
     pub name: String,
@@ -1989,6 +2007,10 @@ impl TestPanel {
 
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
         self.feed.lock().unwrap().results.state_of(path)
+    }
+
+    pub fn state_where(&self, covers: impl Fn(&[String]) -> bool) -> Option<Status> {
+        self.feed.lock().unwrap().results.state_where(covers)
     }
 
     pub fn failed(&self) -> Vec<Vec<String>> {
@@ -2676,6 +2698,17 @@ mod tests {
     }
 
     #[test]
+    fn a_go_benchmark_with_only_custom_metrics_becomes_a_node() {
+        let c = cfg("go", "go", &["test", "-v", "-run", "^$", "-bench", "."]);
+        let r = parse(
+            &c,
+            "BenchmarkScan\nBenchmarkScan-4   \t     100\t        12.00 items/op\nBenchmarkMem-4 \t 5\t 3.1e+06 ns/op\t      16 B/op\t       1 allocs/op\nPASS\nok  \texample.com/calc\t0.016s\n",
+        );
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkScan"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkMem"]), Some(Status::Passed));
+    }
+
+    #[test]
     fn go_without_verbose_locates_failures_printed_after_the_result() {
         let c = cfg("go", "go", &["test"]);
         let r =
@@ -2722,6 +2755,15 @@ mod tests {
     }
 
     #[test]
+    fn a_run_without_a_folder_works_in_the_project() {
+        let root = Path::new("/p");
+        assert_eq!(run_dir(None, Some(root)).as_deref(), Some(root));
+        assert_eq!(run_dir(Some(Path::new("tests")), Some(root)).as_deref(), Some(Path::new("/p/tests")));
+        assert_eq!(run_dir(Some(Path::new("/q")), Some(root)).as_deref(), Some(Path::new("/q")));
+        assert_eq!(run_dir(None, None), None);
+    }
+
+    #[test]
     fn pytest_non_verbose_failures_are_resolved_from_the_short_summary() {
         let c = cfg("pytest", "pytest", &[]);
         let r = parse(
@@ -2731,6 +2773,17 @@ mod tests {
         let i = at(&r, &["tests/test_a.py", "test_two", "[1.5]"]).unwrap();
         assert_eq!(r.get(i).unwrap().own, Some(Status::Failed));
         assert_eq!(r.get(i).unwrap().location.as_ref().and_then(|l| l.line), Some(4));
+    }
+
+    #[test]
+    fn pytest_results_keep_a_file_path_with_spaces() {
+        let c = cfg("pytest", "pytest", &[]);
+        let r = parse(
+            &c,
+            "integration tests/test_api.py::test_ok PASSED [ 50%]\nintegration tests/test_api.py::TestA::test_b[x y] FAILED [100%]\n=== short test summary info ===\nFAILED integration tests/test_api.py::TestA::test_b[x y] - boom\n=== 1 failed, 1 passed in 0.01s ===\n",
+        );
+        assert_eq!(own(&r, &["integration tests/test_api.py", "test_ok"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["integration tests/test_api.py", "TestA", "test_b", "[x y]"]), Some(Status::Failed));
     }
 
     #[test]

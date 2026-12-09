@@ -168,12 +168,33 @@ pub fn soft_wrap(settings: &Settings, path: &Path) -> bool {
     settings.editor.soft_wrap && matches_patterns(if files.is_empty() { "*" } else { files }, &name)
 }
 
-/// Whether a settings file (TOML, nested or dotted keys) sets `vcs.git.inlineBlame` itself.
-fn sets_inline_blame(text: &str) -> bool {
-    text.parse::<toml::Table>()
-        .ok()
-        .and_then(|t| t.get("vcs")?.get("git")?.get("inlineBlame").map(toml::Value::is_bool))
-        .unwrap_or(false)
+/// Whether a settings file (TOML, nested or dotted keys) sets the boolean at the dotted `key` itself.
+fn sets_bool(text: &str, key: &str) -> bool {
+    let Ok(table) = text.parse::<toml::Table>() else { return false };
+    let (path, last) = key.rsplit_once('.').unwrap_or(("", key));
+    let mut at = &table;
+    for k in path.split('.').filter(|k| !k.is_empty()) {
+        match at.get(k).and_then(toml::Value::as_table) {
+            Some(t) => at = t,
+            None => return false,
+        }
+    }
+    at.get(last).is_some_and(toml::Value::is_bool)
+}
+
+impl Workspace {
+    /// The layer that sets the effective boolean setting `key`: the project's, else the user's.
+    fn scope_of(&self, key: &str) -> ide_workspace::SettingsScope {
+        use ide_workspace::SettingsScope::{Global, Project};
+        let in_project = self
+            .backend()
+            .host
+            .project(&self.backend().window)
+            .ok()
+            .and_then(|p| std::fs::read_to_string(p.settings.file(Project)?).ok())
+            .is_some_and(|t| sets_bool(&t, key));
+        if in_project { Project } else { Global }
+    }
 }
 
 impl Workspace {
@@ -228,14 +249,15 @@ impl Workspace {
         }
     }
 
-    /// View › Code Vision: flips `editor.inlay.codeVision` for every project; editors follow the settings event.
+    /// View › Code Vision: flips the effective `editor.inlay.codeVision` in the layer that sets it (the project's,
+    /// else the user's); editors follow the settings event.
     pub fn toggle_code_vision(&mut self, cx: &mut Context<Self>) {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !ide_host::ops::project::settings_get(host, window).editor.inlay.code_vision;
+        let scope = self.scope_of("editor.inlay.codeVision");
         self.backend()
             .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(&host, &w, Global, "editor.inlay.codeVision".into(), on.to_string())
+                ide_host::ops::project::settings_set(&host, &w, scope, "editor.inlay.codeVision".into(), on.to_string())
                     .map(drop)
             })
             .detach();
@@ -243,15 +265,9 @@ impl Workspace {
 
     /// Flips the effective `vcs.git.inlineBlame` in the layer that sets it (the project's, else the user's); editors follow the settings event.
     pub fn toggle_inline_blame(&mut self, cx: &mut Context<Self>) {
-        use ide_workspace::SettingsScope::{Global, Project};
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !ide_host::ops::project::settings_get(host, window).vcs.git.inline_blame;
-        let in_project = host
-            .project(window)
-            .ok()
-            .and_then(|p| std::fs::read_to_string(p.settings.file(Project)?).ok())
-            .is_some_and(|t| sets_inline_blame(&t));
-        let scope = if in_project { Project } else { Global };
+        let scope = self.scope_of("vcs.git.inlineBlame");
         self.backend()
             .call(cx, move |host, w| async move {
                 ide_host::ops::project::settings_set(&host, &w, scope, "vcs.git.inlineBlame".into(), on.to_string())
@@ -288,10 +304,10 @@ mod tests {
 
     #[test]
     fn inline_blame_is_found_by_its_exact_key() {
-        assert!(sets_inline_blame("[vcs.git]\ninlineBlame = false\n"));
-        assert!(sets_inline_blame("vcs.git.inlineBlame = true\n"));
-        assert!(!sets_inline_blame("[vcs.git]\ninlineBlameClickable = true\n"));
-        assert!(!sets_inline_blame("not toml ["));
+        assert!(sets_bool("[vcs.git]\ninlineBlame = false\n", "vcs.git.inlineBlame"));
+        assert!(sets_bool("vcs.git.inlineBlame = true\n", "vcs.git.inlineBlame"));
+        assert!(!sets_bool("[vcs.git]\ninlineBlameClickable = true\n", "vcs.git.inlineBlame"));
+        assert!(!sets_bool("not toml [", "vcs.git.inlineBlame"));
     }
 
     #[test]

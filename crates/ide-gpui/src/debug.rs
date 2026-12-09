@@ -117,6 +117,9 @@ pub struct Node {
     pub open: bool,
     /// Where the value is stored (DAP `memoryReference`): the Memory tab reads there.
     pub memory: Option<String>,
+    /// The adapter's name of a variable listed under another one (a map entry's `key` and `value`): requests about
+    /// it name this.
+    pub variable: Option<String>,
 }
 
 impl Node {
@@ -129,11 +132,34 @@ impl Node {
             children: None,
             open: false,
             memory: v.memory_reference,
+            variable: None,
         }
     }
 
     fn text(name: &str, value: String) -> Self {
-        Self { name: name.to_owned(), value, type_name: None, reference: 0, children: None, open: false, memory: None }
+        Self {
+            name: name.to_owned(),
+            value,
+            type_name: None,
+            reference: 0,
+            children: None,
+            open: false,
+            memory: None,
+            variable: None,
+        }
+    }
+
+    /// The name the adapter knows the variable by.
+    fn adapter_name(&self) -> &str {
+        self.variable.as_deref().unwrap_or(&self.name)
+    }
+}
+
+/// A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
+fn label_entry(children: &mut [Node]) {
+    if let [key, value] = children {
+        key.variable = Some(std::mem::replace(&mut key.name, "key".into()));
+        value.variable = Some(std::mem::replace(&mut value.name, "value".into()));
     }
 }
 
@@ -190,6 +216,9 @@ struct Session {
     /// Stops so far; the goroutines' wait reasons are those of stop `waits.0`.
     stops: u64,
     waits: (u64, BTreeMap<i64, &'static str>),
+    /// The stop `threads` were listed at; also read by a wait-reason lookup under way, which ends when it moves on.
+    threads_stop: u64,
+    current_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Session {
@@ -214,6 +243,8 @@ impl Session {
             epoch: 0,
             stops: 0,
             waits: (0, BTreeMap::new()),
+            threads_stop: 0,
+            current_stop: Default::default(),
         }
     }
 
@@ -315,6 +346,8 @@ pub struct Debugger {
     /// The row of Variables last clicked: the Memory tab follows it.
     selected_var: Option<Vec<usize>>,
     pub memory: crate::memview::MemoryView,
+    /// Counts what the Memory tab was asked to show, so the answer of an older lookup does not replace a newer one.
+    memory_lookup: u64,
     pub disassembly: crate::memview::DisassemblyView,
     /// The tab the Debug window shows: Memory and Disassembly are read again at each stop only while shown.
     shown_tab: DebugTab,
@@ -440,6 +473,7 @@ impl Debugger {
             test_caps: None,
             selected_var: None,
             memory: crate::memview::MemoryView { follow: true, ..Default::default() },
+            memory_lookup: 0,
             disassembly: Default::default(),
             shown_tab: DebugTab::Threads,
             attach_history: Vec::new(),
@@ -667,6 +701,7 @@ impl Debugger {
                 s.clear_stop();
                 s.running = false;
                 s.stops += 1;
+                s.current_stop.store(s.stops, std::sync::atomic::Ordering::Relaxed);
                 s.thread = Some(*thread_id);
                 s.stopped = Some((*thread_id, reason.clone(), *all_threads_stopped));
                 s.reason = description.clone().unwrap_or_else(|| reason.clone());
@@ -750,14 +785,11 @@ impl Debugger {
             return;
         }
         s.threads = threads;
-        // The top frame can be library code without a source: start at the first one that has a file. In Go, past
-        // the runtime's frames too: a panic or a core dump stops inside them, below the code that failed.
-        let go = s.adapter == "delve";
-        let first = frames
-            .iter()
-            .position(|f| f.path.is_some() && !(go && goroutines::is_runtime(&f.name)))
-            .or_else(|| frames.iter().position(|f| f.path.is_some()))
-            .unwrap_or(0);
+        s.threads_stop = s.stops;
+        let core = s.config.as_ref().and_then(|c| c.extras.params.get("goKind")).is_some_and(|k| k == "core");
+        let reason = s.stopped.as_ref().map_or("", |(_, reason, _)| reason.as_str());
+        let crashed = s.adapter == "delve" && (matches!(reason, "panic" | "exception") || core);
+        let first = first_frame(&frames, crashed);
         s.frames = frames;
         self.select_frame(first, cx);
     }
@@ -877,15 +909,25 @@ impl Debugger {
         const MOST: usize = 500;
         let Some(id) = self.active else { return };
         let s = self.session_mut(id);
-        if s.running || s.adapter != "delve" || s.threads.is_empty() || s.waits.0 == s.stops {
+        // The goroutines of this stop: the list of the last one may lack those that started since.
+        if s.running
+            || s.adapter != "delve"
+            || s.threads.is_empty()
+            || s.waits.0 == s.stops
+            || s.threads_stop != s.stops
+        {
             return;
         }
         let stop = s.stops;
         s.waits = (stop, BTreeMap::new());
         let ids: Vec<i64> = s.threads.iter().map(|t| t.id).take(MOST).collect();
+        let current = s.current_stop.clone();
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             let mut out = BTreeMap::new();
             for g in ids {
+                if current.load(std::sync::atomic::Ordering::Relaxed) != stop {
+                    break;
+                }
                 let Ok(frames) = ops::debug::debug_stack_trace(&host, id, g).await else { continue };
                 if let Some(reason) = goroutines::wait_reason(frames.iter().map(|f| f.name.as_str())) {
                     out.insert(g, reason);
@@ -910,6 +952,7 @@ impl Debugger {
     /// Makes `id` the active session; the memory and disassembly views belong to the one they were read from.
     fn activate(&mut self, id: Option<DebugSessionId>) {
         if self.active != id {
+            self.memory_lookup += 1;
             self.memory.address = None;
             self.memory.label.clear();
             self.memory.offset = 0;
@@ -955,10 +998,8 @@ impl Debugger {
                             Ok(vars) => vars.into_iter().map(Node::from).collect(),
                             Err(e) => vec![Node::text("error", e.message)],
                         };
-                        // A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
-                        if entry && children.len() == 2 {
-                            children[0].name = "key".into();
-                            children[1].name = "value".into();
+                        if entry {
+                            label_entry(&mut children);
                         }
                         node.children = Some(children);
                     }
@@ -1451,7 +1492,8 @@ impl Debugger {
         let Some(container) = node_at(&mut s.scopes, &path[..path.len() - 1]).map(|n| n.reference) else { return };
         let names: Vec<String> =
             (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
-        let Some(name) = names.last().cloned() else { return };
+        let Some(name) = node_at(&mut s.scopes, &path).map(|n| n.adapter_name().to_owned()) else { return };
+        let adapter = s.adapter.clone();
         let label = watch_label(&names);
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             ops::debug::debug_data_breakpoint_info(&host, id, container, name, frame).await
@@ -1463,7 +1505,7 @@ impl Debugger {
                 let problem = match info {
                     Ok(info) => match info.data_id {
                         Some(data) if info.access_types.is_empty() || info.access_types.iter().any(|a| a == access) => {
-                            breakpoints.update(cx, |b, cx| b.add_watchpoint(data, label, access, cx));
+                            breakpoints.update(cx, |b, cx| b.add_watchpoint(data, label, access, Some(&adapter), cx));
                             return;
                         }
                         Some(_) => format!("{label} cannot be watched for reads"),
@@ -1517,6 +1559,8 @@ impl Debugger {
     pub fn show_memory_of(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
         use crate::memview::{is_sequence, pointee, reference};
         let Some(id) = self.active else { return };
+        self.memory_lookup += 1;
+        let lookup = self.memory_lookup;
         let s = self.session_mut(id);
         let names: Vec<String> =
             (2..=path.len()).filter_map(|n| node_at(&mut s.scopes, &path[..n]).map(|v| v.name.clone())).collect();
@@ -1537,6 +1581,7 @@ impl Debugger {
             cx.spawn(async move |this, cx| {
                 let first = task.await.ok().and_then(|v| v.into_iter().next()).and_then(|v| v.memory_reference);
                 this.update(cx, |this, cx| match first.or(own) {
+                    _ if this.memory_lookup != lookup => {}
                     Some(at) => this.set_memory(at, label, cx),
                     None => this.memory_problem(format!("{label} has no address"), cx),
                 })
@@ -1559,6 +1604,8 @@ impl Debugger {
             return;
         }
         self.memory.follow = false;
+        self.memory_lookup += 1;
+        let lookup = self.memory_lookup;
         if let Some(at) = address_value(&text) {
             return self.set_memory(reference(at), text, cx);
         }
@@ -1571,6 +1618,7 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
+                _ if this.memory_lookup != lookup => {}
                 Ok(v) => match pointee(&v.value, v.type_name.as_deref()).map(reference).or(v.memory_reference) {
                     Some(at) => this.set_memory(at, text, cx),
                     None => this.memory_problem(format!("{text} has no address"), cx),
@@ -2129,6 +2177,8 @@ impl Debugger {
         let Ok(launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
             return self.start_checked(Some(config), false, false, cx);
         };
+        // Starting until the look ends: Debug pressed again meanwhile asks nothing twice.
+        self.starting = true;
         // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
         // replaced (and stopped) anyway, and one of another configuration keeps running.
         let found = self.backend.call(cx, move |host, _| async move {
@@ -2139,10 +2189,17 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| match found {
-                Ok(list) if !list.is_empty() => this.ask_stop_running(config, list, cx),
-                Ok(_) => this.start_checked(Some(config), false, false, cx),
+                Ok(list) if !list.is_empty() => {
+                    this.starting = false;
+                    this.ask_stop_running(config, list, cx)
+                }
+                Ok(_) => {
+                    this.starting = false;
+                    this.start_checked(Some(config), false, false, cx)
+                }
                 Err(e) => {
                     tracing::debug!("cannot look for a running debuggee: {}", e.message);
+                    this.starting = false;
                     this.start_checked(Some(config), false, false, cx)
                 }
             })
@@ -2196,15 +2253,22 @@ impl Debugger {
         running: Vec<ide_dap::rebuild::RunningDebuggee>,
         cx: &mut Context<Self>,
     ) {
+        if self.starting {
+            return;
+        }
+        self.starting = true;
         let stopped = self.backend.call(cx, move |_, _| async move {
             let pids = ide_dap::rebuild::recheck(running).await?;
             ide_dap::rebuild::stop_debuggees(pids, std::time::Duration::from_secs(3)).await
         });
         cx.spawn(async move |this, cx| {
             let stopped = stopped.await;
-            this.update(cx, |this, cx| match stopped {
-                Ok(()) => this.start_checked(Some(config), false, false, cx),
-                Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
+            this.update(cx, |this, cx| {
+                this.starting = false;
+                match stopped {
+                    Ok(()) => this.start_checked(Some(config), false, false, cx),
+                    Err(e) => this.fail(format!("Cannot debug: {}", e.message), cx),
+                }
             })
             .ok();
         })
@@ -3978,8 +4042,36 @@ pub fn thread_title(name: &str) -> &str {
     }
 }
 
+/// The frame a stop shows first: the top one with a source. When a Go program `crashed` (a panic, a fatal error, a core
+/// dump), past the runtime's frames too: it stopped inside them, below the code that failed.
+fn first_frame(frames: &[StackFrame], crashed: bool) -> usize {
+    frames
+        .iter()
+        .position(|f| f.path.is_some() && !(crashed && goroutines::is_runtime(&f.name)))
+        .or_else(|| frames.iter().position(|f| f.path.is_some()))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn go_skips_the_runtime_frames_only_when_it_crashed() {
+        let frame = |name: &str| super::StackFrame {
+            id: 0,
+            name: name.into(),
+            path: Some(std::path::PathBuf::from("/src/x.go").into()),
+            line: 1,
+            column: 1,
+            presentation_hint: None,
+            instruction_pointer_reference: None,
+        };
+        let frames = [frame("internal/poll.(*FD).Read"), frame("os.(*File).Read"), frame("main.main")];
+        assert_eq!(super::first_frame(&frames, false), 0, "a step into the standard library shows where it is");
+        let panic = [frame("runtime.gopanic"), frame("main.main")];
+        assert_eq!(super::first_frame(&panic, true), 1);
+        assert_eq!(super::first_frame(&panic[..1], true), 0);
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn a_refused_attach_names_ptrace_scope_only_when_it_restricts() {
@@ -4018,7 +4110,10 @@ mod tests {
         assert_eq!((level, text.as_str()), (Level::Error, "Hot Swap failed: add method not implemented"));
     }
 
-    use super::{DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, local_scopes, menu_rows, node_at};
+    use super::{
+        DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, label_entry, local_scopes, menu_rows,
+        node_at,
+    };
     use crate::ctxpop::Row;
     use ide_dap::DebugCapabilities;
 
@@ -4078,6 +4173,14 @@ mod tests {
             s.say(Kind::Out, &format!("{i}\n"));
         }
         assert_eq!((s.console.len(), s.console[0].text.as_str()), (MAX_CONSOLE, "10"));
+    }
+
+    #[test]
+    fn a_map_entry_s_fields_keep_their_adapter_names() {
+        let mut children = vec![Node::text("0", "\"a\"".into()), Node::text("1", "1".into())];
+        label_entry(&mut children);
+        let shown: Vec<_> = children.iter().map(|n| (n.name.as_str(), n.adapter_name())).collect();
+        assert_eq!(shown, [("key", "0"), ("value", "1")]);
     }
 
     #[test]

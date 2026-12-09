@@ -1326,7 +1326,9 @@ impl DocView {
     pub(crate) fn reference(&self, cx: &App) -> String {
         let state = self.state.read(cx);
         let pos = lsp::pos_at(state.text(), state.cursor());
-        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(&self.backend.host, &self.backend.window, self.doc, pos) {
+        let text = state.text().to_string();
+        let host = &self.backend.host;
+        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
             return path;
         }
         let file = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
@@ -1856,9 +1858,14 @@ impl DocView {
         self.pump(cx);
     }
 
-    /// `go mod tidy` ran on `go_mod`: its banner goes away.
-    pub fn tidy_done(&mut self, go_mod: &Path, cx: &mut Context<Self>) {
-        if self.tidy_due && self.path == go_mod {
+    /// The saved revision of `go_mod` when this editor shows it, for [`Self::tidy_done`].
+    pub fn tidy_revision(&self, go_mod: &Path) -> Option<u64> {
+        (self.path == go_mod).then_some(self.edits_at_save)
+    }
+
+    /// `go mod tidy` succeeded on `go_mod` as saved at `revision`: its banner goes away, unless it was saved since.
+    pub fn tidy_done(&mut self, go_mod: &Path, revision: u64, cx: &mut Context<Self>) {
+        if self.tidy_due && self.path == go_mod && self.edits_at_save == revision {
             self.tidy_due = false;
             cx.notify();
         }
@@ -2775,12 +2782,16 @@ impl DocView {
         {
             self.save_wanted = false;
             self.reload_wanted = false;
+            // The next save asks for its actions on save afresh.
+            self.save_steps = None;
             cx.emit(DocEvent::SaveFailed(format!("{}: {failure}", self.name())));
             return;
         }
         if self.siblings_failed() && (self.save_wanted || self.reload_wanted) {
             self.save_wanted = false;
             self.reload_wanted = false;
+            // The next save asks for its actions on save afresh.
+            self.save_steps = None;
             cx.emit(DocEvent::SaveFailed(format!("{}: the other view's text did not reach the host", self.name())));
             return;
         }
@@ -3335,22 +3346,25 @@ fn apply_text_edits(
         })
         .collect();
     ranges.sort_by_key(|(r, _)| r.start);
-    let shift = |at: usize| -> usize {
-        let mut out = at as isize;
-        for (r, text) in &ranges {
-            if r.end <= at {
-                out += text.len() as isize - r.len() as isize;
-            } else if r.start < at {
-                out = r.start as isize + text.len() as isize;
-            }
-        }
-        out.max(0) as usize
-    };
     let sels: Vec<crate::actions::Sel> = crate::actions::selections(state)
         .into_iter()
-        .map(|s| crate::actions::Sel { anchor: shift(s.anchor), head: shift(s.head) })
+        .map(|s| crate::actions::Sel { anchor: shift_through(&ranges, s.anchor), head: shift_through(&ranges, s.head) })
         .collect();
     crate::actions::apply(state, crate::actions::Out { edits: ranges, sels }, window, cx);
+}
+
+/// Where `at` lands once `ranges` (sorted, in the text before them) are applied: moved by the edits before it,
+/// at the end of the new text of an edit around it.
+fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
+    let mut delta = 0isize;
+    for (r, text) in ranges {
+        if r.end <= at {
+            delta += text.len() as isize - r.len() as isize;
+        } else if r.start < at {
+            return (r.start as isize + delta + text.len() as isize).max(0) as usize;
+        }
+    }
+    (at as isize + delta).max(0) as usize
 }
 
 /// Applies formatter edits computed for document `version`; refused when the text moved on since.
@@ -3381,9 +3395,19 @@ fn same_prefix(now: &str, asked: &str, len: usize) -> bool {
 
 #[cfg(test)]
 mod format_tests {
-    use super::{formatted_lines, organize_imports_action, same_prefix};
+    use super::{formatted_lines, organize_imports_action, same_prefix, shift_through};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
+
+    #[test]
+    fn a_caret_inside_a_formatted_range_counts_the_edits_before_it() {
+        let edits = [(0..0, "x".to_owned()), (10..20, "abc".to_owned())];
+        assert_eq!(shift_through(&edits, 15), 14);
+        assert_eq!(shift_through(&edits, 5), 6);
+        assert_eq!(shift_through(&edits, 25), 19);
+        assert_eq!(shift_through(&edits, 10), 11);
+        assert_eq!(shift_through(&[(2..8, String::new())], 5), 2);
+    }
 
     #[test]
     fn late_edits_survive_typing_after_the_insertion_only() {
@@ -3765,11 +3789,16 @@ impl EditorArea {
         }
     }
 
+    pub fn requirements(&self) -> &Entity<crate::requirements::Requirements> {
+        &self.services.requirements
+    }
+
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.update(cx, |v, _| v.root = root.clone());
         }
         self.root = root;
+        self.services.requirements.update(cx, |r, cx| r.project_changed(cx));
     }
 
     /// Every open document once.

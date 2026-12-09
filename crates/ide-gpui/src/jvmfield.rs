@@ -51,6 +51,8 @@ pub fn field_at(path: &Path, text: &str, line: u32) -> Option<Field> {
     });
     let mut stack: Vec<Frame> = Vec::new();
     let mut pending: Option<Option<String>> = None;
+    // Kotlin: the class whose primary constructor's parentheses are open, and their depth.
+    let (mut parens, mut constructor) = (0usize, None::<String>);
     for l in &lines[..line as usize] {
         let words: Vec<&str> = l.split(|c: char| c.is_whitespace() || "{}();,".contains(c)).collect();
         for (i, w) in words.iter().enumerate() {
@@ -70,6 +72,20 @@ pub fn field_at(path: &Path, text: &str, line: u32) -> Option<Field> {
         }
         for c in l.chars() {
             match c {
+                '(' => {
+                    if parens == 0 && kotlin {
+                        constructor = pending.clone().flatten();
+                    }
+                    parens += 1;
+                }
+                ')' => {
+                    parens = parens.saturating_sub(1);
+                    if parens == 0 {
+                        constructor = None;
+                    }
+                }
+                // A lambda inside a constructor's parentheses is not the class body.
+                '{' if parens > 0 => stack.push(Frame::Block),
                 '{' => stack.push(match pending.take() {
                     Some(name) => Frame::Class(name),
                     None => Frame::Block,
@@ -83,8 +99,8 @@ pub fn field_at(path: &Path, text: &str, line: u32) -> Option<Field> {
         }
     }
     let name = if kotlin { kotlin_property(target)? } else { java_field(target)? };
-    // `class Counter(val start: Int)`: a property of the class the line declares.
-    let declared = kotlin.then(|| declared_class(target)).flatten();
+    // `class Counter(val start: Int)`: a property of the class the line declares, or whose constructor is open.
+    let declared = kotlin.then(|| declared_class(target).or(constructor)).flatten();
     let mut classes: Vec<&str> = stack
         .iter()
         .map(|f| match f {
@@ -143,7 +159,15 @@ fn java_field(line: &str) -> Option<String> {
     if words.len() < 2 || ["return", "import", "package", "throw", "assert", "yield"].contains(&first) {
         return None;
     }
-    let name = head.split(',').next()?.split_whitespace().last()?.trim_end_matches("[]");
+    // The first declarator: commas inside a type's generic arguments do not end it.
+    let mut depth = 0i32;
+    let first = head
+        .split(|c: char| {
+            depth += i32::from(c == '<') - i32::from(c == '>');
+            c == ',' && depth == 0
+        })
+        .next()?;
+    let name = first.split_whitespace().last()?.trim_end_matches("[]");
     is_identifier(name).then(|| name.to_owned())
 }
 
@@ -249,6 +273,39 @@ public class Req {
         assert_eq!(at("Req.java", text, 15).as_deref(), Some("com.acme.Req$Inner#done"));
         assert_eq!(at("Req.java", text, 18).as_deref(), Some("com.acme.Req#r"));
         assert_eq!(at("Req.java", text, 0), None);
+    }
+
+    #[test]
+    fn java_fields_of_generic_types() {
+        let text = "class Cache {
+    private Map<String, Integer> cache;
+    Map<String, List<Integer>> byKey = new HashMap<>(), other;
+}
+";
+        assert_eq!(at("Cache.java", text, 1).as_deref(), Some("Cache#cache"));
+        assert_eq!(at("Cache.java", text, 2).as_deref(), Some("Cache#byKey"));
+    }
+
+    #[test]
+    fn kotlin_constructor_properties_on_their_own_lines() {
+        let text = "class Counter(
+    val count: Int,
+    private var step: Int = 1,
+) {
+    val twice = count * 2
+}
+
+class Box<T>(
+    val item: T,
+    val f: () -> Unit = {},
+    val g: Int,
+)
+";
+        assert_eq!(at("Counter.kt", text, 1).as_deref(), Some("Counter#count"));
+        assert_eq!(at("Counter.kt", text, 2).as_deref(), Some("Counter#step"));
+        assert_eq!(at("Counter.kt", text, 4).as_deref(), Some("Counter#twice"));
+        assert_eq!(at("Counter.kt", text, 8).as_deref(), Some("Box#item"));
+        assert_eq!(at("Counter.kt", text, 10).as_deref(), Some("Box#g"));
     }
 
     #[test]

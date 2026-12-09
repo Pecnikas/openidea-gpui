@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod android;
+pub mod askpass;
 pub mod attachdlg;
 pub mod backend;
 pub mod blame;
@@ -19,6 +20,7 @@ pub mod cppcode;
 pub mod cppgen;
 pub mod cpptests;
 pub mod commands;
+pub mod compose;
 pub mod coverage;
 pub mod ctxmenu;
 pub mod ctxpop;

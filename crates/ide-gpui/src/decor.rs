@@ -398,6 +398,10 @@ fn rel_of(view: &DocView) -> String {
     relative(&view.path, view.root.as_deref())
 }
 
+fn python_file(view: &DocView) -> Option<String> {
+    crate::python::is_python_path(&view.path).then(|| rel_of(view))
+}
+
 fn relative(path: &std::path::Path, root: Option<&std::path::Path>) -> String {
     root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path).to_string_lossy().into_owned()
 }
@@ -418,7 +422,7 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let run = v.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade());
             show_targets(&v.decor.marks, &v.path, run.as_ref().map(|r| r.read(cx)));
             if let Some(run) = run {
-                set_states(&v.decor.marks, run.read(cx), cx);
+                set_states(&v.decor.marks, python_file(v).as_deref(), run.read(cx), cx);
             }
             v.state.update(cx, |_, cx| cx.notify());
         },
@@ -459,13 +463,14 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     })
 }
 
-fn set_states(marks: &Marks, run: &crate::run::Run, cx: &App) {
+/// The last result of each test icon; a Python test's results are those of its own file.
+fn set_states(marks: &Marks, python: Option<&str>, run: &crate::run::Run, cx: &App) {
     let states = marks
         .run
         .borrow()
         .iter()
         .filter_map(|m| match &m.kind {
-            MarkKind::Run(t) if !t.path.is_empty() => Some((m.row, run.test_state(&t.path, cx)?)),
+            MarkKind::Run(t) if !t.path.is_empty() => Some((m.row, run.test_state_in(&t.path, python, cx)?)),
             _ => None,
         })
         .collect();
@@ -485,7 +490,7 @@ pub fn refresh_states(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mu
     if targets::is_native(&view.path) {
         show_targets(&view.decor.marks, &view.path, Some(run.read(cx)));
     }
-    set_states(&view.decor.marks, run.read(cx), cx);
+    set_states(&view.decor.marks, python_file(view).as_deref(), run.read(cx), cx);
     view.state.update(cx, |_, cx| cx.notify());
 }
 
