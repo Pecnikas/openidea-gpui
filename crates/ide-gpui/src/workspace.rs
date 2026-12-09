@@ -5713,7 +5713,8 @@ fn plugin_folder(plugins: &ide_host::plugins::PluginHost, picked: &std::path::Pa
 /// An update that needs no question keeps what the installed version was granted.
 fn granted_consent(preview: &ide_host::plugins::InstallPreview) -> ide_host::plugins::Consent {
     let optional = preview.capabilities.iter().filter(|c| c.optional && c.granted).map(|c| c.id.clone()).collect();
-    ide_host::plugins::Consent { optional, signer_change: false }
+    let package = (!preview.digest.is_empty()).then(|| preview.digest.clone());
+    ide_host::plugins::Consent { optional, signer_change: false, package }
 }
 
 #[cfg(test)]

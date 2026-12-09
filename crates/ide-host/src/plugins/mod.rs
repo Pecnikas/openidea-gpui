@@ -337,12 +337,16 @@ pub struct Consent {
     /// copy ([`InstallPreview::signer_changed`]).
     #[serde(default)]
     pub signer_change: bool,
+    /// [`InstallPreview::digest`] of the package the user saw: an install of a package that changed since is
+    /// refused, so the consent never covers permissions that were not shown.
+    #[serde(default)]
+    pub package: Option<String>,
 }
 
 impl Consent {
     /// Accept everything the plugin asks for (tests, trusted official plugins).
     pub fn all() -> Self {
-        Self { optional: vec!["*".into()], signer_change: true }
+        Self { optional: vec!["*".into()], signer_change: true, package: None }
     }
 
     fn accepts(&self, cap: &Capability) -> bool {
@@ -377,6 +381,17 @@ pub struct InstallPreview {
     /// signer, or capabilities the installed version wasn't granted or
     /// refused. Without, an update installs with the grants it has.
     pub needs_consent: bool,
+    /// The digest of the package's manifest and files as previewed, for [`Consent::package`].
+    #[serde(default)]
+    pub digest: String,
+}
+
+/// The digest an install consent is bound to: the manifest and every file of the package in `src`.
+fn consent_digest(src: &Path, files: &[PathBuf], manifest: &Manifest) -> IdeResult<String> {
+    let mut all = files.to_vec();
+    all.extend(manifest.wasm.clone());
+    all.push(PathBuf::from(ide_extension::MANIFEST_FILE));
+    Ok(ledger::package_hash(src, &all)?)
 }
 
 type ProjectPolicy = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
@@ -980,6 +995,7 @@ impl PluginHost {
         let needs_consent =
             grant.is_none() || publisher.is_none() || signer_changed || !capabilities.iter().all(answered);
         let docs = plugin_docs(&pkg).unwrap_or_else(|_| PluginDocs::from_manifest(m));
+        let digest = consent_digest(src, &set.files, m)?;
         Ok(InstallPreview {
             id: m.id.clone(),
             name: m.name.clone(),
@@ -995,6 +1011,7 @@ impl PluginHost {
             publisher,
             signer_changed,
             needs_consent,
+            digest,
         })
     }
 
@@ -1030,6 +1047,13 @@ impl PluginHost {
         let version = pkg.manifest.version.clone();
         if let Some(r) = self.market.read().as_ref().and_then(|i| i.revocation(&id, &version)) {
             return Err(IdeError::invalid(format!("{id} {version} was revoked: {}", r.reason)));
+        }
+        if let Some(seen) = &consent.package
+            && *seen != consent_digest(src, &set.files, &pkg.manifest)?
+        {
+            return Err(IdeError::invalid(format!(
+                "refusing {id}: the package changed after it was shown; install it again to review it"
+            )));
         }
         let mut files = set.files.clone();
         files.extend(pkg.manifest.wasm.clone());
