@@ -414,15 +414,10 @@ impl Provider {
     }
 
     /// The edits of listed item `index` (vtsls' auto-import), accepted before its resolve answered; `None` when the
-    /// server has nothing to resolve. `len` is the length of the text with the item in it.
-    pub fn resolve_accepted(
-        &self,
-        index: usize,
-        len: usize,
-        cx: &mut App,
-    ) -> Option<Task<Result<Vec<ide_core::TextEdit>>>> {
+    /// server has nothing to resolve. Asked once the host holds the text, with whatever was typed after the item.
+    pub fn resolve_accepted(&self, index: usize, cx: &mut App) -> Option<Task<Result<Vec<ide_core::TextEdit>>>> {
         let item = self.listed.borrow().items.get(index).filter(|i| i.data.is_some()).cloned()?;
-        Some(self.ask(&self.resolving, len, cx, move |host, w, _, doc| async move {
+        Some(self.ask_at(&self.resolving, None, cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_resolve_completion(&host, &w, doc, item).await.map(|i| i.additional_edits)
         }))
     }
@@ -508,9 +503,10 @@ impl Provider {
     }
 
     /// Waits until the host holds exactly the text the request was made on.
-    async fn synced(view: &WeakEntity<DocView>, len: usize, cx: &mut AsyncApp) -> bool {
+    /// Waits until the host holds the text of `len` bytes; `None`: whatever text the editor has by then.
+    async fn synced(view: &WeakEntity<DocView>, len: Option<usize>, cx: &mut AsyncApp) -> bool {
         for _ in 0..200 {
-            match view.read_with(cx, |v, _| v.sync_state(len)) {
+            match view.read_with(cx, |v, _| v.sync_state(len.unwrap_or_else(|| v.sync_len()))) {
                 Ok(Some(true)) => return true,
                 Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
                 _ => return false,
@@ -532,6 +528,20 @@ impl Provider {
         &self,
         slot: &Slot,
         len: usize,
+        cx: &mut App,
+        call: impl FnOnce(Arc<Host>, Arc<str>, RequestId, DocId) -> F + Send + 'static,
+    ) -> Task<Result<T>>
+    where
+        T: Send + 'static,
+        F: Future<Output = ide_core::IdeResult<T>> + Send + 'static,
+    {
+        self.ask_at(slot, Some(len), cx, call)
+    }
+
+    fn ask_at<T, F>(
+        &self,
+        slot: &Slot,
+        len: Option<usize>,
         cx: &mut App,
         call: impl FnOnce(Arc<Host>, Arc<str>, RequestId, DocId) -> F + Send + 'static,
     ) -> Task<Result<T>>
@@ -667,6 +677,16 @@ fn template_item(row: &crate::templates::Row, text: &Rope, offset: usize) -> Com
         data: None,
         command: None,
         server: ide_core::ServerId(0),
+    }
+}
+
+/// A Docker Compose reference replacing `range` (bytes) of `text`.
+fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+    CompletionItem {
+        insert_text: item.insert.clone(),
+        kind: Some(ide_lsp::types::CompletionKind::Reference),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(&item.label, item.detail, text, range.end)
     }
 }
 
@@ -1004,6 +1024,17 @@ impl CompletionProvider for Provider {
             .filter(|n| ide_workspace::dependencies::gradle::is_gradle_file(n))
             .map(|_| text.to_string());
         let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
+        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys.
+        let compose = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .map(|v| v.read(cx).path.clone())
+            .filter(|p| crate::compose::is_yaml(p))
+            .and_then(|p| {
+                let whole = text.to_string();
+                crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
+            });
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some(whole) = coordinates {
@@ -1076,6 +1107,10 @@ impl CompletionProvider for Provider {
                 (50 + n - i as i32, typed.clone(), named_item(name, place, &text, offset))
             };
             all.extend(fixtures.iter().enumerate().map(fixture));
+            if let Some((range, found)) = &compose {
+                let typed = text.slice(range.start..offset).to_string();
+                all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
+            }
             list.items = rank(all);
             let extras: Vec<Extra> = list
                 .items
@@ -1238,6 +1273,32 @@ fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
 }
 
 impl Provider {
+    /// In a Docker Compose file, a service, network, volume, config or secret reference leads to its declaration.
+    fn compose_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if !crate::compose::is_yaml(&path) {
+            return None;
+        }
+        let whole = text.to_string();
+        if !crate::compose::is_compose(&path, &whole) {
+            return None;
+        }
+        let (decl, origin) = crate::compose::resolve(&whole, offset)?;
+        let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
+        *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
+        let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
+        let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
+        Some(lsp_types::LocationLink {
+            origin_selection_range: Some(lsp_types::Range::new(
+                to_lsp(pos_at(text, origin.start)),
+                to_lsp(pos_at(text, origin.end)),
+            )),
+            target_uri: uri_of(&path)?,
+            target_range: target,
+            target_selection_range: target,
+        })
+    }
+
     /// In a Gradle build script, a version catalog accessor (`libs.ktor.client`) leads to its alias in the TOML file.
     fn catalog_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
         let view = self.view.upgrade()?;
@@ -1282,7 +1343,11 @@ impl Provider {
         let full = text.to_string();
         let row = full[..offset.min(full.len())].matches('\n').count();
         let col = offset - full[..offset.min(full.len())].rfind('\n').map_or(0, |i| i + 1);
-        let dir = crate::golang::go_mod_target(&full, row, col, &path, &crate::golang::module_cache()?)?;
+        let cache = match self.backend.host.project(&self.backend.window) {
+            Ok(project) => crate::golang::project_module_cache(&project.root, &project.settings.effective()),
+            Err(_) => crate::golang::module_cache(),
+        };
+        let dir = crate::golang::go_mod_target(&full, row, col, &path, &cache?)?;
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
         *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
         let word = text
@@ -1330,7 +1395,9 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
-        if let Some(link) = self.catalog_definition(text, offset, cx) {
+        if let Some(link) =
+            self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx))
+        {
             return Task::ready(Ok(vec![link]));
         }
         if let Some((location, origin)) = self.rails_definition(text, offset, cx)

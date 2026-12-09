@@ -1,7 +1,7 @@
 //! TypeScript project errors from a real `tsc` on `fixtures/ts-app`: Build › Build Project and
 //! Problems › TypeScript Project Errors (`tsc --watch`).
 //! Runs on request (`-- --ignored`) with `tsc` on PATH (`npm i -g typescript`, the version in
-//! `.github/tool-versions.env`); without it the tests return.
+//! `.github/tool-versions.env`); without it the tests fail.
 #![cfg(unix)]
 
 mod common;
@@ -19,10 +19,14 @@ fn tsc() -> Option<std::path::PathBuf> {
     std::env::split_paths(&path).map(|d| d.join("tsc")).find(|p| p.is_file())
 }
 
+/// Copies the fixture's sources and manifests: its own `node_modules` (when its dependencies are installed) stays.
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
+        if entry.file_name() == "node_modules" {
+            continue;
+        }
         let target = to.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
             copy_dir(&entry.path(), &target);
@@ -33,12 +37,9 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// A trusted copy of `fixtures/ts-app` whose `src/cart.ts` ends with a type error, with the tsc on PATH as the
-/// project's own (`node_modules/.bin/tsc`); `None` without tsc.
-fn broken_app(cx: &mut TestAppContext) -> Option<Rig> {
-    let Some(tsc) = tsc() else {
-        eprintln!("tsc is not on PATH: skipped");
-        return None;
-    };
+/// project's own (`node_modules/.bin/tsc`).
+fn broken_app(cx: &mut TestAppContext) -> Rig {
+    let tsc = tsc().expect("tsc is not on PATH: install it (`npm i -g typescript`) to run this suite");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
     let mut rig = rig_prepared(cx, &[], false, |project| {
         copy_dir(&fixture, project);
@@ -50,7 +51,7 @@ fn broken_app(cx: &mut TestAppContext) -> Option<Rig> {
             .unwrap();
     });
     rig.trust();
-    Some(rig)
+    rig
 }
 
 /// The 0-based line of the type error in `src/cart.ts`.
@@ -94,7 +95,7 @@ fn tsc_lines(rig: &Rig, file: &Path) -> Vec<u32> {
 #[gpui_kit::test]
 #[ignore = "needs tsc"]
 fn build_project_lists_the_type_error_and_a_click_opens_its_line(cx: &mut TestAppContext) {
-    let Some(mut rig) = broken_app(cx) else { return };
+    let mut rig = broken_app(cx);
     let line = broken_line(&rig);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Build, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.build().clone());
@@ -131,7 +132,7 @@ fn build_project_lists_the_type_error_and_a_click_opens_its_line(cx: &mut TestAp
 #[gpui_kit::test]
 #[ignore = "needs tsc"]
 fn the_problems_toggle_lists_the_errors_of_files_that_are_not_open(cx: &mut TestAppContext) {
-    let Some(mut rig) = broken_app(cx) else { return };
+    let mut rig = broken_app(cx);
     let line = broken_line(&rig);
     let cart = rig.project().join("src/cart.ts");
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Problems, cx)));

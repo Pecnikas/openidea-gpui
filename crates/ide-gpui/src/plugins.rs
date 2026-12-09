@@ -640,11 +640,17 @@ impl PluginsPage {
                             .items_center()
                             .child(div().text_color(p.fg_strong).child(plugin.name.clone()))
                             .child(
-                                div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(plugin.version.clone()),
+                                div()
+                                    .text_size(metrics::fs_small())
+                                    .text_color(p.fg_muted)
+                                    .child(plugin.version.clone()),
                             ),
                     )
                     .child(
-                        div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(plugin.description.clone()),
+                        div()
+                            .text_size(metrics::fs_small())
+                            .text_color(p.fg_secondary)
+                            .child(plugin.description.clone()),
                     )
                     .children(
                         status.map(|(text, color)| div().text_size(metrics::fs_small()).text_color(color).child(text)),
@@ -728,11 +734,17 @@ impl PluginsPage {
                             .gap_2()
                             .child(div().text_color(p.fg_strong).child(entry.name.clone()))
                             .child(
-                                div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(entry.version.clone()),
+                                div()
+                                    .text_size(metrics::fs_small())
+                                    .text_color(p.fg_muted)
+                                    .child(entry.version.clone()),
                             ),
                     )
                     .child(
-                        div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(entry.description.clone()),
+                        div()
+                            .text_size(metrics::fs_small())
+                            .text_color(p.fg_secondary)
+                            .child(entry.description.clone()),
                     ),
             )
             .child(
@@ -755,13 +767,10 @@ pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
     let task = cx.background_spawn(async move {
         let active = plugins.set_theme(Some((&plugin, &theme)))?;
         let value = serde_json::to_string(&theme_ref(&plugin, &theme)).unwrap_or_default();
-        ide_host::ops::project::settings_set(
-            &host,
-            &window,
-            ide_workspace::SettingsScope::Global,
-            "appearance.theme".into(),
-            value,
-        )?;
+        let global = ide_workspace::SettingsScope::Global;
+        // As the built-in theme picker: an explicit choice ends "Sync with OS", or the OS theme would win.
+        ide_host::ops::project::settings_set(&host, &window, global, "appearance.syncWithOs".into(), "false".into())?;
+        ide_host::ops::project::settings_set(&host, &window, global, "appearance.theme".into(), value)?;
         Ok::<_, IdeError>(active)
     });
     cx.spawn(async move |cx| {
@@ -875,9 +884,7 @@ mod tests {
 
     #[test]
     fn an_install_grants_only_low_risk_or_granted_optional_capabilities() {
-        let cap = |id: &str, risk: &str, optional: bool, granted: bool| {
-            serde_json::json!({"id": id, "risk": risk, "description": "", "optional": optional, "granted": granted})
-        };
+        let cap = |id: &str, risk: &str, optional: bool, granted: bool| serde_json::json!({"id": id, "risk": risk, "description": "", "optional": optional, "granted": granted});
         let preview: InstallPreview = serde_json::from_value(serde_json::json!({
             "id": "p", "name": "P", "version": "1", "description": "", "authors": [], "hasCode": true,
             "capabilities": [

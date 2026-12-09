@@ -49,8 +49,8 @@ impl MrPanel {
 
     pub fn approve(&mut self, approve: bool, cx: &mut Context<Self>) {
         let Some(d) = &self.details else { return };
-        let (iid, sha) = (d.mr.iid, d.mr.sha.clone());
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let (iid, sha, key) = (d.mr.iid, d.mr.sha.clone(), d.key.clone());
+        let task = self.gitlab.read(cx).with_project_as(cx, key, move |client, link| async move {
             if approve {
                 client.approve(&link.project, iid, sha.as_deref()).await?;
                 Ok("Approved".to_owned())
@@ -94,7 +94,7 @@ impl MrPanel {
             sha: d.mr.sha.clone(),
             squash_commit_message: None,
         };
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, d.key.clone(), move |client, link| async move {
             let merged = client.merge(&link.project, iid, &options).await?;
             Ok(if merged.state == "merged" {
                 format!("Merged into {}", merged.target_branch)
@@ -108,7 +108,7 @@ impl MrPanel {
     pub fn cancel_auto_merge(&mut self, cx: &mut Context<Self>) {
         let Some(d) = &self.details else { return };
         let iid = d.mr.iid;
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, d.key.clone(), move |client, link| async move {
             client.cancel_auto_merge(&link.project, iid).await?;
             Ok("Auto-merge canceled".to_owned())
         });
@@ -119,7 +119,7 @@ impl MrPanel {
     pub fn set_draft(&mut self, draft: bool, cx: &mut Context<Self>) {
         let Some(d) = &self.details else { return };
         let (iid, title) = (d.mr.iid, d.mr.title.clone());
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, d.key.clone(), move |client, link| async move {
             client.set_draft(&link.project, iid, &title, draft).await?;
             Ok(if draft { "Marked as draft".to_owned() } else { "Marked as ready".to_owned() })
         });

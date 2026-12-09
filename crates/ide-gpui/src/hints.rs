@@ -703,6 +703,22 @@ impl Hints {
         }));
     }
 
+    /// The inlay options changed: hints turned off leave at once, and the server is asked again for the
+    /// kinds now shown.
+    pub fn refilter_inlays(
+        &mut self,
+        editor: &ide_core::settings::EditorSettings,
+        provider: &Rc<Provider>,
+        state: &Entity<EditorState>,
+        cx: &mut Context<DocView>,
+    ) {
+        if !editor.inlay_hints && !self.lsp.is_empty() {
+            self.lsp.clear();
+            self.push(state, cx);
+        }
+        self.lookup_inlay(provider, state, Duration::ZERO, 0, cx);
+    }
+
     /// Shows the debug session's values after line ends (empty: none); they stay among the server's hints.
     pub fn has_values(&self) -> bool {
         !self.values.is_empty()

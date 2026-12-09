@@ -1,7 +1,7 @@
-# Runs ahead of the Python Console's driver (console.py of the web version, unchanged): a
-# {"complete": text, "id": n} line on stdin is answered with a \x1e{"completions": ...} line and
-# never reaches the driver. Completion reads the console's names without running code: attributes
-# are read statically, and `Name().` completes the attributes of the class `Name`.
+# Runs ahead of the Python Console's driver (console.py): the driver's command loop answers a
+# {"complete": text, "id": n} line with `_oi_answer`, a \x1e{"completions": ...} line; what the
+# running code reads is never taken for one. Completion reads the console's names without running
+# code: attributes are read statically, and `Name().` completes the attributes of the class `Name`.
 import builtins as _oi_builtins
 import inspect as _oi_inspect
 import json as _oi_json
@@ -89,32 +89,13 @@ def _oi_complete(text):
     return prefix, [{"name": name, "kind": kind} for name, kind in rows]
 
 
-class _OiStdin:
-    """Stdin with the completion requests taken out; the code's own reads see the rest."""
-
-    def __init__(self, stream):
-        self._stream = stream
-
-    def readline(self, *args):
-        while True:
-            line = self._stream.readline(*args)
-            if not line.startswith('{"complete"'):
-                return line
-            try:
-                request = _oi_json.loads(line)
-                prefix, items = _oi_complete(request["complete"])
-                reply = {"id": request.get("id"), "prefix": prefix, "items": items}
-            except Exception:
-                reply = {"id": None, "prefix": "", "items": []}
-            _oi_sys.stdout.flush()
-            _oi_sys.__stdout__.write("\x1e" + _oi_json.dumps({"completions": reply}) + "\n")
-            _oi_sys.__stdout__.flush()
-
-    def __iter__(self):
-        return iter(self.readline, "")
-
-    def __getattr__(self, name):
-        return getattr(self._stream, name)
-
-
-_oi_sys.stdin = _OiStdin(_oi_sys.stdin)
+def _oi_answer(request):
+    """Answers the completion request `request` (a decoded {"complete": text, "id": n} line)."""
+    try:
+        prefix, items = _oi_complete(request["complete"])
+        reply = {"id": request.get("id"), "prefix": prefix, "items": items}
+    except Exception:
+        reply = {"id": None, "prefix": "", "items": []}
+    _oi_sys.stdout.flush()
+    _oi_sys.__stdout__.write("\x1e" + _oi_json.dumps({"completions": reply}) + "\n")
+    _oi_sys.__stdout__.flush()

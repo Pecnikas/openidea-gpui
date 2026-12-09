@@ -19,7 +19,7 @@ use crate::theme::Palette;
 use gpui_kit::*;
 use ide_core::IdeResult;
 use ide_gitlab::{Account, AccountList, Client};
-use ide_host::gitlab::ProjectLink;
+use ide_host::gitlab::{ProjectKey, ProjectLink};
 use std::future::Future;
 
 actions!(
@@ -117,6 +117,23 @@ impl GitLab {
         Fut: Future<Output = IdeResult<T>> + Send + 'static,
     {
         self.backend.call_trusted(cx, move |host, w| async move { ide_host::gitlab::with_project(&host, &w, f).await })
+    }
+
+    /// [`Self::with_project`] for what was shown for `key`: refused when the project's remote now names another
+    /// GitLab project or account, so a write never lands on a project the user did not see.
+    pub fn with_project_as<T, Fut>(
+        &self,
+        cx: &App,
+        key: ProjectKey,
+        f: impl FnOnce(Client, ProjectLink) -> Fut + Send + 'static,
+    ) -> Task<IdeResult<T>>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = IdeResult<T>> + Send + 'static,
+    {
+        self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::gitlab::with_project_bound(&host, &w, Some(&key), f).await
+        })
     }
 
     /// Runs `f` on the host with a client for the account `id`.

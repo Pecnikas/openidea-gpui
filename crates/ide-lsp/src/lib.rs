@@ -56,7 +56,6 @@ mod xml_comment;
 mod yaml_schema;
 
 pub use compose::{is_compose_content, is_named_compose_file};
-pub use yaml_schema::{NO_SCHEMA_URL, YamlSchema};
 pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
 pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
 pub use jdtls::exception_breakpoints::JdtExceptionBreakpoints;
@@ -69,6 +68,7 @@ pub use notebook::{NotebookCell, NotebookCellDoc, NotebookCellText, cell_uri};
 pub use plugin_requests::plugin_method_allowed;
 pub use scope::{CandidateFiles, CandidateFn, CandidateQuery, MAX_CANDIDATES};
 pub use uri::{path_to_uri_string, uri_target, uri_to_path};
+pub use yaml_schema::{NO_SCHEMA_URL, YamlSchema};
 
 use caps::{ServerCaps, SyncKind};
 use convert::{Conv, lsp_range};
@@ -173,6 +173,8 @@ struct DocState {
     /// `yaml.schemas` key this YAML document is associated with by its content (Compose,
     /// Kubernetes, OpenAPI) or its Helm chart (`values.schema.json`).
     detected_schema: Option<std::borrow::Cow<'static, str>>,
+    /// The Helm chart schema found next to this values file when it was opened.
+    helm_schema: Option<String>,
     /// The notebook a code cell belongs to: synced through `notebookDocument/*`, not as a file.
     notebook: Option<PathBuf>,
     /// When the servers last got new text (open or change): diagnostics published before are stale.
@@ -637,10 +639,8 @@ fn kotlin_mentions(
                     walk(&path, name, open, out);
                 }
             } else if file.ends_with(".kt")
-                && let Some(text) = open
-                    .get(&path)
-                    .map(|t| t.as_str().to_owned())
-                    .or_else(|| std::fs::read_to_string(&path).ok())
+                && let Some(text) =
+                    open.get(&path).map(|t| t.as_str().to_owned()).or_else(|| std::fs::read_to_string(&path).ok())
             {
                 for (line, content) in text.lines().enumerate() {
                     for (at, _) in content.match_indices(name) {
@@ -1463,7 +1463,12 @@ impl LspManager {
     ) {
         let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let canonical_path = canonical.clone();
-        let detected_schema = if language.as_str() == "yaml" { compose::detected_schema(&path, text) } else { None };
+        let helm_schema = if language.as_str() == "yaml" { compose::helm_values_schema(&path) } else { None };
+        let detected_schema = if language.as_str() == "yaml" {
+            compose::detected_schema_with(&path, helm_schema.as_deref(), text)
+        } else {
+            None
+        };
         let mut state = DocState {
             path,
             canonical,
@@ -1473,6 +1478,7 @@ impl LspManager {
             text: Arc::new(DocText::new(text)),
             servers: servers.iter().map(|s| Attached { server: s.clone(), opened_gen: None }).collect(),
             detected_schema: detected_schema.clone(),
+            helm_schema,
             notebook: None,
             changed: std::time::Instant::now(),
             flutter_outline: None,
@@ -1582,7 +1588,7 @@ impl LspManager {
             }
         }
         let compose_changed = if d.language.as_str() == "yaml" && !compose::is_named_compose_file(&d.path) {
-            let now = compose::detected_schema(&d.path, text.as_str());
+            let now = compose::detected_schema_with(&d.path, d.helm_schema.as_deref(), text.as_str());
             let was = std::mem::replace(&mut d.detected_schema, now.clone());
             let path = d.path.clone();
             // Another open copy of the same file keeps the association it had.
@@ -1821,10 +1827,8 @@ impl LspManager {
         let texts = open.iter().map(|(p, (t, _))| (p.clone(), t.clone())).collect();
         let mentions =
             tokio::task::spawn_blocking(move || kotlin_mentions(&root, &word, &texts)).await.unwrap_or_default();
-        let mut scan = KotlinScan {
-            versions: open.iter().map(|(p, (_, v))| (p.clone(), *v)).collect(),
-            ..KotlinScan::default()
-        };
+        let mut scan =
+            KotlinScan { versions: open.iter().map(|(p, (_, v))| (p.clone(), *v)).collect(), ..KotlinScan::default() };
         if mentions.is_empty() {
             return scan;
         }
@@ -4274,7 +4278,8 @@ impl LspManager {
                 }
                 None => Vec::new(),
             };
-            for caller in kotlin.into_iter().chain(self.go_mentions_beyond_search(&snap, t, pos, cancel, true).await.callers)
+            for caller in
+                kotlin.into_iter().chain(self.go_mentions_beyond_search(&snap, t, pos, cancel, true).await.callers)
             {
                 match out.iter_mut().find(|i| i.path == caller.path && i.range == caller.range) {
                     Some(item) => item.from_ranges.extend(caller.from_ranges),
@@ -5464,7 +5469,8 @@ mod kotlin_mention_tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("A.kt");
         std::fs::write(&file, "fun a() = taxFor()\n").unwrap();
-        let open = std::collections::HashMap::from([(file.clone(), Arc::new(DocText::new("// x\nfun a() = taxFor()\n")))]);
+        let open =
+            std::collections::HashMap::from([(file.clone(), Arc::new(DocText::new("// x\nfun a() = taxFor()\n")))]);
         let found = kotlin_mentions(dir.path(), "taxFor", &open);
         assert_eq!(found, vec![(file, 1, 10, 6)]);
     }

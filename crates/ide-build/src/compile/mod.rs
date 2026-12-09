@@ -26,7 +26,7 @@ pub use structure::{
     structure_build, structure_build_war, structure_compile_file_plan, structure_outputs, structure_plan,
     structure_war_plan, structure_web_artifacts,
 };
-pub use tsc_watch::{tsc_watch, tsc_watch_roots};
+pub use tsc_watch::{ts_out_dir, tsc_watch, tsc_watch_roots};
 pub use up_to_date::{menu_up_to_date, record_menu_build};
 
 use crate::process::{self, Stream};

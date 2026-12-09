@@ -60,7 +60,7 @@ use tree_sitter::{Language, Parser, Tree};
 pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};
 pub use web::{CSS_CLASS, CSS_ID, CSS_VARIABLE, FileReference, WebReference, WebReferenceKind};
 pub use yaml::{YamlAnchor, YamlKeyStep, shape_yaml_outline};
-pub use yaml_names::{YamlDialect, YamlName, YamlNameKind, YamlNames};
+pub use yaml_names::{YamlDialect, YamlName, YamlNameKind, YamlNames, decode_uri_component};
 
 /// Texts larger than this are not parsed (minified bundles, generated dumps).
 pub const MAX_PARSE_BYTES: usize = 16 * 1024 * 1024;

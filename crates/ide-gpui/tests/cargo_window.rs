@@ -76,6 +76,34 @@ fn reloading_keeps_the_selected_target_while_it_exists(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_second_reload_while_loading_keeps_the_selected_target(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN)]);
+    rig.trust();
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Cargo, cx)));
+    rig.until("the target", |cx| cx.debug_bounds("cargo-target-app-bin-app").is_some());
+    let bin = rig.cx.debug_bounds("cargo-target-app-bin-app").unwrap().center();
+    rig.cx.simulate_click(bin, Modifiers::none());
+    // Two clicks before the first reload has read the project.
+    let position = rig.cx.debug_bounds("cargo-reload").unwrap().center();
+    rig.cx.update(|window, cx| {
+        for _ in 0..2 {
+            let (button, modifiers) = (gpui_kit::MouseButton::Left, Modifiers::none());
+            let down = gpui_kit::MouseDownEvent { position, modifiers, button, click_count: 1, first_mouse: false };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
+            let up = gpui_kit::MouseUpEvent { position, modifiers, button, click_count: 1 };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+        }
+    });
+    rig.cx.run_until_parked();
+    rig.until("the reloaded target", |cx| cx.debug_bounds("cargo-target-app-bin-app").is_some());
+    rig.cx.simulate_keystrokes("enter");
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    rig.until("the run's output", |cx| {
+        run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().contains("loud=false")))
+    });
+}
+
+#[gpui_kit::test]
 fn reloading_clears_the_selection_when_its_target_is_gone(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN)]);
     rig.trust();

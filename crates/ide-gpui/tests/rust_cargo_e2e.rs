@@ -104,8 +104,6 @@ fn setup_with(make: impl FnOnce(&Path)) -> Env {
     let base = tmp.path().canonicalize().unwrap();
     let root = base.join("rust-app");
     make(&root);
-    // Only a configuration's own backtrace setting reaches the runs below.
-    unsafe { std::env::remove_var("RUST_BACKTRACE") };
     let data = base.join("app/data");
     let events: Arc<Mutex<Vec<IdeEvent>>> = Arc::default();
     let host = Arc::new(Host::new(HostConfig {
@@ -133,6 +131,17 @@ fn setup_with(make: impl FnOnce(&Path)) -> Env {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs cargo and cargo-nextest"]
 async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
+    // Only a configuration's own backtrace setting may reach the runs: with one set here, the test runs again in a
+    // process without it.
+    if std::env::var_os("RUST_BACKTRACE").is_some() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cargo_form_and_nextest_runs_of_the_rust_fixture", "--ignored", "--nocapture"])
+            .env_remove("RUST_BACKTRACE")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+        return;
+    }
     let Env { _tmp, root, host, events } = setup();
     let cargo = runtypes::type_for("cargo").unwrap();
 

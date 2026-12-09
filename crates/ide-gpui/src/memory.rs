@@ -79,10 +79,16 @@ pub fn sample() -> Option<Sample> {
     Some(Sample { app, processes })
 }
 
-/// What a click does: hands the pages the allocator freed back to the OS, then reads again.
-pub fn collect() -> Option<Sample> {
+/// What a click does: reads, hands the pages the allocator freed back to the OS, then reads again.
+pub fn collect() -> (Option<Sample>, Option<Sample>) {
+    let before = sample();
     ide_core::memory::release_free_pages();
-    sample()
+    (before, sample())
+}
+
+/// The notice after a click: how much the IDE process gave back (zero too).
+pub fn released(before: Sample, after: Sample) -> String {
+    format!("Released {} of memory", format_size(before.app.saturating_sub(after.app)))
 }
 
 #[cfg(test)]
@@ -102,6 +108,9 @@ mod tests {
         let s = Sample { app: 560 << 20, processes: 80 << 20 };
         assert_eq!(s.label(), "OpenIDEA 560M");
         assert!(s.tooltip().starts_with("OpenIDEA 560 MB \u{b7} processes 80 MB"));
+        let after = Sample { app: 500 << 20, processes: 80 << 20 };
+        assert_eq!(released(s, after), "Released 60 MB of memory");
+        assert_eq!(released(after, s), "Released 0 B of memory", "a footprint that grew released nothing");
     }
 
     #[test]

@@ -388,6 +388,14 @@ pub fn set_settings(
     // A LightEdit window has no project layer: its values are global.
     let project_scope = matches!(scope, SettingsScope::Project) && current.as_ref().is_some_and(|p| !p.light);
     let is_proxy = key == "proxy" || key.starts_with("proxy.");
+    let sync_url = match key {
+        "settingsSync.repository" => value.as_str(),
+        "settingsSync" => value.get("repository").and_then(|v| v.as_str()),
+        _ => None,
+    };
+    if let Some(problem) = sync_url.and_then(crate::ops::settings_sync::repository_problem) {
+        return Err(ide_core::IdeError::invalid(problem));
+    }
     let Some(mut value) = host.take_proxy_password(key, value)? else {
         host.apply_proxy();
         return Ok(SettingsApplied { settings: settings_get(host, window), project_scope, roots_changed: None });

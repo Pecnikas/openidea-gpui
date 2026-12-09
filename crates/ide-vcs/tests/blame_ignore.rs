@@ -177,3 +177,24 @@ fn annotate_tracks_whitespace_and_line_movement() {
         assert!(copied[7].origin_path.as_ref().unwrap().0.ends_with(source));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn ignoring_a_commit_never_writes_through_a_symlink_out_of_the_repository() {
+    let (fx, _, second) = reformatted_file();
+    let outside = fx.dir.parent().unwrap().join("settings.toml");
+    std::fs::write(&outside, "theme = \"dark\"\n").unwrap();
+    std::os::unix::fs::symlink(&outside, fx.path(".git-blame-ignore-revs")).unwrap();
+    assert!(fx.repo().ignore_blame_revision(&second).is_err());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "theme = \"dark\"\n");
+}
+
+#[test]
+fn ignoring_a_commit_refuses_a_configured_list_outside_the_repository() {
+    let (fx, _, second) = reformatted_file();
+    let outside = fx.dir.parent().unwrap().join("revs");
+    std::fs::write(&outside, "").unwrap();
+    fx.git(&["config", "--local", "blame.ignoreRevsFile", outside.to_str().unwrap()]);
+    assert!(fx.repo().ignore_blame_revision(&second).is_err());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "");
+}

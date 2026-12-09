@@ -271,6 +271,9 @@ pub fn bind(cx: &mut App) {
         // run.run, run.debug, run.stop; a terminal keeps ctrl-r and ctrl-d for the shell
         KeyBinding::new("ctrl-r", RunSelected, ws),
         KeyBinding::new("ctrl-d", StartDebug, ws),
+        // run.runContext / run.debugContext
+        KeyBinding::new("ctrl-shift-r", RunContext, ed),
+        KeyBinding::new("ctrl-shift-d", DebugContext, ed),
         KeyBinding::new("ctrl-r", NoAction, Some("Terminal")),
         KeyBinding::new("ctrl-d", NoAction, Some("Terminal")),
         KeyBinding::new("cmd-f", crate::term::Find, Some("Terminal")),
@@ -512,6 +515,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::viewopts::ZoomIdeOut>("View", "view.zoomOut", "Zoom IDE Out"),
         a::<crate::viewopts::ZoomIdeReset>("View", "view.zoomReset", "Reset IDE Zoom"),
         a::<RunSelected>("Run", "run.run", "Run"),
+        a::<RunContext>("Run", "run.runContext", "Run Context Configuration"),
+        a::<DebugContext>("Run", "run.debugContext", "Debug Context Configuration"),
         a::<StopSelected>("Run", "run.stop", "Stop"),
         a::<BuildProject>("Run", "build.buildProject", "Build Project"),
         a::<StartDebug>("Run", "run.debug", "Debug"),
@@ -527,6 +532,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
         a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),
         a::<GitCommitAndPush>("Version Control", "vcs.commitAndPush", "Commit and Push\u{2026}"),
+        a::<GitGenerateCommitMessage>("Version Control", "agents.generateCommitMessage", "Generate Commit Message with Agent"),
         a::<GitPull>("Version Control", "vcs.update", "Update Project\u{2026}"),
         a::<GitPush>("Version Control", "vcs.push", "Push\u{2026}"),
         a::<RecentChanges>("Version Control", "localHistory.recentChanges", "Recent Changes"),

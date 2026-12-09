@@ -1232,8 +1232,12 @@ fn column_step(view: &mut DocView, d_line: isize, d_col: isize, cx: &mut Context
 }
 
 pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
+    let script = crate::editor::is_script_language(&view.language);
     view.ask(
-        |host, w, _, doc, _| async move {
+        move |host, w, _, doc, _| async move {
+            // TypeScript and JavaScript: unused imports go first, as the web version does.
+            let removed =
+                script && apply_source_actions(&host, &w, doc, &["source.removeUnusedImports"], false).await? > 0;
             let at = ide_core::Pos::new(0, 0);
             let kinds = vec!["source.organizeImports".to_owned()];
             let found =
@@ -1241,7 +1245,7 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
                     .await?;
             // vtsls leaves the edit to `codeAction/resolve`: applying the action resolves it.
             let Some(action) = crate::editor::organize_imports_action(found) else {
-                return Ok(false);
+                return Ok(removed);
             };
             ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, action).await?;
             Ok(true)

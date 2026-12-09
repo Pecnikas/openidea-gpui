@@ -38,7 +38,9 @@ pub use syntax::{
     PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
     UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
 };
-pub use syntax::{YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, shape_yaml_outline};
+pub use syntax::{
+    YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, decode_uri_component, shape_yaml_outline,
+};
 
 /// Parsed form of `languages/<id>.toml`. Backend-only; the UI gets [`LanguageInfo`].
 #[derive(Clone, Debug, Serialize, Deserialize)]

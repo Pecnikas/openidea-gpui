@@ -1,5 +1,6 @@
 //! Build, Execution, Deployment (web: `pages/execution.tsx`, `pages/toolchains.tsx`): SDKs,
-//! Build, Console, Debugger (Data Views, Stepping, HotSwap) and Run.
+//! Console, Debugger (Data Views, Stepping) and Run/Debug. The debugger options are read when a
+//! session starts, the console ones when a console opens.
 
 use super::sdk_picker;
 use crate::settings::{Opt, PageSpec, Section, groups};
@@ -25,14 +26,48 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     sdk_picker("Rust toolchain", SdkKind::Rust, "languages.rust.toolchain", "Default (rustup / PATH)"),
                 ],
             )),
-        PageSpec::new("build.console", groups::BUILD, "Console").order(30).keywords(&["output", "encoding"]).section(
-            Section::plain(vec![
+        PageSpec::new("build.console", groups::BUILD, "Console")
+            .order(30)
+            .keywords(&["output", "encoding", "soft wrap", "console wrap"])
+            .section(Section::plain(vec![
+                Opt::toggle("console.softWrap", "Use soft wraps in console")
+                    .hint("Run and Debug consoles opened from now on start wrapped."),
                 Opt::text("console.encoding", "Default encoding").hint("Of the output of run processes; empty: UTF-8."),
-            ]),
-        ),
+            ])),
         PageSpec::new("build.debugger", groups::BUILD, "Debugger")
             .order(40)
-            .keywords(&["gdb", "lldb", "native debugger"])
+            .keywords(&["gdb", "lldb", "native debugger", "step into", "step filters", "data views", "inline values"])
+            .section(Section::new(
+                "Data Views",
+                vec![
+                    Opt::toggle("debugger.inlineValues", "Show values inline")
+                        .hint("The values of the locals after the lines of the suspended frame."),
+                ],
+            ))
+            .section(Section::new(
+                "Stepping",
+                vec![
+                    Opt::toggle("debugger.skipLibraryCode", "Do not step into library scripts")
+                        .hint("Python (Just My Code) and JavaScript (Node internals and node_modules)."),
+                    Opt::toggle("debugger.stepping.skipClassesEnabled", "Do not step into the classes"),
+                    Opt::list("debugger.stepping.skipClasses", "Classes").hint(
+                        "Comma-separated patterns, e.g. java.*, org.junit.*; $JDK and $Libraries for all of them.",
+                    ),
+                    Opt::toggle("debugger.stepping.skipSynthetics", "Skip synthetic methods"),
+                    Opt::toggle("debugger.stepping.skipConstructors", "Skip constructors"),
+                    Opt::toggle("debugger.stepping.skipStaticInitializers", "Skip static initializers"),
+                ],
+            ))
+            .section(Section::new(
+                "Python",
+                vec![
+                    Opt::toggle(
+                        "debugger.python.attachSubprocess",
+                        "Attach to subprocess automatically while debugging",
+                    ),
+                    Opt::toggle("debugger.python.gevent", "Gevent compatible"),
+                ],
+            ))
             .section(Section::new(
                 "C/C++",
                 vec![
@@ -44,6 +79,8 @@ pub(super) fn pages() -> Vec<PageSpec> {
             .order(50)
             .keywords(&["terminate", "stop", "run configurations"])
             .section(Section::plain(vec![
+                Opt::toggle("run.confirmRerun", "Confirm rerun with process termination")
+                    .hint("Rerunning a configuration whose process still runs asks first."),
                 Opt::int("run.terminationTimeoutMs", "Termination timeout (ms)", 0, 600_000)
                     .hint("Stop waits this long after asking the process to quit before killing it."),
             ])),

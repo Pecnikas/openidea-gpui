@@ -1991,6 +1991,40 @@ fn function_bp(name: &str, enabled: bool) -> FunctionBreakpoint {
 }
 
 #[tokio::test]
+async fn a_watchpoint_goes_only_to_sessions_of_the_adapter_that_made_it() {
+    let h = harness(Script::default());
+    let watch = |id: &str, adapter: &str| DataBreakpoint {
+        data_id: id.into(),
+        access_type: Some("write".into()),
+        condition: None,
+        hit_condition: None,
+        enabled: true,
+        adapter: Some(adapter.into()),
+    };
+    let list = vec![watch("a.B#f", "java-debug"), watch("0x7ffd0010/4", "debugpy")];
+    h.manager.set_data_breakpoints(&h.owner.key, list.clone()).await.unwrap();
+    let id = h.start(config()).await.unwrap();
+    assert_eq!(
+        requests(&h, "setDataBreakpoints"),
+        [json!({"breakpoints": [{"dataId": "0x7ffd0010/4", "accessType": "write"}]})]
+    );
+    let states = h.manager.set_data_breakpoints(&h.owner.key, list).await.unwrap();
+    assert_eq!(
+        requests(&h, "setDataBreakpoints")[1],
+        json!({"breakpoints": [{"dataId": "0x7ffd0010/4", "accessType": "write"}]})
+    );
+    assert_eq!(states.len(), 2);
+    assert!(!states[0].verified && states[0].message.is_none(), "no session of its adapter: {states:?}");
+    assert!(
+        watch("a.B#f", "java-debug").is_for("kotlin-debug-adapter")
+            && watch("a.B#f", "java-debug").is_for("java-analyzer")
+    );
+    assert!(!watch("0x1/4", "lldb-dap").is_for("codelldb"));
+    assert!(DataBreakpoint { adapter: None, ..watch("x", "y") }.is_for("gdb"));
+    h.manager.stop(id).await.unwrap();
+}
+
+#[tokio::test]
 async fn function_and_data_breakpoints_are_stored_and_sent() {
     let h = harness(Script::default());
     let cond = FunctionBreakpoint { condition: Some("n > 1".into()), ..function_bp("com.a.B#run", true) };
@@ -2002,6 +2036,7 @@ async fn function_and_data_breakpoints_are_stored_and_sent() {
         condition: None,
         hit_condition: Some("2".into()),
         enabled: true,
+        adapter: None,
     };
     h.manager.set_data_breakpoints(&h.owner.key, vec![watch]).await.unwrap();
 

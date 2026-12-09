@@ -30,6 +30,26 @@ impl Host {
         ide_core::proxy_settings::set_proxy(settings.proxy);
     }
 
+    /// Forgets the saved password when a write of `key` moves the proxy to another host, port or
+    /// login, so it is never sent to a proxy it was not typed for.
+    pub(crate) fn forget_moved_proxy_password(&self, key: &str, value: &serde_json::Value) {
+        let current = self.global_settings.effective().proxy;
+        let endpoint = [
+            ("host", serde_json::json!(current.host)),
+            ("port", serde_json::json!(current.port)),
+            ("login", serde_json::json!(current.login)),
+        ];
+        let moved = match key.strip_prefix("proxy.") {
+            Some(field) => endpoint.iter().any(|(name, now)| *name == field && value != now),
+            None if key == "proxy" => endpoint.iter().any(|(name, now)| value.get(name).is_some_and(|v| v != now)),
+            None => false,
+        };
+        if moved {
+            *self.proxy_session_password.lock() = None;
+            self.proxy_password.delete(PASSWORD_KEY);
+        }
+    }
+
     /// Takes the proxy password out of a settings write of `key` and saves it.
     /// Returns the value left to write, `None` when nothing is.
     pub(crate) fn take_proxy_password(
@@ -37,6 +57,7 @@ impl Host {
         key: &str,
         mut value: serde_json::Value,
     ) -> IdeResult<Option<serde_json::Value>> {
+        self.forget_moved_proxy_password(key, &value);
         let password = match key {
             "proxy.password" => Some(value.take()),
             "proxy" => value.as_object_mut().and_then(|o| o.remove("password")),
@@ -98,5 +119,27 @@ mod tests {
         assert_eq!(host.with_proxy_password(Settings::default()).proxy.password, "s3cret");
         host.take_proxy_password("proxy.password", serde_json::json!("")).unwrap();
         assert_eq!(host.with_proxy_password(Settings::default()).proxy.password, "");
+    }
+
+    #[tokio::test]
+    async fn a_new_proxy_host_or_login_forgets_the_password_of_the_old_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut host = Host::new(crate::HostConfig::for_test(tmp.path()));
+        let path = tmp.path().join("data/proxy-password.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        host.proxy_password = SecretFile::with_vault(path, |v| serde_json::from_value(v).ok(), Arc::new(NoStore));
+        let password = |host: &Host| host.with_proxy_password(Settings::default()).proxy.password;
+
+        host.take_proxy_password("proxy.password", serde_json::json!("s3cret")).unwrap();
+        let port = host.global_settings.effective().proxy.port;
+        host.take_proxy_password("proxy.port", serde_json::json!(port)).unwrap();
+        host.take_proxy_password("proxy.noProxy", serde_json::json!("localhost")).unwrap();
+        assert_eq!(password(&host), "s3cret", "the same endpoint keeps it");
+        host.take_proxy_password("proxy.host", serde_json::json!("other.example")).unwrap();
+        assert_eq!(password(&host), "", "another host forgets it");
+
+        host.take_proxy_password("proxy.password", serde_json::json!("again")).unwrap();
+        host.take_proxy_password("proxy", serde_json::json!({ "login": "someone" })).unwrap();
+        assert_eq!(password(&host), "");
     }
 }

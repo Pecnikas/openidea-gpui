@@ -1179,7 +1179,13 @@ pub fn clone_with_env(
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     let dest = if dest.is_absolute() { dest.to_path_buf() } else { std::env::current_dir()?.join(dest) };
-    let created = !dest.exists();
+    // The folder is reserved atomically: when two clones race for the same absent folder only one creates it, and
+    // only that one may remove it after a failure.
+    let created = match std::fs::create_dir(&dest) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(e.into()),
+    };
     let args = clone_args(url, &dest.to_string_lossy(), options)?;
     // Cloning must not inherit an enclosing project's executable Git settings.
     let cwd = tempfile::tempdir()?;

@@ -198,6 +198,15 @@ fn resolve_debug_target(
         if files.iter().any(|file| file.parent() != first.parent()) {
             return Err(ide_core::IdeError::invalid("Go source files must be in the same directory"));
         }
+        // `go test` of a file alone leaves out the rest of its package: the package is debugged with the tests
+        // of its other files skipped.
+        if extra["mode"] == "test" {
+            if files.len() != 1 {
+                return Err(ide_core::IdeError::invalid("Debug one Go test file at a time, or its package"));
+            }
+            extra["__goFiles"] = json!([first.to_string_lossy()]);
+            return Ok(());
+        }
         *program = Some(first.to_string_lossy().into_owned());
         flags.extend(files.iter().skip(1).map(|file| file.to_string_lossy().into_owned()));
         extra["__goSourceArgs"] = json!(true);
@@ -446,6 +455,45 @@ mod command_tests {
         let extra: Value = serde_json::from_str(extra.as_deref().unwrap()).unwrap();
         assert_eq!(extra["buildFlags"], json!([]));
         assert!(extra.get("__goFiles").is_none());
+    }
+
+    #[test]
+    fn a_test_file_target_debugs_its_package_without_the_other_files_tests() {
+        if crate::exec::which("go").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("go.mod"), "module example.com/calc\ngo 1.22\n").unwrap();
+        std::fs::write(
+            root.join("calc_test.go"),
+            "package calc\nimport \"testing\"\nfunc TestAdd(t *testing.T) { helper() }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("other_test.go"),
+            "package calc\nimport \"testing\"\nfunc helper() {}\nfunc TestOther(t *testing.T) {}\n",
+        )
+        .unwrap();
+        let mut env = BTreeMap::from([("GOWORK".into(), "off".into())]);
+        let mut program = Some(root.join("calc_test.go").to_string_lossy().into_owned());
+        let mut args = vec!["-test.run".into(), "^TestAdd$".into()];
+        let mut extra = Some(
+            json!({"mode":"test","__goToolArgs":[],"__goTargets":["calc_test.go"],"__goBuildDir":root}).to_string(),
+        );
+        apply_to_debug(&mut env, &mut program, &mut args, &mut extra, &GoBuildTags::default()).unwrap();
+        assert_eq!(program.as_deref(), root.to_str(), "the package, so other_test.go's helper builds");
+        assert_eq!(args, ["-test.skip", "^(TestOther)$", "-test.run", "^TestAdd$"]);
+        let extra: Value = serde_json::from_str(extra.as_deref().unwrap()).unwrap();
+        assert_eq!(extra["buildFlags"], json!([]));
+        assert!(extra.get("__goSourceArgs").is_none());
+
+        let mut two = Some(
+            json!({"mode":"test","__goToolArgs":[],"__goTargets":["calc_test.go","other_test.go"],"__goBuildDir":root})
+                .to_string(),
+        );
+        let failed = apply_to_debug(&mut env, &mut program, &mut args, &mut two, &GoBuildTags::default());
+        assert!(failed.unwrap_err().message.contains("one Go test file"));
     }
 
     #[test]

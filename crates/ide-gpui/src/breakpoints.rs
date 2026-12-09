@@ -94,6 +94,9 @@ pub struct Watchpoint {
     pub access: String,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// The debug adapter whose session made `data_id`: only its sessions get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
     #[serde(skip)]
     pub state: Option<Verified>,
 }
@@ -683,11 +686,21 @@ impl Breakpoints {
     }
 
     /// Adds a watchpoint, or gives the one on the same data the new access.
-    pub fn add_watchpoint(&mut self, data_id: String, label: String, access: &str, cx: &mut Context<Self>) {
+    pub fn add_watchpoint(
+        &mut self,
+        data_id: String,
+        label: String,
+        access: &str,
+        adapter: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let list = &mut self.others.watchpoints;
+        let adapter = adapter.map(str::to_owned);
         match list.iter_mut().find(|w| w.data_id == data_id) {
-            Some(w) => (w.access, w.enabled) = (access.to_owned(), true),
-            None => list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, state: None }),
+            Some(w) => (w.access, w.enabled, w.adapter) = (access.to_owned(), true, adapter),
+            None => {
+                list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, adapter, state: None })
+            }
         }
         self.others_changed(cx);
     }
@@ -696,7 +709,7 @@ impl Breakpoints {
     pub fn toggle_watchpoint(&mut self, data_id: String, label: String, cx: &mut Context<Self>) {
         match self.others.watchpoints.iter().position(|w| w.data_id == data_id) {
             Some(at) => self.remove_watchpoint(at, cx),
-            None => self.add_watchpoint(data_id, label, "write", cx),
+            None => self.add_watchpoint(data_id, label, "write", Some(crate::javadebug::JAVA_ADAPTER), cx),
         }
     }
 
@@ -780,6 +793,7 @@ impl Breakpoints {
                     condition: None,
                     hit_condition: None,
                     enabled: w.enabled,
+                    adapter: w.adapter.clone(),
                 })
                 .collect();
             (functions, data)
@@ -839,6 +853,7 @@ mod tests {
             label: "x".into(),
             access: "write".into(),
             enabled: true,
+            adapter: None,
             state: None,
         };
         let others = Others { functions: vec![], watchpoints: vec![watch("0x7fffffffd9cc/4"), watch("a.B#f")] };
