@@ -946,6 +946,27 @@ impl Run {
         self.start_job(config, Job { done: Some(done), ..Job::default() }, cx);
     }
 
+    /// Starts `runs` one after the other, each in a tab of its own (`n` numbers the first), until one is stopped.
+    fn start_in_turn(&mut self, mut runs: std::collections::VecDeque<RunConfig>, n: usize, cx: &mut Context<Self>) {
+        let Some(mut config) = runs.pop_front() else { return };
+        if n > 1 {
+            config.id = format!("{}#{n}", config.id);
+            config.name = format!("{} ({n})", config.name);
+        }
+        if runs.is_empty() {
+            return self.start(config, cx);
+        }
+        self.start_then(
+            config,
+            move |run, exit, cx| {
+                if exit.is_some_and(|e| !e.stopped) {
+                    run.start_in_turn(runs, n + 1, cx);
+                }
+            },
+            cx,
+        );
+    }
+
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
     pub fn start_watched(
         &mut self,
@@ -1292,9 +1313,12 @@ impl Run {
                 }
                 TestEvt::RerunFailed => {
                     let (failed, kotest) = (panel.read(cx).failed(), panel.read(cx).kotest());
-                    if let Some(config) = testtree::rerun_failed_in(&rerun_of, &failed, &kotest) {
+                    let runs = testtree::rerun_failed_runs(&rerun_of, &failed, &kotest);
+                    if !runs.is_empty() {
                         let nextest = crate::targets::nextest(&this.backend.host, &this.backend.window);
-                        this.start(crate::targets::with_rust_test_runner(config, nextest), cx);
+                        let runs =
+                            runs.into_iter().map(|c| crate::targets::with_rust_test_runner(c, nextest)).collect();
+                        this.start_in_turn(runs, 1, cx);
                     }
                 }
             });

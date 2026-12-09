@@ -1570,8 +1570,52 @@ pub fn rerun_failed(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunCon
     rerun_failed_in(config, failed, &Default::default())
 }
 
-/// [`rerun_failed`], where the tests of the `kotest` classes rerun through Kotest's own filters.
+/// [`rerun_failed`], where the tests of the `kotest` classes rerun through Kotest's own filters: the first of
+/// [`rerun_failed_runs`].
 pub fn rerun_failed_in(
+    config: &RunConfig,
+    failed: &[Vec<String>],
+    kotest: &std::collections::BTreeSet<String>,
+) -> Option<RunConfig> {
+    rerun_failed_runs(config, failed, kotest).into_iter().next()
+}
+
+/// The runs that rerun `failed`, one after the other. Kotest's filters name specs and tests apart, so specs whose
+/// failed tests differ go in runs of their own (else spec A would run B's failed test too); the first run also
+/// takes the other tests.
+pub fn rerun_failed_runs(
+    config: &RunConfig,
+    failed: &[Vec<String>],
+    kotest: &std::collections::BTreeSet<String>,
+) -> Vec<RunConfig> {
+    if !matches!(framework_of(config), Some(Framework::Jvm)) {
+        return rerun_failed_once(config, failed, kotest).into_iter().collect();
+    }
+    let (specs, mut first): (Vec<&Vec<String>>, Vec<&Vec<String>>) =
+        failed.iter().filter(|p| !p.is_empty()).partition(|p| is_kotest(config, p, kotest));
+    // Spec classes by the set of their failed tests' patterns, in the order they failed.
+    let mut groups: Vec<(std::collections::BTreeSet<String>, Vec<String>)> = Vec::new();
+    for class in unique(specs.iter().map(|p| p[0].clone())) {
+        let patterns = specs.iter().filter(|p| p[0] == class).map(|p| kotest_pattern(p)).collect();
+        match groups.iter_mut().find(|g| g.0 == patterns) {
+            Some(g) => g.1.push(class),
+            None => groups.push((patterns, vec![class])),
+        }
+    }
+    let mut runs = Vec::new();
+    for (_, classes) in &groups {
+        first.extend(specs.iter().filter(|p| classes.contains(&p[0])));
+        let paths: Vec<Vec<String>> = std::mem::take(&mut first).into_iter().cloned().collect();
+        runs.extend(rerun_failed_once(config, &paths, kotest));
+    }
+    if groups.is_empty() {
+        let paths: Vec<Vec<String>> = first.into_iter().cloned().collect();
+        runs.extend(rerun_failed_once(config, &paths, kotest));
+    }
+    runs
+}
+
+fn rerun_failed_once(
     config: &RunConfig,
     failed: &[Vec<String>],
     kotest: &std::collections::BTreeSet<String>,
@@ -1699,15 +1743,25 @@ fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
 }
 
 /// Whether a failed JVM test is a Kotest one: its class is a known spec, the run was a Kotest one, or its name is
-/// no method's (a JUnit 5 method ends in `()`, a JUnit 4 parameterized one in `[n]`).
+/// no method's (a JUnit 5 method ends in `()`, a JUnit 4 parameterized one in `[n]`, and the invocations of a JUnit 5
+/// parameterized one, `[1] 1, 2`, stand under its method).
 fn is_kotest(config: &RunConfig, path: &[String], kotest: &std::collections::BTreeSet<String>) -> bool {
     static PARAMETERIZED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w$]+\[.*\]$").unwrap());
     let Some(last) = path.last().filter(|_| path.len() >= 2) else { return false };
+    let under_method = path[1..path.len() - 1].iter().any(|p| p.ends_with(')'));
     kotest.contains(&path[0])
         || config.env.contains_key("kotest_filter_specs")
         || (!last.ends_with(')')
             && !PARAMETERIZED.is_match(last)
+            && !under_method
+            && !last.starts_with('[')
             && (path.len() > 2 || last.contains(char::is_whitespace)))
+}
+
+/// The `kotest_filter_tests` pattern of a failed Kotest test's path (spec first).
+fn kotest_pattern(path: &[String]) -> String {
+    let names: Vec<String> = path[1..].iter().map(|n| kotest_name(n).to_owned()).collect();
+    crate::targets::kotest_filter(&names)
 }
 
 /// A Kotest test's name in its path: the log shows BehaviorSpec's with their keyword (`Given: an order`).
@@ -1736,10 +1790,7 @@ fn jvm_args(
     env.remove("kotest_filter_specs");
     env.remove("kotest_filter_tests");
     if !specs.is_empty() {
-        let patterns = specs.iter().map(|p| {
-            let names: Vec<String> = p[1..].iter().map(|n| kotest_name(n).to_owned()).collect();
-            crate::targets::kotest_filter(&names)
-        });
+        let patterns = specs.iter().map(|p| kotest_pattern(p));
         env.insert("kotest_filter_specs".into(), alternatives(spec_classes.iter().map(|c| escape_regex(c)).collect()));
         env.insert("kotest_filter_tests".into(), alternatives(unique(patterns)));
     }
@@ -1886,6 +1937,10 @@ impl Shared {
 /// wrote: the log of such a run names no test, the XML reports do. `cwd` is the run's working directory.
 pub fn gradle_test_modules(config: &RunConfig, cwd: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    // Another runner's run in the same folder would take the reports a Gradle run left there.
+    if !crate::jvmagent::is_gradle(config) {
+        return out;
+    }
     // The tasks: `:app:test` is the module `app`, a bare `test` the build itself; flags and their values are not.
     let tasks =
         config.args.iter().enumerate().filter(|(i, a)| {
@@ -2588,16 +2643,16 @@ mod tests {
         r.apply(JvmParser::default().feed("shop.CartSpec > discounts > ten percent FAILED"));
         r.apply(JvmParser::default().feed("shop.OrderSpec > Given: an order > When: paid > Then: it ships FAILED"));
         r.apply(JvmParser::default().feed("shop.MathTest > adds() FAILED"));
-        let again = rerun_failed(&c, &r.failed_paths()).unwrap();
-        assert_eq!(
-            again.args,
-            ["test", "--tests", "shop.MathTest.adds", "--tests", "shop.CartSpec", "--tests", "shop.OrderSpec"]
-        );
-        assert_eq!(again.env["kotest_filter_specs"], r"(shop\.CartSpec|shop\.OrderSpec)");
-        assert_eq!(
-            again.env["kotest_filter_tests"],
-            "(discounts( -- ten percent( -- *)?)?|an order( -- paid( -- it ships( -- *)?)?)?)"
-        );
+        // The specs failed different tests: each reruns in a run of its own, the first with the JUnit tests.
+        let runs = rerun_failed_runs(&c, &r.failed_paths(), &Default::default());
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].args, ["test", "--tests", "shop.MathTest.adds", "--tests", "shop.CartSpec"]);
+        assert_eq!(runs[0].env["kotest_filter_specs"], r"shop\.CartSpec");
+        assert_eq!(runs[0].env["kotest_filter_tests"], "discounts( -- ten percent( -- *)?)?");
+        assert_eq!(runs[1].args, ["test", "--tests", "shop.OrderSpec"]);
+        assert_eq!(runs[1].env["kotest_filter_specs"], r"shop\.OrderSpec");
+        assert_eq!(runs[1].env["kotest_filter_tests"], "an order( -- paid( -- it ships( -- *)?)?)?");
+        assert_eq!(rerun_failed(&c, &r.failed_paths()).as_ref(), runs.first());
         // A test named like a method is a Kotest one when the reports show its class is a spec.
         let mut r = Results::default();
         r.apply(JvmParser::default().feed("shop.CartSpec > fails FAILED"));
@@ -2607,6 +2662,44 @@ mod tests {
         let again = rerun_failed_in(&c, &r.failed_paths(), &kotest).unwrap();
         assert_eq!(again.args, ["test", "--tests", "shop.CartSpec"]);
         assert_eq!(again.env["kotest_filter_tests"], "fails( -- *)?");
+    }
+
+    #[test]
+    fn an_invocation_of_a_parameterized_junit_test_reruns_its_method() {
+        let c = cfg("gradle", "./gradlew", &["test"]);
+        let mut r = Results::default();
+        r.apply(JvmParser::default().feed("shop.MathTest > adds(int, int) > [1] 1, 2 FAILED"));
+        let again = rerun_failed(&c, &r.failed_paths()).unwrap();
+        assert_eq!(again.args, ["test", "--tests", "shop.MathTest.adds"]);
+        assert!(!again.env.contains_key("kotest_filter_specs"), "{:?}", again.env);
+    }
+
+    #[test]
+    fn kotest_reruns_keep_each_spec_with_its_own_failed_tests() {
+        let c = cfg("gradle", "./gradlew", &["test"]);
+        let kotest = ["shop.ASpec".to_owned(), "shop.BSpec".to_owned()].into_iter().collect();
+        let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let failed = [path(&["shop.ASpec", "one"]), path(&["shop.BSpec", "two"])];
+        let first = rerun_failed_in(&c, &failed, &kotest).unwrap();
+        assert_eq!(first.args, ["test", "--tests", "shop.ASpec"]);
+        assert_eq!(first.env["kotest_filter_specs"], r"shop\.ASpec");
+        assert_eq!(first.env["kotest_filter_tests"], "one( -- *)?");
+        let runs = rerun_failed_runs(&c, &failed, &kotest);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[1].args, ["test", "--tests", "shop.BSpec"]);
+        assert_eq!(runs[1].env["kotest_filter_tests"], "two( -- *)?");
+        // Specs that failed the same tests share a run.
+        let same = [path(&["shop.ASpec", "one"]), path(&["shop.BSpec", "one"])];
+        let runs = rerun_failed_runs(&c, &same, &kotest);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].env["kotest_filter_specs"], r"(shop\.ASpec|shop\.BSpec)");
+    }
+
+    #[test]
+    fn only_a_gradle_run_reads_gradle_reports() {
+        assert!(gradle_test_modules(&cfg("go", "go", &["test"]), "").is_empty());
+        assert!(gradle_test_modules(&cfg("cargo", "cargo", &["test"]), "/p").is_empty());
+        assert_eq!(gradle_test_modules(&cfg("gradle", "./gradlew", &["test"]), "/p"), ["/p"]);
     }
 
     fn cfg(kind: &str, command: &str, args: &[&str]) -> RunConfig {
