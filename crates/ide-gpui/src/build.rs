@@ -312,6 +312,10 @@ impl BuildPanel {
                 if let Some(then) = this.then.take() {
                     then(ok, cx);
                 }
+                if ok && let Some(ws) = this.workspace.upgrade() {
+                    let debugger = ws.read(cx).debugger().clone();
+                    debugger.update(cx, |d, cx| d.after_compile(cx));
+                }
                 // A build can configure a project (CMake) or generate sources: what it can run may have changed.
                 if let Some(ws) = this.workspace.upgrade() {
                     let run = ws.read(cx).run_bar().read(cx).run().clone();

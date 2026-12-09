@@ -1135,6 +1135,10 @@ impl Workspace {
         &self.backend
     }
 
+    pub fn tool_prompts(&self) -> &Entity<crate::toolprompt::ToolPrompts> {
+        &self.tool_prompts
+    }
+
     pub fn intel(&self) -> &Entity<Intel> {
         &self.intel
     }

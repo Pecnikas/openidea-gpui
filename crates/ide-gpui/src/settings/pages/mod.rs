@@ -159,6 +159,48 @@ pub(super) fn sdk_picker(
     })
 }
 
+/// The Java versions Download JDK offers (Temurin's long-term releases).
+pub const DOWNLOADABLE_JDKS: [u32; 5] = [25, 21, 17, 11, 8];
+
+/// Download JDK: a menu of Java versions; the chosen one downloads into the app's JDK folder, which every
+/// JDK picker lists once it is there.
+pub(super) fn jdk_download() -> crate::settings::Opt {
+    crate::settings::Opt::custom("Download JDK", &["download jdk", "temurin", "install jdk"], |draft, _, _, cx| {
+        let window = draft.read(cx).backend().window.clone();
+        let menu = move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+            for version in DOWNLOADABLE_JDKS {
+                let window = window.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(format!("JDK {version} (Eclipse Temurin)"))
+                        .on_click(move |_, _, cx| download_jdk(&window, version, cx)),
+                );
+            }
+            menu
+        };
+        Button::new("sdk-download-jdk")
+            .label("Download JDK\u{2026}")
+            .small()
+            .outline()
+            .dropdown_caret(true)
+            .dropdown_menu(menu)
+            .into_any_element()
+    })
+}
+
+/// Downloads JDK `version` with the progress and result of the workspace window `window` (the backend's window id).
+pub fn download_jdk(window: &str, version: u32, cx: &mut App) {
+    let workspaces = crate::workspace::Workspace::open_windows(cx);
+    let ws = workspaces
+        .iter()
+        .filter_map(|w| w.upgrade())
+        .find(|w| &*w.read(cx).backend().window == window)
+        .or_else(|| workspaces.iter().find_map(|w| w.upgrade()));
+    if let Some(ws) = ws {
+        let prompts = ws.read(cx).tool_prompts().clone();
+        prompts.update(cx, |p, cx| p.download_jdk(version, false, cx));
+    }
+}
+
 /// Drops the detected SDKs of `kind`: the next picker detects them again (a JDK was added from disk).
 pub(crate) fn forget_detected(kind: SdkKind, cx: &mut App) {
     cx.default_global::<Detected>().entries.retain(|(k, _, _)| *k != kind);
