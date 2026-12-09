@@ -311,7 +311,7 @@ fn a_resolved_merge_offers_its_message_and_commits_with_nothing_ticked(cx: &mut 
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("commit-merge-banner").is_some());
     assert!(rig.cx.debug_bounds("commit-abort-merge").is_some());
-    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.commit(cx)));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
     wait(&mut rig, &git, "the merge commit", |g| !g.merging());
     assert_eq!(git_cli(&dir, &["rev-list", "--parents", "-n1", "HEAD"]).split_whitespace().count(), 3);
     assert!(message_of(&rig).is_empty());

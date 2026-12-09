@@ -366,7 +366,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
         }
         BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => crate::cppcode::server_changed(view, cx),
         BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
-            view.margin_column = crate::backend::Backend::hard_wrap_at(cx, &view.language);
+            // The margin follows the project's effective Code Style in `DocView::on_backend`.
             crate::lens::reconfigured(view, cx);
             cx.notify();
         }

@@ -1,6 +1,133 @@
-//! File Color of a tab: a scope named after the file plus a File Colors entry, as the web's `platform/fileColors.ts` keeps them.
+//! File Colors (Appearance & Behavior › File Colors): files of a scope get a tinted background on
+//! their editor tab and in the project view; the first entry whose scope holds a file decides. A tab's
+//! own colour (File Color in its menu) is a scope named after the file plus an entry in front, as the
+//! web's `platform/fileColors.ts` keeps them.
 
+use crate::backend::Backend;
+use gpui_kit::{App, Global, Hsla};
 use ide_core::settings::{FileColor, FileColorSettings, NamedScope, Settings};
+use ide_search::ScopePattern;
+use ide_workspace::roots::ProjectRoots;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// The palette colours (the same in every theme) and how much of one tints a background.
+const PALETTE: [(&str, u32); 7] = [
+    ("blue", 0x3b92b8),
+    ("green", 0x5fad65),
+    ("orange", 0xe08855),
+    ("rose", 0xe06c88),
+    ("violet", 0x955ae0),
+    ("yellow", 0xd4b106),
+    ("gray", 0x8c8c8c),
+];
+const TINT: f32 = 0.09;
+
+/// Where a file colour shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    EditorTabs,
+    ProjectView,
+}
+
+/// The colour a stored value names: a palette name or `#rrggbb`.
+pub fn css(color: &str) -> Option<Hsla> {
+    let name = color.trim().to_lowercase();
+    match PALETTE.iter().find(|(n, _)| *n == name) {
+        Some((_, rgb)) => Some(gpui_kit::rgb(*rgb).into()),
+        None if name.len() == 7 && name.starts_with('#') => crate::theme::css_color(&name),
+        None => None,
+    }
+}
+
+/// The File Colors of one window's project, ready to ask per file.
+pub struct Resolver {
+    settings: FileColorSettings,
+    scopes: Vec<(String, Option<ScopePattern>)>,
+    root: Option<PathBuf>,
+    roots: Option<ProjectRoots>,
+}
+
+impl Resolver {
+    pub fn new(settings: &Settings, root: Option<PathBuf>, roots: Option<ProjectRoots>) -> Self {
+        let scopes = settings.scopes.iter().map(|s| (s.name.clone(), ScopePattern::parse(&s.pattern).ok())).collect();
+        Self { settings: settings.file_colors.clone(), scopes, root, roots }
+    }
+
+    fn in_scope(&self, scope: &str, path: &Path) -> bool {
+        let rel = self
+            .root
+            .as_deref()
+            .and_then(|r| path.strip_prefix(r).ok())
+            .map(|r| r.to_string_lossy().replace('\\', "/"));
+        let test = |rel: &str| {
+            self.roots.as_ref().map_or_else(
+                || ide_workspace::roots::is_test_file_name(rel.rsplit('/').next().unwrap_or(rel)),
+                |r| r.is_test(rel),
+            )
+        };
+        match (scope, rel.as_deref()) {
+            ("Non-Project Files", rel) => rel.is_none(),
+            ("Project Files", rel) => rel.is_some(),
+            ("Tests", Some(rel)) => test(rel),
+            ("Production", Some(rel)) => !test(rel),
+            (_, Some(rel)) if !rel.is_empty() => self
+                .scopes
+                .iter()
+                .find(|(name, _)| name == scope)
+                .and_then(|(_, pattern)| pattern.as_ref())
+                .is_some_and(|p| p.matches(rel)),
+            _ => false,
+        }
+    }
+
+    /// The colour of `path` in `place`, as stored (a palette name or `#rrggbb`).
+    pub fn color_name(&self, path: &Path, place: Place) -> Option<&str> {
+        let s = &self.settings;
+        let shown = match place {
+            Place::EditorTabs => s.editor_tabs,
+            Place::ProjectView => s.project_view,
+        };
+        if !s.enabled || !shown {
+            return None;
+        }
+        s.colors.iter().find(|c| self.in_scope(&c.scope, path)).map(|c| c.color.as_str())
+    }
+
+    /// The background `path` gets in `place` over `base`: the colour mixed in lightly.
+    pub fn tint(&self, path: &Path, place: Place, base: Hsla) -> Option<Hsla> {
+        let color = css(self.color_name(path, place)?)?;
+        let (a, b) = (gpui_kit::Rgba::from(base), gpui_kit::Rgba::from(color));
+        let mix = |x: f32, y: f32| x + (y - x) * TINT;
+        Some(gpui_kit::Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: a.a }.into())
+    }
+}
+
+/// The resolvers of the open windows, built on first use and dropped when the settings change.
+#[derive(Default)]
+struct Cache(HashMap<Arc<str>, Rc<Resolver>>);
+
+impl Global for Cache {}
+
+/// The File Colors of `backend`'s window.
+pub fn resolver(backend: &Backend, cx: &mut App) -> Rc<Resolver> {
+    if let Some(found) = cx.default_global::<Cache>().0.get(&backend.window) {
+        return found.clone();
+    }
+    let settings = backend.effective();
+    let project = backend.host.project(&backend.window).ok();
+    let resolver =
+        Rc::new(Resolver::new(&settings, project.as_ref().map(|p| p.root.clone()), project.map(|p| p.roots())));
+    cx.default_global::<Cache>().0.insert(backend.window.clone(), resolver.clone());
+    resolver
+}
+
+/// Forgets `window`'s File Colors: its settings or project changed.
+pub fn invalidate(window: &str, cx: &mut App) {
+    cx.default_global::<Cache>().0.remove(window);
+}
 
 pub const NAMES: [(&str, &str); 7] = [
     ("blue", "Blue"),
@@ -42,6 +169,26 @@ pub fn with_own(settings: &Settings, rel: &str, color: Option<&str>) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_entry_whose_scope_holds_the_file_decides_its_colour() {
+        let mut s = Settings::default();
+        s.scopes = vec![NamedScope { name: "Generated".into(), pattern: "file:gen//*".into() }];
+        s.file_colors.colors.insert(0, FileColor { scope: "Generated".into(), color: "#112233".into() });
+        let r = Resolver::new(&s, Some("/p".into()), None);
+        let name = |path: &str, place| r.color_name(Path::new(path), place).map(str::to_owned);
+        assert_eq!(name("/p/gen/a.rs", Place::EditorTabs).as_deref(), Some("#112233"));
+        assert_eq!(name("/p/src/a_test.go", Place::ProjectView).as_deref(), Some("green"), "Tests");
+        assert_eq!(name("/elsewhere/a.rs", Place::EditorTabs).as_deref(), Some("yellow"), "Non-Project Files");
+        assert_eq!(name("/p/src/main.rs", Place::EditorTabs), None);
+        assert!(r.tint(Path::new("/p/gen/a.rs"), Place::EditorTabs, gpui_kit::white().into()).is_some());
+
+        s.file_colors.editor_tabs = false;
+        let r = Resolver::new(&s, Some("/p".into()), None);
+        assert_eq!(r.color_name(Path::new("/p/gen/a.rs"), Place::EditorTabs), None, "not in tabs");
+        assert!(r.color_name(Path::new("/p/gen/a.rs"), Place::ProjectView).is_some());
+        assert_eq!(css("Gray"), Some(gpui_kit::rgb(0x8c8c8c).into()));
+    }
 
     #[test]
     fn a_colour_goes_in_front_and_clearing_removes_it() {

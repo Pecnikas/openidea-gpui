@@ -2418,6 +2418,7 @@ impl Render for Tree {
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 let p = *theme::palette(cx);
                 let q = this.query.to_lowercase();
+                let colors = crate::filecolor::resolver(&this.backend, cx);
                 range
                     .filter_map(|i| this.rows.get(i).map(|row| (i, row)))
                     .map(|(i, row)| {
@@ -2483,6 +2484,12 @@ impl Render for Tree {
                             .items_center()
                             .gap(px(4.))
                             .cursor_pointer()
+                            .when_some(
+                                (!selected)
+                                    .then(|| colors.tint(&row.path, crate::filecolor::Place::ProjectView, p.island))
+                                    .flatten(),
+                                |d, tint| d.bg(tint).rounded(metrics::control_radius()),
+                            )
                             .when(selected, |d| d.bg(p.selected).rounded(metrics::control_radius()))
                             .when(!selected, |d| d.hover(|d| d.bg(p.hover).rounded(metrics::control_radius())))
                             .text_color(if row.dimmed { p.fg_subtle } else { colour.unwrap_or(p.fg) })

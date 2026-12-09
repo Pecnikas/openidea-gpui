@@ -474,10 +474,15 @@ impl Backend {
         Some(ide_host::ops::project::settings_get_global(&shared.core.host))
     }
 
-    /// The hard wrap column of `language`: its Code Style override, else the general one.
-    pub fn hard_wrap_at(cx: &App, language: &str) -> u32 {
-        let Some(shared) = cx.try_global::<Shared>() else { return crate::deco_ui::MARGIN_COLUMN as u32 };
-        let style = ide_host::ops::project::settings_get_global(&shared.core.host).editor.code_style;
+    /// The effective settings of the window's project, the user settings without one. Unlike
+    /// `settings_get` it leaves the proxy password out: that read goes to the OS credential store.
+    pub fn effective(&self) -> ide_core::settings::Settings {
+        effective_settings(&self.host, &self.window)
+    }
+
+    /// The hard wrap column of `language` in `settings`: its Code Style override, else the general one.
+    pub fn hard_wrap_of(settings: &ide_core::settings::Settings, language: &str) -> u32 {
+        let style = &settings.editor.code_style;
         style.languages.get(language).and_then(|l| l.hard_wrap_at).filter(|n| *n > 0).unwrap_or(style.hard_wrap_at)
     }
 
@@ -657,4 +662,9 @@ mod adopt_old_dir_tests {
         assert_eq!(std::fs::read_to_string(old.join("a")).unwrap(), "x");
         assert!(!new.exists());
     }
+}
+
+/// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.
+pub fn effective_settings(host: &Host, window: &str) -> ide_core::settings::Settings {
+    host.project(window).map(|p| p.settings.effective()).unwrap_or_else(|_| host.global_settings.effective())
 }

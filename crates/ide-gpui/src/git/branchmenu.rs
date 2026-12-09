@@ -96,7 +96,7 @@ impl Git {
     /// The checked out branch is pulled with the configured update method, as the web does.
     fn update_current(&mut self, cx: &mut Context<Self>) {
         let method = self.backend.call(cx, |host, w| async move {
-            Ok(ide_host::ops::project::settings_get(&host, &w).vcs.git.update_method == "rebase")
+            Ok(crate::backend::effective_settings(&host, &w).vcs.git.update_method == "rebase")
         });
         cx.spawn(async move |this, cx| {
             let rebase = method.await.unwrap_or(false);
