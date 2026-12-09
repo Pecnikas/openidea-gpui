@@ -19,10 +19,14 @@ fn tsc() -> Option<std::path::PathBuf> {
     std::env::split_paths(&path).map(|d| d.join("tsc")).find(|p| p.is_file())
 }
 
+/// Copies the fixture's sources and manifests: its own `node_modules` (when its dependencies are installed) stays.
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
+        if entry.file_name() == "node_modules" {
+            continue;
+        }
         let target = to.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
             copy_dir(&entry.path(), &target);
