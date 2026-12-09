@@ -436,6 +436,41 @@ fn a_vitest_test_in_a_workspace_member_runs_alone_from_the_member(cx: &mut TestA
     });
 }
 
+#[gpui_kit::test]
+fn a_failing_vitest_test_in_a_ts_file_is_red_in_the_tree_and_the_gutter(cx: &mut TestAppContext) {
+    if !installed("ts-app", "vitest") {
+        return eprintln!("skipped: no npm, or no Vitest in fixtures/ts-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "ts-app");
+    let run = run(&rig);
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("Vitest's report", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let failed = path(&["tests/cart.test.ts", "Cart", "intentionally fails (set OPENIDEA_FAIL=1)"]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [failed.clone()]);
+    let status = |path: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&self::path(path)));
+    use ide_gpui::testtree::Status::{Failed, Passed};
+    assert_eq!(status(&failed.iter().map(String::as_str).collect::<Vec<_>>()), Some(Failed));
+    assert_eq!(status(&["tests/cart.test.ts", "money", "formats cents"]), Some(Passed));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (4, 1), "{counts:?}");
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    let row = "test-row-intentionally fails (set OPENIDEA_FAIL=1)";
+    click(&mut rig, row, 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("expected '$19.99' to be '$19.98'")), "the failure's message: {out:?}");
+    opens_at(&mut rig, row, "tests/cart.test.ts", 29);
+
+    // The test's play icon in the editor is the failed one.
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let text = std::fs::read_to_string(rig.project().join("tests/cart.test.ts")).unwrap();
+    let line = text[..text.find("it.skipIf").unwrap()].matches('\n').count() as u32;
+    let v = view.clone();
+    rig.until("the failed icon", |cx| v.read_with(cx, |v, _| v.decor.marks.run_state(line) == Some(Failed)));
+}
+
 fn editor_text(rig: &Rig) -> String {
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     view.read_with(&rig.cx, |v, cx| v.state.read(cx).text().to_string())

@@ -335,7 +335,8 @@ fn in_test_folder(rel: &str) -> bool {
     folders.any(|f| matches!(f, "test" | "spec"))
 }
 
-/// `describe('name'`, `it.only("name"`, `test.each([..])('name'` and the rest of web's `JS_RE`: (suite?, name).
+/// `describe('name'`, `it.only("name"`, `test.each([..])('name'`, `it.skipIf(cond)('name'` and the rest of web's
+/// `JS_RE`: (suite?, name).
 fn js_call(t: &str) -> Option<(bool, String)> {
     let end = t.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == '$')).unwrap_or(t.len());
     let (word, mut rest) = t.split_at(end);
@@ -353,6 +354,21 @@ fn js_call(t: &str) -> Option<(bool, String)> {
     };
     let _ = head;
     for m in parts {
+        // Vitest's `it.skipIf(condition)("name"`: the condition's parentheses, balanced.
+        if matches!(m, "skipIf" | "runIf") {
+            let r = rest.trim_start().strip_prefix('(')?;
+            let mut depth = 1;
+            let end = r.char_indices().find(|&(_, c)| {
+                depth += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                depth == 0
+            })?;
+            rest = r[end.0 + 1..].trim_start();
+            continue;
+        }
         if m == "each" {
             let r = rest.trim_start();
             let r = r.strip_prefix('(').map(|r| (r, ')')).or_else(|| r.strip_prefix('`').map(|r| (r, '`')))?;
@@ -2754,6 +2770,13 @@ criterion_main!(benches);
             [(0, Kind::Suite, "math"), (1, Kind::Test, "math > adds"), (2, Kind::Test, "math > x %d")]
         );
         assert!(find("src/a.ts", "it('a', f)").is_empty());
+        let conditional = "it.skipIf(!process.env.CI)('on CI', f);\ntest.runIf(isOn(x))(\"when on\", f);\n";
+        let vitest = find("src/a.test.ts", conditional);
+        assert_eq!(
+            vitest.iter().map(|t| (t.row, t.name.as_str())).collect::<Vec<_>>(),
+            [(0, "on CI"), (1, "when on")],
+            "Vitest's conditional tests"
+        );
         let php = find(
             "tests/FooTest.php",
             "<?php\nclass FooTest extends TestCase {\n    public function testA() {}\n    #[Test]\n    public function other() {}\n    public function helper() {}\n}\n",
