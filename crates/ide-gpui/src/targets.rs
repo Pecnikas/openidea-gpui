@@ -314,7 +314,8 @@ fn indent_of(line: &str) -> usize {
 }
 
 fn js_is_test_file(rel: &str) -> bool {
-    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let rel = rel.replace('\\', "/");
+    let name = rel.rsplit('/').next().unwrap_or(&rel);
     let stem = ["test", "spec", "cy"].iter().any(|k| {
         name.split('.').rev().nth(1) == Some(*k)
             && matches!(name.rsplit('.').next(), Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"))
@@ -1779,6 +1780,11 @@ mod tests {
         for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.tsx", "src/a.js", "src/a.rs"] {
             assert!(script(no).is_none(), "{no}");
         }
+        // The tree hands Windows paths over as they are.
+        for no in ["src\\__tests__\\cart.ts", "__tests__\\cart.ts", "src\\cart.test.ts"] {
+            assert!(script(no).is_none(), "{no}");
+        }
+        assert!(!find("src\\__tests__\\cart.ts", "describe('cart', () => {});\n").is_empty());
         let main = Target { row: 1, kind: Kind::Main, name: "main".into(), path: Vec::new() };
         assert_eq!((title(&main).as_str(), label(&main).as_str()), ("Run 'main'", "main"));
     }
