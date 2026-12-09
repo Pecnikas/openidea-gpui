@@ -196,6 +196,26 @@ fn the_tree_creates_and_renames_items(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_renamed_tab_comes_back_when_the_watcher_closed_it_during_the_move(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["a.txt"]));
+    let a = rig.project().join("a.txt");
+    rig.open(&a);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.select(a.clone(), cx))));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.rename_selected(window, cx))));
+    rig.type_into_prompt("b.txt");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    // The move starts, and the file system event about it closes the clean tab before the move reports back.
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Rename", window, cx)));
+    rig.cx.update(|window, cx| editors.update(cx, |e, cx| e.forget_under(&a, window, cx)));
+    let b = rig.project().join("b.txt");
+    rig.until("the tab under the new name", |ws, cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().iter().any(|v| v.read(cx).path == b))
+    });
+}
+
+#[gpui_kit::test]
 fn deleting_asks_for_confirmation(cx: &mut TestAppContext) {
     let mut rig = rig(cx, &[("a.txt", "x")]);
     rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["a.txt"]));

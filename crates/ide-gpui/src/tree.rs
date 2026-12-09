@@ -1624,6 +1624,8 @@ impl Tree {
         if to == from {
             return;
         }
+        // Asked now: a file system event about the move may close the tab before the move reports back.
+        let was_open = self.editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
         // As a move: the language servers update what refers to the file (imports) in the same undoable change.
         let task = self.backend.call(cx, {
             let (from, to) = (from.clone(), to.clone());
@@ -1648,7 +1650,6 @@ impl Tree {
                 this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
             }
             let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
-            let was_open = open(cx);
             // A tab typed in since the check stays as it is; a clean one comes back under the new name.
             editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
             if was_open && !open(cx) && to.is_file() {
