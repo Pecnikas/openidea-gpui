@@ -3021,8 +3021,33 @@ async fn eslint_configuration_includes_workspace_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn eslint_reads_an_eslintrc_when_it_is_the_nearest_configuration() {
+    let h = harness_configured("mock", "mk", &[("eslint", incremental_caps()), ("mock", incremental_caps())], |_| {});
+    std::fs::write(h.root.join(".eslintrc.json"), "{}").unwrap();
+    std::fs::create_dir_all(h.root.join("flat/src")).unwrap();
+    std::fs::write(h.root.join("flat/eslint.config.js"), "module.exports = [];").unwrap();
+    h.open("a.mk", "x");
+    h.wait_status("eslint", ServerStatus::Ready).await;
+    let peer = h.launcher.state("eslint").peer();
+    let flat = |file: &str| {
+        let items = json!({ "items": [{ "scopeUri": uri_of(&h.root.join(file)), "section": "" }] });
+        let peer = peer.clone();
+        async move {
+            let answer: Value = peer.request("workspace/configuration", items, None).await.unwrap();
+            answer[0].get("useFlatConfig").cloned()
+        }
+    };
+    assert_eq!(flat("a.mk").await, Some(json!(false)), "the root's .eslintrc.json");
+    assert_eq!(flat("flat/src/b.mk").await, None, "a flat config nearer than the root's eslintrc");
+    std::fs::remove_file(h.root.join(".eslintrc.json")).unwrap();
+    std::fs::write(h.root.join("package.json"), r#"{"eslintConfig": {}}"#).unwrap();
+    assert_eq!(flat("a.mk").await, Some(json!(false)), "package.json eslintConfig");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn eslint_without_the_library_notifies_once_with_the_install_hint() {
     let h = harness_configured("mock", "mk", &[("eslint", incremental_caps()), ("mock", incremental_caps())], |_| {});
+    std::fs::create_dir_all(h.root.join("src")).unwrap();
     h.open("src/a.mk", "x");
     h.wait_status("eslint", ServerStatus::Ready).await;
     let params = json!({ "source": { "uri": uri_of(&h.root.join("src/a.mk")) } });
@@ -3045,6 +3070,38 @@ async fn eslint_without_the_library_notifies_once_with_the_install_hint() {
         Path::new("src").join("a.mk").display()
     );
     assert_eq!(shown, [(ide_core::event::NotifyLevel::Warning, body)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn eslint_error_status_notifies_the_error_it_logged() {
+    let h = harness_configured("mock", "mk", &[("eslint", incremental_caps()), ("mock", incremental_caps())], |_| {});
+    h.open("a.mk", "x");
+    h.wait_status("eslint", ServerStatus::Ready).await;
+    let peer = h.launcher.state("eslint").peer();
+    let uri = uri_of(&h.root.join("a.mk"));
+    let log = |message: &str| json!({ "type": 1, "message": message });
+    for _ in 0..2 {
+        peer.notify("window/logMessage", log("An unexpected error occurred:")).unwrap();
+        peer.notify("window/logMessage", log("Error: Cannot find module '@eslint/js'\nRequire stack:\n- eslint.config.js")).unwrap();
+        peer.notify("eslint/status", json!({ "uri": uri, "state": 3 })).unwrap();
+    }
+    peer.notify("eslint/status", json!({ "uri": uri, "state": 1 })).unwrap();
+    let eslint = || {
+        h.events
+            .lock()
+            .iter()
+            .filter_map(|e| match e {
+                IdeEvent::Notify { level, title, body: Some(body) } if title == "ESLint" => Some((*level, body.clone())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    eventually(|| !eslint().is_empty()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        eslint(),
+        [(ide_core::event::NotifyLevel::Error, "Could not lint a.mk: Error: Cannot find module '@eslint/js'".to_owned())]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

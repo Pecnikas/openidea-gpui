@@ -89,6 +89,31 @@ fn settled<T>(rig: &mut Rig, secs: u64, mut probe: impl FnMut(&Rig) -> T, done: 
     }
 }
 
+/// An environment variable set for one test, removed again when dropped.
+struct EnvVar(&'static str);
+
+impl EnvVar {
+    fn set(name: &'static str, value: &Path) -> Self {
+        // SAFETY: the tests of this binary run one at a time (`--test-threads=1`).
+        unsafe { std::env::set_var(name, value) };
+        Self(name)
+    }
+}
+
+impl Drop for EnvVar {
+    fn drop(&mut self) {
+        // SAFETY: as in `set`.
+        unsafe { std::env::remove_var(self.0) };
+    }
+}
+
+/// The notifications shown so far that mention ESLint.
+fn eslint_notifications(rig: &Rig) -> Vec<String> {
+    rig.ws.read_with(&rig.cx, |w, cx| {
+        w.overlay().read(cx).log().iter().filter(|e| e.text.contains("ESLint")).map(|e| e.text.clone()).collect()
+    })
+}
+
 fn editor_text(rig: &Rig) -> String {
     rig.ws.read_with(&rig.cx, |w, cx| {
         w.active_editor(cx).map(|v| v.read(cx).state.read(cx).text().to_string()).unwrap_or_default()
@@ -197,6 +222,10 @@ fn a_project_with_an_eslint_configuration_but_no_eslint_shows_the_install_hint(c
         ("package.json", br#"{"name": "no-eslint", "private": true}"#),
         ("src/legacy.js", LEGACY.as_bytes()),
     ];
+    // The server falls back to a global eslint (`npm root -g`, `NODE_PATH`): empty ones hide one installed here.
+    let global = tempfile::tempdir().unwrap();
+    let _prefix = EnvVar::set("npm_config_prefix", global.path());
+    let _node_path = EnvVar::set("NODE_PATH", global.path());
     let Some(mut rig) = rig_with(cx, &files, false, None) else {
         return eprintln!("skipped: no {SERVER} or eslint in js-app");
     };
@@ -210,9 +239,30 @@ fn a_project_with_an_eslint_configuration_but_no_eslint_shows_the_install_hint(c
     rig.until("the notification", move |cx| {
         ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text.contains(&wanted)))
     });
-    let shown: Vec<String> = rig.ws.read_with(&rig.cx, |w, cx| {
-        w.overlay().read(cx).log().iter().filter(|e| e.text.contains("ESLint")).map(|e| e.text.to_string()).collect()
-    });
+    let shown = eslint_notifications(&rig);
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(!problems(&rig, &file).iter().any(|m| m.starts_with("eslint")));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs vscode-eslint-language-server"]
+fn a_configuration_that_fails_to_load_shows_eslints_error(cx: &mut TestAppContext) {
+    let config = b"module.exports = [require('eslint-plugin-not-installed').configs.recommended];\n";
+    let files: [(&str, &[u8]); 3] = [
+        ("eslint.config.js", config),
+        ("package.json", br#"{"name": "broken", "private": true}"#),
+        ("src/legacy.js", LEGACY.as_bytes()),
+    ];
+    let Some(mut rig) = rig(cx, &files) else { return eprintln!("skipped: no {SERVER} or eslint in js-app") };
+    open(&mut rig, "src/legacy.js");
+    let error = format!(
+        "ESLint: Could not lint {}: Error: Cannot find module 'eslint-plugin-not-installed'",
+        Path::new("src").join("legacy.js").display()
+    );
+    let wanted = error.clone();
+    let ws = rig.ws.clone();
+    rig.until("the notification", move |cx| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text == wanted))
+    });
+    assert_eq!(eslint_notifications(&rig), [error]);
 }

@@ -76,6 +76,32 @@ pub(crate) fn lenient_diagnostics(server: &str, items: Value) -> Vec<lsp::Diagno
     parsed
 }
 
+const ESLINT_FLAT: [&str; 6] =
+    ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"];
+const ESLINTRC: [&str; 6] = [".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml"];
+
+/// Whether the ESLint configuration nearest to `file` (up to `root`) is an eslintrc one, not a flat config.
+pub(crate) fn eslintrc_applies(file: &std::path::Path, root: &std::path::Path) -> bool {
+    for dir in file.ancestors().skip(1) {
+        if ESLINT_FLAT.iter().any(|name| dir.join(name).is_file()) {
+            return false;
+        }
+        let in_package = || {
+            std::fs::read(dir.join("package.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|package| package.get("eslintConfig").is_some())
+        };
+        if ESLINTRC.iter().any(|name| dir.join(name).is_file()) || in_package() {
+            return true;
+        }
+        if dir == root {
+            break;
+        }
+    }
+    false
+}
+
 /// rust-analyzer publishes its own analysis next to `cargo check`'s (flycheck): one type
 /// mismatch then arrives as `rust-analyzer(E0308)` and `rustc(E0308)`. Its own entry is
 /// dropped when the compiler reports the same code and severity over an overlapping range.
@@ -504,18 +530,34 @@ impl ClientHandler {
         mgr.sink().emit(IdeEvent::Notify { level, title: self.server.name.clone(), body: Some(text) });
     }
 
+    /// `uri` relative to the server's root.
+    fn relative(&self, uri: Option<&Value>) -> Option<String> {
+        let path = uri.and_then(Value::as_str).and_then(crate::uri::uri_to_path)?;
+        path.strip_prefix(&self.server.root).ok().map(|p| p.display().to_string())
+    }
+
+    /// ESLint could not lint a file: the error it logged just before, once per error.
+    fn eslint_failed(&self, mgr: &LspManager, params: &Value) {
+        let Some(error) = self.server.logged_error.lock().take() else { return };
+        let error = error.lines().next().unwrap_or_default().to_owned();
+        if !mgr.first_message(&self.server.name, &error) {
+            return;
+        }
+        let target = self.relative(params.get("uri")).map_or_else(String::new, |file| format!(" {file}"));
+        mgr.sink().emit(IdeEvent::Notify {
+            level: NotifyLevel::Error,
+            title: "ESLint".into(),
+            body: Some(format!("Could not lint{target}: {error}")),
+        });
+    }
+
     /// The project has an ESLint configuration but no `eslint` the server can load: nothing is
     /// linted until it is installed. Once per server.
     fn eslint_no_library(&self, mgr: &LspManager, params: &Value) {
         if !mgr.first_message(&self.server.name, "eslint/noLibrary") {
             return;
         }
-        let file = params
-            .pointer("/source/uri")
-            .and_then(Value::as_str)
-            .and_then(crate::uri::uri_to_path)
-            .and_then(|path| path.strip_prefix(&self.server.root).ok().map(|p| p.display().to_string()));
-        let target = file.map_or_else(String::new, |file| format!(" for {file}"));
+        let target = self.relative(params.pointer("/source/uri")).map_or_else(String::new, |file| format!(" for {file}"));
         mgr.sink().emit(IdeEvent::Notify {
             level: NotifyLevel::Warning,
             title: "ESLint".into(),
@@ -608,6 +650,13 @@ impl ClientHandler {
                             "uri": crate::uri::path_to_uri(&self.server.root),
                             "name": self.server.root.file_name().map_or_else(|| "root".into(), |name| name.to_string_lossy().into_owned()),
                         });
+                        // ESLint 9 reads an eslintrc only when asked; ESLint 10 ignores the setting.
+                        let file = item.get("scopeUri").and_then(Value::as_str).and_then(crate::uri::uri_to_path);
+                        if settings.get("useFlatConfig").is_none()
+                            && file.is_some_and(|file| eslintrc_applies(&file, &self.server.root))
+                        {
+                            settings["useFlatConfig"] = json!(false);
+                        }
                         settings
                     }
                     None => options.clone(),
@@ -766,6 +815,12 @@ impl Handler for ClientHandler {
                 {
                     self.build_plan_failure(&mgr, failure);
                 }
+                if self.server.name == "eslint"
+                    && params.get("type").and_then(Value::as_u64) == Some(1)
+                    && text != "An unexpected error occurred:"
+                {
+                    *self.server.logged_error.lock() = Some(text.to_owned());
+                }
                 match params.get("type").and_then(Value::as_u64) {
                     Some(1) if self.server.name == "jdtls" && text.contains(crate::jdtls::reserved_names::IMPORT_FAILURE) => {
                         tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
@@ -801,6 +856,10 @@ impl Handler for ClientHandler {
                 self.progress(&mgr, json!({ "token": ANGULAR_LOADING, "value": { "kind": "end" } }))
             }
             "telemetry/event" | "$/logTrace" | "$/cancelRequest" => {}
+            // vscode-eslint's `Status.error`: the file could not be linted (a configuration that fails to load).
+            "eslint/status" if params.get("state").and_then(Value::as_u64) == Some(3) => {
+                self.eslint_failed(&mgr, &params)
+            }
             "eslint/status" | "eslint/probeFailed" | "eslint/exitCalled" => {}
             other => tracing::trace!("[{}] unhandled notification {other}", self.server.name),
         }

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::run::{ConfigForm, Run};
 
 fn has(tool: &str) -> bool {
@@ -432,16 +432,6 @@ fn a_package_without_node_modules_offers_npm_install_and_install_runs_it(cx: &mu
     assert!(run.read_with(&rig.cx, |r, _| r.tab_config(0).is_some_and(|c| c.name == "npm install")));
 }
 
-/// Clicks the chip with this debug selector.
-fn click(rig: &mut Rig, selector: String) {
-    let chip =
-        rig.cx.debug_bounds(Box::leak(selector.clone().into_boxed_str())).unwrap_or_else(|| panic!("no {selector}"));
-    let (position, button, modifiers) = (chip.center(), MouseButton::Left, Modifiers::default());
-    rig.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count: 1, first_mouse: false });
-    rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count: 1 });
-    rig.cx.run_until_parked();
-}
-
 /// The run configuration form of a new configuration of `kind`, its interpreters loaded.
 fn new_form(rig: &mut Rig, kind: &'static str) -> Entity<ConfigForm> {
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
@@ -484,11 +474,11 @@ fn the_node_interpreter_is_chosen_from_the_detected_installs_and_npm_shows_the_f
     let (path, label) = options[at].clone();
     assert!(label.starts_with(&format!("Node.js {version} (")), "version and source: {label}");
     // Chip 0 is Project default.
-    click(&mut rig, format!("cfg-p-interpreter-{}", at + 1));
+    click(&mut rig, &format!("cfg-p-interpreter-{}", at + 1), 1);
     let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
     assert_eq!(config.extras.params.get("interpreter"), Some(&path));
     assert_eq!(config.command, path);
-    click(&mut rig, "cfg-p-interpreter-0".into());
+    click(&mut rig, "cfg-p-interpreter-0", 1);
     let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
     assert_eq!(config.command, "node");
     assert!(!config.extras.params.contains_key("interpreter"), "{:?}", config.extras.params);
@@ -499,7 +489,7 @@ fn the_node_interpreter_is_chosen_from_the_detected_installs_and_npm_shows_the_f
 
     let form = new_form(&mut rig, "npm");
     assert_eq!(form.read_with(&rig.cx, |f, cx| f.param("packageManager", cx)), "pnpm");
-    click(&mut rig, format!("cfg-p-nodeInterpreter-{}", at + 1));
+    click(&mut rig, &format!("cfg-p-nodeInterpreter-{}", at + 1), 1);
     let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
     assert_eq!(config.extras.params.get("nodeInterpreter"), Some(&path));
     assert_eq!(config.command, "pnpm");

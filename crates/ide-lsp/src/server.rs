@@ -167,6 +167,9 @@ pub struct Server {
     /// Why the current instance's `initialize` failed, for the crash report.
     start_error: Mutex<Option<(u64, String)>>,
     stderr: Mutex<VecDeque<String>>,
+    /// The last error the server logged (`window/logMessage` type 1): vscode-eslint names a failure there
+    /// before it reports the error status.
+    pub logged_error: Mutex<Option<String>>,
     pub progress: Mutex<HashMap<String, Progress>>,
     /// What the editor shows per path: the pushed and the pulled diagnostics together.
     diagnostics: Mutex<HashMap<PathBuf, Vec<lsp::Diagnostic>>>,
@@ -232,6 +235,7 @@ impl Server {
             started: Mutex::new(None),
             start_error: Mutex::new(None),
             stderr: Mutex::new(VecDeque::new()),
+            logged_error: Mutex::new(None),
             progress: Mutex::new(HashMap::new()),
             diagnostics: Mutex::new(HashMap::new()),
             pushed: Mutex::new(HashMap::new()),
