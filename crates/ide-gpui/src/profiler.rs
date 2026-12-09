@@ -113,11 +113,12 @@ fn gradle_plan(root: &Path, config: &RunConfig, out: &Path, mode: ProfileMode) -
         });
     }
     let mut java = RunConfig { command: "java".into(), args: Vec::new(), ..config.clone() };
-    let before = java.env.remove("JAVA_TOOL_OPTIONS");
+    // Empty, not unset: the plan would start from the inherited options, which the build's JVMs get anyway.
+    java.env.insert("JAVA_TOOL_OPTIONS".into(), String::new());
     let plan = ide_profiler::prepare(root, &java, out, mode, "");
     let ProfilePrepared::Ready { profiler, launch, spec } = plan else { return Ok(plan) };
     let after = launch.env.get("JAVA_TOOL_OPTIONS").cloned().unwrap_or_default();
-    let options = added_jvm_options(before.as_deref(), &after);
+    let options = added_jvm_options(None, &after);
     let script = out.join(GRADLE_SCRIPT);
     std::fs::write(&script, gradle_script(&options))?;
     let mut launch = config.clone();
@@ -922,6 +923,40 @@ mod tests {
             "{script}"
         );
         assert!(script.contains("it.name == 'run' || it.name == 'bootRun'"));
+    }
+
+    #[test]
+    fn the_gradle_jvms_get_the_agent_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("ap/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let name = if cfg!(target_os = "macos") { "libasyncProfiler.dylib" } else { "libasyncProfiler.so" };
+        std::fs::write(lib.join(name), "").unwrap();
+        let config = RunConfig {
+            id: "t".into(),
+            name: "test".into(),
+            kind: "gradle".into(),
+            command: "./gradlew".into(),
+            args: vec!["test".into()],
+            cwd: None,
+            env: [
+                ("ASYNC_PROFILER_HOME".to_owned(), dir.path().join("ap").to_string_lossy().into_owned()),
+                ("JAVA_TOOL_OPTIONS".to_owned(), "-Xmx1g".to_owned()),
+            ]
+            .into(),
+            detected: false,
+            is_test: true,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let plan = gradle_plan(dir.path(), &config, dir.path(), ProfileMode::Cpu).unwrap();
+        let ProfilePrepared::Ready { launch, .. } = plan else { panic!("{plan:?}") };
+        assert_eq!(launch.args[0], "--init-script");
+        assert_eq!(launch.env.get("JAVA_TOOL_OPTIONS").map(String::as_str), Some("-Xmx1g"), "Gradle's own");
+        let script = std::fs::read_to_string(dir.path().join(GRADLE_SCRIPT)).unwrap();
+        let options = script.lines().find(|l| l.starts_with("def options")).unwrap();
+        assert!(options.starts_with("def options = ['-agentpath:") && !options.contains("', '"), "{options}");
     }
 
     #[test]
