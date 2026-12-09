@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod cargo;
 pub mod chooser;
 pub mod jsrecords;
+pub mod jsxtags;
 pub mod memberchooser;
 pub mod cmake;
 pub mod cppcode;

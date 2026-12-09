@@ -145,3 +145,83 @@ fn the_editor_menu_runs_and_debugs_a_ts_file(cx: &mut TestAppContext) {
     let app = open(&mut rig, "src/App.tsx");
     assert!(app.read_with(&rig.cx, |v, cx| v.context_target(cx)).is_none());
 }
+
+/// Opens `name` holding `text` with the caret at its `|`; the view and its text without the bar.
+fn open_at(cx: &mut TestAppContext, name: &str, text: &str) -> (Rig, Entity<DocView>) {
+    let at = text.find('|').expect("a caret");
+    let body = text.replacen('|', "", 1);
+    let mut rig = rig_with(cx, &[(name, body.as_bytes())]);
+    let view = open(&mut rig, name);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at, cx);
+    });
+    rig.cx.run_until_parked();
+    (rig, view)
+}
+
+/// The text of `view` with `|` at the caret.
+fn shown(rig: &Rig, view: &Entity<DocView>) -> String {
+    view.read_with(&rig.cx, |v, cx| {
+        let mut text = v.text(cx);
+        text.insert(v.state.read(cx).selected_range().start, '|');
+        text
+    })
+}
+
+fn type_text(rig: &mut Rig, typed: &str) {
+    for c in typed.chars() {
+        rig.cx.simulate_input(&c.to_string());
+        rig.cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn typing_in_an_opening_tag_renames_its_closing_tag(cx: &mut TestAppContext) {
+    for file in ["a.tsx", "a.jsx"] {
+        let (mut rig, view) = open_at(cx, file, "export const A = () => <div|>x</div>;\n");
+        type_text(&mut rig, "ider");
+        assert_eq!(shown(&rig, &view), "export const A = () => <divider|>x</divider>;\n", "{file}");
+        // Typing over the whole name, too.
+        let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+        let name = "export const A = () => <".len();
+        rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(name..name + "divider".len(), cx)));
+        type_text(&mut rig, "p");
+        assert_eq!(shown(&rig, &view), "export const A = () => <p|>x</p>;\n", "{file}");
+    }
+}
+
+#[gpui_kit::test]
+fn typing_in_a_closing_tag_renames_its_opening_tag(cx: &mut TestAppContext) {
+    let (mut rig, view) = open_at(cx, "a.tsx", "export const A = () => (\n  <main>\n    <b>x</b>\n  </main|>\n);\n");
+    type_text(&mut rig, "s");
+    assert_eq!(shown(&rig, &view), "export const A = () => (\n  <mains>\n    <b>x</b>\n  </mains|>\n);\n");
+}
+
+#[gpui_kit::test]
+fn gt_closes_the_tag_and_slash_completes_the_closing_tag(cx: &mut TestAppContext) {
+    for file in ["a.tsx", "a.jsx"] {
+        let (mut rig, view) = open_at(cx, file, "export const A = () => <section|;\n");
+        type_text(&mut rig, ">");
+        assert_eq!(shown(&rig, &view), "export const A = () => <section>|</section>;\n", "{file}");
+        let (mut rig, view) = open_at(cx, file, "export const A = () => (\n  <ul>\n    <li>x</li>\n  |\n);\n");
+        type_text(&mut rig, "</");
+        assert_eq!(shown(&rig, &view), "export const A = () => (\n  <ul>\n    <li>x</li>\n  </ul>|\n);\n", "{file}");
+        // A comparison is no tag.
+        let (mut rig, view) = open_at(cx, file, "export const b = 1 |2;\n");
+        type_text(&mut rig, ">");
+        assert_eq!(shown(&rig, &view), "export const b = 1 >|2;\n", "{file}");
+    }
+}
+
+#[gpui_kit::test]
+fn comment_line_in_jsx_children_uses_a_jsx_comment(cx: &mut TestAppContext) {
+    for file in ["a.tsx", "a.jsx"] {
+        let (mut rig, view) = open_at(cx, file, "export const A = () => (\n  <main>\n    |<b>x</b>\n  </main>\n);\n");
+        rig.cx.simulate_keystrokes("cmd-/");
+        rig.cx.run_until_parked();
+        let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
+        assert_eq!(text, "export const A = () => (\n  <main>\n    {/* <b>x</b> */}\n  </main>\n);\n", "{file}");
+    }
+}
