@@ -827,6 +827,7 @@ fn paste_text(view: &mut DocView, text: &str, linewise: bool, force: bool, w: &m
     let Some(out) = plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force) else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
+    crate::j2k::pasted(view, &ranges, w, cx);
     crate::importpaste::note(view, ranges, cx);
     true
 }

@@ -14,7 +14,7 @@ use crate::hints::{self, Hints, Only};
 use crate::icons;
 use crate::lens::{self, Lens};
 use crate::lsp::{
-    self, ApplyQuickFix, Diag, ExpandMacroRecursively, FindReferences, FormatDocument, GenerateCode,
+    self, ApplyQuickFix, ConvertJavaToKotlin, Diag, ExpandMacroRecursively, FindReferences, FormatDocument, GenerateCode,
     GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo,
     PrevProblem, Provider, QuickDocumentation,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
@@ -71,6 +71,8 @@ pub enum DocEvent {
     SaveFailed(String),
     /// The text was written to this other file (Save As of a recovered file that no longer exists): open it there.
     SavedAs(PathBuf),
+    /// The Java file of this view became this Kotlin file: open it in place of the view.
+    Converted(PathBuf),
     Refactoring {
         id: u32,
         redo: bool,
@@ -241,7 +243,7 @@ pub struct DocView {
     focus_pending: bool,
     /// First row to scroll to once the editor has been laid out (a restored session).
     pending_top: Option<usize>,
-    overlay: Entity<Overlay>,
+    pub(crate) overlay: Entity<Overlay>,
     pub(crate) intel: Entity<Intel>,
     breakpoints: Entity<Breakpoints>,
     pub(crate) bookmarks: Entity<crate::bookmarks::Bookmarks>,
@@ -3087,6 +3089,9 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &RefactorPushDown, w, cx| {
                 this.start_hierarchy(ide_lsp::types::HierarchyRefactoring::PushDown, w, cx)
             }))
+            .when(self.language == "java" && !self.read_only, |d| {
+                d.on_action(cx.listener(|this, _: &ConvertJavaToKotlin, w, cx| this.convert_to_kotlin(w, cx)))
+            })
             .on_action(cx.listener(|this, _: &ParameterInfo, _, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let state = this.state.clone();
@@ -4588,7 +4593,7 @@ impl EditorArea {
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
-            DocEvent::SavedAs(path) => {
+            DocEvent::SavedAs(path) | DocEvent::Converted(path) => {
                 self.remove(view, window, cx);
                 self.open(path.clone(), None, window, cx);
             }

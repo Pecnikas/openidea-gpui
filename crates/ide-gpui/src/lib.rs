@@ -71,6 +71,7 @@ pub mod instance;
 pub mod inspections;
 pub mod irb;
 pub mod javadebug;
+pub mod j2k;
 pub mod javadlg;
 pub mod javarun;
 pub mod jvmfield;

@@ -10,10 +10,10 @@ use crate::debug::{
 };
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
-    ApplyQuickFix, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,
-    GotoTypeDeclaration, NavBack, NavForward, NextProblem, ParameterInfo, PrevProblem, QuickDocumentation,
-    RefactorConstant, RefactorField, RefactorInline, RefactorMethod, RefactorMove, RefactorParameter, RefactorSafeDelete,
-    RefactorSignature, RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
+    ApplyQuickFix, ConvertJavaToKotlin, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
+    GotoSuperMethod, GotoTypeDeclaration, NavBack, NavForward, NextProblem, ParameterInfo, PrevProblem,
+    QuickDocumentation, RefactorConstant, RefactorField, RefactorInline, RefactorMethod, RefactorMove,
+    RefactorParameter, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
 };
 use crate::menus::*;
 use crate::quick::{
@@ -204,6 +204,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-p", RefactorParameter, ed),
         KeyBinding::new("cmd-alt-n", RefactorInline, ed),
         KeyBinding::new("cmd-n", GenerateCode, ed),
+        // code.convertJavaToKotlin
+        KeyBinding::new("cmd-alt-shift-k", ConvertJavaToKotlin, ed),
         // code.overrideMethods, code.implementMethods
         KeyBinding::new("ctrl-o", crate::memberchooser::OverrideMethods, ed),
         KeyBinding::new("ctrl-i", crate::memberchooser::ImplementMethods, ed),
@@ -466,6 +468,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),
         a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
         a::<GenerateCode>("Code", "code.generate", "Generate\u{2026}"),
+        a::<ConvertJavaToKotlin>("Code", "code.convertJavaToKotlin", "Convert Java File to Kotlin File"),
         a::<crate::templates::InsertLiveTemplate>("Code", "code.insertLiveTemplate", "Insert Live Template\u{2026}"),
         a::<crate::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
         a::<crate::templates::SurroundWithLiveTemplate>(

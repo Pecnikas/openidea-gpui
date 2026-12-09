@@ -63,7 +63,8 @@ actions!(
         RefactorTypeAlias,
         RefactorSafeDelete,
         RefactorPullUp,
-        RefactorPushDown
+        RefactorPushDown,
+        ConvertJavaToKotlin
     ]
 );
 
