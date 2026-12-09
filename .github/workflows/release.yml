@@ -8,9 +8,14 @@ name: Release
 # - release_tag empty: a dry run; the files are only kept as workflow artifacts.
 # - release_tag set: the files go into that release; a release that does not exist yet is made as a
 #   draft (and its tag, if missing, is created on the built commit when the draft is published).
+#
+# A weekly run on main is a dry run too; it only exists to save the build cache, which tag runs can
+# restore because it comes from the default branch.
 on:
   push:
     tags: ["v*"]
+  schedule:
+    - cron: "0 3 * * 1"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -54,6 +59,9 @@ jobs:
     needs: version
     runs-on: macos-15
     timeout-minutes: 150
+    env:
+      # Faster CI builds, slightly slower binary.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -89,6 +97,9 @@ jobs:
     # The oldest supported Ubuntu image: the binary needs at least its glibc (2.35).
     runs-on: ubuntu-22.04
     timeout-minutes: 150
+    env:
+      # Faster CI builds, slightly slower binary.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
