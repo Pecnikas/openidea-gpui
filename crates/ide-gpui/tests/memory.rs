@@ -182,6 +182,83 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
     assert!(dbg.read_with(&rig.cx, |d, _| d.heap().instances_title()).is_none());
 }
 
+#[gpui_kit::test]
+fn fields_of_two_instances_opened_together_land_under_their_own_rows(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = rig.project().join("Main.java");
+    std::fs::write(&file, "class Main {}\n").unwrap();
+    let dbg = jvm_session(&mut rig, &file);
+    let field = |text: &str| {
+        vec![JvmField { name: "id".into(), value: JvmValue::Primitive { type_name: "int".into(), text: text.into() } }]
+    };
+    rig.cx.update(|_, cx| {
+        dbg.update(cx, |d, cx| {
+            d.show_instances("shop.Order".into(), cx);
+            let instances = vec![object(0x10), object(0x11)];
+            let result = JvmInstancesResult::Ready { generation: 3, instances, truncated: false };
+            d.instances_loaded("shop.Order".into(), Ok(result), cx);
+            // Both open before either answer; the first answer pushes the second instance down.
+            d.toggle_instance(0, cx);
+            d.toggle_instance(1, cx);
+            d.fields_loaded(0, 0x10, Ok(JvmFieldsResult::Ready { fields: field("7") }), cx);
+            d.fields_loaded(1, 0x11, Ok(JvmFieldsResult::Ready { fields: field("8") }), cx);
+        })
+    });
+    for _ in 0..20 {
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let tree = dbg.read_with(&rig.cx, |d, _| d.heap().instance_rows());
+    let tree: Vec<(usize, &str, &str, bool, bool)> =
+        tree.iter().map(|(d, n, v, e, o)| (*d, n.as_str(), v.as_str(), *e, *o)).collect();
+    assert_eq!(
+        tree,
+        [
+            (0, "", "Order@10", true, true),
+            (1, "id", "7", false, false),
+            (0, "", "Order@11", true, true),
+            (1, "id", "8", false, false),
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn the_answer_of_an_older_class_load_waits_for_the_newest(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = rig.project().join("Main.java");
+    std::fs::write(&file, "class Main {}\n").unwrap();
+    let dbg = jvm_session(&mut rig, &file);
+    let table = |name: &str| JvmMemoryResult::Ready {
+        snapshot: JvmMemorySnapshot {
+            rows: vec![row(name, 1, 24, None)],
+            total_instances: 1,
+            total_bytes: 24,
+            java_version: "21".into(),
+            taken_while_suspended: true,
+            has_baseline: false,
+            elapsed_ms: 1,
+            source: JvmMemorySource::Histogram,
+        },
+    };
+    rig.cx.update(|_, cx| {
+        dbg.update(cx, |d, cx| {
+            d.load_classes(cx);
+            let older = d.classes_request();
+            // The next stop loads again before the first answer came.
+            d.load_classes(cx);
+            let newest = d.classes_request();
+            d.classes_loaded_for(older, SESSION, Ok(table("shop.Old")), cx);
+            assert!(d.heap_loading(), "the newest load still runs");
+            d.classes_loaded_for(newest, SESSION, Ok(table("shop.New")), cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    let names: Vec<String> = dbg.read_with(&rig.cx, |d, _| d.heap().rows("").iter().map(|r| r.name.clone()).collect());
+    assert_eq!(names, ["shop.New"]);
+}
+
 const SLEEPER: &str = "package shop;
 
 public class Sleeper {

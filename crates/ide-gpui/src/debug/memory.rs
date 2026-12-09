@@ -32,6 +32,8 @@ pub struct Memory {
     result: Option<JvmMemoryResult>,
     error: Option<String>,
     loading: bool,
+    /// The newest class load: an older one's answer is not shown.
+    request: u64,
     /// The tab is on screen: each stop loads the classes again.
     pub(super) visible: bool,
     pub(super) selected: Option<String>,
@@ -426,18 +428,20 @@ impl Debugger {
         let Some(id) = self.active else { return };
         self.heap.loading = true;
         self.heap.error = None;
+        self.heap.request += 1;
+        let request = self.heap.request;
         let task = self.backend.call_trusted(cx, move |host, window| async move {
             ops::debug::debug_jvm_memory_classes(&host, &window, id).await
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.classes_loaded(id, result, cx)).ok();
+            this.update(cx, |this, cx| this.classes_loaded_for(request, id, result, cx)).ok();
         })
         .detach();
         cx.notify();
     }
 
-    /// Shows a class table; also how tests show one without a JVM.
+    /// Shows a class table as the newest load's answer; also how tests show one without a JVM.
     #[doc(hidden)]
     pub fn classes_loaded(
         &mut self,
@@ -445,9 +449,27 @@ impl Debugger {
         result: ide_core::IdeResult<JvmMemoryResult>,
         cx: &mut Context<Self>,
     ) {
+        self.classes_loaded_for(self.heap.request, id, result, cx);
+    }
+
+    /// The newest class load, for [`Self::classes_loaded_for`].
+    #[doc(hidden)]
+    pub fn classes_request(&self) -> u64 {
+        self.heap.request
+    }
+
+    /// Shows the answer of class load `request`, unless a newer load was started since.
+    #[doc(hidden)]
+    pub fn classes_loaded_for(
+        &mut self,
+        request: u64,
+        id: DebugSessionId,
+        result: ide_core::IdeResult<JvmMemoryResult>,
+        cx: &mut Context<Self>,
+    ) {
         self.sync_heap();
         // Another session's answer, or one a newer load already replaced.
-        if self.heap.session != Some(id) || !self.heap.loading {
+        if self.heap.session != Some(id) || !self.heap.loading || request != self.heap.request {
             return;
         }
         self.heap.loading = false;
@@ -576,12 +598,14 @@ impl Debugger {
         cx: &mut Context<Self>,
     ) {
         let Some(inst) = self.heap.instances.as_mut() else { return };
-        // The tree changed meanwhile.
-        let Some(parent) =
-            inst.rows.get_mut(row).filter(|r| r.open && r.loading && r.value.object_id() == Some(object))
+        // Rows opened together move as the fields of those above them arrive: the row is found by its object.
+        let waiting = |r: &Inst| r.open && r.loading && r.value.object_id() == Some(object);
+        let Some(row) =
+            inst.rows.get(row).filter(|r| waiting(r)).map(|_| row).or_else(|| inst.rows.iter().position(waiting))
         else {
             return;
         };
+        let parent = &mut inst.rows[row];
         parent.loading = false;
         let depth = parent.depth + 1;
         let children: Vec<Inst> = match result {
