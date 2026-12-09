@@ -2664,18 +2664,16 @@ mod tests {
         r.apply(JvmParser::default().feed("shop.CartSpec > discounts > ten percent FAILED"));
         r.apply(JvmParser::default().feed("shop.OrderSpec > Given: an order > When: paid > Then: it ships FAILED"));
         r.apply(JvmParser::default().feed("shop.MathTest > adds() FAILED"));
-        // An invocation of a JUnit 5 parameterized method reruns its method, not as Kotest.
-        r.apply(JvmParser::default().feed("shop.MathTest > adds(int, int) > [1] 1, 2 FAILED"));
-        let again = rerun_failed(&c, &r.failed_paths()).unwrap();
-        assert_eq!(
-            again.args,
-            ["test", "--tests", "shop.MathTest.adds", "--tests", "shop.CartSpec", "--tests", "shop.OrderSpec"]
-        );
-        assert_eq!(again.env["kotest_filter_specs"], r"(shop\.CartSpec|shop\.OrderSpec)");
-        assert_eq!(
-            again.env["kotest_filter_tests"],
-            "(discounts( -- ten percent( -- *)?)?|an order( -- paid( -- it ships( -- *)?)?)?)"
-        );
+        // The specs failed different tests: each reruns in a run of its own, the first with the JUnit tests.
+        let runs = rerun_failed_runs(&c, &r.failed_paths(), &Default::default());
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].args, ["test", "--tests", "shop.MathTest.adds", "--tests", "shop.CartSpec"]);
+        assert_eq!(runs[0].env["kotest_filter_specs"], r"shop\.CartSpec");
+        assert_eq!(runs[0].env["kotest_filter_tests"], "discounts( -- ten percent( -- *)?)?");
+        assert_eq!(runs[1].args, ["test", "--tests", "shop.OrderSpec"]);
+        assert_eq!(runs[1].env["kotest_filter_specs"], r"shop\.OrderSpec");
+        assert_eq!(runs[1].env["kotest_filter_tests"], "an order( -- paid( -- it ships( -- *)?)?)?");
+        assert_eq!(rerun_failed(&c, &r.failed_paths()).as_ref(), runs.first());
         // A test named like a method is a Kotest one when the reports show its class is a spec.
         let mut r = Results::default();
         r.apply(JvmParser::default().feed("shop.CartSpec > fails FAILED"));

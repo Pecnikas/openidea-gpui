@@ -360,14 +360,7 @@ pub fn task_config(
 ) -> RunConfig {
     let mut args: Vec<String> = tasks
         .iter()
-        // Names typed for the root project select every project's task, as on Gradle's command line.
-        .map(|t| {
-            if t.starts_with('-') || t.starts_with(':') || project.path == ":" {
-                t.clone()
-            } else {
-                task_path(project, t)
-            }
-        })
+        .map(|t| if t.starts_with('-') || t.starts_with(':') { t.clone() } else { task_path(project, t) })
         .collect();
     if options.offline && !args.iter().any(|a| a == "--offline") {
         args.push("--offline".into());
