@@ -246,12 +246,14 @@ pub fn completion_target(file_name: &str, text: &str, offset: u32) -> Option<Coo
     }
     let contents = &text[start..end];
     let before = &text[start..caret];
-    if before.contains(char::is_whitespace) || before.contains('$') || before.contains('/') {
+    // After `@` comes the artifact's extension (`g:a:1.0@aar`), no coordinate part.
+    if before.contains(char::is_whitespace) || before.contains('$') || before.contains('/') || before.contains('@') {
         return None;
     }
     let colons = before.matches(':').count();
     let part_start = start + before.rfind(':').map_or(0, |i| i + 1);
-    let part_end = start + contents[part_start - start..].find(':').map_or(contents.len(), |i| part_start - start + i);
+    let part_end =
+        start + contents[part_start - start..].find([':', '@']).map_or(contents.len(), |i| part_start - start + i);
     let parts: Vec<&str> = before.split(':').collect();
     let part = match colons {
         0 => Part::Group,
@@ -426,6 +428,13 @@ mod tests {
         let caret = text.find("2.").unwrap() as u32 + 2;
         let t = completion_target("build.gradle.kts", text, caret).unwrap();
         assert_eq!((t.part, t.typed.as_str(), t.artifact.as_deref()), (Part::Version, "2.", Some("ktor-client-core")));
+
+        // The version ends before the artifact's extension, which a completion keeps.
+        let text = "implementation(\"g:a:1.0@aar\")";
+        let caret = text.find("@").unwrap() as u32;
+        let t = completion_target("build.gradle.kts", text, caret).unwrap();
+        assert_eq!((t.part, &text[t.from as usize..t.to as usize]), (Part::Version, "1.0"));
+        assert_eq!(completion_target("build.gradle.kts", text, caret + 2), None, "the extension");
 
         let text = "implementation(\"org.jetb\")";
         let t = completion_target("app/build.gradle", text, 24).unwrap();

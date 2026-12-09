@@ -113,7 +113,9 @@ fn gradle_plan(root: &Path, config: &RunConfig, out: &Path, mode: ProfileMode) -
         });
     }
     let mut java = RunConfig { command: "java".into(), args: Vec::new(), ..config.clone() };
-    let before = java.env.remove("JAVA_TOOL_OPTIONS");
+    // The options the JVMs have anyway, the IDE's own when the configuration sets none: only what the profiler adds
+    // goes into `jvmArgs`, so an inherited agent is not loaded twice.
+    let before = java.env.remove("JAVA_TOOL_OPTIONS").or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
     let plan = ide_profiler::prepare(root, &java, out, mode, "");
     let ProfilePrepared::Ready { profiler, launch, spec } = plan else { return Ok(plan) };
     let after = launch.env.get("JAVA_TOOL_OPTIONS").cloned().unwrap_or_default();

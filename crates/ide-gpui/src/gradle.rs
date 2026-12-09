@@ -70,6 +70,18 @@ pub fn project_key(build: &GradleModel, project: &GradleProject) -> String {
     format!("gradle:{}|{}", build.dir, project.path)
 }
 
+/// The open Dependencies nodes of `models` and the build scripts they list.
+fn open_dependencies(models: &[GradleModel], open: &HashSet<String>, root: &Path) -> Vec<(String, PathBuf)> {
+    models
+        .iter()
+        .flat_map(|m| m.projects.iter().map(move |p| (m, p)))
+        .filter_map(|(m, p)| {
+            let key = format!("{}:deps", project_key(m, p));
+            Some((key, root.join(p.build_file.as_ref()?))).filter(|(key, _)| open.contains(key))
+        })
+        .collect()
+}
+
 fn parent_path(path: &str) -> &str {
     match path.rfind(':') {
         Some(0) | None => ":",
@@ -311,9 +323,10 @@ pub fn all_keys(models: &[GradleModel], configs: &[RunConfig], root: &Path) -> H
     }
 }
 
-/// `:app:test` for a task of `:app`, `test` for one of the root project (`gradleTaskPath`).
+/// `:app:test` for a task of `:app`, `:test` for one of the root project: a bare `test` would also run the
+/// subprojects' tasks of that name (`gradleTaskPath`).
 pub fn task_path(project: &GradleProject, task: &str) -> String {
-    if project.path == ":" { task.to_owned() } else { format!("{}:{task}", project.path) }
+    if project.path == ":" { format!(":{task}") } else { format!("{}:{task}", project.path) }
 }
 
 /// Whether one of the builds has a task named `test`: `-x test` fails a build without one (`gradleHasTestTask`).
@@ -575,6 +588,12 @@ impl GradlePanel {
         self.models = model.gradle;
         self.error = self.models.iter().find_map(|m| m.sync_error.clone());
         self.dependencies.clear();
+        // Dependencies nodes that stay open show the build scripts as they are now.
+        if let Some(root) = &self.root {
+            for (key, file) in open_dependencies(&self.models, &self.open, root) {
+                self.dependencies.insert(key, declared_dependencies(&file));
+            }
+        }
         if first {
             // The roots of the builds start open, as in IDEA.
             for m in &self.models {
@@ -726,14 +745,22 @@ impl GradlePanel {
     fn config_with(&self, key: &str, options: bool, cx: &App) -> Option<RunConfig> {
         let row = self.rows(cx).into_iter().find(|r| r.key == key)?;
         let root = self.root.clone().unwrap_or_default();
-        let has_test = has_test_task(&self.models);
         match row.node {
             Node::Task { build, project, task } => {
                 let model = self.models.get(build)?;
+                // `-x test` fails a build without a `test` task, whatever the other linked builds have.
+                let has_test = has_test_task(std::slice::from_ref(model));
                 Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options(), has_test))
             }
             Node::Run { id } => {
-                let config = self.configs(cx).into_iter().find(|c| c.id == id)?;
+                let configs = self.configs(cx);
+                let config = configs.iter().find(|c| c.id == id)?.clone();
+                let build = (0..self.models.len())
+                    .find(|&b| run_configs(b, &self.models, &configs, &root).iter().any(|c| c.id == id));
+                let has_test = match build {
+                    Some(b) => has_test_task(&self.models[b..=b]),
+                    None => has_test_task(&self.models),
+                };
                 Some(if options { with_options(config, self.options(), has_test) } else { config })
             }
             _ => None,
@@ -759,7 +786,7 @@ impl GradlePanel {
         let Some(model) = self.models.get(b) else { return };
         let Some(project) = model.projects.get(p) else { return };
         let root = self.root.clone().unwrap_or_default();
-        let config = task_config(&root, model, project, &tasks, self.options(), has_test_task(&self.models));
+        let config = task_config(&root, model, project, &tasks, self.options(), has_test_task(std::slice::from_ref(model)));
         let Some(ws) = self.workspace.upgrade() else { return };
         let run = ws.read(cx).run_bar().read(cx).run().clone();
         run.update(cx, |r, cx| r.start(config, cx));
@@ -1277,6 +1304,16 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_reads_the_scripts_of_open_dependencies_nodes() {
+        let m = model();
+        let open: HashSet<String> = [format!("{}:deps", project_key(&m, &m.projects[1])), "gradle:|:app".into()].into();
+        assert_eq!(
+            open_dependencies(std::slice::from_ref(&m), &open, Path::new("/p")),
+            [("gradle:|:app:deps".to_owned(), PathBuf::from("/p/app/build.gradle.kts"))]
+        );
+    }
+
+    #[test]
     fn task_groups_are_alphabetical_with_other_last() {
         let m = model();
         let groups: Vec<String> = task_groups(&m.projects[1]).into_iter().map(|(g, _)| g).collect();
@@ -1293,13 +1330,13 @@ mod tests {
         assert_eq!(plain.name, "app [test]");
         let offline = Options { offline: true, skip_tests: true };
         let c = task_config(Path::new("/p"), &m, &m.projects[0], &["build".into()], offline, true);
-        assert_eq!(c.args, ["build", "--offline", "-x", "test"]);
+        assert_eq!(c.args, [":build", "--offline", "-x", "test"], "a root task runs by its path, not in every project");
         assert!(!c.is_test);
         let none = task_config(Path::new("/p"), &m, &m.projects[0], &["build".into()], offline, false);
-        assert_eq!(none.args, ["build", "--offline"]);
+        assert_eq!(none.args, [":build", "--offline"]);
         let excluded =
             task_config(Path::new("/p"), &m, &m.projects[0], &["build".into(), "-xtest".into()], offline, true);
-        assert_eq!(excluded.args, ["build", "-xtest", "--offline"]);
+        assert_eq!(excluded.args, [":build", "-xtest", "--offline"]);
     }
 
     #[test]

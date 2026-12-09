@@ -303,6 +303,10 @@ pub struct Breakpoints {
     exception_store: PathBuf,
     /// Called once the host has every edit made so far.
     flushed: Vec<Flushed>,
+    /// An exception breakpoint list is on its way to the host; `exceptions_again`: send the
+    /// current one when it arrives, so that an older list never lands after a newer one.
+    exceptions_sending: bool,
+    exceptions_again: bool,
 }
 
 /// Called once the host has the breakpoints.
@@ -326,6 +330,8 @@ impl Breakpoints {
             live: false,
             muted: false,
             flushed: Vec::new(),
+            exceptions_sending: false,
+            exceptions_again: false,
         }
     }
 
@@ -413,6 +419,11 @@ impl Breakpoints {
         if !self.trusted || self.root.is_none() {
             return;
         }
+        if self.exceptions_sending {
+            self.exceptions_again = true;
+            return;
+        }
+        self.exceptions_sending = true;
         let muted = self.muted;
         let list: Vec<_> = self
             .exceptions
@@ -423,13 +434,19 @@ impl Breakpoints {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::debug::debug_set_exception_class_breakpoints(&host, &w, list).await
         });
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(e) = task.await {
-                    tracing::warn!("exception breakpoints not sent: {e}");
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                tracing::warn!("exception breakpoints not sent: {e}");
+            }
+            this.update(cx, |this, cx| {
+                this.exceptions_sending = false;
+                if std::mem::take(&mut this.exceptions_again) {
+                    this.send_exceptions(cx);
                 }
             })
-            .detach();
+            .ok();
+        })
+        .detach();
     }
 
     pub fn in_file(&self, path: &Path) -> &[Bp] {

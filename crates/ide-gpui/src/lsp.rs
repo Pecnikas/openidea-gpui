@@ -1240,15 +1240,21 @@ fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
 impl Provider {
     /// In a Gradle build script, a version catalog accessor (`libs.ktor.client`) leads to its alias in the TOML file.
     fn catalog_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
-        let path = self.view.upgrade()?.read(cx).path.clone();
+        let view = self.view.upgrade()?;
+        let (path, root) = {
+            let v = view.read(cx);
+            (v.path.clone(), v.root.clone())
+        };
         if !crate::catalog::is_script(&path) {
             return None;
         }
         let row = text.offset_to_point(offset).row;
         let (start, end) = (text.line_start_offset(row), text.line_end_offset(row));
         let line = text.slice(start..end).to_string();
-        // The nearest settings script up the folders decides the build, as Gradle finds it.
-        let (catalogs, _) = crate::catalog::file_catalogs(&path, Path::new("/"));
+        // The nearest settings script up the folders decides the build, as Gradle finds it; without one, the
+        // project's folder (or the script's own) is the build.
+        let root = root.or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+        let (catalogs, _) = crate::catalog::file_catalogs(&path, &root);
         let (from, to, _) = crate::catalog::chain_at(&line, offset - start)?;
         let (catalog, entry) = crate::catalog::lookup(&catalogs, &line, offset - start)?;
         let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
