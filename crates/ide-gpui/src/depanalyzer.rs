@@ -249,11 +249,19 @@ impl DepAnalyzer {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let subscriptions = vec![cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        })];
+        let subscriptions = vec![
+            cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            // A closed tab leaves no Gradle run behind.
+            cx.on_release(|this: &mut Self, _| {
+                if let Load::Loading(request) = this.load {
+                    ops::project::cancel_request(&this.backend.host, request);
+                }
+            }),
+        ];
         let configuration = default_configuration(&target.configurations);
         let mut this = Self {
             workspace,
