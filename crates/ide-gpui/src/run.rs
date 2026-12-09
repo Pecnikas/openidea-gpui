@@ -2447,6 +2447,7 @@ impl ConfigDialog {
         let form = cx.new(|cx| {
             let mut form = ConfigForm::new(base, templates, all, backend, false, window, cx);
             form.root = root;
+            form.detect_package_manager();
             form
         });
         form
@@ -3337,7 +3338,12 @@ impl ConfigForm {
         if ty.fields.iter().any(|f| f.control == Control::Interpreter) {
             self.load_interpreters(cx);
         }
-        for field in ty.fields.iter().filter(|f| matches!(f.control, Control::Text | Control::Area)) {
+        if ty.fields.iter().any(|f| f.control == Control::NodeInterpreter) {
+            self.load_node_interpreters(cx);
+        }
+        self.detect_package_manager();
+        let shown = |c: Control| matches!(c, Control::Text | Control::Area | Control::NodeInterpreter);
+        for field in ty.fields.iter().filter(|f| shown(f.control)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
                 let area = cx.new(|cx| TextareaState::new(window, cx).placeholder(field.label).default_value(value));
@@ -3384,6 +3390,31 @@ impl ConfigForm {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             Ok(crate::python::interpreter_options(&host, &w, &chosen).await)
         });
+        self.interpreters_load = Some(cx.spawn(async move |this, cx| {
+            let options = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.interpreters = options;
+                this.interpreters_load = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// An npm configuration without a package manager shows the one of its package folder.
+    fn detect_package_manager(&mut self) {
+        if self.kind != "npm" || !self.typed || self.params.contains_key("packageManager") {
+            return;
+        }
+        let Some(root) = &self.root else { return };
+        let dir = root.join(self.params.get("packageDir").map_or("", |d| d.trim()));
+        self.params.insert("packageManager".into(), ide_core::project_roots::package_manager(&dir).into());
+    }
+
+    fn load_node_interpreters(&mut self, cx: &mut Context<Self>) {
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { Ok(crate::node::interpreter_options(&host, &w).await) });
         self.interpreters_load = Some(cx.spawn(async move |this, cx| {
             let options = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
@@ -3745,6 +3776,34 @@ impl Render for ConfigForm {
                                         this.choose_interpreter(&value, window, cx)
                                     }))
                             }))
+                            .into_any_element()
+                    }
+                    Control::NodeInterpreter => {
+                        let current = params.get(key).map_or("", |v| v.trim()).to_owned();
+                        let choices = std::iter::once((String::new(), "Project default".to_owned()))
+                            .chain(self.interpreters.iter().cloned());
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().w(px(130.)).flex_none().text_color(muted).child(field.label))
+                                    .children(choices.enumerate().map(|(i, (value, label))| {
+                                        let on = value == current;
+                                        chip(format!("{id}-{i}"), &label, on)
+                                            .when(i > 0, |d| d.tooltip(theme::tooltip(value.clone())))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_param(key, &value, window, cx)
+                                            }))
+                                    })),
+                            )
+                            .child(row("", &self.texts[key]))
                             .into_any_element()
                     }
                     Control::Check => {
