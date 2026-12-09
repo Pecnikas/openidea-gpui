@@ -3804,6 +3804,7 @@ impl Workspace {
                             banner_dismissed: false,
                         });
                         this.pull_requests().update(cx, |p, cx| p.reset(cx));
+                        this.plots().update(cx, |p, cx| p.project_changed(cx));
                         this.tree.update(cx, |t, cx| t.set_root(Some(root.clone()), window, cx));
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));

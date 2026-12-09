@@ -3754,11 +3754,16 @@ impl EditorArea {
         }
     }
 
+    pub fn requirements(&self) -> &Entity<crate::requirements::Requirements> {
+        &self.services.requirements
+    }
+
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.update(cx, |v, _| v.root = root.clone());
         }
         self.root = root;
+        self.services.requirements.update(cx, |r, cx| r.project_changed(cx));
     }
 
     /// Every open document once.

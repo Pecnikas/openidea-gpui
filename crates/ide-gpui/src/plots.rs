@@ -63,6 +63,14 @@ impl PlotsPanel {
         cx.notify();
     }
 
+    /// Another project opened in the window: the last one's figures are no longer listed. Their files stay
+    /// in that project's cache, which the next Python run there empties.
+    pub fn project_changed(&mut self, cx: &mut Context<Self>) {
+        self.plots.clear();
+        self.selected = None;
+        cx.notify();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         let all = std::mem::take(&mut self.plots);
         self.selected = None;
