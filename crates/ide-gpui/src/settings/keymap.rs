@@ -39,10 +39,23 @@ pub fn set_defaults(defaults: &[KeyBinding], cx: &mut App) {
 fn saved_overrides(cx: &App) -> Overrides {
     crate::backend::Backend::settings(cx)
         .map(|s| match s.custom_keymaps.get(&s.keymap) {
-            Some(custom) => custom.overrides.clone(),
-            None => s.keymap_overrides,
+            Some(custom) => migrate(custom.overrides.clone()),
+            None => migrate(s.keymap_overrides),
         })
         .unwrap_or_default()
+}
+
+/// Action ids an earlier build stored overrides under, and the id they have now.
+const RENAMED: &[(&str, &str)] = &[("view.zoomReset", "view.resetZoom")];
+
+/// `overrides` with those of a renamed action under its id now (an override saved under the new id wins).
+fn migrate(mut overrides: Overrides) -> Overrides {
+    for (old, new) in RENAMED {
+        if let Some(keys) = overrides.remove(*old) {
+            overrides.entry((*new).to_owned()).or_insert(keys);
+        }
+    }
+    overrides
 }
 
 /// Brings the live key bindings in line with the saved overrides (after Apply or a hand edit).
@@ -53,7 +66,7 @@ pub fn sync(cx: &mut App) {
 
 /// The overrides as JSON (`keymapOverrides`).
 fn parse(value: &Json) -> Overrides {
-    serde_json::from_value(value.clone()).unwrap_or_default()
+    migrate(serde_json::from_value(value.clone()).unwrap_or_default())
 }
 
 /// Rebinds the actions whose override changed since the last call: their present keys are unbound
