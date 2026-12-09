@@ -140,9 +140,10 @@ impl AgentPanel {
         state.cursor = Some(index);
         let (task, view) = (state.task.clone(), state.view);
         let path = file.path.0.clone();
+        let base = base_path(&file);
         let deleted = file.kind == ChangeKind::Deleted;
         let call = self.backend.call_trusted(cx, move |host, w| async move {
-            let before = ops::agent::agent_base_text(&host, &w, task, IpcPath(path.clone()), Some(view)).await?;
+            let before = ops::agent::agent_base_text(&host, &w, task, IpcPath(base), Some(view)).await?;
             let after = if deleted { None } else { ops::fs::fs_read_text(&host, &w, path).await.ok() };
             Ok((before.unwrap_or_default(), after.unwrap_or_default()))
         });
@@ -193,11 +194,14 @@ impl AgentPanel {
     /// Asks, then puts the selected files (all without a selection) back as the view compares them.
     pub fn roll_back_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.changes.as_ref() else { return };
-        if state.files.is_empty() {
+        // While another view loads, the list is not what a confirmation would describe.
+        if state.files.is_empty() || state.loading {
             return;
         }
-        let paths = self.chosen_changes();
-        let count = paths.as_ref().map_or(state.files.len(), Vec::len);
+        // The files the confirmation counts, by name: never "all", which the host would read in the view it has then.
+        let paths = rollback_paths(&state.files, &state.selected);
+        let count = paths.len();
+        let paths = Some(paths);
         let (task, view) = (state.task.clone(), state.view);
         let since = match view {
             AgentChangesView::LastTurn => "before the last turn",
@@ -351,7 +355,7 @@ impl AgentPanel {
                     .small()
                     .ghost()
                     .label(if state.selected.is_empty() { "Roll Back All\u{2026}" } else { "Roll Back\u{2026}" })
-                    .disabled(state.files.is_empty())
+                    .disabled(state.files.is_empty() || state.loading)
                     .on_click(cx.listener(|this, _, window, cx| this.roll_back_changes(window, cx))),
             )
             .when(worktree, |d| {
@@ -463,10 +467,58 @@ impl AgentPanel {
     }
 }
 
+/// The files a Roll Back acts on: the selected ones, else every listed one.
+pub fn rollback_paths(files: &[AgentChange], selected: &BTreeSet<String>) -> Vec<String> {
+    if selected.is_empty() {
+        files.iter().map(|f| f.rel_path.clone()).collect()
+    } else {
+        selected.iter().cloned().collect()
+    }
+}
+
+/// Where the left side of a change's diff reads: a renamed file's old path, in the repository it is in.
+pub fn base_path(file: &AgentChange) -> std::path::PathBuf {
+    let Some(old) = &file.old_path else { return file.path.0.clone() };
+    let root = file.repo.as_ref().map(|r| r.0.clone()).unwrap_or_else(|| {
+        let depth = std::path::Path::new(&file.rel_path).components().count();
+        file.path.0.ancestors().nth(depth).map(std::path::Path::to_path_buf).unwrap_or_default()
+    });
+    root.join(old)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    fn change(path: &str, rel: &str, old: Option<&str>, repo: Option<&str>) -> AgentChange {
+        AgentChange {
+            path: IpcPath(path.into()),
+            rel_path: rel.into(),
+            kind: ChangeKind::Renamed,
+            added: 0,
+            removed: 0,
+            old_path: old.map(Into::into),
+            repo: repo.map(|r| IpcPath(r.into())),
+        }
+    }
+
+    #[test]
+    fn a_renamed_file_is_compared_with_its_old_path() {
+        let renamed = change("/p/src/new.rs", "src/new.rs", Some("src/old.rs"), None);
+        assert_eq!(base_path(&renamed), std::path::Path::new("/p/src/old.rs"));
+        let nested = change("/p/lib/src/new.rs", "lib/src/new.rs", Some("src/old.rs"), Some("/p/lib"));
+        assert_eq!(base_path(&nested), std::path::Path::new("/p/lib/src/old.rs"));
+        let edited = change("/p/a.rs", "a.rs", None, None);
+        assert_eq!(base_path(&edited), std::path::Path::new("/p/a.rs"));
+    }
+
+    #[test]
+    fn roll_back_all_names_the_files_it_confirmed() {
+        let files = [change("/p/a.rs", "a.rs", None, None), change("/p/b.rs", "b.rs", None, None)];
+        assert_eq!(rollback_paths(&files, &BTreeSet::new()), ["a.rs", "b.rs"]);
+        assert_eq!(rollback_paths(&files, &BTreeSet::from(["b.rs".to_owned()])), ["b.rs"]);
+    }
 
     #[test]
     fn accept_reports_what_it_skipped() {
