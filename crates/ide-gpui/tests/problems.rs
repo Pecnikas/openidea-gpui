@@ -132,6 +132,21 @@ fn the_options_menu_of_the_window_sorts_and_shows_the_preview(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_project_errors_setting_that_cannot_be_saved_says_why(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n"), (".openidea/settings.toml", b"[editor\n")]);
+    rig.trust();
+    let (backend, intel, editors) =
+        rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
+    let panel = rig.cx.update(|_, cx| cx.new(|cx| ProblemsPanel::new(backend, intel, editors, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_tsc_watch(true, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the error", move |cx| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains("is not valid TOML")))
+    });
+    assert!(!panel.read_with(&rig.cx, |p, _| p.tsc_watch()));
+}
+
+#[gpui_kit::test]
 fn gradle_kotlin_scripts_have_no_project_errors(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"x\n"), ("java-conventions.gradle.kts", b"plugins {}\n")]);
     let (a, script) = (rig.project().join("a.txt"), rig.project().join("java-conventions.gradle.kts"));

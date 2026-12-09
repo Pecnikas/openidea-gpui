@@ -4818,6 +4818,10 @@ impl EditorArea {
     }
 
     /// Closes the tabs under `path` (deleted or moved on disk).
+    pub fn overlay(&self) -> &Entity<Overlay> {
+        &self.overlay
+    }
+
     pub fn forget_under(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         for view in self.tabs.clone() {
             if view.read(cx).path.starts_with(path) && !view.read(cx).is_dirty() {
