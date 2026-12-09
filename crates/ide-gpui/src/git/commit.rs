@@ -282,7 +282,10 @@ impl CommitPanel {
                 GitEvent::Committed => {
                     this.amend = false;
                     this.amended = None;
-                    this.message.update(cx, |m, cx| m.set_value("", window, cx));
+                    // Off, the message just committed stays for the next commit (IDEA's default).
+                    if this.settings.commit.clear_initial_message {
+                        this.message.update(cx, |m, cx| m.set_value("", window, cx));
+                    }
                 }
                 GitEvent::MergeMessage(text) => {
                     if this.message.read(cx).value().trim().is_empty() {

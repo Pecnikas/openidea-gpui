@@ -99,12 +99,21 @@ impl Render for RefTooltip {
     }
 }
 
-/// `text` with its references as links, or plain text when no account serves a remote.
-pub fn linked_text(id: impl Into<ElementId>, text: String, gitlab: &Entity<GitLab>, cx: &App) -> AnyElement {
-    let Some(link) = gitlab.read(cx).link.as_ref() else { return text.into_any_element() };
+/// `text` with its references as links, and the Issue Navigation links of `issue_links` beside them
+/// (a GitLab reference wins an overlap); without an account serving a remote, the Issue Navigation ones only.
+pub fn linked_text(
+    id: impl Into<ElementId>,
+    text: String,
+    gitlab: &Entity<GitLab>,
+    issue_links: &[ide_core::workflow_settings::IssueLink],
+    cx: &App,
+) -> AnyElement {
+    let Some(link) = gitlab.read(cx).link.as_ref() else {
+        return crate::issuelinks::linked_text(id, text, issue_links, cx);
+    };
     let found = links(&text, &link.account.server, &link.project);
     if found.is_empty() {
-        return text.into_any_element();
+        return crate::issuelinks::linked_text(id, text, issue_links, cx);
     }
     let p = theme::palette(cx);
     let style = HighlightStyle {
@@ -112,9 +121,11 @@ pub fn linked_text(id: impl Into<ElementId>, text: String, gitlab: &Entity<GitLa
         underline: Some(UnderlineStyle { thickness: px(1.), color: Some(p.link), wavy: false }),
         ..Default::default()
     };
-    let ranges: Vec<_> = found.iter().map(|l| l.reference.range.clone()).collect();
+    let own: Vec<_> = found.iter().map(|l| (l.reference.range.clone(), l.url.clone())).collect();
+    let all = crate::issuelinks::beside(&text, own, issue_links);
+    let ranges: Vec<_> = all.iter().map(|(r, _)| r.clone()).collect();
     let styled = StyledText::new(text.clone()).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
-    let urls: Vec<String> = found.iter().map(|l| l.url.clone()).collect();
+    let urls: Vec<String> = all.into_iter().map(|(_, u)| u).collect();
     let shown = link.key();
     let (gitlab, titles) = (gitlab.clone(), gitlab.read(cx).titles.clone());
     InteractiveText::new(id, styled)
@@ -166,6 +177,7 @@ pub fn reference_row(id: &'static str, message: &str, gitlab: &Entity<GitLab>, c
                 id,
                 names.join("  "),
                 gitlab,
+                &[],
                 cx,
             )))
             .into_any_element(),

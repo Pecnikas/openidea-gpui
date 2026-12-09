@@ -25,11 +25,15 @@ pub(super) fn pages() -> Vec<PageSpec> {
                 "subject length",
                 "large files",
                 "commit checks",
+                "todo",
+                "clear message",
             ])
             .project_scope()
             .section(Section::plain(vec![
                 Opt::toggle("vcs.git.signOff", "Sign-off commits by default")
                     .hint("The Sign-off option of the Commit window starts checked."),
+                Opt::toggle("vcs.commit.clearInitialMessage", "Clear initial commit message")
+                    .hint("Off, the message just committed stays in the Commit window for the next commit."),
             ]))
             .section(Section::new(
                 "Commit Message Inspections",
@@ -45,6 +49,8 @@ pub(super) fn pages() -> Vec<PageSpec> {
             .section(Section::new(
                 "Commit Checks",
                 vec![
+                    Opt::toggle("vcs.commit.checkTodo", "Check TODO")
+                        .hint("Commit asks first when the changes add TODO items (Editor › TODO patterns)."),
                     Opt::toggle("vcs.git.warnLargeFiles", "Warn when committing large files"),
                     Opt::int("vcs.git.largeFileMb", "Large file size (MB)", 1, 10_000)
                         .hint("Commit asks first when a selected file is larger; not in Git LFS repositories."),

@@ -903,18 +903,14 @@ impl LogPanel {
         .detach();
     }
 
-    /// `text` with its GitLab references (`#12`, `!4`) as links when an account serves a remote.
-    /// `text` with its GitLab references as links; without any, with the Issue Navigation links.
+    /// `text` with its GitLab references (`#12`, `!4`, when an account serves a remote) and its Issue
+    /// Navigation matches as links.
     fn linked(&self, id: &'static str, text: String, cx: &App) -> AnyElement {
-        if let Some((gitlab, _)) = &self.gitlab
-            && let Some(link) = gitlab.read(cx).link.as_ref()
-            && !crate::gitlab::references::links(&text, &link.account.server, &link.project).is_empty()
-        {
-            return crate::gitlab::references::linked_text(id, text, gitlab, cx);
+        let issues = self.git.read(cx).backend().effective().vcs.issue_navigation;
+        match &self.gitlab {
+            Some((gitlab, _)) => crate::gitlab::references::linked_text(id, text, gitlab, &issues, cx),
+            None => crate::issuelinks::linked_text(id, text, &issues, cx),
         }
-        let backend = self.git.read(cx).backend();
-        let issues = backend.effective().vcs.issue_navigation;
-        crate::issuelinks::linked_text(id, text, &issues, cx)
     }
 
     /// Replaces `gh api` as the way the checks are read.

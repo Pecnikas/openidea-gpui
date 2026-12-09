@@ -63,6 +63,27 @@ impl Pattern {
     }
 }
 
+/// The lines of `after` with a TODO item that `before` (the committed text) does not have: 0-based line and text.
+pub fn new_items(before: Option<&str>, after: &str, patterns: &[Pattern]) -> Vec<(u32, String)> {
+    let Some(regex) =
+        Pattern::query(patterns).and_then(|q| regex::RegexBuilder::new(&q).case_insensitive(true).build().ok())
+    else {
+        return Vec::new();
+    };
+    let mut old: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for line in before.unwrap_or_default().lines().filter(|l| regex.is_match(l)) {
+        *old.entry(line.trim()).or_default() += 1;
+    }
+    let mut out = Vec::new();
+    for (i, line) in after.lines().enumerate().filter(|(_, l)| regex.is_match(l)) {
+        match old.get_mut(line.trim()) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => out.push((i as u32, line.to_owned())),
+        }
+    }
+    out
+}
+
 /// The icon of a TODO item whose pattern asks for `name`.
 pub fn icon_of(name: &str) -> &'static str {
     match name {
@@ -744,6 +765,23 @@ impl Render for TodoPanel {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_commit_check_finds_only_the_todo_items_the_change_adds() {
+        let patterns = Pattern::all(&Default::default());
+        let before = "fn a() {}\n// TODO: old one\n";
+        let after = "// FIXME: new\nfn a() {}\n// TODO: old one\nlet x = 1; // TODO: another\n// TODO: old one\n";
+        assert_eq!(
+            new_items(Some(before), after, &patterns),
+            [
+                (0, "// FIXME: new".to_owned()),
+                (3, "let x = 1; // TODO: another".to_owned()),
+                (4, "// TODO: old one".to_owned()),
+            ]
+        );
+        assert_eq!(new_items(None, "// TODO x", &patterns), [(0, "// TODO x".to_owned())], "a new file");
+        assert!(new_items(Some(before), before, &patterns).is_empty());
+    }
 
     fn one(text: &str, from: u32, to: u32, offset: u32) -> Vec<Item> {
         items_of(&[(3, text.to_owned(), vec![(from, to)], offset)], &Pattern::all(&Default::default()))
