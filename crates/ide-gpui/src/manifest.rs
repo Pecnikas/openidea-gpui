@@ -147,9 +147,20 @@ pub struct Check {
     seen: Option<String>,
     slot: Slot,
     task: Option<Task<()>>,
+    /// The last check of this text gave up after its retries.
+    failed: Rc<std::cell::Cell<bool>>,
 }
 
 impl Check {
+    /// The project's trust changed: a check that gave up runs again at the next render, whatever the text.
+    pub fn again_if_failed(&mut self) -> bool {
+        let failed = self.failed.replace(false);
+        if failed {
+            self.seen = None;
+        }
+        failed
+    }
+
     /// Called from the tab's render.
     pub fn tick(
         &mut self,
@@ -167,6 +178,8 @@ impl Check {
         }
         let text = rope.to_string();
         self.seen = Some(text.clone());
+        self.failed.set(false);
+        let failed = self.failed.clone();
         let stale = !std::mem::take(&mut *provider.outdated.borrow_mut()).items.is_empty();
         let (provider, slot, state, path) = (provider.clone(), self.slot.clone(), state.clone(), path.to_path_buf());
         let intel = provider.intel().clone();
@@ -191,7 +204,7 @@ impl Check {
                         cx.background_executor().timer(retry).await;
                         retry *= 2;
                     }
-                    Err(_) => return,
+                    Err(_) => return failed.set(true),
                 }
             };
             cx.update(|cx| {
@@ -324,6 +337,16 @@ pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_check_that_gave_up_runs_again_when_the_trust_changes() {
+        let mut check = super::Check { seen: Some("[dependencies]\n".into()), ..Default::default() };
+        assert!(!check.again_if_failed());
+        assert!(check.seen.is_some(), "a check that did not fail is not asked again");
+        check.failed.set(true);
+        assert!(check.again_if_failed());
+        assert!(check.seen.is_none(), "the next render checks the same text again");
+    }
+
     use super::{Outdated, behind, diagnostics, fixes, holds, title, units, version_list, with_source};
 
     #[test]

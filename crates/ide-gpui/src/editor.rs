@@ -2521,6 +2521,11 @@ impl DocView {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         self.refactoring_event(event, cx);
+        if let BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. }) = event
+            && self.manifest.as_mut().is_some_and(|check| check.again_if_failed())
+        {
+            cx.notify();
+        }
         if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
             let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
             self.features = theme::code_features(settings.editor.ligatures);
