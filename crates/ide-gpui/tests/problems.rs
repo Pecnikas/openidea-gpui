@@ -408,3 +408,32 @@ fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx:
     send(&mut rig, &file, Severity::Warning, 2);
     rig.until("the next report", |cx| !editors.read_with(cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, 2, cx)));
 }
+
+#[gpui_kit::test]
+fn a_problem_between_two_edits_stays_current(cx: &mut TestAppContext) {
+    let text = (0..30).map(|i| format!("let v{i} = {i};\n")).collect::<String>();
+    let (mut rig, _) = common::rig_fake(cx, &[("a.fk", text.as_bytes())]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    rig.cx.run_until_parked();
+    send(&mut rig, &file, Severity::Warning, 10);
+    rig.cx.run_until_parked();
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    let old =
+        |rig: &Rig, line: u32| editors.read_with(&rig.cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, line, cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    for row in [2, 20] {
+        rig.cx.update(|window, cx| {
+            state.update(cx, |s, cx| {
+                s.set_cursor_position(Position::new(row, 0), window, cx);
+                s.insert("x".to_owned(), window, cx)
+            })
+        });
+    }
+    rig.cx.run_until_parked();
+    assert!(old(&rig, 2) && old(&rig, 20), "the edited lines are out of date");
+    assert!(!old(&rig, 10), "the line between the edits did not change");
+}
