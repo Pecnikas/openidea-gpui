@@ -100,6 +100,27 @@ impl Git {
         self.roots.first().map(|r| r.uninitialized_submodules.clone()).unwrap_or_default()
     }
 
+    /// After a pull: reads the repositories again, as the pull may have added or moved submodules, then updates
+    /// the ones that are detached or not checked out yet.
+    pub(super) fn update_submodules_after_pull(&mut self, cx: &mut Context<Self>) {
+        let task = self.backend.call(cx, |host, w| async move { vcs::vcs_roots(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let roots = task.await;
+            this.update(cx, |this, cx| match roots {
+                Ok(roots) => {
+                    this.roots = roots;
+                    let detached = this.roots.iter().any(|r| r.head.is_none() && this.is_submodule(&r.root.0));
+                    if detached || !this.uninitialized_submodules().is_empty() {
+                        this.update_submodules(cx);
+                    }
+                }
+                Err(e) => this.fail(e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Update Submodules: initializes the missing ones and brings each detached one to the commit its parent records.
     pub fn update_submodules(&mut self, cx: &mut Context<Self>) {
         if self.busy.is_some() {

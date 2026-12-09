@@ -3319,7 +3319,7 @@ fn go_constraints_change_only_protocol_settings() {
     configure_server(&mut defaults, tmp.path(), tmp.path(), &settings);
     assert_eq!(
         defaults.settings,
-        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false, "staticcheck":false}))
+        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false}))
     );
     defaults.settings = original.settings.clone();
     assert_eq!(defaults, original);
@@ -3331,7 +3331,7 @@ fn go_constraints_change_only_protocol_settings() {
         configured.settings.take(),
         Some(json!({
             "analyses":{"unusedparams":true}, "buildFlags":["-tags=integration"], "env":{"GOOS":"linux"},
-            "gofumpt":false, "staticcheck":false
+            "gofumpt":false
         }))
     );
     configured.settings = original.settings.clone();
@@ -3351,10 +3351,20 @@ fn go_empty_constraints_preserve_explicit_server_defaults() {
             .unwrap(),
     );
     configure_server(&mut cfg, tmp.path(), tmp.path(), &Settings::default());
-    assert_eq!(
-        cfg.settings,
-        Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true, "staticcheck":false}))
-    );
+    assert_eq!(cfg.settings, Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true})));
+}
+
+#[test]
+fn go_staticcheck_is_left_to_gopls_unless_turned_on() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = server("gopls");
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &Settings::default());
+    assert_eq!(cfg.settings.as_ref().unwrap().get("staticcheck"), None, "gopls' curated staticcheck set stays on");
+    let mut on = Settings::default();
+    on.languages.go.staticcheck = true;
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &on);
+    assert_eq!(cfg.settings.unwrap()["staticcheck"], json!(true));
 }
 
 #[test]

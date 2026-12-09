@@ -20,8 +20,8 @@ use crate::recovery::{Found, Recovery};
 use crate::run::{Run, RunBar};
 use crate::search::{FindInFiles, SearchPanel};
 use crate::term::TermPanel;
-use crate::toolbar;
 use crate::theme::{self, metrics};
+use crate::toolbar;
 use crate::tree::{FileCommand, Tree, TreeEvent};
 use crate::welcome::{Welcome, WelcomeEvent};
 use gpui_kit::component::Sizable as _;
@@ -269,14 +269,8 @@ impl ToolId {
     }
 
     /// The tools whose stripe button shows from the start.
-    pub const PINNED: [ToolId; 6] = [
-        ToolId::Project,
-        ToolId::Commit,
-        ToolId::Structure,
-        ToolId::Terminal,
-        ToolId::Problems,
-        ToolId::Git,
-    ];
+    pub const PINNED: [ToolId; 6] =
+        [ToolId::Project, ToolId::Commit, ToolId::Structure, ToolId::Terminal, ToolId::Problems, ToolId::Git];
 
     pub fn shortcut(self) -> Option<&'static str> {
         match self {
@@ -505,8 +499,7 @@ impl Workspace {
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
-        let gitlab_create_mr =
-            cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
+        let gitlab_create_mr = cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
         let gitlab_snippet =
             cx.new(|cx| crate::gitlab::snippet::SnippetDialog::new(gitlab.clone(), overlay.clone(), window, cx));
         for bar in [&git_bar, &status_branch] {
@@ -573,7 +566,10 @@ impl Workspace {
                 ToolId::Problems,
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
-            (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::Todo,
+                cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into(),
+            ),
             (
                 ToolId::Inspection,
                 cx.new(|cx| crate::inspect::InspectPanel::new(backend.clone(), editors.clone(), intel.clone(), cx))
@@ -598,7 +594,8 @@ impl Workspace {
             (
                 ToolId::Pipelines,
                 cx.new(|cx| {
-                    let mut panel = crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
+                    let mut panel =
+                        crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
                     panel.follow_git(&git, cx);
                     panel
                 })
@@ -754,7 +751,12 @@ impl Workspace {
                 let url = event.0.clone();
                 let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&url));
                 this.overlay.update(cx, |o, cx| {
-                    o.notify_with(crate::prompt::Level::Info, "Project shared on GitLab", vec![("Open in Browser", open)], cx)
+                    o.notify_with(
+                        crate::prompt::Level::Info,
+                        "Project shared on GitLab",
+                        vec![("Open in Browser", open)],
+                        cx,
+                    )
                 });
                 this.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
             }),
@@ -770,10 +772,10 @@ impl Workspace {
                     });
                 },
             ),
-            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| {
-                if matches!(event, crate::git::GitEvent::Pushed) {
-                    this.offer_merge_request(cx);
-                }
+            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| match event {
+                crate::git::GitEvent::Pushed(target) => this.offer_merge_request(target.clone(), cx),
+                crate::git::GitEvent::RemotesChanged => this.gitlab.update(cx, |g, cx| g.reload(cx)),
+                _ => {}
             }),
             cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
                 this.open_cloned(event.0.clone(), window, cx)
@@ -792,7 +794,8 @@ impl Workspace {
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
                     // The web closes the unmodified tabs of removed files; a path that is back (an atomic save) keeps its tab.
                     let back: Vec<PathBuf> = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
-                    let open: Vec<PathBuf> = this.editors.read(cx).tabs().iter().map(|t| t.read(cx).path.clone()).collect();
+                    let open: Vec<PathBuf> =
+                        this.editors.read(cx).tabs().iter().map(|t| t.read(cx).path.clone()).collect();
                     for gone in removed.iter().filter(|g| open.iter().any(|t| t.starts_with(&***g))) {
                         if back.iter().any(|b| b == &**gone) {
                             continue;
@@ -819,6 +822,7 @@ impl Workspace {
                 this.gfx.activation(window, cx);
                 this.schedule_mcp_report(window, cx);
                 if window.is_window_active() {
+                    this.sync_mode_menus(cx);
                     this.sync_from_disk(cx);
                 } else {
                     this.save_session(cx);
@@ -1039,8 +1043,10 @@ impl Workspace {
         };
         crate::modes::set_assistant(assistant.enabled);
         crate::vim::install(cx);
-        this._subscriptions.push(cx.observe_keystrokes(|this, event, _, cx| {
-            let Some(action) = event.action.as_ref() else { return };
+        // Every window hears every keystroke: the assistant shows only those typed in its own window.
+        let own = window.window_handle();
+        this._subscriptions.push(cx.observe_keystrokes(move |this, event, window, cx| {
+            let Some(action) = event.action.as_ref().filter(|_| window.window_handle() == own) else { return };
             let keystroke = crate::ctxmenu::keystroke_label(&event.keystroke);
             this.present(action.as_ref(), Some(keystroke), cx);
         }));
@@ -1266,22 +1272,21 @@ impl Workspace {
         self.gitlab_snippet.update(cx, |d, cx| d.open(source, window, cx));
     }
 
-    /// After a push of a branch with no open merge request (and not the default branch), offers one.
-    fn offer_merge_request(&mut self, cx: &mut Context<Self>) {
+    /// After a push of a branch with no open merge request (and not the default branch), offers one. The offer and
+    /// its form keep the pushed branch and the GitLab project of the remote it went to, whatever is checked out later.
+    fn offer_merge_request(&mut self, pushed: crate::git::PushTarget, cx: &mut Context<Self>) {
         let gitlab = self.gitlab.clone();
-        if gitlab.read(cx).link.is_none() {
+        let Some(link) = gitlab.read(cx).link.clone() else { return };
+        if pushed.branch.is_empty() || !pushed.remote.is_empty() && pushed.remote != link.remote_name {
             return;
         }
-        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
-        let query = ide_gitlab::MrQuery {
-            source_branch: Some(branch.clone()),
-            limit: 1,
-            ..Default::default()
-        };
-        let pushed = branch.clone();
-        let task = gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let branch = pushed.branch;
+        let key = link.key();
+        let query = ide_gitlab::MrQuery { source_branch: Some(branch.clone()), limit: 1, ..Default::default() };
+        let asked = branch.clone();
+        let task = gitlab.read(cx).with_project_as(cx, key.clone(), move |client, link| async move {
             let project = client.project(&link.project).await?;
-            if project.default_branch.as_deref() == Some(pushed.as_str()) {
+            if project.default_branch.as_deref() == Some(asked.as_str()) {
                 return Ok(false);
             }
             Ok(client.merge_requests(&link.project, &query).await?.is_empty())
@@ -1292,11 +1297,17 @@ impl Workspace {
             }
             this.update(cx, |this, cx| {
                 let ws = cx.entity().downgrade();
+                let source = branch.clone();
                 let create = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                    ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                    let (source, key) = (source.clone(), key.clone());
+                    ws.update(cx, |w, cx| {
+                        w.gitlab_create_mr.update(cx, |d, cx| d.open_for(source, Some(key), window, cx))
+                    })
+                    .ok();
                 });
                 let text = format!("Pushed {branch}. Create a merge request for it on GitLab?");
-                this.overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
+                this.overlay
+                    .update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
             })
             .ok();
         })
@@ -2300,8 +2311,11 @@ impl Workspace {
             .filter(|p| files.iter().any(|(f, _)| f == p))
             .map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
             .collect();
-        let question =
-            if unsaved.is_empty() { question } else { format!("{question}\n\nUnsaved changes in {} will be replaced.", unsaved.join(", ")) };
+        let question = if unsaved.is_empty() {
+            question
+        } else {
+            format!("{question}\n\nUnsaved changes in {} will be replaced.", unsaved.join(", "))
+        };
         let prompt = Prompt {
             title: label.into(),
             body: question,
@@ -2350,7 +2364,7 @@ impl Workspace {
     /// Go Generate File / Package on the active editor's file.
     pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
         let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
-        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, &[])) {
             self.run_config(config, cx);
         }
     }
@@ -2358,6 +2372,7 @@ impl Workspace {
     /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
     pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let project = root.clone();
         let task = self.backend.call_trusted(cx, move |_, _| async move {
             tokio::task::spawn_blocking(move || crate::golint::run(&root))
                 .await
@@ -2373,7 +2388,7 @@ impl Workspace {
                         this.notify(Level::Error, text.join("; "), cx);
                     }
                     let dirs: Vec<_> = failed.into_iter().map(|(d, _)| d).collect();
-                    let gone = crate::golint::remember(&issues, &dirs);
+                    let gone = crate::golint::remember(&project, &issues, &dirs);
                     let count: usize = issues.values().map(Vec::len).sum();
                     events.update(cx, |_, cx| {
                         let empty = gone.into_iter().map(|p| (p, Vec::new()));
@@ -2399,14 +2414,35 @@ impl Workspace {
     /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
     pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if op != crate::golang::ModOp::Use {
-            if op == crate::golang::ModOp::Tidy {
-                for view in self.editors.read(cx).tabs().to_vec() {
-                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
-                }
+            let Some(config) = crate::golang::module_command(op, &path, None) else { return };
+            if op != crate::golang::ModOp::Tidy {
+                return self.run_config(config, cx);
             }
-            if let Some(config) = crate::golang::module_command(op, &path, None) {
-                self.run_config(config, cx);
-            }
+            // The banner goes once tidy succeeded on the go.mod as saved when it started.
+            let saved: Vec<_> = self
+                .editors
+                .read(cx)
+                .tabs()
+                .iter()
+                .filter_map(|view| Some((view.downgrade(), view.read(cx).tidy_revision(&path)?)))
+                .collect();
+            let run = self.run_bar.read(cx).run().clone();
+            self.show_tool(ToolId::Run, cx);
+            cx.defer(move |cx| {
+                run.update(cx, |r, cx| {
+                    r.start_then(
+                        config,
+                        move |_, exit, cx| {
+                            if exit.is_some_and(|e| e.code == Some(0)) {
+                                for (view, revision) in saved {
+                                    view.update(cx, |v, cx| v.tidy_done(&path, revision, cx)).ok();
+                                }
+                            }
+                        },
+                        cx,
+                    )
+                })
+            });
             return;
         }
         let ws = cx.entity();
@@ -3694,11 +3730,45 @@ impl Workspace {
             return window.defer(cx, move |_, cx| Workspace::show(handle, &other, file, cx));
         }
         let this = cx.entity();
-        self.guard_unsaved(
-            move |window, cx| this.update(cx, |this, cx| this.load_project(root, file, window, cx)),
-            window,
-            cx,
-        );
+        let consoles = self.consoles_with_sql(cx);
+        if consoles == 0 {
+            return self.guard_unsaved(
+                move |window, cx| this.update(cx, |this, cx| this.load_project(root, file, window, cx)),
+                window,
+                cx,
+            );
+        }
+        // A query console closes with its project and keeps no file: its SQL would go without a word.
+        let prompt = Prompt {
+            title: format!("Close {consoles} query console{} with SQL?", if consoles == 1 { "" } else { "s" }),
+            body: "The SQL typed in them is lost when another project opens.".into(),
+            input: None,
+            choices: vec![
+                Choice::new("Open Project", move |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        let then = cx.entity();
+                        this.guard_unsaved(
+                            move |window, cx| then.update(cx, |this, cx| this.load_project(root, file, window, cx)),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// The open query consoles that hold SQL.
+    pub fn consoles_with_sql(&self, cx: &App) -> usize {
+        let editors = self.editors.read(cx);
+        let consoles = editors.extra_keys().into_iter().filter(|k| k.starts_with("db-console-"));
+        consoles
+            .filter_map(|k| editors.extra(&k)?.downcast::<crate::db::Console>().ok())
+            .filter(|c| c.read(cx).has_text(cx))
+            .count()
     }
 
     pub fn load_project(&mut self, root: PathBuf, file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
@@ -3830,18 +3900,25 @@ impl Workspace {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Trust Project: the root is trusted; the window leaves Restricted Mode once every attached project is too.
     pub fn trust_project(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
         let task = self.backend.call(cx, {
             let root = root.clone();
-            move |host, _| async move { ops::project::project_trust_set(&host, root, true, false).await }
+            move |host, w| async move {
+                ops::project::project_trust_set(&host, root, true, false).await?;
+                Ok(window_trusted(&host, &w))
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(()) => {
+                Ok(trusted) => {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
-                        p.trusted = true;
+                        p.trusted = trusted;
+                    }
+                    if !trusted {
+                        this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
                     // The build model is read for a trusted project only.
                     this.gradle.update(cx, |g, cx| g.trusted(cx));
@@ -3893,15 +3970,21 @@ impl Workspace {
     pub fn decide_trust(&mut self, root: PathBuf, decision: crate::trust::Decision, cx: &mut Context<Self>) {
         let task = self.backend.call(cx, {
             let root = root.clone();
-            move |host, _| async move { crate::trust::decide(&host, &root, decision).await }
+            move |host, w| async move {
+                crate::trust::decide(&host, &root, decision).await?;
+                Ok(window_trusted(&host, &w))
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(()) => {
+                Ok(trusted) => {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
-                        p.trusted = decision != crate::trust::Decision::Restricted;
+                        p.trusted = trusted;
                         p.banner_dismissed = false;
+                    }
+                    if !trusted && decision != crate::trust::Decision::Restricted {
+                        this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
                     cx.notify();
                 }
@@ -4220,12 +4303,15 @@ impl Workspace {
     }
 
     pub fn run_target(&mut self, target: crate::runany::Target, cx: &mut Context<Self>) {
-        let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let Some((root, trusted)) = self.project.as_ref().map(|p| (p.root.clone(), p.trusted)) else { return };
         let run = self.run_bar.read(cx).run().clone();
         let config = match target {
             crate::runany::Target::Config(id) => run.read(cx).configs().iter().find(|c| c.id == id).cloned(),
             crate::runany::Target::Line(line) => {
-                crate::runany::push_history(&crate::runany::history_file(&self.backend.dirs.data, &root), &line);
+                // A line Restricted Mode refuses to run is not remembered either.
+                if trusted {
+                    crate::runany::push_history(&crate::runany::history_file(&self.backend.dirs.data, &root), &line);
+                }
                 Some(crate::runany::shell_config(&line, &root))
             }
         };
@@ -4577,7 +4663,8 @@ impl Workspace {
 
     fn header(&self, tool: ToolId, cx: &mut Context<Self>) -> Div {
         let p = *theme::palette(cx);
-        let menu_open = (tool == ToolId::Project && self.tree.read(cx).options_open()) || self.options_menu.is_some_and(|(open, _)| open == tool);
+        let menu_open = (tool == ToolId::Project && self.tree.read(cx).options_open())
+            || self.options_menu.is_some_and(|(open, _)| open == tool);
         let button = |id: SharedString, icon: &'static str, tip: &'static str, cx: &App| {
             div()
                 .id(id.clone())
@@ -5538,4 +5625,11 @@ fn answer(backend: &Backend, id: u32, result: Result<(), String>, cx: &App) {
         Err(e) => (false, Some(e)),
     };
     crate::mcp::respond(backend, id, allow, error, cx).detach();
+}
+
+const STILL_RESTRICTED: &str = "An attached project is not trusted yet, so this window stays in Restricted Mode.";
+
+/// Whether the host lets the project of window `w` run code: its root and every attached project trusted.
+fn window_trusted(host: &ide_host::Host, w: &str) -> bool {
+    host.project(w).is_ok_and(|p| p.is_trusted())
 }

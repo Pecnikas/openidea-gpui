@@ -93,6 +93,9 @@ fn schema_mappings_and_server_settings_reconfigure_the_servers_other_keys_do_not
     assert!(follow(&|s| {
         s.language_servers.insert("yaml-language-server".into(), LanguageServerSettings::default());
     }));
+    assert!(follow(&|s| {
+        s.languages.go.analyses.insert("unusedresult".into(), false);
+    }));
     assert!(!follow(&|s| s.editor.show_whitespace = true));
     assert!(!follow(&|_| {}));
 }

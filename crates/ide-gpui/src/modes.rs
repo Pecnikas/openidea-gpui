@@ -64,6 +64,15 @@ impl Workspace {
         self.view_mode
     }
 
+    /// This window came to the front: the app menu shows its mode and assistant state.
+    pub fn sync_mode_menus(&self, cx: &mut App) {
+        if MODE.get() != self.view_mode || ASSISTANT.get() != self.assistant_on {
+            MODE.set(self.view_mode);
+            ASSISTANT.set(self.assistant_on);
+            cx.set_menus(crate::menus::menus());
+        }
+    }
+
     /// Enters `mode`, or leaves it (back to the normal layout) when it is on.
     pub fn toggle_view_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         let next = if self.view_mode == mode { Mode::Normal } else { mode };
@@ -87,8 +96,8 @@ impl Workspace {
                 cx,
             );
         }
-        cx.set_menus(crate::menus::menus());
         MODE.set(next);
+        cx.set_menus(crate::menus::menus());
         cx.refresh_windows();
     }
 

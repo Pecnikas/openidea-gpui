@@ -154,7 +154,8 @@ impl SnippetDialog {
         let files = vec![SnippetFile { file_path: source.file_name.clone(), content: source.content.clone() }];
         let gitlab = self.gitlab.read(cx);
         let task = match (&gitlab.link, gitlab.list.default_account.clone()) {
-            (Some(_), _) => gitlab.with_project(cx, move |client, link| async move {
+            // The destination the dialog shows, or nothing: never one the remote names now.
+            (Some(shown), _) => gitlab.with_project_as(cx, shown.key(), move |client, link| async move {
                 client.create_snippet(Some(&link.project), &title, &visibility, &files).await
             }),
             (None, Some(id)) => gitlab.with_account(cx, id, move |client, _| async move {

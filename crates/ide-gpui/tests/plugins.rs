@@ -146,6 +146,42 @@ fn an_intellij_theme_imports_and_becomes_the_theme(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_imported_theme_wins_over_sync_with_os(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let task = rig.cx.update(|_, cx| {
+        backend.call(cx, |host, w| async move {
+            let global = ide_workspace::SettingsScope::Global;
+            ide_host::ops::project::settings_set(&host, &w, global, "appearance.syncWithOs".into(), "true".into())
+                .map(drop)
+        })
+    });
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    rig.cx.update(|_, cx| {
+        cx.spawn(async move |_| flag.store(task.await.is_ok(), std::sync::atomic::Ordering::SeqCst)).detach()
+    });
+    rig.until("Sync with OS on", |cx| {
+        done.load(std::sync::atomic::Ordering::SeqCst)
+            && cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.sync_with_os))
+    });
+    rig.cx.update(|_, cx| {
+        let setting = theme::Setting { sync_with_os: true, ..theme::Setting::default() };
+        theme::set_setting(setting, false, cx);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("HarborOwl.theme.json");
+    std::fs::write(&file, THEME).unwrap();
+    let deep = theme::css_color("#0b2942").unwrap();
+    let ws = rig.ws.clone();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.import_intellij_theme(file, cx)));
+    rig.until("the imported colours", |cx| cx.read(|cx| theme::palette(cx).frame == deep));
+    let appearance = rig.cx.read(ide_gpui::backend::Backend::appearance).unwrap();
+    assert!(!appearance.sync_with_os, "the explicit choice ends Sync with OS");
+}
+
+#[gpui_kit::test]
 fn a_selected_manifest_installs_its_folder(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[]);
     rig.trust();

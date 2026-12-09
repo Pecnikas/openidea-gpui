@@ -12,7 +12,7 @@ This is an unofficial build, not a release of the OpenIDEA project; the OpenIDEA
 
 ## Status
 
-Version 0.1.1. Tested on macOS 27.2.1 (Apple Silicon). A Linux x86_64 build is compiled and its tests run in CI, but it has not been tried on a Linux desktop.
+Version 0.2.0. Tested on macOS 27.2.1 (Apple Silicon). A Linux x86_64 build is compiled and its tests run in CI, but it has not been tried on a Linux desktop.
 
 The work was tracked against a matrix of 171 rows. Each row is one visible element or behaviour of the old WebView version (tab strip, completion popup, Git Log columns, and so on). 134 of the rows are "core": things a developer meets within a normal hour of editing, running, debugging or committing.
 

@@ -14,17 +14,21 @@ pub const SOURCE: &str = "golangci-lint";
 
 pub const INSTALL: &str = "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest";
 
-/// The issues of the last run, by file: what the editor's quick fixes look up.
-static ISSUES: Mutex<BTreeMap<PathBuf, Vec<Diagnostic>>> = Mutex::new(BTreeMap::new());
+/// The issues of the last run of each project root, by file: what the editor's quick fixes look up.
+static ISSUES: Mutex<BTreeMap<PathBuf, BTreeMap<PathBuf, Vec<Diagnostic>>>> = Mutex::new(BTreeMap::new());
 
-/// The command line that lints every package below the folder it runs in, with the JSON report in `report`.
+/// The command line that lints every package below the folder it runs in, with the JSON report in `report`:
+/// absolute paths, every issue, and exit code 1 for issues whatever the project's configuration says.
 pub fn args(report: &Path) -> Vec<String> {
     [
         "run".to_owned(),
         format!("--output.json.path={}", report.display()),
+        "--path-mode=abs".to_owned(),
         "--show-stats=false".to_owned(),
         "--max-issues-per-linter=0".to_owned(),
         "--max-same-issues=0".to_owned(),
+        "--uniq-by-line=false".to_owned(),
+        "--issues-exit-code=1".to_owned(),
         "./...".to_owned(),
     ]
     .to_vec()
@@ -211,10 +215,11 @@ fn run_in(dir: &Path) -> ide_core::IdeResult<BTreeMap<PathBuf, Vec<Diagnostic>>>
         .map_err(|e| ide_core::IdeError::invalid(format!("golangci-lint wrote an unreadable report: {e}")))
 }
 
-/// Keeps the issues of a run for the quick fixes; the files whose issues the previous run had, for clearing.
-/// Files below a `failed` folder keep their previous issues: that module was not linted.
-pub fn remember(issues: &BTreeMap<PathBuf, Vec<Diagnostic>>, failed: &[PathBuf]) -> Vec<PathBuf> {
-    let mut last = ISSUES.lock().unwrap_or_else(|e| e.into_inner());
+/// Keeps the issues of a run on `root` for the quick fixes; the files whose issues the previous run on `root`
+/// had, for clearing. Files below a `failed` folder keep their previous issues: that module was not linted.
+pub fn remember(root: &Path, issues: &BTreeMap<PathBuf, Vec<Diagnostic>>, failed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all = ISSUES.lock().unwrap_or_else(|e| e.into_inner());
+    let last = all.entry(root.to_path_buf()).or_default();
     let kept = |p: &PathBuf| failed.iter().any(|d| p.starts_with(d));
     let mut next = issues.clone();
     let mut gone = Vec::new();
@@ -234,7 +239,7 @@ pub fn remember(issues: &BTreeMap<PathBuf, Vec<Diagnostic>>, failed: &[PathBuf])
 fn nolint_edit(text: &str, row: u32, linter: &str) -> TextEdit {
     let line = text.lines().nth(row as usize).unwrap_or_default();
     let end = Pos::new(row, utf16(line, line.trim_end().len()));
-    if let Some(at) = line.find("//nolint") {
+    if let Some(at) = comment_start(line).filter(|&at| line[at..].starts_with("//nolint")) {
         let rest = &line[at + "//nolint".len()..];
         let names_end = rest.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(rest.len());
         let names = &rest[..names_end];
@@ -274,7 +279,9 @@ fn comment_start(line: &str) -> Option<usize> {
 
 /// Suppress actions for the golangci-lint issues of `path` on the lines of `range`.
 pub fn suppress_actions(path: &Path, text: &str, range: Range, version: Option<i32>) -> Vec<CodeAction> {
-    let issues = ISSUES.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned().unwrap_or_default();
+    let all = ISSUES.lock().unwrap_or_else(|e| e.into_inner());
+    let issues = all.values().find_map(|files| files.get(path)).cloned().unwrap_or_default();
+    drop(all);
     let mut seen = std::collections::BTreeSet::new();
     issues
         .into_iter()
@@ -315,7 +322,9 @@ pub fn suppressing(action: &CodeAction) -> Option<(PathBuf, Diagnostic)> {
 /// Forgets `issue` of `path` (its linter on its line); the issues of the file left.
 pub fn forget(path: &Path, issue: &Diagnostic) -> (PathBuf, Vec<Diagnostic>) {
     let mut all = ISSUES.lock().unwrap_or_else(|e| e.into_inner());
-    let list = all.entry(path.to_path_buf()).or_default();
+    let Some(list) = all.values_mut().find_map(|files| files.get_mut(path)) else {
+        return (path.to_path_buf(), Vec::new());
+    };
     list.retain(|d| d.range.start.line != issue.range.start.line || d.code != issue.code);
     (path.to_path_buf(), list.clone())
 }
@@ -428,11 +437,12 @@ mod tests {
         let path = Path::new("/sup/main.go");
         let text = "package main\n\terrors.New(\"x\")\n";
         let issues = parse(JSON, Path::new("/sup"), |_| Some(text.into())).unwrap();
-        remember(&issues, &[]);
+        remember(Path::new("/sup"), &issues, &[]);
         let at = Range::new(Pos::new(1, 3), Pos::new(1, 3));
         let actions = suppress_actions(path, text, at, Some(4));
         assert_eq!(actions.len(), 1);
-        assert!(remember(&BTreeMap::new(), &[PathBuf::from("/sup")]).is_empty(), "a failed module keeps its issues");
+        let failed = [PathBuf::from("/sup")];
+        assert!(remember(Path::new("/sup"), &BTreeMap::new(), &failed).is_empty(), "a failed module keeps its issues");
         assert_eq!(suppress_actions(path, text, at, None).len(), 1);
         assert_eq!(actions[0].title, "Suppress 'errcheck' for this line with //nolint");
         assert!(suppress_actions(path, text, Range::new(Pos::new(0, 0), Pos::new(0, 0)), None).is_empty());
@@ -440,6 +450,38 @@ mod tests {
         let (_, left) = forget(path, &actions[0].diagnostics[0]);
         assert!(left.is_empty());
         assert!(suppress_actions(path, text, at, None).is_empty());
-        assert_eq!(remember(&BTreeMap::new(), &[]), [PathBuf::from("/sup/main.go"), PathBuf::from("/sup/sub/a.go")]);
+        let gone = remember(Path::new("/sup"), &BTreeMap::new(), &[]);
+        assert_eq!(gone, [PathBuf::from("/sup/main.go"), PathBuf::from("/sup/sub/a.go")]);
+    }
+
+    #[test]
+    fn each_project_keeps_the_issues_of_its_own_run() {
+        let text = "package main\n\terrors.New(\"x\")\n";
+        let at = Range::new(Pos::new(1, 3), Pos::new(1, 3));
+        let a = parse(JSON, Path::new("/proj-a"), |_| Some(text.into())).unwrap();
+        let b = parse(JSON, Path::new("/proj-b"), |_| Some(text.into())).unwrap();
+        remember(Path::new("/proj-a"), &a, &[]);
+        assert!(remember(Path::new("/proj-b"), &b, &[]).is_empty(), "B's run clears none of A's files");
+        assert_eq!(suppress_actions(Path::new("/proj-a/main.go"), text, at, None).len(), 1);
+        assert_eq!(suppress_actions(Path::new("/proj-b/main.go"), text, at, None).len(), 1);
+    }
+
+    #[test]
+    fn the_run_reports_every_issue_with_absolute_paths_and_exit_code_one() {
+        let args = args(Path::new("/r/report.json"));
+        for flag in ["--path-mode=abs", "--uniq-by-line=false", "--issues-exit-code=1"] {
+            assert!(args.iter().any(|a| a == flag), "{flag} in {args:?}");
+        }
+        let json = r#"{"Issues":[{"FromLinter":"errcheck","Text":"x","Pos":{"Filename":"/p/svc/main.go","Line":1}}]}"#;
+        let got = parse(json, Path::new("/p/svc"), |_| Some("a()\n".into())).unwrap();
+        assert!(got.contains_key(Path::new("/p/svc/main.go")), "{got:?}");
+    }
+
+    #[test]
+    fn nolint_in_a_string_is_not_a_directive() {
+        let e = nolint_edit("errors.New(\"//nolint:unused\")\n", 0, "errcheck");
+        assert_eq!((e.range.start, e.new_text.as_str()), (Pos::new(0, 29), " //nolint:errcheck"));
+        let e = nolint_edit("f(`//nolint`) //nolint:unused\n", 0, "errcheck");
+        assert_eq!((e.range.start, e.new_text.as_str()), (Pos::new(0, 29), ",errcheck"));
     }
 }

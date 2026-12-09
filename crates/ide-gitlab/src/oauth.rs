@@ -90,28 +90,34 @@ impl Loopback {
             };
             let mut buf = vec![0u8; 8192];
             let mut len = 0;
-            while len < buf.len() {
-                let n = stream.read(&mut buf[len..]).await.unwrap_or(0);
-                if n == 0 {
-                    break;
+            let read = async {
+                while len < buf.len() {
+                    let n = stream.read(&mut buf[len..]).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    len += n;
+                    if buf[..len].windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
                 }
-                len += n;
-                if buf[..len].windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
+            };
+            // A connection that never sends its request is dropped, not waited on.
+            tokio::select! {
+                _ = tokio::time::timeout(REQUEST_TIMEOUT, read) => {}
+                () = cancel.cancelled() => return Err(IdeError::cancelled()),
             }
             let request = String::from_utf8_lossy(&buf[..len]);
             let target = request.split_whitespace().nth(1).unwrap_or_default().to_owned();
             let outcome = callback_outcome(&target, state);
-            let page = match &outcome {
-                Some(Ok(_)) => "Signed in to GitLab. You can close this tab and return to the IDE.",
-                Some(Err(_)) => "GitLab sign-in failed. Return to the IDE for details.",
-                None => "",
-            };
-            let (status, body) = if outcome.is_some() {
-                ("200 OK", format!("<!doctype html><meta charset=utf-8><title>OpenIDEA</title><p>{page}</p>"))
-            } else {
-                ("404 Not Found", String::new())
+            let page = |text: &str| format!("<!doctype html><meta charset=utf-8><title>OpenIDEA</title><p>{text}</p>");
+            let (status, body) = match &outcome {
+                Some(Ok(_)) => ("200 OK", page("Signed in to GitLab. You can close this tab and return to the IDE.")),
+                Some(Err(_)) => ("200 OK", page("GitLab sign-in failed. Return to the IDE for details.")),
+                None if is_callback(&target) => {
+                    ("400 Bad Request", page("This sign-in link is out of date. Use the tab the IDE opened last."))
+                }
+                None => ("404 Not Found", String::new()),
             };
             let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -126,19 +132,27 @@ impl Loopback {
     }
 }
 
-/// What a request to the loopback server means: none for anything but `/callback`.
+/// How long the loopback server waits for a connection to send its request.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn is_callback(target: &str) -> bool {
+    url::Url::parse(&format!("http://127.0.0.1{target}")).is_ok_and(|u| u.path() == "/callback")
+}
+
+/// What a request to the loopback server means: none for anything but `/callback` carrying
+/// this sign-in's `state`, so an old tab revisiting its callback cannot end the sign-in.
 pub fn callback_outcome(target: &str, state: &str) -> Option<IdeResult<String>> {
     let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
     if url.path() != "/callback" {
         return None;
     }
     let get = |key: &str| url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
+    if get("state").as_deref() != Some(state) {
+        return None;
+    }
     if let Some(error) = get("error") {
         let why = get("error_description").unwrap_or(error);
         return Some(Err(IdeError::new(ide_core::error::ErrorKind::PermissionDenied, why)));
-    }
-    if get("state").as_deref() != Some(state) {
-        return Some(Err(IdeError::invalid("the login answer does not belong to this sign-in; try again")));
     }
     Some(get("code").filter(|c| !c.is_empty()).ok_or_else(|| IdeError::invalid("GitLab sent no authorization code")))
 }
@@ -229,10 +243,33 @@ mod tests {
     #[test]
     fn callbacks_check_state_and_report_errors() {
         assert_eq!(callback_outcome("/callback?code=abc&state=s", "s").unwrap().unwrap(), "abc");
-        assert!(callback_outcome("/callback?code=abc&state=x", "s").unwrap().is_err());
-        let denied = callback_outcome("/callback?error=access_denied&error_description=The+user+denied", "s");
+        assert!(callback_outcome("/callback?code=abc&state=x", "s").is_none());
+        assert!(callback_outcome("/callback?error=access_denied", "s").is_none());
+        let denied = callback_outcome("/callback?error=access_denied&error_description=The+user+denied&state=s", "s");
         assert_eq!(denied.unwrap().unwrap_err().message, "The user denied");
         assert!(callback_outcome("/favicon.ico", "s").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_old_tab_or_a_silent_connection_does_not_end_the_sign_in() {
+        use std::time::Duration;
+        let loopback = Loopback::bind(0).await.unwrap();
+        let port = loopback.port();
+        let cancel = CancellationToken::new();
+        let waiting = tokio::spawn(async move { loopback.code("s", &cancel).await });
+        let _silent = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        for target in [
+            "/callback?code=old&state=previous",
+            "/callback?error=access_denied&state=previous",
+            "/callback?code=abc&state=s",
+        ] {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            stream.write_all(format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            let _ = tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut answer)).await;
+        }
+        let code = tokio::time::timeout(Duration::from_secs(30), waiting).await.unwrap().unwrap();
+        assert_eq!(code.unwrap(), "abc");
     }
 
     #[test]
