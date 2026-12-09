@@ -2215,17 +2215,18 @@ pub async fn vcs_clone(
         return Err(ide_core::IdeError::unavailable("Git integration is disabled in Settings › Version Control › Git"));
     }
     let options = ide_vcs::CloneOptions { depth, branch: None, recurse_submodules: settings.vcs.git.clone_submodules };
-    vcs_clone_with(host, request, url, dest, options, on_output).await
+    vcs_clone_with(host, request, url, dest, options, Vec::new(), on_output).await
 }
 
-/// [`vcs_clone`] with the branch and submodules chosen in the native Clone dialog. A failed or cancelled clone
-/// removes the folder it created.
+/// [`vcs_clone`] with the branch and submodules chosen in the native Clone dialog, and `env` for git (the
+/// account the clone authenticates as). A failed or cancelled clone removes the folder it created.
 pub async fn vcs_clone_with(
     host: &Host,
     request: RequestId,
     url: String,
     dest: PathBuf,
     options: ide_vcs::CloneOptions,
+    env: Vec<(String, String)>,
     on_output: Channel<String>,
 ) -> IdeResult<()> {
     if !host.global_settings.effective().vcs.git.enabled {
@@ -2233,7 +2234,7 @@ pub async fn vcs_clone_with(
     }
     let cancel = host.begin_request(request);
     let result = tokio::task::spawn_blocking(move || {
-        ide_vcs::clone_with(&url, &dest, &options, &cancel, &|line| {
+        ide_vcs::clone_with_env(&url, &dest, &options, &env, &cancel, &|line| {
             let _ = on_output.send(line);
         })
     })

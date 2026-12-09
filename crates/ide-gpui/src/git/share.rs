@@ -15,9 +15,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{IdeError, IdeResult, RequestId};
-use ide_host::ops::Channel;
-use ide_host::ops::vcs::commands::{self as vcs, RemoteOp};
+use ide_core::{IdeError, IdeResult};
+use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{ChangeKind, CommitOptions, RemoteEdit};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -247,17 +246,21 @@ async fn share_steps(
             )));
         }
     }
-    let push = RemoteOp::PushBranch {
-        branch: head.clone(),
-        revision: None,
-        force_with_lease: false,
-        target: Some(head),
-        remote: Some(remote),
-        force: false,
-        set_upstream: true,
-        no_verify: false,
-    };
-    vcs::vcs_remote(host, w, None, RequestId::next(), push, Channel::new(|_| {}), None).await?;
+    // The push authenticates as the account the repository was created with, not as whoever git's credential
+    // helper answers for.
+    host.require_trust(w)?;
+    let local = host
+        .project(w)?
+        .repos()
+        .primary()
+        .cloned()
+        .ok_or_else(|| IdeError::invalid("The project folder is not a Git repository"))?;
+    let (forge, account) = (forge.clone(), form.account.clone());
+    ide_host::ops::blocking(move || {
+        let env = forge.git_env(&account);
+        local.push_upstream_with_env(&remote, &head, &env, &ide_core::CancellationToken::new(), &|_| {})
+    })
+    .await?;
     Ok(repo)
 }
 
