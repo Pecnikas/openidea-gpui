@@ -18,6 +18,17 @@ args=("$@")
 meta=$(cargo metadata --locked --format-version 1 --no-deps)
 failed=()
 
+# The libtest options among the test binary arguments, without the test name filters.
+test_flags() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --skip | --test-threads | --format | --color | --logfile | --shuffle-seed | -Z) printf '%s\n' "$1" "${2:-}"; shift ;;
+      -*) printf '%s\n' "$1" ;;
+    esac
+    shift
+  done
+}
+
 run() { # <package> <target> <cargo target flags...>
   local pkg=$1 target=$2
   shift 2
@@ -25,10 +36,9 @@ run() { # <package> <target> <cargo target flags...>
   local skip=()
   if [ -n "$skips_file" ]; then
     local name
-    while read -r name; do skip+=(--skip "$name"); done < <(
+    while read -r name; do skip+=("$name"); done < <(
       sed 's/#.*//' "$skips_file" | awk -v k="$pkg:$target" '$1 == k { print $2 }')
-    # --exact: a skip names one test, not every test that contains it.
-    [ ${#skip[@]} -gt 0 ] && skip+=(--exact) && echo "skipped: ${skip[*]}"
+    [ ${#skip[@]} -gt 0 ] && echo "skipped: ${skip[*]}"
   fi
   local out exes
   if ! out=$(cargo test --locked -p "$pkg" "$@" --no-run --message-format=json |
@@ -37,7 +47,29 @@ run() { # <package> <target> <cargo target flags...>
     echo "::endgroup::"
     return
   fi
-  cargo test --locked -p "$pkg" "$@" -- "${skip[@]}" "${args[@]}" || failed+=("$pkg $*")
+  local run_args=("${args[@]}")
+  if [ ${#skip[@]} -gt 0 ]; then
+    # A skip names one test, not every test that contains it, but libtest's --exact would also make the
+    # caller's filters exact: list the tests the caller's arguments select, then run those not skipped by name.
+    local listed keep=() name
+    if ! listed=$(cargo test --locked -q -p "$pkg" "$@" -- --list --format terse "${args[@]}" 2>/dev/null); then
+      failed+=("$pkg $* (list)")
+      echo "::endgroup::"
+      return
+    fi
+    while read -r name; do
+      [ -n "$name" ] && ! printf '%s\n' "${skip[@]}" | grep -qxF -- "$name" && keep+=("$name")
+    done < <(sed -n 's/: test$//p' <<< "$listed")
+    if [ ${#keep[@]} -eq 0 ]; then
+      echo "no tests left to run"
+      [ -n "$out" ] && mapfile -t exes <<< "$out" && rm -f -- "${exes[@]}"
+      echo "::endgroup::"
+      return
+    fi
+    mapfile -t run_args < <(test_flags "${args[@]}")
+    run_args+=(--exact "${keep[@]}")
+  fi
+  cargo test --locked -p "$pkg" "$@" -- "${run_args[@]}" || failed+=("$pkg $*")
   mapfile -t exes <<< "$out"
   [ -n "$out" ] && rm -f -- "${exes[@]}"
   echo "::endgroup::"

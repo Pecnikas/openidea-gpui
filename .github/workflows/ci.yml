@@ -61,6 +61,9 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: rust-analyzer
         run: rustup component add rust-analyzer
+      # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
+      - name: Allow ptrace
+        run: sudo sysctl -w kernel.yama.ptrace_scope=0
       # GPUI tests open windows: give them an X server. The tests that fail on Linux so far
       # (macOS shortcuts and the like) are listed, with the reason, in linux-test-skips.txt.
       - name: Test ide-gpui

@@ -174,8 +174,20 @@ jobs:
             if [ "$is_draft" = true ] && [ "$release_target" != "$GITHUB_SHA" ]; then
               gh release edit "$TAG" --target "$GITHUB_SHA"
             fi
-            # Hand-edited notes stay; only the files are replaced.
-            gh release upload "$TAG" artifacts/* --clobber
+            # Hand-edited notes stay; only the files are replaced. `--clobber` deletes an asset before its upload,
+            # so an upload that fails can leave the release without it: retry until every file is there whole.
+            uploaded() {
+              local have f
+              have=$(gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"')
+              for f in artifacts/*; do
+                grep -qxF "$(basename "$f") $(stat -c %s "$f")" <<< "$have" || { echo "missing: $(basename "$f")"; return 1; }
+              done
+            }
+            for attempt in 1 2 3 4; do
+              gh release upload "$TAG" artifacts/* --clobber && uploaded && break
+              [ "$attempt" = 4 ] && { echo "::error::the release is missing some of its files"; exit 1; }
+              sleep $((attempt * 15))
+            done
             if [ "$is_draft" = true ] && [ "$GITHUB_EVENT_NAME" = push ]; then
               gh release edit "$TAG" --draft=false
             fi
