@@ -76,6 +76,16 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
     let expected = [(2, LineState::Covered), (4, LineState::Partial), (5, LineState::Uncovered)];
     assert_eq!(stripes(&rig, &view), expected);
 
+    // Split Right shows the file twice: the second view gets the stripes too.
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    editors.update(&mut rig.cx, |a, cx| a.split(ide_gpui::groups::Dir::Row, false, cx));
+    let e = editors.clone();
+    wait_for(&mut rig, "the second view", |r| e.read_with(&r.cx, |a, _| a.shown().iter().any(|v| *v != view)));
+    let second = editors.read_with(&rig.cx, |a, _| a.shown().into_iter().find(|v| *v != view)).unwrap();
+    let s = second.clone();
+    wait_for(&mut rig, "the stripes of the second view", |r| !stripes(r, &s).is_empty());
+    assert_eq!(stripes(&rig, &second), expected);
+
     // Hide Coverage clears them; Show Coverage brings them back.
     rig.cx.dispatch_action(ide_gpui::coverage::HideCoverage);
     rig.cx.run_until_parked();

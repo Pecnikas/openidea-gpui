@@ -3749,6 +3749,11 @@ impl EditorArea {
         &self.tabs
     }
 
+    /// Every editor of the area: the tabs, and the views of a file shown in a second group.
+    pub fn views(&self) -> Vec<Entity<DocView>> {
+        self.tabs.iter().chain(self.mirrors.values()).cloned().collect()
+    }
+
     fn at(&self, id: usize) -> Option<usize> {
         self.groups.iter().position(|g| g.id == id)
     }
@@ -3891,7 +3896,7 @@ impl EditorArea {
                         view.update(cx, |v, cx| v.request_focus(cx));
                     }
                     this.mirrors.insert(key, view);
-                    cx.notify();
+                    this.changed(cx);
                 })
                 .ok();
             })

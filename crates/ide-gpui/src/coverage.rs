@@ -392,7 +392,7 @@ impl CoveragePanel {
 
     /// Every open editor shows what the shown suite has for its file.
     fn sync_editors(&mut self, cx: &mut Context<Self>) {
-        let views: Vec<Entity<DocView>> = self.editors.read(cx).tabs().to_vec();
+        let views: Vec<Entity<DocView>> = self.editors.read(cx).views();
         for view in views {
             let path = view.read(cx).path.clone();
             let shown = self.file_coverage(&path).map(|(id, f)| (id, f.lines.clone()));
