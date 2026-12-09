@@ -316,7 +316,8 @@ fn indent_of(line: &str) -> usize {
 }
 
 fn js_is_test_file(rel: &str) -> bool {
-    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let rel = rel.replace('\\', "/");
+    let name = rel.rsplit('/').next().unwrap_or(&rel);
     let stem = ["test", "spec", "cy", "test-d", "spec-d"].iter().any(|k| {
         name.split('.').rev().nth(1) == Some(*k)
             && matches!(name.rsplit('.').next(), Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"))
@@ -1349,13 +1350,14 @@ pub fn node_type_stripping(version: &str) -> Option<TsRuntime> {
 }
 
 /// Node.js with type stripping first, then tsx and ts-node, then `npx tsx`; a Node version that is unknown counts as one
-/// that cannot strip types.
+/// that cannot strip types, and so does a file that needs more than stripping (`transform`, see [`needs_transform`]).
 pub fn ts_runtime(
     node: Option<&str>,
+    transform: bool,
     tsx: Option<std::path::PathBuf>,
     ts_node: Option<std::path::PathBuf>,
 ) -> TsRuntime {
-    if let Some(strip) = node.and_then(node_type_stripping) {
+    if let Some(strip) = node.filter(|_| !transform).and_then(node_type_stripping) {
         return strip;
     }
     match tsx.or(ts_node) {
@@ -1364,41 +1366,109 @@ pub fn ts_runtime(
     }
 }
 
-static NODE_VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-
-/// `node --version`, asked once.
-fn node_version() -> Option<&'static str> {
-    NODE_VERSION
-        .get_or_init(|| {
-            let out = std::process::Command::new("node").arg("--version").output().ok()?;
-            out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        })
-        .as_deref()
+/// Whether `text` holds TypeScript that Node.js rejects when it only strips types: enums, namespaces and modules with a
+/// body, parameter properties, `import x = require()` and `export =`.
+pub fn needs_transform(text: &str) -> bool {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)^\s*(?:export\s+)?(?:(?:const\s+)?enum\s+[\w$]|(?:namespace|module)\s+[\w$.]+\s*\{",
+            r"|import\s+[\w$]+\s*=\s*require\s*\()|^\s*export\s*=",
+            r"|\bconstructor\s*\([^)]*\b(?:public|private|protected|readonly|override)\s+[\w$]",
+        ))
+        .unwrap()
+    });
+    RE.is_match(text)
 }
 
-/// Asks `node --version` on a thread of its own, so that [`script_config`] finds the answer.
-pub fn warm_node_version() {
-    if NODE_VERSION.get().is_none() {
-        std::thread::spawn(|| {
-            node_version();
-        });
+/// How long `node --version` may take (a version manager installing the version a project asks for) before the
+/// version counts as unknown and `node` is stopped.
+const NODE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+type NodeVersions = std::collections::HashMap<PathBuf, Option<Option<String>>>;
+
+/// `node --version` by the folder scripts start in, whose project (a direnv `.envrc`, a version manager's file) may pick
+/// another Node.js than the IDE's: `None` while it is being asked.
+static NODE_VERSIONS: LazyLock<std::sync::Mutex<NodeVersions>> = LazyLock::new(Default::default);
+
+fn node_versions() -> std::sync::MutexGuard<'static, NodeVersions> {
+    NODE_VERSIONS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `node --version` of the Node.js a script started in `dir` runs with: the one the launcher finds on that folder's
+/// search path.
+fn ask_node_version(dir: &Path) -> Option<String> {
+    let node = ide_core::process::find_executable("node", &ide_core::tool_path::search_path_in(dir))?;
+    probe_version(std::process::Command::new(node), dir, NODE_PROBE_TIMEOUT)
+}
+
+/// What `command --version` prints, or `None` when it fails or outlives `timeout`.
+fn probe_version(mut command: std::process::Command, dir: &Path, timeout: std::time::Duration) -> Option<String> {
+    const NODE: ide_core::cli_process::CliTool =
+        ide_core::cli_process::CliTool::new("node", ide_core::cli_process::Decoding::Utf8Lossy);
+    command.arg("--version").current_dir(dir);
+    let out = NODE.run(command, timeout, None).ok()?;
+    out.success.then(|| out.stdout.trim().to_owned())
+}
+
+/// The Node.js version [`warm_node_version`] found for scripts started in `dir`: `None` until it answered,
+/// `Some(None)` when there is no `node` there or it did not answer in time.
+pub fn node_version_of(dir: &Path) -> Option<Option<String>> {
+    node_versions().get(dir).cloned().flatten()
+}
+
+/// Marks the version for `dir` as asked for; false when it is known or being asked already.
+fn claim_node_version(dir: &Path) -> bool {
+    let mut versions = node_versions();
+    if versions.contains_key(dir) {
+        return false;
     }
+    versions.insert(dir.to_path_buf(), None);
+    true
 }
 
-/// Runs a TypeScript file from the folder of its nearest `package.json`, with the runtime of [`ts_runtime`]; it never
-/// waits for `node --version`, which [`warm_node_version`] asks for.
-pub fn script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+/// Asks `node --version` for scripts started in `dir` on a thread of its own, once per folder, so that
+/// [`script_config`] finds the answer.
+pub fn warm_node_version(dir: &Path) {
+    if !claim_node_version(dir) {
+        return;
+    }
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let version = ask_node_version(&dir);
+        node_versions().insert(dir, Some(version));
+    });
+}
+
+/// The folder a TypeScript file at `rel` runs from: that of its nearest `package.json` in the project, else its own.
+pub fn script_dir<'a>(file: &'a Path, rel: &str) -> Option<&'a Path> {
     let dir = file.parent()?;
     let depth = Path::new(rel).components().count();
-    let inside = |d: &&Path| file.ancestors().position(|a| a == *d).is_some_and(|i| i <= depth);
-    let package = file.ancestors().skip(1).take(depth).find(|d| d.join("package.json").is_file()).unwrap_or(dir);
-    let arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
-    let bin = |name: &str| {
-        package.ancestors().take_while(inside).map(|d| d.join("node_modules/.bin").join(name)).find(|p| p.is_file())
+    Some(file.ancestors().skip(1).take(depth).find(|d| d.join("package.json").is_file()).unwrap_or(dir))
+}
+
+/// Runs a TypeScript file from [`script_dir`] with the runtime of [`ts_runtime`]: the Node.js version known for that
+/// folder (it never waits for [`warm_node_version`]), whether `text` (else the file's) needs more than stripping types,
+/// and the project's tsx or ts-node (`node_modules/.bin`, as the platform names them).
+pub fn script_config(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
+    let package = script_dir(file, rel)?;
+    let root = file.ancestors().nth(Path::new(rel).components().count())?;
+    let mut arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
+    // `node -demo.ts` reads an option.
+    if arg.starts_with('-') {
+        arg = format!("./{arg}");
+    }
+    let read;
+    let text = match text {
+        Some(text) => text,
+        None => {
+            read = std::fs::read_to_string(file).unwrap_or_default();
+            &read
+        }
     };
+    let bin = |name: &str| ide_run::wrap::node_bin(name, package, root);
     // Node's type stripping does not take `.tsx` files.
-    let node = NODE_VERSION.get().and_then(|v| v.as_deref()).filter(|_| !rel.ends_with(".tsx"));
-    let (command, args) = match ts_runtime(node, bin("tsx"), bin("ts-node")) {
+    let node = node_version_of(package).flatten().filter(|_| !rel.ends_with(".tsx"));
+    let (command, args) = match ts_runtime(node.as_deref(), needs_transform(text), bin("tsx"), bin("ts-node")) {
         TsRuntime::Node => ("node".to_owned(), vec![arg]),
         TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
         TsRuntime::Runner(path) => (path.to_string_lossy().into_owned(), vec![arg]),
@@ -1719,7 +1789,8 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     config_in(target, file, rel, None)
 }
 
-/// [`config`] where a Python file's classification reads `text` (the open buffer) instead of the saved file.
+/// [`config`] where a Python file's classification, and what a TypeScript script needs to run, read `text` (the open
+/// buffer) instead of the saved file.
 pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
     let rel = &*slashes(rel);
     if target.kind == Kind::Generate {
@@ -1791,7 +1862,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 let text = text.map_or_else(|| std::fs::read_to_string(file).unwrap_or_default(), str::to_owned);
                 return crate::python::target_config(target, file, rel, &text);
             }
-            "ts" | "mts" | "cts" | "tsx" if is_script(target) => return script_config(target, file, rel),
+            "ts" | "mts" | "cts" | "tsx" if is_script(target) => return script_config(target, file, rel, text),
             "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => return js_test_config(target, file, rel),
             "php" => {
                 let mut args = vec!["vendor/bin/phpunit".to_owned(), rel.to_owned()];
@@ -1922,6 +1993,11 @@ mod tests {
         for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.test.tsx", "src/a.js", "src/a.rs"] {
             assert!(script(no).is_none(), "{no}");
         }
+        // The tree hands Windows paths over as they are.
+        for no in ["src\\__tests__\\cart.ts", "__tests__\\cart.ts", "src\\cart.test.ts"] {
+            assert!(script(no).is_none(), "{no}");
+        }
+        assert!(!find("src\\__tests__\\cart.ts", "describe('cart', () => {});\n").is_empty());
         let main = Target { row: 1, kind: Kind::Main, name: "main".into(), path: Vec::new() };
         assert_eq!((title(&main).as_str(), label(&main).as_str()), ("Run 'main'", "main"));
     }
@@ -1937,13 +2013,80 @@ mod tests {
         assert_eq!(node_type_stripping("v20.11.0"), None);
         assert_eq!(node_type_stripping("garbage"), None);
         let tsx = PathBuf::from("/p/node_modules/.bin/tsx");
-        assert_eq!(ts_runtime(Some("v22.18.0"), Some(tsx.clone()), None), TsRuntime::Node);
-        assert_eq!(ts_runtime(Some("v20.0.0"), Some(tsx.clone()), None), TsRuntime::Runner(tsx.clone()));
+        assert_eq!(ts_runtime(Some("v22.18.0"), false, Some(tsx.clone()), None), TsRuntime::Node);
+        assert_eq!(ts_runtime(Some("v20.0.0"), false, Some(tsx.clone()), None), TsRuntime::Runner(tsx.clone()));
         let ts_node = PathBuf::from("/p/node_modules/.bin/ts-node");
-        assert_eq!(ts_runtime(Some("v20.0.0"), None, Some(ts_node.clone())), TsRuntime::Runner(ts_node));
-        assert_eq!(ts_runtime(Some("v20.0.0"), None, None), TsRuntime::Npx);
-        assert_eq!(ts_runtime(None, Some(tsx.clone()), None), TsRuntime::Runner(tsx));
-        assert_eq!(ts_runtime(None, None, None), TsRuntime::Npx);
+        assert_eq!(ts_runtime(Some("v20.0.0"), false, None, Some(ts_node.clone())), TsRuntime::Runner(ts_node));
+        assert_eq!(ts_runtime(Some("v20.0.0"), false, None, None), TsRuntime::Npx);
+        assert_eq!(ts_runtime(None, false, Some(tsx.clone()), None), TsRuntime::Runner(tsx.clone()));
+        assert_eq!(ts_runtime(None, false, None, None), TsRuntime::Npx);
+        // Code that Node.js cannot only strip goes to the project's runner.
+        assert_eq!(ts_runtime(Some("v22.18.0"), true, Some(tsx.clone()), None), TsRuntime::Runner(tsx));
+        assert_eq!(ts_runtime(Some("v22.18.0"), true, None, None), TsRuntime::Npx);
+    }
+
+    #[test]
+    fn typescript_that_node_cannot_only_strip_is_recognized() {
+        for yes in [
+            "enum Color { Red }\nconsole.log(Color.Red)\n",
+            "export const enum E { A }\n",
+            "namespace N { export const a = 1; }\n",
+            "class A {\n  constructor(\n    private readonly b: number,\n  ) {}\n}\n",
+            "import fs = require('fs');\n",
+            "export = Foo;\n",
+        ] {
+            assert!(needs_transform(yes), "{yes}");
+        }
+        for no in [
+            "declare enum D { A }\n",
+            "declare namespace N { const a: number; }\n",
+            "const enumerate = 1;\nmodule.exports = {};\n",
+            "class A { constructor(b: number) {} }\nconst x: Array<string> = [];\n",
+        ] {
+            assert!(!needs_transform(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_script_with_an_enum_runs_with_the_project_runner_even_where_node_strips_types() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let tsx = dir.path().join("node_modules/.bin/tsx");
+        std::fs::create_dir_all(tsx.parent().unwrap()).unwrap();
+        std::fs::write(&tsx, "").unwrap();
+        let file = dir.path().join("colors.ts");
+        std::fs::write(&file, "enum Color { Red }\nconsole.log(Color.Red)\n").unwrap();
+        node_versions().insert(dir.path().to_path_buf(), Some(Some("v22.18.0".into())));
+        let c = script_config(&script("colors.ts").unwrap(), &file, "colors.ts", None).unwrap();
+        assert_eq!(
+            (c.command.as_str(), c.args.as_slice()),
+            (tsx.to_str().unwrap(), ["colors.ts".to_owned()].as_slice())
+        );
+        let c = script_config(&script("colors.ts").unwrap(), &file, "colors.ts", Some("console.log(1)\n")).unwrap();
+        assert_eq!((c.command.as_str(), c.args.as_slice()), ("node", ["colors.ts".to_owned()].as_slice()));
+    }
+
+    #[test]
+    fn the_node_version_is_asked_per_folder_and_once_at_a_time() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert!(claim_node_version(a.path()));
+        assert!(!claim_node_version(a.path()), "asked already");
+        assert_eq!(node_version_of(a.path()), None);
+        assert!(claim_node_version(b.path()), "another project asks its own");
+        node_versions().insert(a.path().to_path_buf(), Some(Some("v20.0.0".into())));
+        assert_eq!(node_version_of(a.path()), Some(Some("v20.0.0".into())));
+        assert!(!claim_node_version(a.path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stalled_version_probe_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sleep = std::process::Command::new("sh");
+        sleep.args(["-c", "sleep 30"]);
+        let start = std::time::Instant::now();
+        assert_eq!(probe_version(sleep, dir.path(), std::time::Duration::from_millis(200)), None);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
     }
 
     #[test]
@@ -2034,13 +2177,13 @@ mod tests {
         std::fs::write(dir.path().join("package.json"), "{}").unwrap();
         let file = project.join("src/a.ts");
         std::fs::write(&file, "").unwrap();
-        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
+        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts", None).unwrap();
         assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(project.join("src")));
         assert!(!c.command.starts_with(dir.path().to_str().unwrap()), "{}", c.command);
         let local = project.join("node_modules/.bin/tsx");
         std::fs::create_dir_all(local.parent().unwrap()).unwrap();
         std::fs::write(&local, "").unwrap();
-        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
+        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts", None).unwrap();
         assert_eq!(c.command, local.to_string_lossy());
     }
 
@@ -2050,10 +2193,9 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         let file = dir.path().join("src/a.ts");
         std::fs::write(&file, "").unwrap();
-        assert!(NODE_VERSION.get().is_none());
-        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
+        let c = script_config(&script("src/a.ts").unwrap(), &file, "src/a.ts", None).unwrap();
         assert_eq!((c.command.as_str(), c.args.first().map(String::as_str)), ("npx", Some("tsx")));
-        assert!(NODE_VERSION.get().is_none());
+        assert!(node_versions().get(&dir.path().join("src")).is_none());
     }
 
     #[test]
@@ -2069,6 +2211,16 @@ mod tests {
         assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(pkg.clone()));
         assert_eq!(c.args.last().map(String::as_str), Some("src/main.ts"));
         assert_eq!((c.kind.as_str(), c.debug_adapter.as_deref(), c.is_test), ("node", Some("js-debug"), false));
+    }
+
+    #[test]
+    fn a_script_whose_name_starts_with_a_dash_is_not_taken_for_an_option() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let file = dir.path().join("-demo.ts");
+        std::fs::write(&file, "console.log(1)\n").unwrap();
+        let c = config(&script("-demo.ts").unwrap(), &file, "-demo.ts").unwrap();
+        assert_eq!(c.args.last().map(String::as_str), Some("./-demo.ts"));
     }
 
     fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {

@@ -247,6 +247,8 @@ pub struct StatusBar {
     schema: Option<SchemaInfo>,
     /// The TypeScript version vtsls reports for the active file, asked when the servers popup opens.
     typescript: Option<String>,
+    /// The last ask for it; an earlier one that answers late is dropped with it.
+    typescript_ask: Option<gpui_kit::Task<()>>,
     /// Projects the MCP server holds open without a window, and where their menu is open.
     pub background: Vec<ide_host::mcp::McpBackgroundProject>,
     background_menu: Option<Point<Pixels>>,
@@ -377,6 +379,7 @@ impl StatusBar {
             menu: None,
             schema: None,
             typescript: None,
+            typescript_ask: None,
             _subscription: subscription,
         };
         bar.show_memory(memory_shown(cx), cx);
@@ -528,12 +531,13 @@ impl StatusBar {
 
     fn ask_typescript_version(&mut self, cx: &mut Context<Self>) {
         self.typescript = None;
+        self.typescript_ask = None;
         let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
         let doc = view.read(cx).doc;
         let task = self
             .backend
             .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
-        cx.spawn(async move |this, cx| {
+        self.typescript_ask = Some(cx.spawn(async move |this, cx| {
             if let Ok(version) = task.await {
                 this.update(cx, |this, cx| {
                     this.typescript = Some(version);
@@ -541,8 +545,7 @@ impl StatusBar {
                 })
                 .ok();
             }
-        })
-        .detach();
+        }));
     }
 
     fn set_bom(&mut self, has_bom: bool, cx: &mut Context<Self>) {

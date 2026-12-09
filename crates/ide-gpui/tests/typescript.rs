@@ -53,19 +53,36 @@ fn comment_line_in_a_tsx_file(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "//const a = 1;\nconst b = 2;\n");
 }
 
-/// The configuration of Run 'index.ts' runs the fixture with the Node.js on PATH (skipped without one).
+/// The configuration of Run 'index.ts' runs the fixture with the Node.js of its folder itself, once its version is known
+/// (skipped without a Node.js that strips types).
 #[test]
 fn run_index_ts_of_the_fixture() {
-    let Ok(version) = std::process::Command::new("node").arg("--version").output() else { return };
-    let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
-    if ide_gpui::targets::node_type_stripping(&version).is_none() {
-        return eprintln!("Node.js {version} cannot strip types: skipped");
-    }
+    use ide_gpui::targets::TsRuntime;
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
     let file = fixture.join("src/index.ts").canonicalize().unwrap();
+    let dir = ide_gpui::targets::script_dir(&file, "src/index.ts").unwrap().to_path_buf();
+    ide_gpui::targets::warm_node_version(&dir);
+    let start = std::time::Instant::now();
+    let version = loop {
+        if let Some(version) = ide_gpui::targets::node_version_of(&dir) {
+            break version;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "node --version did not answer");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let Some(version) = version else { return eprintln!("no Node.js: skipped") };
+    let runtime = ide_gpui::targets::node_type_stripping(&version);
+    let expected = match runtime {
+        Some(TsRuntime::Node) => vec!["src/index.ts"],
+        Some(TsRuntime::NodeFlag) => vec!["--experimental-strip-types", "src/index.ts"],
+        _ => return eprintln!("Node.js {version} cannot strip types: skipped"),
+    };
     let target = ide_gpui::targets::script("src/index.ts").unwrap();
-    ide_gpui::targets::warm_node_version();
     let config = ide_gpui::targets::config(&target, &file, "src/index.ts").unwrap();
+    assert_eq!(
+        (config.command.as_str(), config.args.iter().map(String::as_str).collect::<Vec<_>>()),
+        ("node", expected)
+    );
     let out = std::process::Command::new(&config.command)
         .args(&config.args)
         .current_dir(config.cwd.as_ref().unwrap())

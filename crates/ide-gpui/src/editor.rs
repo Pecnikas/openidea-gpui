@@ -73,6 +73,7 @@ pub enum DocEvent {
     Refactoring {
         id: u32,
         redo: bool,
+        file_move: bool,
     },
     /// The host accepted an edit of this view: the other views of the document take it over.
     Acked {
@@ -122,6 +123,8 @@ struct Refactor {
     id: u32,
     hash: u64,
     undone: bool,
+    /// A file move of the Project tree (a rename that updated imports); it is undone, not redone.
+    file_move: bool,
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
@@ -597,6 +600,11 @@ impl DocView {
     /// `None`: the text moved on, or edits cannot reach the host.
     pub fn sync_state(&self, len: usize) -> Option<bool> {
         (self.sync.len_bytes() == len && self.sync.failure().is_none()).then(|| self.sync.is_idle())
+    }
+
+    /// The length of the text the host is being brought to.
+    pub fn sync_len(&self) -> usize {
+        self.sync.len_bytes()
     }
 
     /// The server became ready: lookups that ran while it started are repeated.
@@ -1406,14 +1414,24 @@ impl DocView {
         );
     }
 
+    /// The file's path below the project root, whether or not the project was opened through a symlink (`/var` for
+    /// `/private/var`); the whole path when it is outside.
+    pub(crate) fn rel_path(&self) -> PathBuf {
+        let under = |root: &Path| {
+            self.path.strip_prefix(root).map(Path::to_path_buf).ok().or_else(|| {
+                self.path.canonicalize().ok()?.strip_prefix(root.canonicalize().ok()?).map(Path::to_path_buf).ok()
+            })
+        };
+        self.root.as_deref().and_then(under).unwrap_or_else(|| self.path.clone())
+    }
+
     /// What Run Context Configuration runs here: the test or suite on the caret's line, else the file's `main` or first
     /// suite, else the file itself when it runs as a script (a TypeScript file).
     pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
         if !crate::targets::has_language(&self.path) {
             return None;
         }
-        let rel = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
-        let rel = rel.to_string_lossy();
+        let rel = self.rel_path().to_string_lossy().into_owned();
         let state = self.state.read(cx);
         let text = state.text().to_string();
         let found = crate::targets::find(&rel, &text);
@@ -1427,8 +1445,10 @@ impl DocView {
             .or_else(|| found_at(crate::targets::Kind::Suite))
             .cloned()
             .or_else(|| crate::targets::script_in(&rel, &text));
-        if target.as_ref().is_some_and(|t| crate::targets::script(&t.name).is_some()) {
-            crate::targets::warm_node_version();
+        if target.as_ref().is_some_and(|t| crate::targets::script(&t.name).is_some())
+            && let Some(dir) = crate::targets::script_dir(&self.path, &rel)
+        {
+            crate::targets::warm_node_version(dir);
         }
         target
     }
@@ -1978,7 +1998,7 @@ impl DocView {
                 if !taken.edits.is_empty() {
                     self.add_edits(taken.edits, edit.start_byte, after, window, cx);
                 } else if let Some(index) = taken.unresolved {
-                    late = Some((index, edit.start_byte));
+                    late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
             }
             pasted_cr |= insert.contains('\r');
@@ -2001,8 +2021,8 @@ impl DocView {
             }
             last = Some(after);
         }
-        if let Some((index, before)) = late {
-            self.late_edits(index, before, window, cx);
+        if let Some((index, before, end)) = late {
+            self.late_edits(index, before, end, window, cx);
         }
         if let Some((span, indent)) = dedent
             && self.state.read(cx).selected_range().len() == 0
@@ -2433,18 +2453,18 @@ impl DocView {
     /// The imports a completion brings along: edits above the inserted text, applied as ordinary typing.
     /// shortcut: an edit at or after the insertion is dropped; servers put imports above it.
     /// A completion accepted before its resolve answered (vtsls sends auto-imports only there): its edits are asked
-    /// for now and added above the inserted text when they come.
-    fn late_edits(&mut self, index: usize, before: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// for now and added above the inserted text (`before..end`) when they come, unless the text up to its end changed
+    /// since: an edit above it, or the accept undone.
+    fn late_edits(&mut self, index: usize, before: usize, end: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(provider) = self.provider.clone() else { return };
-        let len = self.state.read(cx).text().len();
-        let Some(task) = provider.resolve_accepted(index, len, cx) else { return };
+        let Some(task) = provider.resolve_accepted(index, cx) else { return };
         let asked = self.state.read(cx).text().to_string();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(edits) = task.await else { return };
             this.update_in(cx, |this, window, cx| {
                 let text = this.state.read(cx).text().clone();
                 // The ranges end before the insertion: typing after it leaves them where they were.
-                if edits.is_empty() || !same_prefix(&text.to_string(), &asked, before) {
+                if edits.is_empty() || !same_prefix(&text.to_string(), &asked, end) {
                     return;
                 }
                 let inside = this.call_inside;
@@ -2543,15 +2563,18 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, paths, .. })
                 if paths.iter().any(|p| p.0 == self.path) =>
             {
-                self.refactor = Some(Refactor { id: *id, hash: recovery::hash(&self.text(cx)), undone: false });
+                self.refactor =
+                    Some(Refactor { id: *id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: false });
             }
-            BackendEvent::Refactored { id, redo, result } if self.refactor.is_some_and(|r| r.id == *id) => {
+            BackendEvent::Refactored { id, redo, file_move, result }
+                if self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) =>
+            {
                 self.host_undo = false;
                 self.state.update(cx, |s, _| s.set_history_paused(false));
                 match result {
                     Ok(_) => {
                         self.state.update(cx, |s, _| s.skip_history_step(*redo));
-                        self.refactor = self.refactor.map(|r| Refactor {
+                        self.refactor = self.refactor.filter(|r| !r.file_move).map(|r| Refactor {
                             hash: recovery::hash(&self.text(cx)),
                             undone: !*redo,
                             ..r
@@ -2574,7 +2597,13 @@ impl DocView {
             return;
         }
         cx.stop_propagation();
-        cx.emit(DocEvent::Refactoring { id: r.id, redo });
+        cx.emit(DocEvent::Refactoring { id: r.id, redo, file_move: r.file_move });
+    }
+
+    /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
+    /// text is still what the move left.
+    pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
+        self.refactor = Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: true });
     }
 
     /// The text is still what a refactoring left, so the next undo goes to the host.
@@ -2583,8 +2612,8 @@ impl DocView {
     }
 
     /// Edits that come from the host while a refactoring is undone stay out of the history.
-    fn pause_for(&mut self, id: u32, cx: &mut Context<Self>) {
-        if self.refactor.is_some_and(|r| r.id == id) {
+    fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
+        if self.refactor.is_some_and(|r| r.id == id && r.file_move == file_move) {
             self.host_undo = true;
             self.state.update(cx, |s, _| s.set_history_paused(true));
         }
@@ -3589,6 +3618,8 @@ pub enum AreaEvent {
     Notebook(PathBuf),
     /// Resolve or Update Swift Packages on this `Package.swift`.
     SwiftPackage(crate::swift::PackageOperation, PathBuf),
+    /// Undo in a tab the Project tree's file move `id` left: the tree takes the move back.
+    UndoFileMove(u32),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3815,6 +3846,8 @@ pub struct EditorArea {
     preview: Option<EntityId>,
     /// The file a preview open waits for until its tab is there.
     want_preview: Option<PathBuf>,
+    /// A file move of the Project tree and where it put a file whose tab opens again there.
+    file_move: Option<(u32, PathBuf)>,
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
 }
@@ -3900,6 +3933,7 @@ impl EditorArea {
             pinned: Default::default(),
             preview: None,
             want_preview: None,
+            file_move: None,
             closed: Vec::new(),
         }
     }
@@ -4628,6 +4662,9 @@ impl EditorArea {
                                 let (overlay, services) = (this.overlay.clone(), this.services.clone());
                                 let virtual_doc = ide_core::is_virtual_uri(&path.to_string_lossy());
                                 let view = cx.new(|cx| DocView::new(info, overlay, services, window, cx));
+                                if let Some((id, _)) = this.file_move.take_if(|(_, p)| *p == path) {
+                                    view.update(cx, |v, cx| v.remember_file_move(id, cx));
+                                }
                                 view.update(cx, |v, _| {
                                     v.root = this.root.clone();
                                     if virtual_doc {
@@ -4771,18 +4808,19 @@ impl EditorArea {
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
             DocEvent::Coverage(config) => cx.emit(AreaEvent::Coverage(config.clone())),
             DocEvent::Profile(config) => cx.emit(AreaEvent::Profile(config.clone())),
-            DocEvent::Refactoring { id, redo } => {
+            // The tree that made the move takes it back, and the tabs it moved with it.
+            DocEvent::Refactoring { id, redo: false, file_move: true } => cx.emit(AreaEvent::UndoFileMove(*id)),
+            DocEvent::Refactoring { file_move: true, .. } => {}
+            DocEvent::Refactoring { id, redo, file_move: false } => {
                 let (id, redo) = (*id, *redo);
-                for tab in self.tabs.clone() {
-                    tab.update(cx, |v, cx| v.pause_for(id, cx));
-                }
+                self.pause_for(id, false, cx);
                 view.read(cx).backend.call_ordered(move |host, w| async move {
                     let result = if redo {
                         ops::lsp::redo_workspace_edit(&host, &w, id).await
                     } else {
                         ops::lsp::undo_workspace_edit(&host, &w, id).await
                     };
-                    BackendEvent::Refactored { id, redo, result }
+                    BackendEvent::Refactored { id, redo, file_move: false, result }
                 });
             }
             DocEvent::Acked { base_version, version, changes } => {
@@ -4995,6 +5033,29 @@ impl EditorArea {
     }
 
     /// Closes the tabs under `path` (deleted or moved on disk).
+    pub fn overlay(&self) -> &Entity<Overlay> {
+        &self.overlay
+    }
+
+    /// The Project tree's file move `id` updated the references in `edited` (paths after the move) and moved the file
+    /// of a tab that opens again at `reopened`: undo in those tabs takes the move back while their text is what the
+    /// move left.
+    pub fn file_moved(&mut self, id: u32, edited: &[PathBuf], reopened: Option<PathBuf>, cx: &mut Context<Self>) {
+        for view in self.tabs.clone() {
+            if edited.contains(&view.read(cx).path) {
+                view.update(cx, |v, cx| v.remember_file_move(id, cx));
+            }
+        }
+        self.file_move = reopened.map(|path| (id, path));
+    }
+
+    /// Edits the host makes while refactoring `id` is undone stay out of the tabs' histories.
+    pub fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
+        for tab in self.tabs.clone() {
+            tab.update(cx, |v, cx| v.pause_for(id, file_move, cx));
+        }
+    }
+
     pub fn forget_under(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         for view in self.tabs.clone() {
             if view.read(cx).path.starts_with(path) && !view.read(cx).is_dirty() {

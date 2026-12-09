@@ -411,15 +411,10 @@ impl Provider {
     }
 
     /// The edits of listed item `index` (vtsls' auto-import), accepted before its resolve answered; `None` when the
-    /// server has nothing to resolve. `len` is the length of the text with the item in it.
-    pub fn resolve_accepted(
-        &self,
-        index: usize,
-        len: usize,
-        cx: &mut App,
-    ) -> Option<Task<Result<Vec<ide_core::TextEdit>>>> {
+    /// server has nothing to resolve. Asked once the host holds the text, with whatever was typed after the item.
+    pub fn resolve_accepted(&self, index: usize, cx: &mut App) -> Option<Task<Result<Vec<ide_core::TextEdit>>>> {
         let item = self.listed.borrow().items.get(index).filter(|i| i.data.is_some()).cloned()?;
-        Some(self.ask(&self.resolving, len, cx, move |host, w, _, doc| async move {
+        Some(self.ask_at(&self.resolving, None, cx, move |host, w, _, doc| async move {
             ide_host::ops::lsp::lsp_resolve_completion(&host, &w, doc, item).await.map(|i| i.additional_edits)
         }))
     }
@@ -505,9 +500,10 @@ impl Provider {
     }
 
     /// Waits until the host holds exactly the text the request was made on.
-    async fn synced(view: &WeakEntity<DocView>, len: usize, cx: &mut AsyncApp) -> bool {
+    /// Waits until the host holds the text of `len` bytes; `None`: whatever text the editor has by then.
+    async fn synced(view: &WeakEntity<DocView>, len: Option<usize>, cx: &mut AsyncApp) -> bool {
         for _ in 0..200 {
-            match view.read_with(cx, |v, _| v.sync_state(len)) {
+            match view.read_with(cx, |v, _| v.sync_state(len.unwrap_or_else(|| v.sync_len()))) {
                 Ok(Some(true)) => return true,
                 Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
                 _ => return false,
@@ -529,6 +525,20 @@ impl Provider {
         &self,
         slot: &Slot,
         len: usize,
+        cx: &mut App,
+        call: impl FnOnce(Arc<Host>, Arc<str>, RequestId, DocId) -> F + Send + 'static,
+    ) -> Task<Result<T>>
+    where
+        T: Send + 'static,
+        F: Future<Output = ide_core::IdeResult<T>> + Send + 'static,
+    {
+        self.ask_at(slot, Some(len), cx, call)
+    }
+
+    fn ask_at<T, F>(
+        &self,
+        slot: &Slot,
+        len: Option<usize>,
         cx: &mut App,
         call: impl FnOnce(Arc<Host>, Arc<str>, RequestId, DocId) -> F + Send + 'static,
     ) -> Task<Result<T>>

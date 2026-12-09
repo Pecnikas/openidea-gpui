@@ -118,7 +118,8 @@ impl FileMoves {
         let expanded = crate::file_ops::expand_moves(moves)?;
         let moves = expanded.as_slice();
         for m in moves {
-            if !m.from.exists() {
+            // The entry itself: a link whose target is gone still moves.
+            if std::fs::symlink_metadata(&m.from).is_err() {
                 return Err(IdeError::not_found(format!("{} does not exist", m.from.display())));
             }
             if m.to.starts_with(&m.from) && m.to != m.from {
@@ -333,6 +334,26 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("source.ts")).unwrap(), "source\n");
         assert!(!root.join("renamed.ts").exists());
         assert_eq!(moves.last(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_renamed_and_its_undo_puts_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::os::unix::fs::symlink(root.join("gone.txt"), root.join("old.txt")).unwrap();
+        let docs = documents();
+        let moves = FileMoves::new();
+        let mv = vec![FileMove { from: root.join("old.txt").into(), to: root.join("new.txt").into() }];
+        let id = moves.perform(&docs, None, &mv, &WorkspaceEdit::default(), "Rename", &apply(&docs)).unwrap();
+        assert_eq!(fs::read_link(root.join("new.txt")).unwrap(), root.join("gone.txt"));
+        assert!(fs::symlink_metadata(root.join("old.txt")).is_err());
+        moves.undo(&docs, id).unwrap();
+        assert_eq!(fs::read_link(root.join("old.txt")).unwrap(), root.join("gone.txt"));
+        // Nothing at all is still not found.
+        let mv = vec![FileMove { from: root.join("none.txt").into(), to: root.join("other.txt").into() }];
+        let err = moves.perform(&docs, None, &mv, &WorkspaceEdit::default(), "Rename", &apply(&docs)).unwrap_err();
+        assert_eq!(err.kind, ide_core::error::ErrorKind::NotFound);
     }
 
     #[test]

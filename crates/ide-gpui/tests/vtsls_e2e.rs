@@ -1,6 +1,6 @@
 //! TypeScript in the native app against a real vtsls on `fixtures/ts-app`.
 //! Runs on request (`-- --ignored`) with `vtsls` on PATH (`npm i -g @vtsls/language-server typescript`, the versions in
-//! `.github/tool-versions.env`); without it the tests return.
+//! `.github/tool-versions.env`); without it the tests fail.
 
 mod common;
 
@@ -27,17 +27,17 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A trusted project holding a copy of `fixtures/ts-app`; `None` without vtsls.
-fn ts_app(cx: &mut TestAppContext) -> Option<Rig> {
+/// A trusted project holding a copy of `fixtures/ts-app`.
+fn ts_app(cx: &mut TestAppContext) -> Rig {
     ts_app_with(cx, None)
 }
 
 /// [`ts_app`] with this `settings.toml`.
-fn ts_app_with(cx: &mut TestAppContext, settings: Option<&str>) -> Option<Rig> {
-    if !has_vtsls() {
-        eprintln!("vtsls is not on PATH: skipped");
-        return None;
-    }
+fn ts_app_with(cx: &mut TestAppContext, settings: Option<&str>) -> Rig {
+    assert!(
+        has_vtsls(),
+        "vtsls is not on PATH: install it (`npm i -g @vtsls/language-server typescript`) to run this suite"
+    );
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
     let mut rig = rig_prepared(cx, &[], false, |project| {
         copy_dir(&fixture, project);
@@ -55,7 +55,7 @@ fn ts_app_with(cx: &mut TestAppContext, settings: Option<&str>) -> Option<Rig> {
     });
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    Some(rig)
+    rig
 }
 
 fn open(rig: &mut Rig, rel: &str) -> Entity<DocView> {
@@ -107,12 +107,12 @@ fn read(path: PathBuf) -> String {
 
 /// `src/index.ts` open once its project is loaded: until then vtsls' syntax server answers alone, from the one file
 /// (a definition is the import), so this waits for the semantic error the fixture has (`unusedHelper` is never read).
-fn index_ready(cx: &mut TestAppContext) -> Option<(Rig, Entity<DocView>)> {
+fn index_ready(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
     index_ready_with(cx, None)
 }
 
-fn index_ready_with(cx: &mut TestAppContext, settings: Option<&str>) -> Option<(Rig, Entity<DocView>)> {
-    let mut rig = ts_app_with(cx, settings)?;
+fn index_ready_with(cx: &mut TestAppContext, settings: Option<&str>) -> (Rig, Entity<DocView>) {
+    let mut rig = ts_app_with(cx, settings);
     let view = open(&mut rig, "src/index.ts");
     ready(&mut rig, &view, ide_core::Pos::new(1, 10));
     let path = view.read_with(&rig.cx, |v, _| v.path.clone());
@@ -120,13 +120,13 @@ fn index_ready_with(cx: &mut TestAppContext, settings: Option<&str>) -> Option<(
     wait_for(&mut rig, "the project to load", 120, |rig| {
         intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("unusedHelper")))
     });
-    Some((rig, view))
+    (rig, view)
 }
 
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn renaming_a_file_in_the_tree_updates_its_imports(cx: &mut TestAppContext) {
-    let Some((mut rig, _)) = index_ready(cx) else { return };
+    let (mut rig, _) = index_ready(cx);
     open(&mut rig, "src/money.ts");
     let from = rig.project().join("src/money.ts");
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
@@ -187,7 +187,7 @@ fn caret_on(rig: &mut Rig, view: &Entity<DocView>, needle: &str, nth: usize) {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn accepting_a_completion_from_another_module_adds_its_import(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     type_line_after(&mut rig, &view, "const total = cart.total();", "  addMo");
     rig.cx.simulate_keystrokes("n");
@@ -222,7 +222,7 @@ fn accepting_a_completion_from_another_module_adds_its_import(cx: &mut TestAppCo
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn the_import_quick_fix_adds_the_missing_import(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     type_line_after(&mut rig, &view, "const total = cart.total();", "  console.log(addMoney(total, total));");
     let path = view.read_with(&rig.cx, |v, _| v.path.clone());
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
@@ -256,7 +256,7 @@ fn the_import_quick_fix_adds_the_missing_import(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn optimize_imports_removes_an_unused_import(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     type_line_after(
         &mut rig,
         &view,
@@ -280,7 +280,7 @@ fn optimize_imports_removes_an_unused_import(cx: &mut TestAppContext) {
 #[ignore = "needs vtsls"]
 fn saving_with_optimize_imports_on_sorts_and_drops_unused_imports(cx: &mut TestAppContext) {
     let settings = "[actionsOnSave]\noptimizeImports = true\n";
-    let Some((mut rig, view)) = index_ready_with(cx, Some(settings)) else { return };
+    let (mut rig, view) = index_ready_with(cx, Some(settings));
     type_line_after(
         &mut rig,
         &view,
@@ -307,7 +307,7 @@ fn saving_with_optimize_imports_on_sorts_and_drops_unused_imports(cx: &mut TestA
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn go_to_definition_opens_the_other_module(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     caret_on(&mut rig, &view, "formatMoney(total)", 0);
     rig.cx.simulate_keystrokes("cmd-b");
     let ws = rig.ws.clone();
@@ -331,7 +331,7 @@ fn wait_ticking(rig: &mut Rig, what: &str, secs: u64, mut done: impl FnMut(&mut 
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn find_usages_lists_the_uses_in_other_files(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     caret_on(&mut rig, &view, "formatMoney(total)", 0);
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     rig.cx.simulate_keystrokes("alt-f7");
@@ -343,7 +343,7 @@ fn find_usages_lists_the_uses_in_other_files(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn rename_changes_the_symbol_in_every_file(cx: &mut TestAppContext) {
-    let Some((mut rig, _)) = index_ready(cx) else { return };
+    let (mut rig, _) = index_ready(cx);
     let money = open(&mut rig, "src/money.ts");
     caret_on(&mut rig, &money, "addMoney(a", 0);
     rig.cx.simulate_keystrokes("shift-f6");
@@ -367,7 +367,7 @@ fn rename_changes_the_symbol_in_every_file(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn inlay_hints_name_the_parameters(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let labels = |rig: &Rig| {
         state.read_with(&rig.cx, |s, _| s.inlay_hints().iter().map(|h| h.label.to_string()).collect::<Vec<_>>())
@@ -378,7 +378,7 @@ fn inlay_hints_name_the_parameters(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn the_errors_of_the_file_are_in_problems(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     let path = view.read_with(&rig.cx, |v, _| v.path.clone());
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Problems, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
@@ -395,7 +395,7 @@ fn active_path(rig: &Rig) -> Option<PathBuf> {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn go_to_source_definition_opens_the_javascript_of_a_package(cx: &mut TestAppContext) {
-    let Some(mut rig) = ts_app(cx) else { return };
+    let mut rig = ts_app(cx);
     let pkg = rig.project().join("node_modules/greeter");
     std::fs::create_dir_all(&pkg).unwrap();
     std::fs::write(
@@ -422,7 +422,7 @@ fn go_to_source_definition_opens_the_javascript_of_a_package(cx: &mut TestAppCon
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn typescript_project_configuration_opens_the_tsconfig(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     caret_on(&mut rig, &view, "formatMoney(total)", 0);
     rig.cx.dispatch_action(ide_gpui::lsp::GotoProjectConfig);
     wait_for(&mut rig, "tsconfig.json", 60, |rig| active_path(rig).is_some_and(|p| p.ends_with("tsconfig.json")));
@@ -431,7 +431,7 @@ fn typescript_project_configuration_opens_the_tsconfig(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     type_line_after(
         &mut rig,
         &view,
@@ -459,7 +459,7 @@ fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn the_servers_popup_names_the_typescript_version_and_restart_brings_the_service_back(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
     rig.cx.update(|_, cx| bar.update(cx, |b, cx| b.toggle(ide_gpui::statusbar::Item::Servers, cx)));
     wait_for(&mut rig, "the TypeScript version", 30, |rig| {
@@ -508,7 +508,7 @@ where
 #[ignore = "needs vtsls"]
 fn type_hierarchy_lists_the_implementing_classes_and_the_supertypes(cx: &mut TestAppContext) {
     use ide_lsp::types::HierarchyDirection::{Incoming, Outgoing};
-    let Some(mut rig) = ts_app(cx) else { return };
+    let mut rig = ts_app(cx);
     let shapes = "export interface Shape {\n  area(): number;\n}\n\nexport abstract class Base {}\n\n\
         export class Square implements Shape {\n  constructor(private side: number) {}\n  area(): number {\n    return this.side * this.side;\n  }\n}\n\n\
         export class Circle extends Base implements Shape {\n  constructor(private r: number) {}\n  area(): number {\n    return 3 * this.r * this.r;\n  }\n}\n\n\
@@ -557,7 +557,7 @@ fn type_hierarchy_lists_the_implementing_classes_and_the_supertypes(cx: &mut Tes
 #[gpui_kit::test]
 #[ignore = "needs vtsls"]
 fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
-    let Some((mut rig, view)) = index_ready(cx) else { return };
+    let (mut rig, view) = index_ready(cx);
     // The TypeScript installed next to vtsls, a version other than the one it bundles.
     let path = std::env::var_os("PATH").unwrap();
     let bin = std::env::split_paths(&path).find(|d| d.join("vtsls").is_file()).unwrap();

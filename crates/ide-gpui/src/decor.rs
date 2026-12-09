@@ -448,8 +448,7 @@ fn show_targets(marks: &Marks, path: &std::path::Path, run: Option<&crate::run::
 
 /// The configuration a play icon runs; `None` when nothing runs it (a C / C++ test outside the CMake targets).
 pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
-    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
-    let rel = rel.to_string_lossy();
+    let rel = view.rel_path().to_string_lossy().into_owned();
     if !targets::is_native(&view.path) {
         let buffer = rel.ends_with(".py").then(|| view.state.read(cx).text().to_string());
         return targets::config_in(target, &view.path, &rel, buffer.as_deref());
