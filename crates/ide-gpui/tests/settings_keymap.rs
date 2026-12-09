@@ -143,6 +143,29 @@ fn the_selected_custom_keymap_supplies_and_receives_the_overrides(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn applying_from_a_second_settings_window_keeps_the_first_windows_shortcut(cx: &mut TestAppContext) {
+    let (mut rig, draft_a, view_a) = setup(cx);
+    // Window B opens before A applies: it read the keymap without A's change.
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let settings = rig.cx.update(|window, cx| cx.new(|cx| SettingsView::new(backend, window, cx)));
+    let draft_b = settings.read_with(&rig.cx, |v, _| v.draft.clone());
+    let d = draft_b.clone();
+    let view_b = rig.cx.update(|window, cx| cx.new(|cx| KeymapView::new(d, window, cx)));
+
+    rig.cx.update(|window, cx| {
+        view_a.update(cx, |v, cx| v.assign("navigate.gotoLine", "Ctrl+Alt+F10".into(), window, cx))
+    });
+    apply(&mut rig, &draft_a);
+    rig.cx.update(|window, cx| view_b.update(cx, |v, cx| v.assign("view.zoomIn", "Ctrl+Alt+F11".into(), window, cx)));
+    apply(&mut rig, &draft_b);
+
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(text.contains("Ctrl+Alt+F10"), "A's shortcut survives B's Apply: {text}");
+    assert!(text.contains("Ctrl+Alt+F11"), "{text}");
+    assert!(keys_for(&mut rig, &GoToLine).contains(&"Ctrl+Alt+F10".to_owned()));
+}
+
+#[gpui_kit::test]
 fn reset_ide_zoom_has_the_menu_id_and_keeps_a_shortcut_saved_under_the_old_one(cx: &mut TestAppContext) {
     let (mut rig, _, _) = setup(cx);
     let ids: Vec<&str> = ide_gpui::keymap::keymap_actions().iter().map(|a| a.id).collect();
