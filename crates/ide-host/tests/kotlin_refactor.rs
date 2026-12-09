@@ -1,4 +1,4 @@
-//! Kotlin Change Signature, Extract Interface and Introduce Parameter through the host on a copy of
+//! Kotlin Change Signature, Extract Interface, Extract Superclass and Introduce Parameter through the host on a copy of
 //! `fixtures/kotlin-gradle`, without a Kotlin language server: the calls are found by name after a confirmation.
 //! With `OPENIDEA_TEST_GRADLE=1` the result is compiled and its tests run by Gradle offline (`gradle test`).
 
@@ -160,14 +160,70 @@ async fn kotlin_refactorings_change_the_gradle_fixture_and_it_still_compiles() {
     println!("CATALOG\n{catalog}");
     assert!(catalog.starts_with("package com.example.library\n") && catalog.contains("interface Catalog"), "{catalog}");
 
+    gradle_test(&host, &root).await;
+}
+
+/// With `OPENIDEA_TEST_GRADLE=1`: the edited fixture compiles and its tests pass.
+async fn gradle_test(host: &Host, root: &Path) {
     if std::env::var_os("OPENIDEA_TEST_GRADLE").is_some() {
-        ops::doc::doc_save_all(&host, WINDOW).await.unwrap();
+        ops::doc::doc_save_all(host, WINDOW).await.unwrap();
         let out = std::process::Command::new("gradle")
             .args(["--offline", "-q", "test", "-Dorg.gradle.jvmargs=-Xmx1536m"])
-            .current_dir(&root)
+            .current_dir(root)
             .output()
             .expect("gradle runs");
         println!("GRADLE {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "the refactored fixture compiles and its tests pass");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kotlin_extract_superclass_moves_the_members_and_the_gradle_fixture_still_compiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
+    let (host, root) = project(&base);
+
+    // Everything but `lend` (it reads the constructor's `loanDays`) moves to `AbstractLibrary`.
+    let (doc, library) = text(&host, &root, LIBRARY).await;
+    let pos = at(&library, "class Library(", "Library");
+    let info = ops::lsp::lsp_extract_superclass_info(&host, WINDOW, doc, pos).await.unwrap();
+    assert_eq!(info.class_name, "Library");
+    let names: Vec<&str> = info.members.iter().map(|m| m.name.as_str()).collect();
+    assert!(names.iter().any(|n| n.starts_with("val books")), "private members can move: {names:?}");
+    let chosen: Vec<String> = info
+        .members
+        .iter()
+        .filter(|m| !m.name.starts_with("fun lend") && !m.name.starts_with("val loanDays"))
+        .map(|m| m.handle_identifier.clone())
+        .collect();
+    assert_eq!(chosen.len(), 7, "{names:?}");
+    let all: Vec<String> = info.members.iter().map(|m| m.handle_identifier.clone()).collect();
+    let refused =
+        ops::lsp::lsp_extract_superclass(&host, WINDOW, doc, pos, all, "AbstractLibrary".into()).await.unwrap();
+    assert!(refused.edit.is_none() && !refused.problems.is_empty(), "loanDays can't move");
+    let done =
+        ops::lsp::lsp_extract_superclass(&host, WINDOW, doc, pos, chosen, "AbstractLibrary".into()).await.unwrap();
+    assert!(done.problems.is_empty(), "{:?}", done.problems);
+    ops::lsp::apply_workspace_edit(&host, WINDOW, done.edit.expect("an edit")).await.unwrap();
+    let (_, library) = text(&host, &root, LIBRARY).await;
+    println!("LIBRARY\n{library}");
+    assert!(
+        library.contains("class Library(private val loanDays: Long = 14) : AbstractLibrary() {\n    fun lend("),
+        "{library}"
+    );
+    assert!(!library.contains("fun search") && !library.contains("val size"), "{library}");
+    let (_, base_class) = text(&host, &root, "src/main/kotlin/com/example/library/AbstractLibrary.kt").await;
+    println!("ABSTRACT LIBRARY\n{base_class}");
+    assert!(
+        base_class
+            .starts_with("package com.example.library\n\nimport java.time.LocalDate\n\nopen class AbstractLibrary {"),
+        "{base_class}"
+    );
+    assert!(
+        base_class.contains("    protected val books = linkedMapOf<String, Book>()"),
+        "lend reads it: {base_class}"
+    );
+    assert!(base_class.contains("    // TODO: fines for overdue loans\n    fun overdue("), "{base_class}");
+
+    gradle_test(&host, &root).await;
 }

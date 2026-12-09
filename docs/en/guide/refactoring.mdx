@@ -25,6 +25,7 @@ The **Refactor** menu has IntelliJ IDEA's refactorings with their usual shortcut
 | **Introduce Parameter…** | `⌥⌘P` | `Ctrl+Alt+P`    | Kotlin (dialog); others: language server               |
 | **Extract Method…**      | `⌥⌘M` | `Ctrl+Alt+M`    | Language server                                        |
 | **Extract Interface…**   | —     | —               | Java, Kotlin (dialog); TypeScript: language server     |
+| **Extract Superclass…**  | —     | —               | Kotlin (dialog)                                        |
 | **Extract Type Alias…**  | —     | —               | TypeScript, JavaScript (`@typedef`): language server   |
 | **Inline…**              | `⌥⌘N` | `Ctrl+Alt+N`    | Language server                                        |
 | **Move…**                | `F6`  | `F6`            | Language server (symbols); the IDE (files and folders) |
@@ -93,6 +94,10 @@ In Java, **Refactor › Extract Interface…** creates an interface from the cla
 In TypeScript, select an object type literal (for example `{ name: string; age: number }`) and choose **Refactor › Extract Interface…**: the language server declares an `interface` for it and uses it in its place. **Refactor › Extract Type Alias…** does the same with a `type` declaration for any selected type, and in JavaScript adds a JSDoc `@typedef`. Afterwards the new name is renamed in place, as after **Introduce Variable…**. When the server has nothing to extract at the selection, the editor says so.
 
 In Kotlin, **Extract Interface…** works on the class at the caret: check the functions and properties the interface should declare. The interface is written to a new file next to the class, in the same package and with the imports it uses; the class implements it and its members become `override`. Default parameter values stay on the interface. A member needs a declared type to be extracted.
+
+## Extract Superclass
+
+In Kotlin, **Refactor › Extract Superclass…** works on the class at the caret, with the same dialog: enter the superclass name and check the members to move, private ones included. The superclass is written to a new file next to the class, in the same package and with the imports it uses, and the class extends it. Functions and body properties move with their code and comments; a private member the class still uses becomes `protected`. A checked constructor property stays in the constructor as `override` and the superclass declares it `abstract`. A superclass the class already had (`Base()`) becomes the new class's superclass. The dialog refuses a member that uses one that stays in the class, and a class whose superclass call has arguments.
 
 ## Change Signature
 

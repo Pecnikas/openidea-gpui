@@ -17,7 +17,7 @@ use crate::lsp::{
     self, ApplyQuickFix, ConvertJavaToKotlin, Diag, ExpandMacroRecursively, FindReferences, FormatDocument, GenerateCode,
     GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent, NextProblem, ParameterInfo,
     PrevProblem, Provider, QuickDocumentation,
-    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
+    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorSuperclass, RefactorMove, RefactorPullUp,
     RefactorField, RefactorParameter, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis,
     RefactorTypeAlias, RefactorVariable,
     RenameSymbol, ShowUsages,
@@ -3211,6 +3211,13 @@ impl Render for DocView {
                     this.start_interface(w, cx)
                 } else {
                     this.actions_only(Only::Interface, w, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RefactorSuperclass, w, cx| {
+                if this.language.as_str() == "kotlin" {
+                    this.start_superclass(w, cx)
+                } else {
+                    this.say(Level::Info, "Extract Superclass works on Kotlin classes".into(), cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &RefactorTypeAlias, w, cx| this.actions_only(Only::TypeAlias, w, cx)))

@@ -1,4 +1,4 @@
-//! Change Signature, Extract Interface and Kotlin Introduce cards: real clicks edit them and the checks and the host
+//! Change Signature, Extract Interface, Kotlin Extract Superclass and Kotlin Introduce cards: real clicks edit them and the checks and the host
 //! answer in the card
 //! (the real jdtls run of the edit itself is `mixed_usages_e2e pull_up_moves_a_method_to_the_superclass` for the shared path).
 
@@ -92,7 +92,7 @@ fn the_interface_card_needs_members_and_sends_them_to_the_host(cx: &mut TestAppC
     };
     rig.cx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.iface = Some(InterfaceCard::new(info, 0, window, cx));
+            v.iface = Some(InterfaceCard::new(info, 0, false, window, cx));
             cx.notify();
         })
     });
@@ -109,7 +109,7 @@ fn an_edit_of_the_document_closes_the_cards_asked_before_it(cx: &mut TestAppCont
     let info = ExtractInterfaceInfo { class_name: "Shop".into(), members: Vec::new(), packages: Vec::new() };
     rig.cx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.iface = Some(InterfaceCard::new(info, 0, window, cx));
+            v.iface = Some(InterfaceCard::new(info, 0, false, window, cx));
             cx.notify();
         })
     });
@@ -198,4 +198,68 @@ fn the_introduce_card_says_why_an_expression_cannot_move(cx: &mut TestAppContext
     assert!(e.is_some(), "the host was asked and the open file is not Kotlin");
     click(&mut rig, "intro-cancel");
     assert!(view.read_with(&rig.cx, |v, _| v.intro.is_none()));
+}
+
+/// Refactor › Extract Superclass on a Kotlin class: the card lists its members, private ones too, and the chosen ones
+/// move to the new class next to it.
+#[gpui_kit::test]
+fn the_kotlin_superclass_card_moves_the_chosen_members_to_a_new_class(cx: &mut TestAppContext) {
+    let shop = "package shop\n\nclass Shop {\n    private val items = mutableListOf<String>()\n\n    fun add(item: String) {\n        items += item\n    }\n\n    fun count() = items.size\n}\n";
+    let (mut rig, _) = rig_fake(cx, &[("Shop.kt", shop.as_bytes())]);
+    let file = rig.project().join("Shop.kt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = shop.find("fun add").unwrap();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at, cx);
+    });
+    rig.cx.dispatch_action(ide_gpui::lsp::RefactorSuperclass);
+    let card = |rig: &Rig| {
+        view.read_with(&rig.cx, |v, cx| {
+            v.iface.as_ref().map(|c| {
+                let names: Vec<String> = c.info.members.iter().map(|m| m.name.clone()).collect();
+                (c.superclass, c.name.read(cx).value().to_string(), names)
+            })
+        })
+    };
+    let mut found = None;
+    for _ in 0..200 {
+        rig.cx.executor().advance_clock(std::time::Duration::from_millis(50));
+        rig.cx.run_until_parked();
+        found = card(&rig);
+        if found.is_some() {
+            break;
+        }
+    }
+    let (superclass, name, members) = found.expect("the Extract Superclass card");
+    assert!(superclass);
+    assert_eq!(name, "AbstractShop");
+    assert_eq!(members, ["val items", "fun add(item: String)", "fun count()"]);
+    click(&mut rig, "iface-member-0");
+    click(&mut rig, "iface-member-1");
+    click(&mut rig, "iface-ok");
+    let base = rig.project().join("AbstractShop.kt");
+    let mut done = false;
+    for _ in 0..200 {
+        rig.cx.executor().advance_clock(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.cx.run_until_parked();
+        done = view.read_with(&rig.cx, |v, cx| v.text(cx)).contains("class Shop : AbstractShop() {");
+        if done {
+            break;
+        }
+    }
+    let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
+    assert!(done, "{text}");
+    assert_eq!(text, "package shop\n\nclass Shop : AbstractShop() {\n    fun count() = items.size\n}\n");
+    assert!(view.read_with(&rig.cx, |v, _| v.iface.is_none()), "the card closes");
+    let opened = rig.ws.read_with(&rig.cx, |w, cx| {
+        w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == base).map(|v| v.read(cx).text(cx))
+    });
+    let written = opened.unwrap_or_else(|| std::fs::read_to_string(&base).unwrap_or_default());
+    assert!(written.contains("open class AbstractShop {\n    protected val items"), "{written}");
 }

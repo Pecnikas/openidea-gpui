@@ -6,11 +6,10 @@ use crate::actions::{FoldAll, ToggleColumnMode, UnfoldAll};
 use crate::ctxpop::{self, Row};
 use crate::editor::DocView;
 use crate::lsp::{
-    ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration,
-    RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorField, RefactorParameter, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis,
-    RefactorTypeAlias, RefactorVariable,
-    RenameSymbol,
+    ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,
+    GotoTypeDeclaration, RefactorConstant, RefactorField, RefactorInline, RefactorInterface, RefactorMethod,
+    RefactorMove, RefactorParameter, RefactorPullUp, RefactorPushDown, RefactorSafeDelete, RefactorSignature,
+    RefactorSuperclass, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
 };
 use crate::menus::{
     DebugContext, GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel, LocalHistoryShow, RunContext,
@@ -81,6 +80,7 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             edit("Introduce Parameter\u{2026}", Box::new(RefactorParameter)),
             edit("Extract Method\u{2026}", Box::new(RefactorMethod)),
             edit("Extract Interface\u{2026}", Box::new(RefactorInterface)),
+            edit("Extract Superclass\u{2026}", Box::new(RefactorSuperclass)),
             edit("Extract Type Alias\u{2026}", Box::new(RefactorTypeAlias)),
             edit("Inline\u{2026}", Box::new(RefactorInline)),
             edit("Change Signature\u{2026}", Box::new(RefactorSignature)),
