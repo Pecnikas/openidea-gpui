@@ -41,6 +41,22 @@ fn write_records(rows: Vec<Vec<String>>, columns: &[Column], _: &Json) -> Json {
     )
 }
 
+/// As [`RECORDS`], and a row still showing a record writes that record whole: the fields no column shows
+/// (an external tool's description, a switch) stay.
+pub const KEEPING_RECORDS: Codec = Codec { read: read_records, write: write_keeping };
+
+fn write_keeping(rows: Vec<Vec<String>>, columns: &[Column], current: &Json) -> Json {
+    let mut old: Vec<Option<&Json>> = current.as_array().into_iter().flatten().map(Some).collect();
+    let cells = |item: &Json| read_records(&Json::Array(vec![item.clone()]), columns).pop().unwrap_or_default();
+    let fresh = write_records(rows.clone(), columns, current);
+    let fresh = fresh.as_array().cloned().unwrap_or_default();
+    let kept = rows.iter().zip(fresh).map(|(row, new)| {
+        let same = old.iter_mut().find(|o| o.is_some_and(|o| &cells(o) == row)).and_then(Option::take);
+        same.cloned().unwrap_or(new)
+    });
+    Json::Array(kept.collect())
+}
+
 /// An option editing the array setting `key` whose items have the string fields `columns`.
 pub fn rows(label: &'static str, key: &'static str, columns: &'static [Column], keywords: &[&'static str]) -> Opt {
     rows_with(label, key, columns, keywords, RECORDS)
@@ -190,5 +206,25 @@ impl Render for RowsView {
                         .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_row_still_showing_a_record_keeps_its_hidden_fields() {
+        const COLUMNS: &[Column] = &[("name", ""), ("program", "")];
+        let current = serde_json::json!([
+            {"name": "lint", "program": "eslint", "enabled": false, "description": "Fix"},
+            {"name": "fmt", "program": "prettier", "enabled": true},
+        ]);
+        let mut rows = (KEEPING_RECORDS.read)(&current, COLUMNS);
+        rows.remove(1);
+        rows.push(vec!["new".into(), "tool".into()]);
+        let written = (KEEPING_RECORDS.write)(rows, COLUMNS, &current);
+        assert_eq!(written, serde_json::json!([current[0], {"name": "new", "program": "tool"}]));
     }
 }

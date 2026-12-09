@@ -828,3 +828,15 @@ fn cmd_t_in_the_terminal_opens_a_tab(cx: &mut TestAppContext) {
     let p = panel.clone();
     rig.until("a second tab", |cx| p.read_with(cx, |p, _| p.tab_count() == 2));
 }
+
+/// Settings › Tools › Terminal › Scrollback lines: an open terminal keeps that many lines above its screen.
+#[gpui_kit::test]
+fn the_scrollback_setting_bounds_the_history(cx: &mut TestAppContext) {
+    let mut s = standalone(cx);
+    let settings = ide_core::workflow_settings::TerminalSettings { scrollback_lines: 100, ..Default::default() };
+    let prefs = ide_gpui::term::Prefs::of(&settings);
+    s.cx.update(|_, cx| s.view.update(cx, |v, cx| v.set_prefs(prefs, cx)));
+    let lines: String = (0..500).map(|i| format!("line {i}\r\n")).collect();
+    s.feed(&lines);
+    assert_eq!(s.view.read_with(&s.cx, |v, _| v.history()), 100);
+}

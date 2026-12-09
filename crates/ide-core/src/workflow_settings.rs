@@ -718,6 +718,8 @@ pub struct TerminalSettings {
     pub fallback_font_family: String,
     /// Multiple of the cell width.
     pub column_width: f32,
+    /// Lines a terminal keeps above its screen.
+    pub scrollback_lines: u32,
 }
 
 impl Default for TerminalSettings {
@@ -750,6 +752,7 @@ impl Default for TerminalSettings {
             line_height: 1.0,
             fallback_font_family: String::new(),
             column_width: 1.0,
+            scrollback_lines: 10_000,
         }
     }
 }
