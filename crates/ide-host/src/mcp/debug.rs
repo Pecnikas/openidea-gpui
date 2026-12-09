@@ -173,7 +173,7 @@ async fn thread_id(call: &Call, session: DebugSessionId, raw: Option<&str>) -> I
 
 async fn frame_at(call: &Call, session: DebugSessionId, index: usize, thread: Option<&str>) -> IdeResult<StackFrame> {
     let thread = thread_id(call, session, thread).await?;
-    let frames = ops::debug::debug_stack_trace(&call.host(), session, thread).await?;
+    let frames = ops::debug::debug_stack_trace(&call.host(), session, thread, None).await?;
     frames
         .get(index)
         .cloned()
@@ -786,7 +786,7 @@ Use a returned `id` as `threadId` for `xdebug_get_stack` and the frame tools. Re
             // The stack is fetched only for the returned page, so frameCount stays cheap.
             let mut values = Vec::new();
             for t in threads.iter().skip(page.offset).take(page.limit) {
-                let count = ops::debug::debug_stack_trace(&call.host(), id, t.id).await.map(|f| f.len()).unwrap_or(0);
+                let count = ops::debug::debug_stack_trace(&call.host(), id, t.id, None).await.map(|f| f.len()).unwrap_or(0);
                 values.push(json!({
                     "id": t.id.to_string(),
                     "name": t.name,
@@ -816,7 +816,7 @@ or omit it for the active thread. Each frame has an `index`, `file` (project-rel
             let id = resolve_session(&all, call.opt_str("sessionId")?.as_deref())?;
             require_suspended(&call, id).await?;
             let thread = thread_id(&call, id, call.opt_str("threadId")?.as_deref()).await?;
-            let frames = ops::debug::debug_stack_trace(&call.host(), id, thread).await?;
+            let frames = ops::debug::debug_stack_trace(&call.host(), id, thread, None).await?;
             let page = Page::of(&call, 200)?;
             let mut out = Map::new();
             let list: Vec<Value> = page
