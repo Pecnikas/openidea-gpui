@@ -1344,10 +1344,9 @@ impl Run {
         }
         let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let tests = testtree::recognised(&config).then(|| {
-            let (feed, wake) = testtree::Shared::new(&config);
             // The paths of the results are relative to the folder the run works in.
             let cwd = testtree::run_dir(config.cwd.as_deref(), root.as_deref());
-            feed.lock().unwrap().cwd = cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+            let (feed, wake) = testtree::Shared::in_dir(&config, cwd.as_deref());
             let panel = cx.new(|cx| TestPanel::new(feed.clone(), wake, cx));
             let rerun_of = config.clone();
             let sub = cx.subscribe(&panel, move |this, panel, event: &TestEvt, cx| match event {
@@ -1429,7 +1428,8 @@ impl Run {
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
-                    feed.lock().unwrap().push(text);
+                    let stderr = matches!(chunk, OutputChunk::Stderr { .. });
+                    feed.lock().unwrap().push_from(stderr, text);
                 }
                 // The sanitizers write to stderr; a terminal merges the streams.
                 let report_text = match &chunk {

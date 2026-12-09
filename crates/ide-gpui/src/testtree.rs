@@ -621,6 +621,11 @@ impl LineParser for CargoParser {
 }
 
 pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
+    parser_in(config, config.cwd.as_ref().map(|c| c.0.to_path_buf()))
+}
+
+/// The parser of a run that works in `dir`.
+pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser> {
     match framework_of(config) {
         Some(Framework::Go) => Box::<GoParser>::default(),
         Some(Framework::Pytest) => Box::<PytestParser>::default(),
@@ -629,9 +634,7 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::NodeTest | Framework::Mocha | Framework::Jasmine) => Box::<jsrecords::RecordsParser>::default(),
         Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
         Some(Framework::Ruby) => Box::<RubyParser>::default(),
-        Some(Framework::Swift) => {
-            Box::new(crate::swifttest::TestParser::new(config.cwd.as_ref().map(|c| c.0.to_path_buf())))
-        }
+        Some(Framework::Swift) => Box::new(crate::swifttest::TestParser::new(dir)),
         Some(Framework::Cpp(f)) => crate::cpptests::parser(f),
         _ => Box::<CargoParser>::default(),
     }
@@ -1998,27 +2001,40 @@ pub fn run_dir(cwd: Option<&Path>, root: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-/// What the host thread that delivers a run's output keeps: the unfinished line, the parser and the results.
+/// What the host thread that delivers a run's output keeps: the unfinished line of each stream, the parser and the
+/// results.
 pub struct Shared {
     pub name: String,
     pub cwd: String,
-    pending: String,
+    /// stdout's and stderr's unfinished lines: a line of one is never completed by the other.
+    pending: [String; 2],
+    /// A stream whose unfinished line grew past [`MAX_LINE`]: the rest of that line is dropped.
+    dropping: [bool; 2],
     parser: Box<dyn LineParser>,
     pub results: Results,
     wake: UnboundedSender<()>,
 }
 
+/// The longest unfinished line the test tree keeps: a longer one is dropped up to its end.
+pub const MAX_LINE: usize = crate::swifttest::MAX_RECORD;
+
 pub type Feed = Arc<Mutex<Shared>>;
 
 impl Shared {
     pub fn new(config: &RunConfig) -> (Feed, futures::channel::mpsc::UnboundedReceiver<()>) {
+        Self::in_dir(config, config.cwd.as_deref())
+    }
+
+    /// A feed for a run that works in `dir` (its own folder, else the project's).
+    pub fn in_dir(config: &RunConfig, dir: Option<&Path>) -> (Feed, futures::channel::mpsc::UnboundedReceiver<()>) {
         let (wake, rx) = unbounded();
         (
             Arc::new(Mutex::new(Self {
                 name: config.name.clone(),
-                cwd: config.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-                pending: String::new(),
-                parser: parser_for(config),
+                cwd: dir.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+                pending: Default::default(),
+                dropping: [false; 2],
+                parser: parser_in(config, dir.map(Path::to_path_buf)),
                 results: Results::default(),
                 wake,
             })),
@@ -2026,20 +2042,43 @@ impl Shared {
         )
     }
 
+    /// Output of the run's stdout.
     pub fn push(&mut self, text: &str) {
-        self.pending.push_str(&ANSI.replace_all(text, ""));
+        self.push_from(false, text)
+    }
+
+    pub fn push_from(&mut self, stderr: bool, text: &str) {
+        let s = usize::from(stderr);
+        let text = ANSI.replace_all(text, "");
+        let mut rest = text.as_ref();
         let mut events = Vec::new();
-        while let Some(at) = self.pending.find('\n') {
-            let line: String = self.pending.drain(..=at).collect();
-            events.extend(self.parser.feed(line.trim_end_matches(['\n', '\r'])));
+        while let Some(at) = rest.find('\n') {
+            if std::mem::take(&mut self.dropping[s]) {
+                self.pending[s].clear();
+            } else {
+                self.pending[s].push_str(&rest[..at]);
+                let line = std::mem::take(&mut self.pending[s]);
+                events.extend(self.parser.feed(line.trim_end_matches('\r')));
+            }
+            rest = &rest[at + 1..];
+        }
+        if !self.dropping[s] {
+            self.pending[s].push_str(rest);
+            if self.pending[s].len() > MAX_LINE {
+                self.pending[s] = String::new();
+                self.dropping[s] = true;
+            }
         }
         self.results.apply(events);
         self.wake.unbounded_send(()).ok();
     }
 
     pub fn finish(&mut self, code: Option<i32>) {
-        let rest = std::mem::take(&mut self.pending);
-        let mut events = self.parser.feed(rest.trim_end());
+        let mut events = Vec::new();
+        for rest in std::mem::take(&mut self.pending) {
+            events.extend(self.parser.feed(rest.trim_end()));
+        }
+        self.dropping = [false; 2];
         events.extend(self.parser.end());
         self.results.apply(events);
         self.results.finish(code);
@@ -3070,6 +3109,63 @@ mod tests {
             case("fails", ide_run::junit::TestCaseStatus::Failed),
         ]);
         assert_eq!(shared.results.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 });
+    }
+
+    #[test]
+    fn a_line_of_stderr_does_not_split_a_record_on_stdout() {
+        let (feed, _wake) = Shared::new(&cfg("swiftpm", "swift", &["test"]));
+        let mut shared = feed.lock().unwrap();
+        let id = "M.S/fails()/A.swift:3:4";
+        shared.push(&format!(r#"{{"kind":"event","payload":{{"kind":"testStarted","testID":"{id}"}},"version":0}}"#));
+        shared.push("\n");
+        let issue = format!(
+            r#"{{"kind":"event","payload":{{"kind":"issueRecorded","issue":{{"isKnown":false}},"testID":"{id}"}},"version":0}}"#
+        );
+        let (head, tail) = issue.split_at(issue.len() / 2);
+        shared.push(head);
+        shared.push_from(true, "diagnostic on stderr\n");
+        shared.push(&format!("{tail}\n"));
+        shared.push(&format!(r#"{{"kind":"event","payload":{{"kind":"testEnded","testID":"{id}"}},"version":0}}"#));
+        shared.push("\n");
+        shared.finish(Some(1));
+        assert_eq!(shared.results.state_of(&["M", "S", "fails()"].map(String::from)), Some(Status::Failed));
+    }
+
+    #[test]
+    fn an_unfinished_line_is_bounded() {
+        let (feed, _wake) = Shared::new(&cfg("cargo", "cargo", &["test"]));
+        let mut shared = feed.lock().unwrap();
+        let chunk = "x".repeat(64 * 1024);
+        for _ in 0..(MAX_LINE / chunk.len() + 4) {
+            shared.push(&chunk);
+            assert!(shared.pending[0].len() <= MAX_LINE + chunk.len());
+        }
+        shared.push("\ntest a ... ok\n");
+        assert_eq!(shared.results.state_of(&["a".to_owned()]), Some(Status::Passed));
+    }
+
+    #[test]
+    fn swift_results_without_a_folder_of_their_own_are_rooted_in_the_projects_package() {
+        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app");
+        let config = cfg("swiftpm", "swift", &["test"]);
+        assert!(config.cwd.is_none());
+        let dir = run_dir(config.cwd.as_deref(), Some(&package));
+        let (feed, _wake) = Shared::in_dir(&config, dir.as_deref());
+        let mut shared = feed.lock().unwrap();
+        shared.push(include_str!("../tests/fixtures/swift-test-linux.txt"));
+        shared.finish(Some(1));
+        let xc = ["TallyTests", "TallyXCTests", "testTotalAddsPrices"].map(String::from);
+        let st = ["TallyTests", "TallySuite", "addsPrices()"].map(String::from);
+        assert_eq!(shared.results.state_of(&xc), Some(Status::Passed));
+        assert_eq!(shared.results.state_of(&st), Some(Status::Passed));
+        let rows = shared.results.rows(true, true, &Default::default());
+        let roots: Vec<&str> = rows
+            .iter()
+            .filter(|(_, depth)| *depth == 0)
+            .filter_map(|(i, _)| Some(shared.results.get(*i)?.name.as_str()))
+            .collect();
+        assert_eq!(roots, ["TallyTests"], "XCTest and Swift Testing in one tree");
+        assert_eq!(shared.cwd, package.to_string_lossy());
     }
 
     #[test]
