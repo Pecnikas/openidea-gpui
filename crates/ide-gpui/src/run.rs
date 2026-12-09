@@ -16,6 +16,7 @@ use crate::runtypes::{self, Control, Params};
 use crate::sanitizers::{self, SanitizerEvent, SanitizerPanel};
 use crate::serial::Serial;
 use crate::term::{Feed, TermView, pipe};
+use crate::jsrecords::RecordFilter as JsRecordFilter;
 use crate::testtree::{self, TestEvt, TestPanel};
 use crate::theme::{self, metrics};
 use crate::workspace::{ToolId, Workspace};
@@ -382,6 +383,25 @@ impl Run {
         &self.configs
     }
 
+    /// The configuration of the list that runs the same thing as `config` (a gutter or context run of a detected
+    /// `package.json` script), so its runs share the detected one's name, test settings and tab.
+    pub fn same_as_listed(&self, config: &RunConfig) -> Option<RunConfig> {
+        let cwd = |c: &RunConfig| c.cwd.as_ref().map(|d| d.0.clone()).unwrap_or_default();
+        self.configs
+            .iter()
+            .find(|c| c.kind == config.kind && c.args == config.args && cwd(c) == cwd(config) && c.id == config.id)
+            .cloned()
+    }
+
+    /// How the last run of configuration `id` ended: passed with exit code 0, else failed; `None` while it runs.
+    pub fn config_state(&self, id: &str) -> Option<testtree::Status> {
+        let tab = self.tabs.iter().filter(|t| t.config.id == id).max_by_key(|t| t.serial)?;
+        match tab.exit? {
+            Some(0) => Some(testtree::Status::Passed),
+            _ => Some(testtree::Status::Failed),
+        }
+    }
+
     pub fn message(&self) -> Option<&str> {
         self.message.as_deref()
     }
@@ -432,6 +452,11 @@ impl Run {
             }
         }
         state
+    }
+
+    /// The configuration that tab `tab` runs.
+    pub fn tab_config(&self, tab: usize) -> Option<&RunConfig> {
+        self.tabs.get(tab).map(|t| &t.config)
     }
 
     pub fn view(&self, tab: usize) -> Option<&Entity<TermView>> {
@@ -1021,6 +1046,10 @@ impl Run {
     }
 
     fn start_job(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        // An attach configuration has no process to start: Run attaches the debugger as Debug does.
+        if config.kind == "node-attach" {
+            job.debug = true;
+        }
         // A gutter run follows the project's Rust test runner.
         let config = if config.id.starts_with("gutter:") {
             let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);
@@ -1395,6 +1424,8 @@ impl Run {
         // Swift Testing's event stream shares stdout with the readable output; the console shows only the latter.
         let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
             .then(|| std::sync::Mutex::new(crate::swifttest::ConsoleFilter::default()));
+        // The records of the IDE's JS test reporter are the test tree's, not the console's.
+        let js_records = testtree::records_runner(&config).map(|_| std::sync::Mutex::new(JsRecordFilter::default()));
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
@@ -1411,6 +1442,12 @@ impl Run {
                     san.1.wake();
                 }
                 if let (Some(records), OutputChunk::Stdout { text }) = (&records, &mut chunk) {
+                    *text = records.lock().unwrap().filter(text);
+                    if text.is_empty() {
+                        return;
+                    }
+                }
+                if let (Some(records), OutputChunk::Stdout { text }) = (&js_records, &mut chunk) {
                     *text = records.lock().unwrap().filter(text);
                     if text.is_empty() {
                         return;

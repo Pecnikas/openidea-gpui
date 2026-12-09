@@ -123,6 +123,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             crate::actions::AddMissingImports,
             crate::actions::FixAllProblems,
             crate::actions::FixEslintProblems,
+            crate::actions::ReformatWithPrettier,
             JoinLines,
             ToggleCase,
             StartNewLine,
@@ -656,6 +657,7 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("Rename\u{2026}", RenameSymbol),
                 MenuItem::action("Reformat Code", FormatDocument),
+                MenuItem::action("Reformat with Prettier", crate::actions::ReformatWithPrettier),
                 MenuItem::action("Optimize Imports", OptimizeImports),
                 MenuItem::action("Code Cleanup", crate::inspect::CodeCleanup),
                 MenuItem::action("Run golangci-lint", crate::golint::RunGolangciLint),

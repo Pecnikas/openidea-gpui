@@ -363,7 +363,7 @@ fn js_debug_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
         }
         _ => {
             extra["runtimeExecutable"] = json!(rc.command);
-            extra["runtimeArgs"] = json!(rc.args);
+            extra["runtimeArgs"] = json!(in_one_process(rc));
         }
     }
     // A program compiled by tsc: js-debug looks for its source maps where the TypeScript project writes its output,
@@ -381,6 +381,26 @@ fn js_debug_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     }
     out.extra_json = Some(extra.to_string());
     out
+}
+
+/// A Jest or Vitest run under the debugger keeps its tests in one process, so a breakpoint in a test or in the code
+/// it tests is hit (js-debug attaches to child processes, not to Jest's workers).
+fn in_one_process(rc: &RunConfig) -> Vec<String> {
+    let mut args = rc.args.clone();
+    let runner = rc.extras.test_runner.as_deref().or_else(|| {
+        let name = command_name(&rc.command);
+        let tool =
+            if matches!(name, "npx" | "bunx" | "yarn") { rc.args.first().map(String::as_str) } else { Some(name) };
+        tool.filter(|t| matches!(*t, "jest" | "vitest"))
+    });
+    match runner {
+        Some("jest") if !args.iter().any(|a| a == "--runInBand" || a == "-i") => args.push("--runInBand".into()),
+        Some("vitest") if !args.iter().any(|a| a.starts_with("--no-file-parallelism")) => {
+            args.push("--no-file-parallelism".into())
+        }
+        _ => {}
+    }
+    args
 }
 
 fn is_js_output(path: &str) -> bool {
@@ -679,6 +699,38 @@ fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, 
     Some(Ok(out))
 }
 
+/// An Attach to Node.js configuration: js-debug attaches to the inspector at its host and port, mapping the remote
+/// directory to the local one, and with Reconnect attaches again when the process restarts (`node --watch`, nodemon).
+fn node_attach(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String> {
+    let q = &rc.extras.params;
+    let get = |key: &str| q.get(key).map_or("", |v| v.trim());
+    let port = get("port");
+    let port = if port.is_empty() { Ok(9229) } else { port.parse::<u16>() };
+    let Ok(port) = port else {
+        return Err(format!("\"{}\" has no valid port of the Node.js inspector.", rc.name));
+    };
+    let mut out = base(rc, "js-debug", root);
+    out.request = "attach".into();
+    let host = if get("host").is_empty() { "localhost" } else { get("host") };
+    let mut extra = json!({
+        "type": "pwa-node",
+        "address": host,
+        "port": port,
+        "skipFiles": ["<node_internals>/**"],
+        "localRoot": if get("localRoot").is_empty() { root.to_owned() } else { join(root, get("localRoot")) },
+        "attachExistingChildren": true,
+        "continueOnAttach": true,
+    });
+    if !get("remoteRoot").is_empty() {
+        extra["remoteRoot"] = json!(get("remoteRoot"));
+    }
+    if get("reconnect") == "true" {
+        extra["restart"] = json!(true);
+    }
+    out.extra_json = Some(extra.to_string());
+    Ok(out)
+}
+
 /// A Remote Debug configuration attaches GDB or LLDB to the gdbserver or lldb-server at its target; a Core Dump one
 /// opens its dump in LLDB with the executable that wrote it.
 fn native_remote_or_core(rc: &RunConfig, adapter: &str, root: &str) -> Option<Result<LaunchConfig, String>> {
@@ -745,6 +797,9 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     {
         return launch;
     }
+    if rc.kind == "node-attach" {
+        return node_attach(rc, root);
+    }
     let plain;
     let rc = if adapter == "delve" && rc.extras.params.contains_key("goKind") {
         plain = go_form_plain(rc, root);
@@ -796,6 +851,37 @@ mod tests {
 
     fn cwd(l: &LaunchConfig) -> String {
         l.cwd.as_ref().unwrap().0.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn attach_to_node_attaches_js_debug_to_the_inspector_and_reconnects_when_asked() {
+        let ty = crate::runtypes::type_for("node-attach").unwrap();
+        let mut q = ty.new_params();
+        let make = |q: &crate::runtypes::Params| ty.apply(rc("node-attach", "node", &[], None), q.clone());
+        let c = make(&q);
+        assert_eq!(c.debug_adapter.as_deref(), Some("js-debug"));
+        let l = launch(&c);
+        assert_eq!((l.adapter.as_str(), l.request.as_str(), l.program.as_deref()), ("js-debug", "attach", None));
+        let e = extra(&l);
+        assert_eq!(
+            (e["type"].as_str(), e["address"].as_str(), e["port"].as_u64()),
+            (Some("pwa-node"), Some("localhost"), Some(9229))
+        );
+        assert_eq!(e["localRoot"], json!("/p"));
+        assert!(e.get("restart").is_none() && e.get("remoteRoot").is_none());
+
+        q.insert("host".into(), "10.0.0.2".into());
+        q.insert("port".into(), "9330".into());
+        q.insert("localRoot".into(), "server".into());
+        q.insert("remoteRoot".into(), "/srv/app".into());
+        q.insert("reconnect".into(), "true".into());
+        let e = extra(&launch(&make(&q)));
+        assert_eq!((e["address"].as_str(), e["port"].as_u64()), (Some("10.0.0.2"), Some(9330)));
+        assert_eq!((e["localRoot"].as_str(), e["remoteRoot"].as_str()), (Some("/p/server"), Some("/srv/app")));
+        assert_eq!(e["restart"], json!(true));
+
+        q.insert("port".into(), "inspector".into());
+        assert!(launch_config(&make(&q), "/p").unwrap_err().contains("no valid port"));
     }
 
     #[test]
@@ -1065,6 +1151,20 @@ mod tests {
         let module = debug("uv", &["run", "--project", "member", "--module", "app", "x"]);
         assert_eq!((&extra(&module)["module"], module.args.as_slice()), (&json!("app"), &["x".to_owned()][..]));
         assert_eq!(extra(&module)["python"], json!(["uv", "run", "--project", "member", "python"]));
+    }
+
+    #[test]
+    fn jest_and_vitest_debug_their_tests_in_one_process() {
+        let args = |c: &RunConfig| extra(&launch(c))["runtimeArgs"].clone();
+        let mut jest = rc("node", "/p/node_modules/.bin/jest", &["test/a.test.js", "-t", "^a$"], Some("js-debug"));
+        jest.extras.test_runner = Some("jest".into());
+        assert_eq!(args(&jest), json!(["test/a.test.js", "-t", "^a$", "--runInBand"]));
+        jest.args.push("-i".into());
+        assert_eq!(args(&jest), json!(["test/a.test.js", "-t", "^a$", "-i"]), "already in band");
+        let vitest = rc("node", "npx", &["vitest", "run", "a.test.ts"], Some("js-debug"));
+        assert_eq!(args(&vitest), json!(["vitest", "run", "a.test.ts", "--no-file-parallelism"]));
+        let script = rc("npm", "npm", &["run", "test"], Some("js-debug"));
+        assert_eq!(args(&script), json!(["run", "test"]), "a script's own command line is left alone");
     }
 
     #[test]

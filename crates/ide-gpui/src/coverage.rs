@@ -58,7 +58,7 @@ pub fn supports(config: &RunConfig) -> bool {
         "go" => args.first().is_some_and(|a| a == "test"),
         "mvn" | "mvnw" | "gradle" | "gradlew" => jvm_tests(),
         "npm" | "pnpm" | "yarn" | "bun" | "bundle" | "rake" | "rails" => config.is_test,
-        "node" | "npx" | "tsx" | "ts-node" | "ruby" | "rspec" => true,
+        "node" | "npx" | "tsx" | "ts-node" | "ruby" | "rspec" | "jest" | "vitest" | "bunx" => true,
         "uv" | "poetry" => args.first().is_some_and(|a| a == "run"),
         program => {
             matches!(config.kind.as_str(), "python" | "pytest")

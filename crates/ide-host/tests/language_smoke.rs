@@ -717,6 +717,77 @@ async fn typescript() {
     smoke("typescript", TYPESCRIPT).await;
 }
 
+/// Plain JavaScript (CommonJS with JSDoc types, `checkJs` from `jsconfig.json`), the server the
+/// TypeScript checklist uses.
+const JAVASCRIPT: Checks = Checks {
+    fixture: "js-app",
+    files: &[],
+    warm_up: Duration::from_secs(120),
+    definition: (
+        at("src/main.js", "Balance: ${formatMoney(balance)}", "formatMoney"),
+        at("src/money.js", "function formatMoney", "formatMoney"),
+    ),
+    // From a call: tsserver doesn't follow a declaration into `const { name } = require(...)` bindings.
+    references: (at("src/main.js", "Balance: ${formatMoney(balance)}", "formatMoney"), &["src/main.js", "src/money.js"]),
+    hover: (at("src/main.js", "record('coffee', cents(450))", "cents"), "cents(value: number): number"),
+    completion: (typed("src/main.js", "const balance = ledger.balance();", "ledger."), "record"),
+    quick_fix: QuickFix {
+        typed: typed("src/main.js", "const balance = ledger.balance();", "console.log(addMoney(balance, balance));"),
+        diagnostic: "Cannot find name 'addMoney'",
+        fix: Some(("Update import from \"./money\"", "const { cents, formatMoney, addMoney } = require('./money');")),
+    },
+    intention: Some((at("src/main.js", "const balance = ledger.balance();", "ledger.balance()"), "Extract to constant")),
+    format: (
+        typed("src/main.js", "const balance = ledger.balance();", "const  shown={balance,count:ledger.count}"),
+        "const shown = { balance, count: ledger.count };",
+    ),
+    indent: Indent::Spaces(2),
+    rename: Some((
+        at("src/main.js", "Balance: ${formatMoney(balance)}", "formatMoney"),
+        "formatPrice",
+        &["src/main.js", "src/money.js"],
+    )),
+    signature: Some((typed("src/main.js", "const balance = ledger.balance();", "ledger.record("), "label")),
+    outline: ("src/ledger.js", &["Ledger", "record", "balance", "entries"]),
+    auto_import: Some(AutoImport {
+        typed: typed("src/ledger.js", "const { addMoney } = require('./money');", "formatMon"),
+        label: "formatMoney",
+        result: "formatMoney",
+    }),
+    organize_imports: None,
+    file_move: Some(("src/money.js", "src/lib/money.js", "src/main.js", "'./lib/money'")),
+};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs vtsls or typescript-language-server"]
+async fn javascript() {
+    smoke("javascript", JAVASCRIPT).await;
+}
+
+/// An ES module importing the CommonJS ones, and JSX: definition across `import`, hover of a
+/// JSDoc-typed JSX prop, the Structure of a component file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs vtsls or typescript-language-server"]
+async fn javascript_modules_and_jsx() {
+    let smoke = Smoke::start("javascript", &JAVASCRIPT).await;
+    smoke
+        .definition(
+            at("src/report/summary.mjs", "new Ledger()", "Ledger"),
+            at("src/ledger.js", "class Ledger", "Ledger"),
+        )
+        .await;
+    smoke
+        .definition(
+            at("src/report/summary.mjs", "money.formatMoney(", "formatMoney"),
+            at("src/money.js", "function formatMoney", "formatMoney"),
+        )
+        .await;
+    smoke.hover(at("src/components/Badge.jsx", "<Badge label=", "label"), "label: string").await;
+    smoke.outline("src/components/Badge.jsx", &["Badge", "BadgeList"]).await;
+    let shutdown = smoke.host.project(WINDOW).unwrap().lsp.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), shutdown.shutdown_all()).await;
+}
+
 /// Code Style › TypeScript › Imports (#6072): each change reaches the running vtsls, and its
 /// auto-imports follow it: relative or path alias, `/index` or not, and excluded files and
 /// specifiers left out.

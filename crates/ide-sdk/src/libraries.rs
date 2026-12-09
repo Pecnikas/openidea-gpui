@@ -819,7 +819,7 @@ fn node_groups(root: &Path, _project: &Path, s: &Settings, _cancel: &Cancellatio
 
 /// `node_modules/<dep>` of the direct dependencies in `package.json`, and the
 /// Node.js core typings (`@types/node`, from the project or the runtime's global `lib`).
-pub(crate) fn node_libraries(root: &Path, node: Option<&Path>) -> Vec<LibraryGroup> {
+pub fn node_libraries(root: &Path, node: Option<&Path>) -> Vec<LibraryGroup> {
     let manifest = std::fs::read_to_string(root.join("package.json")).unwrap_or_else(|error| {
         tracing::warn!(?root, %error, "cannot read package.json for external libraries");
         String::new()

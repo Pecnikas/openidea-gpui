@@ -42,6 +42,7 @@ actions!(
         AddMissingImports,
         FixAllProblems,
         FixEslintProblems,
+        ReformatWithPrettier,
         JoinLines,
         ToggleCase,
         StartNewLine,
@@ -1369,6 +1370,9 @@ fn attach_source_actions(root: Div, cx: &mut Context<DocView>) -> Div {
     }))
     .on_action(cx.listener(|this, _: &FixEslintProblems, w, cx| {
         source_actions(this, &["source.fixAll.eslint"], false, "No ESLint problems to fix", w, cx)
+    }))
+    .on_action(cx.listener(|this, _: &ReformatWithPrettier, w, cx| {
+        this.format_with(Some(ide_core::settings::ExternalFormatter::Prettier), w, cx)
     }))
 }
 

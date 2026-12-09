@@ -171,7 +171,17 @@ pub const TEMPLATES: &[Template] = &[
         extension: "js",
         style: Style::AsIs,
         needs: Needs::Anywhere,
-        kinds: &[k("File", "$END$\n")],
+        // The Class and Test bodies follow the folder's package: see `javascript_body`.
+        kinds: &[
+            k("File", "$END$\n"),
+            k("Class", "export class $NAME$ {\n  $END$\n}\n"),
+            k("Test", "$END$\n"),
+            Kind {
+                label: "React Component",
+                body: "export default function $NAME$() {\n  return (\n    <div>\n      $END$\n    </div>\n  );\n}\n",
+                extension: Some("jsx"),
+            },
+        ],
     },
     Template {
         name: "Stylesheet",
@@ -471,6 +481,48 @@ pub fn kind_offered(template: &Template, kind: &Kind, test_runner: &str) -> bool
         || !matches!((kind.label, test_runner), ("Test (pytest)", "unittest") | ("Test (unittest)", "pytest"))
 }
 
+/// The body of a JavaScript File kind in a package whose tests run with `runner` (none known: Jest) and whose modules
+/// are ES modules (`esm`, `"type": "module"`) or CommonJS; `None` keeps the kind's own body.
+pub fn javascript_body(label: &str, runner: Option<crate::targets::JsTestRunner>, esm: bool) -> Option<&'static str> {
+    use crate::targets::JsTestRunner;
+    Some(match (label, esm) {
+        ("Class", true) => "export class $NAME$ {\n  $END$\n}\n",
+        ("Class", false) => "class $NAME$ {\n  $END$\n}\n\nmodule.exports = { $NAME$ };\n",
+        ("Test", esm) => match (runner, esm) {
+            (Some(JsTestRunner::Vitest), _) => {
+                "import { describe, expect, it } from \"vitest\";\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::NodeTest), true) => {
+                "import { describe, it } from \"node:test\";\nimport assert from \"node:assert/strict\";\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::NodeTest), false) => {
+                "const { describe, it } = require(\"node:test\");\nconst assert = require(\"node:assert/strict\");\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::Mocha), true) => {
+                "import assert from \"node:assert/strict\";\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::Mocha), false) => {
+                "const assert = require(\"node:assert/strict\");\n\ndescribe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::Jasmine), _) => {
+                "describe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::Jest) | None, _) => {
+                "describe(\"$NAME$\", () => {\n  test(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
+        },
+        _ => return None,
+    })
+}
+
+/// Whether the package of the folder `dir` loads `.js` files as ES modules (`"type": "module"`).
+pub fn esm_package(dir: &Path) -> bool {
+    dir.ancestors()
+        .find_map(|d| std::fs::read(d.join("package.json")).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .is_some_and(|p| p["type"] == "module")
+}
+
 pub fn render(body: &str, name: &str, file: &str, package: &str) -> String {
     render_with(body, &Default::default(), "", name, file, package)
 }
@@ -743,6 +795,32 @@ mod tests {
         let text = render(config.kinds[0].body, "tsconfig", &file, "");
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(json["compilerOptions"]["strict"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn the_javascript_kinds_follow_the_packages_runner_and_module_system() {
+        use crate::targets::JsTestRunner;
+        let js = TEMPLATES.iter().find(|t| t.name == "JavaScript File").unwrap();
+        let labels: Vec<&str> = js.kinds.iter().map(|k| k.label).collect();
+        assert_eq!(labels, ["File", "Class", "Test", "React Component"]);
+        let component = &js.kinds[3];
+        assert_eq!(plan(js, component, "Badge").unwrap().2, "Badge.jsx");
+        assert!(render(component.body, "Badge", "Badge.jsx", "").starts_with("export default function Badge() {"));
+        let test = |runner, esm| render(javascript_body("Test", runner, esm).unwrap(), "cart", "cart.test.js", "");
+        assert_eq!(test(None, false), "describe(\"cart\", () => {\n  test(\"works\", () => {\n    \n  });\n});\n");
+        assert!(test(Some(JsTestRunner::Vitest), false).starts_with("import { describe, expect, it } from \"vitest\";"));
+        assert!(test(Some(JsTestRunner::NodeTest), true).starts_with("import { describe, it } from \"node:test\";"));
+        assert!(test(Some(JsTestRunner::NodeTest), false).starts_with("const { describe, it } = require(\"node:test\");"));
+        assert!(test(Some(JsTestRunner::Mocha), false).contains("  it(\"works\""));
+        let class = |esm| render(javascript_body("Class", None, esm).unwrap(), "Cart", "Cart.js", "");
+        assert_eq!(class(true), "export class Cart {\n  \n}\n");
+        assert_eq!(class(false), "class Cart {\n  \n}\n\nmodule.exports = { Cart };\n");
+        assert_eq!(javascript_body("File", None, true), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), r#"{"type": "module"}"#).unwrap();
+        std::fs::create_dir_all(dir.path().join("src/a")).unwrap();
+        assert!(esm_package(&dir.path().join("src/a")));
     }
 
     #[test]

@@ -1,0 +1,20 @@
+{
+  "name": "openidea-fixture-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenIDEA QA fixture: a tiny ledger in plain JavaScript (CommonJS, an ESM report and a JSX component)",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/main.js",
+    "report": "node src/report/summary.mjs",
+    "test": "jest",
+    "test:failing": "OPENIDEA_FAIL=1 jest",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "jest": "^30.0.0",
+    "prettier": "^3.0.0"
+  }
+}

@@ -1094,8 +1094,9 @@ impl Tree {
             let build = ops::build::build_model(&host, &w).await.ok();
             Ok(tokio::task::spawn_blocking(move || {
                 let libs = crate::modules::library_roots(&root, build.as_ref(), &caches);
-                let names: HashMap<PathBuf, String> =
+                let mut names: HashMap<PathBuf, String> =
                     crate::modules::swift_dependencies(&root).into_iter().map(|d| (d.dir, d.label)).collect();
+                names.extend(crate::modules::node_dependencies(&root, caches.path.as_deref()));
                 let libs = libs
                     .into_iter()
                     .map(|l| {
@@ -1509,7 +1510,15 @@ impl Tree {
         };
         let includes = nf::includes(&self.backend.dirs.config.join(nf::SETTINGS_FILE));
         let project = self.root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let text = nf::render_with(k.body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
+        let body = match t.extension {
+            "js" => {
+                let rel_file = if rel.is_empty() { file.clone() } else { format!("{rel}/{file}") };
+                let runner = crate::targets::js_test_package(&target_dir.join(&file), &rel_file).map(|(_, r)| r);
+                nf::javascript_body(k.label, runner, nf::esm_package(&target_dir)).unwrap_or(k.body)
+            }
+            _ => k.body,
+        };
+        let text = nf::render_with(body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
         let path = target_dir.join(&file);
         let guard =
             t.needs == nf::Needs::Cpp && nf::uses_include_guards(&target_dir, self.root.as_deref().unwrap_or(&dir));

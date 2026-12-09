@@ -78,6 +78,11 @@ pub struct Marks {
 }
 
 impl Marks {
+    /// The rows of the play icons.
+    pub fn run_rows(&self) -> Vec<u32> {
+        self.run.borrow().iter().map(|m| m.row).collect()
+    }
+
     pub fn run_state(&self, row: u32) -> Option<crate::testtree::Status> {
         self.states.borrow().get(&row).copied()
     }
@@ -422,7 +427,7 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let run = v.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade());
             show_targets(&v.decor.marks, &v.path, run.as_ref().map(|r| r.read(cx)));
             if let Some(run) = run {
-                set_states(&v.decor.marks, python_file(v).as_deref(), run.read(cx), cx);
+                set_states(v, run.read(cx), cx);
             }
             v.state.update(cx, |_, cx| cx.notify());
         },
@@ -463,13 +468,20 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
 }
 
 /// The last result of each test icon; a Python test's results are those of its own file.
-fn set_states(marks: &Marks, python: Option<&str>, run: &crate::run::Run, cx: &App) {
+fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
+    let marks = &view.decor.marks;
+    let python = python_file(view);
+    let python = python.as_deref();
     let states = marks
         .run
         .borrow()
         .iter()
         .filter_map(|m| match &m.kind {
             MarkKind::Run(t) if !t.path.is_empty() => Some((m.row, run.test_state_in(&t.path, python, cx)?)),
+            MarkKind::Run(t) if t.kind == targets::Kind::Script => {
+                let config = targets::config(t, &view.path, &view.rel_path().to_string_lossy())?;
+                Some((m.row, run.config_state(&config.id)?))
+            }
             _ => None,
         })
         .collect();
@@ -489,7 +501,7 @@ pub fn refresh_states(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mu
     if targets::is_native(&view.path) {
         show_targets(&view.decor.marks, &view.path, Some(run.read(cx)));
     }
-    set_states(&view.decor.marks, python_file(view).as_deref(), run.read(cx), cx);
+    set_states(view, run.read(cx), cx);
     view.state.update(cx, |_, cx| cx.notify());
 }
 

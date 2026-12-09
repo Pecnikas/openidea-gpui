@@ -6,6 +6,7 @@
 //! `swift test` (XCTest and Swift Testing, in `swifttest`).
 
 use crate::icons;
+use crate::jsrecords;
 use crate::links::FileTarget;
 use crate::theme::{self, metrics};
 use futures::StreamExt as _;
@@ -439,6 +440,10 @@ pub enum Framework {
     Pytest,
     Jvm,
     Js,
+    /// `node --test`, Mocha and Jasmine: read from the records of the IDE's reporter (`jsrecords`).
+    NodeTest,
+    Mocha,
+    Jasmine,
     /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::python::RecordsParser`).
     Records,
     Ruby,
@@ -451,6 +456,10 @@ static JS_TOOL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(jest|vitest|npm|pnpm|yarn|bun|npx|deno)\b").unwrap());
 static JVM_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(gradlew?|mvnw?)\b").unwrap());
 static PYTEST_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bpytest\b").unwrap());
+static NODE_TEST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s/\\])(node|tsx)(\.exe)?(\s+-\S*)*\s+--test(\s|$)").unwrap());
+static MOCHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s/\\])_?mocha(\.cmd|\.js)?(\s|$)").unwrap());
+static JASMINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s/\\])jasmine(\.cmd|\.js)?(\s|$)").unwrap());
 
 /// The test framework of a run (`frameworkFor` of the web, for the parsers that exist here).
 pub fn framework_of(config: &RunConfig) -> Option<Framework> {
@@ -465,6 +474,17 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
     let ctest = std::path::Path::new(&config.command).file_stem().is_some_and(|s| s == "ctest");
     if let Some(f) = runner.or(ctest.then_some(crate::cpptests::CppFramework::Ctest)) {
         return Some(Framework::Cpp(f));
+    }
+    // A `package.json` script names its runner only in package.json: detection records it.
+    let js_runner = config.extras.test_runner.as_deref();
+    if js_runner == Some("node-test") || NODE_TEST.is_match(&cmd) {
+        return Some(Framework::NodeTest);
+    }
+    if js_runner == Some("mocha") || MOCHA.is_match(&cmd) {
+        return Some(Framework::Mocha);
+    }
+    if js_runner == Some("jasmine") || JASMINE.is_match(&cmd) {
+        return Some(Framework::Jasmine);
     }
     match config.kind.as_str() {
         "cargo" => return Some(Framework::Cargo),
@@ -513,6 +533,9 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     if let Some(Framework::Cpp(f)) = framework_of(&config) {
         config.args = crate::cpptests::reporting_args(f, &config.args);
         return config;
+    }
+    if let Some(runner) = records_runner(&config) {
+        jsrecords::with_reporting(runner, &mut config.env);
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
     let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
@@ -574,6 +597,16 @@ pub fn recognised(config: &RunConfig) -> bool {
     }
 }
 
+/// The runner whose results come as records (`jsrecords`), whose lines the console hides.
+pub fn records_runner(config: &RunConfig) -> Option<jsrecords::Runner> {
+    match framework_of(config)? {
+        Framework::NodeTest => Some(jsrecords::Runner::NodeTest),
+        Framework::Mocha => Some(jsrecords::Runner::Mocha),
+        Framework::Jasmine => Some(jsrecords::Runner::Jasmine),
+        _ => None,
+    }
+}
+
 pub trait LineParser: Send {
     fn feed(&mut self, line: &str) -> Vec<Event>;
     fn end(&mut self) -> Vec<Event> {
@@ -593,6 +626,7 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Pytest) => Box::<PytestParser>::default(),
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
         Some(Framework::Js) => Box::<JsParser>::default(),
+        Some(Framework::NodeTest | Framework::Mocha | Framework::Jasmine) => Box::<jsrecords::RecordsParser>::default(),
         Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
         Some(Framework::Ruby) => Box::<RubyParser>::default(),
         Some(Framework::Swift) => {
@@ -1563,7 +1597,7 @@ fn unique(items: impl IntoIterator<Item = String>) -> Vec<String> {
     out
 }
 
-fn escape_regex(s: &str) -> String {
+pub fn escape_regex(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         if ".*+?^${}()|[]\\".contains(c) {
@@ -1647,6 +1681,9 @@ fn rerun_failed_once(
             return Some(RunConfig { args, env, ..config.clone() });
         }
         Framework::Js => js_args(config, &failed)?,
+        Framework::NodeTest => return rerun_node_test(config, &failed),
+        Framework::Mocha => mocha_args(config, &failed)?,
+        Framework::Jasmine => jasmine_args(config, &failed)?,
         Framework::Records => crate::python::rerun_args(&config.args, &failed)?,
         Framework::Ruby => ruby_args(config, &failed)?,
         Framework::Swift => crate::swifttest::rerun_args(&config.args, &failed)?,
@@ -1853,6 +1890,66 @@ fn js_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
         ]);
     }
     Some(args)
+}
+
+/// The files of `failed` (records start with the file) and the full names of its tests (describe chain and name).
+fn files_and_names(failed: &[&Vec<String>]) -> Option<(Vec<String>, Vec<String>)> {
+    let files = unique(failed.iter().map(|p| p[0].clone()));
+    let names = unique(failed.iter().filter(|p| p.len() > 1).map(|p| p[1..].join(" ")));
+    (!files.is_empty()).then_some((files, names))
+}
+
+fn any_of(names: &[String]) -> String {
+    names.iter().map(|n| escape_regex(n)).collect::<Vec<_>>().join("|")
+}
+
+/// `args` with `extra` appended, after `--` when `command` runs a `package.json` script (`npm run test -- …`).
+fn append_script_args(command: &str, args: &[String], extra: Vec<String>) -> Vec<String> {
+    let base = std::path::Path::new(command).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let script = matches!(base.as_str(), "npm" | "pnpm")
+        || (matches!(base.as_str(), "yarn" | "bun") && args.first().is_some_and(|a| a == "run"));
+    let mut out = args.to_vec();
+    if script && !args.iter().any(|a| a == "--") {
+        out.push("--".into());
+    }
+    out.extend(extra);
+    out
+}
+
+/// node:test: the failed files narrow the run, the names go through `NODE_OPTIONS` (`jsrecords::with_name_pattern`).
+fn rerun_node_test(config: &RunConfig, failed: &[&Vec<String>]) -> Option<RunConfig> {
+    let (files, names) = files_and_names(failed)?;
+    let mut env = config.env.clone();
+    if !names.is_empty() {
+        jsrecords::with_name_pattern(&mut env, &format!("^(?:{})$", any_of(&names)));
+    }
+    // A file named again would run twice: the failed files replace the run's own.
+    let kept: Vec<String> = config.args.iter().filter(|a| !files.contains(a)).cloned().collect();
+    Some(RunConfig { args: append_script_args(&config.command, &kept, files), env, ..config.clone() })
+}
+
+/// Mocha's `--grep` matches a test's full title: its describe chain and name, space separated.
+fn mocha_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    let (files, names) = files_and_names(failed)?;
+    let flags = ["-g", "--grep", "-f", "--fgrep"];
+    let base: Vec<String> = drop_flag(&config.args, &flags).into_iter().filter(|a| !files.contains(a)).collect();
+    let mut extra = files;
+    if !names.is_empty() {
+        extra.extend(["--grep".to_owned(), format!("^(?:{})$", any_of(&names))]);
+    }
+    Some(append_script_args(&config.command, &base, extra))
+}
+
+/// Jasmine's `--filter=` matches a spec's full name; a failed suite (`afterAll`) has no spec of its name: its name
+/// followed by a space matches its specs.
+fn jasmine_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    let (files, names) = files_and_names(failed)?;
+    let base: Vec<String> = drop_flag(&config.args, &["--filter"]).into_iter().filter(|a| !files.contains(a)).collect();
+    let mut extra = files;
+    if !names.is_empty() {
+        extra.push(format!("--filter=^(?:{})(?: |$)", any_of(&names)));
+    }
+    Some(append_script_args(&config.command, &base, extra))
 }
 
 fn rerun_cargo(config: &RunConfig, failed: Vec<&Vec<String>>) -> Option<RunConfig> {
@@ -3008,6 +3105,50 @@ mod tests {
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));
         assert_eq!(f("", "make", &["test"]), None);
+    }
+
+    #[test]
+    fn node_test_mocha_and_jasmine_read_records_and_rerun_by_full_name() {
+        let mut script = cfg("npm", "npm", &["run", "test"]);
+        script.extras.test_runner = Some("node-test".into());
+        assert_eq!(framework_of(&script), Some(Framework::NodeTest));
+        assert_eq!(framework_of(&cfg("node", "node", &["--test", "test/a.js"])), Some(Framework::NodeTest));
+        assert_eq!(framework_of(&cfg("node", "node", &["server.js", "--test"])), None);
+        assert_eq!(framework_of(&cfg("node", "/p/node_modules/.bin/mocha", &["test/a.js"])), Some(Framework::Mocha));
+        assert_eq!(framework_of(&cfg("node", "npx", &["jasmine", "spec/a.js"])), Some(Framework::Jasmine));
+        assert!(with_reporting(script.clone()).env["NODE_OPTIONS"].contains("--test-reporter=spec"));
+
+        let record = |path: &[&str], status: &str| {
+            format!("{}{{\"path\":{:?},\"status\":\"{status}\"}}", jsrecords::MARK, path)
+        };
+        let lines = [
+            "\u{25b6} inventory".to_owned(),
+            record(&["test/a.js", "inventory", "counts"], "passed"),
+            record(&["test/a.js", "inventory", "shipping", "refuses \"more\" (x)"], "failed"),
+            record(&["test/b.js", "loads"], "failed"),
+            record(&["test/b.js", "later"], "skipped"),
+        ];
+        let r = parse(&script, &lines.join("\n"));
+        assert_eq!(own(&r, &["test/a.js", "inventory", "counts"]), Some(Status::Passed));
+        assert_eq!((r.counts().passed, r.counts().failed, r.counts().skipped), (1, 2, 1));
+
+        let node = rerun_failed(&script, &r.failed_paths()).unwrap();
+        assert_eq!(node.args, ["run", "test", "--", "test/a.js", "test/b.js"]);
+        assert_eq!(
+            node.env["NODE_OPTIONS"],
+            r#"--test-name-pattern="^(?:inventory shipping refuses \"more\" \\(x\\)|loads)$""#
+        );
+        let mocha = cfg("node", "npx", &["mocha", "test/a.js", "--grep", "^inventory counts$"]);
+        assert_eq!(
+            rerun_args(&mocha, &r),
+            ["mocha", "test/a.js", "test/b.js", "--grep", r#"^(?:inventory shipping refuses "more" \(x\)|loads)$"#]
+        );
+        let mut jasmine = cfg("npm", "pnpm", &["run", "test"]);
+        jasmine.extras.test_runner = Some("jasmine".into());
+        assert_eq!(
+            rerun_args(&jasmine, &r),
+            ["run", "test", "--", "test/a.js", "test/b.js", r#"--filter=^(?:inventory shipping refuses "more" \(x\)|loads)(?: |$)"#]
+        );
     }
 
     const MINITEST_RECORDS: &str = r##"Run options: --seed 1

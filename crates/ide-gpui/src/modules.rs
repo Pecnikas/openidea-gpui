@@ -375,7 +375,31 @@ pub fn library_roots(root: &Path, build: Option<&ide_build::BuildModel>, caches:
         libs.extend(dependency_jars(&deps, maven.as_deref().unwrap_or(Path::new("")), &caches.gradle_home.clone().unwrap_or_default()));
     }
     libs.extend(swift_dependencies(root).into_iter().map(|d| d.dir));
+    libs.extend(node_dependencies(root, caches.path.as_deref()).into_iter().map(|(dir, _)| dir));
     libs
+}
+
+/// A JavaScript project's libraries (`ide-sdk` `node_libraries`): Node.js Core (`@types/node`, installed in the
+/// project or beside the runtime) first, then the `node_modules` folder of each direct dependency, with their names.
+pub fn node_dependencies(root: &Path, path: Option<&std::ffi::OsStr>) -> Vec<(PathBuf, String)> {
+    if !root.join("package.json").is_file() {
+        return Vec::new();
+    }
+    let node = path
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .map(|d| d.join(if cfg!(windows) { "node.exe" } else { "node" }))
+        .find(|n| n.is_file());
+    ide_sdk::libraries::node_libraries(root, node.as_deref())
+        .into_iter()
+        .flat_map(|g| {
+            let core = g.kind == "nodeCore";
+            g.roots
+                .into_iter()
+                .map(move |r| (r.path.to_path_buf(), if core { "Node.js Core".to_owned() } else { r.name }))
+        })
+        .collect()
 }
 
 #[cfg(test)]
