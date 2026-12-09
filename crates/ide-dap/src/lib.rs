@@ -380,7 +380,8 @@ pub struct DebugManager {
     states: Mutex<HashMap<PathBuf, Vec<BreakpointState>>>,
     /// Explicit exception filter choices (filter id → enabled); unset filters use the adapter default.
     exception_choices: Mutex<BTreeMap<String, bool>>,
-    exception_classes: Mutex<Vec<ExceptionClassBreakpoint>>,
+    /// Exception breakpoints on chosen classes by owner (window), like `breakpoints`.
+    exception_classes: Mutex<HashMap<String, Vec<ExceptionClassBreakpoint>>>,
     /// In-flight stops, by session: a second Stop sets `stop_force`, the waiting one kills.
     stopping: Mutex<HashMap<DebugSessionId, Arc<Session>>>,
     jvm_finder: Mutex<jvm_memory::JvmFinder>,

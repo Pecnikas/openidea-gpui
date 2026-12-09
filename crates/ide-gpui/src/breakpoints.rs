@@ -420,8 +420,8 @@ impl Breakpoints {
             .filter(|b| !b.class_name.is_empty())
             .map(|b| ExceptionClassBreakpoint { enabled: b.enabled && !muted, ..b.clone() })
             .collect();
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_set_exception_class_breakpoints(&host, list).await
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ops::debug::debug_set_exception_class_breakpoints(&host, &w, list).await
         });
         cx.background_executor()
             .spawn(async move {
