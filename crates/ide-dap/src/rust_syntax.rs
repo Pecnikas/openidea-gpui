@@ -32,7 +32,7 @@ pub fn rust_only(expr: &str) -> Option<String> {
             if matches!(word, "Some" | "None" | "Ok" | "Err") {
                 return Some(word.to_owned());
             }
-            if matches!(word, "as" | "if" | "let" | "match" | "matches" | "impl" | "dyn" | "move") && i > 0 {
+            if matches!(word, "as" | "if" | "let" | "match" | "impl" | "dyn" | "move") && i > 0 {
                 return Some(word.to_owned());
             }
             i = end;
@@ -71,8 +71,16 @@ fn is_ident(c: u8) -> bool {
 fn blank_literals(expr: &str) -> String {
     let mut out = String::with_capacity(expr.len());
     let (mut inside, mut escaped) = (false, false);
-    for c in expr.chars() {
-        if !inside {
+    let mut chars = expr.chars();
+    while let Some(c) = chars.next() {
+        if !inside && c == '\'' {
+            out.push(c);
+            if let Some(len) = char_literal(chars.as_str()) {
+                out.extend(std::iter::repeat_n(' ', len));
+                out.push('\'');
+                chars.nth(len);
+            }
+        } else if !inside {
             inside = c == '"';
             out.push(c);
         } else if escaped || c == '\\' {
@@ -86,6 +94,26 @@ fn blank_literals(expr: &str) -> String {
         }
     }
     out
+}
+
+/// The number of characters of a character literal's contents at the start of `rest`, which follows its opening
+/// quote (`a'`, `\\n'`, `\\u{1F600}'`); `None` for a lifetime or a lone quote.
+fn char_literal(rest: &str) -> Option<usize> {
+    let mut chars = rest.chars();
+    let len = match chars.next()? {
+        '\\' => match chars.next()? {
+            'u' | 'x' => 2 + chars.take_while(|c| *c != '\'').count(),
+            _ => 2,
+        },
+        '\'' => return None,
+        _ => {
+            if chars.next()? != '\'' {
+                return None;
+            }
+            1
+        }
+    };
+    rest.chars().nth(len).filter(|c| *c == '\'').map(|_| len)
 }
 
 /// The message for a Rust expression `expr` that lldb-dap would parse as C.
@@ -158,6 +186,9 @@ mod tests {
             "strcmp(name, \"a\") == 0",
             "f(1)",
             "label == 'x'",
+            "ch == '?'",
+            "ch == '\\''",
+            "i < matches",
         ] {
             assert_eq!(rust_only(expr), None, "{expr}");
         }
@@ -166,6 +197,8 @@ mod tests {
     #[test]
     fn literal_contents_are_not_code() {
         assert_eq!(rust_only("strcmp(s, \"x.len()\") == 0"), None);
+        assert_eq!(rust_only("c == '.' && d == '|'"), None);
+        assert_eq!(rust_only("c == '?' || x.len() > 0").as_deref(), Some(".len()"));
     }
 
     #[test]

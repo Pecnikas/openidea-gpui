@@ -98,13 +98,13 @@ pub const TEMPLATES: &[Template] = &[
         needs: Needs::Python,
         kinds: &[
             k("Module", "\"\"\"$NAME$ module.\"\"\"\n\n$END$\n"),
-            k("Class", "class $NAME$:\n    def __init__(self):\n        $END$\n"),
-            k("Test (pytest)", "def test_$NAME$():\n    $END$\n"),
+            k("Class", "class $NAME$:\n    def __init__(self):\n        $END$pass\n"),
+            k("Test (pytest)", "def test_$NAME$():\n    $END$pass\n"),
             k(
                 "Test (unittest)",
-                "import unittest\n\n\nclass TestCase(unittest.TestCase):\n    def test_something(self):\n        $END$\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+                "import unittest\n\n\nclass TestCase(unittest.TestCase):\n    def test_something(self):\n        $END$pass\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
             ),
-            k("Script", "def main():\n    $END$\n\n\nif __name__ == \"__main__\":\n    main()\n"),
+            k("Script", "def main():\n    $END$pass\n\n\nif __name__ == \"__main__\":\n    main()\n"),
         ],
     },
     Template {
@@ -759,6 +759,20 @@ mod tests {
         let text = render(unittest.body, &name, &file, "");
         assert!(text.contains("class TestCase(unittest.TestCase):\n    def test_something(self):"), "{text}");
         assert!(text.ends_with("unittest.main()\n"));
+    }
+
+    #[test]
+    fn every_python_file_kind_compiles() {
+        let python = TEMPLATES.iter().find(|t| t.name == "Python File").unwrap();
+        for kind in python.kinds {
+            let (_, name, file) = plan(python, kind, "test_orders").unwrap();
+            let text = render(kind.body, &name, &file, "");
+            let out = std::process::Command::new("python3")
+                .args(["-c", "import sys; compile(sys.argv[1], 'f.py', 'exec')", &text])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}: {}\n{text}", kind.label, String::from_utf8_lossy(&out.stderr));
+        }
     }
 
     #[test]

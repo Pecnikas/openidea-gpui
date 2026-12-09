@@ -80,6 +80,8 @@ pub struct Settings {
     pub scopes: Vec<NamedScope>,
     /// Appearance & Behavior › File Colors.
     pub file_colors: FileColorSettings,
+    /// Editor › TODO.
+    pub todo: TodoSettings,
     /// Database › Query Execution, Languages & Frameworks › SQL Resolution Scopes.
     pub database: DatabaseSettings,
     /// Settings › Settings Sync (global only, never synced itself).
@@ -988,6 +990,7 @@ impl Default for Settings {
             scopes: Vec::new(),
             json_schemas: Vec::new(),
             file_colors: FileColorSettings::default(),
+            todo: TodoSettings::default(),
             database: DatabaseSettings::default(),
             settings_sync: SettingsSyncSettings::default(),
             plugins: BTreeMap::new(),

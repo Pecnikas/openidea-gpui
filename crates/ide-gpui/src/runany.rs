@@ -19,12 +19,41 @@ pub enum Target {
     Config(String),
 }
 
-/// The file of the command history of one project, in the app's data folder.
+/// The file of the command history of one project, in the app's data folder. Its name is an FNV-1a hash of the
+/// project path, the same with every toolchain; a file named by the earlier (toolchain-dependent) hash moves to it.
 pub fn history_file(data: &Path, root: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    root.hash(&mut h);
-    data.join("run-anything").join(format!("{:016x}.json", h.finish()))
+    let dir = data.join("run-anything");
+    let file = dir.join(format!("{:016x}.json", fnv1a(root.as_os_str().as_encoded_bytes())));
+    if !file.exists() {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        root.hash(&mut h);
+        let old = dir.join(format!("{:016x}.json", h.finish()));
+        if old.exists() {
+            std::fs::rename(&old, &file).ok();
+        }
+    }
+    file
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// Whether `line` seems to carry a secret (a token, a password): such a line runs but is not remembered.
+pub fn looks_secret(line: &str) -> bool {
+    const PREFIXES: &[&str] =
+        &["ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "sk-", "AKIA"];
+    const WORDS: &[&str] = &["password", "passwd", "secret", "token", "apikey", "api_key", "api-key", "authorization:"];
+    let lower = line.to_ascii_lowercase();
+    WORDS.iter().any(|w| lower.contains(w))
+        || line
+            .split(|c: char| c.is_whitespace() || "=:'\"".contains(c))
+            .any(|w| PREFIXES.iter().any(|p| w.starts_with(p)))
+        || line.split_whitespace().any(|w| {
+            w.contains("://")
+                && w.split("://").nth(1).is_some_and(|r| r.split('/').next().is_some_and(|a| a.contains('@')))
+        })
 }
 
 pub fn read_history(file: &Path) -> Vec<String> {
@@ -38,24 +67,47 @@ pub fn read_history(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Puts `line` first (once) in the history and saves it.
+/// Puts `line` first (once) in the history and saves it, readable by this user only. A line that
+/// [looks secret](looks_secret) is not saved.
 pub fn push_history(file: &Path, line: &str) -> Vec<String> {
     let line = line.trim();
     let mut history = read_history(file);
-    if line.is_empty() {
+    if line.is_empty() || looks_secret(line) {
         return history;
     }
     history.retain(|h| h != line);
     history.insert(0, line.to_owned());
     history.truncate(MAX_HISTORY);
     if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).ok();
+        private_dir(dir);
     }
     if let Ok(bytes) = serde_json::to_vec(&history) {
         ide_vfs::write_atomic(file, &bytes).ok();
+        owner_only(file);
     }
     history
 }
+
+#[cfg(unix)]
+fn private_dir(dir: &Path) {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).ok();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).ok();
+}
+
+#[cfg(not(unix))]
+fn private_dir(dir: &Path) {
+    std::fs::create_dir_all(dir).ok();
+}
+
+#[cfg(unix)]
+fn owner_only(file: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).ok();
+}
+
+#[cfg(not(unix))]
+fn owner_only(_: &Path) {}
 
 /// The rows of the popup: recent command lines, then the run configurations (the chooser filters them).
 pub fn rows(history: &[String], configs: &[RunConfig]) -> (Vec<Item>, Vec<Target>) {
@@ -66,7 +118,9 @@ pub fn rows(history: &[String], configs: &[RunConfig]) -> (Vec<Item>, Vec<Target
         targets.push(Target::Line(line.clone()));
     }
     for c in configs {
-        items.push(Item::new(c.name.clone()).detail(c.kind.clone()).icon("run").section("Run Configurations"));
+        items.push(
+            Item::new(c.name.clone()).detail(c.kind.clone()).icon("run").section("Run Configurations").any_case(),
+        );
         targets.push(Target::Config(c.id.clone()));
     }
     (items, targets)
@@ -108,6 +162,46 @@ mod tests {
         assert_eq!(push_history(&file, " ls "), ["ls", "pwd"]);
         assert_eq!(read_history(&file), ["ls", "pwd"]);
         assert_ne!(file, history_file(t.path(), Path::new("/q")), "each project has its own history");
+    }
+
+    #[test]
+    fn the_history_file_name_does_not_depend_on_the_toolchain_and_an_old_one_moves() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        Path::new("/old").hash(&mut h);
+        let old = t.path().join("run-anything").join(format!("{:016x}.json", h.finish()));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, r#"["make"]"#).unwrap();
+        let file = history_file(t.path(), Path::new("/old"));
+        assert_eq!(read_history(&file), ["make"]);
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn a_line_with_a_secret_runs_but_is_not_remembered() {
+        let t = tempfile::tempdir().unwrap();
+        let file = history_file(t.path(), Path::new("/p"));
+        for line in [
+            "curl -H 'Authorization: Bearer x' https://a",
+            "export GITHUB_TOKEN=abc",
+            "gh auth login --with-token ghp_abcdef",
+            "git clone https://me:pw@host/r.git",
+            "mysql --password=x",
+        ] {
+            assert!(looks_secret(line), "{line}");
+            assert!(push_history(&file, line).is_empty());
+        }
+        assert!(!looks_secret("cargo test -p ide-gpui"));
+        push_history(&file, "ls");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(file.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
     }
 
     #[test]

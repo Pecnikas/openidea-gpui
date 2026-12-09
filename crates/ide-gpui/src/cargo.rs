@@ -55,34 +55,59 @@ enum Row {
 pub struct Locked {
     pub name: String,
     pub version: String,
+    /// `source` of the lock (`registry+https://…`), empty for a member or a path dependency.
+    pub source: String,
     /// From a registry: its source sits in the cargo home.
     pub registry: bool,
     pub deps: Vec<usize>,
 }
 
-/// The packages of a `Cargo.lock` with their dependencies resolved to indices (`name` or `name version`).
+/// The packages of a `Cargo.lock` with their dependencies resolved to indices (`name`, `name version` or
+/// `name version (source)`).
 pub fn lock_graph(lock: &str) -> Vec<Locked> {
     let Ok(lock) = lock.parse::<toml::Table>() else { return Vec::new() };
     let Some(packages) = lock.get("package").and_then(toml::Value::as_array) else { return Vec::new() };
     let field = |p: &toml::Value, key: &str| p.get(key).and_then(toml::Value::as_str).unwrap_or("").to_owned();
-    let index: Vec<(String, String)> = packages.iter().map(|p| (field(p, "name"), field(p, "version"))).collect();
+    let mut by_name: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for (i, p) in packages.iter().enumerate() {
+        by_name.entry(field(p, "name")).or_default().push(i);
+    }
     packages
         .iter()
         .map(|p| {
             let deps = p.get("dependencies").and_then(toml::Value::as_array).into_iter().flatten();
             let deps = deps.filter_map(toml::Value::as_str).filter_map(|d| {
-                let mut parts = d.split(' ');
-                let (name, version) = (parts.next()?, parts.next());
-                index.iter().position(|(n, v)| n == name && version.is_none_or(|w| w == v))
+                let mut parts = d.splitn(3, ' ');
+                let (name, version, source) = (parts.next()?, parts.next(), parts.next());
+                let source = source.map(|s| s.trim_start_matches('(').trim_end_matches(')'));
+                by_name.get(name)?.iter().copied().find(|&i| {
+                    version.is_none_or(|v| field(&packages[i], "version") == v)
+                        && source.is_none_or(|s| field(&packages[i], "source") == s)
+                })
             });
+            let source = field(p, "source");
             Locked {
                 name: field(p, "name"),
                 version: field(p, "version"),
-                registry: field(p, "source").starts_with("registry+"),
+                registry: source.starts_with("registry+") || source.starts_with("sparse+"),
+                source,
                 deps: deps.collect(),
             }
         })
         .collect()
+}
+
+/// Where the cargo home at `home` unpacked a registry crate: in the folder of its registry's host
+/// (`registry/src/index.crates.io-<hash>`), else, for a mirror that replaces the source, wherever it is.
+fn registry_source(home: &Path, locked: &Locked) -> Option<PathBuf> {
+    let found = crate::modules::registry_sources(home, &[(locked.name.clone(), locked.version.clone())]);
+    let url = locked.source.split_once('+').map_or("", |(_, url)| url);
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest).split(['/', ':']).next().unwrap_or("");
+    let of_host = |d: &PathBuf| {
+        let registry = d.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+        !host.is_empty() && registry.is_some_and(|r| r.strip_prefix(host).is_some_and(|rest| rest.starts_with('-')))
+    };
+    found.iter().find(|d| of_host(d)).or(found.first()).cloned()
 }
 
 /// The file a crate's source opens at: its `src/lib.rs`, else its manifest.
@@ -201,6 +226,8 @@ pub struct CargoPanel {
     backend: Backend,
     focus: FocusHandle,
     load: Load,
+    /// The workspace last loaded, while a reload runs: the selection is restored against it.
+    previous: Option<CargoWorkspace>,
     /// The project's chosen `package/feature`s and profile (Rust settings), as last read or set here.
     features: Vec<String>,
     profile: String,
@@ -232,6 +259,7 @@ impl CargoPanel {
             backend,
             focus: cx.focus_handle(),
             load: Load::Idle,
+            previous: None,
             features: Vec::new(),
             profile: "dev".into(),
             collapsed: HashSet::new(),
@@ -251,6 +279,7 @@ impl CargoPanel {
     pub fn project_changed(&mut self, cx: &mut Context<Self>) {
         self.project += 1;
         self.load = Load::Idle;
+        self.previous = None;
         self.lock.clear();
         self.selected = None;
         cx.notify();
@@ -260,7 +289,10 @@ impl CargoPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let rust = ops::project::settings_get(&self.backend.host, &self.backend.window).languages.rust;
         (self.features, self.profile) = (rust.features, rust.profile);
-        let old = std::mem::replace(&mut self.load, Load::Loading);
+        // A reload while one runs keeps the workspace loaded before both.
+        if let Load::Loaded(w) = std::mem::replace(&mut self.load, Load::Loading) {
+            self.previous = Some(w);
+        }
         cx.notify();
         let project = self.project;
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
@@ -269,8 +301,10 @@ impl CargoPanel {
             let lock = match &result {
                 Ok(w) => {
                     let path = w.root.join("Cargo.lock");
-                    let read = cx.background_executor().spawn(async move { std::fs::read_to_string(path) });
-                    read.await.map(|text| lock_graph(&text)).unwrap_or_default()
+                    let read = cx.background_executor().spawn(async move {
+                        std::fs::read_to_string(path).map(|text| lock_graph(&text)).unwrap_or_default()
+                    });
+                    read.await
                 }
                 Err(_) => Vec::new(),
             };
@@ -279,10 +313,13 @@ impl CargoPanel {
                     return;
                 }
                 this.lock = lock;
+                let old = match std::mem::replace(&mut this.load, Load::Idle) {
+                    Load::Loaded(w) => Some(w),
+                    _ => this.previous.take(),
+                };
                 this.load = match result {
                     Ok(w) => {
-                        let old = if let Load::Loaded(old) = &old { Some(old) } else { None };
-                        this.selected = this.selected.and_then(|row| restore(old?, &w, row));
+                        this.selected = this.selected.and_then(|row| restore(old.as_ref()?, &w, row));
                         Load::Loaded(w)
                     }
                     Err(e) => Load::Failed(e.message),
@@ -383,9 +420,7 @@ impl CargoPanel {
     fn source_of(&self, index: usize) -> Option<PathBuf> {
         let locked = self.lock.get(index)?;
         let dir = if locked.registry {
-            let home = crate::modules::Caches::from_env().cargo_home?;
-            let found = crate::modules::registry_sources(&home, &[(locked.name.clone(), locked.version.clone())]);
-            found.into_iter().next()?
+            registry_source(&crate::modules::Caches::from_env().cargo_home?, locked)?
         } else {
             let w = self.workspace()?;
             w.packages.iter().find(|p| p.name == locked.name)?.manifest.parent()?.to_path_buf()
@@ -786,6 +821,48 @@ mod tests {
             features: vec![CargoFeature { name: "tls".into(), enables: vec![] }],
             default_features: vec![],
         }
+    }
+
+    const TWO_REGISTRIES: &str = r#"
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["codec 1.0.0 (registry+https://b.example.com/index)", "log"]
+
+[[package]]
+name = "codec"
+version = "1.0.0"
+source = "registry+https://a.example.com/index"
+
+[[package]]
+name = "codec"
+version = "1.0.0"
+source = "sparse+https://b.example.com/index/"
+
+[[package]]
+name = "log"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+
+    #[test]
+    fn a_dependency_of_a_named_source_is_that_source_s_crate() {
+        let lock =
+            TWO_REGISTRIES.replace("sparse+https://b.example.com/index/", "registry+https://b.example.com/index");
+        let graph = lock_graph(&lock);
+        assert_eq!(graph[0].deps, [2, 3]);
+        assert!(graph[1].registry && graph[2].registry && !graph[0].registry);
+        // A sparse registry's crates are registry crates too.
+        assert!(lock_graph(TWO_REGISTRIES)[2].registry);
+
+        let home = tempfile::tempdir().unwrap();
+        for registry in ["a.example.com-0123456789abcdef", "b.example.com-fedcba9876543210"] {
+            std::fs::create_dir_all(home.path().join("registry/src").join(registry).join("codec-1.0.0")).unwrap();
+        }
+        let dir = registry_source(home.path(), &graph[2]).unwrap();
+        assert!(dir.starts_with(home.path().join("registry/src/b.example.com-fedcba9876543210")), "{dir:?}");
+        let dir = registry_source(home.path(), &graph[1]).unwrap();
+        assert!(dir.starts_with(home.path().join("registry/src/a.example.com-0123456789abcdef")), "{dir:?}");
     }
 
     #[test]

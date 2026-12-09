@@ -1,8 +1,8 @@
 name: Cancel runs of closed PRs
 on:
-  # pull_request_target so it also runs for PRs from forks. It never checks out or
-  # runs PR code: it only lists and cancels workflow runs of the closed PR's branch.
-  pull_request_target:
+  # pull_request, because GitHub restricts pull_request_target on public repositories by default.
+  # On a PR from a fork the token is read-only, so this job cannot cancel runs there.
+  pull_request:
     types: [closed]
 
 permissions:

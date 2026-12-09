@@ -573,6 +573,29 @@ fn a_versioned_edit_of_a_file_the_same_edit_creates_applies() {
 }
 
 #[test]
+fn a_later_create_does_not_excuse_a_stale_edit_of_the_file_there_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a.go"), tmp.path().join("b.go"));
+    std::fs::write(&a, "changed on disk\n").unwrap();
+    let stale_edit = FileEdit::Edit {
+        path: a.clone().into(),
+        version: Some(0),
+        edits: vec![TextEdit { range: Range::new(Pos::new(0, 0), Pos::new(0, 0)), new_text: "x".into() }],
+    };
+    let change = WorkspaceEdit {
+        files: vec![
+            stale_edit,
+            FileEdit::Rename { from: a.clone().into(), to: b.clone().into() },
+            FileEdit::Create { path: a.clone().into(), overwrite: false },
+        ],
+        ..Default::default()
+    };
+    assert!(documents().apply_workspace_edit(&change).is_err());
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "changed on disk\n");
+    assert!(!b.exists());
+}
+
+#[test]
 fn nonrecursive_directory_delete_is_rejected_before_any_write() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a.txt");

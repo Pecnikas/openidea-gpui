@@ -13,6 +13,7 @@ use ide_dap::LaunchConfig;
 use ide_host::ops;
 use ide_run::RunConfig;
 use ide_sdk::{Sdk, SdkKind};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -402,6 +403,12 @@ struct Class {
     test: bool,
 }
 
+/// Whether a class with `bases` is a unittest `TestCase`: a base ending in `TestCase`, or one of the
+/// classes of the file already known to be one (`unittest`).
+fn is_test_case(bases: &str, unittest: &HashSet<String>) -> bool {
+    bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase") || unittest.contains(w))
+}
+
 /// A class header: its name and the text of its bases.
 fn class_header(t: &str) -> Option<(&str, &str)> {
     let rest = t.strip_prefix("class")?;
@@ -417,6 +424,8 @@ fn class_header(t: &str) -> Option<(&str, &str)> {
 
 fn is_main_guard(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("if") else { return false };
+    // `#` cannot occur in the guard itself: what follows it is a comment.
+    let rest = rest.split('#').next().unwrap_or(rest);
     let rest: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
     rest == "__name__=='__main__':" || rest == "__name__==\"__main__\":"
 }
@@ -426,6 +435,7 @@ fn is_main_guard(line: &str) -> bool {
 pub fn targets(text: &str) -> Vec<Target> {
     let mut out = Vec::new();
     let mut classes: Vec<Class> = Vec::new();
+    let mut unittest_classes = HashSet::new();
     for (row, line) in text.lines().enumerate() {
         let t = line.trim_start();
         if t.is_empty() || t.starts_with('#') {
@@ -439,7 +449,10 @@ pub fn targets(text: &str) -> Vec<Target> {
         let inside_tests = classes.iter().all(|c| c.test);
         if let Some((name, bases)) = class_header(t) {
             // pytest collects `Test*` classes; unittest (and Django) any `TestCase` subclass.
-            let unittest = bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase"));
+            let unittest = is_test_case(bases, &unittest_classes);
+            if unittest {
+                unittest_classes.insert(name.to_owned());
+            }
             let test = (name.starts_with("Test") || unittest) && inside_tests;
             classes.push(Class { indent, name: name.into(), test });
             if test {
@@ -472,6 +485,7 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
         if target.kind == Kind::Suite { &target.path[..] } else { &target.path[..target.path.len().saturating_sub(1)] };
     let Some(last) = classes.last() else { return false };
     let mut stack: Vec<Class> = Vec::new();
+    let mut unittest_classes = HashSet::new();
     for line in text.lines() {
         let t = line.trim_start();
         if t.is_empty() || t.starts_with('#') {
@@ -482,7 +496,10 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
             stack.pop();
         }
         if let Some((name, bases)) = class_header(t) {
-            let unittest = bases.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w.ends_with("TestCase"));
+            let unittest = is_test_case(bases, &unittest_classes);
+            if unittest {
+                unittest_classes.insert(name.to_owned());
+            }
             stack.push(Class { indent, name: name.into(), test: true });
             if name == last && stack.iter().map(|c| c.name.as_str()).eq(classes.iter().map(String::as_str)) {
                 return unittest;
@@ -505,6 +522,16 @@ fn is_unittest_module(text: &str) -> bool {
     imports("unittest") && !imports("pytest")
 }
 
+/// The module unittest imports the file at `rel` as: dotted from the project folder, or, for a file
+/// outside the project (an absolute `rel`), its name in its own folder.
+fn unittest_module(rel: &str) -> Option<String> {
+    let path = Path::new(rel);
+    if path.is_absolute() {
+        return path.file_stem().map(|s| s.to_string_lossy().into_owned());
+    }
+    Some(rel.strip_suffix(".py").unwrap_or(rel).replace('/', "."))
+}
+
 /// The project folder of `file` at `rel`, else the file's folder.
 fn project_of<'a>(file: &'a Path, rel: &str) -> Option<&'a Path> {
     if Path::new(rel).is_absolute() {
@@ -522,7 +549,7 @@ pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Opt
     let (kind, args, cwd) = match target.kind {
         Kind::Main => ("python", vec![file.to_string_lossy().into_owned()], file.parent()?),
         _ if in_unittest_class(text, target) && is_unittest_module(text) => {
-            let module = rel.strip_suffix(".py")?.replace('/', ".");
+            let module = unittest_module(&rel).filter(|_| rel.ends_with(".py"))?;
             let dotted = std::iter::once(module).chain(target.path.iter().cloned()).collect::<Vec<_>>().join(".");
             ("unittest", vec!["-m".into(), "unittest".into(), dotted], project_of(file, &rel)?)
         }
@@ -567,7 +594,7 @@ pub fn with_test_runner(mut config: RunConfig, runner: &str) -> RunConfig {
     let Some((rel, names)) = gutter_test(&config) else { return config };
     match (runner, config.kind.as_str()) {
         ("unittest", "pytest") if names.len() >= 2 => {
-            let module = rel.strip_suffix(".py").unwrap_or(&rel).replace('/', ".");
+            let Some(module) = unittest_module(&rel) else { return config };
             let dotted = std::iter::once(module).chain(names).collect::<Vec<_>>().join(".");
             (config.kind, config.args) = ("unittest".into(), vec!["-m".into(), "unittest".into(), dotted]);
         }
@@ -656,6 +683,22 @@ pub fn pytest_group_of(leaf: &[String], path: &[String]) -> bool {
     leaf.first().is_some_and(|f| f.ends_with(".py"))
         && !path.is_empty()
         && (path.len()..leaf.len()).any(|k| leaf[..k].ends_with(path))
+}
+
+/// Whether the test result at `leaf` belongs to the gutter target `path` of the Python file `file` (relative to
+/// the project, else absolute): a pytest node id names the file relative to the run's folder, a unittest record
+/// its module; the names after it start with the target's, so a class covers its tests and a test its cases.
+pub fn result_of_target(leaf: &[String], file: &str, path: &[String]) -> bool {
+    let Some((first, names)) = leaf.split_first() else { return false };
+    let file = file.replace('\\', "/");
+    let same = if first.ends_with(".py") {
+        let first = first.replace('\\', "/");
+        file == first || file.ends_with(&format!("/{first}"))
+    } else {
+        let module = file.strip_suffix(".py").unwrap_or(&file).replace('/', ".");
+        module == *first || module.ends_with(&format!(".{first}"))
+    };
+    same && !path.is_empty() && names.starts_with(path)
 }
 
 // --- unittest and doctest results (`pythonUnittest.ts`, `pythonDoctest.ts`, `records.ts`) ---
@@ -774,10 +817,10 @@ fn module_of(file: &str) -> String {
 }
 
 /// The arguments of a unittest or doctest run that runs only the tests at `failed` (tree paths), or
-/// `None` when it is neither. unittest: a `-k` pattern per test in place of the run's own, matching the
-/// whole id (`*module.Class.test`) so `test_a` does not also run `test_ab`; a failed class or module
-/// fixture runs all of its tests. doctest: `file::Object` per object, the whole file for its module
-/// docstring, the run's options kept.
+/// `None` when it is neither. unittest: a `-k` pattern per test in place of the run's own, matching exactly
+/// the whole id (`[m*]odule.Class.test`: a pattern without `*` would match any id containing it); a failed
+/// class or module fixture runs all of its tests (`module.Class.*`). doctest: `file::Object` per object, the
+/// whole file for its module docstring, the run's options kept.
 pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
     if module_at(args, "unittest").is_some() {
         let mut kept = Vec::new();
@@ -792,12 +835,17 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
         }
         let mut ids: Vec<String> = Vec::new();
         for p in failed {
-            let id = p.iter().take(3).cloned().collect::<Vec<_>>().join(".") + if p.len() < 3 { ".*" } else { "" };
+            let id = p.iter().take(3).cloned().collect::<Vec<_>>().join(".");
+            let id = match id.chars().next() {
+                _ if p.len() < 3 => format!("{id}.*"),
+                Some(first) => format!("[{first}*]{}", &id[first.len_utf8()..]),
+                None => continue,
+            };
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
-        kept.extend(ids.into_iter().flat_map(|id| ["-k".to_owned(), format!("*{id}")]));
+        kept.extend(ids.into_iter().flat_map(|id| ["-k".to_owned(), id]));
         return Some(kept);
     }
     let at = module_at(args, "doctest")?;
@@ -835,15 +883,6 @@ fn is_plain_python(command: &str) -> bool {
     matches!(command, "python" | "python3")
 }
 
-/// An executable the host runs as an interpreter of its own (`python`, `python3`, `python3.12`).
-fn is_python_executable(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let version = name.strip_prefix("python3").or_else(|| (name == "python").then_some(""));
-    version.is_some_and(|v| {
-        v.is_empty() || v.strip_prefix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    })
-}
-
 /// The Interpreter field's value: `""` (Project default), an interpreter's path, or
 /// [`CUSTOM_INTERPRETER`]. The command is what runs; `interpreter` only records a choice the command
 /// cannot tell, so configurations made before the field open with the choice their command means.
@@ -856,7 +895,7 @@ pub fn interpreter_choice(params: &crate::runtypes::Params) -> String {
     if command.is_empty() || is_plain_python(command) {
         return String::new();
     }
-    if command.starts_with('/') && is_python_executable(command) {
+    if Path::new(command).is_absolute() && ide_sdk::apply::is_python_command(command) {
         command.to_owned()
     } else {
         CUSTOM_INTERPRETER.to_owned()
@@ -936,10 +975,15 @@ pub async fn interpreter_options(
 /// Applies the debugger settings to a debugpy launch: Just My Code (`skipLibraryCode`), attaching to
 /// subprocesses and gevent. A Flask server runs without Werkzeug's in-browser debugger (it would catch
 /// exceptions first) and, without subprocess attach, without its reloader (whose child process serves
-/// the requests); uvicorn likewise drops `--reload`. Other adapters are left alone.
+/// the requests); uvicorn likewise drops `--reload`. java-debug takes the Stepping filters, js-debug
+/// skips Node's internals and `node_modules` with Do not step into library code. Other adapters are
+/// left alone.
 pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSettings) {
-    if launch.adapter != "debugpy" {
-        return;
+    match launch.adapter.as_str() {
+        crate::javadebug::JAVA_ADAPTER => return crate::javadebug::apply_step_filters(launch, &settings.stepping),
+        "js-debug" => return skip_library_files(launch, settings.skip_library_code),
+        "debugpy" => {}
+        _ => return,
     }
     let mut extra = match launch.extra_json.as_deref().map(serde_json::from_str::<serde_json::Value>) {
         Some(Ok(serde_json::Value::Object(map))) => map,
@@ -955,12 +999,29 @@ pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSet
     if module == "flask"
         && let Some(run) = launch.args.iter().position(|a| a == "run")
     {
+        // Flask takes the last of `--debugger` / `--no-debugger` (`--reload` / `--no-reload`).
+        let on = |a: &String| a == "--debugger" || (!attach && a == "--reload");
+        let kept: Vec<String> = launch.args.drain(run + 1..).filter(|a| !on(a)).collect();
+        launch.args.extend(kept);
         let off = ["--no-debugger"].into_iter().chain((!attach).then_some("--no-reload"));
         let missing: Vec<String> = off.filter(|a| !launch.args.iter().any(|x| x == a)).map(str::to_owned).collect();
         launch.args.splice(run + 1..run + 1, missing);
     } else if module == "uvicorn" && !attach {
         launch.args.retain(|a| a != "--reload");
     }
+    launch.extra_json = Some(serde_json::Value::Object(extra).to_string());
+}
+
+/// js-debug's `skipFiles` with Node's internals and the installed packages, unless the launch names its own.
+fn skip_library_files(launch: &mut LaunchConfig, skip: bool) {
+    let mut extra = match launch.extra_json.as_deref().map(serde_json::from_str::<serde_json::Value>) {
+        Some(Ok(serde_json::Value::Object(map))) => map,
+        _ => serde_json::Map::new(),
+    };
+    if !skip || extra.contains_key("skipFiles") {
+        return;
+    }
+    extra.insert("skipFiles".into(), serde_json::json!(["<node_internals>/**", "**/node_modules/**"]));
     launch.extra_json = Some(serde_json::Value::Object(extra).to_string());
 }
 
@@ -1041,11 +1102,14 @@ pub async fn references(
     pos: ide_core::Pos,
     include_declaration: bool,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
-    let fixture = ops::nav::nav_pytest_fixture_usages(host, window, doc, pos, ide_core::RequestId::next()).await;
-    if let Ok(Some(found)) = fixture {
-        let declaration = include_declaration.then_some(found.definition);
-        let locations = declaration.into_iter().chain(found.usages).collect();
-        return Ok(ide_lsp::types::References { locations, ..Default::default() });
+    match ops::nav::nav_pytest_fixture_usages(host, window, doc, pos, id).await {
+        Ok(Some(found)) => {
+            let declaration = include_declaration.then_some(found.definition);
+            let locations = declaration.into_iter().chain(found.usages).collect();
+            return Ok(ide_lsp::types::References { locations, ..Default::default() });
+        }
+        Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Err(e),
+        _ => {}
     }
     crate::hints::references(host, window, id, doc, pos, include_declaration).await
 }
@@ -1243,6 +1307,50 @@ mod tests {
         assert_eq!(c.cwd.unwrap().0, Path::new("/p/src"));
     }
 
+    #[test]
+    fn a_unittest_test_outside_the_project_runs_as_a_module_of_its_folder() {
+        let unittest =
+            "import unittest\n\nclass StockTest(unittest.TestCase):\n    def test_take(self):\n        pass\n";
+        let found = targets(unittest);
+        let file = Path::new("/elsewhere/checks/test_stock.py");
+        let c = target_config(&found[1], file, "/elsewhere/checks/test_stock.py", unittest).unwrap();
+        assert_eq!(c.args, ["-m", "unittest", "test_stock.StockTest.test_take"]);
+        assert_eq!(c.cwd.as_ref().unwrap().0, Path::new("/elsewhere/checks"));
+        let pytest = with_test_runner(c, "pytest");
+        let back = with_test_runner(pytest, "unittest");
+        assert_eq!(back.args, ["-m", "unittest", "test_stock.StockTest.test_take"]);
+    }
+
+    #[test]
+    fn a_unittest_class_through_a_project_base_keeps_its_targets() {
+        let text = "import unittest\n\nclass Base(unittest.TestCase):\n    pass\n\nclass Orders(Base):\n    def test_total(self):\n        pass\n";
+        let found = targets(text);
+        assert_eq!(
+            summary(&found),
+            [
+                (2, Kind::Suite, "Base".into()),
+                (5, Kind::Suite, "Orders".into()),
+                (6, Kind::Test, "Orders::test_total".into())
+            ]
+        );
+        let c = target_config(&found[2], Path::new("/p/test_orders.py"), "test_orders.py", text).unwrap();
+        assert_eq!(c.args, ["-m", "unittest", "test_orders.Orders.test_total"]);
+    }
+
+    #[test]
+    fn a_main_guard_with_a_trailing_comment_is_a_target() {
+        let found = targets("if __name__ == \"__main__\":  # pragma: no cover\n    main()\n");
+        assert_eq!(summary(&found), [(0, Kind::Main, "".into())]);
+        assert!(!is_main_guard("if __name__ == '__main__' or x:"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_interpreter_path_is_an_interpreter_choice() {
+        let params: crate::runtypes::Params = [("command".to_owned(), r"C:\Python312\python.exe".to_owned())].into();
+        assert_eq!(interpreter_choice(&params), r"C:\Python312\python.exe");
+    }
+
     fn pytest_config(command: &str, args: &[&str]) -> RunConfig {
         RunConfig {
             id: "t".into(),
@@ -1312,6 +1420,23 @@ mod tests {
     }
 
     #[test]
+    fn a_gutter_target_covers_the_results_of_its_own_file_only() {
+        let leaf = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let target = leaf(&["TestAPI", "test_fetch"]);
+        let private = leaf(&["tests/test_private.py", "TestAPI", "test_fetch", "[bad]"]);
+        assert!(!result_of_target(&private, "tests/test_public.py", &target));
+        assert!(result_of_target(&private, "tests/test_private.py", &target));
+        assert!(result_of_target(&private, "tests/test_private.py", &leaf(&["TestAPI"])));
+        assert!(!result_of_target(&private, "tests/test_private.py", &leaf(&["test_fetch"])));
+        let from_tests = leaf(&["test_public.py", "TestAPI", "test_fetch"]);
+        assert!(result_of_target(&from_tests, "tests/test_public.py", &target), "a run from the tests folder");
+        let record = leaf(&["tests.test_public", "TestAPI", "test_fetch"]);
+        assert!(result_of_target(&record, "tests/test_public.py", &target));
+        assert!(!result_of_target(&record, "tests/test_private.py", &target));
+        assert!(result_of_target(&leaf(&["test_public", "TestAPI", "test_fetch"]), "tests/test_public.py", &target));
+    }
+
+    #[test]
     fn unittest_and_doctest_runs_go_through_the_reporters() {
         let c = with_reporter(pytest_config("python3", &["-m", "unittest", "discover", "-s", "tests"]));
         assert_eq!(c.args[0], "-c");
@@ -1350,6 +1475,42 @@ mod tests {
         let mut saved = pytest_config("/opt/b/bin/python", &["app.py"]);
         saved.detected = true;
         assert_eq!(with_project_interpreter(&host, "w", saved.clone()).await, saved);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_find_usages_cancels_its_fixture_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("proj");
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        let conftest = "import pytest\n\n\n@pytest.fixture\ndef tasks():\n    return []\n";
+        std::fs::write(root.join("tests/conftest.py"), conftest).unwrap();
+        std::fs::write(root.join("tests/test_a.py"), "def test_a(tasks):\n    assert tasks == []\n").unwrap();
+        let host = std::sync::Arc::new(ide_host::Host::new(ide_host::HostConfig {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            local_data_dir: dir.path().join("data"),
+            languages: std::sync::Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
+            syntax: Default::default(),
+            sink_for: Box::new(|_| std::sync::Arc::new(ide_core::NullSink)),
+            owner: |w| w,
+            runtime: tokio::runtime::Handle::current(),
+            project_environment: false,
+        }));
+        host.trust.decide(&root, true, false).unwrap();
+        ops::project::open(&host, "w", &root).await.unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !ops::nav::index_status(&host, "w").is_ok_and(|s| !s.indexing && s.files > 0) {
+            assert!(std::time::Instant::now() < deadline, "indexing timed out");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let doc = ops::doc::doc_open(&host, "w", root.join("tests/conftest.py")).await.unwrap().id;
+        let at = ide_core::Pos { line: 4, col: 4 };
+        let found = references(&host, "w", ide_core::RequestId::next(), doc, at, true).await.unwrap();
+        assert_eq!(found.locations.len(), 2, "the definition and test_a's parameter");
+        let id = ide_core::RequestId::next();
+        host.cancel_request(id);
+        let cancelled = references(&host, "w", id, doc, at, true).await;
+        assert!(cancelled.is_err_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled), "the scan stops");
     }
 
     #[test]
@@ -1407,7 +1568,7 @@ mod tests {
         let rerun = rerun_args(&args(&["-m", "unittest", "discover", "-k", "old"]), &failed).unwrap();
         assert_eq!(
             rerun,
-            args(&["-m", "unittest", "discover", "-k", "*tests.test_a.ATest.test_x", "-k", "*tests.test_b.*"])
+            args(&["-m", "unittest", "discover", "-k", "[t*]ests.test_a.ATest.test_x", "-k", "tests.test_b.*"])
         );
 
         let docs = [
@@ -1420,6 +1581,20 @@ mod tests {
             rerun_args(&args(&["-m", "doctest", "-o", "ELLIPSIS", "-v", "shop/money.py", "calc.py"]), &docs).unwrap();
         assert_eq!(rerun, args(&["-m", "doctest", "-o", "ELLIPSIS", "-v", "shop/money.py", "calc.py::double"]));
         assert_eq!(rerun_args(&args(&["-m", "pytest"]), &docs), None);
+    }
+
+    #[test]
+    fn a_unittest_rerun_runs_only_the_failed_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let case =
+            "import unittest\n\nclass C(unittest.TestCase):\n    def test_x(self):\n        print('ran', __name__)\n";
+        std::fs::write(dir.path().join("test_api.py"), case).unwrap();
+        std::fs::write(dir.path().join("test_other_test_api.py"), case).unwrap();
+        let failed = ["test_api".to_owned(), "C".to_owned(), "test_x".to_owned()];
+        let args = rerun_args(&["-m".to_owned(), "unittest".to_owned()], &[&failed.to_vec()]).unwrap();
+        let out = std::process::Command::new("python3").args(&args).current_dir(dir.path()).output().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert!(out.contains("ran test_api\n") && !out.contains("test_other_test_api"), "{args:?}: {out}");
     }
 
     fn debugpy(module: Option<&str>, args: &[&str]) -> LaunchConfig {
@@ -1466,7 +1641,14 @@ mod tests {
         apply_debugger_settings(&mut uvicorn, &settings);
         assert_eq!(uvicorn.args, ["main:app"]);
 
+        let mut flask = debugpy(Some("flask"), &["run", "--reload", "--debugger", "--port", "5001"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["run", "--no-debugger", "--no-reload", "--port", "5001"], "the IDE's choice wins");
+
         settings.python.attach_subprocess = true;
+        let mut flask = debugpy(Some("flask"), &["run", "--reload", "--debugger"]);
+        apply_debugger_settings(&mut flask, &settings);
+        assert_eq!(flask.args, ["run", "--no-debugger", "--reload"]);
         let mut flask = debugpy(Some("flask"), &["run", "--no-debugger"]);
         apply_debugger_settings(&mut flask, &settings);
         assert_eq!(flask.args, ["run", "--no-debugger"], "the reloader stays and no flag is doubled");

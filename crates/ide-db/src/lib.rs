@@ -23,6 +23,7 @@ pub mod source;
 pub mod split;
 pub mod sql;
 pub mod tools;
+pub mod unsafe_sql;
 mod watch;
 pub use watch::SourcesWatch;
 pub mod workspace;

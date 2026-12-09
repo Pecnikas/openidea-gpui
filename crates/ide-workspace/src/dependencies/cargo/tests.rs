@@ -152,7 +152,7 @@ fn spot_at(text: &str) -> Option<(CompletionContext, String)> {
 
 #[test]
 fn completion_finds_names_versions_and_features_of_dependency_tables() {
-    let name = |prefix: &str| CompletionContext::Name { prefix: prefix.into() };
+    let name = |prefix: &str| CompletionContext::Name { prefix: prefix.into(), assigned: false };
     let version = |package: &str| CompletionContext::Version { package: package.into() };
     let feature = |package: &str, requirement: &str| CompletionContext::Feature {
         package: package.into(),
@@ -199,6 +199,37 @@ fn completion_finds_names_versions_and_features_of_dependency_tables() {
         let after = format!("{head}[dependencies.int]\nversion = \"1|\"\n{source}\n");
         assert_eq!(spot_at(&after), None, "{source}");
     }
+}
+
+#[test]
+fn a_subtable_s_keys_below_the_caret_count() {
+    let feature = |package: &str, requirement: &str| CompletionContext::Feature {
+        package: package.into(),
+        requirement: requirement.into(),
+    };
+    let head = "[package]\nname = \"app\"\n\n";
+    assert_eq!(
+        spot_at(&format!("{head}[dependencies.foo]\nfeatures = [\"|\"]\nversion = \"=1.0.0\"\n")),
+        Some((feature("foo", "=1.0.0"), "".into()))
+    );
+    assert_eq!(
+        spot_at(&format!(
+            "{head}[dependencies.foo]\nfeatures = [\"|\"]\nversion = \"1\"\npackage = \"bar\"\n[x]\npackage = \"z\"\n"
+        )),
+        Some((feature("bar", "1"), "".into()))
+    );
+}
+
+#[test]
+fn a_name_completed_before_an_existing_value_keeps_it() {
+    let head = "[package]\nname = \"app\"\n\n[dependencies]\n";
+    let name = |prefix: &str, assigned: bool| CompletionContext::Name { prefix: prefix.into(), assigned };
+    assert_eq!(
+        spot_at(&format!("{head}serd| = {{ version = \"1\", features = [\"derive\"] }}\n")),
+        Some((name("serd", true), "serd".into()))
+    );
+    assert_eq!(spot_at(&format!("{head}se|rd.workspace = true\n")), Some((name("se", true), "serd".into())));
+    assert_eq!(spot_at(&format!("{head}serd|\n")), Some((name("serd", false), "serd".into())));
 }
 
 #[test]

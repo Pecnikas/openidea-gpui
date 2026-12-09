@@ -10,6 +10,8 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::RequestId;
+use ide_db::split::SqlStatement;
+use ide_db::unsafe_sql::unsafe_statement;
 use ide_db::{CellValue, DataSource, DbDriver, DbRowEdit, QueryResult, TableInfo, TablePage};
 use ide_host::ops::{self, db::StatementOutcome};
 use std::collections::{HashMap, HashSet};
@@ -325,7 +327,11 @@ pub struct Console {
     pub running: bool,
     grid: Entity<Grid>,
     result: Option<QueryResult>,
+    /// The statement `result` came from: Export reads the cells it shows cut short again from it.
+    result_statement: Option<SqlStatement>,
     focus: FocusHandle,
+    /// Statements held back until the user confirms the unsafe one, and why it is unsafe.
+    pending: Option<(Vec<SqlStatement>, String)>,
 }
 
 impl Console {
@@ -348,7 +354,9 @@ impl Console {
             running: false,
             grid,
             result: None,
+            result_statement: None,
             focus: cx.focus_handle(),
+            pending: None,
         }
     }
 
@@ -364,6 +372,11 @@ impl Console {
         self.result.as_ref()
     }
 
+    /// Whether the console holds SQL that would be lost with it.
+    pub fn has_text(&self, cx: &App) -> bool {
+        !self.editor.read(cx).value().trim().is_empty()
+    }
+
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.update(cx, |e, cx| e.set_value(text.to_owned(), window, cx));
     }
@@ -372,7 +385,8 @@ impl Console {
         self.editor.update(cx, |e, cx| e.focus(window, cx));
     }
 
-    /// Execute: the selected statements, or the one at the caret; nothing runs when they hold no statement.
+    /// Execute: the selected statements, or the one at the caret; nothing runs when they hold no statement. A
+    /// statement that changes a whole table (a DELETE without WHERE, a TRUNCATE, …) waits for a confirmation.
     pub fn execute(&mut self, cx: &mut Context<Self>) {
         if self.running {
             return;
@@ -382,15 +396,54 @@ impl Console {
         let (range, _) = editor.selections().into_iter().next().unwrap_or((0..0, false));
         let (from, to) = (utf16(&text, range.start), utf16(&text, range.end));
         let id = self.source.id.clone();
+        self.running = true;
+        (self.error, self.pending) = (None, None);
+        cx.notify();
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { ops::db::db_statements(&host, &w, id, text, from, to) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.running = false;
+                match result {
+                    Ok(statements) if statements.is_empty() => {}
+                    Ok(statements) => match statements.iter().find_map(|s| unsafe_statement(&s.text)) {
+                        Some(why) => this.pending = Some((statements, why)),
+                        None => this.run(statements, cx),
+                    },
+                    Err(e) => this.error = Some(e.message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The reason the statements wait for a confirmation, if they do.
+    pub fn unsafe_warning(&self) -> Option<&str> {
+        self.pending.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// Runs the statements that waited for a confirmation.
+    pub fn confirm_unsafe(&mut self, cx: &mut Context<Self>) {
+        if let Some((statements, _)) = self.pending.take() {
+            self.run(statements, cx);
+        }
+    }
+
+    pub fn cancel_unsafe(&mut self, cx: &mut Context<Self>) {
+        self.pending = None;
+        cx.notify();
+    }
+
+    fn run(&mut self, statements: Vec<SqlStatement>, cx: &mut Context<Self>) {
+        let id = self.source.id.clone();
         let console = console_key(&id);
         self.running = true;
-        self.error = None;
         cx.notify();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let statements = ops::db::db_statements(&host, &w, id.clone(), text, from, to)?;
-            if statements.is_empty() {
-                return Ok(Vec::new());
-            }
             ops::db::db_execute(
                 &host,
                 &w,
@@ -412,10 +465,11 @@ impl Console {
                 this.running = false;
                 match result {
                     Ok(outcomes) => {
-                        let last =
-                            outcomes.iter().rev().find_map(|o| o.result.as_ref().filter(|r| !r.columns.is_empty()));
-                        if let Some(r) = last {
-                            this.result = Some(r.clone());
+                        let last = outcomes.iter().rev().find_map(|o| {
+                            o.result.as_ref().filter(|r| !r.columns.is_empty()).map(|r| (r, &o.statement))
+                        });
+                        if let Some((r, statement)) = last {
+                            (this.result, this.result_statement) = (Some(r.clone()), Some(statement.clone()));
                             this.grid.update(cx, |g, cx| g.set(Some(r), cx));
                         }
                         this.outcomes = outcomes;
@@ -427,6 +481,86 @@ impl Console {
             .ok();
         })
         .detach();
+    }
+
+    /// Export to CSV: the rows shown, with every cell whole (cells shown cut short are read again first). When the
+    /// result has more rows than were fetched, the suggested file name says which rows the file holds.
+    pub fn export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(result), Some(statement)) = (self.result.clone(), self.result_statement.clone()) else { return };
+        let name = if result.has_more {
+            format!("result (rows 1-{}).csv", result.rows.len())
+        } else {
+            "result.csv".to_owned()
+        };
+        let task = self.complete_rows(result, statement, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(r) => {
+                    let columns: Vec<String> = r.columns.iter().map(|c| c.name.clone()).collect();
+                    export(to_csv(&columns, &r.rows), name, window, cx)
+                }
+                Err(e) => {
+                    this.error = Some(format!("Export failed: {}", e.message));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `result` with the cells it lists as cut short replaced by their whole values.
+    pub fn complete_rows(
+        &self,
+        mut result: QueryResult,
+        statement: SqlStatement,
+        cx: &App,
+    ) -> Task<ide_core::IdeResult<QueryResult>> {
+        if result.truncated.is_empty() {
+            return Task::ready(Ok(result));
+        }
+        let id = self.source.id.clone();
+        let console = console_key(&id);
+        self.backend.call_trusted(cx, move |host, w| async move {
+            let rows: std::collections::BTreeSet<u32> = result.truncated.iter().map(|t| t.row).collect();
+            for row in rows {
+                let whole = ops::db::db_result_row(
+                    &host,
+                    &w,
+                    RequestId::next(),
+                    id.clone(),
+                    statement.clone(),
+                    row,
+                    None,
+                    Some(console.clone()),
+                    None,
+                )
+                .await?;
+                let (Some(cells), Some(target)) = (whole.rows.into_iter().next(), result.rows.get_mut(row as usize))
+                else {
+                    return Err(ide_core::IdeError::invalid("The result changed since it was shown; run it again"));
+                };
+                for cell in result.truncated.iter().filter(|t| t.row == row) {
+                    let column = cell.column as usize;
+                    match (cells.get(column), target.get_mut(column)) {
+                        (Some(Some(value)), Some(slot)) if cell.is_whole(value) => *slot = Some(value.clone()),
+                        _ => {
+                            return Err(ide_core::IdeError::invalid(
+                                "The result changed since it was shown; run it again",
+                            ));
+                        }
+                    }
+                }
+            }
+            result.truncated.clear();
+            Ok(result)
+        })
+    }
+
+    /// The statement the shown result came from.
+    pub fn result_statement(&self) -> Option<&SqlStatement> {
+        self.result_statement.as_ref()
     }
 
     pub fn csv(&self) -> Option<String> {
@@ -471,11 +605,7 @@ impl Render for Console {
                     .ghost()
                     .label("Export to CSV\u{2026}")
                     .disabled(self.result.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(csv) = this.csv() {
-                            export(csv, "result.csv".into(), window, cx);
-                        }
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),
             );
         let messages = div()
             .debug_selector(|| "db-console-output".into())
@@ -487,6 +617,30 @@ impl Render for Console {
             .font_family(theme::CODE_FONT)
             .text_size(metrics::fs_small())
             .when_some(self.error.clone(), |d, e| d.child(div().text_color(p.danger).child(e)))
+            .when_some(self.unsafe_warning().map(str::to_owned), |d, why| {
+                d.child(
+                    div()
+                        .debug_selector(|| "db-console-unsafe".into())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().text_color(p.warning).child(why))
+                        .child(
+                            Button::new("db-console-unsafe-run")
+                                .small()
+                                .danger()
+                                .label("Execute")
+                                .on_click(cx.listener(|this, _, _, cx| this.confirm_unsafe(cx))),
+                        )
+                        .child(
+                            Button::new("db-console-unsafe-cancel")
+                                .small()
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_unsafe(cx))),
+                        ),
+                )
+            })
             .children(self.outcomes.iter().map(|o| {
                 let first = o.statement.text.lines().next().unwrap_or_default().to_owned();
                 div().flex().flex_row().gap_2().child(div().text_color(p.fg_secondary).child(first)).child(
@@ -702,6 +856,8 @@ pub struct DatabasePanel {
     pub selected: Option<Node>,
     pub error: Option<String>,
     loaded: bool,
+    /// Bumped by [`Self::reset`]: an answer to a request of the previous project is dropped.
+    generation: u64,
     focus: FocusHandle,
 }
 
@@ -717,6 +873,7 @@ impl DatabasePanel {
             selected: None,
             error: None,
             loaded: false,
+            generation: 0,
             focus: cx.focus_handle(),
         }
     }
@@ -727,8 +884,8 @@ impl DatabasePanel {
 
     /// A new project: nothing of the previous one stays, the sources are read again.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
-        let focus = self.focus.clone();
-        *self = Self { focus, ..Self::new(self.backend.clone(), cx) };
+        let (focus, generation) = (self.focus.clone(), self.generation + 1);
+        *self = Self { focus, generation, ..Self::new(self.backend.clone(), cx) };
         cx.notify();
     }
 
@@ -736,9 +893,13 @@ impl DatabasePanel {
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.loaded = true;
         let task = self.backend.call(cx, |host, w| async move { ops::db::db_sources(&host, &w) });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
                 match result {
                     Ok(sources) => this.sources = sources,
                     Err(e) => this.error = Some(e.message),
@@ -760,9 +921,11 @@ impl DatabasePanel {
             ops::db::db_save_sources(&host, &w, sources.clone()).await?;
             Ok((sources, source))
         });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
+                _ if this.generation != generation => {}
                 Ok((sources, source)) => {
                     this.sources = sources;
                     this.selected = Some(Node::Source(source.id.clone()));
@@ -861,9 +1024,13 @@ impl DatabasePanel {
             ops::db::db_connect(&host, &w, key.clone()).await?;
             ops::db::db_schemas(&host, &w, key).await
         });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
                 match result {
                     Ok(schemas) => {
                         this.connected.insert(id.clone());
@@ -890,9 +1057,13 @@ impl DatabasePanel {
         let (key, s) = (id.clone(), schema.clone());
         let task =
             self.backend.call_trusted(cx, move |host, w| async move { ops::db::db_tables(&host, &w, key, s).await });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
                 match result {
                     Ok(tables) => {
                         this.tables.insert((id, schema), tables);

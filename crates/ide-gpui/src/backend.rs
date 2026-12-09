@@ -127,6 +127,8 @@ pub struct Core {
     labels: Mutex<BTreeSet<Arc<str>>>,
     /// A quit that waits for the host is under way: the app-quit hook must not repeat it.
     quitting: AtomicBool,
+    /// Serves the credential prompts of `ssh` and `git` (`IdeEvent::Askpass`); `None` when it could not start.
+    askpass: Option<ide_ssh::askpass::AskpassServer>,
 }
 
 impl Core {
@@ -167,6 +169,35 @@ impl Core {
             done.send(()).ok();
         });
         finished.await.ok();
+    }
+}
+
+/// Serves the credential prompts of `ssh` and `git` to every window (the active one shows them) and points `git`'s
+/// askpass at the app.
+fn start_askpass(tx: UnboundedSender<Tagged>) -> Option<ide_ssh::askpass::AskpassServer> {
+    let exe = std::env::current_exe().ok()?;
+    let on_prompt = Arc::new(move |p: ide_ssh::askpass::AskpassPrompt| {
+        let remember = ide_ssh::askpass::remembers(&p.prompt);
+        let event = IdeEvent::Askpass { id: p.id, prompt: p.prompt, kind: p.kind, remember };
+        tx.unbounded_send((EVERY_WINDOW.into(), BackendEvent::Ide(event))).ok();
+    });
+    match ide_ssh::askpass::AskpassServer::start(exe, on_prompt) {
+        Ok(server) => {
+            ide_vcs::set_git_command_observer(
+                ide_ssh::askpass::COMMAND_ENV,
+                Arc::new(|id, success, stderr| {
+                    if let Some(store) = ide_ssh::git_creds::get() {
+                        store.command_finished(id, success, stderr);
+                    }
+                }),
+            );
+            ide_vcs::set_askpass_env(server.env());
+            Some(server)
+        }
+        Err(e) => {
+            tracing::warn!("askpass unavailable: {}", e.message);
+            None
+        }
     }
 }
 
@@ -268,11 +299,13 @@ async fn watch_settings(core: Arc<Core>, label: Arc<str>, tx: UnboundedSender<Ta
 }
 
 /// Whether a hand edit changed what the language servers are sent as settings: JSON Schema mappings,
-/// Compose file overrides and per-server settings (`ide_host::ops::project::settings_set` does the same).
+/// Compose file overrides, per-server settings and gopls' Go settings (`ide_host::ops::project::settings_set`
+/// does the same).
 pub fn servers_follow(before: &ide_core::settings::Settings, after: &ide_core::settings::Settings) -> bool {
     before.json_schemas != after.json_schemas
         || before.files.compose_file_overrides != after.files.compose_file_overrides
         || before.language_servers != after.language_servers
+        || before.languages.go != after.languages.go
 }
 
 /// A settings file that is missing is fine (defaults); an empty or unparsable one is not.
@@ -333,8 +366,17 @@ impl Backend {
                 None
             }
         };
-        let core =
-            Arc::new(Core { host, plugins, runtime, labels: Mutex::default(), quitting: AtomicBool::new(false) });
+        // Saved git HTTPS credentials: askpass answers them without asking.
+        ide_ssh::git_creds::init(dirs.data.join("git-credentials.json"));
+        let askpass = start_askpass(tx.clone());
+        let core = Arc::new(Core {
+            host,
+            plugins,
+            runtime,
+            labels: Mutex::default(),
+            quitting: AtomicBool::new(false),
+            askpass,
+        });
         let routes: Rc<RefCell<HashMap<Arc<str>, WeakEntity<Events>>>> = Rc::default();
         let router = routes.clone();
         cx.spawn(async move |cx| {
@@ -432,16 +474,37 @@ impl Backend {
         Some(ide_host::ops::project::settings_get_global(&shared.core.host))
     }
 
-    /// The hard wrap column of `language`: its Code Style override, else the general one.
-    pub fn hard_wrap_at(cx: &App, language: &str) -> u32 {
-        let Some(shared) = cx.try_global::<Shared>() else { return crate::deco_ui::MARGIN_COLUMN as u32 };
-        let style = ide_host::ops::project::settings_get_global(&shared.core.host).editor.code_style;
+    /// The effective settings of the window's project, the user settings without one. Unlike
+    /// `settings_get` it leaves the proxy password out: that read goes to the OS credential store.
+    pub fn effective(&self) -> ide_core::settings::Settings {
+        effective_settings(&self.host, &self.window)
+    }
+
+    /// The hard wrap column of `language` in `settings`: its Code Style override, else the general one.
+    pub fn hard_wrap_of(settings: &ide_core::settings::Settings, language: &str) -> u32 {
+        let style = &settings.editor.code_style;
         style.languages.get(language).and_then(|l| l.hard_wrap_at).filter(|n| *n > 0).unwrap_or(style.hard_wrap_at)
     }
 
     /// Raises an event for this window the way the host's sink does.
     pub fn emit(&self, event: IdeEvent) {
         self.tx.unbounded_send((self.window.clone(), BackendEvent::Ide(event))).ok();
+    }
+
+    /// Answers the credential prompt `id` (`None`: cancelled); every window drops it. svn's own prompts share the
+    /// dialog with those of `ssh` and `git`.
+    pub fn answer_askpass(&self, id: u64, answer: Option<String>, remember: bool) {
+        if !ide_host::svn::answer_prompt(id, answer.clone())
+            && let Some(server) = &self.core.askpass
+        {
+            server.answer(id, answer, remember);
+        }
+        self.tx.unbounded_send((EVERY_WINDOW.into(), BackendEvent::Ide(IdeEvent::AskpassDone { id }))).ok();
+    }
+
+    /// The environment that routes the prompts of `ssh` and `git` to the app (empty without the askpass server).
+    pub fn askpass_env(&self) -> Vec<(String, String)> {
+        self.core.askpass.as_ref().map(|s| s.env()).unwrap_or_default()
     }
 
     /// The window is gone: stops its project (terminals, runs, debug sessions, language servers).
@@ -599,4 +662,9 @@ mod adopt_old_dir_tests {
         assert_eq!(std::fs::read_to_string(old.join("a")).unwrap(), "x");
         assert!(!new.exists());
     }
+}
+
+/// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.
+pub fn effective_settings(host: &Host, window: &str) -> ide_core::settings::Settings {
+    host.project(window).map(|p| p.settings.effective()).unwrap_or_else(|_| host.global_settings.effective())
 }

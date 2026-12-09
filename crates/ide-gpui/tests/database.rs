@@ -194,15 +194,15 @@ fn adding_a_source_keeps_the_sources_the_project_has_now(cx: &mut TestAppContext
     let stale = ide_gpui::db::sqlite_source(&rig.project().join("a.db"), &[]);
     panel.update(&mut rig.cx, |p, _| p.sources = vec![stale.clone()]);
     let current = ide_gpui::db::sqlite_source(&rig.project().join("b.db"), &[]);
-    futures::executor::block_on(ide_host::ops::db::db_save_sources(&backend.host, &backend.window, vec![current])).unwrap();
+    futures::executor::block_on(ide_host::ops::db::db_save_sources(&backend.host, &backend.window, vec![current]))
+        .unwrap();
     let added = rig.project().join("c.db");
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.add_sqlite(added, cx)));
     let (host, window) = (backend.host.clone(), backend.window.clone());
     rig.until("the save", |_| {
         ide_host::ops::db::db_sources(&host, &window).is_ok_and(|s| s.iter().any(|s| s.name == "c.db"))
     });
-    let names: Vec<_> =
-        ide_host::ops::db::db_sources(&host, &window).unwrap().into_iter().map(|s| s.name).collect();
+    let names: Vec<_> = ide_host::ops::db::db_sources(&host, &window).unwrap().into_iter().map(|s| s.name).collect();
     assert_eq!(names, ["b.db", "c.db"]);
 }
 
@@ -223,4 +223,122 @@ fn a_project_change_clears_the_sources_and_closes_the_consoles(cx: &mut TestAppC
     assert!(panel.read_with(&rig.cx, |p, _| p.sources.is_empty() && p.connected.is_empty()));
     let keys = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra_keys());
     assert!(keys.iter().all(|k| !k.starts_with("db-")), "{keys:?}");
+}
+
+#[gpui_kit::test]
+fn a_delete_without_where_waits_for_a_confirmation(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("app.db", b"")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let console = console_on(&mut rig, &panel);
+    run(&mut rig, &console, "create table people(id integer primary key)");
+    run(&mut rig, &console, "insert into people values (1), (2)");
+    run(&mut rig, &console, "delete from people");
+    let warning = console.read_with(&rig.cx, |c, _| c.unsafe_warning().map(str::to_owned));
+    assert!(warning.as_deref().is_some_and(|w| w.contains("without 'where'")), "{warning:?}");
+    assert!(on_screen(&mut rig, "db-console-unsafe"));
+    rig.cx.update(|_, cx| console.update(cx, |c, cx| c.cancel_unsafe(cx)));
+    run(&mut rig, &console, "select count(*) as n from people");
+    let n = console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows[0][0].clone()));
+    assert_eq!(n, Some(Some("2".into())), "nothing was deleted");
+
+    run(&mut rig, &console, "delete from people");
+    rig.cx.update(|_, cx| console.update(cx, |c, cx| c.confirm_unsafe(cx)));
+    let c = console.clone();
+    rig.until("the delete", |cx| c.read_with(cx, |c, _| !c.running));
+    run(&mut rig, &console, "select count(*) as n from people");
+    let n = console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows[0][0].clone()));
+    assert_eq!(n, Some(Some("0".into())), "the confirmed delete ran");
+}
+
+#[gpui_kit::test]
+fn export_writes_a_long_value_whole_not_the_prefix_the_grid_shows(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("app.db", b"")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let console = console_on(&mut rig, &panel);
+    let long = "x".repeat(3000);
+    run(&mut rig, &console, "create table notes(id integer primary key, body text)");
+    run(&mut rig, &console, &format!("insert into notes values (1, 'short'), (2, '{long}')"));
+    run(&mut rig, &console, "select id, body from notes order by id");
+    let shown = console.read_with(&rig.cx, |c, _| c.result().cloned()).expect("a result");
+    assert!(!shown.truncated.is_empty(), "the grid shows the long value cut short");
+    let statement = console.read_with(&rig.cx, |c, _| c.result_statement().cloned()).expect("its statement");
+    let done = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = done.clone();
+    rig.cx.update(|_, cx| {
+        let task = console.read(cx).complete_rows(shown, statement, cx);
+        cx.spawn(async move |_| *slot.lock().unwrap() = Some(task.await)).detach();
+    });
+    rig.until("the rows read again", |_| done.lock().unwrap().is_some());
+    let whole = done.lock().unwrap().take().unwrap().expect("rows read again");
+    assert!(whole.truncated.is_empty());
+    assert_eq!(whole.rows[1][1].as_deref(), Some(long.as_str()));
+    let csv = ide_gpui::db::to_csv(&["id".into(), "body".into()], &whole.rows);
+    assert!(csv.contains(&long), "the exported row carries the whole value");
+}
+
+#[gpui_kit::test]
+fn opening_another_project_asks_before_a_console_with_sql_closes(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("app.db", b"")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let console = console_on(&mut rig, &panel);
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.set_text("select 1", window, cx)));
+    let other = rig.dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_project(other.clone(), None, window, cx)));
+    rig.cx.run_until_parked();
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.cx.run_until_parked();
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("project"))));
+    assert_eq!(rig.ws.read_with(&rig.cx, |w, cx| w.consoles_with_sql(cx)), 1, "the console stays");
+
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_project(other.clone(), None, window, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Open Project", window, cx)));
+    rig.until("the other project", |cx| {
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other")))
+    });
+}
+
+#[gpui_kit::test]
+fn sources_read_for_the_previous_project_do_not_land_in_the_next(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("app.db", b"")]);
+    rig.trust();
+    let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let file = rig.project().join("app.db");
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.add_sqlite(file, cx);
+            p.reset(cx);
+        })
+    });
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let saved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    while !saved.load(std::sync::atomic::Ordering::SeqCst) {
+        let (flag, task) = (
+            saved.clone(),
+            rig.cx.update(|_, cx| backend.call(cx, |host, w| async move { ide_host::ops::db::db_sources(&host, &w) })),
+        );
+        rig.cx.update(|_, cx| {
+            cx.spawn(async move |_| {
+                flag.store(task.await.is_ok_and(|s| !s.is_empty()), std::sync::atomic::Ordering::SeqCst)
+            })
+            .detach()
+        });
+        rig.until("the source list", |_| true);
+        for _ in 0..20 {
+            rig.cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    assert!(panel.read_with(&rig.cx, |p, _| p.sources.is_empty() && p.connected.is_empty()));
 }
