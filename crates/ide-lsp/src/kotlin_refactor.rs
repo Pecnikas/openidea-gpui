@@ -255,6 +255,8 @@ impl LspManager {
         files.insert(snap.path.clone(), (Source { text: snap.text.clone(), version: Some(snap.version) }, declaration));
         let mut problems = Vec::new();
         let mut not_calls = 0;
+        // Found by name, a call that does not fit the function's parameters calls another function of that name.
+        let mut others = 0;
         for (path, starts) in uses {
             let entry = match files.entry(path.clone()) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
@@ -281,6 +283,7 @@ impl LspManager {
                 };
                 match ide_language::kotlin_call_edits(text, &call, renamed, &f.params, &params) {
                     Ok(call_edits) => edits.extend(call_edits),
+                    Err(_) if by_name => others += 1,
                     Err(e) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         problems.push(problem(ProblemSeverity::Fatal, format!("{file}:{}: {e}", start.line + 1)));
@@ -301,6 +304,16 @@ impl LspManager {
             problems.push(problem(
                 ProblemSeverity::Warning,
                 format!("{not_calls} uses of {} are not calls (a function reference): they stay as they are", f.name),
+            ));
+        }
+        if others > 0 {
+            problems.push(problem(
+                ProblemSeverity::Warning,
+                format!(
+                    "{others} calls named {} do not fit its parameters, so they call another function: they stay as \
+                     they are",
+                    f.name
+                ),
             ));
         }
         if let Some(warning) = warning {

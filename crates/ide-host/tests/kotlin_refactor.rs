@@ -76,8 +76,10 @@ async fn kotlin_refactorings_change_the_gradle_fixture_and_it_still_compiles() {
         ops::lsp::lsp_change_signature(&host, WINDOW, ide_core::RequestId::next(), doc, pos, info.clone(), false, None)
             .await
             .unwrap();
-    println!("PROBLEMS {:?}", first.problems);
     assert!(first.edit.is_none() && first.confirmation.is_some(), "calls found by name are confirmed first");
+    // `shelf.lend("dune")` in ShelfTest.kt is Shelf's own `lend`: it is left as it is.
+    let others = first.problems.iter().any(|p| p.message.starts_with("2 calls named lend do not fit"));
+    assert!(others, "{:?}", first.problems);
     let done = ops::lsp::lsp_change_signature(
         &host,
         WINDOW,
