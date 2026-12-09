@@ -156,24 +156,11 @@ impl ProviderSpec {
     ) -> Result<Self, String> {
         let is_copilot = is_copilot_provider(&self.id);
         let account = is_copilot.then(|| copilot_github_account(&self.env)).flatten();
-        let explicit_copilot_token =
-            self.env.iter().any(|(name, value)| name == "COPILOT_GITHUB_TOKEN" && !value.is_empty());
         let mut resolved = self.resolve_for_launch_base(cwd, strip_ambient_tokens || account.is_some());
         if let Some(account) = account {
             let token = github_token_for_account(&account)?;
-            // Keep any project-scoped `GH_TOKEN` untouched so `gh` commands inside Copilot's
-            // shell use the project's GitHub account while `COPILOT_GITHUB_TOKEN` bills `account`.
             resolved.env.retain(|(name, _)| !AMBIENT_COPILOT_AUTH_VARS.contains(&name.as_str()));
             resolved.env.push(("COPILOT_GITHUB_TOKEN".into(), token));
-        } else if is_copilot
-            && !strip_ambient_tokens
-            && !explicit_copilot_token
-            && ide_core::project_env::github_token(cwd).is_some()
-            && let Some(default_token) = default_github_token()
-        {
-            // A project-scoped `GH_TOKEN` targets repository/PR commands, not Copilot model
-            // billing: pin `COPILOT_GITHUB_TOKEN` to the user's global `gh` account when present.
-            resolved.env.push(("COPILOT_GITHUB_TOKEN".into(), default_token));
         }
         Ok(resolved)
     }
@@ -448,20 +435,6 @@ fn parse_gh_auth_status_text(text: &str) -> Vec<GhAuthAccount> {
         }
     }
     accounts
-}
-
-fn default_github_token() -> Option<String> {
-    let program = find_gh_executable()?;
-    let mut command = std::process::Command::new(program);
-    ide_core::process::prepare(&mut command);
-    command.args(["auth", "token", "--hostname", "github.com"]).envs(ide_core::process::shell_env());
-    for name in AMBIENT_COPILOT_AUTH_VARS {
-        command.env_remove(name);
-    }
-    let output = command.output().ok().filter(|out| out.status.success())?;
-    let token = String::from_utf8(output.stdout).ok()?;
-    let token = token.trim();
-    (!token.is_empty()).then(|| token.to_owned())
 }
 
 pub(crate) fn prefer_stored_copilot_auth() -> bool {

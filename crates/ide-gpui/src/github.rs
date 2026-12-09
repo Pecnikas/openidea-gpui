@@ -256,9 +256,7 @@ impl Render for AccountsPage {
             }))
             .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(match effective {
                 Some(login) if !configured.is_empty() => {
-                    format!(
-                        "Pull requests and commit checks run as {login}; processes of the project get its GH_TOKEN."
-                    )
+                    format!("Pull requests, commit checks, fetch and push run as {login}.")
                 }
                 Some(login) => format!("Pull requests and commit checks run as gh's active account, {login}."),
                 None => "No account is signed in.".into(),

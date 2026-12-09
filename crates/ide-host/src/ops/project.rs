@@ -594,7 +594,7 @@ pub async fn gh_project_account_status(
 }
 
 /// Sets `vcs.github.account` for `window`'s project (or globally when no project is open),
-/// updates the project's `GH_TOKEN` environment immediately, and returns the updated status.
+/// applies the account to the project's GitHub operations immediately, and returns the updated status.
 #[command(trust = outside_restricted)]
 pub async fn gh_set_project_account(
     host: &Arc<Host>,

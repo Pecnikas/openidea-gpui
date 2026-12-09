@@ -320,6 +320,8 @@ pub(crate) fn command(root: &Path) -> IdeResult<Command> {
     for (k, v) in ASKPASS.read().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env(k, v);
     }
+    // The GitHub account chosen for the project authenticates its fetches and pushes.
+    cmd.envs(ide_core::project_env::git_env(root));
     ide_core::process::prepare(&mut cmd);
     Ok(cmd)
 }

@@ -2,7 +2,7 @@
 //!
 //! Runs on the project host (`Host` locally, `openidea-server` in a remote window) so remote
 //! SSH / WSL / dev-container projects use the remote host's `gh` CLI, repository, and
-//! project-scoped `GH_TOKEN`.
+//! project's chosen account.
 
 use super::{Channel, blocking};
 use crate::Host;

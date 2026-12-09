@@ -39,8 +39,17 @@ fn command(root: &Path, args: &[&str]) -> IdeResult<Command> {
         .env("NO_COLOR", "1")
         .env("CLICOLOR", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
+    project_account(&mut cmd, root);
     tracing::debug!(?args, "gh");
     Ok(cmd)
+}
+
+/// The project's chosen GitHub account (Settings › GitHub) is passed to gh here, for the IDE's own
+/// calls only: processes of the project do not get its token.
+fn project_account(cmd: &mut Command, root: &Path) {
+    if let Some(token) = ide_core::project_env::github_token(root) {
+        cmd.env("GH_TOKEN", token).env_remove("GITHUB_TOKEN");
+    }
 }
 
 fn failure(stderr: &str, stdout: &str) -> IdeError {
@@ -464,5 +473,30 @@ mod tests {
         std::fs::remove_file(&gh).unwrap();
         assert_eq!(ide_core::tool_path::find_gh_in(None, &search, &[]), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ide_gh_calls_of_a_project_run_as_its_chosen_account() {
+        use super::project_account;
+        use std::path::Path;
+        use std::process::Command;
+        let root = Path::new("/openidea-test-gh/project");
+        let env = |cmd: &Command| -> Vec<(String, Option<String>)> {
+            cmd.get_envs()
+                .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+                .collect()
+        };
+        let mut outside = Command::new("gh");
+        project_account(&mut outside, root);
+        assert!(env(&outside).is_empty());
+
+        ide_core::project_env::set_github_account(root, Some("gho_bob".into()), Vec::new());
+        let mut cmd = Command::new("gh");
+        cmd.current_dir(root.join("src"));
+        project_account(&mut cmd, &root.join("src"));
+        let got = env(&cmd);
+        ide_core::project_env::remove_all(root);
+        assert!(got.contains(&("GH_TOKEN".into(), Some("gho_bob".into()))), "{got:?}");
+        assert!(got.contains(&("GITHUB_TOKEN".into(), None)), "{got:?}");
     }
 }
