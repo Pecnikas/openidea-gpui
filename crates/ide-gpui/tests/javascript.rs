@@ -471,6 +471,63 @@ fn a_failing_vitest_test_in_a_ts_file_is_red_in_the_tree_and_the_gutter(cx: &mut
     rig.until("the failed icon", |cx| v.read_with(cx, |v, _| v.decor.marks.run_state(line) == Some(Failed)));
 }
 
+#[gpui_kit::test]
+fn a_jasmine_spec_runs_alone_from_its_line_and_rerun_failed_filters_the_failed_spec(cx: &mut TestAppContext) {
+    if !installed("jasmine-app", "jasmine") {
+        return eprintln!("skipped: no npm, or no Jasmine in fixtures/jasmine-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "jasmine-app");
+    let run = run(&rig);
+    let file = "spec/cartSpec.js";
+    open(&mut rig, file);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let v = view.clone();
+    rig.until("the spec icons", |cx| v.read_with(cx, |v, _| v.decor.marks.run_rows().len() == 8));
+    let text = std::fs::read_to_string(rig.project().join(file)).unwrap();
+    let at = text.find("it(\"rejects").unwrap();
+    let row = text[..at].matches('\n').count() as u32;
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
+    let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
+    assert_eq!(ide_gpui::targets::title(&target), "Run 'cart > addItem > rejects a zero quantity'");
+    rig.cx.simulate_keystrokes("ctrl-shift-r");
+    let r = run.clone();
+    rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
+    let config = run.read_with(&rig.cx, |r, _| r.tab_config(0).cloned().unwrap());
+    assert_eq!(config.command, "npx");
+    assert_eq!(config.args, ["jasmine", file, "--filter=^cart addItem rejects a zero quantity$"]);
+    let panel = tree(&rig, &run, 0);
+    let p = panel.clone();
+    rig.until("the result", |cx| p.read_with(cx, |p, _| p.counts().passed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (1, 0), "only that spec ran: {counts:?}");
+    let v = view.clone();
+    rig.until("the passed icon", |cx| {
+        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testtree::Status::Passed))
+    });
+
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("the failed spec", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let failed = "intentionally fails (set OPENIDEA_FAIL=1)";
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [[file, "cart", failed]]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 4);
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    click(&mut rig, &format!("test-row-{failed}"), 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("Expected 6 to be 7")), "the failure's message: {out:?}");
+    let console = output(&rig, &run);
+    assert!(!console.contains("@@openidea"), "{console}");
+    opens_at(&mut rig, &format!("test-row-{failed}"), file, 24);
+
+    let config = rerun_failed(&mut rig, &run, tab);
+    let filter = r"--filter=^(?:cart intentionally fails \(set OPENIDEA_FAIL=1\))(?: |$)";
+    assert_eq!(config.args, ["run", "test", "--", file, filter]);
+    assert_eq!(tree(&rig, &run, tab).read_with(&rig.cx, |p, _| p.counts().passed), 0, "only the failed spec ran");
+}
+
 fn editor_text(rig: &Rig) -> String {
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     view.read_with(&rig.cx, |v, cx| v.state.read(cx).text().to_string())
