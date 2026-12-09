@@ -348,8 +348,21 @@ impl SettingsStore {
     fn layers(&self) -> Vec<(SettingsScope, PathBuf)> {
         [SettingsScope::Global, SettingsScope::Project]
             .into_iter()
-            .filter_map(|scope| Some((scope, self.file(scope)?.to_path_buf())))
+            .filter_map(|scope| Some((scope, self.readable(scope)?.to_path_buf())))
             .collect()
+    }
+
+    /// The file of `scope` when its settings may be read: a project file that is, or lies in, a link out of the
+    /// project is another file's settings, not the project's.
+    fn readable(&self, scope: SettingsScope) -> Option<&Path> {
+        let file = self.file(scope)?;
+        if scope == SettingsScope::Project
+            && let Err(e) = confine_project_file(file)
+        {
+            tracing::warn!("ignoring the project settings: {}", e.message);
+            return None;
+        }
+        Some(file)
     }
 
     /// The removed built-in theme id (`REMOVED_THEMES`) a settings file still names, if any.
@@ -395,7 +408,7 @@ impl SettingsStore {
     /// Settings defined in `scope`'s file alone (without merging the other layer).
     pub fn layer(&self, scope: SettingsScope) -> Settings {
         let mut merged = defaults_json();
-        if let Some(file) = self.file(scope)
+        if let Some(file) = self.readable(scope)
             && let Some(mut layer) = read_layer(file)
         {
             if scope == SettingsScope::Project {
@@ -1541,12 +1554,15 @@ mod tests {
         let store = SettingsStore::load(&cfg, Some(&proj));
         assert!(store.set(SettingsScope::Project, "editor.tabSize", json!(2)).is_err());
         assert_eq!(theirs(), "[editor]\ntabSize = 8\n");
+        assert_ne!(store.effective().editor.tab_size, 8, "the other file's settings are not read either");
+        assert_ne!(store.layer(SettingsScope::Project).editor.tab_size, 8);
 
         // `.openidea` is a link.
         let linked = tmp.path().join("linked");
         std::fs::create_dir_all(&linked).unwrap();
         symlink(&other, linked.join(".openidea")).unwrap();
         let store = SettingsStore::load(&cfg, Some(&linked));
+        assert_ne!(store.effective().editor.tab_size, 8);
         assert!(store.set(SettingsScope::Project, "editor.tabSize", json!(2)).is_err());
         assert_eq!(theirs(), "[editor]\ntabSize = 8\n");
 
