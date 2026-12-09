@@ -775,8 +775,19 @@ pub fn configure_kotlin_gradle_jvm(cfg: &mut LanguageServerConfig, root: &Path, 
     if cfg.name != "kotlin-lsp" {
         return;
     }
-    // A JAVA_HOME from the shell stays when this Gradle runs on it.
     let inherited = std::env::var("JAVA_HOME").ok().and_then(|home| crate::java::jdk_at(Path::new(&home)));
+    kotlin_gradle_jvm(cfg, root, build_dir, s, inherited);
+}
+
+/// [`configure_kotlin_gradle_jvm`] with the JDK of the shell's `JAVA_HOME`, if any.
+fn kotlin_gradle_jvm(
+    cfg: &mut LanguageServerConfig,
+    root: &Path,
+    build_dir: &Path,
+    s: &Settings,
+    inherited: Option<crate::java::Jdk>,
+) {
+    // A JAVA_HOME from the shell stays when this Gradle runs on it.
     let command = gradle_command(root, build_dir, s);
     let gradle = gradle_distribution_version(build_dir, &command.to_string_lossy());
     if s.languages.java.gradle.jvm.trim().is_empty()
@@ -3258,11 +3269,22 @@ mod maven_linkage_tests {
         assert!(script.contains("project.apply plugin: 'eclipse'"));
     }
 
+    /// A Gradle wrapper of `version` in `dir`, so the Gradle on the machine (whose versions run
+    /// on other JDKs) does not decide the test.
+    fn gradle_wrapper(dir: &Path, version: &str) {
+        std::fs::create_dir_all(dir.join("gradle/wrapper")).unwrap();
+        std::fs::write(dir.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" }), "").unwrap();
+        std::fs::write(dir.join("gradle/wrapper/gradle-wrapper.jar"), "").unwrap();
+        let url = format!("distributionUrl=https\\://services.gradle.org/distributions/gradle-{version}-bin.zip\n");
+        std::fs::write(dir.join("gradle/wrapper/gradle-wrapper.properties"), url).unwrap();
+    }
+
     #[test]
     fn gradle_import_of_a_gradle_build_runs_on_the_project_jdk_like_the_ides_builds() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         std::fs::write(root.join("build.gradle"), "plugins { id 'java' }").unwrap();
+        gradle_wrapper(root, "8.14.3");
         let jdk = root.join("jdk11");
         std::fs::create_dir_all(jdk.join("bin")).unwrap();
         std::fs::write(jdk.join("bin").join(crate::exe("java")), "").unwrap();
@@ -3291,6 +3313,7 @@ mod maven_linkage_tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         std::fs::write(root.join("build.gradle.kts"), "plugins { kotlin(\"jvm\") }").unwrap();
+        gradle_wrapper(root, "8.14.3");
         let jdk = root.join("jdk21");
         std::fs::create_dir_all(jdk.join("bin")).unwrap();
         std::fs::write(jdk.join("bin").join(crate::exe("java")), "").unwrap();
@@ -3298,12 +3321,18 @@ mod maven_linkage_tests {
         let mut settings = Settings::default();
         settings.languages.java.jdk = jdk.to_string_lossy().into_owned();
         let mut cfg = custom_server("kotlin-lsp", &LanguageServerSettings::default());
-        configure_kotlin_gradle_jvm(&mut cfg, root, root, &settings);
+        kotlin_gradle_jvm(&mut cfg, root, root, &settings, None);
         assert!(cfg.env["JAVA_HOME"].ends_with("jdk21"), "{:?}", cfg.env);
+
+        // A shell JAVA_HOME this Gradle runs on stays.
+        let shell = crate::java::jdk_at(&jdk);
+        let mut kept = custom_server("kotlin-lsp", &LanguageServerSettings::default());
+        kotlin_gradle_jvm(&mut kept, root, root, &settings, shell);
+        assert!(kept.env.get("JAVA_HOME").is_none(), "{:?}", kept.env);
 
         let mut own = custom_server("kotlin-lsp", &LanguageServerSettings::default());
         own.env.insert("JAVA_HOME".into(), "/mine".into());
-        configure_kotlin_gradle_jvm(&mut own, root, root, &settings);
+        kotlin_gradle_jvm(&mut own, root, root, &settings, None);
         assert_eq!(own.env["JAVA_HOME"], "/mine");
 
         let mut other = custom_server("jdtls", &LanguageServerSettings::default());

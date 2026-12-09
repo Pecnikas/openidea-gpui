@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 const BATCH: usize = 40;
 /// A running pipeline is read again after this long.
 const STALE: Duration = Duration::from_secs(20);
+/// A failed lookup is retried after this long, doubling per failure up to [`RETRY_MAX`].
+const RETRY: Duration = Duration::from_secs(5);
+const RETRY_MAX: Duration = Duration::from_secs(300);
 
 /// What the Git Log knows about the pipelines of its commits.
 #[derive(Default)]
@@ -21,6 +24,8 @@ pub struct CommitPipelines {
     epoch: u64,
     found: HashMap<String, (Option<CommitPipeline>, Instant)>,
     asked: HashSet<String>,
+    /// Commits whose lookup failed: failures so far and when to ask again.
+    failed: HashMap<String, (u32, Instant)>,
 }
 
 impl CommitPipelines {
@@ -33,6 +38,7 @@ impl CommitPipelines {
         if self.epoch != epoch {
             self.found.clear();
             self.asked.clear();
+            self.failed.clear();
             self.epoch = epoch;
         }
         let mut out = Vec::new();
@@ -40,7 +46,7 @@ impl CommitPipelines {
             if out.len() == BATCH {
                 break;
             }
-            if self.asked.contains(&id) {
+            if self.asked.contains(&id) || self.failed.get(&id).is_some_and(|(_, retry)| now < *retry) {
                 continue;
             }
             let fresh = self.found.get(&id).is_some_and(|(p, at)| {
@@ -54,8 +60,8 @@ impl CommitPipelines {
         out
     }
 
-    /// Records the answer for `ids`; a failed request leaves the cells empty (no account, no
-    /// GitLab remote, no network) and is not asked again for this log.
+    /// Records the answer for `ids`. A failed request (no account, no network) leaves the cells
+    /// empty and is asked again later, waiting longer after each failure.
     pub fn finish(
         &mut self,
         epoch: u64,
@@ -66,9 +72,18 @@ impl CommitPipelines {
         if self.epoch != epoch {
             return;
         }
-        let answers = result.unwrap_or_default();
+        let Ok(answers) = result else {
+            for id in ids {
+                self.asked.remove(&id);
+                let tries = self.failed.get(&id).map_or(0, |(n, _)| *n);
+                let wait = RETRY.saturating_mul(1 << tries.min(16)).min(RETRY_MAX);
+                self.failed.insert(id, (tries + 1, now + wait));
+            }
+            return;
+        };
         for (i, id) in ids.into_iter().enumerate() {
             self.asked.remove(&id);
+            self.failed.remove(&id);
             self.found.insert(id, (answers.get(i).cloned().flatten(), now));
         }
     }
@@ -231,13 +246,23 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_request_leaves_the_cells_empty() {
+    fn a_failed_request_leaves_the_cells_empty_and_is_retried_later() {
         let mut cache = CommitPipelines::default();
         let now = Instant::now();
-        let asked = cache.want(1, ["a".to_owned()], now);
-        cache.finish(1, asked, Err(ide_core::IdeError::unavailable("no account")), now);
+        let a = || ["a".to_owned()];
+        let asked = cache.want(1, a(), now);
+        cache.finish(1, asked, Err(ide_core::IdeError::unavailable("offline")), now);
         assert!(cache.get("a").is_none());
-        assert!(cache.want(1, ["a".to_owned()], now).is_empty());
+        assert!(cache.want(1, a(), now).is_empty(), "not again at once");
+        let later = now + Duration::from_secs(6);
+        let asked = cache.want(1, a(), later);
+        assert_eq!(asked, ["a"], "asked again once the network may be back");
+        cache.finish(1, asked, Err(ide_core::IdeError::unavailable("offline")), later);
+        assert!(cache.want(1, a(), later + Duration::from_secs(6)).is_empty(), "the wait doubles");
+        let again = later + Duration::from_secs(11);
+        let asked = cache.want(1, a(), again);
+        cache.finish(1, asked, Ok(vec![Some(pipeline("success"))]), again);
+        assert_eq!(cache.get("a").unwrap().status, "success");
     }
 
     #[test]

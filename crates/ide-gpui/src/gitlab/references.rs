@@ -5,9 +5,12 @@ use super::GitLab;
 use crate::theme::{self, metrics};
 use gpui_kit::*;
 use ide_gitlab::{RefKind, Reference, Titled};
+use ide_host::gitlab::ProjectKey;
 use std::collections::{HashMap, HashSet};
 
-type Key = (String, RefKind, u64);
+/// The account and project link the reference was shown under, then the referenced project,
+/// kind and number: the same `team/app#4` on another instance or account is another entry.
+type Key = (ProjectKey, String, RefKind, u64);
 
 /// Titles of issues and merge requests, read when a link is first hovered.
 #[derive(Default)]
@@ -26,8 +29,8 @@ impl RefTitles {
         if self.found.contains_key(&key) || !self.pending.insert(key.clone()) {
             return;
         }
-        let (project, kind, iid) = key.clone();
-        let task = gitlab.read(cx).with_project(cx, move |client, _| async move {
+        let (shown, project, kind, iid) = key.clone();
+        let task = gitlab.read(cx).with_project_as(cx, shown, move |client, _| async move {
             match kind {
                 RefKind::Issue => client.issue(&project, iid).await,
                 RefKind::MergeRequest => client.merge_request_title(&project, iid).await,
@@ -112,6 +115,7 @@ pub fn linked_text(id: impl Into<ElementId>, text: String, gitlab: &Entity<GitLa
     let ranges: Vec<_> = found.iter().map(|l| l.reference.range.clone()).collect();
     let styled = StyledText::new(text.clone()).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
     let urls: Vec<String> = found.iter().map(|l| l.url.clone()).collect();
+    let shown = link.key();
     let (gitlab, titles) = (gitlab.clone(), gitlab.read(cx).titles.clone());
     InteractiveText::new(id, styled)
         .on_click(ranges, move |i, _, cx| {
@@ -121,7 +125,7 @@ pub fn linked_text(id: impl Into<ElementId>, text: String, gitlab: &Entity<GitLa
         })
         .tooltip(move |at, _, cx| {
             let link = found.iter().find(|l| l.reference.range.contains(&at))?;
-            let key = (link.project.clone(), link.reference.kind, link.reference.iid);
+            let key = (shown.clone(), link.project.clone(), link.reference.kind, link.reference.iid);
             titles.update(cx, |t, cx| t.want(&gitlab, key.clone(), cx));
             let label: SharedString = text[link.reference.range.clone()].to_owned().into();
             let titles = titles.clone();

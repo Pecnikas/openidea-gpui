@@ -142,11 +142,11 @@ pub fn plan_entries(rows: &[PlanRow], custom: &HashMap<String, String>) -> Vec<R
     entries
 }
 
-/// Why the plan cannot start; `root` = the range starts at the first commit of the branch.
-pub fn plan_problem(rows: &[PlanRow], custom: &HashMap<String, String>, root: bool) -> Option<&'static str> {
+/// Why the plan cannot start. Dropping every row is refused: it would silently move the branch to the range's base.
+pub fn plan_problem(rows: &[PlanRow], custom: &HashMap<String, String>) -> Option<&'static str> {
     let first = rows.iter().find(|r| r.action != RebaseAction::Drop);
     match first {
-        None if root => return Some("At least one commit must be kept"),
+        None => return Some("At least one commit must be kept"),
         Some(r) if joins(r.action) => return Some("The first commit cannot be squashed or fixed up"),
         _ => {}
     }
@@ -313,7 +313,7 @@ impl RebasePlanDialog {
     }
 
     pub fn problem(&self) -> Option<&'static str> {
-        plan_problem(&self.rows, &self.custom, self.prep.range.base.is_none())
+        plan_problem(&self.rows, &self.custom)
     }
 
     /// The message the editor shows, if the selected row's group asks for one.
@@ -665,23 +665,19 @@ mod tests {
         let entries = plan_entries(&plan, &HashMap::from([("d".to_owned(), "new four".to_owned())]));
         let messages: Vec<Option<&str>> = entries.iter().map(|e| e.message.as_deref()).collect();
         assert_eq!(messages, [None, Some("one\n\n\ntwo"), None, Some("new four")]);
-        assert_eq!(plan_problem(&plan, &HashMap::new(), false), None);
+        assert_eq!(plan_problem(&plan, &HashMap::new()), None);
     }
 
     #[test]
     fn problems_of_a_plan() {
         let mut plan = rows(&[("a", "one"), ("b", "two")]);
         plan[0].action = RebaseAction::Fixup;
-        assert_eq!(
-            plan_problem(&plan, &HashMap::new(), false),
-            Some("The first commit cannot be squashed or fixed up")
-        );
+        assert_eq!(plan_problem(&plan, &HashMap::new()), Some("The first commit cannot be squashed or fixed up"));
         plan[0].action = RebaseAction::Drop;
         plan[1].action = RebaseAction::Drop;
-        assert_eq!(plan_problem(&plan, &HashMap::new(), true), Some("At least one commit must be kept"));
-        assert_eq!(plan_problem(&plan, &HashMap::new(), false), None);
+        assert_eq!(plan_problem(&plan, &HashMap::new()), Some("At least one commit must be kept"));
         plan[0].action = RebaseAction::Reword;
         let typed = HashMap::from([("a".to_owned(), "  ".to_owned())]);
-        assert_eq!(plan_problem(&plan, &typed, false), Some("Enter a commit message"));
+        assert_eq!(plan_problem(&plan, &typed), Some("Enter a commit message"));
     }
 }

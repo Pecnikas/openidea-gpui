@@ -135,6 +135,8 @@ pub fn rig_opened(
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
+        // Never the developer's own ~/.ideavimrc.
+        ide_gpui::vim::set_rc_home(base.join("home"), cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(start), window, cx))
         })
