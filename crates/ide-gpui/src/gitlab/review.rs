@@ -30,6 +30,7 @@ pub struct Draft {
 
 pub struct Review {
     gitlab: Entity<GitLab>,
+    key: ide_host::gitlab::ProjectKey,
     mr: MergeRequest,
     files: Vec<FileDiff>,
     discussions: Vec<Discussion>,
@@ -55,6 +56,7 @@ impl Review {
         let state = cx.new(|cx| DiffState::new(files, cx));
         Self {
             gitlab,
+            key: details.key.clone(),
             mr: details.mr.clone(),
             files: details.files.clone(),
             discussions: details.discussions.clone(),
@@ -81,6 +83,10 @@ impl Review {
 
     pub fn iid(&self) -> u64 {
         self.mr.iid
+    }
+
+    pub fn key(&self) -> &ide_host::gitlab::ProjectKey {
+        &self.key
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -164,7 +170,7 @@ impl Review {
         };
         let position = ide_gitlab::position_for(&file, &refs, draft.new_side, draft.line);
         let iid = self.mr.iid;
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, self.key.clone(), move |client, link| async move {
             client.create_discussion(&link.project, iid, &body, Some(&position)).await.map(drop)
         });
         self.write(task, "Comment added", |this| this.draft = None, cx);
@@ -175,7 +181,7 @@ impl Review {
         let body = input.read(cx).value().to_string();
         let iid = self.mr.iid;
         let id = discussion.clone();
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, self.key.clone(), move |client, link| async move {
             client.reply(&link.project, iid, &id, &body).await.map(drop)
         });
         self.write(
@@ -190,7 +196,7 @@ impl Review {
 
     pub fn set_resolved(&mut self, discussion: String, resolved: bool, cx: &mut Context<Self>) {
         let iid = self.mr.iid;
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, self.key.clone(), move |client, link| async move {
             client.resolve(&link.project, iid, &discussion, resolved).await.map(drop)
         });
         self.write(task, if resolved { "Thread resolved" } else { "Thread reopened" }, |_| {}, cx);

@@ -772,10 +772,10 @@ impl Workspace {
                     });
                 },
             ),
-            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| {
-                if matches!(event, crate::git::GitEvent::Pushed) {
-                    this.offer_merge_request(cx);
-                }
+            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| match event {
+                crate::git::GitEvent::Pushed(target) => this.offer_merge_request(target.clone(), cx),
+                crate::git::GitEvent::RemotesChanged => this.gitlab.update(cx, |g, cx| g.reload(cx)),
+                _ => {}
             }),
             cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
                 this.open_cloned(event.0.clone(), window, cx)
@@ -1272,18 +1272,21 @@ impl Workspace {
         self.gitlab_snippet.update(cx, |d, cx| d.open(source, window, cx));
     }
 
-    /// After a push of a branch with no open merge request (and not the default branch), offers one.
-    fn offer_merge_request(&mut self, cx: &mut Context<Self>) {
+    /// After a push of a branch with no open merge request (and not the default branch), offers one. The offer and
+    /// its form keep the pushed branch and the GitLab project of the remote it went to, whatever is checked out later.
+    fn offer_merge_request(&mut self, pushed: crate::git::PushTarget, cx: &mut Context<Self>) {
         let gitlab = self.gitlab.clone();
-        if gitlab.read(cx).link.is_none() {
+        let Some(link) = gitlab.read(cx).link.clone() else { return };
+        if pushed.branch.is_empty() || !pushed.remote.is_empty() && pushed.remote != link.remote_name {
             return;
         }
-        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
+        let branch = pushed.branch;
+        let key = link.key();
         let query = ide_gitlab::MrQuery { source_branch: Some(branch.clone()), limit: 1, ..Default::default() };
-        let pushed = branch.clone();
-        let task = gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let asked = branch.clone();
+        let task = gitlab.read(cx).with_project_as(cx, key.clone(), move |client, link| async move {
             let project = client.project(&link.project).await?;
-            if project.default_branch.as_deref() == Some(pushed.as_str()) {
+            if project.default_branch.as_deref() == Some(asked.as_str()) {
                 return Ok(false);
             }
             Ok(client.merge_requests(&link.project, &query).await?.is_empty())
@@ -1294,8 +1297,13 @@ impl Workspace {
             }
             this.update(cx, |this, cx| {
                 let ws = cx.entity().downgrade();
+                let source = branch.clone();
                 let create = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                    ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                    let (source, key) = (source.clone(), key.clone());
+                    ws.update(cx, |w, cx| {
+                        w.gitlab_create_mr.update(cx, |d, cx| d.open_for(source, Some(key), window, cx))
+                    })
+                    .ok();
                 });
                 let text = format!("Pushed {branch}. Create a merge request for it on GitLab?");
                 this.overlay

@@ -3110,6 +3110,7 @@ pub async fn vcs_patch_preview(
     target: Option<PatchTarget>,
     mappings: Option<Vec<PatchPathMapping>>,
 ) -> IdeResult<PatchPreview> {
+    host.require_trust(window)?;
     let project = host.project(window)?;
     blocking(move || {
         let repos = project.repos();
@@ -3184,6 +3185,7 @@ pub async fn vcs_patch_file_diff(
     path: String,
     mappings: Option<Vec<PatchPathMapping>>,
 ) -> IdeResult<PatchFileDiff> {
+    host.require_trust(window)?;
     let project = host.project(window)?;
     blocking(move || {
         let encoding = |path: &Path, bytes: &[u8]| project.staged_file_encoding(path, bytes);
@@ -3643,7 +3645,8 @@ pub fn vcs_changelists_save(host: &Host, window: &str, changelists: ChangelistSt
     ide_vcs::changelists::save(&ide_core::project_dir::path(&project.root, "changelists.json"), &changelists)
 }
 
-/// Create Patch › Save to file.
+/// Create Patch › Save to file. With `create_new` an existing file is never replaced: the check and the write are one
+/// step, so a file that appears after the user was asked is kept.
 #[command(trust = always)]
 pub async fn vcs_write_patch(
     host: &Host,
@@ -3651,6 +3654,7 @@ pub async fn vcs_write_patch(
     path: PathBuf,
     patch: String,
     encoding: Option<String>,
+    create_new: Option<bool>,
 ) -> IdeResult<()> {
     let project = host.project(window).ok();
     blocking(move || {
@@ -3665,6 +3669,18 @@ pub async fn vcs_write_patch(
             };
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
+            }
+            if create_new.unwrap_or(false) {
+                use std::io::Write as _;
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        ide_core::IdeError::invalid(format!("{} already exists", path.display()))
+                    } else {
+                        e.into()
+                    }
+                })?;
+                file.write_all(&bytes)?;
+                return Ok(());
             }
             ide_vfs::write_atomic_strict(&path, &bytes)?;
             Ok(())
