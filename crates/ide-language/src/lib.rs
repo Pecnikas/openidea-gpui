@@ -22,9 +22,6 @@ pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, proje
 pub use plugin_point::PluginLanguages;
 pub use registry::{FileTypes, LanguageRegistry};
 pub use syntax::{
-    YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, shape_yaml_outline,
-};
-pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
     ExternalToken, FileReference, Literal, LiteralKind, MAX_CACHED_TREES, MAX_PARSE_BYTES, ParsedTree, SpellingKind,
     SpellingRegion, Syntax, SyntaxCache, SyntaxCacheStats, SyntaxHighlightKind, SyntaxHighlights, TreeError,
@@ -35,6 +32,9 @@ pub use syntax::{
     MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,
     PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
     UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
+};
+pub use syntax::{
+    YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, decode_uri_component, shape_yaml_outline,
 };
 
 /// Parsed form of `languages/<id>.toml`. Backend-only; the UI gets [`LanguageInfo`].
