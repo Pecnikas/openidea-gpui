@@ -59,8 +59,12 @@ pub struct Placement {
     pub h: f32,
 }
 
+/// The most copies a tiled image is drawn with; a smaller image is drawn larger to stay within it.
+const MAX_TILES: f32 = 64.;
+
 /// The copies of an image of `image` size in a layer of `layer` size: `scale` covers the layer and crops on the
-/// side away from the anchor, `plain` is one copy of the original size at the anchor.
+/// side away from the anchor, `plain` is one copy of the original size at the anchor, `tile` repeats it from the
+/// anchor over the whole layer.
 pub fn placements(fill: &str, anchor_name: &str, image: (f32, f32), layer: (f32, f32)) -> Vec<Placement> {
     let (h, v) = anchor(anchor_name);
     let at = |free: f32, side: i8| match side {
@@ -71,7 +75,24 @@ pub fn placements(fill: &str, anchor_name: &str, image: (f32, f32), layer: (f32,
     let (iw, ih) = image;
     let (lw, lh) = layer;
     match fill {
-        "plain" | "tile" => vec![Placement { x: at(lw - iw, h), y: at(lh - ih, v), w: iw, h: ih }],
+        "plain" => vec![Placement { x: at(lw - iw, h), y: at(lh - ih, v), w: iw, h: ih }],
+        "tile" => {
+            let (w, h_) = (iw.max(lw / MAX_TILES), ih.max(lh / MAX_TILES));
+            // The tile at the anchor sits where `plain` puts the image; the others repeat from it in every direction.
+            let (x0, y0) = (at(lw - w, h).rem_euclid(w), at(lh - h_, v).rem_euclid(h_));
+            let (x0, y0) = (if x0 > 0. { x0 - w } else { x0 }, if y0 > 0. { y0 - h_ } else { y0 });
+            let mut out = Vec::new();
+            let mut y = y0;
+            while y < lh {
+                let mut x = x0;
+                while x < lw {
+                    out.push(Placement { x, y, w, h: h_ });
+                    x += w;
+                }
+                y += h_;
+            }
+            out
+        }
         _ => {
             let scale = (lw / iw).max(lh / ih);
             let (w, h_) = (iw * scale, ih * scale);
@@ -242,6 +263,23 @@ mod tests {
         assert_eq!(at("left"), Placement { x: 0., y: 0., w: 800., h: 200. });
         assert_eq!(at("right"), Placement { x: -600., y: 0., w: 800., h: 200. });
         assert_eq!(at("center"), Placement { x: -300., y: 0., w: 800., h: 200. });
+    }
+
+    #[test]
+    fn tile_repeats_the_image_over_the_window() {
+        let tiles = placements("tile", "top-left", (32., 32.), (100., 70.));
+        assert_eq!(tiles.len(), 4 * 3, "{tiles:?}");
+        assert_eq!(tiles[0], Placement { x: 0., y: 0., w: 32., h: 32. });
+        assert!(
+            tiles.iter().any(|t| t.x <= 99. && t.x + t.w >= 100. && t.y <= 69. && t.y + t.h >= 70.),
+            "the far corner"
+        );
+        // From the centre: a tile is centred and the others reach the edges.
+        let centred = placements("tile", "center", (32., 32.), (100., 70.));
+        assert!(centred.contains(&Placement { x: 34., y: 19., w: 32., h: 32. }), "{centred:?}");
+        assert!(centred.iter().any(|t| t.x <= 0.) && centred.iter().any(|t| t.y <= 0.));
+        // A tiny image is drawn larger rather than as thousands of copies.
+        assert!(placements("tile", "center", (1., 1.), (6400., 6400.)).len() <= 65 * 65);
     }
 
     #[test]
