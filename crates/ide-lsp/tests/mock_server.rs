@@ -3021,6 +3021,33 @@ async fn eslint_configuration_includes_workspace_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn eslint_without_the_library_notifies_once_with_the_install_hint() {
+    let h = harness_configured("mock", "mk", &[("eslint", incremental_caps()), ("mock", incremental_caps())], |_| {});
+    h.open("src/a.mk", "x");
+    h.wait_status("eslint", ServerStatus::Ready).await;
+    let params = json!({ "source": { "uri": uri_of(&h.root.join("src/a.mk")) } });
+    for _ in 0..2 {
+        let answer: Value =
+            h.launcher.state("eslint").peer().request("eslint/noLibrary", params.clone(), None).await.unwrap();
+        assert_eq!(answer, json!({}));
+    }
+    let shown: Vec<_> = h
+        .events
+        .lock()
+        .iter()
+        .filter_map(|e| match e {
+            IdeEvent::Notify { level, title, body: Some(body) } if title == "ESLint" => Some((*level, body.clone())),
+            _ => None,
+        })
+        .collect();
+    let body = format!(
+        "Failed to load the ESLint library for {}. Install eslint in the project: npm i -D eslint",
+        Path::new("src").join("a.mk").display()
+    );
+    assert_eq!(shown, [(ide_core::event::NotifyLevel::Warning, body)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn settings_changes_reach_servers_without_restarts() {
     let h = harness(&[("mock", incremental_caps()), ("extra", incremental_caps())]);
     let settings: Arc<Mutex<Option<Value>>> = Default::default();

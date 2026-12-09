@@ -504,6 +504,27 @@ impl ClientHandler {
         mgr.sink().emit(IdeEvent::Notify { level, title: self.server.name.clone(), body: Some(text) });
     }
 
+    /// The project has an ESLint configuration but no `eslint` the server can load: nothing is
+    /// linted until it is installed. Once per server.
+    fn eslint_no_library(&self, mgr: &LspManager, params: &Value) {
+        if !mgr.first_message(&self.server.name, "eslint/noLibrary") {
+            return;
+        }
+        let file = params
+            .pointer("/source/uri")
+            .and_then(Value::as_str)
+            .and_then(crate::uri::uri_to_path)
+            .and_then(|path| path.strip_prefix(&self.server.root).ok().map(|p| p.display().to_string()));
+        let target = file.map_or_else(String::new, |file| format!(" for {file}"));
+        mgr.sink().emit(IdeEvent::Notify {
+            level: NotifyLevel::Warning,
+            title: "ESLint".into(),
+            body: Some(format!(
+                "Failed to load the ESLint library{target}. Install eslint in the project: npm i -D eslint"
+            )),
+        });
+    }
+
     /// `window/showMessageRequest` expects `MessageActionItem | null`. Showing
     /// the question as a plain notification and replying null made Dart cancel
     /// renames with a warning (`Renamed field will be invisible in …`).
@@ -826,9 +847,13 @@ impl Handler for ClientHandler {
             }
             "workspace/inlineValue/refresh" => Ok(Value::Null),
             // vscode-eslint asks its client before using the project's eslint (approved: 4) and
-            // reports a missing library or configuration; diagnostics already say what's wrong.
+            // reports a missing library or configuration.
             "eslint/confirmESLintExecution" => Ok(json!(4)),
-            "eslint/noLibrary" | "eslint/noConfig" | "eslint/openDoc" => Ok(json!({})),
+            "eslint/noLibrary" => {
+                self.eslint_no_library(&mgr, &params);
+                Ok(json!({}))
+            }
+            "eslint/noConfig" | "eslint/openDoc" => Ok(json!({})),
             // Razor cohosting (`razor.rs`): the HTML of a Razor document, and its HTML requests.
             "razor/updateHtml" if self.server.name == crate::razor::ROSLYN => {
                 if mgr.update_razor_html(&self.server, self.generation, &params) {
