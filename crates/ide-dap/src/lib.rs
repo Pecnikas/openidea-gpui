@@ -30,7 +30,7 @@ pub mod rust_formatters;
 pub mod rust_syntax;
 mod session;
 mod stream_trace;
-mod swiftpm;
+pub mod swiftpm;
 pub mod unity;
 
 use adapter::{AdapterIo, AdapterLauncher, AdapterSpec, ProcessLauncher};
@@ -1164,7 +1164,8 @@ impl DebugManager {
             }
         }
         if let Some(spm) = arguments.as_object_mut().and_then(|o| o.remove("swiftpm")) {
-            arguments["program"] = json!(swiftpm::program(&cwd, &spm, &cancel).await?);
+            let built = swiftpm::program(&cwd, &spm, &cancel).await?;
+            swiftpm::apply(&mut arguments, &spm, &built);
         }
         // Attach to a Node process started without `--inspect`: open its inspector first.
         if config.adapter == "js-debug" && config.request == "attach" && arguments.get("port").is_none() {

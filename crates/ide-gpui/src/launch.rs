@@ -191,7 +191,7 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     // `swift run [flags] <product> <args…>`: the product its before launch build left behind, found by the
     // host with `swift build [flags] --show-bin-path`.
     let product = rc.extras.params.get("product").filter(|_| rc.kind == "swiftpm");
-    let swiftpm = product.and_then(|p| rc.args.iter().position(|a| a == p).map(|at| (p, at))).map(|(product, at)| {
+    let swiftpm = product.and_then(|p| swift_run_product_at(&rc.args, p).map(|at| (p, at))).map(|(product, at)| {
         let program = rc.extras.params.get("program").filter(|p| !p.is_empty()).unwrap_or(product);
         out.program = Some(join(cwd, program));
         out.args = rc.args[at + 1..].to_vec();
@@ -220,6 +220,36 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         out.extra_json = Some(Value::Object(extra).to_string());
     }
     out
+}
+
+/// Where `swift run [options] <product>` names `product`: the first operand after the subcommand and its options.
+fn swift_run_product_at(args: &[String], product: &str) -> Option<usize> {
+    const WITH_VALUE: [&str; 12] = [
+        "-c",
+        "--configuration",
+        "--scratch-path",
+        "--build-path",
+        "--package-path",
+        "--triple",
+        "--swift-sdk",
+        "--sdk",
+        "-Xswiftc",
+        "-Xcc",
+        "-Xlinker",
+        "-Xcxx",
+    ];
+    let start = usize::from(args.first().is_some_and(|a| a == "run"));
+    let mut i = start;
+    while let Some(a) = args.get(i) {
+        if a == "--" {
+            return None;
+        }
+        if !a.starts_with('-') {
+            return (a == product).then_some(i);
+        }
+        i += if WITH_VALUE.contains(&a.as_str()) { 2 } else { 1 };
+    }
+    None
 }
 
 fn is_python(name: &str) -> bool {
@@ -940,6 +970,14 @@ mod tests {
         assert_eq!(launch(&config).program.as_deref(), Some("/p/.build/debug/Checkout"));
         config.debug_adapter = Some("codelldb".into());
         assert_eq!(extra(&launch(&config))["swiftpm"]["product"], "Checkout");
+        // A product named like the subcommand.
+        let mut named_run = rc("swiftpm", "swift", &["run", "--skip-build", "run", "x"], Some("lldb-dap"));
+        named_run.extras.params.insert("product".into(), "run".into());
+        let l = launch(&named_run);
+        assert_eq!((l.program.as_deref(), l.args.as_slice()), (Some("/p/run"), &["x".to_owned()][..]));
+        let mut release = rc("swiftpm", "swift", &["run", "-c", "release", "release"], Some("lldb-dap"));
+        release.extras.params.insert("product".into(), "release".into());
+        assert_eq!(extra(&launch(&release))["swiftpm"]["buildArgs"], json!(["-c", "release"]));
         // Not a product run: the command itself, as before.
         let plain = launch(&rc("swiftpm", "swift", &["package", "resolve"], Some("lldb-dap")));
         assert_eq!((plain.program.as_deref(), extra(&plain).get("swiftpm")), (Some("swift"), None));
