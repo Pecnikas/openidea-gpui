@@ -209,6 +209,26 @@ fn a_server_becoming_ready_recounts_the_usages(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn turning_usages_off_takes_the_counts_shown_away(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", b"fn alpha() {}\n")]);
+    let view = open(&mut rig);
+    let v = view.clone();
+    wait(&mut rig, "the count", 100, |cx| rows(cx, &v).first().is_some_and(|r| r.1 == Some(1)));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::SettingsScope::Global,
+        "editor.inlay.codeVisionUsages".into(),
+        "false".into(),
+    )
+    .unwrap();
+    let v = view.clone();
+    wait(&mut rig, "no counts", 100, |cx| rows(cx, &v).iter().all(|r| r.1.is_none()));
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
 fn a_count_the_server_could_not_give_is_asked_again(cx: &mut TestAppContext) {
     let (mut rig, log) = rig_fake(cx, &[("a.fk", b"fn alpha() {}\n")]);
     std::fs::write(format!("{}.refs_fail", log.display()), "").unwrap();

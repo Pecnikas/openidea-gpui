@@ -110,8 +110,11 @@ pub fn derives_at(text: &str, caret: usize) -> Vec<Derive> {
         let last = (n..item).take_while(|m| owner[*m] == Some(n)).last().unwrap_or(n);
         &text[starts[n]..starts.get(last + 1).map_or(text.len(), |s| s - 1)]
     };
-    let existing = attrs.iter().find_map(|n| derived(attr_text(*n)).map(|d| (*n, d)));
-    let have: Vec<String> = existing.as_ref().map(|(_, (_, names))| names.clone()).unwrap_or_default();
+    // Traits of every derive attribute count; a new one joins the first attribute.
+    let derives: Vec<(usize, (usize, Vec<String>))> =
+        attrs.iter().filter_map(|n| derived(attr_text(*n)).map(|d| (*n, d))).collect();
+    let have: Vec<String> = derives.iter().flat_map(|(_, (_, names))| names.iter().cloned()).collect();
+    let existing = derives.into_iter().next();
     TRAITS
         .iter()
         .filter(|(name, _)| !have.iter().any(|h| h == name))
@@ -220,6 +223,14 @@ mod tests {
         );
         assert!(!derives_at(text, text.find("struct S").unwrap()).iter().any(|d| d.name == "Debug"));
         assert!(with(text, "struct T", "Copy").contains("#[derive(Debug, Clone, Copy,)]"));
+    }
+
+    #[test]
+    fn traits_of_every_derive_attribute_count() {
+        let text = "#[derive(Debug)]\n#[derive(Clone)]\nstruct P;\n";
+        assert_eq!(with(text, "struct", "Copy"), "#[derive(Debug, Copy)]\n#[derive(Clone)]\nstruct P;\n");
+        let names: Vec<_> = derives_at(text, text.find("struct").unwrap()).iter().map(|d| d.name).collect();
+        assert!(!names.contains(&"Debug") && !names.contains(&"Clone"), "{names:?}");
     }
 
     #[test]

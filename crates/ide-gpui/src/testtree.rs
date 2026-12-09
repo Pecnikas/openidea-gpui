@@ -633,9 +633,11 @@ static GO_RESULT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").unwrap());
 static GO_PKG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").unwrap());
-/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS).
-static GO_BENCH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+\s+[\d.]+ ns/op").unwrap());
+/// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS), its metrics
+/// value-and-unit pairs of any unit (`b.ReportMetric` can replace `ns/op`).
+static GO_BENCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+(?:\s+[-+]?[\d.]+(?:[eE][-+]?\d+)?\s+\S+)+\s*$").unwrap()
+});
 static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
@@ -2693,6 +2695,17 @@ mod tests {
         );
         assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum"]), Some(Status::Passed));
         assert_eq!(own(&r, &["example.com/calc", "BenchmarkSum", "small"]), Some(Status::Passed));
+    }
+
+    #[test]
+    fn a_go_benchmark_with_only_custom_metrics_becomes_a_node() {
+        let c = cfg("go", "go", &["test", "-v", "-run", "^$", "-bench", "."]);
+        let r = parse(
+            &c,
+            "BenchmarkScan\nBenchmarkScan-4   \t     100\t        12.00 items/op\nBenchmarkMem-4 \t 5\t 3.1e+06 ns/op\t      16 B/op\t       1 allocs/op\nPASS\nok  \texample.com/calc\t0.016s\n",
+        );
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkScan"]), Some(Status::Passed));
+        assert_eq!(own(&r, &["example.com/calc", "BenchmarkMem"]), Some(Status::Passed));
     }
 
     #[test]
