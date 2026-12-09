@@ -183,7 +183,9 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
         })
     });
     let probe = dialog.clone();
-    rig.until("the file list", |cx| probe.read_with(cx, |d, _| !d.sharing() && (d.files().is_some() || d.error().is_some())));
+    rig.until("the file list", |cx| {
+        probe.read_with(cx, |d, _| !d.sharing() && (d.files().is_some() || d.error().is_some()))
+    });
     let files = dialog.read_with(&rig.cx, |d, _| d.files().map(<[String]>::to_vec));
     assert!(files.is_some_and(|f| f.len() == 1 && f[0].ends_with("main.txt")));
     assert!(gh.read().get("created").is_none());
@@ -305,7 +307,9 @@ fn share_continues_with_the_created_repository_after_a_failed_push(cx: &mut Test
     std::fs::remove_file(rig.project().join(".git/hooks/pre-push")).unwrap();
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
     let probe = dialog.clone();
-    rig.until("the retry", |cx| probe.read_with(cx, |d, _| !d.sharing() && (d.shared().is_some() || d.error().is_some())));
+    rig.until("the retry", |cx| {
+        probe.read_with(cx, |d, _| !d.sharing() && (d.shared().is_some() || d.error().is_some()))
+    });
     assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)), None);
     assert_eq!(gh.read()["created"].as_array().unwrap().len(), 1);
 }
@@ -390,4 +394,21 @@ fn cancelling_share_keeps_an_existing_repository_whose_state_was_not_read_yet(cx
     rig.cx.update(|window, cx| window.close_dialog(cx));
     rig.cx.run_until_parked();
     assert_eq!(git_cli(&rig.project(), &["log", "--format=%s"]).trim(), "history");
+}
+
+#[gpui_kit::test]
+fn closing_share_while_the_files_load_removes_the_repository_it_made(cx: &mut TestAppContext) {
+    let (mut rig, _gh) = many_files_repo(cx, |_| {});
+    let dialog = open_dialog_for_share(&mut rig);
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
+    drop(dialog);
+    rig.cx.update(|window, cx| window.close_dialog(cx));
+    let git = rig.project().join(".git");
+    // The listing goes on in the background; whichever ends second removes the folder.
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(5) {
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(!git.exists(), "the repository made for the list is removed");
 }

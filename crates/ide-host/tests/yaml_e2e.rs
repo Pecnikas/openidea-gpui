@@ -43,6 +43,22 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// With `YAML_LANGUAGE_SERVER` set (CI sets it from `.github/tool-versions.env`), the server on the
+/// PATH must be that version, so the suite does not pass against another one.
+fn check_server_version() {
+    static CHECKED: std::sync::Once = std::sync::Once::new();
+    CHECKED.call_once(|| {
+        let Ok(pinned) = std::env::var("YAML_LANGUAGE_SERVER") else { return };
+        let out = std::process::Command::new("yaml-language-server")
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("yaml-language-server is not on the PATH");
+        let found = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        assert_eq!(found, pinned, "yaml-language-server on the PATH is not the pinned version");
+    });
+}
+
 fn utf16_len(s: &str) -> u32 {
     s.encode_utf16().count() as u32
 }
@@ -55,6 +71,7 @@ impl Yaml {
 
     /// [`Self::start`] with the project copy at `folder` in a fresh temporary folder.
     async fn start_in(folder: &str, files: &[(&str, &str)]) -> Self {
+        check_server_version();
         // yaml-language-server matches SchemaStore globs (`**/.github/workflows/*.yml`) without
         // dot segments, so the copy must not live under a `.tmpXYZ` folder.
         let tmp = tempfile::Builder::new().prefix("yaml-e2e-").tempdir().unwrap();

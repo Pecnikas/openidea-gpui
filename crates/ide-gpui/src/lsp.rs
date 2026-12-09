@@ -1324,7 +1324,11 @@ impl Provider {
         let full = text.to_string();
         let row = full[..offset.min(full.len())].matches('\n').count();
         let col = offset - full[..offset.min(full.len())].rfind('\n').map_or(0, |i| i + 1);
-        let dir = crate::golang::go_mod_target(&full, row, col, &path, &crate::golang::module_cache()?)?;
+        let cache = match self.backend.host.project(&self.backend.window) {
+            Ok(project) => crate::golang::project_module_cache(&project.root, &project.settings.effective()),
+            Err(_) => crate::golang::module_cache(),
+        };
+        let dir = crate::golang::go_mod_target(&full, row, col, &path, &cache?)?;
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
         *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
         let word = text

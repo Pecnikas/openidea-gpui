@@ -106,6 +106,7 @@ impl NewPythonProjectDialog {
             InputState::new(window, cx).placeholder("Location").default_value(location.display().to_string())
         });
         let version = cx.new(|cx| InputState::new(window, cx).placeholder("Latest installed"));
+        let shown = location.display().to_string();
         let task = backend.call(cx, move |host, w| async move {
             let offer = crate::venv::offer(&host, &w).await?;
             let free = ops::scaffold::scaffold_free_name(location, "untitled".into()).await?;
@@ -127,7 +128,12 @@ impl NewPythonProjectDialog {
                         };
                         this.base = offer.bases.first().map(|(p, _)| p.clone());
                         this.bases = offer.bases;
-                        this.name.update(cx, |s, cx| s.set_value(free, window, cx));
+                        // A name or location the user typed meanwhile stays.
+                        let untouched = this.name.read(cx).value() == "untitled"
+                            && this.location.read(cx).value() == shown.as_str();
+                        if untouched {
+                            this.name.update(cx, |s, cx| s.set_value(free, window, cx));
+                        }
                     }
                     Err(e) => this.error = Some(e.message),
                 }

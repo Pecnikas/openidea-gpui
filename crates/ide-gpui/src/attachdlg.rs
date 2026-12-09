@@ -35,7 +35,14 @@ pub fn tag(kind: AttachKind) -> &'static str {
 pub fn launch(p: &AttachableProcess, cwd: Option<&Path>) -> LaunchConfig {
     let extra = match (p.kind, p.port) {
         (AttachKind::Go, _) => json!({ "mode": "local", "processId": p.pid }),
-        (AttachKind::Python, Some(port)) => json!({ "debugServer": port, "justMyCode": true }),
+        (AttachKind::Python, Some(port)) => {
+            let server = match p.host.as_deref() {
+                Some(host) if host.contains(':') && !host.starts_with('[') => json!(format!("[{host}]:{port}")),
+                Some(host) => json!(format!("{host}:{port}")),
+                None => json!(port),
+            };
+            json!({ "debugServer": server, "justMyCode": true })
+        }
         (AttachKind::Python | AttachKind::Dotnet, _) => json!({ "processId": p.pid, "justMyCode": true }),
         (AttachKind::Node, Some(port)) => {
             let host = p.host.clone().unwrap_or_else(|| "127.0.0.1".into());
@@ -349,6 +356,23 @@ mod tests {
         assert_eq!(extra(&process(42, "srv", AttachKind::Go, None)), json!({ "mode": "local", "processId": 42 }));
         assert_eq!(extra(&process(43, "py", AttachKind::Python, Some(5678)))["debugServer"], 5678);
         assert_eq!(extra(&process(44, "node", AttachKind::Node, Some(9229)))["port"], 9229);
+    }
+
+    #[test]
+    fn a_python_attach_keeps_the_host_debugpy_listens_on() {
+        let server = |host: Option<&str>| {
+            let p = AttachableProcess {
+                host: host.map(str::to_owned),
+                ..process(43, "py", AttachKind::Python, Some(5678))
+            };
+            let extra: serde_json::Value =
+                serde_json::from_str(launch(&p, None).extra_json.as_deref().unwrap()).unwrap();
+            extra["debugServer"].clone()
+        };
+        assert_eq!(server(None), json!(5678));
+        assert_eq!(server(Some("192.168.1.20")), json!("192.168.1.20:5678"));
+        assert_eq!(server(Some("fe80::1")), json!("[fe80::1]:5678"));
+        assert_eq!(server(Some("[::1]")), json!("[::1]:5678"));
     }
 
     #[test]

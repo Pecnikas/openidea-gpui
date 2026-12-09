@@ -1213,11 +1213,17 @@ fn compose(rel: &str, text: &str) -> Vec<Target> {
         .collect()
 }
 
+/// `rel` with `/` separators: the layouts targets are found by are written with them, also on Windows.
+fn slashes(rel: &str) -> std::borrow::Cow<'_, str> {
+    if rel.contains('\\') { rel.replace('\\', "/").into() } else { rel.into() }
+}
+
 /// The targets of `text`, a file at `rel` (relative to the project); empty for languages without any.
 pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if text.len() > MAX_SCAN {
         return Vec::new();
     }
+    let rel = &*slashes(rel);
     if is_rake_file(rel) {
         return rake(text);
     }
@@ -1474,13 +1480,9 @@ pub fn takes_cargo_options(config: &RunConfig) -> bool {
 
 /// `config` with the Cargo tool window's choices: the chosen `package/feature`s of the packages it selects added to
 /// its `--features` (unless it has `--all-features`), and `--release` for the release profile when it names no
-/// profile. `root_package` is the package a command without `-p` selects; `None` for a virtual workspace.
-pub fn with_cargo_options(
-    mut config: RunConfig,
-    features: &[String],
-    profile: &str,
-    root_package: Option<&str>,
-) -> RunConfig {
+/// profile. `defaults` are the packages a command without `-p` selects (the root package, or the workspace's
+/// `default-members`); none for every member.
+pub fn with_cargo_options(mut config: RunConfig, features: &[String], profile: &str, defaults: &[String]) -> RunConfig {
     let at = usize::from(config.args.first().is_some_and(|a| a.starts_with('+')));
     let Some(sub) = config.args.get(at).cloned() else { return config };
     let mut insert = at + 1;
@@ -1505,7 +1507,7 @@ pub fn with_cargo_options(
             })
         })
     };
-    let mut packages: Vec<&str> = own
+    let mut specs: Vec<&str> = own
         .iter()
         .enumerate()
         .filter_map(|(i, a)| match a.as_str() {
@@ -1514,15 +1516,16 @@ pub fn with_cargo_options(
         })
         .collect();
     let workspace = own.iter().any(|a| a == "--workspace" || a == "--all");
-    if packages.is_empty() && !workspace {
-        packages.extend(root_package);
+    if specs.is_empty() && !workspace {
+        specs.extend(defaults.iter().map(String::as_str));
     }
     // Nothing named but `--workspace`, or a virtual workspace: every member is selected.
-    let mut chosen: Vec<String> = if packages.is_empty() {
-        ide_sdk::cargo::features_for(features, None)
-    } else {
-        packages.iter().flat_map(|p| ide_sdk::cargo::features_for(features, Some(p))).collect()
-    };
+    let owner = |f: &String| f.split_once('/').map(|(owner, _)| owner.to_owned());
+    let mut chosen: Vec<String> = features
+        .iter()
+        .filter(|f| owner(f).is_some_and(|o| specs.is_empty() || specs.iter().any(|s| package_spec_matches(s, &o))))
+        .cloned()
+        .collect();
     chosen.dedup();
     let excluded: Vec<&str> = own
         .iter()
@@ -1532,7 +1535,7 @@ pub fn with_cargo_options(
             _ => a.strip_prefix("--exclude="),
         })
         .collect();
-    chosen.retain(|f| f.split_once('/').is_none_or(|(owner, _)| !excluded.contains(&owner)));
+    chosen.retain(|f| owner(f).is_none_or(|o| !excluded.iter().any(|s| package_spec_matches(s, &o))));
     if !chosen.is_empty() && !own.iter().any(|a| a == "--all-features") {
         match flag_value(&["--features", "-F"]) {
             Some((i, given)) => {
@@ -1573,8 +1576,35 @@ pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, wind
     }
     let rust = ide_host::ops::project::settings_get(host, window).languages.rust;
     let root = host.project(window).ok().map(|p| p.root.clone());
-    let package = root.as_deref().and_then(root_package);
-    with_cargo_options(config, &rust.features, &rust.profile, package.as_deref())
+    let defaults = root.as_deref().map(default_packages).unwrap_or_default();
+    with_cargo_options(config, &rust.features, &rust.profile, &defaults)
+}
+
+/// Whether the package spec `spec` of `-p` / `--exclude` (`name`, `name@version`, a glob of names) names `package`.
+fn package_spec_matches(spec: &str, package: &str) -> bool {
+    let name = spec.split_once('@').map_or(spec, |(name, _)| name);
+    fn glob(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, _) => s.is_empty(),
+            (Some(b'*'), _) => glob(&p[1..], s) || (!s.is_empty() && glob(p, &s[1..])),
+            (Some(b'?'), Some(_)) => glob(&p[1..], &s[1..]),
+            (Some(a), Some(b)) => a == b && glob(&p[1..], &s[1..]),
+            (Some(_), None) => false,
+        }
+    }
+    glob(name.as_bytes(), package.as_bytes())
+}
+
+/// The packages a cargo command without `-p` or `--workspace` selects in the project at `root`: the workspace's
+/// `default-members`, else the root package; none for a virtual workspace, which selects every member.
+pub fn default_packages(root: &Path) -> Vec<String> {
+    let manifest: Option<toml::Value> =
+        std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str(&t).ok());
+    let members = manifest.as_ref().and_then(|m| m.get("workspace")?.get("default-members")?.as_array().cloned());
+    match members {
+        Some(members) => members.iter().filter_map(|m| root_package(&root.join(m.as_str()?))).collect(),
+        None => root_package(root).into_iter().collect(),
+    }
 }
 
 /// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
@@ -1596,8 +1626,14 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 
 /// [`config`] where a Python file's classification reads `text` (the open buffer) instead of the saved file.
 pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
+    let rel = &*slashes(rel);
     if target.kind == Kind::Generate {
-        return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
+        let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
+        let directives = match text.or(saved.as_deref()) {
+            Some(text) => crate::golang::directive_run(text, target.row as usize, &target.name)?,
+            None => vec![target.name.as_str()],
+        };
+        return crate::golang::generate(file, crate::golang::Scope::File, &directives);
     }
     if target.kind == Kind::Compose {
         return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
@@ -2014,6 +2050,20 @@ criterion_main!(benches);
     }
 
     #[test]
+    fn rust_targets_of_windows_paths() {
+        let doc = "/// ```\n/// f();\n/// ```\npub fn f() {}\n";
+        let found = find("src\\lib.rs", doc);
+        assert_eq!(found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["f (line 1)"]);
+        let found = find("benches\\speed.rs", "criterion_main!(benches);\n");
+        assert_eq!(found[0].name, "speed");
+        let file = Path::new("C:\\work\\app\\benches\\speed.rs");
+        // The package (`-p`) comes from the folders above `file`, which a Linux test cannot have.
+        let args = config(&found[0], file, "benches\\speed.rs").unwrap().args;
+        assert!(args[0] == "bench" && args.ends_with(&["--bench".to_owned(), "speed".to_owned()]), "{args:?}");
+        assert!(find("src\\main.rs", doc).is_empty());
+    }
+
+    #[test]
     fn cargo_window_features_and_profile_reach_the_ide_s_own_runs() {
         let cargo = |args: &[&str]| RunConfig {
             id: "gutter:src/main.rs:main".into(),
@@ -2030,7 +2080,10 @@ criterion_main!(benches);
             extras: Default::default(),
         };
         let chosen = ["app/tls".to_owned(), "core/simd".to_owned()];
-        let with = |args: &[&str], profile, root| with_cargo_options(cargo(args), &chosen, profile, root).args;
+        let with = |args: &[&str], profile, root: Option<&str>| {
+            let defaults: Vec<String> = root.into_iter().map(str::to_owned).collect();
+            with_cargo_options(cargo(args), &chosen, profile, &defaults).args
+        };
         assert_eq!(with(&["run"], "dev", Some("app")), ["run", "--features", "app/tls"]);
         assert_eq!(with(&["run", "-p", "core"], "dev", Some("app")), ["run", "--features", "core/simd", "-p", "core"]);
         assert_eq!(
@@ -2061,10 +2114,50 @@ criterion_main!(benches);
             with(&["test", "--workspace", "--exclude=core"], "dev", None),
             ["test", "--features", "app/tls", "--workspace", "--exclude=core"]
         );
+        // Cargo's package specs: globs and `name@version`, and a workspace's default members.
+        assert_eq!(
+            with(&["test", "--workspace", "--exclude", "co*"], "dev", None),
+            ["test", "--features", "app/tls", "--workspace", "--exclude", "co*"]
+        );
+        assert_eq!(
+            with(&["test", "--workspace", "--exclude", "core@0.1.0"], "dev", None),
+            ["test", "--features", "app/tls", "--workspace", "--exclude", "core@0.1.0"]
+        );
+        assert_eq!(
+            with(&["run", "-p", "core@0.1.0"], "dev", Some("app")),
+            ["run", "--features", "core/simd", "-p", "core@0.1.0"]
+        );
+        assert_eq!(with(&["test", "-p", "a?p"], "dev", None), ["test", "--features", "app/tls", "-p", "a?p"]);
+        let members = vec!["app".to_owned(), "core".to_owned()];
+        assert_eq!(
+            with_cargo_options(cargo(&["test"]), &chosen, "dev", &members).args,
+            ["test", "--features", "app/tls,core/simd"]
+        );
         assert!(takes_cargo_options(&cargo(&["run"])));
         let mut own = cargo(&["run"]);
         own.id = "cargo:run:mine".into();
         assert!(!takes_cargo_options(&own));
+    }
+
+    #[test]
+    fn a_workspace_s_default_members_are_its_default_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/core\", \".\"]\n",
+        );
+        write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+        write("crates/extra/Cargo.toml", "[package]\nname = \"extra\"\n");
+        assert_eq!(default_packages(dir.path()), ["core", "app"]);
+        write("Cargo.toml", "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\n");
+        assert_eq!(default_packages(dir.path()), ["app"]);
+        write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+        assert!(default_packages(dir.path()).is_empty());
     }
 
     #[test]

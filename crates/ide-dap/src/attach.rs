@@ -161,13 +161,53 @@ const GO_BUILDINFO_MAGIC: &[u8] = b"\xff Go buildinf:";
 /// Go binaries carry their build info near the start of the data segment.
 const GO_SCAN_LIMIT: u64 = 96 << 20;
 
+/// What a file is, by its path, size, modification time (and inode): a binary that changed is read again.
+type FileStamp = (u64, Option<std::time::SystemTime>, u64);
+
+fn stamp(exe: &str) -> Option<FileStamp> {
+    let m = std::fs::metadata(exe).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((m.len(), m.modified().ok(), inode))
+}
+
+/// Executables already classified, so a poll does not read an unchanged binary again, nor one binary once per
+/// process running it.
+#[derive(Default)]
+struct Classified(std::collections::HashMap<String, (FileStamp, bool)>);
+
+impl Classified {
+    fn get(&mut self, exe: &str, scan: impl FnOnce() -> bool) -> bool {
+        let Some(now) = stamp(exe) else { return scan() };
+        if let Some((seen, found)) = self.0.get(exe)
+            && *seen == now
+        {
+            return *found;
+        }
+        if self.0.len() > 4096 {
+            self.0.clear();
+        }
+        let found = scan();
+        self.0.insert(exe.to_owned(), (now, found));
+        found
+    }
+}
+
+static GO_BINARIES: std::sync::LazyLock<parking_lot::Mutex<Classified>> = std::sync::LazyLock::new(Default::default);
+
 /// Whether `exe` is a Go binary (has a `Go buildinf:` header). System locations are skipped.
 pub fn is_go_binary(exe: &str) -> bool {
-    use std::io::Read;
     let skip = ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/", "/Applications/"];
     if skip.iter().any(|p| exe.starts_with(p)) || is_windows_system(exe) || !Path::new(exe).is_absolute() {
         return false;
     }
+    GO_BINARIES.lock().get(exe, || has_go_buildinfo(exe))
+}
+
+fn has_go_buildinfo(exe: &str) -> bool {
+    use std::io::Read;
     let Ok(file) = std::fs::File::open(exe) else { return false };
     let mut reader = std::io::BufReader::with_capacity(1 << 20, file.take(GO_SCAN_LIMIT));
     let finder = memchr::memmem::Finder::new(GO_BUILDINFO_MAGIC);
@@ -441,6 +481,26 @@ mod tests {
         assert_eq!(native_adapter(with(&["gdb", "lldb-dap"])), "lldb-dap");
         assert_eq!(native_adapter(with(&["gdb"])), "gdb");
         assert_eq!(native_adapter(with(&[])), "lldb-dap");
+    }
+
+    #[test]
+    fn a_binary_is_read_again_only_when_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("srv");
+        std::fs::write(&exe, b"\xff Go buildinf:").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        let mut cache = Classified::default();
+        let mut scans = 0;
+        let mut ask = |cache: &mut Classified| {
+            cache.get(&exe, || {
+                scans += 1;
+                has_go_buildinfo(&exe)
+            })
+        };
+        assert!(ask(&mut cache) && ask(&mut cache) && ask(&mut cache));
+        std::fs::write(&exe, b"no build info here").unwrap();
+        assert!(!ask(&mut cache));
+        assert_eq!(scans, 2);
     }
 
     fn raw(exe: &str, args: &str) -> RawProcess {

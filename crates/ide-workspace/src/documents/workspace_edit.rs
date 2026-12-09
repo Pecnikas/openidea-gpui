@@ -455,26 +455,31 @@ impl Documents {
         crate::file_ops::expand_workspace_edit(&mut edit)?;
         self.prepare_workspace_edit(&mut edit)?;
         self.validate_preconditions(&edit.preconditions)?;
-        let created: Vec<&ide_core::IpcPath> = edit
-            .files
-            .iter()
-            .filter_map(|f| match f {
-                FileEdit::Create { path, .. } => Some(path),
-                _ => None,
-            })
-            .collect();
+        // The paths that hold a file this edit created, as its operations run in order.
+        let mut created: Vec<PathBuf> = Vec::new();
         for file in &edit.files {
-            if let FileEdit::Edit { path, version: Some(version), .. } = file {
-                match self.by_path(path) {
+            match file {
+                FileEdit::Edit { path, version: Some(version), .. } => match self.by_path(path) {
                     Some(doc) if i64::from(self.version(doc)?) != i64::from(*version) => return Err(stale(path)),
                     Some(_) => {}
                     // Servers version files the editor never opened (gopls renames). The
                     // preconditions captured with the edit already cover its disk contents.
                     None if captured => {}
-                    // A file this edit creates (gopls' Add test for) has no earlier contents to go stale.
-                    None if created.contains(&path) => {}
+                    // A file this edit created before (gopls' Add test for) has no earlier contents to go stale.
+                    None if created.iter().any(|c| c.as_path() == &**path) => {}
                     None => return Err(stale(path)),
+                },
+                FileEdit::Edit { .. } => {}
+                FileEdit::Create { path, .. } => created.push(path.to_path_buf()),
+                FileEdit::Rename { from, to } => {
+                    created.retain(|c| !c.starts_with(&**to));
+                    for c in &mut created {
+                        if let Ok(rest) = c.strip_prefix(&**from) {
+                            *c = to.join(rest);
+                        }
+                    }
                 }
+                FileEdit::Delete { path, .. } => created.retain(|c| !c.starts_with(&**path)),
             }
         }
         edit.deduplicate();

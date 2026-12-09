@@ -483,6 +483,7 @@ async fn scenario(case: &Case) -> Result<Vec<String>, String> {
                     condition: None,
                     hit_condition: None,
                     enabled: true,
+                    adapter: None,
                 };
                 let states = m.set_data_breakpoints("test", vec![wp]).await.map_err(|e| e.message)?;
                 m.set_breakpoints("test", case.source.clone(), vec![]).await.map_err(|e| e.message)?;

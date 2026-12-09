@@ -114,7 +114,7 @@ mod python {
     use super::*;
     use ide_core::{OutlineItem, Range, SymbolKind};
     use ide_host::ops::nav::{self, ClassInheritance};
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     pub(super) fn is_python(path: &Path) -> bool {
         matches!(path.extension().and_then(|e| e.to_str()), Some("py" | "pyi"))
@@ -148,11 +148,15 @@ mod python {
     }
 
     /// The declarations a base name written in `class` stands for: the one in its own file, else every one.
-    fn resolve<'a>(classes: &'a [ClassInheritance], class: &ClassInheritance, base: &str) -> Vec<&'a ClassInheritance> {
-        let named: Vec<_> = classes.iter().filter(|c| c.name == base).collect();
+    fn resolve<'a>(
+        by_name: &HashMap<&str, Vec<&'a ClassInheritance>>,
+        class: &ClassInheritance,
+        base: &str,
+    ) -> Vec<&'a ClassInheritance> {
+        let named = by_name.get(base).map_or(&[][..], Vec::as_slice);
         match named.iter().find(|c| c.path == class.path) {
             Some(local) => vec![*local],
-            None => named,
+            None => named.to_vec(),
         }
     }
 
@@ -163,6 +167,10 @@ mod python {
         direction: HierarchyDirection,
     ) -> Vec<HierarchyItem> {
         let key = |c: &ClassInheritance| (c.path.to_path_buf(), c.line, c.col);
+        let mut by_name: HashMap<&str, Vec<&ClassInheritance>> = HashMap::new();
+        for c in classes {
+            by_name.entry(c.name.as_str()).or_default().push(c);
+        }
         match direction {
             HierarchyDirection::Incoming => {
                 let mut seen = HashSet::from([key(class)]);
@@ -171,7 +179,7 @@ mod python {
                     let mut next = Vec::new();
                     for c in level {
                         for base in &c.bases {
-                            for found in resolve(classes, c, base) {
+                            for found in resolve(&by_name, c, base) {
                                 if seen.insert(key(found)) {
                                     out.push(item(found));
                                     next.push(found);
@@ -186,7 +194,11 @@ mod python {
             HierarchyDirection::Outgoing => classes
                 .iter()
                 .filter(|c| key(c) != key(class))
-                .filter(|c| c.bases.iter().any(|b| resolve(classes, c, b).iter().any(|r| key(r) == key(class))))
+                .filter(|c| {
+                    c.bases
+                        .iter()
+                        .any(|b| *b == class.name && resolve(&by_name, c, b).iter().any(|r| key(r) == key(class)))
+                })
                 .map(item)
                 .collect(),
         }
