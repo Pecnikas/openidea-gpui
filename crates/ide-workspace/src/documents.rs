@@ -1109,7 +1109,14 @@ impl Documents {
     /// Writes the document with its original encoding, BOM and line ending.
     /// A clean document is not rewritten.
     pub fn save(&self, doc: DocId) -> IdeResult<()> {
-        self.with_doc(doc, |st| self.write(doc, st))
+        self.with_doc(doc, |st| {
+            // An explicit save writes a deleted file's buffer again even when it holds the text the buffer was
+            // opened with: recovered empty text of a missing file is still a file to create.
+            if !st.dirty && st.disk_conflict && st.uri.is_none() && !st.path.exists() {
+                st.dirty = true;
+            }
+            self.write(doc, st)
+        })
     }
 
     /// An automatic save (switching tabs, the window losing focus): `false` when the file changed

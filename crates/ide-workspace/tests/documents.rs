@@ -2313,3 +2313,14 @@ fn a_missing_file_opens_empty_in_conflict_and_only_an_explicit_save_writes_it() 
     fs::write(&existing, "x").unwrap();
     assert!(f.docs.open_missing(&existing).is_err(), "an existing file is opened the ordinary way");
 }
+
+#[test]
+fn an_explicit_save_writes_a_missing_files_unchanged_buffer_and_an_automatic_one_does_not() {
+    let f = fixture();
+    let path = f.root.join("gone/empty.txt");
+    let info = f.docs.open_missing(&path).unwrap();
+    f.docs.autosave(info.id).unwrap();
+    assert!(!path.exists(), "an automatic save does not bring the file back");
+    f.docs.save(info.id).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"", "recovered empty text is written as an empty file");
+}

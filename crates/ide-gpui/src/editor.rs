@@ -1643,9 +1643,10 @@ impl DocView {
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }
 
-    /// Unsaved work: what the backend holds unsaved, and what has not reached it yet.
+    /// Unsaved work: what the backend holds unsaved, what has not reached it yet, and recovered text of a file that no
+    /// longer exists (even empty text).
     pub fn is_dirty(&self) -> bool {
-        self.backend_dirty || !self.sync.is_idle() || self.siblings_unsent()
+        self.backend_dirty || !self.sync.is_idle() || self.siblings_unsent() || self.gone
     }
 
     fn siblings_unsent(&self) -> bool {
@@ -1907,19 +1908,23 @@ impl DocView {
     /// Puts recovered text into the fresh tab as an ordinary unsaved edit; the file on disk is not touched.
     fn restore(&mut self, text: String, base: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.text(cx);
-        if self.read_only || current == text {
+        // A missing file opens as empty text: recovered empty text is still a file to write, not the same text.
+        let missing = !self.path.exists();
+        if self.read_only || (current == text && !missing) {
             return self.recovery.delete(&self.path);
         }
-        if !self.path.exists() {
+        if missing {
             (self.gone, self.conflict) = (true, Some(true));
         } else if !self.backend_dirty && base.is_some_and(|b| b != recovery::hash(&current)) {
             self.conflict = Some(false);
         }
         self.base = base;
-        self.state.update(cx, |state, cx| {
-            state.set_selected_range(0..state.text().len(), cx);
-            state.replace(text, window, cx);
-        });
+        if current != text {
+            self.state.update(cx, |state, cx| {
+                state.set_selected_range(0..state.text().len(), cx);
+                state.replace(text, window, cx);
+            });
+        }
         self.recovery_touch(cx);
         cx.notify();
     }

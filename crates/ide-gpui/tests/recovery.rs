@@ -441,3 +441,35 @@ fn a_killed_process_leaves_files_that_are_offered() {
     child.wait().unwrap();
     assert_eq!(reader.scan(&root).len(), 1);
 }
+
+#[gpui_kit::test]
+fn emptied_text_of_a_gone_file_is_restored_unsaved_and_saves_an_empty_file(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = rig(first, dir.path(), &[("a.txt", "hello\n")]);
+    a.open("a.txt");
+    let view = a.ws.read_with(&a.cx, |w, cx| w.active_editor(cx)).expect("an open tab");
+    let state = view.read_with(&a.cx, |v, _| v.state.clone());
+    a.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_selected_range(0..s.text().len(), cx);
+            s.replace(String::new(), window, cx);
+        })
+    });
+    a.until("the recovery file", |r| !r.files().is_empty());
+    a.crash();
+    let path = a.project.join("a.txt");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(a.project.join("b.txt"), "b\n").unwrap();
+    let mut b = rig(second, dir.path(), &[]);
+    b.until("the question", |r| r.prompt().is_some());
+    b.answer("Restore");
+    b.until("the tab", |r| r.tabs() == 1);
+    assert!(gone_view(&b).read_with(&b.cx, |v, _| v.gone), "the tab says the file is gone");
+    assert!(b.dirty(), "the empty text is unsaved, not the same as the missing file");
+    assert_eq!(b.files().len(), 1, "the text stays recoverable");
+    b.cx.dispatch_action(Save);
+    b.until("the empty file", |_| std::fs::read(&path).is_ok_and(|t| t.is_empty()));
+}
