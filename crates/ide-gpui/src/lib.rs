@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod android;
+pub mod askpass;
 pub mod attachdlg;
 pub mod backend;
 pub mod blame;
