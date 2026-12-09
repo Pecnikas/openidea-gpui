@@ -1415,7 +1415,11 @@ pub fn script_dir<'a>(file: &'a Path, rel: &str) -> Option<&'a Path> {
 pub fn script_config(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
     let package = script_dir(file, rel)?;
     let root = file.ancestors().nth(Path::new(rel).components().count())?;
-    let arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
+    let mut arg = file.strip_prefix(package).ok()?.to_string_lossy().into_owned();
+    // `node -demo.ts` reads an option.
+    if arg.starts_with('-') {
+        arg = format!("./{arg}");
+    }
     let read;
     let text = match text {
         Some(text) => text,
@@ -1987,6 +1991,16 @@ mod tests {
         assert_eq!(c.cwd.as_ref().map(|p| p.to_path_buf()), Some(pkg.clone()));
         assert_eq!(c.args.last().map(String::as_str), Some("src/main.ts"));
         assert_eq!((c.kind.as_str(), c.debug_adapter.as_deref(), c.is_test), ("node", Some("js-debug"), false));
+    }
+
+    #[test]
+    fn a_script_whose_name_starts_with_a_dash_is_not_taken_for_an_option() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let file = dir.path().join("-demo.ts");
+        std::fs::write(&file, "console.log(1)\n").unwrap();
+        let c = config(&script("-demo.ts").unwrap(), &file, "-demo.ts").unwrap();
+        assert_eq!(c.args.last().map(String::as_str), Some("./-demo.ts"));
     }
 
     fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {
