@@ -93,3 +93,43 @@ fn the_tree_menu_reformats_a_file_that_is_not_open(cx: &mut TestAppContext) {
     });
     wait_for(&mut rig, "the formatting request", |r| r.asked("textDocument/formatting") == 1);
 }
+
+/// Reformat Code on `name` (holding `text`) in a project whose settings are `settings`.
+fn reformat_with_settings(cx: &mut TestAppContext, name: &str, bytes: &[u8], settings: &'static str) -> (Rig, String) {
+    let (mut rig, _) = common::rig_fake_with(cx, &[(name, bytes)], |root| {
+        std::fs::create_dir_all(root.join(".openidea")).unwrap();
+        std::fs::write(root.join(".openidea/settings.toml"), settings).unwrap();
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().canonicalize().unwrap().join(name);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let state =
+        rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
+    let s = state.clone();
+    rig.until("the text", |cx| s.read_with(cx, |s, _| s.text().len() == bytes.len()));
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-alt-l");
+    wait_for(&mut rig, "the notice", |r| notice(r).is_some());
+    let after = text(&rig, &state);
+    (rig, after)
+}
+
+#[gpui_kit::test]
+fn reformat_skips_a_file_the_code_style_excludes(cx: &mut TestAppContext) {
+    let settings = "[editor.codeStyle]\ndoNotFormat = [\"generated/**\"]\n";
+    let (rig, after) = reformat_with_settings(cx, "generated/a.fk", TEXT, settings);
+    assert_eq!(after.as_bytes(), TEXT);
+    assert_eq!(rig.asked("textDocument/formatting"), 0);
+}
+
+#[gpui_kit::test]
+fn reformat_leaves_a_formatter_off_region_as_written(cx: &mut TestAppContext) {
+    let settings = "[editor.codeStyle]\nformatterTagsEnabled = true\n";
+    let text = b"// @formatter:off\nlet value = 1;\n// @formatter:on\n";
+    let (rig, after) = reformat_with_settings(cx, "a.fk", text, settings);
+    assert_eq!(rig.asked("textDocument/formatting"), 1);
+    assert_eq!(after.as_bytes(), text);
+}
