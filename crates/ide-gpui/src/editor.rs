@@ -384,7 +384,8 @@ impl DocView {
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
-        let decor = state.update(cx, |state, cx| Decor::new(state, cx));
+        let mut decor = state.update(cx, Decor::new);
+        decor.look = crate::rainbow::Look::of(&settings);
         let lens = Lens::default();
         if provider.is_some() {
             state.update(cx, |state, cx| lens.install(state, cx));
@@ -2545,7 +2546,8 @@ impl DocView {
                 let state = self.state.clone();
                 self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
             }
-            crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
+            self.decor.look = crate::rainbow::Look::of(&settings);
+            crate::rainbow::set_look(self.decor.look, cx);
             cx.notify();
         }
         let ours = match event {
@@ -3080,6 +3082,7 @@ impl Render for DocView {
             }
         }
         if self.state.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            crate::rainbow::set_look(self.decor.look, cx);
             let [wrap, whitespace] = crate::viewopts::shown(&self.state, cx);
             crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline(), self.lens.on], cx);
         }

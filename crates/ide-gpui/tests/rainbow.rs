@@ -92,3 +92,16 @@ fn method_separators_draw_a_line_between_functions(cx: &mut TestAppContext) {
     toggle(&mut rig, 2);
     assert!(view.read_with(&rig.cx, |v, cx| rainbow::separator_rows(v, cx)).is_empty(), "turning it off removes them");
 }
+
+#[gpui_kit::test]
+fn an_editor_keeps_its_projects_rainbow_options_when_another_project_loads_its_own(cx: &mut TestAppContext) {
+    let (mut rig, view) = setup(cx);
+    toggle(&mut rig, 0);
+    assert!(!view.read_with(&rig.cx, rainbow::coloured).is_empty());
+    // An editor of another project, whose settings have rainbow brackets off, loads them.
+    rig.cx.update(|_, cx| rainbow::set_look(rainbow::Look::OFF, cx));
+    view.update(&mut rig.cx, |_, cx| cx.notify());
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(!view.read_with(&rig.cx, rainbow::coloured).is_empty(), "this project's brackets stay coloured");
+}

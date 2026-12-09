@@ -173,6 +173,8 @@ pub struct Decor {
     pub(crate) rainbow: TextDecorationCollection,
     pub(crate) separators: RangeDecorationCollection,
     pub(crate) rainbow_seen: Option<(u64, u32, u64, crate::rainbow::Look)>,
+    /// The rainbow options of this editor's project.
+    pub look: crate::rainbow::Look,
     /// The block caret of Vim's Normal mode and where it was drawn.
     pub(crate) vim_block: RangeDecorationCollection,
     pub(crate) vim_seen: Option<Option<Range<usize>>>,
@@ -226,6 +228,7 @@ impl Decor {
             rainbow: state.create_decorations_collection(Vec::new(), cx),
             separators: state.create_range_decorations_collection(Vec::new(), cx),
             rainbow_seen: None,
+            look: crate::rainbow::Look::OFF,
             vim_block: state.create_range_decorations_collection(Vec::new(), cx),
             vim_seen: None,
             outline_rev: 0,

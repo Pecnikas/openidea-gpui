@@ -29,6 +29,9 @@ pub struct Look {
 }
 
 impl Look {
+    /// The options before any settings are read: all off.
+    pub const OFF: Look = Look { brackets: false, guides: false, separators: false, kinds: [true; 3], colors: 3 };
+
     pub fn of(settings: &Settings) -> Look {
         let e = &settings.editor;
         let k = &e.rainbow_bracket_kinds;
@@ -43,17 +46,16 @@ impl Look {
 }
 
 thread_local! {
-    static LOOK: std::cell::Cell<Look> = const {
-        std::cell::Cell::new(Look { brackets: false, guides: false, separators: false, kinds: [true; 3], colors: 3 })
-    };
+    static LOOK: std::cell::Cell<Look> = const { std::cell::Cell::new(Look::OFF) };
 }
 
-/// The options in effect; UI thread only.
+/// The options the View menu shows: those of the editor focused last. Each editor paints its own project's
+/// ([`crate::decor::Decor::look`]); UI thread only.
 pub fn look() -> Look {
     LOOK.get()
 }
 
-/// Takes the options from the settings; the View menu check marks follow.
+/// Takes the options of the focused editor's project; the View menu check marks follow.
 pub fn set_look(look: Look, cx: &mut gpui_kit::App) {
     if LOOK.replace(look) != look {
         cx.set_menus(crate::menus::menus());
@@ -115,7 +117,7 @@ pub fn method_rows(outline: &Outline) -> Vec<u32> {
 
 /// Paints the options into `view` when the text, the theme, the outline or the options changed.
 pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
-    let look = look();
+    let look = view.decor.look;
     let key = (view.decor.rev, crate::theme::generation(), view.decor.outline_rev, look);
     if view.decor.rainbow_seen == Some(key) {
         return;
