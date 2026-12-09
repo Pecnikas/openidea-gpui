@@ -826,8 +826,13 @@ pub fn node_libraries(root: &Path, node: Option<&Path>) -> Vec<LibraryGroup> {
     });
     let resolve =
         |name: &str| root.ancestors().map(|dir| dir.join("node_modules").join(name)).find(|path| path.is_dir());
+    // `@types/node` is Node.js Core, not a second root of its own.
     let deps = named_roots(
-        package_dependencies(&manifest).into_iter().filter_map(|d| Some((d.clone(), resolve(&d)?))).collect(),
+        package_dependencies(&manifest)
+            .into_iter()
+            .filter(|d| d != "@types/node")
+            .filter_map(|d| Some((d.clone(), resolve(&d)?)))
+            .collect(),
     );
     let mut core: Vec<_> = resolve("@types/node").into_iter().collect();
     // `<prefix>/bin/node` → `<prefix>/lib/node_modules`.
@@ -1236,6 +1241,28 @@ mod python_tests {
 #[cfg(test)]
 mod go_cache_tests {
     use super::*;
+
+    #[test]
+    fn a_declared_types_node_is_node_js_core_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("package.json"), r#"{"devDependencies":{"@types/node":"^22","vitest":"^2"}}"#)
+            .unwrap();
+        for dep in ["@types/node", "vitest"] {
+            std::fs::create_dir_all(root.join("node_modules").join(dep)).unwrap();
+        }
+        let groups: Vec<_> = node_libraries(root, None)
+            .into_iter()
+            .map(|g| (g.kind, g.roots.into_iter().map(|r| r.name).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("nodeCore".to_owned(), vec!["@types/node".to_owned()]),
+                ("nodeModules".to_owned(), vec!["vitest".to_owned()])
+            ]
+        );
+    }
 
     #[test]
     fn library_discovery_includes_declared_workspace_members_beyond_the_search_depth() {

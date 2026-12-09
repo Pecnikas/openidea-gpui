@@ -1,4 +1,4 @@
-//! TypeScript in the native app against a real vtsls on `fixtures/ts-app`.
+//! TypeScript in the native app against a real vtsls on `fixtures/ts-app` and `fixtures/ts-monorepo`.
 //! Runs on request (`-- --ignored`) with `vtsls` on PATH (`npm i -g @vtsls/language-server typescript`, the versions in
 //! `.github/tool-versions.env`); without it the tests fail.
 
@@ -584,4 +584,153 @@ fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
     })
     .unwrap();
     wait_for(&mut rig, "vtsls on the chosen TypeScript", 120, |rig| running(rig).as_deref() == Some(wanted.as_str()));
+}
+
+/// A trusted project holding a copy of `fixtures/ts-monorepo`, with the links to its packages that `npm install`
+/// makes in `node_modules` (the workspace has no other dependency).
+fn monorepo(cx: &mut TestAppContext) -> Rig {
+    assert!(has_vtsls(), "vtsls is not on PATH: install it (`npm i -g @vtsls/language-server typescript`)");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-monorepo");
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        copy_dir(&fixture, project);
+        let scope = project.join("node_modules/@monorepo");
+        std::fs::create_dir_all(&scope).unwrap();
+        for name in ["a", "b"] {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(Path::new("../../packages").join(name), scope.join(name)).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(project.join("packages").join(name), scope.join(name)).unwrap();
+        }
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig
+}
+
+const PACKAGE_A: &str = "packages/a/src/index.ts";
+const PACKAGE_B: &str = "packages/b/src/index.ts";
+
+/// The position of the `nth` `needle` in `view`, one character in.
+fn pos_of(rig: &Rig, view: &Entity<DocView>, needle: &str, nth: usize) -> ide_core::Pos {
+    let body = text(rig, view);
+    let at = body.match_indices(needle).nth(nth).expect(needle).0;
+    let line = body[..at].matches('\n').count();
+    let column = at - body[..at].rfind('\n').map_or(0, |n| n + 1);
+    ide_core::Pos::new(line as u32, body[at - column..at].encode_utf16().count() as u32 + 1)
+}
+
+/// `packages/b/src/index.ts` open once vtsls resolves `@monorepo/a` through the project reference: a definition of
+/// `addCents` lands in package a's source. Until b's project is loaded the syntax server answers with the import.
+fn package_b_ready(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
+    let mut rig = monorepo(cx);
+    let view = open(&mut rig, PACKAGE_B);
+    ready(&mut rig, &view, ide_core::Pos::new(0, 10));
+    let doc = view.read_with(&rig.cx, |v, _| v.doc);
+    let at = pos_of(&rig, &view, "addCents(sum", 0);
+    wait_for(&mut rig, "the definition in package a", 120, |rig| {
+        let found = ask(rig, move |host, w| async move {
+            ide_host::ops::lsp::lsp_goto(&host, &w, doc, at, ide_lsp::types::GotoKind::Definition).await
+        });
+        found.is_ok_and(|l| l.iter().any(|l| l.path.ends_with(PACKAGE_A)))
+    });
+    (rig, view)
+}
+
+/// ⌘B on a function imported from another workspace package opens its source, not a built `.d.ts`.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn go_to_definition_across_workspace_packages_opens_the_source(cx: &mut TestAppContext) {
+    let (mut rig, view) = package_b_ready(cx);
+    caret_on(&mut rig, &view, "formatCents(sum)", 0);
+    rig.cx.simulate_keystrokes("cmd-b");
+    wait_for(&mut rig, "package a's source", 60, |rig| active_path(rig).is_some_and(|p| p.ends_with(PACKAGE_A)));
+    let a = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let (caret, body) = a.read_with(&rig.cx, |v, cx| (v.state.read(cx).selected_range().start, v.text(cx)));
+    let line = body[..caret].lines().count().max(1) - 1;
+    assert!(body.lines().nth(line).unwrap_or_default().contains("export function formatCents"), "caret on line {line}");
+}
+
+/// An edit in package a, not saved, is checked in package b: removing an export b imports is an error in b.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn an_edit_in_one_package_updates_the_problems_of_the_other(cx: &mut TestAppContext) {
+    let (mut rig, b) = package_b_ready(cx);
+    let b_path = b.read_with(&rig.cx, |v, _| v.path.clone());
+    let a = open(&mut rig, PACKAGE_A);
+    ready(&mut rig, &a, ide_core::Pos::new(4, 18));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let b_mentions = |rig: &Rig, name: &str| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&b_path).iter().any(|d| d.message.contains(name)))
+    };
+    assert!(!b_mentions(&rig, "formatCents"));
+    let state = a.read_with(&rig.cx, |v, _| v.state.clone());
+    let at = text(&rig, &a).find("formatCents").unwrap();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at + "formatCents".len(), cx);
+        s.replace("formatAmount", window, cx);
+    });
+    rig.cx.run_until_parked();
+    wait_ticking(&mut rig, "the error in package b", 60, |rig| b_mentions(rig, "formatCents"));
+    let at = text(&rig, &a).find("formatAmount").unwrap();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at + "formatAmount".len(), cx);
+        s.replace("formatCents", window, cx);
+    });
+    rig.cx.run_until_parked();
+    wait_ticking(&mut rig, "the error in package b to go", 60, |rig| !b_mentions(rig, "formatCents"));
+}
+
+/// Shift+F6 on a function of package a renames its uses in package b.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn rename_in_one_package_changes_the_uses_in_the_other(cx: &mut TestAppContext) {
+    let (mut rig, _) = package_b_ready(cx);
+    let a = open(&mut rig, PACKAGE_A);
+    ready(&mut rig, &a, ide_core::Pos::new(4, 18));
+    caret_on(&mut rig, &a, "addCents(a", 0);
+    rig.cx.simulate_keystrokes("shift-f6");
+    wait_ticking(&mut rig, "the rename", 30, |rig| a.read_with(&rig.cx, |v, _| v.rename_active()));
+    rig.cx.simulate_input("sumCents");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("enter");
+    let b_path = rig.project().join(PACKAGE_B);
+    let b_text = |rig: &Rig| {
+        rig.ws
+            .read_with(&rig.cx, |w, cx| {
+                w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == b_path).map(|v| v.read(cx).text(cx))
+            })
+            .unwrap_or_else(|| read(b_path.clone()))
+    };
+    wait_ticking(&mut rig, "the renamed use in package b", 60, |rig| b_text(rig).contains("sumCents(sum, line.price)"));
+    let b = b_text(&rig);
+    assert!(b.contains("import { sumCents, type Cents, formatCents } from \"@monorepo/a\";"), "{b}");
+    assert!(text(&rig, &a).contains("export function sumCents(a: Cents"));
+}
+
+/// A file no tsconfig includes is checked in an inferred project: hover, completion and its errors.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn a_file_outside_every_tsconfig_still_gets_code_intelligence(cx: &mut TestAppContext) {
+    let mut rig = monorepo(cx);
+    let view = open(&mut rig, "scripts/release.ts");
+    let at = pos_of(&rig, &view, "releaseNotes([", 0);
+    ready(&mut rig, &view, at);
+    let path = view.read_with(&rig.cx, |v, _| v.path.clone());
+    type_line_after(&mut rig, &view, "const version = \"0.1.0\";", "const major: number = version;");
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    wait_ticking(&mut rig, "the type error", 60, |rig| {
+        intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("not assignable")))
+    });
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    type_line_after(&mut rig, &view, "const major: number = version;", "version.toUpp");
+    rig.cx.simulate_keystrokes("e");
+    wait_ticking(&mut rig, "the completion of a string method", 60, |rig| {
+        state.read_with(&rig.cx, |s, _| {
+            let menu = s.completion_menu_state();
+            menu.open && menu.items.iter().any(|i| i.label == "toUpperCase")
+        })
+    });
 }
