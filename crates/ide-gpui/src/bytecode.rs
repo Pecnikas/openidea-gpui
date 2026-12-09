@@ -30,7 +30,7 @@ pub struct Listing {
 
 /// Finds the classes `source` compiled to; none, or older than the source, is an error that says so.
 fn find(root: &Path, source: &Path, text: &str) -> IdeResult<Vec<PathBuf>> {
-    let outputs = bytecode::output_dirs(&bytecode::module_of(source, root));
+    let outputs = bytecode::output_dirs_of(&bytecode::module_of(source, root), source);
     let classes = bytecode::classes_of(source, text, &outputs);
     if classes.is_empty() {
         return Err(IdeError::not_found("No class files"));
