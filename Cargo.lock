@@ -6300,6 +6300,7 @@ dependencies = [
 name = "ide-jdwp"
 version = "0.1.56"
 dependencies = [
+ "futures",
  "ide-jvm-inspect",
  "proptest",
  "tempfile",

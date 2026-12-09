@@ -1,0 +1,1285 @@
+//! IntelliJ's Kotlin refactorings that need no type checker, over the tree-sitter tree: Change
+//! Signature (the declaration and each call), Extract Interface, Introduce Parameter and Introduce
+//! Property. Callers come from the language server; this reads and rewrites the text.
+//! Offsets are byte offsets into the text.
+
+use crate::{LanguageId, Syntax};
+use std::ops::Range;
+use tree_sitter::{Node, Tree};
+
+/// Replacements in a Kotlin text: byte ranges and their new text.
+pub type KotlinEdits = Vec<(Range<usize>, String)>;
+
+/// A parameter of a Kotlin function as declared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinParam {
+    pub name: String,
+    pub type_name: String,
+    /// The default value's text.
+    pub default: Option<String>,
+    /// `vararg `, `crossinline `, annotations: the text before the name.
+    pub prefix: String,
+}
+
+impl KotlinParam {
+    fn is_vararg(&self) -> bool {
+        self.prefix.split_whitespace().any(|w| w == "vararg")
+    }
+
+    fn is_function(&self) -> bool {
+        let t = self.type_name.trim_start_matches("suspend ").trim_start_matches('(');
+        self.type_name.contains("->") && !t.is_empty()
+    }
+}
+
+/// A Kotlin function declaration, for Change Signature and Introduce Parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinFunction {
+    pub name: String,
+    pub name_range: Range<usize>,
+    pub params: Vec<KotlinParam>,
+    /// Inside the parentheses.
+    pub params_range: Range<usize>,
+    pub return_type: Option<String>,
+    pub return_range: Option<Range<usize>>,
+    /// Inside the body (after `{` or `=`); empty for an abstract function.
+    pub body_range: Range<usize>,
+    /// The function is an `override`, or in an interface: its signature is not its own.
+    pub inherited: bool,
+}
+
+/// A parameter of the new signature: an old one (`original`) or a new one, which needs a default
+/// value so that calls need not pass it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewParam {
+    pub name: String,
+    pub type_name: String,
+    pub original: Option<usize>,
+    /// The declaration's default value.
+    pub default: Option<String>,
+}
+
+/// An argument of a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinArg {
+    pub name: Option<String>,
+    /// The value, without `name =`.
+    pub text: String,
+}
+
+/// A call of a function, found from the name the call uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinCall {
+    pub args: Vec<KotlinArg>,
+    /// The `(…)` with its parentheses; `None` when the call passes a trailing lambda alone.
+    pub args_range: Option<Range<usize>>,
+    /// The trailing lambda.
+    pub lambda: Option<Range<usize>>,
+    /// The name the call uses.
+    pub callee: Range<usize>,
+}
+
+/// A member Extract Interface can declare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinMember {
+    pub name: String,
+    /// `fun price(item: Item, qty: Int = 1): Int` or `val tax: Int`, as the interface declares it.
+    pub declaration: String,
+    /// Where `override ` goes.
+    pub modifiers_at: usize,
+    /// Default values the overriding function must drop (the interface declares them).
+    pub defaults: Vec<Range<usize>>,
+    /// The type could not be read from the text; the member cannot be declared.
+    pub missing_type: bool,
+}
+
+/// A class Extract Interface starts from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinClass {
+    pub name: String,
+    pub members: Vec<KotlinMember>,
+    /// Where `, Name` goes in the supertype list, or `: Name` when the class has none.
+    pub supertypes_at: usize,
+    pub has_supertypes: bool,
+    pub package: Option<String>,
+    pub imports: Vec<String>,
+}
+
+/// An expression to introduce as a parameter or property, and what it may become.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KotlinIntroduce {
+    pub expression: String,
+    pub range: Range<usize>,
+    /// Its type when the text tells it (a literal, a constructor call).
+    pub type_name: Option<String>,
+    /// Locals of the function it reads: it cannot move out of the function.
+    pub locals: Vec<String>,
+    /// Parameters of the function it reads: it cannot become a property.
+    pub params: Vec<String>,
+    pub function: KotlinFunction,
+    /// The class body to add a property to (`{` end), when the function is a member.
+    pub class_body: Option<usize>,
+    /// Indent of the class's members.
+    pub member_indent: String,
+}
+
+fn kotlin(lang: &LanguageId) -> bool {
+    matches!(lang.as_str(), "kotlin")
+}
+
+fn text_of<'a>(n: Node, text: &'a str) -> &'a str {
+    &text[n.byte_range()]
+}
+
+fn named_children(n: Node) -> Vec<Node> {
+    let mut c = n.walk();
+    n.named_children(&mut c).collect()
+}
+
+fn child_kind<'t>(n: Node<'t>, kind: &str) -> Option<Node<'t>> {
+    named_children(n).into_iter().find(|c| c.kind() == kind)
+}
+
+fn innermost<'t>(tree: &'t Tree, at: usize, kind: &str) -> Option<Node<'t>> {
+    let mut n = tree.root_node().descendant_for_byte_range(at, at)?;
+    loop {
+        if n.kind() == kind {
+            return Some(n);
+        }
+        n = n.parent()?;
+    }
+}
+
+fn is_type(kind: &str) -> bool {
+    matches!(kind, "user_type" | "nullable_type" | "function_type" | "parenthesized_type" | "non_nullable_type")
+}
+
+/// The parameters of a `function_value_parameters` node: each `parameter`, the modifiers before
+/// it and the default value after it.
+fn parameters(list: Node, text: &str) -> Vec<KotlinParam> {
+    let mut out: Vec<KotlinParam> = Vec::new();
+    let mut prefix_from: Option<usize> = None;
+    let mut after_param = false;
+    for c in named_children(list) {
+        match c.kind() {
+            "parameter" => {
+                let parts = named_children(c);
+                let name = parts.first().map(|n| text_of(*n, text).to_owned()).unwrap_or_default();
+                let type_name = parts.iter().find(|n| is_type(n.kind())).map(|n| text_of(*n, text).to_owned());
+                let prefix = prefix_from.map(|s| text[s..c.start_byte()].to_owned()).unwrap_or_default();
+                out.push(KotlinParam { name, type_name: type_name.unwrap_or_default(), default: None, prefix });
+                prefix_from = None;
+                after_param = true;
+            }
+            "parameter_modifiers" | "annotation" | "modifiers" => {
+                prefix_from.get_or_insert(c.start_byte());
+                after_param = false;
+            }
+            "line_comment" | "block_comment" => {}
+            _ if after_param => {
+                if let Some(last) = out.last_mut() {
+                    last.default = Some(text_of(c, text).to_owned());
+                }
+                after_param = false;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn has_modifier(decl: Node, text: &str, word: &str) -> bool {
+    child_kind(decl, "modifiers").is_some_and(|m| text_of(m, text).split_whitespace().any(|w| w == word))
+}
+
+fn function(decl: Node, text: &str) -> Option<KotlinFunction> {
+    let name = decl.child_by_field_name("name")?;
+    let list = child_kind(decl, "function_value_parameters")?;
+    let after_list = named_children(decl).into_iter().skip_while(|c| c.id() != list.id()).skip(1);
+    let ret = after_list.clone().take_while(|c| c.kind() != "function_body").find(|c| is_type(c.kind()));
+    let body = child_kind(decl, "function_body");
+    let body_range = match body {
+        Some(b) => match child_kind(b, "block") {
+            Some(block) => block.start_byte() + 1..block.end_byte().saturating_sub(1),
+            None => b.byte_range(),
+        },
+        None => decl.end_byte()..decl.end_byte(),
+    };
+    let in_interface = decl
+        .parent()
+        .and_then(|b| b.parent())
+        .is_some_and(|c| c.kind() == "class_declaration" && text_of(c, text).trim_start().starts_with("interface"));
+    Some(KotlinFunction {
+        name: text_of(name, text).to_owned(),
+        name_range: name.byte_range(),
+        params: parameters(list, text),
+        params_range: list.start_byte() + 1..list.end_byte() - 1,
+        return_type: ret.map(|r| text_of(r, text).to_owned()),
+        return_range: ret.map(|r| r.byte_range()),
+        body_range,
+        inherited: has_modifier(decl, text, "override") || in_interface,
+    })
+}
+
+/// The text between items of a list that spans lines: `,` and the first item's indent.
+fn separator(list: &str) -> String {
+    if !list.contains('\n') {
+        return ", ".into();
+    }
+    let indent: String = list
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.chars().take_while(|c| c.is_whitespace()).collect())
+        .unwrap_or_default();
+    format!(",\n{indent}")
+}
+
+/// Rewrites a parameter list, keeping the layout of a list over several lines.
+fn list_text(old: &str, items: &[String]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let sep = separator(old);
+    if sep == ", " {
+        return items.join(", ");
+    }
+    let lead: String = old.chars().take_while(|c| c.is_whitespace()).collect();
+    let trail_start = old.trim_end().len();
+    let trailing_comma = old.trim_end().ends_with(',');
+    let mut out = format!("{lead}{}", items.join(&sep));
+    if trailing_comma {
+        out.push(',');
+    }
+    out.push_str(&old[trail_start..]);
+    out
+}
+
+/// `old` with its whole-word, non-member uses of `from` renamed to `to` (for a renamed parameter).
+fn rename_in(
+    tree_text: &str,
+    root: Node,
+    range: &Range<usize>,
+    from: &str,
+    to: &str,
+    out: &mut Vec<(Range<usize>, String)>,
+) {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.end_byte() <= range.start || n.start_byte() >= range.end {
+            continue;
+        }
+        if n.kind() == "identifier" && text_of(n, tree_text) == from {
+            let member = n.parent().is_some_and(|p| {
+                p.kind() == "navigation_expression" && p.named_child(0).is_some_and(|first| first.id() != n.id())
+            });
+            let label = n.parent().is_some_and(|p| {
+                p.kind() == "value_argument"
+                    && p.named_child_count() > 1
+                    && p.named_child(0).is_some_and(|f| f.id() == n.id())
+            });
+            if !member && !label {
+                out.push((n.byte_range(), to.to_owned()));
+            }
+            continue;
+        }
+        stack.extend(named_children(n));
+    }
+}
+
+/// Names declared inside `range` (locals and lambda parameters).
+fn declared_in(root: Node, text: &str, range: &Range<usize>) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.end_byte() <= range.start || n.start_byte() >= range.end {
+            continue;
+        }
+        match n.kind() {
+            "variable_declaration" | "lambda_parameter" => {
+                if let Some(id) = named_children(n).into_iter().find(|c| c.kind() == "identifier") {
+                    out.push((text_of(id, text).to_owned(), n.start_byte()));
+                }
+            }
+            "lambda_literal" => out.push(("it".to_owned(), n.start_byte())),
+            _ => {}
+        }
+        stack.extend(named_children(n));
+    }
+    out
+}
+
+/// The identifiers a node reads (not members after a dot, not argument labels).
+fn reads(n: Node, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![n];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "identifier" {
+            let member = n.parent().is_some_and(|p| {
+                p.kind() == "navigation_expression" && p.named_child(0).is_some_and(|first| first.id() != n.id())
+            });
+            let callee = n.parent().is_some_and(|p| p.kind() == "call_expression");
+            if !member && !callee {
+                out.push(text_of(n, text).to_owned());
+            }
+        } else if n.kind() == "string_literal" {
+            // The grammar leaves `$name` as string content when the name ends the string.
+            out.extend(template_names(text_of(n, text)));
+        }
+        stack.extend(named_children(n));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The names `$name` and `${name…}` read in the text of a string.
+fn template_names(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = content;
+    while let Some(i) = rest.find('$') {
+        if rest[..i].ends_with('\\') {
+            rest = &rest[i + 1..];
+            continue;
+        }
+        rest = &rest[i + 1..];
+        let name_at = rest.strip_prefix('{').unwrap_or(rest);
+        let name: String = name_at.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// A type the text of an expression tells: literals and constructor calls.
+pub fn kotlin_literal_type(expression: &str) -> Option<String> {
+    let e = expression.trim();
+    let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '_');
+    Some(match e {
+        "true" | "false" => "Boolean".into(),
+        _ if e.starts_with('"') => "String".into(),
+        _ if e.starts_with('\'') => "Char".into(),
+        _ if e.ends_with('L') && numeric(&e[..e.len() - 1]) => "Long".into(),
+        _ if numeric(e) || e.starts_with("0x") => "Int".into(),
+        _ if e.ends_with(['f', 'F']) && e[..e.len() - 1].parse::<f64>().is_ok() => "Float".into(),
+        _ if e.parse::<f64>().is_ok() => "Double".into(),
+        _ => {
+            let callee = e.split('(').next()?.trim();
+            let ctor = e.ends_with(')')
+                && callee.split('.').next_back().is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase()))
+                && callee.chars().all(|c| c.is_alphanumeric() || c == '.' || c == '_');
+            if !ctor {
+                return None;
+            }
+            callee.rsplit('.').next()?.to_owned()
+        }
+    })
+}
+
+impl Syntax {
+    /// The function whose declaration holds `at` in a Kotlin `text`.
+    pub fn kotlin_function_at(&self, lang: &LanguageId, text: &str, at: usize) -> Option<KotlinFunction> {
+        if !kotlin(lang) {
+            return None;
+        }
+        self.analyze(lang, text, |_, tree, text| function(innermost(tree, at, "function_declaration")?, text))
+    }
+
+    /// The call that uses the name starting at `at` in a Kotlin `text`.
+    pub fn kotlin_call_at(&self, lang: &LanguageId, text: &str, at: usize) -> Option<KotlinCall> {
+        if !kotlin(lang) {
+            return None;
+        }
+        self.analyze(lang, text, |_, tree, text| {
+            let name = tree.root_node().descendant_for_byte_range(at, at)?;
+            if name.kind() != "identifier" {
+                return None;
+            }
+            let mut callee = name;
+            if let Some(p) = name.parent().filter(|p| p.kind() == "navigation_expression") {
+                if p.named_child(u32::try_from(p.named_child_count().checked_sub(1)?).ok()?)?.id() != name.id() {
+                    return None;
+                }
+                callee = p;
+            }
+            let call = callee.parent().filter(|c| c.kind() == "call_expression")?;
+            if call.named_child(0)?.id() != callee.id() {
+                return None;
+            }
+            let args_node = child_kind(call, "value_arguments");
+            let args = args_node
+                .map(|list| {
+                    named_children(list)
+                        .into_iter()
+                        .filter(|a| a.kind() == "value_argument")
+                        .map(|a| {
+                            let parts = named_children(a);
+                            let labelled = parts.len() > 1
+                                && parts[0].kind() == "identifier"
+                                && text[parts[0].end_byte()..parts[1].start_byte()].contains('=');
+                            if labelled {
+                                KotlinArg {
+                                    name: Some(text_of(parts[0], text).to_owned()),
+                                    text: text[parts[1].start_byte()..a.end_byte()].to_owned(),
+                                }
+                            } else {
+                                KotlinArg { name: None, text: text_of(a, text).to_owned() }
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            // `f(a) { … }` parses as a call of the call `f(a)` with the lambda.
+            let lambda = child_kind(call, "annotated_lambda").or_else(|| {
+                let outer = call.parent().filter(|o| o.kind() == "call_expression")?;
+                (outer.named_child(0)?.id() == call.id()).then(|| child_kind(outer, "annotated_lambda")).flatten()
+            });
+            Some(KotlinCall {
+                args,
+                args_range: args_node.map(|n| n.byte_range()),
+                lambda: lambda.map(|n| n.byte_range()),
+                callee: name.byte_range(),
+            })
+        })
+    }
+
+    /// Edits changing the Kotlin function at `at` to `name`, `returns` and `params`: its
+    /// declaration, and the uses of renamed parameters in its body.
+    pub fn kotlin_change_declaration(
+        &self,
+        lang: &LanguageId,
+        text: &str,
+        at: usize,
+        name: &str,
+        returns: &str,
+        params: &[NewParam],
+    ) -> Result<KotlinEdits, String> {
+        if !kotlin(lang) {
+            return Err("Not a Kotlin file".into());
+        }
+        self.analyze(lang, text, |_, tree, text| {
+            let decl = innermost(tree, at, "function_declaration")?;
+            let f = function(decl, text)?;
+            Some(declaration_edits(tree, text, &f, name, returns, params))
+        })
+        .unwrap_or_else(|| Err("Caret should be on a function declaration".into()))
+    }
+
+    /// The class at `at` of a Kotlin `text` and the members Extract Interface can declare.
+    pub fn kotlin_class_at(&self, lang: &LanguageId, text: &str, at: usize) -> Option<KotlinClass> {
+        if !kotlin(lang) {
+            return None;
+        }
+        self.analyze(lang, text, |_, tree, text| {
+            let mut class = innermost(tree, at, "class_declaration")?;
+            // A caret in a nested function's class still means that class; an interface is no start.
+            while text_of(class, text).trim_start().starts_with("interface") {
+                class = class.parent().and_then(|p| p.parent()).filter(|c| c.kind() == "class_declaration")?;
+            }
+            Some(class_info(tree, class, text))
+        })
+    }
+
+    /// The expression `range` selects in a Kotlin function, for Introduce Parameter / Property.
+    pub fn kotlin_introduce_at(&self, lang: &LanguageId, text: &str, range: Range<usize>) -> Option<KotlinIntroduce> {
+        if !kotlin(lang) {
+            return None;
+        }
+        self.analyze(lang, text, |_, tree, text| {
+            let start = text[range.clone()].len() - text[range.clone()].trim_start().len() + range.start;
+            let end = range.start + text[range.clone()].trim_end().len();
+            if start >= end {
+                return None;
+            }
+            let mut n = tree.root_node().descendant_for_byte_range(start, end)?;
+            while n.byte_range() != (start..end) || !n.is_named() {
+                if n.start_byte() < start || n.end_byte() > end {
+                    return None;
+                }
+                n = n.parent()?;
+            }
+            let statement = matches!(
+                n.kind(),
+                "block"
+                    | "statements"
+                    | "function_body"
+                    | "property_declaration"
+                    | "variable_declaration"
+                    | "assignment"
+                    | "function_declaration"
+                    | "class_body"
+                    | "source_file"
+                    | "value_argument"
+            );
+            if statement {
+                return None;
+            }
+            let decl = innermost(tree, start, "function_declaration")?;
+            let f = function(decl, text)?;
+            if !(f.body_range.start <= start && end <= f.body_range.end) {
+                return None;
+            }
+            let read = reads(n, text);
+            let locals: Vec<String> = declared_in(decl, text, &f.body_range)
+                .into_iter()
+                .filter(|(name, at)| *at < start && read.contains(name))
+                .map(|(name, _)| name)
+                .collect();
+            let params = f.params.iter().filter(|p| read.contains(&p.name)).map(|p| p.name.clone()).collect();
+            let body = decl.parent().filter(|b| b.kind() == "class_body");
+            let member_indent = body
+                .and_then(|b| named_children(b).first().map(|m| line_indent(text, m.start_byte())))
+                .unwrap_or_else(|| "    ".into());
+            let expression = text_of(n, text).to_owned();
+            Some(KotlinIntroduce {
+                type_name: kotlin_literal_type(&expression),
+                expression,
+                range: start..end,
+                locals,
+                params,
+                class_body: body.map(|b| b.start_byte() + 1),
+                member_indent,
+                function: f,
+            })
+        })
+    }
+}
+
+fn line_indent(text: &str, at: usize) -> String {
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect()
+}
+
+fn param_text(p: &NewParam, old: Option<&KotlinParam>) -> String {
+    let prefix = old.map(|o| o.prefix.as_str()).unwrap_or("");
+    let default =
+        p.default.as_deref().filter(|d| !d.trim().is_empty()).map(|d| format!(" = {}", d.trim())).unwrap_or_default();
+    format!("{prefix}{}: {}{default}", p.name, p.type_name)
+}
+
+fn declaration_edits(
+    tree: &Tree,
+    text: &str,
+    f: &KotlinFunction,
+    name: &str,
+    returns: &str,
+    params: &[NewParam],
+) -> Result<KotlinEdits, String> {
+    let mut edits = Vec::new();
+    if name != f.name {
+        edits.push((f.name_range.clone(), name.to_owned()));
+    }
+    let items: Vec<String> = params.iter().map(|p| param_text(p, p.original.and_then(|i| f.params.get(i)))).collect();
+    let old_list = &text[f.params_range.clone()];
+    let new_list = list_text(old_list, &items);
+    if new_list != old_list {
+        edits.push((f.params_range.clone(), new_list));
+    }
+    let returns = returns.trim();
+    match (&f.return_range, f.return_type.as_deref()) {
+        (Some(r), Some(old)) if old != returns => {
+            if returns == "Unit" || returns.is_empty() {
+                // `fun f(): T` → `fun f()`: from after the `)` to the type's end.
+                edits.push((f.params_range.end + 1..r.end, String::new()));
+            } else {
+                edits.push((r.clone(), returns.to_owned()));
+            }
+        }
+        (None, _) if !returns.is_empty() && returns != "Unit" => {
+            edits.push((f.params_range.end + 1..f.params_range.end + 1, format!(": {returns}")));
+        }
+        _ => {}
+    }
+    let locals = declared_in(tree.root_node(), text, &f.body_range);
+    for p in params {
+        let Some(old) = p.original.and_then(|i| f.params.get(i)) else { continue };
+        if old.name == p.name {
+            continue;
+        }
+        if locals.iter().any(|(n, _)| *n == p.name || *n == old.name) {
+            return Err(format!("The body of {} declares `{}`: rename the parameter by hand", f.name, p.name));
+        }
+        rename_in(text, tree.root_node(), &f.body_range, &old.name, &p.name, &mut edits);
+    }
+    edits.sort_by_key(|(r, _)| r.start);
+    Ok(edits)
+}
+
+/// The edits turning `call` of a function with `old` parameters into a call of `new`; `name` is
+/// the function's new name.
+pub fn kotlin_call_edits(
+    text: &str,
+    call: &KotlinCall,
+    name: Option<&str>,
+    old: &[KotlinParam],
+    new: &[NewParam],
+) -> Result<KotlinEdits, String> {
+    // Which argument each old parameter got.
+    let mut given: Vec<Option<(String, bool)>> = vec![None; old.len()];
+    let mut position = 0;
+    for arg in &call.args {
+        match &arg.name {
+            Some(n) => {
+                let i = old
+                    .iter()
+                    .position(|p| p.name == *n)
+                    .ok_or_else(|| format!("a call names `{n}`, which is not a parameter"))?;
+                given[i] = Some((arg.text.clone(), true));
+            }
+            // Positional arguments fill the parameters in order; a vararg takes all that follow.
+            None => {
+                let p = old.get(position).ok_or("a call passes more arguments than the function has")?;
+                if p.is_vararg() {
+                    let slot = given[position].get_or_insert_with(|| (String::new(), false));
+                    if !slot.0.is_empty() {
+                        slot.0.push_str(", ");
+                    }
+                    slot.0.push_str(&arg.text);
+                } else {
+                    given[position] = Some((arg.text.clone(), false));
+                    position += 1;
+                }
+            }
+        }
+    }
+    let lambda_text = call.lambda.as_ref().map(|r| text[r.clone()].to_owned());
+    if lambda_text.is_some() {
+        let last = old.len().checked_sub(1).ok_or("a call passes a lambda the function does not take")?;
+        given[last] = None;
+    }
+    let lambda_param = lambda_text.as_ref().map(|_| old.len() - 1);
+    // The lambda stays trailing when its parameter is still the last one.
+    let keeps_trailing = lambda_param.is_some() && new.last().and_then(|p| p.original) == lambda_param;
+    let mut items = Vec::new();
+    let mut must_name = false;
+    for (i, p) in new.iter().enumerate() {
+        let value = match p.original {
+            Some(o) if Some(o) == lambda_param => {
+                if keeps_trailing && i + 1 == new.len() {
+                    continue;
+                }
+                lambda_text.clone().map(|t| (t, false))
+            }
+            Some(o) => given.get(o).cloned().flatten(),
+            // A new parameter: calls leave it to its default.
+            None => None,
+        };
+        let Some((value, named)) = value else {
+            let optional = p.default.as_deref().is_some_and(|d| !d.trim().is_empty())
+                || p.original.and_then(|o| old.get(o)).is_some_and(|q| q.is_vararg());
+            if !optional {
+                return Err(format!("a call does not pass `{}`, which has no default value", p.name));
+            }
+            must_name = true;
+            continue;
+        };
+        let vararg = p.original.and_then(|o| old.get(o)).filter(|q| q.is_vararg() && !named);
+        if named || must_name {
+            must_name = true;
+            if let Some(q) = vararg {
+                items.push(format!("{} = *{}({value})", p.name, array_of(&q.type_name)));
+            } else {
+                items.push(format!("{} = {value}", p.name));
+            }
+        } else {
+            items.push(value);
+        }
+    }
+    let mut edits = Vec::new();
+    if let Some(name) = name {
+        edits.push((call.callee.clone(), name.to_owned()));
+    }
+    let args = format!("({})", items.join(", "));
+    let lambda_cut = call.lambda.as_ref().filter(|_| !keeps_trailing).map(|l| text[..l.start].trim_end().len()..l.end);
+    match &call.args_range {
+        Some(r) => {
+            let old_inner = &text[r.start + 1..r.end - 1];
+            let inner = list_text(old_inner, &items);
+            if inner != old_inner {
+                edits.push((r.clone(), format!("({inner})")));
+            }
+            if let Some(cut) = lambda_cut {
+                edits.push((cut, String::new()));
+            }
+        }
+        // `f { … }`: the lambda moves into the new parentheses, or they go before it.
+        None => match lambda_cut {
+            Some(cut) => edits.push((cut, args)),
+            None if items.is_empty() => {}
+            None => {
+                let at = call.lambda.as_ref().map_or(call.callee.end, |l| text[..l.start].trim_end().len());
+                edits.push((at..at, args));
+            }
+        },
+    }
+    edits.sort_by_key(|(r, _)| r.start);
+    Ok(edits)
+}
+
+/// The array a vararg of `type_name` passes in a named argument: `*intArrayOf(…)` for `Int`.
+fn array_of(type_name: &str) -> String {
+    match type_name {
+        "Int" | "Long" | "Short" | "Byte" | "Double" | "Float" | "Char" | "Boolean" => {
+            format!("{}ArrayOf", type_name.to_lowercase())
+        }
+        _ => "arrayOf".into(),
+    }
+}
+
+fn class_info(tree: &Tree, class: Node, text: &str) -> KotlinClass {
+    let _ = tree;
+    let name = class.child_by_field_name("name").map(|n| text_of(n, text).to_owned()).unwrap_or_default();
+    let mut members = Vec::new();
+    let private = |decl: Node| ["private", "protected", "internal"].iter().any(|w| has_modifier(decl, text, w));
+    if let Some(params) = child_kind(class, "primary_constructor").and_then(|p| child_kind(p, "class_parameters")) {
+        for p in named_children(params).into_iter().filter(|p| p.kind() == "class_parameter") {
+            let words = text_of(p, text);
+            let property = words.split_whitespace().any(|w| w == "val" || w == "var");
+            if !property || private(p) {
+                continue;
+            }
+            let parts = named_children(p);
+            let Some(id) = parts.iter().find(|n| n.kind() == "identifier") else { continue };
+            let ty = parts.iter().find(|n| is_type(n.kind())).map(|n| text_of(*n, text)).unwrap_or("");
+            let kw = if words.split_whitespace().any(|w| w == "var") { "var" } else { "val" };
+            let at = p.start_byte();
+            members.push(KotlinMember {
+                name: text_of(*id, text).to_owned(),
+                declaration: format!("{kw} {}: {ty}", text_of(*id, text)),
+                modifiers_at: at,
+                defaults: Vec::new(),
+                missing_type: ty.is_empty(),
+            });
+        }
+    }
+    if let Some(body) = child_kind(class, "class_body") {
+        for m in named_children(body) {
+            if private(m) || has_modifier(m, text, "override") {
+                continue;
+            }
+            let at = m.start_byte();
+            match m.kind() {
+                "function_declaration" => {
+                    let Some(f) = function(m, text) else { continue };
+                    let list = child_kind(m, "function_value_parameters");
+                    let mut defaults = Vec::new();
+                    if let Some(list) = list {
+                        let mut after = false;
+                        let mut end_of_param = 0;
+                        for c in named_children(list) {
+                            if c.kind() == "parameter" {
+                                after = true;
+                                end_of_param = c.end_byte();
+                            } else if after && !matches!(c.kind(), "line_comment" | "block_comment") {
+                                defaults.push(end_of_param..c.end_byte());
+                                after = false;
+                            }
+                        }
+                    }
+                    let header_end = f.return_range.as_ref().map_or(f.params_range.end + 1, |r| r.end);
+                    let start = child_kind(m, "modifiers").map_or(m.start_byte(), |x| x.end_byte());
+                    let header = text[start..header_end].trim().to_owned();
+                    let expression_body =
+                        child_kind(m, "function_body").is_some_and(|b| child_kind(b, "block").is_none());
+                    let missing_type = f.return_type.is_none() && expression_body;
+                    let suspend = if has_modifier(m, text, "suspend") { "suspend " } else { "" };
+                    members.push(KotlinMember {
+                        name: f.name.clone(),
+                        declaration: format!("{suspend}{header}"),
+                        modifiers_at: at,
+                        defaults,
+                        missing_type,
+                    });
+                }
+                "property_declaration" => {
+                    let Some(var) = child_kind(m, "variable_declaration") else { continue };
+                    let parts = named_children(var);
+                    let Some(id) = parts.iter().find(|n| n.kind() == "identifier") else { continue };
+                    let ty = parts.iter().find(|n| is_type(n.kind())).map(|n| text_of(*n, text).to_owned());
+                    let value = named_children(m)
+                        .into_iter()
+                        .filter(|c| c.start_byte() > var.end_byte())
+                        .find(|c| !matches!(c.kind(), "getter" | "setter" | "property_delegate"));
+                    let ty = ty.or_else(|| value.and_then(|v| kotlin_literal_type(text_of(v, text))));
+                    let kw = if text_of(m, text).split_whitespace().any(|w| w == "var") { "var" } else { "val" };
+                    members.push(KotlinMember {
+                        name: text_of(*id, text).to_owned(),
+                        declaration: format!("{kw} {}: {}", text_of(*id, text), ty.clone().unwrap_or_default()),
+                        modifiers_at: at,
+                        defaults: Vec::new(),
+                        missing_type: ty.is_none(),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    let specifiers = child_kind(class, "delegation_specifiers");
+    let supertypes_at = match specifiers {
+        Some(s) => s.end_byte(),
+        None => child_kind(class, "primary_constructor")
+            .or_else(|| child_kind(class, "type_parameters"))
+            .or_else(|| class.child_by_field_name("name"))
+            .map_or(class.end_byte(), |n| n.end_byte()),
+    };
+    let root = class_root(class);
+    let package = child_kind(root, "package_header")
+        .and_then(|p| named_children(p).into_iter().find(|c| c.kind() != "line_comment"))
+        .map(|q| text_of(q, text).to_owned());
+    let imports = named_children(root)
+        .into_iter()
+        .filter(|c| c.kind() == "import")
+        .map(|c| text_of(c, text).trim().to_owned())
+        .collect();
+    KotlinClass { name, members, supertypes_at, has_supertypes: specifiers.is_some(), package, imports }
+}
+
+fn class_root(mut n: Node) -> Node {
+    while let Some(p) = n.parent() {
+        n = p;
+    }
+    n
+}
+
+/// The edits extracting `chosen` members of `class` into the interface `name`: the class's
+/// edits, and the new file's text.
+pub fn kotlin_extract_interface(
+    text: &str,
+    class: &KotlinClass,
+    name: &str,
+    chosen: &[usize],
+) -> Result<(KotlinEdits, String), String> {
+    let members: Vec<&KotlinMember> = chosen.iter().filter_map(|i| class.members.get(*i)).collect();
+    if members.is_empty() {
+        return Err("Choose at least one member".into());
+    }
+    if let Some(m) = members.iter().find(|m| m.missing_type) {
+        return Err(format!("Declare the type of `{}` first: it can't be read from the code", m.name));
+    }
+    let mut edits = Vec::new();
+    for m in &members {
+        edits.push((m.modifiers_at..m.modifiers_at, "override ".to_owned()));
+        for d in &m.defaults {
+            edits.push((d.clone(), String::new()));
+        }
+    }
+    let supertype = if class.has_supertypes { format!(", {name}") } else { format!(" : {name}") };
+    edits.push((class.supertypes_at..class.supertypes_at, supertype));
+    edits.sort_by_key(|(r, _)| r.start);
+    let mut file = String::new();
+    if let Some(p) = &class.package {
+        file.push_str(&format!("package {p}\n\n"));
+    }
+    let body: Vec<String> = members.iter().map(|m| format!("    {}", m.declaration)).collect();
+    let used: Vec<&String> = class
+        .imports
+        .iter()
+        .filter(|i| {
+            let simple = i.trim_start_matches("import").trim().rsplit('.').next().unwrap_or("").trim();
+            let alias = i.split(" as ").nth(1).map(str::trim);
+            let word = alias.unwrap_or(simple);
+            !word.is_empty() && body.iter().any(|b| contains_word(b, word))
+        })
+        .collect();
+    for i in &used {
+        file.push_str(i);
+        file.push('\n');
+    }
+    if !used.is_empty() {
+        file.push('\n');
+    }
+    file.push_str(&format!("interface {name} {{\n{}\n}}\n", body.join("\n")));
+    let _ = text;
+    Ok((edits, file))
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let ok = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        ok(text[..at].chars().next_back()) && ok(text[at + word.len()..].chars().next())
+    })
+}
+
+/// Introduce Parameter: the selected expression becomes the last parameter of its function, with
+/// the expression as its default value, so calls stay as they are.
+pub fn kotlin_introduce_parameter(
+    text: &str,
+    found: &KotlinIntroduce,
+    name: &str,
+    type_name: &str,
+) -> Result<KotlinEdits, String> {
+    if let Some(local) = found.locals.first() {
+        return Err(format!("The expression reads the local `{local}`, which a default value can't see"));
+    }
+    let f = &found.function;
+    if f.params.iter().any(|p| p.name == name) {
+        return Err(format!("{} already has a parameter `{name}`", f.name));
+    }
+    if f.inherited {
+        return Err(format!("{} overrides or declares an inherited function: change the signature there", f.name));
+    }
+    if type_name.trim().is_empty() {
+        return Err("Specify the parameter's type".into());
+    }
+    let new = format!("{name}: {} = {}", type_name.trim(), found.expression);
+    // Before a trailing lambda's parameter, which callers pass after the parentheses.
+    let before_lambda = f.params.last().filter(|p| p.is_function()).is_some() && !f.params.is_empty();
+    let list = &text[f.params_range.clone()];
+    let mut edits = Vec::new();
+    if f.params.is_empty() {
+        edits.push((f.params_range.clone(), new));
+    } else if before_lambda {
+        let items: Vec<String> = split_top(list);
+        let mut items: Vec<String> = items.into_iter().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
+        let last = items.pop().unwrap_or_default();
+        items.push(new);
+        items.push(last);
+        edits.push((f.params_range.clone(), list_text(list, &items)));
+    } else {
+        let end = f.params_range.start + list.trim_end().trim_end_matches(',').len();
+        let sep = separator(list);
+        edits.push((end..end, format!("{sep}{new}")));
+    }
+    edits.push((found.range.clone(), name.to_owned()));
+    edits.sort_by_key(|(r, _)| r.start);
+    Ok(edits)
+}
+
+/// Introduce Property: the selected expression becomes a private property of the class, first in
+/// its body.
+pub fn kotlin_introduce_property(
+    text: &str,
+    found: &KotlinIntroduce,
+    name: &str,
+    type_name: &str,
+) -> Result<KotlinEdits, String> {
+    let Some(at) = found.class_body else {
+        return Err("The function is not a member of a class".into());
+    };
+    if let Some(read) = found.locals.first().or(found.params.first()) {
+        return Err(format!("The expression reads `{read}`, which a property can't see"));
+    }
+    let ty = if type_name.trim().is_empty() { String::new() } else { format!(": {}", type_name.trim()) };
+    let indent = &found.member_indent;
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let declaration = format!("\n{indent}private val {name}{ty} = {}", found.expression);
+    let mut edits = vec![(line_end..line_end, declaration), (found.range.clone(), name.to_owned())];
+    edits.sort_by_key(|(r, _)| r.start);
+    Ok(edits)
+}
+
+/// Items of a comma list at depth 0 (not inside brackets, strings or lambdas).
+fn split_top(list: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut quote) = (0i32, 0, None);
+    for (i, c) in list.char_indices() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[' | '{' | '<') => depth += 1,
+            (None, ')' | ']' | '}' | '>') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                out.push(list[start..i].to_owned());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(list[start..].to_owned());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lang() -> LanguageId {
+        LanguageId::new("kotlin")
+    }
+
+    fn apply(text: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        let mut out = text.to_owned();
+        for (r, t) in edits {
+            out.replace_range(r, &t);
+        }
+        out
+    }
+
+    const SHOP: &str = "class Shop {
+    fun price(item: Item, qty: Int = 1, note: String): Int {
+        val total = item.price * qty
+        return total + note.length
+    }
+}
+
+fun main() {
+    val s = Shop()
+    s.price(Item(), 2, \"a\")
+    s.price(item = Item(), note = \"b\")
+    s.price(Item(), note = \"c\")
+}
+";
+
+    fn params(spec: &[(&str, &str, Option<usize>, &str)]) -> Vec<NewParam> {
+        spec.iter()
+            .map(|(n, t, o, d)| NewParam {
+                name: (*n).into(),
+                type_name: (*t).into(),
+                original: *o,
+                default: Some((*d).to_owned()).filter(|d| !d.is_empty()),
+            })
+            .collect()
+    }
+
+    fn calls(
+        text: &str,
+        name: &str,
+        new_name: Option<&str>,
+        f: &KotlinFunction,
+        new: &[NewParam],
+    ) -> Result<String, String> {
+        let s = Syntax::new();
+        let mut edits = Vec::new();
+        for (at, _) in text.match_indices(&format!("{name}(")).chain(text.match_indices(&format!("{name} {{"))) {
+            let Some(call) = s.kotlin_call_at(&lang(), text, at) else { continue };
+            edits.extend(kotlin_call_edits(text, &call, new_name, &f.params, new)?);
+        }
+        Ok(apply(text, edits))
+    }
+
+    #[test]
+    fn reads_a_functions_signature() {
+        let s = Syntax::new();
+        let f = s.kotlin_function_at(&lang(), SHOP, SHOP.find("price").unwrap()).unwrap();
+        assert_eq!(f.name, "price");
+        assert_eq!(f.return_type.as_deref(), Some("Int"));
+        let names: Vec<_> =
+            f.params.iter().map(|p| (p.name.as_str(), p.type_name.as_str(), p.default.as_deref())).collect();
+        assert_eq!(names, [("item", "Item", None), ("qty", "Int", Some("1")), ("note", "String", None)]);
+        assert!(!f.inherited);
+        let vararg = "fun f(vararg tags: String, block: (Int) -> Unit) {}";
+        let f = s.kotlin_function_at(&lang(), vararg, 2).unwrap();
+        assert_eq!(f.params[0].prefix, "vararg ");
+        assert!(f.params[1].is_function() && f.params[0].is_vararg());
+    }
+
+    #[test]
+    fn reordering_parameters_updates_the_declaration_and_every_call() {
+        let s = Syntax::new();
+        let at = SHOP.find("price").unwrap();
+        let f = s.kotlin_function_at(&lang(), SHOP, at).unwrap();
+        let new =
+            params(&[("note", "String", Some(2), ""), ("item", "Item", Some(0), ""), ("qty", "Int", Some(1), "1")]);
+        let decl = s.kotlin_change_declaration(&lang(), SHOP, at, "price", "Int", &new).unwrap();
+        let text = apply(SHOP, decl);
+        assert!(text.contains("fun price(note: String, item: Item, qty: Int = 1): Int {"), "{text}");
+        let text = calls(&text, "price", None, &f, &new).unwrap();
+        assert!(text.contains("s.price(\"a\", Item(), 2)"), "{text}");
+        assert!(text.contains("s.price(note = \"b\", item = Item())"), "{text}");
+        assert!(text.contains("s.price(note = \"c\", item = Item())"), "{text}");
+    }
+
+    #[test]
+    fn renames_add_and_remove_parameters() {
+        let s = Syntax::new();
+        let at = SHOP.find("price").unwrap();
+        let f = s.kotlin_function_at(&lang(), SHOP, at).unwrap();
+        let new = params(&[
+            ("product", "Item", Some(0), ""),
+            ("count", "Int", Some(1), "1"),
+            ("rush", "Boolean", None, "false"),
+        ]);
+        let decl = s.kotlin_change_declaration(&lang(), SHOP, at, "cost", "Long", &new).unwrap();
+        let text = apply(SHOP, decl);
+        assert!(text.contains("fun cost(product: Item, count: Int = 1, rush: Boolean = false): Long {"), "{text}");
+        assert!(text.contains("val total = product.price * count"), "the body uses the new names: {text}");
+        assert!(text.contains("return total + note.length"), "a removed parameter's uses stay: {text}");
+        let text = calls(&text, "price", Some("cost"), &f, &new).unwrap();
+        assert!(text.contains("s.cost(Item(), 2)"), "{text}");
+        assert!(text.contains("s.cost(product = Item())"), "{text}");
+        assert!(text.contains("s.cost(Item())"), "{text}");
+    }
+
+    #[test]
+    fn trailing_lambdas_and_varargs_survive() {
+        let src = "fun run(tag: String, vararg ids: Int, block: () -> Unit) {}\nfun main() {\n    run(\"a\", 1, 2) { println() }\n}\n";
+        let s = Syntax::new();
+        let f = s.kotlin_function_at(&lang(), src, 4).unwrap();
+        let swap = params(&[
+            ("tag", "String", Some(0), ""),
+            ("block", "() -> Unit", Some(2), ""),
+            ("ids", "Int", Some(1), ""),
+        ]);
+        let text = calls(src, "run", None, &f, &swap).unwrap();
+        assert!(text.contains("run(\"a\", { println() }, 1, 2)"), "{text}");
+        let src2 = "fun put(a: Int = 0, vararg ids: Int) {}\nfun main() {\n    put(ids = *intArrayOf(1))\n    put(1, 2, 3)\n}\n";
+        let put = s.kotlin_function_at(&lang(), src2, 4).unwrap();
+        let named = params(&[("first", "Int", None, "7"), ("a", "Int", Some(0), "0"), ("ids", "Int", Some(1), "")]);
+        let text = calls(src2, "put", None, &put, &named).unwrap();
+        assert!(text.contains("put(ids = *intArrayOf(1))"), "{text}");
+        assert!(
+            text.contains("put(a = 1, ids = *intArrayOf(2, 3))"),
+            "after a new parameter left to its default: {text}"
+        );
+        let dropped = params(&[("ids", "Int", Some(1), "")]);
+        let text = calls(src2, "put", None, &put, &dropped).unwrap();
+        assert!(text.contains("put(2, 3)"), "the argument of a removed parameter goes: {text}");
+        let keep = params(&[
+            ("ids", "Int", Some(1), ""),
+            ("tag", "String", Some(0), ""),
+            ("block", "() -> Unit", Some(2), ""),
+        ]);
+        let text = calls(src, "run", None, &f, &keep).unwrap();
+        assert!(text.contains("run(1, 2, \"a\") { println() }"), "{text}");
+        let decl = s.kotlin_change_declaration(&lang(), src, 4, "run", "", &keep).unwrap();
+        assert!(apply(src, decl).starts_with("fun run(vararg ids: Int, tag: String, block: () -> Unit) {}"));
+    }
+
+    #[test]
+    fn a_call_without_a_required_argument_is_refused() {
+        let src = "fun f(a: Int, b: Int) {}\nfun g() { f(b = 1) }\n";
+        let s = Syntax::new();
+        let f = s.kotlin_function_at(&lang(), src, 4).unwrap();
+        let new = params(&[("b", "Int", Some(1), ""), ("a", "Int", Some(0), "")]);
+        assert!(calls(src, "f", None, &f, &new).unwrap_err().contains("does not pass `a`"));
+        let new = params(&[("a", "Int", Some(0), ""), ("c", "Int", None, "")]);
+        let decl = s.kotlin_change_declaration(&lang(), src, 4, "f", "", &new).unwrap();
+        assert_eq!(apply(src, decl).lines().next(), Some("fun f(a: Int, c: Int) {}"));
+    }
+
+    #[test]
+    fn multi_line_parameter_lists_keep_their_layout() {
+        let src = "fun f(\n    a: Int,\n    b: String,\n) {}\n";
+        let s = Syntax::new();
+        let new = params(&[("b", "String", Some(1), ""), ("a", "Int", Some(0), "")]);
+        let decl = s.kotlin_change_declaration(&lang(), src, 4, "f", "", &new).unwrap();
+        assert_eq!(apply(src, decl), "fun f(\n    b: String,\n    a: Int,\n) {}\n");
+    }
+
+    const API: &str = "package com.example.shop
+
+import java.math.BigDecimal
+import kotlin.random.Random
+
+class Shop(val name: String, private val key: Int) : Base() {
+    val tax: Int = 3
+    var count = 0
+    private val secret = 1
+    fun price(item: Item, qty: Int = 1): BigDecimal = item.cost(qty)
+    suspend fun load(id: Long) { }
+    fun guess() = compute()
+    override fun toString() = name
+}
+";
+
+    #[test]
+    fn extract_interface_lists_public_members_and_moves_defaults_to_the_interface() {
+        let s = Syntax::new();
+        let class = s.kotlin_class_at(&lang(), API, API.find("fun load").unwrap()).unwrap();
+        assert_eq!(class.name, "Shop");
+        let names: Vec<_> = class.members.iter().map(|m| (m.name.as_str(), m.missing_type)).collect();
+        assert_eq!(
+            names,
+            [("name", false), ("tax", false), ("count", false), ("price", false), ("load", false), ("guess", true)]
+        );
+        let chosen = [0, 1, 3, 4];
+        let (edits, file) = kotlin_extract_interface(API, &class, "ShopApi", &chosen).unwrap();
+        assert_eq!(
+            file,
+            "package com.example.shop\n\nimport java.math.BigDecimal\n\ninterface ShopApi {\n    val name: String\n    val tax: Int\n    fun price(item: Item, qty: Int = 1): BigDecimal\n    suspend fun load(id: Long)\n}\n"
+        );
+        let text = apply(API, edits);
+        assert!(
+            text.contains("class Shop(override val name: String, private val key: Int) : Base(), ShopApi {"),
+            "{text}"
+        );
+        assert!(text.contains("    override val tax: Int = 3"), "{text}");
+        assert!(text.contains("    override fun price(item: Item, qty: Int): BigDecimal"), "{text}");
+        assert!(text.contains("    override suspend fun load(id: Long)"), "{text}");
+        assert!(kotlin_extract_interface(API, &class, "ShopApi", &[5]).unwrap_err().contains("`guess`"));
+    }
+
+    #[test]
+    fn a_class_without_supertypes_gets_one() {
+        let src = "class Cart {\n    fun total(): Int = 0\n}\n";
+        let s = Syntax::new();
+        let class = s.kotlin_class_at(&lang(), src, 15).unwrap();
+        let (edits, file) = kotlin_extract_interface(src, &class, "Totals", &[0]).unwrap();
+        assert_eq!(apply(src, edits), "class Cart : Totals {\n    override fun total(): Int = 0\n}\n");
+        assert_eq!(file, "interface Totals {\n    fun total(): Int\n}\n");
+    }
+
+    const BILL: &str = "class Bill(val rate: Int) {
+    fun total(amount: Int, block: (Int) -> Unit): Int {
+        val fee = 25
+        block(amount * 3 + fee)
+        return amount * 3
+    }
+}
+";
+
+    #[test]
+    fn introduce_parameter_adds_a_defaulted_parameter_before_a_trailing_lambda() {
+        let s = Syntax::new();
+        let at = BILL.rfind("amount * 3").unwrap();
+        let found = s.kotlin_introduce_at(&lang(), BILL, at..at + "amount * 3".len()).unwrap();
+        assert_eq!(found.expression, "amount * 3");
+        assert_eq!(found.params, ["amount"]);
+        let edits = kotlin_introduce_parameter(BILL, &found, "base", "Int").unwrap();
+        let text = apply(BILL, edits);
+        assert!(text.contains("fun total(amount: Int, base: Int = amount * 3, block: (Int) -> Unit): Int {"), "{text}");
+        assert!(text.contains("        return base\n"), "{text}");
+
+        let at = BILL.find("amount * 3 + fee").unwrap();
+        let found = s.kotlin_introduce_at(&lang(), BILL, at..at + "amount * 3 + fee".len()).unwrap();
+        assert_eq!(found.locals, ["fee"]);
+        assert!(kotlin_introduce_parameter(BILL, &found, "x", "Int").unwrap_err().contains("`fee`"));
+    }
+
+    #[test]
+    fn introduce_property_moves_a_constant_expression_into_the_class() {
+        let s = Syntax::new();
+        let at = BILL.find("25").unwrap();
+        let found = s.kotlin_introduce_at(&lang(), BILL, at..at + 2).unwrap();
+        assert_eq!(found.type_name.as_deref(), Some("Int"));
+        let text = apply(BILL, kotlin_introduce_property(BILL, &found, "baseFee", "").unwrap());
+        assert!(
+            text.starts_with("class Bill(val rate: Int) {\n    private val baseFee = 25\n    fun total("),
+            "{text}"
+        );
+        assert!(text.contains("val fee = baseFee"), "{text}");
+        let at = BILL.rfind("amount * 3").unwrap();
+        let found = s.kotlin_introduce_at(&lang(), BILL, at..at + "amount * 3".len()).unwrap();
+        assert!(kotlin_introduce_property(BILL, &found, "x", "").unwrap_err().contains("`amount`"));
+    }
+
+    #[test]
+    fn a_string_template_reads_the_names_it_interpolates() {
+        let s = Syntax::new();
+        let text = "class L {\n    fun lend(isbn: String): String {\n        return \"unknown ISBN $isbn ${isbn.length}\"\n    }\n}\n";
+        let at = text.find('"').unwrap();
+        let end = text.rfind('"').unwrap() + 1;
+        let found = s.kotlin_introduce_at(&lang(), text, at..end).unwrap();
+        assert_eq!(found.params, ["isbn"]);
+        let text = "class Library(private val loanDays: Long = 14) {\n    fun lend(member: String, isbn: String, on: LocalDate = LocalDate.now(), days: Long = loanDays): LoanResult {\n        val book = books[isbn] ?: return LoanResult.Unavailable(\"unknown ISBN $isbn\")\n        return LoanResult.Ok(book)\n    }\n}\n";
+        let at = text.find("\"unknown").unwrap();
+        let end = at + "\"unknown ISBN $isbn\"".len();
+        let found = s.kotlin_introduce_at(&lang(), text, at..end).unwrap();
+        assert_eq!(found.params, ["isbn"]);
+        assert_eq!(template_names("a $x \\$y ${z.length} $"), ["x", "z"]);
+    }
+
+    #[test]
+    fn literal_types() {
+        let t = |e: &str| kotlin_literal_type(e);
+        assert_eq!(t("3").as_deref(), Some("Int"));
+        assert_eq!(t("3L").as_deref(), Some("Long"));
+        assert_eq!(t("1.5").as_deref(), Some("Double"));
+        assert_eq!(t("\"x\"").as_deref(), Some("String"));
+        assert_eq!(t("Item(1)").as_deref(), Some("Item"));
+        assert_eq!(t("a.b.Item()").as_deref(), Some("Item"));
+        assert_eq!(t("compute()"), None);
+    }
+}

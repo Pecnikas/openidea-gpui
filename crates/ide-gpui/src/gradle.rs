@@ -70,6 +70,18 @@ pub fn project_key(build: &GradleModel, project: &GradleProject) -> String {
     format!("gradle:{}|{}", build.dir, project.path)
 }
 
+/// The open Dependencies nodes of `models` and the build scripts they list.
+fn open_dependencies(models: &[GradleModel], open: &HashSet<String>, root: &Path) -> Vec<(String, PathBuf)> {
+    models
+        .iter()
+        .flat_map(|m| m.projects.iter().map(move |p| (m, p)))
+        .filter_map(|(m, p)| {
+            let key = format!("{}:deps", project_key(m, p));
+            Some((key, root.join(p.build_file.as_ref()?))).filter(|(key, _)| open.contains(key))
+        })
+        .collect()
+}
+
 fn parent_path(path: &str) -> &str {
     match path.rfind(':') {
         Some(0) | None => ":",
@@ -311,9 +323,10 @@ pub fn all_keys(models: &[GradleModel], configs: &[RunConfig], root: &Path) -> H
     }
 }
 
-/// `:app:test` for a task of `:app`, `test` for one of the root project (`gradleTaskPath`).
+/// `:app:test` for a task of `:app`, `:test` for one of the root project: a bare `test` would also run the
+/// subprojects' tasks of that name (`gradleTaskPath`).
 pub fn task_path(project: &GradleProject, task: &str) -> String {
-    if project.path == ":" { task.to_owned() } else { format!("{}:{task}", project.path) }
+    if project.path == ":" { format!(":{task}") } else { format!("{}:{task}", project.path) }
 }
 
 /// Whether one of the builds has a task named `test`: `-x test` fails a build without one (`gradleHasTestTask`).
@@ -463,11 +476,12 @@ const MENU_ANALYZE: usize = 5;
 
 impl GradlePanel {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &crate::backend::BackendEvent, cx| {
-            if let crate::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) = event {
-                this.load(cx);
-            }
-        });
+        let events =
+            cx.subscribe(&backend.events.clone(), |this, _, event: &crate::backend::BackendEvent, cx| match event {
+                crate::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
+                crate::backend::BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => cx.notify(),
+                _ => {}
+            });
         Self {
             workspace,
             backend,
@@ -504,7 +518,7 @@ impl GradlePanel {
     }
 
     pub fn options(&self) -> Options {
-        self.options
+        Options { offline: self.options.offline || self.offline_setting(), ..self.options }
     }
 
     pub fn models(&self) -> &[GradleModel] {
@@ -574,6 +588,12 @@ impl GradlePanel {
         self.models = model.gradle;
         self.error = self.models.iter().find_map(|m| m.sync_error.clone());
         self.dependencies.clear();
+        // Dependencies nodes that stay open show the build scripts as they are now.
+        if let Some(root) = &self.root {
+            for (key, file) in open_dependencies(&self.models, &self.open, root) {
+                self.dependencies.insert(key, declared_dependencies(&file));
+            }
+        }
         if first {
             // The roots of the builds start open, as in IDEA.
             for m in &self.models {
@@ -590,7 +610,7 @@ impl GradlePanel {
             return;
         }
         let request = RequestId::next();
-        let offline = self.options.offline;
+        let offline = self.options().offline;
         self.sync = Sync::Running { request, message: "Reloading Gradle project\u{2026}".into() };
         cx.notify();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<SyncProgress>();
@@ -641,9 +661,35 @@ impl GradlePanel {
         cx.notify();
     }
 
+    /// Settings › Build Tools › Gradle › Offline work of the project.
+    fn offline_setting(&self) -> bool {
+        self.backend
+            .host
+            .project(&self.backend.window)
+            .is_ok_and(|p| p.settings.effective().languages.java.gradle.offline)
+    }
+
+    /// Offline mode is the project's Offline work setting; the toggle this panel kept on its own before is folded
+    /// into it the first time it changes.
     pub fn set_offline(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.options.offline = on;
+        self.options.offline = false;
         self.save_options(cx);
+        if self.offline_setting() == on {
+            return;
+        }
+        self.backend
+            .call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(
+                    &host,
+                    &w,
+                    Project,
+                    "languages.java.gradle.offline".into(),
+                    on.to_string(),
+                )
+                .map(drop)
+            })
+            .detach();
     }
 
     pub fn set_skip_tests(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -699,15 +745,23 @@ impl GradlePanel {
     fn config_with(&self, key: &str, options: bool, cx: &App) -> Option<RunConfig> {
         let row = self.rows(cx).into_iter().find(|r| r.key == key)?;
         let root = self.root.clone().unwrap_or_default();
-        let has_test = has_test_task(&self.models);
         match row.node {
             Node::Task { build, project, task } => {
                 let model = self.models.get(build)?;
-                Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options, has_test))
+                // `-x test` fails a build without a `test` task, whatever the other linked builds have.
+                let has_test = has_test_task(std::slice::from_ref(model));
+                Some(task_config(&root, model, model.projects.get(project)?, &[task], self.options(), has_test))
             }
             Node::Run { id } => {
-                let config = self.configs(cx).into_iter().find(|c| c.id == id)?;
-                Some(if options { with_options(config, self.options, has_test) } else { config })
+                let configs = self.configs(cx);
+                let config = configs.iter().find(|c| c.id == id)?.clone();
+                let build = (0..self.models.len())
+                    .find(|&b| run_configs(b, &self.models, &configs, &root).iter().any(|c| c.id == id));
+                let has_test = match build {
+                    Some(b) => has_test_task(&self.models[b..=b]),
+                    None => has_test_task(&self.models),
+                };
+                Some(if options { with_options(config, self.options(), has_test) } else { config })
             }
             _ => None,
         }
@@ -732,7 +786,7 @@ impl GradlePanel {
         let Some(model) = self.models.get(b) else { return };
         let Some(project) = model.projects.get(p) else { return };
         let root = self.root.clone().unwrap_or_default();
-        let config = task_config(&root, model, project, &tasks, self.options, has_test_task(&self.models));
+        let config = task_config(&root, model, project, &tasks, self.options(), has_test_task(std::slice::from_ref(model)));
         let Some(ws) = self.workspace.upgrade() else { return };
         let run = ws.read(cx).run_bar().read(cx).run().clone();
         run.update(cx, |r, cx| r.start(config, cx));
@@ -796,7 +850,7 @@ impl GradlePanel {
             gradle_path: p.path.clone(),
             name: p.name.clone(),
             configurations: p.resolvable_configurations.clone().unwrap_or_default(),
-            offline: self.options.offline,
+            offline: self.options().offline,
             build_file: p.build_file.clone(),
         };
         let Some(ws) = self.workspace.upgrade() else { return };
@@ -1029,7 +1083,7 @@ impl Render for GradlePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let syncing = self.is_syncing();
-        let options = self.options;
+        let options = self.options();
         let has_run = self.selected.as_ref().is_some_and(|k| self.config_of(k, cx).is_some());
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool, enabled: bool| {
             div()
@@ -1167,7 +1221,7 @@ impl Render for GradlePanel {
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|this, _: &ReloadGradle, _, cx| this.reload(None, cx)))
             .on_action(cx.listener(|this, _: &ToggleGradleOffline, _, cx| {
-                let on = !this.options.offline;
+                let on = !this.options().offline;
                 this.set_offline(on, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleGradleSkipTests, _, cx| {
@@ -1250,6 +1304,16 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_reads_the_scripts_of_open_dependencies_nodes() {
+        let m = model();
+        let open: HashSet<String> = [format!("{}:deps", project_key(&m, &m.projects[1])), "gradle:|:app".into()].into();
+        assert_eq!(
+            open_dependencies(std::slice::from_ref(&m), &open, Path::new("/p")),
+            [("gradle:|:app:deps".to_owned(), PathBuf::from("/p/app/build.gradle.kts"))]
+        );
+    }
+
+    #[test]
     fn task_groups_are_alphabetical_with_other_last() {
         let m = model();
         let groups: Vec<String> = task_groups(&m.projects[1]).into_iter().map(|(g, _)| g).collect();
@@ -1266,13 +1330,13 @@ mod tests {
         assert_eq!(plain.name, "app [test]");
         let offline = Options { offline: true, skip_tests: true };
         let c = task_config(Path::new("/p"), &m, &m.projects[0], &["build".into()], offline, true);
-        assert_eq!(c.args, ["build", "--offline", "-x", "test"]);
+        assert_eq!(c.args, [":build", "--offline", "-x", "test"], "a root task runs by its path, not in every project");
         assert!(!c.is_test);
         let none = task_config(Path::new("/p"), &m, &m.projects[0], &["build".into()], offline, false);
-        assert_eq!(none.args, ["build", "--offline"]);
+        assert_eq!(none.args, [":build", "--offline"]);
         let excluded =
             task_config(Path::new("/p"), &m, &m.projects[0], &["build".into(), "-xtest".into()], offline, true);
-        assert_eq!(excluded.args, ["build", "-xtest", "--offline"]);
+        assert_eq!(excluded.args, [":build", "-xtest", "--offline"]);
     }
 
     #[test]

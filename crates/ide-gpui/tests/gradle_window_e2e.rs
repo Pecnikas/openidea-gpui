@@ -65,6 +65,9 @@ fn the_gradle_window_lists_runs_and_reloads_a_real_build(cx: &mut TestAppContext
 
     // Offline: the next run passes `--offline`.
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_offline(true, cx)));
+    rig.until("the Offline work setting", |cx| panel.read_with(cx, |p, _| p.options().offline));
+    let saved = rig.project().join(".openidea/settings.toml");
+    assert!(std::fs::read_to_string(&saved).unwrap_or_default().contains("offline = true"), "a project setting");
     let config = panel.read_with(&rig.cx, |p, cx| p.config_of(&key, cx)).unwrap();
     assert_eq!(config.args, [":app:test", "--offline"]);
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.run_row(&key, cx)));

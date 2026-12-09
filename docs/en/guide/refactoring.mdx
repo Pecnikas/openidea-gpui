@@ -18,13 +18,13 @@ The **Refactor** menu has IntelliJ IDEA's refactorings with their usual shortcut
 | Refactoring              | macOS | Windows / Linux | Works through                                          |
 | ------------------------ | ----- | --------------- | ------------------------------------------------------ |
 | **Rename…**              | `⇧F6` | `Shift+F6`      | Language server; local variables also without one      |
-| **Change Signature…**    | `⌘F6` | `Ctrl+F6`       | Java (dialog); other languages: language server        |
+| **Change Signature…**    | `⌘F6` | `Ctrl+F6`       | Java, Kotlin (dialog); others: language server         |
 | **Introduce Variable…**  | `⌥⌘V` | `Ctrl+Alt+V`    | Language server; simple cases also without one         |
 | **Introduce Constant…**  | `⌥⌘C` | `Ctrl+Alt+C`    | Language server; simple cases also without one         |
-| **Introduce Field…**     | `⌥⌘F` | `Ctrl+Alt+F`    | Language server                                        |
-| **Introduce Parameter…** | `⌥⌘P` | `Ctrl+Alt+P`    | Language server                                        |
+| **Introduce Field…**     | `⌥⌘F` | `Ctrl+Alt+F`    | Kotlin (Introduce Property); others: language server   |
+| **Introduce Parameter…** | `⌥⌘P` | `Ctrl+Alt+P`    | Kotlin (dialog); others: language server               |
 | **Extract Method…**      | `⌥⌘M` | `Ctrl+Alt+M`    | Language server                                        |
-| **Extract Interface…**   | —     | —               | Java (dialog); TypeScript: language server             |
+| **Extract Interface…**   | —     | —               | Java, Kotlin (dialog); TypeScript: language server     |
 | **Extract Type Alias…**  | —     | —               | TypeScript, JavaScript (`@typedef`): language server   |
 | **Inline…**              | `⌥⌘N` | `Ctrl+Alt+N`    | Language server                                        |
 | **Move…**                | `F6`  | `F6`            | Language server (symbols); the IDE (files and folders) |
@@ -59,6 +59,8 @@ Without a running language server, only local variables are renamed, from the sy
 2. If the expression occurs several times, choose whether to replace this occurrence or all of them (**Multiple occurrences found**).
 3. The new name is then edited in place. `↑` / `↓` cycle through suggested names; `↵` / `Enter` accepts.
 
+In Kotlin, **Introduce Parameter…** and **Introduce Field…** (named **Introduce Property** there) open a small dialog for the selected expression with a suggested name, and its type when the expression tells it. Introduce Parameter adds a parameter with the expression as its default value, so existing calls keep working; Introduce Property adds a `private val` to the class. The dialog says when the expression reads a local variable (or, for a property, a parameter) that the new declaration could not see.
+
 When the language server cannot help, Introduce Variable and Introduce Constant still work from the syntax tree in clear-cut cases, and refuse with a hint otherwise.
 
 ## Move, copy and rename files
@@ -90,9 +92,13 @@ In Java, **Refactor › Extract Interface…** creates an interface from the cla
 
 In TypeScript, select an object type literal (for example `{ name: string; age: number }`) and choose **Refactor › Extract Interface…**: the language server declares an `interface` for it and uses it in its place. **Refactor › Extract Type Alias…** does the same with a `type` declaration for any selected type, and in JavaScript adds a JSDoc `@typedef`. Afterwards the new name is renamed in place, as after **Introduce Variable…**. When the server has nothing to extract at the selection, the editor says so.
 
+In Kotlin, **Extract Interface…** works on the class at the caret: check the functions and properties the interface should declare. The interface is written to a new file next to the class, in the same package and with the imports it uses; the class implements it and its members become `override`. Default parameter values stay on the interface. A member needs a declared type to be extracted.
+
 ## Change Signature
 
 In Java, **Change Signature…** (`⌘F6`) on a method opens a dialog to change its visibility, return type and name, and to add, remove and reorder its parameters. A new parameter needs a default value, which is passed at every existing call; **Delegate via overloading method** keeps the old signature as an overload that calls the new one. The preview line shows the resulting declaration. **Refactor** updates the method, its overrides and all calls in one step; **Preview** lists the changes first. In other languages it appears when the server offers a signature rewrite as a code action.
+
+In Kotlin, the same dialog has no delegate option: the third column holds each parameter's default value, and a new parameter needs one, so existing calls keep compiling without it. Calls are updated with named arguments where a skipped parameter makes that necessary, and a trailing lambda stays outside the parentheses. Calls are found with the Kotlin language server; without it, they are found by name in the project's Kotlin files and the dialog asks to confirm first.
 
 ## Undo
 
@@ -101,5 +107,6 @@ A refactoring is one undo step, even when it changed several files. After a mult
 ## Limits
 
 - Refactorings other than Rename, Safe Delete and the syntax-based fallbacks need a running language server that offers them. Check the **Language Services** widget in the status bar if one is missing.
-- Outside Java, Change Signature appears only when the server offers a signature rewrite as a code action.
+- Outside Java and Kotlin, Change Signature appears only when the server offers a signature rewrite as a code action.
+- Kotlin's Change Signature does not change overriding functions, and Java callers of a Kotlin function are not updated.
 - There is no structural search-and-replace refactoring in this menu; see **Edit › Find › Replace Structurally…** in [Inspections](/en/guide/inspections).

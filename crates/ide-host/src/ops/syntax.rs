@@ -11,7 +11,13 @@ use crate::Project;
 use ide_command::command;
 
 use super::blocking;
-use ide_core::{CancellationToken, DocId, IdeError, IdeResult, LanguageId, Pos, Range, RequestId};
+use ide_core::{
+    CancellationToken, DocId, FileEdit, IdeError, IdeResult, IpcPath, LanguageId, Pos, Range, RequestId, TextEdit,
+    WorkspaceEdit,
+};
+use ide_language::JavaToKotlin;
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use ide_syntax::{
     ExpressionAt, FileIdentifiers, IdentifierOccurrence, Locals, NodeAt, Snapshot, StructuralRanges, StructureResult,
     StructureService, StructureSupport, SyntaxErrors,
@@ -155,10 +161,68 @@ pub async fn syntax_structural_ranges(
     on_doc(host, window, doc, request, move |s, snap, c| s.structural_ranges(snap, pos, c)).await
 }
 
+/// Code › Convert Java File to Kotlin File: the edit that rewrites `path` as Kotlin and renames it
+/// to `.kt` (not applied), with what was left as commented Java.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaFileToKotlin {
+    pub edit: WorkspaceEdit,
+    pub target: IpcPath,
+    pub problems: Vec<String>,
+}
+
+#[command(trust = trusted)]
+pub async fn syntax_java_file_to_kotlin(host: &Host, window: &str, path: PathBuf) -> IdeResult<JavaFileToKotlin> {
+    let project = host.project(window)?;
+    let syntax = host.syntax();
+    blocking(move || {
+        if path.extension().is_none_or(|e| e != "java") {
+            return Err(IdeError::invalid("only a .java file can be converted to Kotlin"));
+        }
+        let target = path.with_extension("kt");
+        if target.exists() {
+            let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return Err(IdeError::invalid(format!("{name} already exists")));
+        }
+        let text = project.text_of(&path)?;
+        let out = syntax.java_to_kotlin(&text).ok_or_else(|| IdeError::unavailable("no Java grammar is loaded"))?;
+        let mut edit = WorkspaceEdit {
+            files: vec![
+                FileEdit::Edit {
+                    path: path.clone().into(),
+                    edits: vec![TextEdit { range: Range::new(Pos::new(0, 0), end_of(&text)), new_text: out.text }],
+                    version: None,
+                },
+                FileEdit::Rename { from: path.into(), to: target.clone().into() },
+            ],
+            ..Default::default()
+        };
+        project.documents.prepare_workspace_edit(&mut edit)?;
+        Ok(JavaFileToKotlin { edit, target: target.into(), problems: out.problems })
+    })
+    .await
+}
+
+/// Java code pasted into a Kotlin file, as Kotlin; `None` when the text is not Java.
+#[command(trust = always)]
+pub async fn syntax_java_fragment_to_kotlin(host: &Host, text: String) -> IdeResult<Option<JavaToKotlin>> {
+    let syntax = host.syntax();
+    blocking(move || Ok(syntax.java_fragment_to_kotlin(&text))).await
+}
+
+/// The position after the last character of `text`.
+fn end_of(text: &str) -> Pos {
+    let line = text.matches('\n').count() as u32;
+    let last = text.rsplit('\n').next().unwrap_or("");
+    Pos::new(line, last.encode_utf16().count() as u32)
+}
+
 ide_command::domain!(
     syntax:
     syntax_errors,
     syntax_expression_at,
+    syntax_java_file_to_kotlin,
+    syntax_java_fragment_to_kotlin,
     syntax_identifiers,
     syntax_identifiers_in_files,
     syntax_locals,

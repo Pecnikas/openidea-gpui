@@ -1708,14 +1708,17 @@ fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
 }
 
 /// Whether a failed JVM test is a Kotest one: its class is a known spec, the run was a Kotest one, or its name is
-/// no method's (a JUnit 5 method ends in `()`, a JUnit 4 parameterized one in `[n]`).
+/// no method's (a JUnit 5 method ends in `()`, a JUnit 4 parameterized one in `[n]`, and an invocation of a JUnit 5
+/// parameterized method, `adds(int, int) > [1] 1, 2`, starts with `[` under its method).
 fn is_kotest(config: &RunConfig, path: &[String], kotest: &std::collections::BTreeSet<String>) -> bool {
     static PARAMETERIZED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w$]+\[.*\]$").unwrap());
     let Some(last) = path.last().filter(|_| path.len() >= 2) else { return false };
+    let invocation = last.starts_with('[') && path[1..path.len() - 1].iter().any(|s| s.ends_with(')'));
     kotest.contains(&path[0])
         || config.env.contains_key("kotest_filter_specs")
         || (!last.ends_with(')')
             && !PARAMETERIZED.is_match(last)
+            && !invocation
             && (path.len() > 2 || last.contains(char::is_whitespace)))
 }
 
@@ -2610,6 +2613,8 @@ mod tests {
         r.apply(JvmParser::default().feed("shop.CartSpec > discounts > ten percent FAILED"));
         r.apply(JvmParser::default().feed("shop.OrderSpec > Given: an order > When: paid > Then: it ships FAILED"));
         r.apply(JvmParser::default().feed("shop.MathTest > adds() FAILED"));
+        // An invocation of a JUnit 5 parameterized method reruns its method, not as Kotest.
+        r.apply(JvmParser::default().feed("shop.MathTest > adds(int, int) > [1] 1, 2 FAILED"));
         let again = rerun_failed(&c, &r.failed_paths()).unwrap();
         assert_eq!(
             again.args,

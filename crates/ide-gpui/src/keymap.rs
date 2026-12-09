@@ -10,10 +10,10 @@ use crate::debug::{
 };
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
-    ApplyQuickFix, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,
-    GotoTypeDeclaration, NavBack, NavForward, NextProblem, ParameterInfo, PrevProblem, QuickDocumentation,
-    RefactorConstant, RefactorInline, RefactorMethod, RefactorMove, RefactorSafeDelete, RefactorSignature,
-    RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
+    ApplyQuickFix, ConvertJavaToKotlin, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
+    GotoSuperMethod, GotoTypeDeclaration, NavBack, NavForward, NextProblem, ParameterInfo, PrevProblem,
+    QuickDocumentation, RefactorConstant, RefactorField, RefactorInline, RefactorMethod, RefactorMove,
+    RefactorParameter, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorVariable, RenameSymbol, ShowUsages,
 };
 use crate::menus::*;
 use crate::quick::{
@@ -199,8 +199,13 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-v", RefactorVariable, ed),
         KeyBinding::new("cmd-alt-m", RefactorMethod, ed),
         KeyBinding::new("cmd-alt-c", RefactorConstant, ed),
+        // refactor.extractField, extractParameter
+        KeyBinding::new("cmd-alt-f", RefactorField, ed),
+        KeyBinding::new("cmd-alt-p", RefactorParameter, ed),
         KeyBinding::new("cmd-alt-n", RefactorInline, ed),
         KeyBinding::new("cmd-n", GenerateCode, ed),
+        // code.convertJavaToKotlin
+        KeyBinding::new("cmd-alt-shift-k", ConvertJavaToKotlin, ed),
         // code.overrideMethods, code.implementMethods
         KeyBinding::new("ctrl-o", crate::memberchooser::OverrideMethods, ed),
         KeyBinding::new("ctrl-i", crate::memberchooser::ImplementMethods, ed),
@@ -466,6 +471,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),
         a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
         a::<GenerateCode>("Code", "code.generate", "Generate\u{2026}"),
+        a::<ConvertJavaToKotlin>("Code", "code.convertJavaToKotlin", "Convert Java File to Kotlin File"),
         a::<crate::templates::InsertLiveTemplate>("Code", "code.insertLiveTemplate", "Insert Live Template\u{2026}"),
         a::<crate::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
         a::<crate::templates::SurroundWithLiveTemplate>(
@@ -498,6 +504,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<RefactorVariable>("Refactor", "refactor.extractVariable", "Introduce Variable\u{2026}"),
         a::<RefactorMethod>("Refactor", "refactor.extractMethod", "Extract Method\u{2026}"),
         a::<RefactorConstant>("Refactor", "refactor.extractConstant", "Introduce Constant\u{2026}"),
+        a::<RefactorField>("Refactor", "refactor.extractField", "Introduce Field\u{2026}"),
+        a::<RefactorParameter>("Refactor", "refactor.extractParameter", "Introduce Parameter\u{2026}"),
         a::<RefactorInline>("Refactor", "refactor.inline", "Inline\u{2026}"),
         a::<RefactorSignature>("Refactor", "refactor.changeSignature", "Change Signature\u{2026}"),
         a::<RefactorSafeDelete>("Refactor", "refactor.safeDelete", "Safe Delete\u{2026}"),

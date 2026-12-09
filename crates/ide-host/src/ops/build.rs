@@ -147,6 +147,12 @@ fn pom_navigation_options(project: &Project, settings: &Settings) -> PomNavigati
 
 /// Build and Run use the same selected toolchain and module-local runtime discovery.
 fn prepare_plan(mut plan: compile::BuildPlan, root: &Path, settings: &Settings) -> compile::BuildPlan {
+    if plan.system == compile::BuildSystem::Gradle {
+        for step in &mut plan.steps {
+            ide_sdk::kotlin_compiler::add_gradle_args(&mut step.args, root, settings);
+        }
+        return plan;
+    }
     let kind = match plan.system {
         compile::BuildSystem::Cargo => "cargo",
         compile::BuildSystem::Go => "go",
@@ -592,6 +598,7 @@ pub async fn build_sync(
                         let options = SyncOptions {
                             env: g.env.clone(),
                             gradle_command: Some(g.command.clone()),
+                            offline: options.offline || settings.languages.java.gradle.offline,
                             ..options.clone()
                         };
                         ide_build::sync_gradle_model(root, cache, g, &options, &token, &progress)?;

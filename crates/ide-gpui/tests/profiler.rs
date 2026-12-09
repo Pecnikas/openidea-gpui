@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig};
-use gpui_kit::{Entity, Modifiers, TestAppContext};
+use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::profiler::{self, Pane, ProfilerView};
 use ide_gpui::workspace::Workspace;
 use ide_profiler::ProfileMode;
@@ -116,6 +116,17 @@ fn click(rig: &mut Rig, selector: &'static str, clicks: usize) {
     rig.cx.run_until_parked();
 }
 
+/// What the platform sends for a double click: a press counted once, then one counted twice.
+fn double_click(rig: &mut Rig, selector: &'static str) {
+    let position = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}")).center();
+    for click_count in [1, 2] {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+        rig.cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count });
+    }
+    rig.cx.run_until_parked();
+}
+
 fn editor_at(rig: &mut Rig, file: &Path, line: u32) {
     let ws = rig.ws.clone();
     let file = file.to_path_buf();
@@ -164,20 +175,23 @@ fn a_python_run_under_cprofile_opens_in_the_profiler_tab(cx: &mut TestAppContext
     assert!(methods.first().is_some_and(|m| m.contains("fib")), "fib spends the most: {methods:?}");
     assert_eq!(view.read_with(&rig.cx, |v, _| v.pane()), Pane::Flame);
 
-    // A click on a frame of the flame graph opens its function.
-    click(&mut rig, sel(format!("prof-box-{fib}")), 1);
-    assert_eq!(view.read_with(&rig.cx, |v, _| v.selected()), Some(fib));
-    editor_at(&mut rig, &script, 0);
-
-    front(&mut rig);
-    click(&mut rig, "prof-tab-flame", 1);
-    // A double click zooms into it; Escape goes back to the whole run.
-    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.click_box(fib, 2, cx)));
+    // A double click (two presses, the second counted as such) zooms into a frame of the flame
+    // graph without opening its source; Escape goes back to the whole run.
+    double_click(&mut rig, sel(format!("prof-box-{fib}")));
+    rig.cx.executor().advance_clock(profiler::DOUBLE_CLICK * 2);
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, _| v.zoom()), fib);
+    assert!(rig.cx.debug_bounds(sel(format!("prof-box-{fib}"))).is_some(), "the profiler stays in front");
     assert!(rig.cx.debug_bounds("prof-reset").is_some());
     rig.cx.simulate_keystrokes("escape");
     assert_eq!(view.read_with(&rig.cx, |v, _| v.zoom()), 0);
+
+    // A single click opens the frame's function once no second click follows.
+    click(&mut rig, sel(format!("prof-box-{fib}")), 1);
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.selected()), Some(fib));
+    rig.cx.executor().advance_clock(profiler::DOUBLE_CLICK * 2);
+    editor_at(&mut rig, &script, 0);
+    front(&mut rig);
 
     // The call tree opens along the hot path down to work and fib.
     click(&mut rig, "prof-tab-tree", 1);

@@ -12,6 +12,7 @@ pub mod adapter;
 pub mod attach;
 mod cargo;
 pub mod connection;
+pub mod coroutines;
 mod debugpy;
 mod disassembly;
 mod exception_classes;
@@ -20,6 +21,7 @@ mod js_cdp;
 mod js_debug;
 mod jvm_memory;
 pub mod kotlin;
+mod kotlin_frames;
 pub mod kotlin_lsp;
 mod memory;
 pub mod native;
@@ -390,7 +392,8 @@ pub struct DebugManager {
     states: Mutex<HashMap<PathBuf, Vec<BreakpointState>>>,
     /// Explicit exception filter choices (filter id → enabled); unset filters use the adapter default.
     exception_choices: Mutex<BTreeMap<String, bool>>,
-    exception_classes: Mutex<Vec<ExceptionClassBreakpoint>>,
+    /// Exception breakpoints on chosen classes by owner (window), like `breakpoints`.
+    exception_classes: Mutex<HashMap<String, Vec<ExceptionClassBreakpoint>>>,
     /// In-flight stops, by session: a second Stop sets `stop_force`, the waiting one kills.
     stopping: Mutex<HashMap<DebugSessionId, Arc<Session>>>,
     jvm_finder: Mutex<jvm_memory::JvmFinder>,
@@ -1525,6 +1528,9 @@ impl DebugManager {
                 .ok_or_else(|| IdeError::invalid("Invalid Kotlin JDWP port"))?;
             let (link, port) = ide_jdwp::JdwpLink::start(host, port, kotlin::link_options(&s.adapter)).await?;
             *s.jvm_inspector.lock() = Some(Arc::new(ide_jdwp::LinkInspector::new(link.clone())));
+            if s.adapter == kotlin::ADAPTER {
+                s.kotlin.install(Arc::new(ide_jdwp::LinkInspector::new(link.clone())));
+            }
             jvm_memory::watch_link(s, &link);
             *s.jdwp_link.lock() = Some(link);
             arguments["hostName"] = json!("127.0.0.1");
@@ -2014,12 +2020,32 @@ impl DebugManager {
             }
             frame
         };
-        Ok(raw.iter().map(frame).collect())
+        let mut frames: Vec<StackFrame> = raw.iter().map(frame).collect();
+        session.kotlin.listed(thread_id, frames.iter().map(|f| f.id));
+        if session.jdwp_link.lock().is_some() && frames.iter().any(|f| f.name.contains("BaseContinuationImpl")) {
+            let name = if kotlin_lsp {
+                let threads = self.threads(s).await.unwrap_or_default();
+                threads.into_iter().find(|t| t.id == thread_id).map(|t| t.name).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if let Some(stack) = coroutines::async_stack(&session, thread_id, &name).await {
+                coroutines::stitch(&mut frames, &stack, &session.spec.cwd);
+            }
+        }
+        Ok(frames)
+    }
+
+    /// The Kotlin coroutines of the session's stopped JVM (Kotlin adapters only).
+    pub async fn jvm_coroutines(&self, s: DebugSessionId) -> IdeResult<Vec<ide_jvm_inspect::Coroutine>> {
+        let session = self.session(s)?;
+        coroutines::list(&session).await
     }
 
     pub async fn scopes(&self, s: DebugSessionId, frame_id: i64) -> IdeResult<Vec<Scope>> {
-        let body =
-            self.session(s)?.conn.request_timeout("scopes", json!({ "frameId": frame_id }), REQUEST_TIMEOUT).await?;
+        let session = self.session(s)?;
+        let body = session.conn.request_timeout("scopes", json!({ "frameId": frame_id }), REQUEST_TIMEOUT).await?;
+        session.kotlin.scopes_listed(frame_id, kotlin_frames::scope_references(&body));
         Ok(body
             .get("scopes")
             .and_then(Value::as_array)
@@ -2038,6 +2064,7 @@ impl DebugManager {
     pub async fn variables(&self, s: DebugSessionId, reference: i64) -> IdeResult<Vec<Variable>> {
         let session = self.session(s)?;
         let vars = session_variables(&session, reference).await?;
+        let vars = kotlin_frames::variables(&session, reference, vars).await;
         if !session.spec.resolve_lazy_variables {
             return Ok(vars);
         }
@@ -2074,7 +2101,12 @@ impl DebugManager {
         }
         let body = match session.conn.request_timeout("evaluate", args, REQUEST_TIMEOUT).await {
             Ok(body) => body,
-            Err(e) => return Err(rust_evaluate_error(&session, &expression, e.into())),
+            Err(e) => {
+                return match kotlin_frames::evaluate(&session, frame_id, &expression).await {
+                    Some(read) => read.map_err(IdeError::invalid),
+                    None => Err(rust_evaluate_error(&session, &expression, e.into())),
+                };
+            }
         };
         let result = Variable {
             name: expression.clone(),
@@ -2201,6 +2233,7 @@ impl DebugManager {
         if let Some(quirks) = session.kotlin_lsp_quirks() {
             quirks.step_sent();
         }
+        session.kotlin.step_sent(thread_id, kind, args.get("granularity").is_none());
         let ticket = session.suspended.ticket();
         let sent = session.conn.request_timeout(command, args, REQUEST_TIMEOUT).await;
         step_settled(&session, sent)?;

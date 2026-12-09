@@ -1690,6 +1690,38 @@ pub async fn lsp_change_signature(
     .await
 }
 
+#[command(trust = trusted)]
+pub async fn lsp_kotlin_introduce_info(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    range: Range,
+) -> IdeResult<KotlinIntroduceInfo> {
+    // The Kotlin expression `range` selects, for Introduce Parameter and Introduce Property.
+    let project = host.project(window)?;
+    blocking(move || project.lsp.kotlin_introduce_info(doc, range)).await
+}
+
+#[command(trust = trusted)]
+pub async fn lsp_kotlin_introduce(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    range: Range,
+    property: bool,
+    name: String,
+    type_name: String,
+) -> IdeResult<WorkspaceEdit> {
+    // The edit introducing the selected Kotlin expression as a parameter or a property, not applied.
+    let project = host.project(window)?;
+    blocking(move || {
+        let mut edit = project.lsp.kotlin_introduce(doc, range, property, &name, &type_name)?;
+        project.documents.prepare_workspace_edit(&mut edit)?;
+        Ok(edit)
+    })
+    .await
+}
+
 fn json_argument(args: &str) -> IdeResult<serde_json::Value> {
     serde_json::from_str(args).map_err(|e| IdeError::invalid(format!("invalid refactoring arguments: {e}")))
 }
@@ -3529,6 +3561,8 @@ ide_command::domain!(
     lsp_hierarchy_refactor,
     lsp_hover,
     lsp_implementation_locations,
+    lsp_kotlin_introduce,
+    lsp_kotlin_introduce_info,
     lsp_file_references,
     lsp_switch_source_header,
     lsp_expand_macro,

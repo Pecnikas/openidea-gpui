@@ -98,6 +98,19 @@ The IDE passes its proxy settings to jdtls, so dependency resolution works behin
 
 In a Maven project with Kotlin sources, OpenIDEA builds the Kotlin code in the background after you save. It uses the project's own Maven configuration and writes to a private output folder. The compiled Kotlin classes are then added to jdtls as libraries, so Java code can call Kotlin code from the same or another module. Errors from this build appear in **Problems** under `kotlin-bridge`. The last good build stays in use until the next build succeeds. The bridge covers compiled Kotlin APIs only. Navigating from Java into Kotlin sources, analysis of unsaved Kotlin edits and cross-language refactoring are not part of it.
 
+### Converting Java to Kotlin
+
+**Code › Convert Java File to Kotlin File** (<kbd>⌥⇧⌘K</kbd>, <kbd>Ctrl+Alt+Shift+K</kbd> on Windows and Linux) rewrites the open `.java` file as Kotlin, renames it to `.kt` and opens it. When you paste Java code into a Kotlin file, the IDE offers to convert it: a whole file, class members or statements.
+
+The converter works from the file's own text, without the language server, and follows the usual Kotlin conventions:
+
+- Types are non-null unless the code compares or assigns `null`. A field that is set later becomes `lateinit var`.
+- The only constructor becomes the primary constructor, and `this.x = x` assignments become `val`/`var` parameters. Several constructors become secondary ones.
+- Static members move into a `companion object`. A class with only static members becomes an `object`.
+- `switch` becomes `when`, ternaries become `if` expressions, `instanceof` becomes `is`, and try-with-resources becomes `use`. Counting `for` loops become ranges, and lambdas, anonymous classes, records and enums are converted too.
+
+What it cannot convert, such as a `case` that falls through or a chained assignment, stays as commented Java under a `// TODO: not converted from Java` line, and a notification lists it. Getters and setters stay functions: they do not become properties. Check the result and build the project. Java code that calls the converted class may need small changes, for example where a getter is now a property.
+
 ## Run and test
 
 | What                              | How it runs                                                                                                                      |

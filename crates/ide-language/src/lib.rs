@@ -29,6 +29,11 @@ pub use syntax::{
     merge_visibility, set_external_syntax, shift_pos, shift_range,
 };
 pub use syntax::{
+    JavaToKotlin, KotlinArg, KotlinCall, KotlinClass, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,
+    KotlinParam, NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_introduce_parameter,
+    kotlin_introduce_property, kotlin_literal_type,
+};
+pub use syntax::{
     MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,
     PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
     UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,

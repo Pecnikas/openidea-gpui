@@ -472,11 +472,9 @@ pub fn apply(ws: &mut Workspace, choice: Choice, window: &mut Window, cx: &mut C
         Choice::Create(path, text) => {
             let task = ws.backend().call(cx, {
                 let path = path.clone();
+                // Only inside the project: a symlinked test folder must not lead the test elsewhere.
                 move |host, w| async move {
-                    if let Some(dir) = path.parent().filter(|d| !d.exists()) {
-                        ops::fs::fs_create_dir(dir.to_path_buf())?;
-                    }
-                    ops::fs::fs_create_file_bytes(&host, &w, path, ide_core::IpcBytes(text.into_bytes())).await
+                    ops::fs::fs_create_project_file(&host, &w, path, ide_core::IpcBytes(text.into_bytes())).await
                 }
             });
             cx.spawn_in(window, async move |this, cx| {

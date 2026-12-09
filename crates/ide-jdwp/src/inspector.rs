@@ -13,13 +13,20 @@ use ide_jvm_inspect::{
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod bytecode;
 mod cache;
 mod classes;
+mod coroutines;
 mod fields;
+mod kotlin_eval;
+mod kotlin_steps;
 mod lookup;
 mod preview;
 mod referrers;
 mod wire;
+
+pub use kotlin_eval::Evaluated;
+pub use kotlin_steps::{FrameLine, HiddenStep, StepDepth, StepThrough, smap_source};
 
 #[cfg(test)]
 mod fake;

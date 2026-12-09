@@ -171,6 +171,10 @@ struct Script {
     continued_before_reply: bool,
     /// Refuse `next`, then stop at a breakpoint (one the program hit meanwhile).
     refuse_next: bool,
+    /// Stop thread 1 after `stepIn` and `stepOut` too, as after `next`.
+    steps_stop: bool,
+    /// Refuse `evaluate` (kotlin-debug-adapter evaluates little).
+    refuse_evaluate: bool,
     /// Send `invalidated { areas: ["variables"] }` right after the first `stopped` event.
     invalidated_after_stop: bool,
     /// On `threads`: stop again on thread 2 first, then answer with thread 1 of the earlier stop.
@@ -246,6 +250,8 @@ impl Default for Script {
             stop_before_reply: false,
             continued_before_reply: false,
             refuse_next: false,
+            steps_stop: false,
+            refuse_evaluate: false,
             invalidated_after_stop: false,
             stop_during_threads: false,
             frame_name: None,
@@ -598,6 +604,9 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
                 msg,
                 json!({"result": "0x1000 \"Hello\"", "type": "char *", "variablesReference": 1, "memoryReference": "0x1000"})
             ),
+            "evaluate" if script.refuse_evaluate => send!(
+                json!({"type": "response", "request_seq": msg["seq"], "command": "evaluate", "success": false, "message": "unsupported expression"})
+            ),
             "evaluate" => ok!(msg, json!({"result": "42", "type": "int", "variablesReference": 0})),
             "readMemory" => {
                 let args = &msg["arguments"];
@@ -709,6 +718,10 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
                 send!(json!({"type": "event", "event": "stopped", "body": {"reason": "step", "threadId": 1}}));
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 ok!(msg, Value::Null);
+            }
+            "stepIn" | "stepOut" if script.steps_stop => {
+                ok!(msg, Value::Null);
+                send!(json!({"type": "event", "event": "stopped", "body": {"reason": "step", "threadId": 1}}));
             }
             "stepIn" | "stepOut" | "pause" => ok!(msg, Value::Null),
             "hotReload" => {
@@ -3718,6 +3731,124 @@ async fn closing_the_session_drops_the_link() {
     }
     assert!(session.jdwp_link.lock().is_none());
     assert!(session.jvm_inspector.lock().is_none());
+}
+
+/// The JVM behind a Kotlin session, as the link would read it: the stops a step goes through, in
+/// order, and the frame's Kotlin values.
+#[derive(Default)]
+struct KotlinStandIn {
+    hidden: Mutex<Vec<Option<ide_jdwp::HiddenStep>>>,
+    asked: Mutex<Vec<(u64, u32)>>,
+}
+
+impl kotlin_frames::KotlinFrames for KotlinStandIn {
+    fn hidden_step(&self, _thread: u64) -> futures::future::BoxFuture<'_, Option<ide_jdwp::HiddenStep>> {
+        let mut hidden = self.hidden.lock();
+        let next = if hidden.is_empty() { None } else { hidden.remove(0) };
+        Box::pin(async move { next })
+    }
+
+    fn evaluate(
+        &self,
+        thread: u64,
+        depth: u32,
+        text: String,
+    ) -> futures::future::BoxFuture<'_, Result<ide_jdwp::Evaluated, String>> {
+        self.asked.lock().push((thread, depth));
+        Box::pin(async move {
+            match text.as_str() {
+                "prices.sum()" => Ok(ide_jdwp::Evaluated { value: "12".into(), type_name: "Int".into() }),
+                _ => Err("`basket.total`: getters are not called".into()),
+            }
+        })
+    }
+
+    fn locals(&self, thread: u64, depth: u32) -> futures::future::BoxFuture<'_, Vec<(String, ide_jdwp::Evaluated)>> {
+        self.asked.lock().push((thread, depth));
+        let lazy = ide_jdwp::Evaluated { value: "Lazy value not initialized yet.".into(), type_name: "Lazy".into() };
+        Box::pin(async move { vec![("x".to_owned(), lazy)] })
+    }
+}
+
+#[tokio::test]
+async fn a_kotlin_step_goes_on_through_hidden_code_and_stops_once() {
+    use ide_jdwp::HiddenStep;
+    let h = harness(Script { steps_stop: true, ..Script::default() });
+    let project = tempfile::tempdir().unwrap();
+    let id = h.start(kotlin_attach(project.path(), "127.0.0.1", 5005)).await.unwrap();
+    let session = h.manager.session(id).unwrap();
+    let jvm = Arc::new(KotlinStandIn::default());
+    session.kotlin.install(jvm.clone());
+    h.wait_event(|e| matches!(e, DebugEvent::Stopped { .. })).await;
+    let stops = || {
+        h.events
+            .lock()
+            .iter()
+            .filter(|e| matches!(e, IdeEvent::Debug { event: DebugEvent::Stopped { .. }, .. }))
+            .count()
+    };
+    assert_eq!(stops(), 1);
+
+    // Step Into `lazy { }`: into the JDK's lambda frames, out, on into `kotlin.LazyKt`, out, and
+    // on to the next line.
+    *jvm.hidden.lock() = vec![
+        Some(HiddenStep::Runtime("java.lang.invoke.DirectMethodHandle".into())),
+        None,
+        Some(HiddenStep::Runtime("kotlin.LazyKt".into())),
+        None,
+        None,
+    ];
+    h.manager.step(id, 1, StepKind::Into).await.unwrap();
+    for _ in 0..200 {
+        if stops() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let steps: Vec<String> =
+        h.commands().into_iter().filter(|c| ["stepIn", "stepOut", "next"].contains(&c.as_str())).collect();
+    assert_eq!(steps, ["stepIn", "stepOut", "stepIn", "stepOut", "stepIn"]);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(stops(), 2, "only where the step ends is shown");
+
+    // Step Over through an inlined `map`: the adapter steps over again.
+    *jvm.hidden.lock() = vec![Some(HiddenStep::Inlined("kotlin/collections/CollectionsKt".into())), None];
+    h.manager.step(id, 1, StepKind::Over).await.unwrap();
+    for _ in 0..200 {
+        if stops() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(requests(&h, "next").len(), 2);
+    h.manager.stop(id).await.unwrap();
+}
+
+#[tokio::test]
+async fn kotlin_expressions_the_adapter_refuses_are_read_from_the_frame() {
+    let h = harness(Script { refuse_evaluate: true, ..Script::default() });
+    let project = tempfile::tempdir().unwrap();
+    let id = h.start(kotlin_attach(project.path(), "127.0.0.1", 5005)).await.unwrap();
+    let session = h.manager.session(id).unwrap();
+    let jvm = Arc::new(KotlinStandIn::default());
+    session.kotlin.install(jvm.clone());
+    h.wait_event(|e| matches!(e, DebugEvent::Stopped { .. })).await;
+    let frames = h.manager.stack_trace(id, 1).await.unwrap();
+    let scopes = h.manager.scopes(id, frames[1].id).await.unwrap();
+
+    let sum = h.manager.evaluate(id, Some(frames[1].id), "prices.sum()".into()).await.unwrap();
+    assert_eq!((sum.value.as_str(), sum.type_name.as_deref()), ("12", Some("Int")));
+    let err = h.manager.evaluate(id, Some(frames[1].id), "basket.total".into()).await.unwrap_err();
+    assert!(err.to_string().contains("getters are not called"), "{err}");
+    let err = h.manager.evaluate(id, Some(999), "prices.sum()".into()).await.unwrap_err();
+    assert!(err.to_string().contains("unsupported expression"), "a frame never listed: {err}");
+
+    // The second frame's locals: `x` reads as the lazy value it is.
+    let vars = h.manager.variables(id, scopes[0].variables_reference).await.unwrap();
+    assert_eq!(*jvm.asked.lock(), [(1, 1), (1, 1), (1, 1)]);
+    let x = vars.iter().find(|v| v.name == "x").unwrap();
+    assert_eq!(x.value, "Lazy value not initialized yet.");
+    h.manager.stop(id).await.unwrap();
 }
 
 /// kotlin-lsp's debugger, reached through the language server's `debugServer` port (the fake ignores it).
