@@ -20,8 +20,8 @@ use crate::recovery::{Found, Recovery};
 use crate::run::{Run, RunBar};
 use crate::search::{FindInFiles, SearchPanel};
 use crate::term::TermPanel;
-use crate::toolbar;
 use crate::theme::{self, metrics};
+use crate::toolbar;
 use crate::tree::{FileCommand, Tree, TreeEvent};
 use crate::welcome::{Welcome, WelcomeEvent};
 use gpui_kit::component::Sizable as _;
@@ -269,14 +269,8 @@ impl ToolId {
     }
 
     /// The tools whose stripe button shows from the start.
-    pub const PINNED: [ToolId; 6] = [
-        ToolId::Project,
-        ToolId::Commit,
-        ToolId::Structure,
-        ToolId::Terminal,
-        ToolId::Problems,
-        ToolId::Git,
-    ];
+    pub const PINNED: [ToolId; 6] =
+        [ToolId::Project, ToolId::Commit, ToolId::Structure, ToolId::Terminal, ToolId::Problems, ToolId::Git];
 
     pub fn shortcut(self) -> Option<&'static str> {
         match self {
@@ -505,8 +499,7 @@ impl Workspace {
         let git_bar = cx.new(|cx| GitBar::new(git.clone(), window, cx));
         let project_widget = cx.new(|_| crate::titlebar::ProjectWidget::new(weak.clone(), backend.clone()));
         let status_branch = cx.new(|cx| GitBar::new_up(git.clone(), window, cx));
-        let gitlab_create_mr =
-            cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
+        let gitlab_create_mr = cx.new(|cx| crate::gitlab::create_mr::CreateMrDialog::new(gitlab.clone(), window, cx));
         let gitlab_snippet =
             cx.new(|cx| crate::gitlab::snippet::SnippetDialog::new(gitlab.clone(), overlay.clone(), window, cx));
         for bar in [&git_bar, &status_branch] {
@@ -573,7 +566,10 @@ impl Workspace {
                 ToolId::Problems,
                 cx.new(|cx| ProblemsPanel::new(backend.clone(), intel.clone(), editors.clone(), cx)).into(),
             ),
-            (ToolId::Todo, cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into()),
+            (
+                ToolId::Todo,
+                cx.new(|cx| crate::todo::TodoPanel::new(backend.clone(), editors.clone(), window, cx)).into(),
+            ),
             (
                 ToolId::Inspection,
                 cx.new(|cx| crate::inspect::InspectPanel::new(backend.clone(), editors.clone(), intel.clone(), cx))
@@ -598,7 +594,8 @@ impl Workspace {
             (
                 ToolId::Pipelines,
                 cx.new(|cx| {
-                    let mut panel = crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
+                    let mut panel =
+                        crate::gitlab::pipelines::PipelinesPanel::new(gitlab.clone(), overlay.clone(), window, cx);
                     panel.follow_git(&git, cx);
                     panel
                 })
@@ -754,7 +751,12 @@ impl Workspace {
                 let url = event.0.clone();
                 let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&url));
                 this.overlay.update(cx, |o, cx| {
-                    o.notify_with(crate::prompt::Level::Info, "Project shared on GitLab", vec![("Open in Browser", open)], cx)
+                    o.notify_with(
+                        crate::prompt::Level::Info,
+                        "Project shared on GitLab",
+                        vec![("Open in Browser", open)],
+                        cx,
+                    )
                 });
                 this.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
             }),
@@ -770,10 +772,10 @@ impl Workspace {
                     });
                 },
             ),
-            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| {
-                if matches!(event, crate::git::GitEvent::Pushed) {
-                    this.offer_merge_request(cx);
-                }
+            cx.subscribe(&git, |this, _, event: &crate::git::GitEvent, cx| match event {
+                crate::git::GitEvent::Pushed(target) => this.offer_merge_request(target.clone(), cx),
+                crate::git::GitEvent::RemotesChanged => this.gitlab.update(cx, |g, cx| g.reload(cx)),
+                _ => {}
             }),
             cx.subscribe_in(&gitlab_clone, window, |this, _, event: &crate::gitlab::clone::Cloned, window, cx| {
                 this.open_cloned(event.0.clone(), window, cx)
@@ -792,7 +794,8 @@ impl Workspace {
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
                     // The web closes the unmodified tabs of removed files; a path that is back (an atomic save) keeps its tab.
                     let back: Vec<PathBuf> = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
-                    let open: Vec<PathBuf> = this.editors.read(cx).tabs().iter().map(|t| t.read(cx).path.clone()).collect();
+                    let open: Vec<PathBuf> =
+                        this.editors.read(cx).tabs().iter().map(|t| t.read(cx).path.clone()).collect();
                     for gone in removed.iter().filter(|g| open.iter().any(|t| t.starts_with(&***g))) {
                         if back.iter().any(|b| b == &**gone) {
                             continue;
@@ -1266,22 +1269,21 @@ impl Workspace {
         self.gitlab_snippet.update(cx, |d, cx| d.open(source, window, cx));
     }
 
-    /// After a push of a branch with no open merge request (and not the default branch), offers one.
-    fn offer_merge_request(&mut self, cx: &mut Context<Self>) {
+    /// After a push of a branch with no open merge request (and not the default branch), offers one. The offer and
+    /// its form keep the pushed branch and the GitLab project of the remote it went to, whatever is checked out later.
+    fn offer_merge_request(&mut self, pushed: crate::git::PushTarget, cx: &mut Context<Self>) {
         let gitlab = self.gitlab.clone();
-        if gitlab.read(cx).link.is_none() {
+        let Some(link) = gitlab.read(cx).link.clone() else { return };
+        if pushed.branch.is_empty() || !pushed.remote.is_empty() && pushed.remote != link.remote_name {
             return;
         }
-        let Some(branch) = self.git(cx).read(cx).branch_name().map(str::to_owned) else { return };
-        let query = ide_gitlab::MrQuery {
-            source_branch: Some(branch.clone()),
-            limit: 1,
-            ..Default::default()
-        };
-        let pushed = branch.clone();
-        let task = gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let branch = pushed.branch;
+        let key = link.key();
+        let query = ide_gitlab::MrQuery { source_branch: Some(branch.clone()), limit: 1, ..Default::default() };
+        let asked = branch.clone();
+        let task = gitlab.read(cx).with_project_as(cx, key.clone(), move |client, link| async move {
             let project = client.project(&link.project).await?;
-            if project.default_branch.as_deref() == Some(pushed.as_str()) {
+            if project.default_branch.as_deref() == Some(asked.as_str()) {
                 return Ok(false);
             }
             Ok(client.merge_requests(&link.project, &query).await?.is_empty())
@@ -1292,11 +1294,17 @@ impl Workspace {
             }
             this.update(cx, |this, cx| {
                 let ws = cx.entity().downgrade();
+                let source = branch.clone();
                 let create = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                    ws.update(cx, |w, cx| w.show_create_merge_request(window, cx)).ok();
+                    let (source, key) = (source.clone(), key.clone());
+                    ws.update(cx, |w, cx| {
+                        w.gitlab_create_mr.update(cx, |d, cx| d.open_for(source, Some(key), window, cx))
+                    })
+                    .ok();
                 });
                 let text = format!("Pushed {branch}. Create a merge request for it on GitLab?");
-                this.overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
+                this.overlay
+                    .update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Create Merge Request", create)], cx));
             })
             .ok();
         })
@@ -2300,8 +2308,11 @@ impl Workspace {
             .filter(|p| files.iter().any(|(f, _)| f == p))
             .map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
             .collect();
-        let question =
-            if unsaved.is_empty() { question } else { format!("{question}\n\nUnsaved changes in {} will be replaced.", unsaved.join(", ")) };
+        let question = if unsaved.is_empty() {
+            question
+        } else {
+            format!("{question}\n\nUnsaved changes in {} will be replaced.", unsaved.join(", "))
+        };
         let prompt = Prompt {
             title: label.into(),
             body: question,
@@ -4577,7 +4588,8 @@ impl Workspace {
 
     fn header(&self, tool: ToolId, cx: &mut Context<Self>) -> Div {
         let p = *theme::palette(cx);
-        let menu_open = (tool == ToolId::Project && self.tree.read(cx).options_open()) || self.options_menu.is_some_and(|(open, _)| open == tool);
+        let menu_open = (tool == ToolId::Project && self.tree.read(cx).options_open())
+            || self.options_menu.is_some_and(|(open, _)| open == tool);
         let button = |id: SharedString, icon: &'static str, tip: &'static str, cx: &App| {
             div()
                 .id(id.clone())

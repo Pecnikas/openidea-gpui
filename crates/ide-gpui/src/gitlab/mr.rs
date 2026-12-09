@@ -53,6 +53,8 @@ pub enum Tab {
 /// Everything the details show about one merge request.
 #[derive(Clone, Debug, Default)]
 pub struct Details {
+    /// The account and project it was read from: actions on it go there or nowhere.
+    pub key: ide_host::gitlab::ProjectKey,
     pub mr: MergeRequest,
     pub approvals: Option<Approvals>,
     pub files: Vec<FileDiff>,
@@ -318,6 +320,7 @@ impl MrPanel {
             );
             // Approvals are a paid feature on some servers: their absence is not an error.
             Ok(Details {
+                key: link.key(),
                 mr: mr?,
                 approvals: approvals.ok(),
                 files: files?,
@@ -490,6 +493,28 @@ impl MrPanel {
     fn details_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
         let Some(d) = self.details.clone() else {
+            if !self.details_loading
+                && self.selected.is_some()
+                && let Some((false, error)) = self.status.clone()
+            {
+                return div()
+                    .debug_selector(|| "gitlab-mr-details-error".to_owned())
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(div().text_color(p.danger).child(error))
+                    .child(
+                        div().debug_selector(|| "gitlab-mr-details-retry".to_owned()).child(
+                            Button::new("gitlab-mr-details-retry")
+                                .small()
+                                .label("Retry")
+                                .on_click(cx.listener(|this, _, _, cx| this.load_details(cx))),
+                        ),
+                    )
+                    .into_any_element();
+            }
             let text = if self.details_loading {
                 "Loading\u{2026}"
             } else if self.selected.is_some() {
@@ -722,7 +747,8 @@ impl MrPanel {
     }
 
     fn sync_review(&mut self, details: &Details, cx: &mut Context<Self>) {
-        if let Some((review, _)) = self.review.as_ref().filter(|(r, _)| r.read(cx).iid() == details.mr.iid) {
+        let same = |r: &Review| r.iid() == details.mr.iid && r.key() == &details.key;
+        if let Some((review, _)) = self.review.as_ref().filter(|(r, _)| same(r.read(cx))) {
             review.update(cx, |r, cx| r.update(details, cx));
             return;
         }

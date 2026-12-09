@@ -77,7 +77,17 @@ pub enum GitEvent {
     MergeMessage(String),
     TextFilterCleared,
     /// A push finished; what the forges offer after one (Create Merge Request) hangs on it.
-    Pushed,
+    Pushed(PushTarget),
+    /// The remotes are not what they were (Manage Remotes, or `git remote` outside the IDE): which GitLab or
+    /// GitHub project they name may have changed.
+    RemotesChanged,
+}
+
+/// Where a push went: the remote (empty when the push named none) and the branch on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushTarget {
+    pub remote: String,
+    pub branch: String,
 }
 
 impl EventEmitter<GitEvent> for Git {}
@@ -593,6 +603,11 @@ impl Git {
         if self.busy.is_some() {
             return;
         }
+        let upstream = self.info.as_ref().and_then(|i| i.upstream.clone());
+        let pushed = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+            Some((remote, branch)) => PushTarget { remote: remote.to_owned(), branch: branch.to_owned() },
+            None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
+        };
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             for root in &committed {
                 let info = vcs::vcs_branch_info(&host, &w, root.clone()).await?;
@@ -611,7 +626,7 @@ impl Git {
         });
         self.exec("Pushing\u{2026}", task, cx, |this, n, cx| {
             this.done(format!("Pushed {n} {}", if n == 1 { "repository" } else { "repositories" }), cx);
-            cx.emit(GitEvent::Pushed);
+            cx.emit(GitEvent::Pushed(pushed));
         });
     }
 
@@ -726,8 +741,13 @@ impl Git {
         let set_upstream = self.info.as_ref().is_some_and(|i| i.upstream.is_none());
         let op = RemoteOp::Push { force_with_lease: false, set_upstream, tags: None, force: false, no_verify: false };
         let ahead = self.info.as_ref().map_or(0, |i| i.ahead as usize);
-        let to = self.info.as_ref().and_then(|i| i.upstream.clone()).unwrap_or_else(|| "the remote".into());
-        self.pushed(op, push_notice(ahead, &to), cx);
+        let upstream = self.info.as_ref().and_then(|i| i.upstream.clone());
+        let pushed = match upstream.as_deref().and_then(|u| u.split_once('/')) {
+            Some((remote, branch)) => PushTarget { remote: remote.to_owned(), branch: branch.to_owned() },
+            None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
+        };
+        let to = upstream.unwrap_or_else(|| "the remote".into());
+        self.pushed(op, push_notice(ahead, &to), pushed, cx);
     }
 
     /// What the Push dialog shows: where the branch goes and the commits that go with it.
@@ -778,10 +798,11 @@ impl Git {
         let remote = options.remote.filter(|r| *r != plan.remote);
         let target =
             if remote.is_some() { options.target.or_else(|| Some(plan.target.clone())) } else { options.target };
-        let (count, to) = (
-            plan.commits.len(),
-            format!("{}/{}", remote.as_deref().unwrap_or(&plan.remote), target.as_deref().unwrap_or(&plan.target)),
-        );
+        let pushed = PushTarget {
+            remote: remote.clone().unwrap_or_else(|| plan.remote.clone()),
+            branch: target.clone().unwrap_or_else(|| plan.target.clone()),
+        };
+        let (count, to) = (plan.commits.len(), format!("{}/{}", pushed.remote, pushed.branch));
         let op = match target {
             None => RemoteOp::Push {
                 force_with_lease: options.force_with_lease,
@@ -805,7 +826,7 @@ impl Git {
                 inspected: None,
             },
         };
-        self.pushed(op, push_notice(count, &to), cx);
+        self.pushed(op, push_notice(count, &to), pushed, cx);
     }
 
     fn notify_update(&self, count: usize, rebase: bool, cx: &mut Context<Self>) {
@@ -831,10 +852,10 @@ impl Git {
         }
     }
 
-    fn pushed(&mut self, op: RemoteOp, notice: String, cx: &mut Context<Self>) {
+    fn pushed(&mut self, op: RemoteOp, notice: String, target: PushTarget, cx: &mut Context<Self>) {
         self.remote_tracked("Pushing\u{2026}", op, false, cx, move |this, _, cx| {
             this.done(notice, cx);
-            cx.emit(GitEvent::Pushed);
+            cx.emit(GitEvent::Pushed(target));
         });
     }
 
