@@ -1,4 +1,4 @@
-//! Exception breakpoints on a chosen class. The manager keeps one list; a session given a backend
+//! Exception breakpoints on a chosen class. The manager keeps a list per owner (window); a session given a backend
 //! for them at start arms it before `configurationDone`, so a throw in the program's first line
 //! stops, and again after each `setExceptionBreakpoints`, which drops them in java-debug.
 
@@ -58,11 +58,12 @@ fn spec(b: &ExceptionClassBreakpoint) -> ExceptionClassSpec {
 }
 
 impl DebugManager {
-    /// Arms the manager's list in `s`; the caller holds `s.exception_turn`. `clear`: also when the
-    /// list is empty, to take down what an earlier list armed.
+    /// Arms the list of the session's owner in `s`; the caller holds `s.exception_turn`. `clear`:
+    /// also when the list is empty, to take down what an earlier list armed.
     pub(crate) async fn arm_exception_classes(&self, s: &Session, clear: bool) {
         let Some(backend) = &s.exception_classes else { return };
-        let specs: Vec<_> = self.exception_classes.lock().iter().map(spec).collect();
+        let specs: Vec<_> =
+            self.exception_classes.lock().get(&s.owner.key).map(|l| l.iter().map(spec).collect()).unwrap_or_default();
         // Without either, no VM is known yet: `configure` arms once it is.
         let target = jvm_memory::vm_target(s);
         if (specs.is_empty() && !clear) || (target.pid.is_none() && target.attach_port.is_none()) {
@@ -74,13 +75,14 @@ impl DebugManager {
         }
     }
 
-    /// Stores exception breakpoints on chosen classes (kept without a session, armed on start)
-    /// and arms them in every session that takes them. Also in one still starting: one that has
-    /// armed already would miss the list, and one that has not answers `vmNotFound` until then.
-    pub async fn set_exception_class_breakpoints(&self, list: Vec<ExceptionClassBreakpoint>) {
-        *self.exception_classes.lock() = list;
+    /// Stores the exception breakpoints on chosen classes of `owner` (kept without a session,
+    /// armed on start) and arms them in every session of that owner that takes them. Also in one
+    /// still starting: one that has armed already would miss the list, and one that has not
+    /// answers `vmNotFound` until then. Other owners' sessions keep their own lists.
+    pub async fn set_exception_class_breakpoints(&self, owner: &str, list: Vec<ExceptionClassBreakpoint>) {
+        self.exception_classes.lock().insert(owner.to_owned(), list);
         for s in self.live_sessions() {
-            if s.exception_classes.is_none() || s.conn.is_closed() {
+            if s.owner.key != owner || s.exception_classes.is_none() || s.conn.is_closed() {
                 continue;
             }
             let _turn = s.exception_turn.lock().await;

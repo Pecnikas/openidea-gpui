@@ -371,7 +371,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
         }
         BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => crate::cppcode::server_changed(view, cx),
         BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
-            view.margin_column = crate::backend::Backend::hard_wrap_at(cx, &view.language);
+            // The margin follows the project's effective Code Style in `DocView::on_backend`.
             crate::lens::reconfigured(view, cx);
             cx.notify();
         }
@@ -401,6 +401,10 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
 
 fn rel_of(view: &DocView) -> String {
     relative(&view.path, view.root.as_deref())
+}
+
+fn python_file(view: &DocView) -> Option<String> {
+    crate::python::is_python_path(&view.path).then(|| rel_of(view))
 }
 
 fn relative(path: &std::path::Path, root: Option<&std::path::Path>) -> String {
@@ -449,8 +453,7 @@ fn show_targets(marks: &Marks, path: &std::path::Path, run: Option<&crate::run::
 
 /// The configuration a play icon runs; `None` when nothing runs it (a C / C++ test outside the CMake targets).
 pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
-    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
-    let rel = rel.to_string_lossy();
+    let rel = view.rel_path().to_string_lossy().into_owned();
     if !targets::is_native(&view.path) {
         let buffer = rel.ends_with(".py").then(|| view.state.read(cx).text().to_string());
         return targets::config_in(target, &view.path, &rel, buffer.as_deref());
@@ -464,18 +467,19 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     })
 }
 
+/// The last result of each test icon; a Python test's results are those of its own file.
 fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let marks = &view.decor.marks;
-    let rel = view.root.as_ref().and_then(|r| view.path.strip_prefix(r).ok()).unwrap_or(&view.path);
-    let rel = rel.to_string_lossy();
+    let python = python_file(view);
+    let python = python.as_deref();
     let states = marks
         .run
         .borrow()
         .iter()
         .filter_map(|m| match &m.kind {
-            MarkKind::Run(t) if !t.path.is_empty() => Some((m.row, run.test_state(&t.path, cx)?)),
+            MarkKind::Run(t) if !t.path.is_empty() => Some((m.row, run.test_state_in(&t.path, python, cx)?)),
             MarkKind::Run(t) if t.kind == targets::Kind::Script => {
-                let config = targets::config(t, &view.path, &rel)?;
+                let config = targets::config(t, &view.path, &view.rel_path().to_string_lossy())?;
                 Some((m.row, run.config_state(&config.id)?))
             }
             _ => None,

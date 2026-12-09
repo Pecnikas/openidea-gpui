@@ -67,6 +67,8 @@ pub struct ShareDialog {
     remote: Entity<InputState>,
     description: Entity<InputState>,
     namespaces: Vec<Namespace>,
+    /// The account `namespaces` were read for; none while they load or after a failure.
+    namespaces_for: Option<String>,
     error: Option<String>,
     progress: String,
     sharing: Option<CancellationToken>,
@@ -105,6 +107,7 @@ impl ShareDialog {
             remote,
             description,
             namespaces: Vec::new(),
+            namespaces_for: None,
             error: None,
             progress: String::new(),
             sharing: None,
@@ -143,6 +146,13 @@ impl ShareDialog {
 
     pub fn set_visibility(&mut self, visibility: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         self.visibility.update(cx, |s, cx| s.set_selected_value(&visibility, window, cx));
+    }
+
+    /// Chooses the account to share with, as picking it in the dialog does.
+    pub fn set_account(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.account.update(cx, |s, cx| s.set_selected_value(&id, window, cx));
+        self.load_namespaces(window, cx);
     }
 
     pub fn set_namespace(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
@@ -204,11 +214,18 @@ impl ShareDialog {
     }
 
     /// The user's namespace and the groups the account can create projects in.
+    /// The previous account's namespaces are dropped at once: a numeric id of a group on one
+    /// server must never be sent to another.
     fn load_namespaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
+        self.namespaces.clear();
+        self.namespaces_for = None;
+        self.namespace.update(cx, |s, cx| s.set_items(Vec::new(), window, cx));
+        cx.notify();
         let Some(id) = self.account_id(cx) else { return };
-        let task = self.gitlab.read(cx).with_account(cx, id, |client, _| async move { client.namespaces().await });
+        let task =
+            self.gitlab.read(cx).with_account(cx, id.clone(), |client, _| async move { client.namespaces().await });
         self.load = Some(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
@@ -220,6 +237,7 @@ impl ShareDialog {
                         let items = namespace_items(&namespaces);
                         let first = items.first().map(|n| n.0);
                         this.namespaces = namespaces;
+                        this.namespaces_for = Some(id);
                         this.namespace.update(cx, |s, cx| {
                             s.set_items(items, window, cx);
                             if let Some(first) = first {
@@ -244,6 +262,11 @@ impl ShareDialog {
             cx.notify();
             return;
         };
+        if self.namespaces_for.as_ref() != Some(&account) {
+            self.error = Some("Wait until the account's namespaces are listed, or pick the account again".into());
+            cx.notify();
+            return;
+        }
         let request = ide_host::gitlab::ShareRequest {
             account,
             namespace_id: self.namespace.read(cx).selected_value().copied().flatten(),

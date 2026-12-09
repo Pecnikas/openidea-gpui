@@ -1719,8 +1719,7 @@ mod tests {
 
     #[test]
     fn compiles_only_the_target_java_file_and_reports_errors() {
-        let exe = if cfg!(windows) { "javac.exe" } else { "javac" };
-        if !std::process::Command::new(exe).arg("-version").output().is_ok_and(|o| o.status.success()) {
+        if crate::working_javac().is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

@@ -557,6 +557,8 @@ pub fn spec(os: Os) -> Vec<Entry> {
             act("code.surroundWithLiveTemplate", "Surround with Live Template…"),
             act("code.unwrap", "Unwrap/Remove…"),
             SEP,
+            act("code.convertJavaToKotlin", "Convert Java File to Kotlin File"),
+            SEP,
             act("code.reformat", "Reformat Code"),
             act("code.autoIndentLines", "Auto-Indent Lines"),
             act("code.optimizeImports", "Optimize Imports"),

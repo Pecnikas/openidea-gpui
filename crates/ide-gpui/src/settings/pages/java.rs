@@ -4,6 +4,10 @@
 
 use super::sdk_picker;
 use crate::settings::{Opt, PageSpec, Section, groups};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::*;
 use ide_sdk::SdkKind;
 
 pub(super) fn pages() -> Vec<PageSpec> {
@@ -52,13 +56,128 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::text("languages.java.gradle.home", "Gradle home").hint("Used only for a local installation."),
                     Opt::text("languages.java.gradle.userHome", "Gradle user home")
                         .hint("Empty: Gradle's default (~/.gradle)."),
+                    missing_jdk_banner(),
                     sdk_picker("Gradle JVM", SdkKind::Jdk, "languages.java.gradle.jvm", "Project JDK"),
                     Opt::select(
                         "languages.java.gradle.runUsing",
                         "Build and run using",
                         &[("gradle", "Gradle"), ("ide", "OpenIDEA")],
                     ),
+                    Opt::toggle("languages.java.gradle.offline", "Offline work").hint(
+                        "Every Gradle run uses cached dependencies only (--offline). Also in the Gradle tool window.",
+                    ),
+                    Opt::toggle("languages.java.gradle.parallel", "Build projects in parallel")
+                        .hint("Decoupled projects build at the same time (--parallel)."),
+                ],
+            )),
+        PageSpec::new("build.kotlinCompiler", groups::BUILD, "Compiler › Kotlin Compiler")
+            .order(25)
+            .keywords(&["kotlin", "language version", "api version", "jvm target", "werror", "warnings"])
+            .project_scope()
+            .section(Section::new(
+                "Kotlin Compiler",
+                vec![
+                    Opt::select("languages.kotlin.languageVersion", "Language version", KOTLIN_VERSIONS)
+                        .hint("Applied to the Kotlin compile tasks of Gradle builds, over the build script's value."),
+                    Opt::select("languages.kotlin.apiVersion", "API version", KOTLIN_VERSIONS),
+                    Opt::select(
+                        "languages.kotlin.jvmTarget",
+                        "Target JVM version",
+                        &[
+                            ("", "Build default"),
+                            ("1.8", "1.8"),
+                            ("11", "11"),
+                            ("17", "17"),
+                            ("21", "21"),
+                            ("25", "25"),
+                        ],
+                    )
+                    .hint("Must match the Java target of the module, or Gradle refuses the build."),
+                    Opt::toggle("languages.kotlin.warningsAsErrors", "Report compiler warnings as errors"),
                 ],
             )),
     ]
+}
+
+const KOTLIN_VERSIONS: &[(&str, &str)] = &[
+    ("", "Build default"),
+    ("1.8", "1.8"),
+    ("1.9", "1.9"),
+    ("2.0", "2.0"),
+    ("2.1", "2.1"),
+    ("2.2", "2.2"),
+    ("2.3", "2.3"),
+];
+
+/// Shown above the Gradle JVM picker when no JDK was found on this machine and none is chosen: Gradle cannot
+/// start. Choose JDK opens the SDKs page, where a JDK is added from disk.
+fn missing_jdk_banner() -> Opt {
+    Opt::custom("No JDK found", &["missing jdk", "java home"], |draft, scope, _, cx| {
+        let chosen = draft.read(cx).get("languages.java.gradle.jvm", scope);
+        let chosen = chosen.as_str().is_some_and(|s| !s.trim().is_empty());
+        let backend = draft.read(cx).backend().clone();
+        let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
+        let found = super::detected(SdkKind::Jdk, root, cx);
+        let java_home = std::env::var_os("JAVA_HOME").is_some_and(|h| !h.is_empty());
+        if !missing_jdk(found.as_deref(), chosen, java_home) {
+            return div().into_any_element();
+        }
+        let theme = cx.theme();
+        div()
+            .debug_selector(|| "gradle-missing-jdk".into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.warning)
+            .child(div().flex_1().child("No JDK found. Gradle needs a JDK to run: add one or choose its home."))
+            .child(Button::new("gradle-choose-jdk").label("Choose JDK\u{2026}").small().on_click(|_, _, cx| {
+                if let Some(view) = crate::settings::dialog_view(cx) {
+                    view.update(cx, |v, cx| v.select("build.sdks", cx));
+                }
+            }))
+            .into_any_element()
+    })
+}
+
+/// The banner shows once detection finished without a JDK, none is chosen and `JAVA_HOME` is unset.
+fn missing_jdk(found: Option<&[ide_sdk::Sdk]>, chosen: bool, java_home: bool) -> bool {
+    found.is_some_and(<[_]>::is_empty) && !chosen && !java_home
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_banner_waits_for_detection_and_needs_no_jdk_anywhere() {
+        assert!(!missing_jdk(None, false, false), "still detecting");
+        assert!(missing_jdk(Some(&[]), false, false));
+        assert!(!missing_jdk(Some(&[]), true, false), "a Gradle JVM is chosen");
+        assert!(!missing_jdk(Some(&[]), false, true), "JAVA_HOME is set");
+        let jdk = ide_sdk::Sdk {
+            path: std::path::PathBuf::from("/jdk").into(),
+            name: "JDK".into(),
+            version: Some("21".into()),
+            source: "system".into(),
+            home: None,
+            extra: None,
+        };
+        assert!(!missing_jdk(Some(&[jdk]), false, false));
+    }
+
+    #[test]
+    fn the_kotlin_compiler_page_edits_the_kotlin_settings() {
+        let page = pages().into_iter().find(|p| p.id == "build.kotlinCompiler").unwrap();
+        let keys = page.keys();
+        for key in ["languageVersion", "apiVersion", "jvmTarget", "warningsAsErrors"] {
+            assert!(keys.iter().any(|k| *k == format!("languages.kotlin.{key}")), "{key}");
+        }
+        let gradle = pages().into_iter().find(|p| p.id == "build.gradle").unwrap();
+        assert!(gradle.keys().iter().any(|k| k == "languages.java.gradle.parallel"));
+        assert!(gradle.search_texts().iter().any(|t| t == "No JDK found"));
+    }
 }

@@ -776,8 +776,19 @@ pub fn configure_kotlin_gradle_jvm(cfg: &mut LanguageServerConfig, root: &Path, 
     if cfg.name != "kotlin-lsp" {
         return;
     }
-    // A JAVA_HOME from the shell stays when this Gradle runs on it.
     let inherited = std::env::var("JAVA_HOME").ok().and_then(|home| crate::java::jdk_at(Path::new(&home)));
+    kotlin_gradle_jvm(cfg, root, build_dir, s, inherited);
+}
+
+/// [`configure_kotlin_gradle_jvm`] with the JDK of the shell's `JAVA_HOME`, if any.
+fn kotlin_gradle_jvm(
+    cfg: &mut LanguageServerConfig,
+    root: &Path,
+    build_dir: &Path,
+    s: &Settings,
+    inherited: Option<crate::java::Jdk>,
+) {
+    // A JAVA_HOME from the shell stays when this Gradle runs on it.
     let command = gradle_command(root, build_dir, s);
     let gradle = gradle_distribution_version(build_dir, &command.to_string_lossy());
     if s.languages.java.gradle.jvm.trim().is_empty()
@@ -1523,7 +1534,7 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
 
     if name == "rust-analyzer" {
         let r = &s.languages.rust;
-        let extra_args: Vec<&str> = r.rustfmt_args.split_whitespace().collect();
+        let extra_args = ide_run::import::split_args(&r.rustfmt_args);
         // Only non-default values: rust-analyzer's own defaults (and the
         // language definition's options) stay untouched otherwise.
         let mut layer = serde_json::Map::new();
@@ -1534,7 +1545,12 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if let Some(cmd) = non_empty(&r.check_command).filter(|c| *c != "check") {
             check.insert("command".into(), json!(cmd));
         }
-        let check_args: Vec<&str> = r.check_args.split_whitespace().collect();
+        let mut check_args = ide_run::import::split_args(&r.check_args);
+        let release = r.profile == "release";
+        // Checks of the release profile build it, as the runs do, unless the arguments pick a profile.
+        if release && !check_args.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile=")) {
+            check_args.insert(0, "--release".into());
+        }
         if !check_args.is_empty() {
             check.insert("extraArgs".into(), json!(check_args));
         }
@@ -1544,8 +1560,16 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
         }
+        let mut cargo = serde_json::Map::new();
         if !r.features.is_empty() {
-            layer.insert("cargo".into(), json!({ "features": r.features }));
+            cargo.insert("features".into(), json!(r.features));
+        }
+        if release {
+            // rust-analyzer's default cfgs less `debug_assertions`, which release builds turn off.
+            cargo.insert("cfgs".into(), json!(["miri"]));
+        }
+        if !cargo.is_empty() {
+            layer.insert("cargo".into(), Value::Object(cargo));
         }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));
@@ -1582,8 +1606,8 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         // Settings › Language Servers options are merged later, so look at them too.
         let init = cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok());
         let user_init = s.language_servers.get(&cfg.name).and_then(|ls| ls.initialization_options.as_ref());
-        let defaults =
-            [("buildFlags", json!([])), ("env", json!({})), ("gofumpt", json!(false)), ("staticcheck", json!(false))];
+        // `staticcheck` stays unset: gopls then runs its own curated set of staticcheck's analyzers.
+        let defaults = [("buildFlags", json!([])), ("env", json!({})), ("gofumpt", json!(false))];
         for (key, default) in defaults {
             if settings.get(key).is_none() {
                 let explicit = user_init.and_then(|v| v.get(key)).or_else(|| init.as_ref()?.get(key));
@@ -1660,7 +1684,11 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
     if let Some(lib) = tsdk(server_root, s).or_else(|| tsdk(root, s)) {
         let lib_s = lib.to_string_lossy().into_owned();
         match name {
-            "vtsls" => merge_init_options(cfg, json!({ "typescript": { "tsdk": lib_s } })),
+            // vtsls runs the bundled TypeScript unless it is told to take the one `typescript.tsdk` names.
+            "vtsls" => merge_init_options(
+                cfg,
+                json!({ "typescript": { "tsdk": lib_s }, "vtsls": { "autoUseWorkspaceTsdk": true } }),
+            ),
             "typescript-language-server" => {
                 merge_init_options(cfg, json!({ "tsserver": { "path": lib.join("tsserver.js").to_string_lossy() } }))
             }
@@ -2432,6 +2460,7 @@ pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback:
                 }
                 let env = gradle_build_env(root, &build_dir, &c.command, s, None);
                 apply_java_home(c, &env, java_home_is_derived(c));
+                crate::kotlin_compiler::add_gradle_args(&mut c.args, root, s);
                 add_gradle_installations(c);
                 for (key, value) in env {
                     c.env.entry(key).or_insert(value);
@@ -2561,6 +2590,14 @@ pub fn without_derived_in(config: &RunConfig, root: &Path, fallback: Option<&Pat
         .map(|(key, _)| key.clone())
     {
         out.env.remove(&key);
+    }
+    // Settings › Gradle's and the Kotlin compiler's arguments.
+    if out.kind == "gradle" {
+        let mut probe = out.clone();
+        crate::kotlin_compiler::remove_gradle_args(&mut probe.args, root, s);
+        if applied(&probe).args == applied(&out).args {
+            out.args = probe.args;
+        }
     }
     // Settings › Maven's options, which applying puts back ahead of the goals.
     if out.kind == "maven" {
@@ -3259,11 +3296,22 @@ mod maven_linkage_tests {
         assert!(script.contains("project.apply plugin: 'eclipse'"));
     }
 
+    /// A Gradle wrapper of `version` in `dir`, so the Gradle on the machine (whose versions run
+    /// on other JDKs) does not decide the test.
+    fn gradle_wrapper(dir: &Path, version: &str) {
+        std::fs::create_dir_all(dir.join("gradle/wrapper")).unwrap();
+        std::fs::write(dir.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" }), "").unwrap();
+        std::fs::write(dir.join("gradle/wrapper/gradle-wrapper.jar"), "").unwrap();
+        let url = format!("distributionUrl=https\\://services.gradle.org/distributions/gradle-{version}-bin.zip\n");
+        std::fs::write(dir.join("gradle/wrapper/gradle-wrapper.properties"), url).unwrap();
+    }
+
     #[test]
     fn gradle_import_of_a_gradle_build_runs_on_the_project_jdk_like_the_ides_builds() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         std::fs::write(root.join("build.gradle"), "plugins { id 'java' }").unwrap();
+        gradle_wrapper(root, "8.14.3");
         let jdk = root.join("jdk11");
         std::fs::create_dir_all(jdk.join("bin")).unwrap();
         std::fs::write(jdk.join("bin").join(crate::exe("java")), "").unwrap();
@@ -3292,6 +3340,7 @@ mod maven_linkage_tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         std::fs::write(root.join("build.gradle.kts"), "plugins { kotlin(\"jvm\") }").unwrap();
+        gradle_wrapper(root, "8.14.3");
         let jdk = root.join("jdk21");
         std::fs::create_dir_all(jdk.join("bin")).unwrap();
         std::fs::write(jdk.join("bin").join(crate::exe("java")), "").unwrap();
@@ -3299,12 +3348,18 @@ mod maven_linkage_tests {
         let mut settings = Settings::default();
         settings.languages.java.jdk = jdk.to_string_lossy().into_owned();
         let mut cfg = custom_server("kotlin-lsp", &LanguageServerSettings::default());
-        configure_kotlin_gradle_jvm(&mut cfg, root, root, &settings);
+        kotlin_gradle_jvm(&mut cfg, root, root, &settings, None);
         assert!(cfg.env["JAVA_HOME"].ends_with("jdk21"), "{:?}", cfg.env);
+
+        // A shell JAVA_HOME this Gradle runs on stays.
+        let shell = crate::java::jdk_at(&jdk);
+        let mut kept = custom_server("kotlin-lsp", &LanguageServerSettings::default());
+        kotlin_gradle_jvm(&mut kept, root, root, &settings, shell);
+        assert!(kept.env.get("JAVA_HOME").is_none(), "{:?}", kept.env);
 
         let mut own = custom_server("kotlin-lsp", &LanguageServerSettings::default());
         own.env.insert("JAVA_HOME".into(), "/mine".into());
-        configure_kotlin_gradle_jvm(&mut own, root, root, &settings);
+        kotlin_gradle_jvm(&mut own, root, root, &settings, None);
         assert_eq!(own.env["JAVA_HOME"], "/mine");
 
         let mut other = custom_server("jdtls", &LanguageServerSettings::default());

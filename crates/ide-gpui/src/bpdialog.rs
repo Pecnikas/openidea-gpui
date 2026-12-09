@@ -97,7 +97,10 @@ impl BreakpointsDialog {
             return;
         }
         let filters = self.filter_input.read(cx).value().to_string();
-        match self.editing.take() {
+        // The entry being edited may have been removed meanwhile: the form then adds a new one.
+        let editing =
+            self.editing.take().filter(|id| self.breakpoints.read(cx).exceptions().iter().any(|e| &e.id == id));
+        match editing {
             Some(id) => self.breakpoints.update(cx, |b, cx| {
                 b.update_exception(
                     &id,
@@ -327,9 +330,14 @@ impl Render for BreakpointsDialog {
                     .child(toggle("bpd-class-uncaught", e.uncaught, |e| &mut e.uncaught).label("Uncaught"))
                     .child(div().flex_1().truncate().text_color(theme.muted_foreground).child(filters))
                     .child(
-                        div().id(("bpd-class-edit", i)).cursor_pointer().child("Edit").on_click(
-                            cx.listener(move |this, _, window, cx| this.edit_exception(&edit_id, window, cx)),
-                        ),
+                        div()
+                            .id(("bpd-class-edit", i))
+                            .debug_selector(move || format!("bpd-class-edit-{i}"))
+                            .cursor_pointer()
+                            .child("Edit")
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.edit_exception(&edit_id, window, cx)),
+                            ),
                     )
                     .child(
                         div()

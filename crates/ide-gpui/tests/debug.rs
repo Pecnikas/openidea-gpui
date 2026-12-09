@@ -67,8 +67,8 @@ fn a_native_watchpoint_is_gone_when_the_session_ends(cx: &mut TestAppContext) {
     let bps = breakpoints(&mut rig);
     rig.cx.update(|_, cx| {
         bps.update(cx, |b, cx| {
-            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", cx);
-            b.add_watchpoint("a.B#f".into(), "f".into(), "write", cx);
+            b.add_watchpoint("0x7ffd0010/4".into(), "x".into(), "write", Some("lldb-dap"), cx);
+            b.add_watchpoint("a.B#f".into(), "f".into(), "write", Some("java-debug"), cx);
             b.set_live(true, cx);
             b.set_live(false, cx);
         })
@@ -1190,6 +1190,36 @@ fn java_exception_breakpoints_are_added_with_class_filters_toggled_kept_and_remo
 }
 
 #[gpui_kit::test]
+fn saving_the_edit_of_a_removed_exception_breakpoint_adds_it_again(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    write_project(&rig);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.add_exception("java.lang.NullPointerException", "", cx)));
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+
+    let edit = at(&mut rig, "bpd-class-edit-0").center();
+    rig.cx.simulate_click(edit, Modifiers::default());
+    let filters = at(&mut rig, "bpd-class-filters").center();
+    rig.cx.simulate_click(filters, Modifiers::default());
+    rig.cx.simulate_input("com.acme.*");
+    let remove = at(&mut rig, "bpd-class-rm-0").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(bps.read_with(&rig.cx, |b, _| b.exceptions().is_empty()));
+
+    let add = at(&mut rig, "bpd-class-add").center();
+    rig.cx.simulate_click(add, Modifiers::default());
+    rig.cx.run_until_parked();
+    let list = bps.read_with(&rig.cx, |b, _| b.exceptions().to_vec());
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].class_name, "java.lang.NullPointerException");
+    assert_eq!(list[0].class_filters, ["com.acme.*"]);
+}
+
+#[gpui_kit::test]
 fn a_live_adapter_offers_exception_filters_and_accepts_a_choice(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
         println!("SKIPPED: lldb-dap is not installed on this machine");
@@ -1703,6 +1733,10 @@ fn at_bounds(rig: &mut Rig, s: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
 
 #[gpui_kit::test]
 fn attach_to_process_lists_filters_and_stops_a_running_rust_program_and_drops_one_that_exits(cx: &mut TestAppContext) {
+    if std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").is_ok_and(|scope| scope.trim() != "0") {
+        eprintln!("skipped: ptrace_scope is not 0, so attaching to another process is refused");
+        return;
+    }
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
         println!("SKIPPED: lldb-dap is not installed on this machine");
         return;
@@ -1944,14 +1978,17 @@ fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoin
     let main = dir.join("main.go");
     std::fs::write(&main, LOOP).unwrap();
     let port = free_port();
-    let mut server = std::process::Command::new("dlv")
-        .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
-        .arg(format!("--listen=127.0.0.1:{port}"))
-        .current_dir(&dir)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    // Stopped and reaped however the test ends: a failed assertion must not leave the server running.
+    let _server = Killed(
+        std::process::Command::new("dlv")
+            .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
+            .arg(format!("--listen=127.0.0.1:{port}"))
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
         assert!(std::time::Instant::now() < end, "the Delve server did not start");
@@ -1978,8 +2015,6 @@ fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoin
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
     let d = dbg.clone();
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
-    server.kill().ok();
-    server.wait().ok();
 }
 
 #[gpui_kit::test]
@@ -2099,4 +2134,95 @@ fn a_rerun_runs_the_before_launch_steps_again(cx: &mut TestAppContext) {
     assert_eq!(steps(), 1);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.rerun(cx)));
     rig.until("the step before the rerun", |_| steps() == 2);
+}
+
+fn frame(class: &str, method: &str, line: u32) -> ide_jvm_inspect::CoroutineFrame {
+    ide_jvm_inspect::CoroutineFrame {
+        class_name: class.into(),
+        method: method.into(),
+        file: Some("Orders.kt".into()),
+        line: Some(line),
+    }
+}
+
+fn coroutine(
+    id: u64,
+    name: &str,
+    state: ide_jvm_inspect::CoroutineState,
+    stack: Vec<ide_jvm_inspect::CoroutineFrame>,
+) -> ide_jvm_inspect::Coroutine {
+    ide_jvm_inspect::Coroutine {
+        id,
+        name: name.into(),
+        number: None,
+        state,
+        dispatcher: Some("BlockingEventLoop".into()),
+        kind: "StandaloneCoroutine".into(),
+        thread: None,
+        stack,
+        creation_stack: Vec::new(),
+    }
+}
+
+#[gpui_kit::test]
+fn the_coroutines_tab_lists_a_kotlin_stops_coroutines_and_opens_where_one_is_suspended(cx: &mut TestAppContext) {
+    use ide_gpui::debug::DebugTab;
+    use ide_jvm_inspect::CoroutineState;
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project();
+    let source = dir.join("src/main/kotlin/com/example/orders");
+    std::fs::create_dir_all(&source).unwrap();
+    let orders = include_str!("../../../fixtures/kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt");
+    std::fs::write(source.join("Orders.kt"), orders).unwrap();
+    let file = dir.canonicalize().unwrap().join("src/main/kotlin/com/example/orders/Orders.kt");
+    let line = |text: &str| orders.lines().position(|l| l.contains(text)).unwrap() as u32;
+
+    let mut pricing = coroutine(
+        5,
+        "pricing",
+        CoroutineState::Running,
+        vec![frame("com.example.orders.OrdersKt$main$1$3", "invokeSuspend", line("priceLoop() }") + 1)],
+    );
+    pricing.dispatcher = Some("Dispatchers.Default".into());
+    pricing.thread = Some("DefaultDispatcher-worker-1".into());
+    let checkout = coroutine(
+        2,
+        "checkout",
+        CoroutineState::Suspended,
+        vec![
+            frame("com.example.orders.OrdersKt", "fetchPrice", line("delay(60_000) // suspension") + 1),
+            frame("com.example.orders.OrdersKt", "loadCart", line("total += fetchPrice") + 1),
+        ],
+    );
+    let list = vec![coroutine(1, "main", CoroutineState::Suspended, Vec::new()), checkout, pricing];
+
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_in_coroutines_for_test(file.clone(), 0, list, cx)));
+    show_debug(&mut rig);
+    assert!(rig.cx.debug_bounds("dbg-tab-coroutines").is_some(), "a Kotlin session has the Coroutines tab");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.show_tab(DebugTab::Coroutines, cx)));
+    rig.cx.run_until_parked();
+    for i in 0..3 {
+        assert!(rig.cx.debug_bounds(leak(format!("dbg-coroutine-{i}"))).is_some(), "row {i}");
+    }
+    let selected = |rig: &mut Rig| dbg.read_with(&rig.cx, |d, _| d.selected_coroutine().map(|c| c.name.clone()));
+    assert_eq!(selected(&mut rig).as_deref(), Some("pricing"), "the running coroutine is selected first");
+
+    let target = at(&mut rig, "dbg-coroutine-1").center();
+    rig.cx.simulate_click(target, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert_eq!(selected(&mut rig).as_deref(), Some("checkout"));
+    let target = at(&mut rig, "dbg-coroutine-frame-0").center();
+    rig.cx.simulate_click(target, Modifiers::default());
+    let ws = rig.ws.clone();
+    let want = line("delay(60_000) // suspension");
+    rig.until("Orders.kt open at the delay", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|e| {
+                let e = e.read(cx);
+                e.path == file && e.cursor(cx).line == want
+            })
+        })
+    });
 }

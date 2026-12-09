@@ -38,6 +38,36 @@ pub fn output_dirs(module: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The source set `source` belongs to in `module`: the folder under its `src` (`main`, `test`, `commonMain`).
+pub fn source_set(source: &Path, module: &Path) -> Option<String> {
+    let mut parts = source.strip_prefix(module).ok()?.components();
+    if parts.next()?.as_os_str() != "src" {
+        return None;
+    }
+    let set = parts.next()?.as_os_str().to_str()?.to_owned();
+    parts.next().map(|_| set)
+}
+
+/// The output folders of [`output_dirs`] that the source set of `source` compiles to (Gradle's folder of the same
+/// name, Maven's and IDEA's test or main one); all of them for a source outside `src/<set>`.
+pub fn output_dirs_of(module: &Path, source: &Path) -> Vec<PathBuf> {
+    let all = output_dirs(module);
+    let Some(set) = source_set(source, module) else { return all };
+    let name = |d: &Path| d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let test = set == "test";
+    all.into_iter()
+        .filter(|d| {
+            if d.starts_with(module.join("build/classes")) {
+                name(d) == set
+            } else if d.starts_with(module.join("target")) {
+                (name(d) == "test-classes") == test
+            } else {
+                d.parent().is_some_and(|p| name(p) == if test { "test" } else { "production" })
+            }
+        })
+        .collect()
+}
+
 fn sub_dirs(dir: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> =
         std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -245,10 +275,28 @@ mod tests {
         assert_eq!(output_dirs(root), [root.join("build/classes/java/test"), root.join("build/classes/kotlin/main")]);
     }
 
+    #[test]
+    fn a_source_sees_only_the_outputs_of_its_source_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for d in ["build/classes/kotlin/main", "build/classes/kotlin/test", "target/classes", "target/test-classes"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let main = root.join("src/main/kotlin/shop/Helpers.kt");
+        let test = root.join("src/test/kotlin/shop/Helpers.kt");
+        assert_eq!(source_set(&main, root).as_deref(), Some("main"));
+        assert_eq!(output_dirs_of(root, &main), [root.join("build/classes/kotlin/main"), root.join("target/classes")]);
+        assert_eq!(
+            output_dirs_of(root, &test),
+            [root.join("build/classes/kotlin/test"), root.join("target/test-classes")]
+        );
+        assert_eq!(output_dirs_of(root, &root.join("Script.kt")).len(), 4);
+    }
+
     /// A class file `javac` wrote, with `SourceFile` = `Prices.java` after a field and a method with code.
     #[test]
     fn the_source_file_attribute_is_read_past_fields_and_methods() {
-        let Ok(javac) = which("javac") else { return };
+        let Some(javac) = crate::working_javac() else { return };
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("Prices.java");
         std::fs::write(&src, "class Prices { long n = 1L; double d = 2.0; int f() { return 1; } class Inner {} }")
@@ -264,11 +312,5 @@ mod tests {
         let text = disassemble(None, &found).unwrap();
         assert!(text.contains("int f();") && text.contains("iconst_1") && text.contains("LineNumberTable"), "{text}");
         assert!(source_file(b"\xca\xfe\xba\xbe\0\0").is_none());
-    }
-
-    fn which(name: &str) -> Result<PathBuf, ()> {
-        std::env::var_os("PATH")
-            .and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
-            .ok_or(())
     }
 }

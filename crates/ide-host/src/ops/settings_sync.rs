@@ -43,11 +43,31 @@ type Storage = BTreeMap<String, BTreeMap<String, String>>;
 static RUNNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The repository of the settings, and the categories that sync.
+/// Whether `url` carries a login or token (`https://user:token@host/…`); such a URL would end up in
+/// `settings.toml`, the clone's `remote.origin.url` and git's command line.
+pub fn has_credentials(url: &str) -> bool {
+    let Some((scheme, rest)) = url.trim().split_once("://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let Some((userinfo, _)) = authority.rsplit_once('@') else { return false };
+    // An ssh user (`ssh://git@host`) is not a secret; any user of an http(s) URL is a token.
+    matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") || userinfo.contains(':')
+}
+
+/// The reason `url` cannot be the settings repository, if any.
+pub fn repository_problem(url: &str) -> Option<&'static str> {
+    has_credentials(url).then_some(
+        "the repository URL contains credentials: use a URL without them and let git's credential helper or SSH keys sign in",
+    )
+}
+
 fn repository(host: &Host, prompts: bool) -> IdeResult<Option<(SettingsRepo, Vec<&'static str>)>> {
     let config = host.global_settings.effective().settings_sync;
     let url = config.repository.trim();
     if url.is_empty() {
         return Ok(None);
+    }
+    if let Some(problem) = repository_problem(url) {
+        return Err(IdeError::invalid(problem));
     }
     let repo = SettingsRepo::open(&host.data_dir.join("settings-sync"), url, prompts)?;
     Ok(Some((repo, CATEGORIES.into_iter().filter(|c| sync::enabled(&config, c)).collect())))
@@ -67,13 +87,30 @@ fn local_value(category: &str, layer: &Json, storage: &Storage) -> Json {
 /// clone, so an automatic sync after a change that does not sync (a project setting) stays off
 /// the network.
 pub fn has_local_changes(host: &Host, storage: &Storage) -> IdeResult<bool> {
+    local_changes(host, Some(storage))
+}
+
+/// [`has_local_changes`] for a caller without the frontend storage: only the settings categories
+/// count, as [`sync_settings_only`] syncs them.
+pub fn has_local_settings_changes(host: &Host) -> IdeResult<bool> {
+    local_changes(host, None)
+}
+
+fn local_changes(host: &Host, storage: Option<&Storage>) -> IdeResult<bool> {
     let _running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((repo, enabled)) = repository(host, false)? else { return Ok(false) };
+    let Some((repo, mut enabled)) = repository(host, false)? else { return Ok(false) };
+    let with_storage = storage.is_some();
+    let empty = Storage::new();
+    let storage = storage.unwrap_or(&empty);
+    if !with_storage {
+        enabled.retain(|c| !STORAGE_CATEGORIES.contains(c));
+    }
     let Some(synced) = repo.synced() else { return Ok(true) };
     let mut names: Vec<String> = enabled.iter().map(|c| sync::file_name(c)).collect();
     names.push(sync::PLUGINS_FILE.into());
     let files = repo.files(&synced, &names)?;
     if host.global_settings.effective().settings_sync.plugins
+        && with_storage
         && let Some((text, _)) = merge_plugins(&files, &machine_id(host)?, storage)
         && files.get(sync::PLUGINS_FILE) != Some(&text)
     {
@@ -238,4 +275,20 @@ fn sync_once(
         result.settings_changed = true;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_credentials;
+
+    #[test]
+    fn a_url_with_a_login_or_token_is_refused_and_an_ssh_user_is_not() {
+        assert!(has_credentials("https://user:ghp_token@github.com/me/settings.git"));
+        assert!(has_credentials("https://ghp_token@github.com/me/settings.git"));
+        assert!(has_credentials("ssh://git:secret@example.com/settings.git"));
+        assert!(!has_credentials("https://github.com/me/settings.git"));
+        assert!(!has_credentials("ssh://git@example.com/settings.git"));
+        assert!(!has_credentials("git@github.com:me/settings.git"));
+        assert!(!has_credentials("https://github.com/me/settings.git?ref=a@b"));
+    }
 }

@@ -142,3 +142,17 @@ fn prune_forgets_a_worktree_whose_folder_is_gone(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the prune", |g| g.worktrees.len() == 1);
     assert_eq!(git_cli(&dir, &["worktree", "list"]).lines().count(), 1);
 }
+
+#[gpui_kit::test]
+fn new_worktree_sees_a_branch_checked_out_elsewhere_without_the_worktrees_tab(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let elsewhere = dir.parent().unwrap().join("elsewhere");
+    git_cli(&dir, &["worktree", "add", "-q", elsewhere.to_str().unwrap(), "topic"]);
+    let topic = branch(&git, &rig, "topic");
+    assert!(git.read_with(&rig.cx, |g, _| g.worktrees.is_empty()), "the Worktrees tab was never opened");
+    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_new_worktree(git.clone(), topic, window, cx));
+    rig.until("a new branch for the taken one", |cx| dialog.read_with(cx, |d, _| d.creates_branch()));
+    let location = dialog.read_with(&rig.cx, |d, cx| d.location(cx));
+    assert_eq!(PathBuf::from(location), dir.parent().unwrap().join("project-topic-worktree"));
+}

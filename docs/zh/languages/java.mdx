@@ -98,6 +98,19 @@ IDE 会把代理设置传给 jdtls，所以在代理环境下也能解析依赖�
 
 在含 Kotlin 源码的 Maven 项目里，每次保存后 OpenIDEA 会在后台用项目自己的 Maven 配置构建 Kotlin 代码，输出到一个私有目录，再把编译好的 Kotlin 类作为库交给 jdtls。这样同一模块或其他模块的 Java 代码就能调用 Kotlin 代码。这次构建的错误会以 `kotlin-bridge` 的名义出现在 **问题** 中；在下一次构建成功之前，继续使用上一次成功的结果。这个桥接只覆盖编译后的 Kotlin API，从 Java 跳转到 Kotlin 源码、分析未保存的 Kotlin 修改以及跨语言重构都不在其中。
 
+### 把 Java 转换为 Kotlin
+
+**代码 › 将 Java 文件转换为 Kotlin 文件**（<kbd>⌥⇧⌘K</kbd>，Windows 和 Linux 上为 <kbd>Ctrl+Alt+Shift+K</kbd>）把打开的 `.java` 文件改写成 Kotlin，重命名为 `.kt` 并打开它。把 Java 代码粘贴到 Kotlin 文件时，IDE 会提议转换：整个文件、类成员或语句都可以。
+
+转换器只根据文件自身的文本工作，不需要语言服务器，并遵循常见的 Kotlin 写法：
+
+- 类型默认非空，只有代码与 `null` 比较或赋值 `null` 时才可空。稍后才赋值的字段变成 `lateinit var`。
+- 唯一的构造函数变成主构造函数，`this.x = x` 赋值变成 `val`/`var` 参数；多个构造函数变成次构造函数。
+- 静态成员移入 `companion object`，只有静态成员的类变成 `object`。
+- `switch` 变成 `when`，三元表达式变成 `if` 表达式，`instanceof` 变成 `is`，try-with-resources 变成 `use`。计数 `for` 循环变成区间，lambda、匿名类、record 和枚举也会转换。
+
+无法转换的代码（例如贯穿的 `case` 或连续赋值）会作为注释掉的 Java 留在 `// TODO: not converted from Java` 一行下面，并由通知列出。getter 和 setter 仍是函数，不会变成属性。请检查结果并构建项目；调用这个类的 Java 代码可能需要少量修改，例如 getter 变成属性的地方。
+
 ## 运行与测试
 
 | 对象                          | 运行方式                                                                                                             |

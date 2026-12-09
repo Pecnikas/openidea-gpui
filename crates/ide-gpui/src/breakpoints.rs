@@ -94,6 +94,9 @@ pub struct Watchpoint {
     pub access: String,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// The debug adapter whose session made `data_id`: only its sessions get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
     #[serde(skip)]
     pub state: Option<Verified>,
 }
@@ -303,6 +306,10 @@ pub struct Breakpoints {
     exception_store: PathBuf,
     /// Called once the host has every edit made so far.
     flushed: Vec<Flushed>,
+    /// An exception breakpoint list is on its way to the host; `exceptions_again`: send the
+    /// current one when it arrives, so that an older list never lands after a newer one.
+    exceptions_sending: bool,
+    exceptions_again: bool,
 }
 
 /// Called once the host has the breakpoints.
@@ -326,6 +333,8 @@ impl Breakpoints {
             live: false,
             muted: false,
             flushed: Vec::new(),
+            exceptions_sending: false,
+            exceptions_again: false,
         }
     }
 
@@ -413,6 +422,11 @@ impl Breakpoints {
         if !self.trusted || self.root.is_none() {
             return;
         }
+        if self.exceptions_sending {
+            self.exceptions_again = true;
+            return;
+        }
+        self.exceptions_sending = true;
         let muted = self.muted;
         let list: Vec<_> = self
             .exceptions
@@ -420,16 +434,22 @@ impl Breakpoints {
             .filter(|b| !b.class_name.is_empty())
             .map(|b| ExceptionClassBreakpoint { enabled: b.enabled && !muted, ..b.clone() })
             .collect();
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_set_exception_class_breakpoints(&host, list).await
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ops::debug::debug_set_exception_class_breakpoints(&host, &w, list).await
         });
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(e) = task.await {
-                    tracing::warn!("exception breakpoints not sent: {e}");
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                tracing::warn!("exception breakpoints not sent: {e}");
+            }
+            this.update(cx, |this, cx| {
+                this.exceptions_sending = false;
+                if std::mem::take(&mut this.exceptions_again) {
+                    this.send_exceptions(cx);
                 }
             })
-            .detach();
+            .ok();
+        })
+        .detach();
     }
 
     pub fn in_file(&self, path: &Path) -> &[Bp] {
@@ -666,11 +686,21 @@ impl Breakpoints {
     }
 
     /// Adds a watchpoint, or gives the one on the same data the new access.
-    pub fn add_watchpoint(&mut self, data_id: String, label: String, access: &str, cx: &mut Context<Self>) {
+    pub fn add_watchpoint(
+        &mut self,
+        data_id: String,
+        label: String,
+        access: &str,
+        adapter: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let list = &mut self.others.watchpoints;
+        let adapter = adapter.map(str::to_owned);
         match list.iter_mut().find(|w| w.data_id == data_id) {
-            Some(w) => (w.access, w.enabled) = (access.to_owned(), true),
-            None => list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, state: None }),
+            Some(w) => (w.access, w.enabled, w.adapter) = (access.to_owned(), true, adapter),
+            None => {
+                list.push(Watchpoint { data_id, label, access: access.to_owned(), enabled: true, adapter, state: None })
+            }
         }
         self.others_changed(cx);
     }
@@ -679,7 +709,7 @@ impl Breakpoints {
     pub fn toggle_watchpoint(&mut self, data_id: String, label: String, cx: &mut Context<Self>) {
         match self.others.watchpoints.iter().position(|w| w.data_id == data_id) {
             Some(at) => self.remove_watchpoint(at, cx),
-            None => self.add_watchpoint(data_id, label, "write", cx),
+            None => self.add_watchpoint(data_id, label, "write", Some(crate::javadebug::JAVA_ADAPTER), cx),
         }
     }
 
@@ -763,6 +793,7 @@ impl Breakpoints {
                     condition: None,
                     hit_condition: None,
                     enabled: w.enabled,
+                    adapter: w.adapter.clone(),
                 })
                 .collect();
             (functions, data)
@@ -822,6 +853,7 @@ mod tests {
             label: "x".into(),
             access: "write".into(),
             enabled: true,
+            adapter: None,
             state: None,
         };
         let others = Others { functions: vec![], watchpoints: vec![watch("0x7fffffffd9cc/4"), watch("a.B#f")] };

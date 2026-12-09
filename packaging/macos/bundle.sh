@@ -39,6 +39,11 @@ notarize() {
   fi
 }
 
+# Temporary folders (the notarization archive, the disk image staging), removed however the script ends.
+scratch=()
+# (`${a[@]+…}`: bash 3.2 on macOS calls an empty array unbound under `set -u`.)
+trap 'rm -rf ${scratch[@]+"${scratch[@]}"}' EXIT
+
 if [ -n "$developer_id" ]; then
   codesign --force --options runtime --timestamp --entitlements "$here/entitlements.plist" \
     --sign "$developer_id" "$app/Contents/MacOS/openidea-gpui"
@@ -49,10 +54,11 @@ else
 fi
 codesign --verify --deep --strict "$app"
 if [ -n "$notary" ]; then
-  zip="$(mktemp -d)/app.zip"
+  zipdir="$(mktemp -d)"
+  scratch+=("$zipdir")
+  zip="$zipdir/app.zip"
   ditto -c -k --keepParent "$app" "$zip"
   notarize "$zip"
-  rm -f "$zip"
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
   spctl --assess --type execute --verbose "$app"
@@ -62,7 +68,7 @@ echo "built $app ($version)"
 if [ "${1:-}" = "--dmg" ]; then
   dmg="$dist/OpenIDEA-GPUI-$version-macos-$(uname -m).dmg"
   stage="$(mktemp -d)"
-  trap 'rm -rf "$stage"' EXIT
+  scratch+=("$stage")
   cp -R "$app" "$stage/"
   for f in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do cp "$root/$f" "$stage/$f"; done
   ln -s /Applications "$stage/Applications"
@@ -75,6 +81,7 @@ if [ "${1:-}" = "--dmg" ]; then
     notarize "$dmg"
     xcrun stapler staple "$dmg"
     xcrun stapler validate "$dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$dmg"
   fi
   (cd "$dist" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
   echo "built $dmg"

@@ -553,6 +553,35 @@ fn rust_analyzer_check_command_and_toolchain() {
 }
 
 #[test]
+fn rust_analyzer_gets_quoted_check_arguments_whole_and_the_release_profile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Settings::default();
+    s.languages.rust.check_args = "--target-dir \"build output\" -- -W 'clippy::all'".into();
+    let options = |s: &Settings| {
+        let mut cfg = server("rust-analyzer");
+        configure_server(&mut cfg, tmp.path(), tmp.path(), s);
+        cfg.initialization_options.map(|o| serde_json::to_value(o).unwrap()).unwrap_or_default()
+    };
+    let opts = options(&s);
+    assert_eq!(
+        opts["check"]["extraArgs"],
+        serde_json::json!(["--target-dir", "build output", "--", "-W", "clippy::all"])
+    );
+    assert!(opts["cargo"].get("cfgs").is_none(), "the dev profile keeps rust-analyzer's own cfgs");
+
+    // The release profile of the Cargo tool window: checks build it and `debug_assertions` is off.
+    s.languages.rust.profile = "release".into();
+    let opts = options(&s);
+    assert_eq!(
+        opts["check"]["extraArgs"],
+        serde_json::json!(["--release", "--target-dir", "build output", "--", "-W", "clippy::all"])
+    );
+    assert_eq!(opts["cargo"]["cfgs"], serde_json::json!(["miri"]));
+    s.languages.rust.check_args = "--profile bench".into();
+    assert_eq!(options(&s)["check"]["extraArgs"], serde_json::json!(["--profile", "bench"]), "a profile chosen there");
+}
+
+#[test]
 fn typescript_workspace_version() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = tmp.path().join("node_modules/typescript/lib");
@@ -566,6 +595,13 @@ fn typescript_workspace_version() {
     configure_server(&mut cfg, tmp.path(), tmp.path(), &s);
     let opts = serde_json::to_value(cfg.initialization_options.unwrap()).unwrap();
     assert_eq!(opts["typescript"]["tsdk"], lib.to_string_lossy().as_ref());
+    assert_eq!(opts["vtsls"]["autoUseWorkspaceTsdk"], true);
+    // The bundled TypeScript: vtsls keeps its own.
+    s.languages.typescript.version = "bundled".into();
+    let mut cfg = server("vtsls");
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &s);
+    let opts = cfg.initialization_options.map(|o| serde_json::to_value(o).unwrap()).unwrap_or_default();
+    assert!(opts["vtsls"].get("autoUseWorkspaceTsdk").is_none(), "{opts}");
 }
 
 #[test]
@@ -3290,7 +3326,7 @@ fn go_constraints_change_only_protocol_settings() {
     configure_server(&mut defaults, tmp.path(), tmp.path(), &settings);
     assert_eq!(
         defaults.settings,
-        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false, "staticcheck":false}))
+        Some(json!({"analyses":{"unusedparams":true}, "buildFlags":[], "env":{}, "gofumpt":false}))
     );
     defaults.settings = original.settings.clone();
     assert_eq!(defaults, original);
@@ -3302,7 +3338,7 @@ fn go_constraints_change_only_protocol_settings() {
         configured.settings.take(),
         Some(json!({
             "analyses":{"unusedparams":true}, "buildFlags":["-tags=integration"], "env":{"GOOS":"linux"},
-            "gofumpt":false, "staticcheck":false
+            "gofumpt":false
         }))
     );
     configured.settings = original.settings.clone();
@@ -3322,10 +3358,20 @@ fn go_empty_constraints_preserve_explicit_server_defaults() {
             .unwrap(),
     );
     configure_server(&mut cfg, tmp.path(), tmp.path(), &Settings::default());
-    assert_eq!(
-        cfg.settings,
-        Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true, "staticcheck":false}))
-    );
+    assert_eq!(cfg.settings, Some(json!({"buildFlags":["-tags=legacy"], "env":{"GOPROXY":"direct"}, "gofumpt":true})));
+}
+
+#[test]
+fn go_staticcheck_is_left_to_gopls_unless_turned_on() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = server("gopls");
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &Settings::default());
+    assert_eq!(cfg.settings.as_ref().unwrap().get("staticcheck"), None, "gopls' curated staticcheck set stays on");
+    let mut on = Settings::default();
+    on.languages.go.staticcheck = true;
+    configure_server(&mut cfg, tmp.path(), tmp.path(), &on);
+    assert_eq!(cfg.settings.unwrap()["staticcheck"], json!(true));
 }
 
 #[test]

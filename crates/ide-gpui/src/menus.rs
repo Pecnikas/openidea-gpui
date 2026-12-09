@@ -56,6 +56,7 @@ actions!(
         GitShowHistory,
         GitShowHistoryForSelection,
         GitCommitAndPush,
+        GitGenerateCommitMessage,
         GitBranches,
         GitManageRemotes,
         GitHubAccounts,
@@ -353,7 +354,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, GitCommitAndPush, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
         let panel = this.commit_panel();
-        window.defer(cx, move |_, cx| panel.update(cx, |p, cx| p.commit_and_push(cx)));
+        window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.commit_and_push(window, cx)));
+    });
+    on!(in_repo, GitGenerateCommitMessage, |this, window, cx| {
+        this.show_tool(ToolId::Commit, cx);
+        let panel = this.commit_panel();
+        window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.generate_message(window, cx)));
     });
     on!(in_repo, GitShowHistory, |this, _, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
@@ -668,6 +674,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Override Methods\u{2026}", crate::memberchooser::OverrideMethods),
                 MenuItem::action("Implement Methods\u{2026}", crate::memberchooser::ImplementMethods),
                 MenuItem::action("Generate\u{2026}", crate::lsp::GenerateCode),
+                MenuItem::separator(),
+                MenuItem::action("Convert Java File to Kotlin File", crate::lsp::ConvertJavaToKotlin),
                 MenuItem::separator(),
                 MenuItem::action("Comment with Line Comment", CommentLine),
                 MenuItem::action("Comment with Block Comment", CommentBlock),

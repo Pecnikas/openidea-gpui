@@ -1,5 +1,5 @@
-//! Editor › File Types, Scopes and File Colors, and System Settings' file handling (web:
-//! `pages/FileTypes.tsx`, `pages/ScopesBody.tsx`, `pages/FileColors.tsx`). Open documents detect
+//! Editor › File Types and TODO, Scopes and File Colors, and System Settings' file handling (web:
+//! `pages/FileTypes.tsx`, `pages/ScopesBody.tsx`, `pages/FileColors.tsx`, `features/todo/TodoSettingsPage.tsx`). Open documents detect
 //! their language again when the file type patterns change (`ide_host::ops::project::set_settings`).
 
 use crate::settings::rows::{Codec, Column, rows, rows_with};
@@ -100,6 +100,15 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     &["scope color"],
                 ),
             ])),
+        PageSpec::new("editor.todo", groups::EDITOR, "TODO")
+            .order(70)
+            .keywords(&["todo", "fixme", "todo pattern", "todo icon"])
+            .section(Section::plain(vec![rows(
+                "Patterns",
+                "todo.patterns",
+                &[("pattern", "Regular expression, e.g. \\bNOTE\\b"), ("icon", "Icon: todo, error, warning or info")],
+                &["todo patterns", "regex"],
+            )])),
         PageSpec::new("general.files", groups::APPEARANCE, "System Settings › Files")
             .order(11)
             .keywords(&["save", "autosave", "trailing whitespace", "final newline", "synchronize"])

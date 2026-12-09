@@ -1,6 +1,7 @@
-//! Change Signature and Extract Interface for Java (`ChangeSignatureDialog.tsx`, `ExtractInterfaceDialog.tsx`): the Java server
-//! reads the method or class at the caret, a card over the editor edits what the web dialog edits, the server checks the
-//! change and computes the edit, problems are confirmed first (`confirmation` token) and the edit is applied as one change.
+//! Change Signature and Extract Interface for Java and Kotlin (`ChangeSignatureDialog.tsx`, `ExtractInterfaceDialog.tsx`):
+//! the host reads the method or class at the caret, a card over the editor edits what the web dialog edits, the host checks
+//! the change and computes the edit, problems are confirmed first (`confirmation` token) and the edit is applied as one
+//! change. Introduce Parameter and Introduce Property for Kotlin use a card of the same kind.
 
 use crate::editor::DocView;
 use crate::prompt::{Choice, Level, Prompt};
@@ -12,7 +13,10 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_lsp::types::{ExtractInterfaceInfo, MethodSignature, ServerRefactored, SignatureParameter};
+use ide_core::Range as PosRange;
+use ide_lsp::types::{
+    ExtractInterfaceInfo, KotlinIntroduceInfo, MethodSignature, ServerRefactored, SignatureParameter,
+};
 
 pub struct ParamRow {
     pub kind: Entity<InputState>,
@@ -27,9 +31,22 @@ pub struct SignatureCard {
     pub returns: Entity<InputState>,
     pub params: Vec<ParamRow>,
     pub delegate: bool,
+    /// A Kotlin function: the default column holds the declaration's default values, and there is no delegate.
+    pub kotlin: bool,
     pub error: Option<String>,
     pub busy: bool,
     at: usize,
+}
+
+/// Introduce Parameter (`property` false) or Introduce Property for the selected Kotlin expression.
+pub struct IntroduceCard {
+    pub info: KotlinIntroduceInfo,
+    pub property: bool,
+    pub name: Entity<InputState>,
+    pub kind: Entity<InputState>,
+    pub error: Option<String>,
+    pub busy: bool,
+    range: PosRange,
 }
 
 pub struct InterfaceCard {
@@ -68,6 +85,7 @@ impl SignatureCard {
             name: input(&info.method_name, window, cx),
             returns: input(&info.return_type, window, cx),
             params,
+            kotlin: info.method_identifier == "kotlin",
             info,
             delegate: false,
             error: None,
@@ -102,6 +120,9 @@ impl SignatureCard {
             if p.original < 0 && default.is_empty() {
                 return Err("Default value is not specified for a new parameter".into());
             }
+            if self.kotlin && !balanced(&default) {
+                return Err(format!("The default value of {pname} is not a complete expression"));
+            }
             parameters.push(SignatureParameter {
                 type_name: kind,
                 name: pname,
@@ -110,6 +131,79 @@ impl SignatureCard {
             });
         }
         Ok(MethodSignature { method_name: name, return_type: returns, parameters, ..self.info.clone() })
+    }
+
+    /// The declaration as it will read: `fun total(qty: Int = 1): Int` in Kotlin, `int total(int qty)` in Java.
+    pub fn preview(&self, cx: &App) -> String {
+        let text = |e: &Entity<InputState>| e.read(cx).value().trim().to_owned();
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|p| {
+                let (kind, name, default) = (text(&p.kind), text(&p.name), text(&p.default));
+                match (self.kotlin, default.is_empty()) {
+                    (true, true) => format!("{name}: {kind}"),
+                    (true, false) => format!("{name}: {kind} = {default}"),
+                    (false, _) => format!("{kind} {name}"),
+                }
+            })
+            .collect();
+        let (name, returns) = (text(&self.name), text(&self.returns));
+        if self.kotlin {
+            let returns = if returns.is_empty() || returns == "Unit" { String::new() } else { format!(": {returns}") };
+            format!("fun {name}({}){returns}", params.join(", "))
+        } else {
+            format!("{returns} {name}({})", params.join(", "))
+        }
+    }
+
+    /// Moves parameter `i` one place up (`up`) or down; false at either end.
+    pub fn move_param(&mut self, i: usize, up: bool) -> bool {
+        let j = if up { i.checked_sub(1) } else { Some(i + 1) };
+        match j.filter(|j| *j < self.params.len() && i < self.params.len()) {
+            Some(j) => {
+                self.params.swap(i, j);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Whether brackets and quotes close in `s`, so a default value can be put in a call.
+fn balanced(s: &str) -> bool {
+    let mut stack = Vec::new();
+    let mut quote = None;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(_), '\\') => {
+                chars.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[' | '{') => stack.push(c),
+            (None, ')') if stack.pop() != Some('(') => return false,
+            (None, ']') if stack.pop() != Some('[') => return false,
+            (None, '}') if stack.pop() != Some('{') => return false,
+            _ => {}
+        }
+    }
+    stack.is_empty() && quote.is_none()
+}
+
+impl IntroduceCard {
+    pub fn new(info: KotlinIntroduceInfo, property: bool, range: PosRange, window: &mut Window, cx: &mut App) -> Self {
+        let name = input(&info.suggested_name, window, cx);
+        let kind = input(info.type_name.as_deref().unwrap_or(""), window, cx);
+        name.update(cx, |s, cx| s.focus(window, cx));
+        Self { info, property, name, kind, error: None, busy: false, range }
+    }
+
+    /// Why the expression cannot become what the card introduces.
+    pub fn refused(&self) -> Option<&str> {
+        if self.property { self.info.property_error.as_deref() } else { self.info.parameter_error.as_deref() }
     }
 }
 
@@ -182,14 +276,81 @@ impl DocView {
         );
     }
 
+    fn move_param(&mut self, i: usize, up: bool, cx: &mut Context<Self>) {
+        if self.sig.as_mut().is_some_and(|c| !c.busy && c.move_param(i, up)) {
+            cx.notify();
+        }
+    }
+
     fn card_failed(&mut self, text: String, cx: &mut Context<Self>) {
         if let Some(c) = self.sig.as_mut() {
             (c.busy, c.error) = (false, Some(text.clone()));
         }
         if let Some(c) = self.iface.as_mut() {
+            (c.busy, c.error) = (false, Some(text.clone()));
+        }
+        if let Some(c) = self.intro.as_mut() {
             (c.busy, c.error) = (false, Some(text));
         }
         cx.notify();
+    }
+
+    /// Introduce Parameter (`property` false) or Introduce Property for the Kotlin expression the selection holds.
+    pub(crate) fn start_introduce(&mut self, property: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return self.say(Level::Info, "Cannot perform refactoring. The file is read-only".into(), cx);
+        }
+        let state = self.state.read(cx);
+        let selected = state.selected_range();
+        if selected.is_empty() {
+            let what = if property { "a property" } else { "a parameter" };
+            return self.say(Level::Info, format!("Select the expression to introduce as {what}"), cx);
+        }
+        let range = PosRange {
+            start: crate::lsp::pos_at(state.text(), selected.start),
+            end: crate::lsp::pos_at(state.text(), selected.end),
+        };
+        self.ask(
+            move |host, w, _, doc, _| async move {
+                ide_host::ops::lsp::lsp_kotlin_introduce_info(&host, &w, doc, range).await
+            },
+            move |this, info, window, cx| {
+                this.intro = Some(IntroduceCard::new(info, property, range, window, cx));
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn introduce_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.intro.as_mut().filter(|c| !c.busy) else { return };
+        if let Some(why) = card.refused().map(str::to_owned) {
+            return self.card_failed(why, cx);
+        }
+        let name = card.name.read(cx).value().trim().to_owned();
+        let kind = card.kind.read(cx).value().trim().to_owned();
+        if !is_name(&name) || name.contains('$') {
+            return self.card_failed("The name is not a valid identifier".into(), cx);
+        }
+        (card.busy, card.error) = (true, None);
+        let (range, property) = (card.range, card.property);
+        self.ask(
+            move |host, w, _, doc, _| async move {
+                Ok(ide_host::ops::lsp::lsp_kotlin_introduce(&host, &w, doc, range, property, name, kind).await)
+            },
+            |this, edit, window, cx| {
+                if this.intro.is_none() {
+                    return;
+                }
+                match edit {
+                    Ok(edit) => this.card_apply(edit, window, cx),
+                    Err(e) => this.card_failed(e.message, cx),
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     fn signature_submit(&mut self, token: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -308,7 +469,7 @@ impl DocView {
             move |host, w, _, _, _| async move { Ok(ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await) },
             |this, applied, _, cx| match applied {
                 Ok(()) => {
-                    (this.sig, this.iface) = (None, None);
+                    (this.sig, this.iface, this.intro) = (None, None, None);
                     cx.notify();
                 }
                 Err(e) => this.card_failed(e.message, cx),
@@ -351,31 +512,82 @@ impl DocView {
                 .gap_2()
                 .child(div().debug_selector(move || ok.to_owned()).child(
                     Button::new(ok).small().primary().label("Refactor").disabled(!ready).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            if ok == "sig-ok" {
-                                this.signature_submit(None, window, cx)
-                            } else {
-                                this.interface_submit(None, window, cx)
-                            }
+                        move |this, _, window, cx| match ok {
+                            "sig-ok" => this.signature_submit(None, window, cx),
+                            "intro-ok" => this.introduce_submit(window, cx),
+                            _ => this.interface_submit(None, window, cx),
                         },
                     )),
                 ))
                 .child(div().debug_selector(move || cancel.to_owned()).child(
                     Button::new(cancel).small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                        (this.sig, this.iface) = (None, None);
+                        (this.sig, this.iface, this.intro) = (None, None, None);
                         cx.notify();
                     })),
                 ))
         };
+        if let Some(c) = self.intro.as_ref() {
+            let title = if c.property { "Introduce Property" } else { "Introduce Parameter" };
+            let ready = !c.busy && c.refused().is_none();
+            let target = if c.property {
+                "a private property of the class".to_owned()
+            } else {
+                format!("a parameter of {} with the expression as its default value", c.info.function_name)
+            };
+            return Some(
+                shell("intro-card")
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        div()
+                            .text_color(p.fg_secondary)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(format!("{} becomes {target}", c.info.expression)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .child(div().flex_1().child(Input::new(&c.name)))
+                            .child(div().w(px(150.)).child(Input::new(&c.kind))),
+                    )
+                    .child(div().text_color(p.fg_secondary).child("Name and type; leave the type empty to infer it"))
+                    .children(
+                        c.refused().or(c.error.as_deref()).map(|e| div().text_color(p.danger).child(e.to_owned())),
+                    )
+                    .child(buttons("intro-ok", "intro-cancel", ready, cx))
+                    .into_any_element(),
+            );
+        }
         if let Some(c) = self.sig.as_ref() {
+            let count = c.params.len();
             let rows = c.params.iter().enumerate().map(|(i, r)| {
+                let up = cx.listener(move |this, _: &ClickEvent, _, cx| this.move_param(i, true, cx));
+                let down = cx.listener(move |this, _: &ClickEvent, _, cx| this.move_param(i, false, cx));
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap_1()
                     .child(div().w(px(130.)).child(Input::new(&r.kind)))
                     .child(div().w(px(130.)).child(Input::new(&r.name)))
                     .child(div().w(px(110.)).child(Input::new(&r.default)))
+                    .child(
+                        row_button(("sig-up", i), format!("sig-up-{i}"), "arrow-up", "Move Up", i > 0, cx).on_click(up),
+                    )
+                    .child(
+                        row_button(
+                            ("sig-down", i),
+                            format!("sig-down-{i}"),
+                            "arrow-down",
+                            "Move Down",
+                            i + 1 < count,
+                            cx,
+                        )
+                        .on_click(down),
+                    )
                     .child(div().debug_selector(move || format!("sig-remove-{i}")).child(
                         Button::new(("sig-remove", i)).small().label("\u{d7}").on_click(cx.listener(
                             move |this, _, _, cx| {
@@ -403,9 +615,11 @@ impl DocView {
                             .child(div().w(px(150.)).child(Input::new(&c.returns)))
                             .child(div().flex_1().child(Input::new(&c.name))),
                     )
-                    .child(
-                        div().text_color(p.fg_secondary).child("Parameters: type, name, default value for a new one"),
-                    )
+                    .child(div().text_color(p.fg_secondary).child(if c.kotlin {
+                        "Parameters: type, name, default value"
+                    } else {
+                        "Parameters: type, name, default value for a new one"
+                    }))
                     .child(div().id("sig-params").flex().flex_col().gap_1().overflow_y_scroll().children(rows))
                     .child(div().debug_selector(|| "sig-add".to_owned()).child(
                         Button::new("sig-add").small().label("Add parameter").on_click(cx.listener(
@@ -424,22 +638,34 @@ impl DocView {
                     ))
                     .child(
                         div()
-                            .debug_selector(|| "sig-delegate".to_owned())
-                            .child(
-                                Checkbox::new("sig-delegate-box")
-                                    .label("Delegate via overloading method")
-                                    .checked(c.delegate),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(c) = this.sig.as_mut() {
-                                        c.delegate = !c.delegate;
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
+                            .debug_selector(|| "sig-preview".to_owned())
+                            .text_color(p.fg_secondary)
+                            .font_family(theme::CODE_FONT)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(c.preview(cx)),
                     )
+                    .when(!c.kotlin, |card| {
+                        card.child(
+                            div()
+                                .debug_selector(|| "sig-delegate".to_owned())
+                                .child(
+                                    Checkbox::new("sig-delegate-box")
+                                        .label("Delegate via overloading method")
+                                        .checked(c.delegate),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        if let Some(c) = this.sig.as_mut() {
+                                            c.delegate = !c.delegate;
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                    })
                     .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
                     .child(buttons("sig-ok", "sig-cancel", ready, cx))
                     .into_any_element(),
@@ -449,6 +675,7 @@ impl DocView {
         let members = c.info.members.iter().enumerate().map(|(i, m)| {
             let label = match &m.parameters {
                 Some(ps) => format!("{} {}({})", m.type_name, m.name, ps.join(", ")),
+                None if m.type_name.is_empty() => m.name.clone(),
                 None => format!("{} {}", m.type_name, m.name),
             };
             div()
@@ -509,4 +736,29 @@ impl DocView {
                 .into_any_element(),
         )
     }
+}
+
+/// A small icon button of a card row, with its tooltip; dimmed and inert when `enabled` is false.
+fn row_button(
+    id: (&'static str, usize),
+    selector: String,
+    icon: &'static str,
+    tip: &'static str,
+    enabled: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let p = theme::palette(cx);
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .size(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(metrics::control_radius())
+        .tooltip(theme::tooltip(tip.to_owned()))
+        .when(enabled, |b| b.cursor_pointer().hover(|d| d.bg(p.toolbar_hover)))
+        .when(!enabled, |b| b.opacity(0.4))
+        .child(crate::icons::icon(icon, metrics::ICON, cx))
 }

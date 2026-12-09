@@ -67,6 +67,9 @@ pub fn prepare(root: &Path, config: &RunConfig, out: &Path) -> CoveragePrepared 
     let dir = wrap::run_dir(root, config);
     let program = program_name(&config.command);
     let first = config.args.first().map(String::as_str).unwrap_or_default();
+    if let Some(test_runner) = direct_runner(config) {
+        return runner(root, config, &dir, out, test_runner);
+    }
     match program.as_str() {
         "cargo" => cargo(config, &dir, out),
         "go" if first == "test" => go(config, &dir, out),
@@ -75,7 +78,6 @@ pub fn prepare(root: &Path, config: &RunConfig, out: &Path) -> CoveragePrepared 
         "swift" => unsupported("Swift coverage is collected by `swift test`; run a test configuration with coverage."),
         "mvn" | "mvnw" => maven(config, &dir),
         "gradle" | "gradlew" => gradle(config, &dir, out),
-        _ if let Some(runner) = exec_runner(&program, &config.args) => exec(root, config, &dir, out, runner),
         "npm" | "pnpm" | "yarn" | "bun" => npm(root, config, &dir, out),
         "node" | "npx" | "tsx" | "ts-node" => c8(root, config, &dir, out),
         "ruby" | "bundle" | "rake" | "rspec" | "rails" => ruby(root, config, &dir, out),
@@ -217,77 +219,6 @@ fn add_dev(pm: &str, package: &str) -> Vec<String> {
 
 const SHELL_META: &[char] = &['&', '|', ';', '<', '>', '$', '`', '"', '\'', '(', ')'];
 
-/// The test runner a command starts itself, as a JavaScript test's gutter run does: the project's own binary
-/// (`node_modules/.bin/jest`) or the tool an exec runs (`npx jest`, `pnpm exec vitest`, `yarn vitest`, `bunx jest`).
-fn exec_runner(program: &str, args: &[String]) -> Option<&'static str> {
-    let tool = match program {
-        "jest" | "vitest" => Some(program),
-        "npx" | "bunx" | "yarn" => args.first().map(String::as_str),
-        "pnpm" if args.first().is_some_and(|a| a == "exec") => args.get(1).map(String::as_str),
-        _ => None,
-    };
-    match tool? {
-        "jest" => Some("jest"),
-        "vitest" => Some("vitest"),
-        _ => None,
-    }
-}
-
-/// The runner's own options that write an lcov report to `out`; Vitest needs its coverage provider installed.
-fn runner_coverage_args(
-    runner: &str,
-    pm: &str,
-    dir: &Path,
-    root: &Path,
-    out: &Path,
-) -> Result<Vec<String>, Box<CoveragePrepared>> {
-    if runner == "vitest" {
-        if !wrap::node_package("@vitest/coverage-v8", dir, root)
-            && !wrap::node_package("@vitest/coverage-istanbul", dir, root)
-        {
-            // The provider must match the installed vitest exactly.
-            let provider = match wrap::node_package_version("vitest", dir, root) {
-                Some(v) => format!("@vitest/coverage-v8@{v}"),
-                None => s("@vitest/coverage-v8"),
-            };
-            return Err(Box::new(missing(
-                "@vitest/coverage-v8",
-                "Vitest coverage needs a coverage provider package.",
-                Some((add_dev(pm, &provider), dir)),
-            )));
-        }
-        Ok(vec![
-            s("--coverage.enabled=true"),
-            s("--coverage.reporter=lcov"),
-            format!("--coverage.reportsDirectory={}", path(out)),
-        ])
-    } else {
-        Ok(vec![s("--coverage"), s("--coverageReporters=lcov"), format!("--coverageDirectory={}", path(out))])
-    }
-}
-
-/// Jest or Vitest started directly (a test's gutter run): the same command with the runner's coverage options.
-fn exec(root: &Path, config: &RunConfig, dir: &Path, out: &Path, runner: &str) -> CoveragePrepared {
-    let pm = match program_name(&config.command).as_str() {
-        "pnpm" => "pnpm",
-        "yarn" => "yarn",
-        "bunx" => "bun",
-        _ => "npm",
-    };
-    let coverage_args = match runner_coverage_args(runner, pm, dir, root, out) {
-        Ok(args) => args,
-        Err(missing) => return *missing,
-    };
-    let report = CoverageReportSpec::Lcov {
-        runner: runner.to_owned(),
-        path: out.join("lcov.info").into(),
-        base: dir.to_path_buf().into(),
-    };
-    let mut args = config.args.clone();
-    args.extend(coverage_args);
-    ready(runner, config, config.command.clone(), args, report)
-}
-
 fn npm(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
     let pm = program_name(&config.command);
     let Some((name, script)) = wrap::npm_script(config, dir) else {
@@ -299,13 +230,11 @@ fn npm(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepa
         return unsupported(format!("The '{name}' script does not run vitest or jest: {script}"));
     };
     let runner = tokens[runner_at];
-    let lcov = out.join("lcov.info");
-    let coverage_args = match runner_coverage_args(runner, &pm, dir, root, out) {
+    let coverage_args = match runner_coverage_args(root, dir, out, runner, &pm) {
         Ok(args) => args,
         Err(missing) => return *missing,
     };
-    let report =
-        CoverageReportSpec::Lcov { runner: runner.to_owned(), path: lcov.into(), base: dir.to_path_buf().into() };
+    let report = runner_report(dir, out, runner);
     // A plain `vitest run …` script runs the runner directly, so its arguments need no `--` games.
     let simple =
         !script.contains(SHELL_META) && tokens[..runner_at].iter().all(|t| matches!(*t, "npx" | "pnpm" | "exec"));
@@ -321,6 +250,69 @@ fn npm(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepa
     }
     args.extend(coverage_args);
     ready(runner, config, config.command.clone(), args, report)
+}
+
+/// The arguments that make `runner` (`vitest` or `jest`) write an lcov report into `out`; Vitest needs its coverage
+/// provider package, which `pm` installs.
+fn runner_coverage_args(
+    root: &Path,
+    dir: &Path,
+    out: &Path,
+    runner: &str,
+    pm: &str,
+) -> Result<Vec<String>, Box<CoveragePrepared>> {
+    if runner != "vitest" {
+        return Ok(vec![s("--coverage"), s("--coverageReporters=lcov"), format!("--coverageDirectory={}", path(out))]);
+    }
+    if !wrap::node_package("@vitest/coverage-v8", dir, root)
+        && !wrap::node_package("@vitest/coverage-istanbul", dir, root)
+    {
+        // The provider must match the installed vitest exactly.
+        let provider = match wrap::node_package_version("vitest", dir, root) {
+            Some(v) => format!("@vitest/coverage-v8@{v}"),
+            None => s("@vitest/coverage-v8"),
+        };
+        return Err(Box::new(missing(
+            "@vitest/coverage-v8",
+            "Vitest coverage needs a coverage provider package.",
+            Some((add_dev(pm, &provider), dir)),
+        )));
+    }
+    Ok(vec![
+        s("--coverage.enabled=true"),
+        s("--coverage.reporter=lcov"),
+        format!("--coverage.reportsDirectory={}", path(out)),
+    ])
+}
+
+fn runner_report(dir: &Path, out: &Path, runner: &str) -> CoverageReportSpec {
+    CoverageReportSpec::Lcov {
+        runner: runner.to_owned(),
+        path: out.join("lcov.info").into(),
+        base: dir.to_path_buf().into(),
+    }
+}
+
+/// The test runner a direct run starts: `npx vitest …`, `npx jest …` or the runner's own binary.
+fn direct_runner(config: &RunConfig) -> Option<&'static str> {
+    let first = config.args.first().map(String::as_str);
+    let name = match program_name(&config.command).as_str() {
+        "npx" => first?.to_owned(),
+        program => program.to_owned(),
+    };
+    ["vitest", "jest"].into_iter().find(|r| *r == name)
+}
+
+/// A Vitest or Jest test run (the gutter's `npx vitest run src/a.test.ts -t …`) collects coverage with the runner's
+/// own provider, which maps it to the TypeScript sources.
+fn runner(root: &Path, config: &RunConfig, dir: &Path, out: &Path, runner: &str) -> CoveragePrepared {
+    let pm = ide_core::project_roots::package_manager(dir);
+    let mut args = config.args.clone();
+    match runner_coverage_args(root, dir, out, runner, pm) {
+        Ok(more) => args.extend(more),
+        Err(missing) => return *missing,
+    }
+    ready(runner, config, config.command.clone(), args, runner_report(dir, out, runner))
 }
 
 fn c8(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
@@ -619,38 +611,6 @@ mod tests {
     }
 
     #[test]
-    fn a_jest_or_vitest_gutter_run_gets_the_runners_coverage_options() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let out = root.join("out");
-        let bin = root.join("node_modules/.bin/jest").to_string_lossy().into_owned();
-        let jest = cfg("node", &bin, &["test/a.test.js", "-t", "^a$"]);
-        let p = prepare(root, &jest, &out);
-        let (l, report) = launch(&p);
-        assert_eq!(l.command, bin);
-        let coverage_dir = format!("--coverageDirectory={}", out.display());
-        assert_eq!(
-            l.args,
-            ["test/a.test.js", "-t", "^a$", "--coverage", "--coverageReporters=lcov", coverage_dir.as_str()]
-        );
-        assert!(matches!(report, CoverageReportSpec::Lcov { runner, .. } if runner == "jest"));
-        let npx = cfg("node", "npx", &["jest", "a.test.js"]);
-        assert_eq!(launch(&prepare(root, &npx, &out)).0.command, "npx", "not wrapped in c8");
-        // Vitest through pnpm without a coverage provider: its install hint for pnpm.
-        let vitest = cfg("node", "pnpm", &["exec", "vitest", "run", "a.test.js"]);
-        match prepare(root, &vitest, &out) {
-            CoveragePrepared::MissingTool { install: Some(i), .. } => {
-                assert_eq!(
-                    (i.command.as_str(), i.args.as_slice()),
-                    ("pnpm", ["add", "-D", "@vitest/coverage-v8"].map(String::from).as_slice())
-                )
-            }
-            other => panic!("{other:?}"),
-        }
-        assert!(exec_runner("yarn", &["run".into(), "test".into()]).is_none(), "a script, not an exec");
-    }
-
-    #[test]
     fn vitest_scripts_run_the_runner_with_coverage() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -691,6 +651,36 @@ mod tests {
         assert_eq!(l.command, "npm");
         assert_eq!(&l.args[..3], ["run", "t2", "--"]);
         assert!(l.args.contains(&"--coverage".to_owned()));
+    }
+
+    #[test]
+    fn a_vitest_or_jest_test_run_collects_coverage_with_the_runner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        std::fs::write(root.join("pnpm-lock.yaml"), "").unwrap();
+        let vitest = cfg("node", "npx", &["vitest", "run", "src/a.test.ts", "-t", "adds"]);
+        match prepare(root, &vitest, root) {
+            CoveragePrepared::MissingTool { install: Some(i), .. } => {
+                assert_eq!(i.args, ["add", "-D", "@vitest/coverage-v8"])
+            }
+            other => panic!("{other:?}"),
+        }
+        let pkg = root.join("node_modules/@vitest/coverage-v8");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("package.json"), "{}").unwrap();
+        let p = prepare(root, &vitest, root);
+        let (l, report) = launch(&p);
+        assert_eq!(l.command, "npx");
+        assert_eq!(&l.args[..5], ["vitest", "run", "src/a.test.ts", "-t", "adds"]);
+        assert!(l.args.contains(&"--coverage.reporter=lcov".to_owned()), "{:?}", l.args);
+        assert!(matches!(report, CoverageReportSpec::Lcov { runner, .. } if runner == "vitest"));
+
+        let jest = prepare(root, &cfg("node", "npx", &["jest", "test/b.spec.ts"]), root);
+        let (l, _) = launch(&jest);
+        assert_eq!(&l.args[..3], ["jest", "test/b.spec.ts", "--coverage"]);
+        // A TypeScript program still runs under c8.
+        assert!(direct_runner(&cfg("node", "npx", &["tsx", "src/index.ts"])).is_none());
     }
 
     #[test]

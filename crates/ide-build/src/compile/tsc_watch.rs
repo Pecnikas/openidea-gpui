@@ -89,6 +89,14 @@ fn resolve_base(dir: &Path, base: &str) -> Option<PathBuf> {
     dir.ancestors().map(|a| with_json(a.join("node_modules").join(base))).find(|p| p.is_file())
 }
 
+/// The `compilerOptions.outDir` of the TypeScript configuration `config` or one it `extends`, as an absolute folder.
+pub fn ts_out_dir(config: &Path) -> Option<PathBuf> {
+    match lookup(&chain(config), "compilerOptions.outDir")? {
+        (base, Value::String(out)) => Some(super::normalize(&base.join(out))),
+        _ => None,
+    }
+}
+
 /// The first value of `key` (a top-level key, or `compilerOptions.<key>`) along `chain`, with the
 /// folder it is relative to.
 fn lookup<'a>(chain: &'a [(PathBuf, Value)], key: &str) -> Option<(&'a Path, &'a Value)> {
@@ -259,6 +267,28 @@ pub fn tsc_watch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_out_dir_comes_from_the_configuration_or_its_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(
+            root.join("tsconfig.base.json"),
+            "{\n  // shared\n  \"compilerOptions\": {\"outDir\": \"build\",},\n}\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("pkg/tsconfig.json"), r#"{"extends": "../tsconfig.base.json"}"#).unwrap();
+        assert_eq!(super::ts_out_dir(&root.join("pkg/tsconfig.json")), Some(root.join("build")));
+        std::fs::write(
+            root.join("pkg/tsconfig.json"),
+            r#"{"extends": "../tsconfig.base.json", "compilerOptions": {"outDir": "./dist"}}"#,
+        )
+        .unwrap();
+        assert_eq!(super::ts_out_dir(&root.join("pkg/tsconfig.json")), Some(root.join("pkg/dist")));
+        std::fs::write(root.join("pkg/tsconfig.json"), "{}").unwrap();
+        assert_eq!(super::ts_out_dir(&root.join("pkg/tsconfig.json")), None);
+    }
+
     use super::*;
 
     fn write(dir: &Path, rel: &str, text: &str) {

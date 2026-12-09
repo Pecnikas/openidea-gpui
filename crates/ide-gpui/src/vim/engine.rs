@@ -95,6 +95,8 @@ pub struct Vim {
     cur: usize,
     history: Option<(bool, usize)>,
     action: Option<String>,
+    /// Keys mappings may still produce for the key being handled: a mapping that expands into itself stops here.
+    budget: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,6 +111,9 @@ enum Parsed {
     Bad,
     Done,
 }
+
+/// The most keys mappings expand one typed key into (Vim stops a runaway mapping the same way, with `maxmapdepth`).
+const MAPPED_KEYS_LIMIT: usize = 1000;
 
 /// The canonical spelling of special keys in mappings and in [`Vim::key`].
 pub fn canonical(key: &str) -> String {
@@ -200,6 +205,7 @@ impl Vim {
         }
         self.history = None;
         self.action = None;
+        self.budget = MAPPED_KEYS_LIMIT;
         let mode = self.map_mode();
         let handled = self.mapped(key.to_owned(), mode, 0);
         self.finish(text, handled)
@@ -257,8 +263,15 @@ impl Vim {
                 Rhs::Action(id) => self.action = Some(id.clone()),
                 Rhs::Keys(keys) => {
                     for k in keys {
+                        if self.budget == 0 {
+                            break;
+                        }
+                        self.budget -= 1;
                         let next = if m.noremap { None } else { self.map_mode() };
-                        if !self.mapped(k.clone(), next, depth + 1) && self.mode == Mode::Insert && k.chars().count() == 1 {
+                        if !self.mapped(k.clone(), next, depth + 1)
+                            && self.mode == Mode::Insert
+                            && k.chars().count() == 1
+                        {
                             self.insert_text(k);
                         }
                     }
@@ -382,7 +395,8 @@ impl Vim {
                     self.action = Some(id.trim().to_owned());
                 } else {
                     match cmd {
-                        "w" | "write" => self.action = Some("SaveAll".into()),
+                        "w" | "write" => self.action = Some("SaveDocument".into()),
+                        "wa" | "wall" => self.action = Some("SaveAll".into()),
                         "noh" | "nohlsearch" => {}
                         _ => {}
                     }
@@ -656,7 +670,13 @@ impl Vim {
     }
 
     /// A motion with its count: `None` while it needs more keys, `Err` when it is not one.
-    fn motion(&mut self, keys: &[String], n: usize, counted: bool, op: Option<&str>) -> Option<Result<(usize, Kind), ()>> {
+    fn motion(
+        &mut self,
+        keys: &[String],
+        n: usize,
+        counted: bool,
+        op: Option<&str>,
+    ) -> Option<Result<(usize, Kind), ()>> {
         let t = self.text.clone();
         let t = t.as_str();
         let cur = self.cur;
@@ -762,7 +782,7 @@ impl Vim {
                 self.find_char(k.chars().next().unwrap_or('f'), c, n, false)
             }
             ";" | "," => {
-                let (f, c) = self.last_find.ok_or(()).ok()?;
+                let Some((f, c)) = self.last_find else { return Some(Err(())) };
                 let f = if k == "," { flip_find(f) } else { f };
                 self.find_char(f, c, n, true)
             }
@@ -908,7 +928,7 @@ impl Vim {
                     pending.extend(["\"".to_owned(), reg.to_string()]);
                 }
                 if counted {
-                    pending.push(n.to_string());
+                    pending.extend(n.to_string().chars().map(|c| c.to_string()));
                 }
                 pending.extend(expanded.chars().map(|c| c.to_string()));
                 self.pending = pending;
@@ -1274,6 +1294,45 @@ mod tests {
         let mut vim = Vim::new();
         vim.set_maps(mapped("Q", "ciwTODO<Esc>", MapMode::Normal));
         assert_eq!(play(&mut vim, "foo bar", 0, "Q").0, "TODO bar");
+    }
+
+    #[test]
+    fn a_mapping_that_expands_into_itself_stops_quickly() {
+        let mut vim = Vim::new();
+        let mut maps = HashMap::new();
+        maps.insert(
+            MapMode::Normal,
+            vec![Mapping { lhs: parse_keys("x"), rhs: Rhs::Keys(parse_keys("xxx")), noremap: false }],
+        );
+        vim.set_maps(maps);
+        let started = std::time::Instant::now();
+        play(&mut vim, &"a".repeat(50), 0, "x");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn colon_w_saves_the_file_and_colon_wa_saves_all() {
+        let mut vim = Vim::new();
+        let last = |vim: &mut Vim, keys: &str| {
+            parse_keys(keys).iter().map(|k| vim.key(k, "x", 0..0, false).action).last().flatten()
+        };
+        assert_eq!(last(&mut vim, ":w<CR>").as_deref(), Some("SaveDocument"));
+        assert_eq!(last(&mut vim, ":write<CR>").as_deref(), Some("SaveDocument"));
+        assert_eq!(last(&mut vim, ":wa<CR>").as_deref(), Some("SaveAll"));
+    }
+
+    #[test]
+    fn repeating_a_find_before_any_find_fails_and_the_next_key_works() {
+        let mut vim = Vim::new();
+        assert_eq!(play(&mut vim, "ab", 0, ";iX").0, "Xab");
+        assert_eq!(vim.mode, Mode::Insert);
+    }
+
+    #[test]
+    fn a_count_of_two_digits_applies_to_x() {
+        let mut vim = Vim::new();
+        assert_eq!(play(&mut vim, "abcdefghijklmn", 0, "12x").0, "mn");
+        assert_eq!(play(&mut vim, "abcdefghijklmn", 0, "10X").0, "abcdefghijklmn", "nothing before the caret");
     }
 
     #[test]

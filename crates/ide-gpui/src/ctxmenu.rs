@@ -8,7 +8,8 @@ use crate::editor::DocView;
 use crate::lsp::{
     ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration,
     RefactorConstant, RefactorInline, RefactorInterface, RefactorMethod, RefactorMove, RefactorPullUp,
-    RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis, RefactorTypeAlias, RefactorVariable,
+    RefactorField, RefactorParameter, RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorThis,
+    RefactorTypeAlias, RefactorVariable,
     RenameSymbol,
 };
 use crate::menus::{
@@ -35,9 +36,7 @@ impl Entry {
     }
 }
 
-/// `python`: the file is Python (Execute Selection in Python Console); `run`: the name of what Run Context
-/// Configuration runs here (`main.js`), when there is something.
-pub fn entries(selection: bool, read_only: bool, python: bool, run: Option<&str>) -> Vec<Entry> {
+pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     let item = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
     let mut v = vec![item("Show Context Actions", Box::new(ToggleCodeActions)), Entry::Sep];
     if selection {
@@ -78,6 +77,8 @@ pub fn entries(selection: bool, read_only: bool, python: bool, run: Option<&str>
             edit("Move\u{2026}", Box::new(RefactorMove)),
             edit("Introduce Variable\u{2026}", Box::new(RefactorVariable)),
             edit("Introduce Constant\u{2026}", Box::new(RefactorConstant)),
+            edit("Introduce Field\u{2026}", Box::new(RefactorField)),
+            edit("Introduce Parameter\u{2026}", Box::new(RefactorParameter)),
             edit("Extract Method\u{2026}", Box::new(RefactorMethod)),
             edit("Extract Interface\u{2026}", Box::new(RefactorInterface)),
             edit("Extract Type Alias\u{2026}", Box::new(RefactorTypeAlias)),
@@ -91,11 +92,6 @@ pub fn entries(selection: bool, read_only: bool, python: bool, run: Option<&str>
     ));
     v.push(edit("Generate\u{2026}", Box::new(GenerateCode)));
     v.push(Entry::Sep);
-    if let Some(name) = run {
-        v.push(Entry::Item(format!("Run '{name}'").into(), Box::new(RunContext), false));
-        v.push(Entry::Item(format!("Debug '{name}'").into(), Box::new(DebugContext), false));
-        v.push(Entry::Sep);
-    }
     v.push(item("Split Right", Box::new(SplitRight)));
     v.push(Entry::Sub(
         "Local History",
@@ -125,6 +121,18 @@ pub fn entries(selection: bool, read_only: bool, python: bool, run: Option<&str>
 pub fn with_rust_items(mut v: Vec<Entry>) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Go To")).map_or(v.len(), |i| i + 1);
     v.insert(at, Entry::Item("Expand Macro Recursively".into(), Box::new(ExpandMacroRecursively), false));
+    v
+}
+
+/// Run '<name>' and Debug '<name>' for what Run Context Configuration runs here, before Split Right.
+pub fn with_run_items(mut v: Vec<Entry>, name: &str) -> Vec<Entry> {
+    let at = v.iter().position(|e| e.label() == Some("Split Right")).unwrap_or(v.len());
+    let items = [
+        Entry::Item(format!("Run '{name}'").into(), Box::new(RunContext), false),
+        Entry::Item(format!("Debug '{name}'").into(), Box::new(DebugContext), false),
+        Entry::Sep,
+    ];
+    v.splice(at..at, items);
     v
 }
 
@@ -251,10 +259,12 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let selection = !view.state.read(cx).selected_range().is_empty();
             let focus = view.state.read(cx).focus_handle(cx);
             let python = view.language == "python";
-            let run = view.context_target(cx).map(|t| crate::targets::label(&t));
-            let mut list = entries(selection, view.read_only, python, run.as_deref());
+            let mut list = entries(selection, view.read_only, python);
             if view.language == "rust" {
                 list = with_rust_items(list);
+            }
+            if let Some(target) = view.context_target(cx) {
+                list = with_run_items(list, &crate::targets::label(&target));
             }
             list.extend(file_entries(&view.path));
             if view.language == "ruby" {

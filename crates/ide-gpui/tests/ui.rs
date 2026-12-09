@@ -196,6 +196,55 @@ fn the_tree_creates_and_renames_items(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_renamed_tab_comes_back_when_the_watcher_closed_it_during_the_move(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["a.txt"]));
+    let a = rig.project().join("a.txt");
+    rig.open(&a);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.select(a.clone(), cx))));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.rename_selected(window, cx))));
+    rig.type_into_prompt("b.txt");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    // The move starts, and the file system event about it closes the clean tab before the move reports back.
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Rename", window, cx)));
+    rig.cx.update(|window, cx| editors.update(cx, |e, cx| e.forget_under(&a, window, cx)));
+    let b = rig.project().join("b.txt");
+    rig.until("the tab under the new name", |ws, cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().iter().any(|v| v.read(cx).path == b))
+    });
+}
+
+#[gpui_kit::test]
+fn one_undo_in_the_renamed_tab_takes_back_the_name_and_the_imports(cx: &mut TestAppContext) {
+    let main = "import money\n\nprint(money.total())\n";
+    let mut rig = rig(cx, &[("money.py", "def total():\n    return 1\n"), ("main.py", main)]);
+    rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["main.py", "money.py"]));
+    let (money, price, main_py) =
+        (rig.project().join("money.py"), rig.project().join("price.py"), rig.project().join("main.py"));
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    rig.open(&money);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.select(money.clone(), cx))));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.rename_selected(window, cx))));
+    rig.type_into_prompt("price.py");
+    rig.answer("Rename");
+    rig.until("the rename and its import", |_, _| price.is_file() && !money.exists() && read(&main_py) != main);
+    rig.until("the tab of price.py", |ws, cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == price))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(gpui_kit::base::input::Undo);
+    rig.until("the undo", |_, _| money.is_file() && !price.exists() && read(&main_py) == main);
+    rig.until("the tab of money.py", |ws, cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().iter().any(|v| v.read(cx).path == money))
+    });
+    assert_eq!(rig.tabs(), 1);
+}
+
+#[gpui_kit::test]
 fn deleting_asks_for_confirmation(cx: &mut TestAppContext) {
     let mut rig = rig(cx, &[("a.txt", "x")]);
     rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["a.txt"]));

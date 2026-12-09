@@ -141,6 +141,7 @@ pub async fn debug_start(host: &Host, window: &str, config: LaunchConfig) -> Ide
     {
         let roots = host.blocking(move || Ok(java_source_roots(&project))).await?;
         config = add_java_source_paths(config, &roots);
+        config = add_kotlin_step_filters(config, &roots);
     }
     let root = config.cwd.clone().map(PathBuf::from).unwrap_or_default();
     // No lldb-dap on this host (most Linux hosts): CodeLLDB, else GDB 14+.
@@ -433,6 +434,28 @@ fn add_java_source_paths(mut config: LaunchConfig, roots: &[PathBuf]) -> LaunchC
     config
 }
 
+/// java-debug in a module with Kotlin sources steps over the JDK and the Kotlin runtime, and
+/// over the synthetic bridges Kotlin compiles; the user's own `stepFilters` win.
+fn add_kotlin_step_filters(mut config: LaunchConfig, roots: &[PathBuf]) -> LaunchConfig {
+    if config.adapter != "java-debug" || !roots.iter().any(|r| r.ends_with("kotlin")) {
+        return config;
+    }
+    let mut extra = match config.extra_json.as_deref().map(serde_json::from_str) {
+        None => serde_json::Map::new(),
+        Some(Ok(serde_json::Value::Object(extra))) => extra,
+        Some(_) => return config,
+    };
+    if extra.get("stepFilters").is_some_and(|v| !v.is_null()) {
+        return config;
+    }
+    extra.insert(
+        "stepFilters".into(),
+        serde_json::json!({"skipClasses": ["$JDK", "kotlin.*", "kotlinx.*"], "skipSynthetics": true}),
+    );
+    config.extra_json = Some(serde_json::Value::Object(extra).to_string());
+    config
+}
+
 /// A JVM launched by java-debug writes what java-debug decodes its output as
 /// (see [`ide_core::output_encoding::java_debug_vm_args`]).
 fn match_java_debug_encoding(mut config: LaunchConfig, windows: bool) -> LaunchConfig {
@@ -668,13 +691,14 @@ pub async fn debug_set_exception_breakpoints(
     host.debugger.set_exception_breakpoints(choices).await
 }
 
-/// Exception breakpoints on chosen classes (all sessions that take them, and later ones).
+/// This window's exception breakpoints on chosen classes (its sessions that take them, and later ones).
 #[command(trust = trusted)]
 pub async fn debug_set_exception_class_breakpoints(
     host: &Host,
+    window: &str,
     breakpoints: Vec<ExceptionClassBreakpoint>,
 ) -> IdeResult<()> {
-    host.debugger.set_exception_class_breakpoints(breakpoints).await;
+    host.debugger.set_exception_class_breakpoints(host.owner_window(window), breakpoints).await;
     Ok(())
 }
 
@@ -856,6 +880,17 @@ pub async fn debug_redefine_classes(host: &Host, session: DebugSessionId) -> Ide
     host.debugger.redefine_classes(session).await
 }
 
+/// The Kotlin coroutines of the stopped JVM of a Kotlin session: state, dispatcher and stacks.
+#[command(trust = trusted)]
+pub async fn debug_jvm_coroutines(
+    host: &Host,
+    window: &str,
+    session: DebugSessionId,
+) -> IdeResult<Vec<ide_jvm_inspect::Coroutine>> {
+    host.require_trust(window)?;
+    host.debugger.jvm_coroutines(session).await
+}
+
 /// The debuggee JVM's loaded classes (instances and shallow bytes), or why they cannot be read.
 #[command(trust = trusted)]
 pub async fn debug_jvm_memory_classes(
@@ -941,6 +976,26 @@ mod tests {
 
     fn vm_args(config: &LaunchConfig) -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(config.extra_json.as_deref().unwrap()).unwrap()["vmArgs"].clone()
+    }
+
+    #[test]
+    fn java_debug_skips_the_kotlin_runtime_in_kotlin_modules() {
+        let kotlin = [PathBuf::from("/p/src/main/java"), PathBuf::from("/p/src/main/kotlin")];
+        let filters = |config: &LaunchConfig| {
+            serde_json::from_str::<serde_json::Value>(config.extra_json.as_deref().unwrap()).unwrap()["stepFilters"]
+                .clone()
+        };
+        let config = add_kotlin_step_filters(launch("java-debug", "launch", serde_json::json!({})), &kotlin);
+        assert_eq!(filters(&config)["skipClasses"], serde_json::json!(["$JDK", "kotlin.*", "kotlinx.*"]));
+        assert_eq!(filters(&config)["skipSynthetics"], true);
+
+        let java_only = add_kotlin_step_filters(launch("java-debug", "launch", serde_json::json!({})), &kotlin[..1]);
+        assert_eq!(filters(&java_only), serde_json::Value::Null);
+        let own = serde_json::json!({"stepFilters": {"skipClasses": ["$JDK"]}});
+        let own = add_kotlin_step_filters(launch("java-debug", "attach", own), &kotlin);
+        assert_eq!(filters(&own), serde_json::json!({"skipClasses": ["$JDK"]}));
+        let other = launch(ide_dap::adapter::JAVA_ANALYZER, "launch", serde_json::json!({}));
+        assert_eq!(add_kotlin_step_filters(other.clone(), &kotlin).extra_json, other.extra_json);
     }
 
     #[test]
@@ -1163,6 +1218,7 @@ ide_command::domain!(
     debug_js_response_overrides,
     debug_js_start_profile,
     debug_js_stop_profile,
+    debug_jvm_coroutines,
     debug_jvm_memory_classes,
     debug_jvm_memory_fields,
     debug_jvm_memory_instances,

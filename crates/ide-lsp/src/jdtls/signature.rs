@@ -84,6 +84,9 @@ impl LspManager {
         pos: Pos,
         cancel: CancellationToken,
     ) -> IdeResult<MethodSignature> {
+        if let Some(snap) = self.kotlin_snapshot(doc) {
+            return self.kotlin_signature_info(&snap, pos);
+        }
         let (snap, t) = self.jdtls_target(doc, FEATURE).await?;
         let params = Self::signature_context(&snap, &t, pos);
         let info: Option<Info> =
@@ -109,6 +112,9 @@ impl LspManager {
         confirmation: Option<String>,
         cancel: CancellationToken,
     ) -> IdeResult<ServerRefactored> {
+        if let Some(snap) = self.kotlin_snapshot(doc) {
+            return self.kotlin_change_signature(doc, &snap, pos, signature, confirmation, &cancel).await;
+        }
         let (snap, t) = self.jdtls_target(doc, FEATURE).await?;
         let MethodSignature { method_identifier, modifier, return_type, method_name, parameters, exceptions } =
             signature;

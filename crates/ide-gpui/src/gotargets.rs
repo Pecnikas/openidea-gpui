@@ -173,6 +173,8 @@ impl Scan {
         if receiver.is_empty() {
             return;
         }
+        // Go tells siblings with the same name apart as `name#01`, `name#02`, … in the order they run.
+        let mut seen = std::collections::HashMap::new();
         let mut i = start;
         while i < end {
             if self.text(i) != receiver || self.text(i + 1) != "." || self.text(i + 2) != "Run" || self.text(i + 3) != "(" {
@@ -186,24 +188,37 @@ impl Scan {
             let mut names: Vec<(u32, String)> = Vec::new();
             if let Some(arg) = self.tokens.get(i + 4) {
                 if let Some(literal) = &arg.literal {
-                    names.push((self.tokens[i].line, literal.clone()));
-                } else {
+                    // A literal is the whole name only when the argument ends there: `"prefix-" + s` is not.
+                    if self.text(i + 5) == "," {
+                        names.push((self.tokens[i].line, literal.clone()));
+                    }
+                } else if let Some((table, keyed)) = self.range_table(start, i, &arg.text) {
                     // `t.Run(tc.name, …)` names its cases by a field; `for name, tc := range cases` by the keys.
                     let field = (self.text(i + 5) == ".").then(|| self.text(i + 6).to_owned());
-                    let keyed = field.is_none()
-                        && (start..i).any(|n| self.text(n) == "for" && self.text(n + 1) == arg.text);
-                    for n in start..end {
-                        let value = &self.tokens[n];
-                        let next_literal = self.tokens.get(n + 2).and_then(|t| t.literal.clone());
-                        if field.as_deref() == Some(value.text.as_str()) && self.text(n + 1) == ":" {
-                            if let Some(name) = next_literal {
-                                names.push((value.line, name));
+                    for (first, body) in self.entries(table) {
+                        match (&field, body) {
+                            (Some(field), Some((open, close))) => {
+                                let mut k = open + 1;
+                                while k < close {
+                                    if let Some(&end) = self.pairs.get(&k) {
+                                        k = end + 1;
+                                        continue;
+                                    }
+                                    if self.text(k) == field
+                                        && self.text(k + 1) == ":"
+                                        && let Some(name) = self.tokens.get(k + 2).and_then(|t| t.literal.clone())
+                                    {
+                                        names.push((self.tokens[k].line, name));
+                                    }
+                                    k += 1;
+                                }
                             }
-                        }
-                        if keyed && self.text(n + 1) == ":" && self.text(n + 2) == "{" {
-                            if let Some(name) = &value.literal {
-                                names.push((value.line, name.clone()));
+                            (None, _) if keyed && self.text(first + 1) == ":" => {
+                                if let Some(name) = &self.tokens[first].literal {
+                                    names.push((self.tokens[first].line, name.clone()));
+                                }
                             }
+                            _ => {}
                         }
                     }
                 }
@@ -212,7 +227,7 @@ impl Scan {
                 .into_iter()
                 .map(|(row, name)| {
                     let mut child = path.to_vec();
-                    child.extend(subtest_name(&name).split('/').map(str::to_owned));
+                    child.extend(unique(&mut seen, subtest_name(&name)).split('/').map(str::to_owned));
                     self.add(row, child.clone());
                     child
                 })
@@ -228,6 +243,109 @@ impl Scan {
                 }
             }
             i = close + 1;
+        }
+    }
+
+    /// The `{` of the table literal that the `for … range` around token `at` (after `start`) ranges over with the
+    /// loop variable `var`, and whether `var` is the key; `None` when the table is not a literal found in the file.
+    fn range_table(&self, start: usize, at: usize, var: &str) -> Option<(usize, bool)> {
+        for n in (start..at).rev().filter(|&n| self.text(n) == "range") {
+            let Some(body) = (n + 1..at).find(|&b| self.text(b) == "{" && self.pairs.get(&b).is_some_and(|&e| e > at))
+            else {
+                continue;
+            };
+            let Some(for_at) = (start..n).rev().find(|&f| self.text(f) == "for") else { continue };
+            let vars: Vec<&str> =
+                (for_at + 1..n).map(|v| self.text(v)).filter(|t| !matches!(*t, "," | ":=" | "=")).collect();
+            let Some(position) = vars.iter().position(|v| *v == var) else { continue };
+            let table = if body == n + 2 && self.text(n + 1).starts_with(is_ident_start) {
+                let name = self.text(n + 1);
+                let declared = |d: &usize| {
+                    self.text(*d) == name
+                        && matches!(self.text(d + 1), ":=" | "=")
+                        && d.checked_sub(1).is_none_or(|p| self.text(p) != ".")
+                };
+                let decl = (0..n).rev().find(declared).or_else(|| (n..self.tokens.len()).find(declared))?;
+                self.literal_of(decl + 1)?
+            } else {
+                // `range []struct{…}{…} {`: the last brace group before the loop body.
+                (n + 1..body)
+                    .rev()
+                    .find(|&b| self.text(b) == "{" && self.pairs.get(&b).is_some_and(|&e| e + 1 == body))?
+            };
+            return Some((table, position == 0));
+        }
+        None
+    }
+
+    /// The `{` of the composite literal that is the value after the assignment token `assign`.
+    fn literal_of(&self, assign: usize) -> Option<usize> {
+        let line = self.tokens.get(assign)?.line;
+        let mut j = assign + 1;
+        while j < self.tokens.len() {
+            let text = self.text(j);
+            match text {
+                "{" => {
+                    let end = *self.pairs.get(&j)?;
+                    if self.text(end + 1) != "{" {
+                        return Some(j);
+                    }
+                    j = end + 1;
+                }
+                "[" | "(" => j = *self.pairs.get(&j)? + 1,
+                _ if self.tokens[j].line == line
+                    && (text.starts_with(is_ident_start) || matches!(text, "." | "*" | "&")) =>
+                {
+                    j += 1
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The entries of the composite literal whose `{` is token `open`: each one's first token and the `{`…`}` of
+    /// its value.
+    fn entries(&self, open: usize) -> Vec<(usize, Option<(usize, usize)>)> {
+        let Some(&close) = self.pairs.get(&open) else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut j = open + 1;
+        while j < close {
+            let (first, mut body) = (j, None);
+            while j < close && self.text(j) != "," {
+                match self.text(j) {
+                    "{" | "(" | "[" => {
+                        let end = self.pairs.get(&j).copied().unwrap_or(close);
+                        if self.text(j) == "{" {
+                            body = Some((j, end));
+                        }
+                        j = end + 1;
+                    }
+                    _ => j += 1,
+                }
+            }
+            out.push((first, body));
+            j += 1;
+        }
+        out
+    }
+}
+
+/// The name Go gives a subtest called `name` among the siblings `seen` so far: `name#01` for the second one.
+fn unique(seen: &mut std::collections::HashMap<String, usize>, name: String) -> String {
+    let (mut name, mut empty) = (name.clone(), name.is_empty());
+    loop {
+        match seen.get(&name).copied() {
+            None if !empty => {
+                seen.insert(name.clone(), 1);
+                return name;
+            }
+            next => {
+                let next = next.unwrap_or(0);
+                seen.insert(name.clone(), next + 1);
+                name = format!("{name}#{next:02}");
+                empty = false;
+            }
         }
     }
 }
@@ -247,9 +365,12 @@ fn generate(raw: &Raw) -> Option<String> {
 }
 
 pub fn targets(text: &str) -> Vec<Target> {
+    // `go generate -run` selects a directive by its text, so a repeated one cannot run alone.
+    let repeated = crate::golang::repeated_directives(text);
     let directives = scan(text)
         .iter()
         .filter_map(|r| Some(Target { row: r.line, kind: Kind::Generate, name: generate(r)?, path: Vec::new() }))
+        .filter(|t| !repeated.contains(t.name.as_str()))
         .collect::<Vec<_>>();
     let tokens = tokens(text);
     let mut pairs = std::collections::HashMap::new();
@@ -296,7 +417,9 @@ pub fn targets(text: &str) -> Vec<Target> {
             continue;
         };
         let row = scan.tokens[i].line;
-        match test_prefix(&name).filter(|_| name != "TestMain") {
+        // `func TestMain(m *testing.M)` runs the tests; a `TestMain(t *testing.T)` is one.
+        let entry_point = name == "TestMain" && scan.parameter(i + 2, params_end, "M").is_some();
+        match test_prefix(&name).filter(|_| !entry_point) {
             Some(prefix) => {
                 let ty = match prefix {
                     "Benchmark" => "B",
@@ -469,6 +592,82 @@ func BenchmarkSum(b *tt.B) {
         assert_eq!(selection(&found[2]), ["-run", r"^TestY$/^a\.b_c$"]);
         assert_eq!(selection(&found[3]), ["-run", "^FuzzZ$"]);
         assert_eq!(flavour(&found[3]), Flavour::Fuzz);
+    }
+
+    #[test]
+    fn sibling_subtests_with_one_name_get_gos_suffixes() {
+        let text = "package p\nimport \"testing\"\nfunc TestParse(t *testing.T) {\n\tt.Run(\"case\", func(t *testing.T) {})\n\tt.Run(\"case\", func(t *testing.T) {})\n\tt.Run(\"a b\", nil)\n\tt.Run(\"a_b\", nil)\n}\n";
+        assert_eq!(
+            summary(text),
+            [
+                (2, "TestParse".into()),
+                (3, "TestParse/case".into()),
+                (4, "TestParse/case#01".into()),
+                (5, "TestParse/a_b".into()),
+                (6, "TestParse/a_b#01".into()),
+            ]
+        );
+        let mut seen = std::collections::HashMap::new();
+        let names: Vec<_> = ["", "", "x", "x#01", "x"].map(|n| unique(&mut seen, n.into())).into();
+        assert_eq!(names, ["#00", "#01", "x", "x#01", "x#01#01"], "as Go's testing.(*matcher).unique");
+    }
+
+    #[test]
+    fn table_cases_come_from_the_ranged_table_only() {
+        let text = r#"package p
+
+import "testing"
+
+var shared = []struct{ name string }{{name: "pkg"}}
+
+func TestParse(t *testing.T) {
+	cases := []struct{ name string }{
+		{name: "valid"},
+	}
+	meta := struct{ name string }{name: "author"}
+	_ = meta
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {})
+	}
+	for _, tc := range shared {
+		t.Run(tc.name, nil)
+	}
+	for _, tc := range []struct{ name string }{{name: "inline"}} {
+		t.Run(tc.name, nil)
+	}
+	for _, tc := range load() {
+		t.Run(tc.name, nil)
+	}
+}
+"#;
+        assert_eq!(
+            summary(text),
+            [
+                (4, "TestParse/pkg".into()),
+                (6, "TestParse".into()),
+                (8, "TestParse/valid".into()),
+                (18, "TestParse/inline".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dynamic_subtest_name_is_not_its_first_literal() {
+        let text = "package p\nimport \"testing\"\nfunc TestX(t *testing.T) {\n\tt.Run(\"prefix-\" + suffix, nil)\n}\n";
+        assert_eq!(summary(text), [(2, "TestX".into())]);
+    }
+
+    #[test]
+    fn test_main_with_testing_t_is_an_ordinary_test() {
+        let text = "package p\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n";
+        assert_eq!(summary(text), [(2, "TestMain".into())]);
+        assert!(summary("package p\nimport \"testing\"\nfunc TestMain(m *testing.M) {}\n").is_empty());
+    }
+
+    #[test]
+    fn a_repeated_generate_directive_gets_no_run_icon() {
+        let text = "package p\n//go:generate go run ./cmd/gen\n//go:generate go run ./cmd/gen\n//go:generate once\n";
+        assert_eq!(summary(text), [(3, "//go:generate once".into())]);
     }
 
     #[test]

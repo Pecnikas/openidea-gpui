@@ -140,15 +140,28 @@ impl GitLab {
         Ok((saved, kept))
     }
 
+    /// Removes the account, then its credential: a refresh finishing later finds the account
+    /// gone and stores nothing ([`Self::store_refreshed`]).
     pub fn remove(&self, id: &str) -> IdeResult<()> {
-        self.tokens.delete(&credential_key(id));
         self.edit(|s| {
             s.list.accounts.retain(|a| a.id != id);
             if s.list.default_account.as_deref() == Some(id) {
                 s.list.default_account = s.list.accounts.first().map(|a| a.id.clone());
             }
             s.projects.retain(|_, a| a != id);
-        })
+        })?;
+        self.tokens.delete(&credential_key(id));
+        Ok(())
+    }
+
+    /// Stores a refreshed credential only while the account is still listed, checked under the
+    /// lock removal edits the list with.
+    fn store_refreshed(&self, id: &str, credential: &Credential) -> IdeResult<()> {
+        let _g = self.lock.lock();
+        if self.read().list.get(id).is_none() {
+            return Err(IdeError::not_found("the GitLab account was removed"));
+        }
+        self.store_credential(id, credential).map(|_| ())
     }
 
     pub fn set_default(&self, id: &str) -> IdeResult<()> {
@@ -197,7 +210,7 @@ impl GitLab {
                     (&credential, account.oauth_app_id.as_deref())
             {
                 credential = ide_gitlab::oauth::refresh(&account.server, account.insecure, app, refresh).await?;
-                self.store_credential(&account.id, &credential)?;
+                self.store_refreshed(&account.id, &credential)?;
             }
         }
         Client::new(&Connection {
@@ -356,9 +369,42 @@ pub async fn with_project<T, Fut>(host: &Host, window: &str, f: impl FnOnce(Clie
 where
     Fut: Future<Output = IdeResult<T>>,
 {
+    with_project_bound(host, window, None, f).await
+}
+
+/// The account and project a [`ProjectLink`] names: what a shown merge request or form belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ProjectKey {
+    pub account: String,
+    pub project: String,
+}
+
+impl ProjectLink {
+    pub fn key(&self) -> ProjectKey {
+        ProjectKey { account: self.account.id.clone(), project: self.project.clone() }
+    }
+}
+
+/// Why a write for what is shown was refused: the project's remote now names another GitLab project.
+pub const PROJECT_CHANGED: &str = "The project's GitLab remote changed since this was shown; refresh and try again";
+
+/// [`with_project`], refused when the project resolves to another account or project than `expected` (what the
+/// user saw when they asked).
+pub async fn with_project_bound<T, Fut>(
+    host: &Host,
+    window: &str,
+    expected: Option<&ProjectKey>,
+    f: impl FnOnce(Client, ProjectLink) -> Fut,
+) -> IdeResult<T>
+where
+    Fut: Future<Output = IdeResult<T>>,
+{
     let link = project_link(host, window).await?.ok_or_else(|| {
         IdeError::unavailable("No GitLab account serves this project's remotes; add one in Git › GitLab › Accounts…")
     })?;
+    if expected.is_some_and(|k| *k != link.key()) {
+        return Err(IdeError::invalid(PROJECT_CHANGED));
+    }
     let client = host.gitlab.client(&link.account).await?;
     f(client, link).await
 }
@@ -367,6 +413,25 @@ where
 /// `account_id`, given to git for this clone only, so the repository's config keeps no secret.
 /// Later fetches and pushes use the user's own git credentials.
 pub async fn clone(
+    host: &Host,
+    account_id: &str,
+    url: &str,
+    dest: PathBuf,
+    cancel: CancellationToken,
+    on_output: impl Fn(String) + Send + 'static,
+) -> IdeResult<()> {
+    let server = host.gitlab.account(account_id).map(|a| a.server).unwrap_or_default();
+    if !server.is_empty() && !ide_gitlab::repository_url_on(&server, url) {
+        return Err(off_server(url));
+    }
+    clone_from(host, account_id, url, dest, cancel, on_output).await
+}
+
+fn off_server(url: &str) -> IdeError {
+    IdeError::invalid(format!("GitLab named a repository outside the server, so it was not used: {url}"))
+}
+
+async fn clone_from(
     host: &Host,
     account_id: &str,
     url: &str,
@@ -472,7 +537,9 @@ pub async fn share(
                 return Err(IdeError::invalid("the folder is empty: add a file to share"));
             }
             if !ide_vcs::committer_identity_known(&prepared.root) {
-                return Err(IdeError::invalid("Set user.name and user.email in Git first: sharing makes the first commit"));
+                return Err(IdeError::invalid(
+                    "Set user.name and user.email in Git first: sharing makes the first commit",
+                ));
             }
         }
         Ok(existing)
@@ -491,15 +558,20 @@ pub async fn share(
         .await?;
     let env = host.gitlab.git_env(&account);
     let url = created.http_url_to_repo.clone();
+    if !ide_gitlab::repository_url_on(&account.server, &url) {
+        return Err(off_server(&url));
+    }
     crate::ops::blocking(move || {
         let repo = match existing {
             Some(repo) => repo,
             None => {
                 ide_vcs::init(&root)?;
                 project.refresh_repositories();
-                project.repos().primary().cloned().ok_or_else(|| {
-                    IdeError::unavailable("the project folder could not be made a Git repository")
-                })?
+                project
+                    .repos()
+                    .primary()
+                    .cloned()
+                    .ok_or_else(|| IdeError::unavailable("the project folder could not be made a Git repository"))?
             }
         };
         let (branch, commit) = repo.head()?;
@@ -531,7 +603,8 @@ pub async fn fetch_merge_request(
         .await?
         .ok_or_else(|| IdeError::unavailable("No GitLab account serves this project's remotes"))?;
     host.gitlab.client(&link.account).await?;
-    let env = host.gitlab.git_env(&link.account);
+    // An SSH remote authenticates with the user's key: the API credential is not handed to Git at all.
+    let env = if link.remote.http { host.gitlab.git_env(&link.account) } else { Vec::new() };
     let repo =
         host.project(window)?.repos().all().iter().find(|r| r.root() == link.root).cloned().ok_or_else(|| {
             IdeError::not_found(format!("{} is no longer a repository of the project", link.root.display()))
@@ -592,7 +665,9 @@ pub async fn apply_suggestion(
     crate::ops::blocking(move || {
         let (_, commit) = repo.head()?;
         if commit.as_deref() != Some(head_sha.as_str()) {
-            return Err(IdeError::invalid("Check out the merge request first: the checked out commit is not the one reviewed"));
+            return Err(IdeError::invalid(
+                "Check out the merge request first: the checked out commit is not the one reviewed",
+            ));
         }
         let outside = || IdeError::invalid(format!("{path} is not a path inside the repository"));
         let wanted = repo.root().join(&path);
@@ -608,7 +683,9 @@ pub async fn apply_suggestion(
             .flatten()
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .ok_or_else(|| {
-                IdeError::not_found(format!("{path} at the commented commit is not available locally; fetch the merge request"))
+                IdeError::not_found(format!(
+                    "{path} at the commented commit is not available locally; fetch the merge request"
+                ))
             })?;
         let changed = ide_gitlab::apply_reviewed_suggestion(&text, Some(&reviewed), line, &suggestion)?;
         std::fs::write(&file, changed).map_err(|e| IdeError::internal(format!("{path}: {e}")))
@@ -709,6 +786,58 @@ mod tests {
         assert!(s.requests_to("POST", "/oauth/token")[0].body.contains("refresh_token=r1"));
     }
 
+    #[tokio::test]
+    async fn a_refresh_that_finishes_after_the_account_is_removed_stores_nothing() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use_memory_store();
+        let dir = tempfile::tempdir().unwrap();
+        let gl = std::sync::Arc::new(GitLab::new(dir.path()));
+        // A token endpoint that answers only once the account is gone.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (asked_tx, asked) = tokio::sync::oneshot::channel::<()>();
+        let (answer, answer_rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let _ = stream.read(&mut buf).await;
+            let _ = asked_tx.send(());
+            let _ = answer_rx.await;
+            let body = r#"{"access_token":"new","refresh_token":"r2","expires_in":7200,"created_at":4000000000}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+        });
+        let account = Account {
+            id: "a".into(),
+            server,
+            username: "alice".into(),
+            name: String::new(),
+            avatar_url: None,
+            auth: AuthMethod::OAuth,
+            scopes: vec![],
+            insecure: false,
+            oauth_app_id: Some("app".into()),
+        };
+        let expired =
+            Credential::OAuth { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(10) };
+        gl.save(account.clone(), &expired).unwrap();
+
+        let refreshing = tokio::spawn({
+            let gl = gl.clone();
+            async move { gl.client(&account).await.map(|_| ()) }
+        });
+        asked.await.unwrap();
+        gl.remove("a").unwrap();
+        answer.send(()).unwrap();
+        let err = refreshing.await.unwrap().unwrap_err();
+        assert!(err.message.contains("removed"), "{}", err.message);
+        assert!(gl.credential("a").is_none());
+        assert!(gl.account("a").is_none());
+    }
+
     #[test]
     fn git_gets_a_header_scoped_to_the_server() {
         use_memory_store();
@@ -772,12 +901,15 @@ mod tests {
         let url = format!("file://{}", origin.display());
 
         let dest = base.join("clones/app");
-        clone(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap();
+        let err = clone(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+        assert!(err.message.contains("outside the server"), "{}", err.message);
+        assert!(!dest.exists());
+        clone_from(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap();
         assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "hello\n");
         let config = std::fs::read_to_string(dest.join(".git/config")).unwrap();
         assert!(!config.contains("glpat-clone-secret") && !config.contains("extraHeader"), "{config}");
 
-        let err = clone(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+        let err = clone_from(&host, "a", &url, dest.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
         assert!(err.message.contains("not an empty folder"), "{}", err.message);
         let err = clone(&host, "gone", &url, base.join("other"), CancellationToken::new(), |_| {}).await.unwrap_err();
         assert!(err.message.contains("removed"), "{}", err.message);
@@ -813,9 +945,13 @@ mod tests {
 
         let s = MockServer::start().await;
         let created = format!(
-            r#"{{"id":9,"name":"app","path_with_namespace":"team/app","web_url":"{0}/team/app","http_url_to_repo":"file://{1}","default_branch":"main"}}"#,
-            s.url,
-            server_repo.display()
+            r#"{{"id":9,"name":"app","path_with_namespace":"team/app","web_url":"{0}/team/app","http_url_to_repo":"{0}/team/app.git","default_branch":"main"}}"#,
+            s.url
+        );
+        // The server's URL is checked as given; Git then reaches it through a local copy.
+        git(
+            &project,
+            &["config", &format!("url.file://{}.insteadOf", server_repo.display()), &format!("{}/team/app.git", s.url)],
         );
         s.on("POST", "/api/v4/projects", 201, &created);
         let account = Account {
@@ -1076,7 +1212,12 @@ mod tests {
         host.gitlab.save(account, &Credential::Token { token: "t".into() }).unwrap();
         let suggestion = || ide_gitlab::Suggestion { above: 0, below: 0, lines: vec!["TWO".into()] };
         let head = String::from_utf8(
-            std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&project).output().unwrap().stdout,
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&project)
+                .output()
+                .unwrap()
+                .stdout,
         )
         .unwrap()
         .trim()
@@ -1098,7 +1239,12 @@ mod tests {
             git(&project, &["add", "link.txt"]);
             git(&project, &["commit", "-qm", "link"]);
             let linked = String::from_utf8(
-                std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&project).output().unwrap().stdout,
+                std::process::Command::new("git")
+                    .args(["rev-parse", "HEAD"])
+                    .current_dir(&project)
+                    .output()
+                    .unwrap()
+                    .stdout,
             )
             .unwrap()
             .trim()
@@ -1120,7 +1266,12 @@ mod tests {
         std::fs::write(project.join("src/a.rs"), "zero\none\ntwo\nthree\n").unwrap();
         git(&project, &["commit", "-qam", "v2"]);
         let v2 = String::from_utf8(
-            std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&project).output().unwrap().stdout,
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&project)
+                .output()
+                .unwrap()
+                .stdout,
         )
         .unwrap()
         .trim()
@@ -1129,9 +1280,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(moved.message.contains("changed since the review"), "{}", moved.message);
-        let missing = apply_suggestion(&host, "main", v2, "1".repeat(40), "src/a.rs".into(), 2, suggestion())
-            .await
-            .unwrap_err();
+        let missing =
+            apply_suggestion(&host, "main", v2, "1".repeat(40), "src/a.rs".into(), 2, suggestion()).await.unwrap_err();
         assert!(missing.message.contains("not available locally"), "{}", missing.message);
     }
 }

@@ -12,6 +12,8 @@ pub struct GitLabRemote {
     pub path: String,
     /// The remote used HTTP(S) (the path may then start with the server's prefix).
     pub http: bool,
+    /// Over HTTP(S), the port the remote names or its scheme's default.
+    pub port: Option<u16>,
 }
 
 /// Any remote URL with a host and at least `namespace/project`.
@@ -33,9 +35,14 @@ pub fn parse_remote(url: &str) -> Option<GitLabRemote> {
         (&url[..colon], &url[colon + 1..], false)
     };
     let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = match host.rsplit_once(':') {
-        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
-        _ => host,
+    let (host, port) = match host.rsplit_once(':') {
+        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (h, port.parse::<u16>().ok()),
+        _ => (host, None),
+    };
+    let port = match (http, port) {
+        (false, _) => None,
+        (true, Some(port)) => Some(port),
+        (true, None) => Some(if url[..5].eq_ignore_ascii_case("https") { 443 } else { 80 }),
     };
     let host = host.to_ascii_lowercase();
     if host.is_empty() {
@@ -46,30 +53,43 @@ pub fn parse_remote(url: &str) -> Option<GitLabRemote> {
     if path.split('/').filter(|s| !s.is_empty()).count() < 2 {
         return None;
     }
-    Some(GitLabRemote { host, path: path.to_owned(), http })
+    Some(GitLabRemote { host, path: path.to_owned(), http, port })
 }
 
 impl GitLabRemote {
-    /// This remote as a project of `server`: the same host (`altssh.` / `ssh.` prefixes
-    /// aside) and, over HTTP(S), the server's path prefix stripped from the path.
+    /// This remote as a project of `server`. Over HTTP(S) the remote must name the server's
+    /// host and port and sit under its path prefix (whole path segments), which is stripped;
+    /// over SSH only the host counts, `altssh.` / `ssh.` prefixes aside.
     pub fn relative_to(&self, server: &str) -> Option<GitLabRemote> {
+        let server_url = url::Url::parse(server).ok()?;
         let server_host = host_of(server);
-        let bare = |h: &str| -> String {
-            h.strip_prefix("altssh.").or_else(|| h.strip_prefix("ssh.")).unwrap_or(h).to_owned()
-        };
-        if server_host.is_empty() || bare(&self.host) != bare(&server_host) {
+        if server_host.is_empty() {
             return None;
         }
-        let prefix = url::Url::parse(server).map(|u| u.path().trim_matches('/').to_owned()).unwrap_or_default();
-        let path = if self.http && !prefix.is_empty() {
-            self.path.strip_prefix(&prefix)?.trim_start_matches('/').to_owned()
+        let path = if self.http {
+            if self.host != server_host || self.port != server_url.port_or_known_default() {
+                return None;
+            }
+            let prefix = server_url.path().trim_matches('/');
+            if prefix.is_empty() {
+                self.path.clone()
+            } else {
+                self.path.strip_prefix(prefix)?.strip_prefix('/')?.to_owned()
+            }
         } else {
+            let bare = |h: &str| -> String {
+                h.strip_prefix("altssh.").or_else(|| h.strip_prefix("ssh.")).unwrap_or(h).to_owned()
+            };
+            if bare(&self.host) != bare(&server_host) {
+                return None;
+            }
             self.path.clone()
         };
         (path.split('/').filter(|s| !s.is_empty()).count() >= 2).then(|| GitLabRemote {
             host: self.host.clone(),
             path,
             http: self.http,
+            port: self.port,
         })
     }
 }
@@ -84,7 +104,8 @@ mod tests {
     use super::*;
 
     fn r(host: &str, path: &str, http: bool) -> Option<GitLabRemote> {
-        Some(GitLabRemote { host: host.into(), path: path.into(), http })
+        let port = http.then_some(443);
+        Some(GitLabRemote { host: host.into(), path: path.into(), http, port })
     }
 
     #[test]
@@ -95,7 +116,9 @@ mod tests {
             r("gitlab.example.com", "team/app", false)
         );
         assert_eq!(parse_remote("https://oauth2:tok@gitlab.com/me/app.git/"), r("gitlab.com", "me/app", true));
-        assert_eq!(parse_remote("https://example.com:8443/gitlab/me/app"), r("example.com", "gitlab/me/app", true));
+        let on_port = GitLabRemote { port: Some(8443), ..r("example.com", "gitlab/me/app", true).unwrap() };
+        assert_eq!(parse_remote("https://example.com:8443/gitlab/me/app"), Some(on_port));
+        assert_eq!(parse_remote("http://example.com/me/app").unwrap().port, Some(80));
         assert_eq!(parse_remote("/srv/git/app.git"), None);
         assert_eq!(parse_remote("C:\\repos\\app"), None);
         assert_eq!(parse_remote("https://gitlab.com/onlyone"), None);
@@ -112,5 +135,22 @@ mod tests {
         let alt = parse_remote("ssh://git@altssh.gitlab.com:443/me/app.git").unwrap();
         assert_eq!(alt.relative_to("https://gitlab.com").unwrap().path, "me/app");
         assert_eq!(project_web_url("https://gitlab.com/", "me/app"), "https://gitlab.com/me/app");
+    }
+
+    #[test]
+    fn an_http_remote_matches_only_the_server_on_its_port_and_under_its_whole_prefix() {
+        let on_9443 = parse_remote("https://example.com:9443/team/app.git").unwrap();
+        assert!(on_9443.relative_to("https://example.com:8443").is_none());
+        assert_eq!(on_9443.relative_to("https://example.com:9443").unwrap().path, "team/app");
+        let default = parse_remote("https://example.com/team/app.git").unwrap();
+        assert!(default.relative_to("https://example.com:8443").is_none());
+        assert_eq!(default.relative_to("https://example.com:443/").unwrap().path, "team/app");
+        let gitlab = parse_remote("https://example.com/gitlab/team/app.git").unwrap();
+        assert!(gitlab.relative_to("https://example.com/git").is_none());
+        assert_eq!(gitlab.relative_to("https://example.com/gitlab/").unwrap().path, "team/app");
+        let ssh = parse_remote("ssh://git@example.com:2222/team/app.git").unwrap();
+        assert_eq!(ssh.relative_to("https://example.com:8443/git").unwrap().path, "team/app");
+        let alias = parse_remote("https://altssh.example.com/team/app.git").unwrap();
+        assert!(alias.relative_to("https://example.com").is_none());
     }
 }

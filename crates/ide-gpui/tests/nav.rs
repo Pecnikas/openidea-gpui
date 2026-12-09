@@ -395,6 +395,32 @@ fn activating_a_tab_makes_its_file_the_most_recent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cmd_b_on_a_catalog_accessor_of_a_build_without_settings_opens_its_alias(cx: &mut TestAppContext) {
+    let catalog: &[u8] = b"[libraries]\nktor-client = { module = \"io.ktor:ktor-client-core\", version = \"2.3.4\" }\n";
+    let script: &[u8] = b"dependencies {\n    implementation(libs.ktor.client)\n}\n";
+    let mut rig = common::rig_with(cx, &[("build.gradle.kts", script), ("gradle/libs.versions.toml", catalog)]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open(&mut rig, "build.gradle.kts");
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let at = "dependencies {\n    implementation(libs.ktor.cl".len();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(at..at, cx)
+    });
+    rig.cx.simulate_keystrokes("cmd-b");
+    let toml = rig.project().join("gradle/libs.versions.toml");
+    let ws = rig.ws.clone();
+    rig.until("the catalog", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == toml))
+    });
+    let opened = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = opened.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.until("the alias line", |cx| state.read_with(cx, |s, _| s.cursor_position().line == 1));
+}
+
+#[gpui_kit::test]
 fn cmd_b_on_a_library_symbol_opens_its_source_read_only_with_the_banner(cx: &mut TestAppContext) {
     let (mut rig, _) = common::rig_fake_with(cx, &[("a.fk", b"extern\n")], |project| {
         let script = "import zipfile,sys; zipfile.ZipFile(sys.argv[1], 'w').writestr('Lib.java', 'class Lib {}\\n')";

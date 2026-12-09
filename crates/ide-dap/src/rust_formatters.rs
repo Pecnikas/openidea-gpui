@@ -21,14 +21,24 @@ pub async fn init_commands(cwd: &Path, toolchain: Option<&str>) -> Option<Vec<St
         .and_then(|cargo| Some(cargo.parent()?.join(if cfg!(windows) { "rustc.exe" } else { "rustc" })))
         .filter(|p| p.is_file())
         .or_else(|| find_binary("rustc", cwd))?;
+    let etc = sysroot(&rustc, toolchain, cwd, Duration::from_secs(10)).await?.join("lib/rustlib/etc");
+    commands(&etc)
+}
+
+/// `rustc --print sysroot`, given up after `timeout`.
+async fn sysroot(rustc: &Path, toolchain: Option<&str>, cwd: &Path, timeout: Duration) -> Option<PathBuf> {
     let mut command = tokio::process::Command::new(rustc);
-    command.args(toolchain).args(["--print", "sysroot"]).current_dir(cwd).stdin(std::process::Stdio::null());
-    let out = tokio::time::timeout(Duration::from_secs(10), command.output()).await.ok()?.ok()?;
+    command
+        .args(toolchain)
+        .args(["--print", "sysroot"])
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(timeout, command.output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;
     }
-    let etc = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).join("lib/rustlib/etc");
-    commands(&etc)
+    Some(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
 /// The commands for the formatter files in `etc`, as one guarded `script` line.
@@ -72,6 +82,31 @@ fn py_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_probe_that_stalls_is_stopped_when_it_is_given_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (rustc, pid) = (dir.path().join("rustc"), dir.path().join("pid"));
+        std::fs::write(&rustc, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid.display())).unwrap();
+        std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(sysroot(&rustc, None, dir.path(), Duration::from_millis(500)).await, None);
+        let pid = std::fs::read_to_string(&pid).unwrap().trim().to_owned();
+        let alive = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')))
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let stopped = !alive();
+        if !stopped {
+            let _ = std::process::Command::new("kill").arg(&pid).status();
+        }
+        assert!(stopped, "the probe {pid} still runs");
+    }
 
     #[test]
     fn the_scripts_calls_are_listed_once() {

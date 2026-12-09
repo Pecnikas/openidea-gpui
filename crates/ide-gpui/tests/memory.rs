@@ -178,8 +178,68 @@ fn the_memory_tab_lists_classes_and_their_instances(cx: &mut TestAppContext) {
     );
     click(&mut rig, "mem-inst-0");
     assert_eq!(dbg.read_with(&rig.cx, |d, _| d.heap().instance_rows().len()), 2, "the row closes");
+
+    // Both rows open before either answer: the first answer moves the second row down.
+    let id = |n: &str| JvmField {
+        name: "id".into(),
+        value: JvmValue::Primitive { type_name: "int".into(), text: n.into() },
+    };
+    rig.cx.update(|_, cx| {
+        dbg.update(cx, |d, cx| {
+            d.toggle_instance(0, cx);
+            d.toggle_instance(1, cx);
+            d.fields_loaded(0, 0x10, Ok(JvmFieldsResult::Ready { fields: vec![id("7")] }), cx);
+            d.fields_loaded(1, 0x11, Ok(JvmFieldsResult::Ready { fields: vec![id("8")] }), cx);
+        })
+    });
+    let tree = dbg.read_with(&rig.cx, |d, _| d.heap().instance_rows());
+    let tree: Vec<(usize, &str, bool)> = tree.iter().map(|(d, _, v, _, o)| (*d, v.as_str(), *o)).collect();
+    assert_eq!(tree, [(0, "Order@10", true), (1, "7", false), (0, "Order@11", true), (1, "8", false)]);
+    click(&mut rig, "mem-inst-2");
+    click(&mut rig, "mem-inst-0");
     click(&mut rig, "mem-inst-close");
     assert!(dbg.read_with(&rig.cx, |d, _| d.heap().instances_title()).is_none());
+}
+
+#[gpui_kit::test]
+fn fields_of_two_instances_opened_together_land_under_their_own_rows(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = rig.project().join("Main.java");
+    std::fs::write(&file, "class Main {}\n").unwrap();
+    let dbg = jvm_session(&mut rig, &file);
+    let field = |text: &str| {
+        vec![JvmField { name: "id".into(), value: JvmValue::Primitive { type_name: "int".into(), text: text.into() } }]
+    };
+    rig.cx.update(|_, cx| {
+        dbg.update(cx, |d, cx| {
+            d.show_instances("shop.Order".into(), cx);
+            let instances = vec![object(0x10), object(0x11)];
+            let result = JvmInstancesResult::Ready { generation: 3, instances, truncated: false };
+            d.instances_loaded("shop.Order".into(), Ok(result), cx);
+            // Both open before either answer; the first answer pushes the second instance down.
+            d.toggle_instance(0, cx);
+            d.toggle_instance(1, cx);
+            d.fields_loaded(0, 0x10, Ok(JvmFieldsResult::Ready { fields: field("7") }), cx);
+            d.fields_loaded(1, 0x11, Ok(JvmFieldsResult::Ready { fields: field("8") }), cx);
+        })
+    });
+    for _ in 0..20 {
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let tree = dbg.read_with(&rig.cx, |d, _| d.heap().instance_rows());
+    let tree: Vec<(usize, &str, &str, bool, bool)> =
+        tree.iter().map(|(d, n, v, e, o)| (*d, n.as_str(), v.as_str(), *e, *o)).collect();
+    assert_eq!(
+        tree,
+        [
+            (0, "", "Order@10", true, true),
+            (1, "id", "7", false, false),
+            (0, "", "Order@11", true, true),
+            (1, "id", "8", false, false),
+        ]
+    );
 }
 
 const SLEEPER: &str = "package shop;

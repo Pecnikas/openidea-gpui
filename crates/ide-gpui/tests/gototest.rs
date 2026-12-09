@@ -140,3 +140,21 @@ fn reopen_closed_tab_moves_to_its_own_key(cx: &mut TestAppContext) {
     wait_active(&mut rig, &b);
     assert_eq!(active(&rig), Some(b));
 }
+
+#[gpui_kit::test]
+fn create_test_writes_nothing_through_a_test_root_that_leads_out_of_the_project(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("src/main/kotlin/shop/Foo.kt", b"package shop\n\nclass Foo\n")]);
+    let outside = rig.dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(rig.project().join("src/test")).unwrap();
+    std::os::unix::fs::symlink(&outside, rig.project().join("src/test/kotlin")).unwrap();
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    open(&mut rig, "src/main/kotlin/shop/Foo.kt");
+
+    let before = overlay.read_with(&rig.cx, |o, _| o.log().len());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+    rig.until("the refusal", |cx| overlay.read_with(cx, |o, _| o.log().len() > before));
+    let text = overlay.read_with(&rig.cx, |o, _| o.log().last().unwrap().text.clone());
+    assert!(text.starts_with("Cannot create the test"), "{text}");
+    assert!(!outside.join("shop").exists(), "nothing is written outside the project");
+}

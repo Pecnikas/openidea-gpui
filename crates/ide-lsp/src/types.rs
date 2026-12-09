@@ -610,6 +610,21 @@ pub struct ExtractInterfaceInfo {
     pub packages: Vec<String>,
 }
 
+/// An expression Introduce Parameter or Introduce Property starts from (Kotlin), and why either
+/// can't take it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KotlinIntroduceInfo {
+    pub expression: String,
+    /// Its type when the code tells it (a literal, a constructor call).
+    pub type_name: Option<String>,
+    pub function_name: String,
+    /// A name the new parameter or property could take.
+    pub suggested_name: String,
+    pub parameter_error: Option<String>,
+    pub property_error: Option<String>,
+}
+
 /// A refactoring checked by the server (Change Signature, Move, Extract Interface): problems to show, the edit when
 /// none is fatal, and the token that confirms going on despite warnings.
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]

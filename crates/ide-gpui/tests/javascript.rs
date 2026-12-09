@@ -174,20 +174,21 @@ fn click(rig: &mut Rig, id: &str, count: usize) {
     rig.cx.run_until_parked();
 }
 
-/// A double click on a test row opens its file at the declaration.
+/// A double click on a test row opens its file at the declaration: the file is the active one and the caret is on the
+/// line (the jump is deferred, so a file that is open already is waited for too).
 fn opens_at(rig: &mut Rig, row: &str, file: &str, line: u32) {
     click(rig, row, 2);
     let ws = rig.ws.clone();
     let file = file.to_owned();
-    rig.until("the test's file", |cx| {
-        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path.ends_with(&file)))
+    rig.until("the caret on the test's line", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.editors().read(cx).active().is_some_and(|v| {
+                let v = v.read(cx);
+                let s = v.state.read(cx);
+                v.path.ends_with(&file) && s.text().to_string()[..s.cursor()].matches('\n').count() as u32 == line - 1
+            })
+        })
     });
-    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
-    let caret = view.read_with(&rig.cx, |v, cx| {
-        let s = v.state.read(cx);
-        s.text().to_string()[..s.cursor()].matches('\n').count() as u32
-    });
-    assert_eq!(caret, line - 1, "the caret is on the test's line");
 }
 
 #[gpui_kit::test]
@@ -257,8 +258,8 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
     let r = run.clone();
     rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
     let config = run.read_with(&rig.cx, |r, _| r.tab_config(0).cloned().unwrap());
-    assert_eq!(config.args, ["test/pricing.spec.js", "--grep", "^pricing withTax rejects a negative rate$"]);
-    assert!(config.command.ends_with("node_modules/.bin/mocha"), "{}", config.command);
+    assert_eq!(config.command, "npx");
+    assert_eq!(config.args, ["mocha", "test/pricing.spec.js", "--grep", "^pricing withTax rejects a negative rate$"]);
     let panel = tree(&rig, &run, 0);
     let p = panel.clone();
     rig.until("the result", |cx| p.read_with(cx, |p, _| p.counts().passed == 1));
@@ -331,8 +332,7 @@ fn reformat_code_follows_the_projects_prettierrc_for_the_file_and_a_selection(cx
     let ws = rig.ws.clone();
     rig.until("Prettier's output", move |cx| {
         ws.read_with(cx, |w, cx| {
-            w.active_editor(cx)
-                .is_some_and(|v| v.read(cx).state.read(cx).text() == "const a = 'x'\nconst b = 'y'\n")
+            w.active_editor(cx).is_some_and(|v| v.read(cx).state.read(cx).text() == "const a = 'x'\nconst b = 'y'\n")
         })
     });
 

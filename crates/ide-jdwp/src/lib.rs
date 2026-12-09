@@ -11,5 +11,5 @@ pub use codec::{
     primitive_text,
 };
 pub use ids::{IdSizes, ReplyIds, Stop, dispose_body, object_ids, stop_of};
-pub use inspector::LinkInspector;
+pub use inspector::{Evaluated, FrameLine, HiddenStep, LinkInspector, StepDepth, StepThrough, smap_source};
 pub use link::{JdwpLink, LinkError, LinkOptions, LinkState, OWN_IDS};
