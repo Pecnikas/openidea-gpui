@@ -274,6 +274,8 @@ def pull_api(state, me, endpoint, method, fields):
         pr = next(p for p in state.get("pulls", []) if p["number"] == int(number))
         if pr.get("mergeable") == "CONFLICTING":
             fail("gh: Pull Request is not mergeable (HTTP 405)")
+        if fields.get("sha") and fields["sha"] != pr.get("headRefOid"):
+            fail("gh: Head branch was modified. Review and try the merge again. (HTTP 409)")
         pr["state"], pr["mergedAt"] = "MERGED", NOW
         state.setdefault("merges", []).append({"number": int(number), "method": fields.get("merge_method")})
         save(state)

@@ -5,6 +5,7 @@
 use ide_dap::LaunchConfig;
 use ide_run::RunConfig;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 
 fn is_absolute(p: &str) -> bool {
     let b = p.as_bytes();
@@ -97,6 +98,14 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
     (cargo, filters)
 }
 
+/// The value of `flag` in `args`, as `--flag value` or `--flag=value`.
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix(flag)? {
+        "" => args.get(i + 1).map(String::as_str),
+        rest => rest.strip_prefix('='),
+    })
+}
+
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
@@ -128,9 +137,12 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
-        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
-        let filter = match name {
-            Some(name) => json!({ "name": name, "kind": "bench" }),
+        // The harness of the target the arguments select; the library's without a selection.
+        let selected = ["bench", "bin", "test", "example"]
+            .into_iter()
+            .find_map(|kind| flag_value(rest, &format!("--{kind}")).map(|name| (kind, name)));
+        let filter = match selected {
+            Some((kind, name)) => json!({ "name": name, "kind": kind }),
             None => json!({ "kind": "lib" }),
         };
         harness.push("--bench".to_owned());
@@ -354,8 +366,49 @@ fn js_debug_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
             extra["runtimeArgs"] = json!(rc.args);
         }
     }
+    // A program compiled by tsc: js-debug looks for its source maps where the TypeScript project writes its output,
+    // which need not be below the working directory.
+    let script = out
+        .program
+        .clone()
+        .or_else(|| rc.args.iter().find(|a| !a.starts_with('-') && is_js_output(a)).map(|a| join(cwd, a)));
+    if let Some(out_dir) =
+        script.as_deref().filter(|s| is_js_output(s)).and_then(|s| ts_out_dir_of(Path::new(s), Path::new(cwd)))
+    {
+        let out_dir = out_dir.to_string_lossy().replace('\\', "/");
+        extra["sourceMaps"] = json!(true);
+        extra["outFiles"] = json!([format!("{out_dir}/**/*.(m|c|)js"), "!**/node_modules/**"]);
+    }
     out.extra_json = Some(extra.to_string());
     out
+}
+
+fn is_js_output(path: &str) -> bool {
+    [".js", ".mjs", ".cjs"].iter().any(|e| path.ends_with(e))
+}
+
+/// The `outDir` that holds `program`, of the nearest TypeScript project above the working directory `cwd` or above
+/// `program` itself.
+fn ts_out_dir_of(program: &Path, cwd: &Path) -> Option<std::path::PathBuf> {
+    let clean = |path: &Path| {
+        let mut out = std::path::PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                part => out.push(part),
+            }
+        }
+        out
+    };
+    let (program, cwd) = (clean(program), clean(cwd));
+    cwd.ancestors().chain(program.ancestors().skip(1)).find_map(|dir| {
+        let config = dir.join("tsconfig.json");
+        let out = config.is_file().then(|| ide_build::compile::ts_out_dir(&config)).flatten()?;
+        program.starts_with(&out).then_some(out)
+    })
 }
 
 const BOOL_FLAGS: [&str; 14] = [
@@ -547,13 +600,6 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     }
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
-    }
-    let p = &rc.extras.params;
-    if adapter == "delve"
-        && p.get("goKind").is_some_and(|k| k == "test")
-        && p.get("scope").is_some_and(|s| s == "file")
-    {
-        return unsupported("a single Go test file (debug its package, or a test from the gutter)");
     }
     None
 }
@@ -911,6 +957,16 @@ mod tests {
     }
 
     #[test]
+    fn a_benchmark_of_a_binary_or_an_equals_form_target_keeps_its_kind() {
+        let filter =
+            |args: &[&str]| extra(&launch(&rc("cargo", "cargo", args, Some("codelldb"))))["cargo"]["filter"].clone();
+        assert_eq!(filter(&["bench", "--bin", "worker"]), json!({ "name": "worker", "kind": "bin" }));
+        assert_eq!(filter(&["bench", "--bench=fib"]), json!({ "name": "fib", "kind": "bench" }));
+        assert_eq!(filter(&["bench", "--test=api"]), json!({ "name": "api", "kind": "test" }));
+        assert_eq!(filter(&["bench", "--lib"]), json!({ "kind": "lib" }));
+    }
+
+    #[test]
     fn native_programs_get_program_args_cwd_and_env() {
         let mut config = rc("shell", "./build/app", &["-v"], Some("codelldb"));
         config.cwd = Some(std::path::PathBuf::from("c").into());
@@ -1041,6 +1097,31 @@ mod tests {
     }
 
     #[test]
+    fn js_debug_finds_the_source_maps_where_tsc_writes_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        std::fs::create_dir_all(dir.path().join("pkg/src")).unwrap();
+        std::fs::write(
+            dir.path().join("pkg/tsconfig.json"),
+            "{\"compilerOptions\": {\"outDir\": \"../build/pkg\", // out\n}}",
+        )
+        .unwrap();
+        let mut node = rc("node", "node", &["../build/pkg/index.js"], Some("js-debug"));
+        node.cwd = Some(dir.path().join("pkg").into());
+        // The program is outside the working directory and the project folder: js-debug's default misses it.
+        let e = extra(&launch_config(&node, &root).unwrap());
+        assert_eq!(e["sourceMaps"], json!(true));
+        assert_eq!(e["outFiles"], json!([format!("{root}/build/pkg/**/*.(m|c|)js"), "!**/node_modules/**"]));
+        let mut flagged = rc("node", "node", &["--enable-source-maps", "../build/pkg/index.js"], Some("js-debug"));
+        flagged.cwd = node.cwd.clone();
+        assert_eq!(extra(&launch_config(&flagged, &root).unwrap())["outFiles"], e["outFiles"]);
+        // A .ts file runs as itself (type stripping, tsx): js-debug's defaults are right.
+        let mut ts = rc("node", "node", &["src/index.ts"], Some("js-debug"));
+        ts.cwd = node.cwd.clone();
+        assert!(extra(&launch_config(&ts, &root).unwrap()).get("outFiles").is_none());
+    }
+
+    #[test]
     fn deno_and_bun_cannot_be_debugged_with_a_reason() {
         let bun = launch_config(&rc("bun", "/bin/bun", &["run", "a.ts"], Some("js-debug")), "/p").unwrap_err();
         assert!(bun.contains("WebKit"), "{bun}");
@@ -1115,8 +1196,15 @@ mod tests {
             [("goKind", "test"), ("scope", "directory"), ("target", "./calc")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         let t = launch(&test);
         assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
-        test.extras.params.insert("scope".into(), "file".into());
-        assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+        // A test file is debugged in its package, the tests of the other files skipped (`ide-sdk` `apply_to_debug`).
+        let mut file = rc("go", "go", &["test", "-run", "^TestA$", "calc/calc_test.go"], Some("delve"));
+        file.extras.params = [("goKind", "test"), ("scope", "file"), ("target", "calc/calc_test.go")]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let f = launch_config(&file, "/p").unwrap();
+        assert_eq!((&extra(&f)["mode"], &extra(&f)["__goTargets"]), (&json!("test"), &json!(["calc/calc_test.go"])));
+        assert_eq!(f.args, ["-test.run", "^TestA$"]);
     }
 
     #[test]

@@ -495,7 +495,7 @@ impl DocView {
             chord: Default::default(),
             block: None,
             tab_size: indent.tab_size,
-            margin_column: Backend::hard_wrap_at(cx, &language_id),
+            margin_column: Backend::hard_wrap_of(&settings, &language_id),
             indent,
             format_indent,
             format_inputs: (known, info.editorconfig.clone(), detected),
@@ -1334,7 +1334,9 @@ impl DocView {
     pub(crate) fn reference(&self, cx: &App) -> String {
         let state = self.state.read(cx);
         let pos = lsp::pos_at(state.text(), state.cursor());
-        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(&self.backend.host, &self.backend.window, self.doc, pos) {
+        let text = state.text().to_string();
+        let host = &self.backend.host;
+        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
             return path;
         }
         let file = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
@@ -1410,6 +1412,46 @@ impl DocView {
             window,
             cx,
         );
+    }
+
+    /// What Run Context Configuration runs here: the test or suite on the caret's line, else the file's `main` or first
+    /// suite, else the file itself when it runs as a script (a TypeScript file).
+    pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
+        if !crate::targets::has_language(&self.path) {
+            return None;
+        }
+        let rel = self.root.as_ref().and_then(|r| self.path.strip_prefix(r).ok()).unwrap_or(&self.path);
+        let rel = rel.to_string_lossy();
+        let state = self.state.read(cx);
+        let text = state.text().to_string();
+        let found = crate::targets::find(&rel, &text);
+        let row = state.cursor_position().line;
+        let kinds = [crate::targets::Kind::Test, crate::targets::Kind::Suite];
+        let found_at = |kind| found.iter().find(|t| t.kind == kind);
+        let target = found
+            .iter()
+            .find(|t| t.row == row && kinds.contains(&t.kind))
+            .or_else(|| found_at(crate::targets::Kind::Main))
+            .or_else(|| found_at(crate::targets::Kind::Suite))
+            .cloned()
+            .or_else(|| crate::targets::script_in(&rel, &text));
+        if target.as_ref().is_some_and(|t| crate::targets::script(&t.name).is_some())
+            && let Some(dir) = crate::targets::script_dir(&self.path, &rel)
+        {
+            crate::targets::warm_node_version(dir);
+        }
+        target
+    }
+
+    /// Run or Debug [`Self::context_target`] as its play icon would.
+    pub fn run_context(&mut self, debug: bool, cx: &mut Context<Self>) {
+        let Some(target) = self.context_target(cx) else { return };
+        let Some(config) = crate::decor::target_config(self, target.row, &target, cx) else { return };
+        if debug && !crate::targets::can_debug(&target, &config) {
+            return;
+        }
+        let config = Box::new(config);
+        cx.emit(if debug { DocEvent::Debug(config) } else { DocEvent::Run(config) });
     }
 
     pub(crate) fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1864,9 +1906,14 @@ impl DocView {
         self.pump(cx);
     }
 
-    /// `go mod tidy` ran on `go_mod`: its banner goes away.
-    pub fn tidy_done(&mut self, go_mod: &Path, cx: &mut Context<Self>) {
-        if self.tidy_due && self.path == go_mod {
+    /// The saved revision of `go_mod` when this editor shows it, for [`Self::tidy_done`].
+    pub fn tidy_revision(&self, go_mod: &Path) -> Option<u64> {
+        (self.path == go_mod).then_some(self.edits_at_save)
+    }
+
+    /// `go mod tidy` succeeded on `go_mod` as saved at `revision`: its banner goes away, unless it was saved since.
+    pub fn tidy_done(&mut self, go_mod: &Path, revision: u64, cx: &mut Context<Self>) {
+        if self.tidy_due && self.path == go_mod && self.edits_at_save == revision {
             self.tidy_due = false;
             cx.notify();
         }
@@ -2453,8 +2500,13 @@ impl DocView {
             self.state.update(cx, |state, cx| {
                 state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
             });
-            self.margin_column = Backend::hard_wrap_at(cx, &self.language);
+            self.margin_column = Backend::hard_wrap_of(&settings, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
+            if let Some(provider) = self.provider.clone() {
+                // Hints already on screen follow the inlay options at once, not at the next edit.
+                let state = self.state.clone();
+                self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
+            }
             crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
             cx.notify();
         }
@@ -2470,6 +2522,29 @@ impl DocView {
             return self.watch_composition(window, cx);
         }
         self.apply_backend(event, window, cx);
+    }
+
+    /// The host detected another language for the document (File Types, Override File Type): the open
+    /// view takes its highlighting, indentation and margin, and keeps its text, caret and selection.
+    fn change_language(&mut self, language: String, cx: &mut Context<Self>) {
+        let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
+        // A large file opened without highlighting stays without it.
+        if !self.state.read(cx).language_name().is_empty() {
+            let grammar = crate::syntax::grammar_of(&self.backend.host, &language);
+            self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
+        }
+        self.format_inputs.0 = crate::indent::convention(&self.backend.host, &language);
+        let (known, editorconfig, detected) = &self.format_inputs;
+        self.format_indent = crate::indent::effective(&settings, &language, *known, editorconfig.as_ref(), None);
+        self.indent = crate::indent::effective(&settings, &language, *known, editorconfig.as_ref(), *detected);
+        let indent = self.indent;
+        self.state.update(cx, |state, cx| {
+            state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
+        });
+        self.tab_size = indent.tab_size;
+        self.margin_column = Backend::hard_wrap_of(&settings, &language);
+        self.language = language;
+        cx.notify();
     }
 
     /// Remembers the refactoring that just changed this file, and follows the host when it undoes or redoes it.
@@ -2604,6 +2679,11 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::DocDiskConflict { doc, deleted, .. }) if *doc == self.doc => {
                 self.conflict = Some(*deleted);
                 self.gone &= *deleted;
+            }
+            BackendEvent::Ide(IdeEvent::DocLanguage { doc, language, .. })
+                if *doc == self.doc && language.0 != self.language =>
+            {
+                self.change_language(language.0.clone(), cx);
             }
             BackendEvent::Ide(IdeEvent::DocEncoding { doc, encoding, line_ending, has_bom }) if *doc == self.doc => {
                 self.has_bom = *has_bom;
@@ -2759,12 +2839,16 @@ impl DocView {
         {
             self.save_wanted = false;
             self.reload_wanted = false;
+            // The next save asks for its actions on save afresh.
+            self.save_steps = None;
             cx.emit(DocEvent::SaveFailed(format!("{}: {failure}", self.name())));
             return;
         }
         if self.siblings_failed() && (self.save_wanted || self.reload_wanted) {
             self.save_wanted = false;
             self.reload_wanted = false;
+            // The next save asks for its actions on save afresh.
+            self.save_steps = None;
             cx.emit(DocEvent::SaveFailed(format!("{}: the other view's text did not reach the host", self.name())));
             return;
         }
@@ -2778,12 +2862,20 @@ impl DocView {
                 BackendEvent::Reloaded { doc, result }
             });
         } else if self.save_wanted {
-            // Tools › Actions on Save: Optimize Imports, then Reformat Code, each on the text the last one left.
+            // Tools › Actions on Save: Optimize Imports, Code Cleanup, then Reformat Code, each on the text the last
+            // one left.
             let (host, window) = (&self.backend.host, &self.backend.window);
+            let script = is_script_language(&self.language);
             let steps = self.save_steps.get_or_insert_with(|| {
                 let settings = ide_host::ops::project::settings_get(host, window);
+                let imports = settings.actions_on_save.optimize_imports;
+                let cleanup = settings.actions_on_save.cleanup;
                 let wanted = [
-                    (SaveStep::OptimizeImports, settings.actions_on_save.optimize_imports),
+                    (SaveStep::Source("source.removeUnusedImports", 0), imports && script),
+                    (SaveStep::OptimizeImports, imports),
+                    // `source.fixAll` of each server in turn: vtsls, then ESLint.
+                    (SaveStep::Source("source.fixAll", 0), cleanup),
+                    (SaveStep::Source("source.fixAll", 1), cleanup),
                     (SaveStep::Reformat, settings.editor.format_on_save),
                 ];
                 wanted.into_iter().filter(|(_, on)| *on && !self.read_only).map(|(step, _)| step).collect()
@@ -3013,6 +3105,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::RunContext, _, cx| this.run_context(false, cx)))
+            .on_action(cx.listener(|this, _: &crate::menus::DebugContext, _, cx| this.run_context(true, cx)))
             .on_action(
                 cx.listener(|this, _: &crate::templates::InsertLiveTemplate, w, cx| this.insert_live_template(w, cx)),
             )
@@ -3248,7 +3342,58 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SaveStep {
     OptimizeImports,
+    /// The first source action of this kind (or below it) of the n-th server that offers one.
+    Source(&'static str, usize),
     Reformat,
+}
+
+/// TypeScript and JavaScript: their Optimize Imports removes unused imports first, as the web version does.
+pub(crate) fn is_script_language(language: &str) -> bool {
+    matches!(language, "typescript" | "typescriptreact" | "javascript" | "javascriptreact")
+}
+
+/// The edits of `action` to the file `path`, resolved first when the server leaves them to `codeAction/resolve`.
+async fn action_edits(
+    host: &ide_host::Host,
+    window: &str,
+    doc: DocId,
+    path: &Path,
+    action: Option<ide_lsp::types::CodeAction>,
+) -> ide_core::IdeResult<Vec<ide_core::TextEdit>> {
+    let edit = match action {
+        Some(a) if a.edit.is_none() => ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, a).await?.edit,
+        a => a.and_then(|a| a.edit),
+    };
+    Ok(edit
+        .into_iter()
+        .flat_map(|e| e.files)
+        .filter_map(|f| match f {
+            FileEdit::Edit { path: p, edits, .. } if p == path => Some(edits),
+            _ => None,
+        })
+        .flatten()
+        .collect())
+}
+
+/// The first enabled action of kind `kind` or below of the `nth` server (in answer order) that offers one.
+pub(crate) fn nth_server_action(
+    found: Vec<ide_lsp::types::CodeAction>,
+    kind: &str,
+    nth: usize,
+) -> Option<ide_lsp::types::CodeAction> {
+    let below = format!("{kind}.");
+    let mut servers = Vec::new();
+    found
+        .into_iter()
+        .filter(|a| {
+            a.disabled_reason.is_none() && a.kind.as_deref().is_some_and(|k| k == kind || k.starts_with(&below))
+        })
+        .find(|a| {
+            if !servers.contains(&a.server) {
+                servers.push(a.server);
+            }
+            servers.len() == nth + 1 && servers[nth] == a.server
+        })
 }
 
 /// The first enabled action of kind `source.organizeImports` or below; servers may answer with other kinds too.
@@ -3277,21 +3422,14 @@ async fn save_step(
             let found =
                 ide_host::ops::lsp::lsp_code_actions(host, window, doc, ide_core::Range { start: at, end: at }, kinds)
                     .await?;
-            let edit = match organize_imports_action(found) {
-                Some(a) if a.edit.is_none() => {
-                    ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, a).await?.edit
-                }
-                a => a.and_then(|a| a.edit),
-            };
-            Ok(edit
-                .into_iter()
-                .flat_map(|e| e.files)
-                .filter_map(|f| match f {
-                    FileEdit::Edit { path: p, edits, .. } if p == path => Some(edits),
-                    _ => None,
-                })
-                .flatten()
-                .collect())
+            action_edits(host, window, doc, &path, organize_imports_action(found)).await
+        }
+        SaveStep::Source(kind, nth) => {
+            let path = ops::doc::doc_snapshot(host, window, doc).await?.path;
+            let at = Pos::new(0, 0);
+            let range = ide_core::Range { start: at, end: at };
+            let found = ide_host::ops::lsp::lsp_code_actions(host, window, doc, range, vec![kind.to_owned()]).await?;
+            action_edits(host, window, doc, &path, nth_server_action(found, kind, nth)).await
         }
         SaveStep::Reformat => {
             let options = ide_lsp::types::FormatOptions {
@@ -3319,22 +3457,25 @@ fn apply_text_edits(
         })
         .collect();
     ranges.sort_by_key(|(r, _)| r.start);
-    let shift = |at: usize| -> usize {
-        let mut out = at as isize;
-        for (r, text) in &ranges {
-            if r.end <= at {
-                out += text.len() as isize - r.len() as isize;
-            } else if r.start < at {
-                out = r.start as isize + text.len() as isize;
-            }
-        }
-        out.max(0) as usize
-    };
     let sels: Vec<crate::actions::Sel> = crate::actions::selections(state)
         .into_iter()
-        .map(|s| crate::actions::Sel { anchor: shift(s.anchor), head: shift(s.head) })
+        .map(|s| crate::actions::Sel { anchor: shift_through(&ranges, s.anchor), head: shift_through(&ranges, s.head) })
         .collect();
     crate::actions::apply(state, crate::actions::Out { edits: ranges, sels }, window, cx);
+}
+
+/// Where `at` lands once `ranges` (sorted, in the text before them) are applied: moved by the edits before it,
+/// at the end of the new text of an edit around it.
+fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
+    let mut delta = 0isize;
+    for (r, text) in ranges {
+        if r.end <= at {
+            delta += text.len() as isize - r.len() as isize;
+        } else if r.start < at {
+            return (r.start as isize + delta + text.len() as isize).max(0) as usize;
+        }
+    }
+    (at as isize + delta).max(0) as usize
 }
 
 /// Applies formatter edits computed for document `version`; refused when the text moved on since.
@@ -3365,9 +3506,19 @@ fn same_prefix(now: &str, asked: &str, len: usize) -> bool {
 
 #[cfg(test)]
 mod format_tests {
-    use super::{formatted_lines, organize_imports_action, same_prefix};
+    use super::{formatted_lines, nth_server_action, organize_imports_action, same_prefix, shift_through};
     use core::prelude::v1::test;
     use ide_core::{Pos, Range, TextEdit};
+
+    #[test]
+    fn a_caret_inside_a_formatted_range_counts_the_edits_before_it() {
+        let edits = [(0..0, "x".to_owned()), (10..20, "abc".to_owned())];
+        assert_eq!(shift_through(&edits, 15), 14);
+        assert_eq!(shift_through(&edits, 5), 6);
+        assert_eq!(shift_through(&edits, 25), 19);
+        assert_eq!(shift_through(&edits, 10), 11);
+        assert_eq!(shift_through(&[(2..8, String::new())], 5), 2);
+    }
 
     #[test]
     fn late_edits_survive_typing_after_the_insertion_only() {
@@ -3386,6 +3537,29 @@ mod format_tests {
             "edit": null, "command": null, "data": null, "server": 0
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn cleanup_on_save_takes_the_fix_all_of_each_server_in_turn() {
+        let on = |title: &str, kind: &str, server: u32, disabled: Option<&str>| {
+            let mut a = action(title, kind, disabled);
+            a.server = ide_core::ServerId(server);
+            a
+        };
+        let found = || {
+            vec![
+                on("Off", "source.fixAll.ts", 3, Some("no")),
+                on("Sort", "source.organizeImports", 3, None),
+                on("Fix all (ts)", "source.fixAll.ts", 3, None),
+                on("Fix all (ts) again", "source.fixAll", 3, None),
+                on("Fix all ESLint", "source.fixAll.eslint", 7, None),
+            ]
+        };
+        let title = |nth| nth_server_action(found(), "source.fixAll", nth).map(|a| a.title);
+        assert_eq!(title(0).as_deref(), Some("Fix all (ts)"));
+        assert_eq!(title(1).as_deref(), Some("Fix all ESLint"));
+        assert_eq!(title(2), None);
+        assert!(nth_server_action(found(), "source.fixAllX", 0).is_none());
     }
 
     #[test]
@@ -3754,11 +3928,16 @@ impl EditorArea {
         }
     }
 
+    pub fn requirements(&self) -> &Entity<crate::requirements::Requirements> {
+        &self.services.requirements
+    }
+
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.update(cx, |v, _| v.root = root.clone());
         }
         self.root = root;
+        self.services.requirements.update(cx, |r, cx| r.project_changed(cx));
     }
 
     /// Every open document once.
@@ -5351,13 +5530,21 @@ impl EditorArea {
         let Some((scopes, colors)) = crate::filecolor::with_own(&settings, &rel, color) else { return };
         let (scopes, colors) = (serde_json::to_string(&scopes), serde_json::to_string(&colors));
         let (Ok(scopes), Ok(colors)) = (scopes, colors) else { return };
-        backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Project;
-                ide_host::ops::project::settings_set(&host, &w, Project, "scopes".into(), scopes)?;
-                ide_host::ops::project::settings_set(&host, &w, Project, "fileColors".into(), colors)
-            })
-            .detach();
+        let task = backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Project;
+            ide_host::ops::project::settings_set(&host, &w, Project, "scopes".into(), scopes)?;
+            ide_host::ops::project::settings_set(&host, &w, Project, "fileColors".into(), colors)
+        });
+        cx.spawn(async move |_, cx| {
+            if task.await.is_ok() {
+                // The tab and the project view take the new colour.
+                cx.update(|cx| {
+                    crate::filecolor::invalidate(&backend.window, cx);
+                    cx.refresh_windows();
+                });
+            }
+        })
+        .detach();
     }
 
     fn focus_tab(&mut self, gid: usize, view: &Entity<DocView>, cx: &mut Context<Self>) {
@@ -5437,6 +5624,7 @@ impl EditorArea {
     ) -> AnyElement {
         let p = *theme::palette(cx);
         let (status, errors) = self.mark(view, cx);
+        let colors = crate::filecolor::resolver(&self.services.backend, cx);
         let v = view.read(cx);
         let dirty = v.is_dirty();
         let name = v.name();
@@ -5475,6 +5663,7 @@ impl EditorArea {
             .rounded(metrics::TAB_RADIUS)
             .cursor_pointer()
             .border_1()
+            .when_some(colors.tint(&v.path, crate::filecolor::Place::EditorTabs, p.island), |d, tint| d.bg(tint))
             .when(active, |d| d.bg(p.tab_selected).border_color(p.tab_selected_border).text_color(p.fg_strong))
             .when(!active, |d| {
                 d.border_color(gpui_kit::transparent_black()).text_color(p.fg_secondary).hover(|d| d.bg(p.tab_hover))

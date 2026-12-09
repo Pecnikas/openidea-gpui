@@ -11,7 +11,9 @@ mod files;
 mod go;
 mod java;
 mod rust;
+pub mod templates;
 mod tools;
+mod typescript;
 mod vcs;
 
 use super::{Draft, Registry};
@@ -36,18 +38,25 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     }
     cx.set_global(Loaded);
     super::on_applied(cx, |_, _, cx| super::keymap::sync(cx));
+    super::on_applied(cx, |keys, _, cx| {
+        if keys.iter().any(|k| k == "languages.java.addedJdks") {
+            forget_detected(SdkKind::Jdk, cx);
+        }
+    });
     let mut builtins = Vec::new();
     builtins.extend(appearance::pages(cx));
     builtins.push(super::keymap::page());
     builtins.extend(editor::pages(cx));
     builtins.extend(code_style::pages());
     builtins.extend(files::pages());
+    builtins.extend(templates::pages());
     builtins.extend(vcs::pages());
     builtins.extend(build::pages());
     builtins.extend(cmake::pages());
     builtins.extend(java::pages());
     builtins.extend(rust::pages());
     builtins.extend(go::pages());
+    builtins.extend(typescript::pages());
     builtins.extend(tools::pages());
     let registry = cx.default_global::<Registry>();
     for page in builtins {
@@ -68,22 +77,30 @@ pub(crate) fn font_families(cx: &App, current: &[&str]) -> Vec<(gpui_kit::Shared
 
 /// The SDKs found on this machine, by kind; detection runs once, off the UI thread.
 #[derive(Default)]
-struct Detected(Vec<(SdkKind, Option<Vec<Sdk>>)>);
+struct Detected {
+    /// Kind, the detection that fills it, and its SDKs once found.
+    entries: Vec<(SdkKind, u64, Option<Vec<Sdk>>)>,
+    next: u64,
+}
 
 impl Global for Detected {}
 
 /// The detected SDKs of `kind`: `None` while the first detection runs (and starts it).
 fn detected(kind: SdkKind, root: Option<std::path::PathBuf>, cx: &mut App) -> Option<Vec<Sdk>> {
     let cache = cx.default_global::<Detected>();
-    if let Some((_, list)) = cache.0.iter().find(|(k, _)| *k == kind) {
+    if let Some((_, _, list)) = cache.entries.iter().find(|(k, _, _)| *k == kind) {
         return list.clone();
     }
-    cache.0.push((kind, None));
+    cache.next += 1;
+    let run = cache.next;
+    cache.entries.push((kind, run, None));
     cx.spawn(async move |cx| {
         let sdks = cx.background_executor().spawn(async move { ide_sdk::detect(kind, root.as_deref()) }).await;
         cx.update(|cx| {
-            if let Some(entry) = cx.default_global::<Detected>().0.iter_mut().find(|(k, _)| *k == kind) {
-                entry.1 = Some(sdks);
+            // A detection started before the SDKs were forgotten does not fill the new slot.
+            let cache = cx.default_global::<Detected>();
+            if let Some(entry) = cache.entries.iter_mut().find(|(k, r, _)| *k == kind && *r == run) {
+                entry.2 = Some(sdks);
             }
             cx.refresh_windows();
         });
@@ -142,8 +159,14 @@ pub(super) fn sdk_picker(
     })
 }
 
+/// Drops the detected SDKs of `kind`: the next picker detects them again (a JDK was added from disk).
+pub(crate) fn forget_detected(kind: SdkKind, cx: &mut App) {
+    cx.default_global::<Detected>().entries.retain(|(k, _, _)| *k != kind);
+    cx.refresh_windows();
+}
+
 fn sdks_pending(kind: SdkKind, cx: &App) -> bool {
-    cx.try_global::<Detected>().is_some_and(|d| d.0.iter().any(|(k, list)| *k == kind && list.is_none()))
+    cx.try_global::<Detected>().is_some_and(|d| d.entries.iter().any(|(k, _, list)| *k == kind && list.is_none()))
 }
 
 fn sdk_label(sdk: &Sdk) -> String {

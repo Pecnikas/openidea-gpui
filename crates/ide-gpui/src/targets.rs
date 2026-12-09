@@ -18,6 +18,8 @@ pub enum Kind {
     Doctest,
     /// Go: a `//go:generate` directive; its name is the directive's source line.
     Generate,
+    /// Docker Compose: `docker compose up` of the service `name`, or of every service when `name` is empty.
+    Compose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -316,7 +318,7 @@ fn indent_of(line: &str) -> usize {
 fn js_is_test_file(rel: &str) -> bool {
     let rel = rel.replace('\\', "/");
     let name = rel.rsplit('/').next().unwrap_or(&rel);
-    let stem = ["test", "spec", "cy"].iter().any(|k| {
+    let stem = ["test", "spec", "cy", "test-d", "spec-d"].iter().any(|k| {
         name.split('.').rev().nth(1) == Some(*k)
             && matches!(name.rsplit('.').next(), Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"))
     });
@@ -1156,7 +1158,7 @@ pub fn single_file_config(file: &Path, rel: &str) -> Option<RunConfig> {
 /// Whether run icons are looked for in files like `path`; also scripts without an extension in `bin/` or `exe/`
 /// (a Ruby shebang gives them a Run icon).
 pub fn has_language(path: &Path) -> bool {
-    if is_rake_file(&path.to_string_lossy()) || is_native(path) {
+    if is_rake_file(&path.to_string_lossy()) || is_native(path) || crate::compose::is_yaml(path) {
         return true;
     }
     if path.extension().is_none() {
@@ -1201,13 +1203,33 @@ fn http(text: &str) -> Vec<Target> {
         .collect()
 }
 
+/// Compose Up on `services:` and on each service of a Docker Compose file.
+fn compose(rel: &str, text: &str) -> Vec<Target> {
+    if !crate::compose::is_compose(Path::new(rel), text) {
+        return Vec::new();
+    }
+    crate::compose::targets(text)
+        .into_iter()
+        .map(|t| Target { row: t.row, kind: Kind::Compose, name: t.service.unwrap_or_default(), path: Vec::new() })
+        .collect()
+}
+
+/// `rel` with `/` separators: the layouts targets are found by are written with them, also on Windows.
+fn slashes(rel: &str) -> std::borrow::Cow<'_, str> {
+    if rel.contains('\\') { rel.replace('\\', "/").into() } else { rel.into() }
+}
+
 /// The targets of `text`, a file at `rel` (relative to the project); empty for languages without any.
 pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if text.len() > MAX_SCAN {
         return Vec::new();
     }
+    let rel = &*slashes(rel);
     if is_rake_file(rel) {
         return rake(text);
+    }
+    if crate::compose::is_yaml(Path::new(rel)) {
+        return compose(rel, text);
     }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel),
@@ -1249,6 +1271,7 @@ pub fn label(t: &Target) -> String {
         Kind::Main if is_script(t) || is_rake_target(t) || t.name != "main" => t.name.clone(),
         Kind::Main => "main".into(),
         Kind::Generate => "go generate".into(),
+        Kind::Compose if t.name.is_empty() => "All Services".into(),
         _ => t.name.clone(),
     }
 }
@@ -1266,20 +1289,34 @@ pub fn title(t: &Target) -> String {
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
+        Kind::Compose => crate::compose::title(Some(t.name.as_str()).filter(|n| !n.is_empty())),
     }
 }
 
-/// A TypeScript file that is not a test or a declaration file runs as a script (`Run 'index.ts'`).
+/// A TypeScript file that is not a test or a declaration file runs as a script (`Run 'index.ts'`). A `.tsx` file
+/// counts by its name here; [`script_in`] also asks that it has no JSX.
 pub fn script(rel: &str) -> Option<Target> {
     let name = Path::new(rel).file_name()?.to_str()?;
     let ext = Path::new(rel).extension()?.to_str()?;
     let declaration = [".d.ts", ".d.mts", ".d.cts"].iter().any(|d| name.ends_with(d));
-    (matches!(ext, "ts" | "mts" | "cts") && !declaration && !js_is_test_file(rel)).then(|| Target {
+    (matches!(ext, "ts" | "mts" | "cts" | "tsx") && !declaration && !js_is_test_file(rel)).then(|| Target {
         row: 0,
         kind: Kind::Main,
         name: name.to_owned(),
         path: Vec::new(),
     })
+}
+
+/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX.
+pub fn script_in(rel: &str, text: &str) -> Option<Target> {
+    script(rel).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
+}
+
+/// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
+/// Type arguments (`Array<T>`) and comparisons have none of these.
+pub fn has_jsx(text: &str) -> bool {
+    static JSX: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"</[A-Za-z>]|/>|<>").unwrap());
+    text.lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| JSX.is_match(l))
 }
 
 fn is_script(t: &Target) -> bool {
@@ -1429,7 +1466,8 @@ pub fn script_config(target: &Target, file: &Path, rel: &str, text: Option<&str>
         }
     };
     let bin = |name: &str| ide_run::wrap::node_bin(name, package, root);
-    let node = node_version_of(package).flatten();
+    // Node's type stripping does not take `.tsx` files.
+    let node = node_version_of(package).flatten().filter(|_| !rel.ends_with(".tsx"));
     let (command, args) = match ts_runtime(node.as_deref(), needs_transform(text), bin("tsx"), bin("ts-node")) {
         TsRuntime::Node => ("node".to_owned(), vec![arg]),
         TsRuntime::NodeFlag => ("node".to_owned(), vec!["--experimental-strip-types".to_owned(), arg]),
@@ -1452,10 +1490,90 @@ pub fn script_config(target: &Target, file: &Path, rel: &str, text: Option<&str>
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsTestRunner {
+    Vitest,
+    Jest,
+}
+
+/// The test runner a package declares: its dependencies, a `jest` key or the runner's config file (Vitest also reads
+/// `vite.config.*`).
+fn package_runner(dir: &Path) -> Option<JsTestRunner> {
+    let json: serde_json::Value =
+        std::fs::read_to_string(dir.join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok())?;
+    let depends = |name: &str| ["dependencies", "devDependencies"].iter().any(|d| json[d].get(name).is_some());
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    let config = |prefix: &str| names.iter().any(|n| n.starts_with(prefix));
+    if depends("vitest") || config("vitest.config.") || config("vitest.workspace.") {
+        Some(JsTestRunner::Vitest)
+    } else if depends("jest") || json.get("jest").is_some() || config("jest.config.") {
+        Some(JsTestRunner::Jest)
+    } else if config("vite.config.") && dir.ancestors().any(|d| d.join("node_modules/.bin/vitest").is_file()) {
+        Some(JsTestRunner::Vitest)
+    } else {
+        None
+    }
+}
+
+/// Where a JS/TS test runs and with what: the nearest package above it (inside the project) that has a test runner,
+/// else the nearest package, else the project; the runner the package declares, else Vitest when one is installed
+/// above the file, else Jest (web `testConfigFor`, per workspace member).
+pub fn js_test_package(file: &Path, rel: &str) -> Option<(PathBuf, JsTestRunner)> {
+    let depth = Path::new(rel).components().count();
+    let above: Vec<&Path> = if Path::new(rel).is_absolute() {
+        file.ancestors().skip(1).collect()
+    } else {
+        file.ancestors().skip(1).take(depth).collect()
+    };
+    let packages = above.iter().filter(|d| d.join("package.json").is_file());
+    if let Some((dir, runner)) = packages.clone().find_map(|d| Some((*d, package_runner(d)?))) {
+        return Some((dir.to_path_buf(), runner));
+    }
+    let dir = packages.copied().next().or(above.last().copied())?;
+    let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").is_file());
+    Some((dir.to_path_buf(), if vitest { JsTestRunner::Vitest } else { JsTestRunner::Jest }))
+}
+
+/// A Vitest or Jest test, suite or file, run from its package folder with the path relative to it; Vitest type test
+/// files (`*.test-d.ts`) run with `--typecheck`. Debugged with js-debug, which attaches to the runner's workers.
+fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    let (dir, runner) = js_test_package(file, rel)?;
+    let path = file.strip_prefix(&dir).ok()?.to_string_lossy().replace('\\', "/");
+    let name = file.file_name()?.to_string_lossy();
+    let typecheck = name.contains(".test-d.") || name.contains(".spec-d.");
+    let mut args = match runner {
+        JsTestRunner::Vitest => vec!["vitest".to_owned(), "run".into()],
+        JsTestRunner::Jest => vec!["jest".to_owned()],
+    };
+    if runner == JsTestRunner::Vitest && typecheck {
+        args.push("--typecheck".into());
+    }
+    args.push(path);
+    if target.kind == Kind::Test {
+        args.extend(["-t".into(), target.path.join(" ")]);
+    }
+    Some(RunConfig {
+        id: format!("gutter:{rel}:{}", target.name),
+        name: format!("Test {}", target.name),
+        kind: "node".into(),
+        command: "npx".into(),
+        args,
+        cwd: Some(dir.into()),
+        env: Default::default(),
+        detected: false,
+        is_test: true,
+        debug_adapter: Some("js-debug".into()),
+        allow_parallel: false,
+        extras: Default::default(),
+    })
+}
+
 /// Whether the target can be debugged: rustdoc builds and runs a doctest itself, and `go generate` runs commands, without
 /// an executable to debug.
 pub fn debuggable(t: &Target) -> bool {
-    !matches!(t.kind, Kind::Doctest | Kind::Generate)
+    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose)
 }
 
 /// Whether the gutter offers Debug: the target has an executable and `config` names a debugger or runs on the JVM agent.
@@ -1527,13 +1645,9 @@ pub fn takes_cargo_options(config: &RunConfig) -> bool {
 
 /// `config` with the Cargo tool window's choices: the chosen `package/feature`s of the packages it selects added to
 /// its `--features` (unless it has `--all-features`), and `--release` for the release profile when it names no
-/// profile. `root_package` is the package a command without `-p` selects; `None` for a virtual workspace.
-pub fn with_cargo_options(
-    mut config: RunConfig,
-    features: &[String],
-    profile: &str,
-    root_package: Option<&str>,
-) -> RunConfig {
+/// profile. `defaults` are the packages a command without `-p` selects (the root package, or the workspace's
+/// `default-members`); none for every member.
+pub fn with_cargo_options(mut config: RunConfig, features: &[String], profile: &str, defaults: &[String]) -> RunConfig {
     let at = usize::from(config.args.first().is_some_and(|a| a.starts_with('+')));
     let Some(sub) = config.args.get(at).cloned() else { return config };
     let mut insert = at + 1;
@@ -1558,7 +1672,7 @@ pub fn with_cargo_options(
             })
         })
     };
-    let mut packages: Vec<&str> = own
+    let mut specs: Vec<&str> = own
         .iter()
         .enumerate()
         .filter_map(|(i, a)| match a.as_str() {
@@ -1567,15 +1681,16 @@ pub fn with_cargo_options(
         })
         .collect();
     let workspace = own.iter().any(|a| a == "--workspace" || a == "--all");
-    if packages.is_empty() && !workspace {
-        packages.extend(root_package);
+    if specs.is_empty() && !workspace {
+        specs.extend(defaults.iter().map(String::as_str));
     }
     // Nothing named but `--workspace`, or a virtual workspace: every member is selected.
-    let mut chosen: Vec<String> = if packages.is_empty() {
-        ide_sdk::cargo::features_for(features, None)
-    } else {
-        packages.iter().flat_map(|p| ide_sdk::cargo::features_for(features, Some(p))).collect()
-    };
+    let owner = |f: &String| f.split_once('/').map(|(owner, _)| owner.to_owned());
+    let mut chosen: Vec<String> = features
+        .iter()
+        .filter(|f| owner(f).is_some_and(|o| specs.is_empty() || specs.iter().any(|s| package_spec_matches(s, &o))))
+        .cloned()
+        .collect();
     chosen.dedup();
     let excluded: Vec<&str> = own
         .iter()
@@ -1585,7 +1700,7 @@ pub fn with_cargo_options(
             _ => a.strip_prefix("--exclude="),
         })
         .collect();
-    chosen.retain(|f| f.split_once('/').is_none_or(|(owner, _)| !excluded.contains(&owner)));
+    chosen.retain(|f| owner(f).is_none_or(|o| !excluded.iter().any(|s| package_spec_matches(s, &o))));
     if !chosen.is_empty() && !own.iter().any(|a| a == "--all-features") {
         match flag_value(&["--features", "-F"]) {
             Some((i, given)) => {
@@ -1626,8 +1741,35 @@ pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, wind
     }
     let rust = ide_host::ops::project::settings_get(host, window).languages.rust;
     let root = host.project(window).ok().map(|p| p.root.clone());
-    let package = root.as_deref().and_then(root_package);
-    with_cargo_options(config, &rust.features, &rust.profile, package.as_deref())
+    let defaults = root.as_deref().map(default_packages).unwrap_or_default();
+    with_cargo_options(config, &rust.features, &rust.profile, &defaults)
+}
+
+/// Whether the package spec `spec` of `-p` / `--exclude` (`name`, `name@version`, a glob of names) names `package`.
+fn package_spec_matches(spec: &str, package: &str) -> bool {
+    let name = spec.split_once('@').map_or(spec, |(name, _)| name);
+    fn glob(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, _) => s.is_empty(),
+            (Some(b'*'), _) => glob(&p[1..], s) || (!s.is_empty() && glob(p, &s[1..])),
+            (Some(b'?'), Some(_)) => glob(&p[1..], &s[1..]),
+            (Some(a), Some(b)) => a == b && glob(&p[1..], &s[1..]),
+            (Some(_), None) => false,
+        }
+    }
+    glob(name.as_bytes(), package.as_bytes())
+}
+
+/// The packages a cargo command without `-p` or `--workspace` selects in the project at `root`: the workspace's
+/// `default-members`, else the root package; none for a virtual workspace, which selects every member.
+pub fn default_packages(root: &Path) -> Vec<String> {
+    let manifest: Option<toml::Value> =
+        std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str(&t).ok());
+    let members = manifest.as_ref().and_then(|m| m.get("workspace")?.get("default-members")?.as_array().cloned());
+    match members {
+        Some(members) => members.iter().filter_map(|m| root_package(&root.join(m.as_str()?))).collect(),
+        None => root_package(root).into_iter().collect(),
+    }
 }
 
 /// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
@@ -1650,8 +1792,17 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 /// [`config`] where a Python file's classification, and what a TypeScript script needs to run, read `text` (the open
 /// buffer) instead of the saved file.
 pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
+    let rel = &*slashes(rel);
     if target.kind == Kind::Generate {
-        return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
+        let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
+        let directives = match text.or(saved.as_deref()) {
+            Some(text) => crate::golang::directive_run(text, target.row as usize, &target.name)?,
+            None => vec![target.name.as_str()],
+        };
+        return crate::golang::generate(file, crate::golang::Scope::File, &directives);
+    }
+    if target.kind == Kind::Compose {
+        return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
     let dir = file.parent()?;
     if rel.ends_with(".swift") {
@@ -1683,7 +1834,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http => return None,
+                Kind::Http | Kind::Compose => return None,
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
                     if let Some(bench) = bench_target(rel) {
@@ -1711,17 +1862,8 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 let text = text.map_or_else(|| std::fs::read_to_string(file).unwrap_or_default(), str::to_owned);
                 return crate::python::target_config(target, file, rel, &text);
             }
-            "ts" | "mts" | "cts" if is_script(target) => return script_config(target, file, rel, text),
-            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => {
-                let vitest = file.ancestors().any(|d| d.join("node_modules/.bin/vitest").exists());
-                let mut args = vec![if vitest { "vitest" } else { "jest" }.to_owned()];
-                args.extend(vitest.then(|| "run".to_owned()));
-                args.push(rel.to_owned());
-                if target.kind == Kind::Test {
-                    args.extend(["-t".into(), target.path.join(" ")]);
-                }
-                ("node", "npx", args, true, None)
-            }
+            "ts" | "mts" | "cts" | "tsx" if is_script(target) => return script_config(target, file, rel, text),
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" => return js_test_config(target, file, rel),
             "php" => {
                 let mut args = vec!["vendor/bin/phpunit".to_owned(), rel.to_owned()];
                 if target.kind == Kind::Test {
@@ -1848,7 +1990,7 @@ mod tests {
         let t = script("src/index.ts").unwrap();
         assert_eq!((t.kind, t.name.as_str(), title(&t).as_str()), (Kind::Main, "index.ts", "Run 'index.ts'"));
         assert!(script("src/a.mts").is_some() && script("src/a.cts").is_some());
-        for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.tsx", "src/a.js", "src/a.rs"] {
+        for no in ["src/a.d.ts", "src/a.test.ts", "src/__tests__/a.ts", "src/a.test.tsx", "src/a.js", "src/a.rs"] {
             assert!(script(no).is_none(), "{no}");
         }
         // The tree hands Windows paths over as they are.
@@ -1945,6 +2087,84 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(probe_version(sleep, dir.path(), std::time::Duration::from_millis(200)), None);
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_tsx_file_runs_as_a_script_only_without_jsx_and_never_with_node_stripping() {
+        assert!(has_jsx("export const A = () => <div>{1}</div>;"));
+        assert!(has_jsx("return <Card title=\"x\" />;"));
+        assert!(has_jsx("return <>{a}</>;"));
+        assert!(!has_jsx("const xs: Array<number> = [];\nif (a < b && c > d) {}\n// </div>\n"));
+        assert_eq!(script_in("src/cli.tsx", "console.log(1 as number);\n").map(|t| t.name), Some("cli.tsx".into()));
+        assert!(script_in("src/App.tsx", "export const A = () => <div />;\n").is_none());
+        assert!(script_in("src/a.test.tsx", "console.log(1);\n").is_none());
+        assert!(script_in("src/a.d.ts", "").is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let file = dir.path().join("src/cli.tsx");
+        std::fs::write(&file, "").unwrap();
+        let target = script("src/cli.tsx").unwrap();
+        let c = config(&target, &file, "src/cli.tsx").unwrap();
+        assert_eq!((c.command.as_str(), c.args.clone()), ("npx", vec!["tsx".to_owned(), "src/cli.tsx".into()]));
+        let tsx = dir.path().join("node_modules/.bin/tsx");
+        std::fs::create_dir_all(tsx.parent().unwrap()).unwrap();
+        std::fs::write(&tsx, "").unwrap();
+        let c = config(&target, &file, "src/cli.tsx").unwrap();
+        assert_eq!((c.command, c.debug_adapter.as_deref()), (tsx.to_string_lossy().into_owned(), Some("js-debug")));
+    }
+
+    #[test]
+    fn a_ts_test_runs_in_the_package_that_has_its_runner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (path, text) in [
+            ("package.json", r#"{"name": "mono", "private": true}"#),
+            ("pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n"),
+            ("packages/a/package.json", r#"{"name": "a", "devDependencies": {"vitest": "^3"}}"#),
+            ("packages/a/src/x.test.ts", "describe('cart', () => {\n  it('adds', () => {});\n});\n"),
+            ("packages/a/src/types.test-d.ts", "test('types', () => {});\n"),
+            ("packages/b/package.json", r#"{"name": "b", "devDependencies": {"ts-jest": "^29"}}"#),
+            ("packages/b/jest.config.ts", "export default { preset: 'ts-jest' };\n"),
+            ("packages/b/test/y.spec.ts", "test('totals', () => {});\n"),
+            ("packages/c/package.json", r#"{"name": "c"}"#),
+            ("packages/c/z.test.ts", "test('z', () => {});\n"),
+        ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let run = |rel: &str, row: usize| {
+            let text = std::fs::read_to_string(root.join(rel)).unwrap();
+            let found = find(rel, &text);
+            let c = config(&found[row], &root.join(rel), rel).unwrap();
+            let cwd = c.cwd.as_ref().unwrap().0.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            assert_eq!((c.kind.as_str(), c.debug_adapter.as_deref(), c.is_test), ("node", Some("js-debug"), true));
+            (c.command, c.args, cwd)
+        };
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            run("packages/a/src/x.test.ts", 1),
+            ("npx".into(), s(&["vitest", "run", "src/x.test.ts", "-t", "cart adds"]), "packages/a".into())
+        );
+        assert_eq!(run("packages/a/src/x.test.ts", 0).1, s(&["vitest", "run", "src/x.test.ts"]));
+        assert_eq!(
+            run("packages/a/src/types.test-d.ts", 0).1,
+            s(&["vitest", "run", "--typecheck", "src/types.test-d.ts", "-t", "types"])
+        );
+        assert_eq!(
+            run("packages/b/test/y.spec.ts", 0),
+            ("npx".into(), s(&["jest", "test/y.spec.ts", "-t", "totals"]), "packages/b".into())
+        );
+        // A package without a runner of its own: its folder, and Jest unless Vitest is installed above it.
+        assert_eq!(run("packages/c/z.test.ts", 0).1[0], "jest");
+        std::fs::create_dir_all(root.join("node_modules/.bin")).unwrap();
+        std::fs::write(root.join("node_modules/.bin/vitest"), "").unwrap();
+        assert_eq!(
+            run("packages/c/z.test.ts", 0),
+            ("npx".into(), s(&["vitest", "run", "z.test.ts", "-t", "z"]), "packages/c".into())
+        );
+        assert!(script("src/types.test-d.ts").is_none());
     }
 
     #[test]
@@ -2146,6 +2366,20 @@ criterion_main!(benches);
     }
 
     #[test]
+    fn rust_targets_of_windows_paths() {
+        let doc = "/// ```\n/// f();\n/// ```\npub fn f() {}\n";
+        let found = find("src\\lib.rs", doc);
+        assert_eq!(found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["f (line 1)"]);
+        let found = find("benches\\speed.rs", "criterion_main!(benches);\n");
+        assert_eq!(found[0].name, "speed");
+        let file = Path::new("C:\\work\\app\\benches\\speed.rs");
+        // The package (`-p`) comes from the folders above `file`, which a Linux test cannot have.
+        let args = config(&found[0], file, "benches\\speed.rs").unwrap().args;
+        assert!(args[0] == "bench" && args.ends_with(&["--bench".to_owned(), "speed".to_owned()]), "{args:?}");
+        assert!(find("src\\main.rs", doc).is_empty());
+    }
+
+    #[test]
     fn cargo_window_features_and_profile_reach_the_ide_s_own_runs() {
         let cargo = |args: &[&str]| RunConfig {
             id: "gutter:src/main.rs:main".into(),
@@ -2162,7 +2396,10 @@ criterion_main!(benches);
             extras: Default::default(),
         };
         let chosen = ["app/tls".to_owned(), "core/simd".to_owned()];
-        let with = |args: &[&str], profile, root| with_cargo_options(cargo(args), &chosen, profile, root).args;
+        let with = |args: &[&str], profile, root: Option<&str>| {
+            let defaults: Vec<String> = root.into_iter().map(str::to_owned).collect();
+            with_cargo_options(cargo(args), &chosen, profile, &defaults).args
+        };
         assert_eq!(with(&["run"], "dev", Some("app")), ["run", "--features", "app/tls"]);
         assert_eq!(with(&["run", "-p", "core"], "dev", Some("app")), ["run", "--features", "core/simd", "-p", "core"]);
         assert_eq!(
@@ -2193,10 +2430,50 @@ criterion_main!(benches);
             with(&["test", "--workspace", "--exclude=core"], "dev", None),
             ["test", "--features", "app/tls", "--workspace", "--exclude=core"]
         );
+        // Cargo's package specs: globs and `name@version`, and a workspace's default members.
+        assert_eq!(
+            with(&["test", "--workspace", "--exclude", "co*"], "dev", None),
+            ["test", "--features", "app/tls", "--workspace", "--exclude", "co*"]
+        );
+        assert_eq!(
+            with(&["test", "--workspace", "--exclude", "core@0.1.0"], "dev", None),
+            ["test", "--features", "app/tls", "--workspace", "--exclude", "core@0.1.0"]
+        );
+        assert_eq!(
+            with(&["run", "-p", "core@0.1.0"], "dev", Some("app")),
+            ["run", "--features", "core/simd", "-p", "core@0.1.0"]
+        );
+        assert_eq!(with(&["test", "-p", "a?p"], "dev", None), ["test", "--features", "app/tls", "-p", "a?p"]);
+        let members = vec!["app".to_owned(), "core".to_owned()];
+        assert_eq!(
+            with_cargo_options(cargo(&["test"]), &chosen, "dev", &members).args,
+            ["test", "--features", "app/tls,core/simd"]
+        );
         assert!(takes_cargo_options(&cargo(&["run"])));
         let mut own = cargo(&["run"]);
         own.id = "cargo:run:mine".into();
         assert!(!takes_cargo_options(&own));
+    }
+
+    #[test]
+    fn a_workspace_s_default_members_are_its_default_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/core\", \".\"]\n",
+        );
+        write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+        write("crates/extra/Cargo.toml", "[package]\nname = \"extra\"\n");
+        assert_eq!(default_packages(dir.path()), ["core", "app"]);
+        write("Cargo.toml", "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\n");
+        assert_eq!(default_packages(dir.path()), ["app"]);
+        write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+        assert!(default_packages(dir.path()).is_empty());
     }
 
     #[test]

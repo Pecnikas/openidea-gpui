@@ -419,7 +419,44 @@ impl NewWorktreeDialog {
         let location = default_location(&root, if new_name.is_empty() { &branch.name } else { &new_name });
         let branch_input = cx.new(|cx| InputState::new(window, cx).default_value(new_name));
         let location = cx.new(|cx| InputState::new(window, cx).default_value(location.to_string_lossy().into_owned()));
+        if !create_branch {
+            Self::check_occupancy(&git, branch.name.clone(), window, cx);
+        }
         Self { git, commitish: branch.name, create_branch, branch: branch_input, location, error: None }
+    }
+
+    /// The worktree list may not be loaded yet (the Worktrees tab fills it): reads it now, and when another worktree
+    /// has the branch checked out, switches to a new branch unless the user already changed the form.
+    fn check_occupancy(git: &Entity<Git>, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let task = git.read(cx).backend.call(cx, |host, w| async move { vcs::vcs_worktrees(&host, &w, None).await });
+        let git = git.downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(list) = task.await else { return };
+            let taken = list.iter().any(|w| w.branch.as_deref() == Some(name.as_str()));
+            git.update(cx, |g, cx| {
+                g.worktrees = list;
+                cx.notify();
+            })
+            .ok();
+            this.update_in(cx, |this, window, cx| {
+                let untouched = this.branch.read(cx).value().is_empty();
+                if taken && !this.create_branch && untouched {
+                    let new_name = format!("{name}-worktree");
+                    let root = this.git.read(cx).key.clone().unwrap_or_default();
+                    let location = default_location(&root, &new_name).to_string_lossy().into_owned();
+                    if this.location(cx) == default_location(&root, &name).to_string_lossy() {
+                        this.set_location(&location, window, cx);
+                    }
+                    this.set_create_branch(true, &new_name, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn creates_branch(&self) -> bool {
+        self.create_branch
     }
 
     pub fn set_create_branch(&mut self, on: bool, name: &str, window: &mut Window, cx: &mut Context<Self>) {

@@ -32,7 +32,7 @@ use ide_terminal::TerminalOptions;
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -174,6 +174,34 @@ pub struct TermView {
     follow: bool,
     /// The query of the find bar: every match of it on screen is tinted, the selected one stronger.
     found: String,
+    prefs: Prefs,
+}
+
+/// Settings › Tools › Terminal options a view applies as it runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prefs {
+    /// The cursor while the program has not asked for another one.
+    pub cursor: CursorShape,
+    /// Mouse clicks and the wheel go to programs that ask for them (vim, htop).
+    pub mouse_reporting: bool,
+    pub copy_on_selection: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { cursor: CursorShape::Block, mouse_reporting: true, copy_on_selection: false }
+    }
+}
+
+impl Prefs {
+    pub fn of(settings: &ide_core::workflow_settings::TerminalSettings) -> Self {
+        let cursor = match settings.cursor_shape.as_str() {
+            "underline" => CursorShape::Underline,
+            "bar" => CursorShape::Beam,
+            _ => CursorShape::Block,
+        };
+        Self { cursor, mouse_reporting: settings.mouse_reporting, copy_on_selection: settings.copy_on_selection }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -218,6 +246,14 @@ impl TermView {
             viewport_cols: 80,
             follow: true,
             found: String::new(),
+            prefs: Prefs::default(),
+        }
+    }
+
+    pub fn set_prefs(&mut self, prefs: Prefs, cx: &mut Context<Self>) {
+        if self.prefs != prefs {
+            self.prefs = prefs;
+            cx.notify();
         }
     }
 
@@ -588,7 +624,8 @@ impl TermView {
 
     fn report_mouse(&mut self, code: u8, press: bool, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let mode = *self.term.mode();
-        if !mode.intersects(TermMode::MOUSE_MODE) || !mode.contains(TermMode::SGR_MOUSE) {
+        if !self.prefs.mouse_reporting || !mode.intersects(TermMode::MOUSE_MODE) || !mode.contains(TermMode::SGR_MOUSE)
+        {
             return false;
         }
         let (point, _) = self.cell_at(position);
@@ -644,6 +681,9 @@ impl TermView {
         let clicked = self.down_at.take().is_some_and(|d| (d - event.position).magnitude() < 4.);
         if self.selecting {
             self.selecting = false;
+            if !clicked && self.prefs.copy_on_selection {
+                self.copy(cx);
+            }
             if clicked && let Some((.., link)) = self.link_at(event.position) {
                 self.term.selection = None;
                 if let Some(opened) = self.opened.clone() {
@@ -675,7 +715,7 @@ impl TermView {
         }
         self.scrolled -= lines as f32;
         let mode = *self.term.mode();
-        if mode.intersects(TermMode::MOUSE_MODE) && !event.modifiers.shift {
+        if self.prefs.mouse_reporting && mode.intersects(TermMode::MOUSE_MODE) && !event.modifiers.shift {
             let code = if lines > 0 { 64 } else { 65 };
             for _ in 0..lines.abs() {
                 self.report_mouse(code, true, event.position, cx);
@@ -767,6 +807,7 @@ impl TermView {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
         let cursor = (content.cursor.shape != CursorShape::Hidden).then_some(content.cursor.point);
+        let block = content.cursor.shape == CursorShape::Block && self.prefs.cursor == CursorShape::Block;
         let (cw, ch) = (self.cell.w, self.cell.h);
         let origin = |row: i32, col: usize| bounds.origin + point(cw * col as f32, ch * row as f32);
 
@@ -803,7 +844,7 @@ impl TermView {
             } else if found {
                 bg = selection_bg.opacity(0.4);
             }
-            if at_cursor && focused && content.cursor.shape == CursorShape::Block {
+            if at_cursor && focused && block {
                 (fg, bg) = (background, foreground);
             }
             if bg != background || selected || found || at_cursor {
@@ -860,7 +901,12 @@ impl TermView {
             let row = cursor.line.0 + offset;
             if row >= 0 && row < self.term.screen_lines() as i32 {
                 let at = origin(row, cursor.column.0);
-                let shape = if focused { content.cursor.shape } else { CursorShape::HollowBlock };
+                // The program's own choice (DECSCUSR) wins over the setting; Block is the terminal default.
+                let shape = match content.cursor.shape {
+                    _ if !focused => CursorShape::HollowBlock,
+                    CursorShape::Block => self.prefs.cursor,
+                    shape => shape,
+                };
                 let rect = match shape {
                     CursorShape::Beam => Some(Bounds { origin: at, size: size_of(px(2.), ch) }),
                     CursorShape::Underline => {
@@ -1261,6 +1307,31 @@ impl Render for DraggedTerm {
     }
 }
 
+/// The options of a new tab from Settings › Tools › Terminal: an explicit `shell` or `dir` of the tab
+/// wins over the configured shell and start directory (relative to the project `root`).
+pub fn tab_options(
+    settings: &ide_core::workflow_settings::TerminalSettings,
+    root: &Path,
+    shell: Option<String>,
+    dir: Option<PathBuf>,
+    cols: u16,
+    rows: u16,
+) -> TerminalOptions {
+    let configured = settings.shell_path.trim();
+    let start = settings.start_directory.trim();
+    let cwd = dir.unwrap_or_else(|| if start.is_empty() { root.to_path_buf() } else { root.join(start) });
+    TerminalOptions {
+        cwd: cwd.into(),
+        shell: shell.or_else(|| (!configured.is_empty()).then(|| configured.to_owned())),
+        args: Vec::new(),
+        env: settings.env.clone(),
+        cols,
+        rows,
+        // Turning it on for every tab changes the default behaviour: left for a maintainer's decision.
+        shell_integration: false,
+    }
+}
+
 /// "zsh", or "bash (/opt/homebrew/bin/bash)" when several shells share a name.
 pub fn shell_labels(paths: &[String]) -> Vec<String> {
     let name = |p: &str| {
@@ -1300,10 +1371,15 @@ pub struct TermPanel {
 
 impl TermPanel {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| {
-            if let BackendEvent::Ide(IdeEvent::TerminalExited { terminal, code }) = event {
-                this.exited(*terminal, *code, cx);
+        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
+            BackendEvent::Ide(IdeEvent::TerminalExited { terminal, code }) => this.exited(*terminal, *code, cx),
+            BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
+                let prefs = this.prefs();
+                for tab in &this.tabs {
+                    tab.view.update(cx, |v, cx| v.set_prefs(prefs, cx));
+                }
             }
+            _ => {}
         });
         Self {
             workspace,
@@ -1605,6 +1681,16 @@ impl TermPanel {
         self.tabs.get(tab).and_then(|t| t.id.get())
     }
 
+    /// The view options of the effective terminal settings.
+    fn prefs(&self) -> Prefs {
+        Prefs::of(&self.backend.effective().terminal)
+    }
+
+    /// The options the views of the tabs run with.
+    pub fn view_prefs(&self, cx: &App) -> Vec<Prefs> {
+        self.tabs.iter().map(|t| t.view.read(cx).prefs).collect()
+    }
+
     fn exited(&mut self, id: TerminalId, code: Option<i32>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id.get() == Some(id)) else {
             self.early.push((id, code));
@@ -1635,19 +1721,12 @@ impl TermPanel {
         let Some(root) = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten() else {
             return;
         };
-        let root = dir.unwrap_or(root);
         let backend = self.backend.clone();
         let spawn: Spawn = Box::new(move |cols, rows, sink, cx| {
-            let options = TerminalOptions {
-                cwd: root.into(),
-                shell,
-                args: Vec::new(),
-                env: Default::default(),
-                cols,
-                rows,
-                shell_integration: false,
-            };
             backend.call(cx, move |host, w| async move {
+                // The host drops the shell and the project environment of an untrusted project.
+                let settings = crate::backend::effective_settings(&host, &w).terminal;
+                let options = tab_options(&settings, &root, shell, dir, cols, rows);
                 let channel = Channel::new(move |chunk: String| sink.send(chunk));
                 ops::term::term_spawn(&host, &w, options, channel).await
             })
@@ -1680,6 +1759,7 @@ impl TermPanel {
         let group = self.next_group.take().unwrap_or_else(|| self.active_group());
         self.count += 1;
         let default_title = format!("Terminal {}", self.count);
+        let prefs = self.prefs();
         let id = Rc::new(StdCell::new(None::<TerminalId>));
         let (sink, feed) = pipe();
         let backend = self.backend.clone();
@@ -1707,6 +1787,7 @@ impl TermPanel {
                 false,
                 cx,
             );
+            view.prefs = prefs;
             view.attach(feed, cx);
             view.on_link(Rc::new(move |link, cx| {
                 crate::run::open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
@@ -2128,5 +2209,33 @@ mod layout_merge_tests {
         l.remove(1);
         l.remove(2);
         assert_eq!(l, Layout::Split { horizontal: true, children: vec![Layout::Group(0), Layout::Group(3)] });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_options;
+    use ide_core::workflow_settings::TerminalSettings;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_new_tab_takes_the_configured_shell_directory_and_environment_unless_the_tab_names_its_own() {
+        let settings = TerminalSettings {
+            shell_path: "/bin/bash".into(),
+            start_directory: "sub".into(),
+            env: [("A".to_owned(), "1".to_owned())].into(),
+            ..Default::default()
+        };
+        let root = Path::new("/p");
+        let options = tab_options(&settings, root, None, None, 80, 24);
+        assert_eq!(options.shell.as_deref(), Some("/bin/bash"));
+        assert_eq!(options.cwd.0, PathBuf::from("/p/sub"));
+        assert_eq!(options.env.get("A").map(String::as_str), Some("1"));
+
+        let options = tab_options(&settings, root, Some("/bin/zsh".into()), Some("/elsewhere".into()), 80, 24);
+        assert_eq!(options.shell.as_deref(), Some("/bin/zsh"));
+        assert_eq!(options.cwd.0, PathBuf::from("/elsewhere"));
+        let plain = tab_options(&TerminalSettings::default(), root, None, None, 80, 24);
+        assert_eq!((plain.shell, plain.cwd.0), (None, PathBuf::from("/p")));
     }
 }

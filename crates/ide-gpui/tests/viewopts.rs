@@ -97,3 +97,31 @@ fn the_ide_zoom_zooms_the_window_and_hand_edited_values_are_clamped(cx: &mut Tes
     assert_eq!(zoom(&mut rig).0, 0.5);
     rig.cx.cx.update(|cx| ide_gpui::theme::set_setting(Default::default(), false, cx));
 }
+
+#[gpui_kit::test]
+fn code_vision_flips_in_the_project_that_turns_it_off(cx: &mut TestAppContext) {
+    use ide_workspace::SettingsScope::Project;
+    let mut rig = rig_with(cx, &[("a.rs", b"fn main() {}\n")]);
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (host, window) = (backend.host.clone(), backend.window.clone());
+    let on = move || ide_host::ops::project::settings_get(&host, &window).editor.inlay.code_vision;
+    let set = |scope, value: &str| {
+        ide_host::ops::project::settings_set(
+            &backend.host,
+            &backend.window,
+            scope,
+            "editor.inlay.codeVision".into(),
+            value.into(),
+        )
+        .unwrap();
+    };
+    set(Project, "false");
+    assert!(!on());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_code_vision(cx)));
+    let check = on.clone();
+    rig.until("Code Vision on in the project", move |_| check());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_code_vision(cx)));
+    let check = on.clone();
+    rig.until("Code Vision off again", move |_| !check());
+}

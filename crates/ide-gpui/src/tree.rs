@@ -1370,7 +1370,17 @@ impl Tree {
     }
 
     pub fn new_from_template(&mut self, template: usize, kind: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_new(false, None, Some((template, kind)), window, cx);
+        let fixed = crate::newfile::TEMPLATES
+            .get(template)
+            .and_then(|t| t.kinds.get(kind))
+            .and_then(crate::newfile::fixed_name);
+        match (fixed, self.target_dir().or_else(|| self.root.clone())) {
+            (Some(_), Some(dir)) if !self.deny_write(&dir, cx) => {
+                self.create_from_template(dir, String::new(), template, kind, window, cx)
+            }
+            (Some(_), _) => {}
+            (None, _) => self.begin_new(false, None, Some((template, kind)), window, cx),
+        }
     }
 
     fn begin_new(
@@ -1494,6 +1504,7 @@ impl Tree {
         let package = match t.needs {
             nf::Needs::Jvm => nf::jvm_package(&rel, &self.roots),
             nf::Needs::Go => nf::go_package(&target_dir, self.root.as_deref().unwrap_or(&dir)),
+            nf::Needs::Node => nf::ts_test_module(&target_dir, self.root.as_deref().unwrap_or(&dir)).to_owned(),
             _ => String::new(),
         };
         let includes = nf::includes(&self.backend.dirs.config.join(nf::SETTINGS_FILE));
@@ -1973,7 +1984,7 @@ impl Tree {
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite))
                     .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Bench && t.path.is_empty()));
                 self.native = None;
-                let script = pick.is_none().then(|| crate::targets::script(&rel)).flatten();
+                let script = pick.is_none().then(|| crate::targets::script_in(&rel, &text)).flatten();
                 if script.is_some()
                     && let Some(dir) = crate::targets::script_dir(path, &rel)
                 {
@@ -2178,7 +2189,7 @@ impl Tree {
             GO_GENERATE_FILE | GO_GENERATE_PACKAGE => {
                 let scope =
                     if command == GO_GENERATE_FILE { crate::golang::Scope::File } else { crate::golang::Scope::Package };
-                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, None)) {
+                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, &[])) {
                     cx.emit(TreeEvent::Run(Box::new(config)));
                 }
             }
@@ -2492,6 +2503,7 @@ impl Render for Tree {
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 let p = *theme::palette(cx);
                 let q = this.query.to_lowercase();
+                let colors = crate::filecolor::resolver(&this.backend, cx);
                 range
                     .filter_map(|i| this.rows.get(i).map(|row| (i, row)))
                     .map(|(i, row)| {
@@ -2557,6 +2569,12 @@ impl Render for Tree {
                             .items_center()
                             .gap(px(4.))
                             .cursor_pointer()
+                            .when_some(
+                                (!selected)
+                                    .then(|| colors.tint(&row.path, crate::filecolor::Place::ProjectView, p.island))
+                                    .flatten(),
+                                |d, tint| d.bg(tint).rounded(metrics::control_radius()),
+                            )
                             .when(selected, |d| d.bg(p.selected).rounded(metrics::control_radius()))
                             .when(!selected, |d| d.hover(|d| d.bg(p.hover).rounded(metrics::control_radius())))
                             .text_color(if row.dimmed { p.fg_subtle } else { colour.unwrap_or(p.fg) })

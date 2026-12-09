@@ -385,9 +385,7 @@ fn the_push_dialog_shows_in_zen_mode(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     wait(&mut rig, &git, "one commit ahead", |g| g.info.as_ref().is_some_and(|i| i.ahead == 1));
     focus_workspace(&mut rig);
-    rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::modes::Mode::Zen, window, cx))
-    });
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::modes::Mode::Zen, window, cx)));
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
     rig.cx.simulate_keystrokes("cmd-shift-k");
     rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
@@ -982,4 +980,100 @@ fn history_for_selection_lists_the_commits_that_touched_the_lines(cx: &mut TestA
 
 fn rig_has_diff(ws: &Entity<ide_gpui::workspace::Workspace>, cx: &gpui_kit::App) -> bool {
     ws.read(cx).editors().read(cx).diff_tab().is_some()
+}
+
+/// Sets `edits` in the user settings and applies them, as the Settings dialog does.
+fn apply_settings(rig: &mut Rig, edits: &[(&str, serde_json::Value)]) {
+    use gpui_kit::AppContext as _;
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let draft = rig.cx.update(|_, cx| cx.new(|_| ide_gpui::settings::Draft::new(backend)));
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            for (key, value) in edits {
+                d.set(key, value.clone(), ide_gpui::settings::PageScope::Global, cx);
+            }
+        })
+    });
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = ide_gpui::settings::Draft::apply(&draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true));
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_commit_settings_keep_a_chosen_sign_off_warn_about_the_message_and_ask_before_large_files(
+    cx: &mut TestAppContext,
+) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = changed(&mut rig);
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_options(true, true, true, cx)));
+    apply_settings(&mut rig, &[("editor.fontSize", serde_json::json!(15))]);
+    assert!(panel.read_with(&rig.cx, |p, _| p.sign_off()), "an unrelated change keeps the chosen sign-off");
+    apply_settings(&mut rig, &[("vcs.git.signOff", serde_json::json!(true))]);
+    apply_settings(&mut rig, &[("vcs.git.signOff", serde_json::json!(false))]);
+    assert!(!panel.read_with(&rig.cx, |p, _| p.sign_off()), "a change of the default itself resets it");
+
+    apply_settings(&mut rig, &[("vcs.commit.subjectLimit", serde_json::json!(10))]);
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| p.message().update(cx, |m, cx| m.set_value("A subject that is long", window, cx)))
+    });
+    let problems = panel.read_with(&rig.cx, |p, cx| p.message_problems(cx));
+    assert_eq!(problems, vec!["Subject is 22 characters long; the limit is 10".to_owned()]);
+
+    apply_settings(&mut rig, &[("vcs.git.largeFileMb", serde_json::json!(1))]);
+    std::fs::write(dir.join("n.txt"), vec![b'x'; 1_200_000]).unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    rig.cx.run_until_parked();
+    let n = dir.join("n.txt");
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_checked(&[n.clone()], true, cx)));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    rig.until("the question", move |cx| o.read_with(cx, |o, _| o.is_open()));
+    overlay.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.title(), Some("Commit a large file?"));
+        assert!(o.body().is_some_and(|b| b.contains("n.txt (1.1 MB)")), "{:?}", o.body());
+    });
+    assert_eq!(git_cli(&dir, &["log", "--format=%s"]).trim(), "first", "nothing is committed before the answer");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Commit Anyway", window, cx)));
+    wait(&mut rig, &git, "the commit", |g| g.history.len() == 1);
+    assert_eq!(git_cli(&dir, &["log", "-1", "--format=%s"]).trim(), "A subject that is long");
+}
+
+#[gpui_kit::test]
+fn a_project_protected_branch_is_never_force_pushed(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let bare = rig.dir.path().join("remote.git");
+    git_cli(rig.dir.path(), &["init", "--bare", bare.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Project,
+        "vcs.git.protectedBranches".into(),
+        "\"release/*\"".into(),
+    )
+    .unwrap();
+    commit_file(&dir, "c1.txt", "1\n", "second");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "a commit to push", |g| g.info.is_some());
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.open_push(window, cx)));
+    rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
+    rig.cx.update(|window, cx| {
+        let target = dialog.read(cx).target().clone();
+        target.update(cx, |t, cx| t.set_value("release/1.0", window, cx));
+        dialog.update(cx, |d, cx| d.set_options(false, true, true, false, cx));
+        dialog.update(cx, |d, cx| d.run_push(window, cx));
+    });
+    rig.cx.run_until_parked();
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.title(), None, "no force confirmation for a protected branch"));
 }

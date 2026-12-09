@@ -191,3 +191,133 @@ fn project_dictionary_and_profile_choice_go_to_the_project_file(cx: &mut TestApp
     assert!(project.contains("zork") && project.contains("profile") && !project.contains("quux"), "{project}");
     assert!(global.contains("quux") && !global.contains("zork") && !global.contains("profile"), "{global}");
 }
+
+#[gpui_kit::test]
+fn the_color_scheme_and_its_attribute_overrides_recolor_the_editor(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let keyword = |rig: &mut common::Rig| {
+        rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color))
+    };
+    let background = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::theme::code_background(cx));
+    let light = (keyword(&mut rig), background(&mut rig));
+
+    apply(&mut rig, &[("editor.colorScheme", json!("solarized-dark"))]);
+    rig.until("the Solarized keyword colour", |cx| {
+        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) != light.0
+    });
+    assert_ne!(background(&mut rig), light.1, "the scheme brings its editor background");
+
+    let overrides = json!({ "solarized-dark": { "keyword": { "foreground": "#ff0000", "bold": true } } });
+    apply(&mut rig, &[("editor.colorOverrides", overrides)]);
+    let red = ide_gpui::theme::css_color("#ff0000");
+    rig.until("the overridden keyword", |cx| {
+        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == red
+    });
+    let bold =
+        rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.font_weight));
+    assert_eq!(bold, Some(gpui_kit::FontWeight::BOLD));
+
+    apply(&mut rig, &[("editor.colorScheme", json!("theme-default"))]);
+    rig.until("the theme's own scheme", |cx| {
+        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == light.0
+    });
+}
+
+#[gpui_kit::test]
+fn the_hard_wrap_guide_follows_the_project_code_style(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.rs", b"fn main() {}\n")]);
+    let view = open(&mut rig, "a.rs");
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.margin_column), 120);
+    apply_in(&mut rig, PageScope::Chosen, &[("editor.codeStyle.languages.rust.hardWrapAt", json!(80))]);
+    rig.until("the project margin", |cx| view.read_with(cx, |v, _| v.margin_column) == 80);
+}
+
+#[gpui_kit::test]
+fn a_file_type_pattern_changes_the_language_of_an_open_editor(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.foo", b"fn main() {\n    let x = 1;\n}\n")]);
+    let view = open(&mut rig, "a.foo");
+    assert_ne!(view.read_with(&rig.cx, |v, _| v.language.clone()), "rust");
+    apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "patterns": ["*.foo"] } }))]);
+    rig.until("the Rust editor", |cx| view.read_with(cx, |v, _| v.language == "rust"));
+    let grammar = view.read_with(&rig.cx, |v, cx| v.state.read(cx).language_name().to_string());
+    assert_eq!(grammar, "rust", "the open view highlights it as Rust");
+    assert_eq!(
+        view.read_with(&rig.cx, |v, cx| v.state.read(cx).text().to_string()),
+        "fn main() {\n    let x = 1;\n}\n"
+    );
+}
+
+#[gpui_kit::test]
+fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.rs", b"// TODO: one\n// NOTE: two\n")]);
+    let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| ide_gpui::todo::TodoPanel::new(backend, editors, window, cx)));
+    let scan = |rig: &mut common::Rig| {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.refresh(cx)));
+        let p = panel.clone();
+        rig.until("the scan", move |cx| p.read_with(cx, |p, _| !p.running()));
+        panel.read_with(&rig.cx, |p, cx| p.shown(cx))
+    };
+    let keywords = |shown: Vec<(String, Vec<(u32, String, String)>)>| {
+        shown.into_iter().flat_map(|(_, items)| items.into_iter().map(|i| i.1)).collect::<Vec<_>>()
+    };
+    assert_eq!(keywords(scan(&mut rig)), vec!["TODO"]);
+    apply(&mut rig, &[("todo.patterns", json!([{ "pattern": "\\bNOTE\\b", "icon": "info" }]))]);
+    assert_eq!(keywords(scan(&mut rig)), vec!["NOTE"]);
+}
+
+#[gpui_kit::test]
+fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::templates::LiveTemplatesView;
+    use ide_gpui::templates as t;
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let draft = draft(&mut rig);
+    let view = rig.cx.update(|window, cx| cx.new(|cx| LiveTemplatesView::new(draft.clone(), window, cx)));
+    let main = view.read_with(&rig.cx, |v, cx| v.templates(cx)).into_iter().find(|t| t.id == "rust.main").unwrap();
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.select(&main, window, cx);
+            v.set_body("fn main() {\n    println!(\"edited\");$END$\n}", window, cx);
+            v.save(cx);
+        })
+    });
+    assert!(rig.cx.update(|_, cx| draft.read(cx).modified()), "the edit waits for Apply");
+    let config = rig.dir.path().join("config");
+    assert!(!config.join(t::LIVE_FILE).exists());
+
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let flag = done.clone();
+    rig.cx.update(|window, cx| {
+        let task = Draft::apply(&draft, window, cx);
+        window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
+    });
+    rig.until("the write", |_| done.get().is_some());
+    assert_eq!(done.get(), Some(true));
+    let user = t::User::load(&config);
+    let main = t::applicable(&user, "rust", true).into_iter().find(|t| t.abbrev == "main").unwrap();
+    assert!(main.body.contains("edited"), "{}", main.body);
+    assert!(!rig.cx.update(|_, cx| draft.read(cx).modified()));
+}
+
+#[gpui_kit::test]
+fn switching_tabs_saves_the_edited_file_only_with_save_on_tab_switch(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n"), ("b.txt", b"b\n"), ("c.txt", b"c\n")]);
+    let edit = |rig: &mut common::Rig, view: &Entity<ide_gpui::editor::DocView>| {
+        let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x".to_owned(), window, cx)));
+        rig.until("the edit", |cx| view.read_with(cx, |v, _| v.is_dirty()));
+    };
+    let a = open(&mut rig, "a.txt");
+    edit(&mut rig, &a);
+    open(&mut rig, "b.txt");
+    let file = rig.project().join("a.txt");
+    rig.until("a.txt saved", |_| std::fs::read_to_string(&file).unwrap().starts_with('x'));
+
+    apply(&mut rig, &[("files.autoSave", json!(false))]);
+    let c = open(&mut rig, "c.txt");
+    edit(&mut rig, &c);
+    open(&mut rig, "b.txt");
+    rig.cx.run_until_parked();
+    assert!(c.read_with(&rig.cx, |v, _| v.is_dirty()), "c.txt keeps its edit unsaved");
+    assert_eq!(std::fs::read_to_string(rig.project().join("c.txt")).unwrap(), "c\n");
+}

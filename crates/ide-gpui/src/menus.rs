@@ -32,6 +32,8 @@ actions!(
         ViewRun,
         ViewDebug,
         RunSelected,
+        RunContext,
+        DebugContext,
         StopSelected,
         BuildProject,
         SwiftResolvePackages,
@@ -54,6 +56,7 @@ actions!(
         GitShowHistory,
         GitShowHistoryForSelection,
         GitCommitAndPush,
+        GitGenerateCommitMessage,
         GitBranches,
         GitManageRemotes,
         GitHubAccounts,
@@ -350,7 +353,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(in_repo, GitCommitAndPush, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
         let panel = this.commit_panel();
-        window.defer(cx, move |_, cx| panel.update(cx, |p, cx| p.commit_and_push(cx)));
+        window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.commit_and_push(window, cx)));
+    });
+    on!(in_repo, GitGenerateCommitMessage, |this, window, cx| {
+        this.show_tool(ToolId::Commit, cx);
+        let panel = this.commit_panel();
+        window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.generate_message(window, cx)));
     });
     on!(in_repo, GitShowHistory, |this, _, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
@@ -517,6 +525,8 @@ pub fn menus() -> Vec<Menu> {
     let mut run = vec![
         MenuItem::action("Run Anything\u{2026}", crate::runany::RunAnything),
         MenuItem::action("Run", RunSelected),
+        MenuItem::action("Run Context Configuration", RunContext),
+        MenuItem::action("Debug Context Configuration", DebugContext),
         MenuItem::action("Run with Coverage", crate::coverage::RunWithCoverage),
         MenuItem::action("Profile", crate::profiler::RunWithProfiler),
         MenuItem::action("Profile Allocations", crate::profiler::ProfileAllocations),

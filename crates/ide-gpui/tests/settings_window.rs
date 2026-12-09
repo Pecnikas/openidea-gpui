@@ -122,3 +122,53 @@ fn a_feature_page_is_listed_and_found(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("tools.sample"));
 }
+
+/// Languages & Frameworks › TypeScript: found by its server's name, every option reads a key of the settings, and the
+/// TypeScript version lands in `settings.toml`; the JS/TS inferred types are on the Inlay Hints page.
+#[gpui_kit::test]
+fn the_typescript_page_edits_the_typescript_service(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    view.update_in(&mut rig.cx, |v, window, cx| v.search("tsserver", window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("languages.typescript"));
+    let keys = |id: &str| {
+        let pages = view.read_with(&rig.cx, |v, _| v.pages().to_vec());
+        let page = pages.into_iter().find(|p| p.id.as_ref() == id).unwrap();
+        page.sections
+            .iter()
+            .flat_map(|s| s.options.iter())
+            .filter_map(|o| match o {
+                Opt::Toggle { key, .. } | Opt::Number { key, .. } | Opt::Select { key, .. } | Opt::Text { key, .. } => {
+                    Some(key.to_string())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let typescript = keys("languages.typescript");
+    assert_eq!(
+        typescript,
+        [
+            "languages.typescript.version",
+            "languages.typescript.tsserverMaxMemory",
+            "languages.typescript.tsserverLog",
+            "languages.typescript.watchProblems"
+        ]
+    );
+    let inlay = keys("editor.inlayHints");
+    assert!(inlay.contains(&"editor.inlay.jsTsTypes".to_owned()));
+    let draft = draft(&rig, &view);
+    for key in typescript.iter().chain(&inlay) {
+        let value = rig.cx.update(|_, cx| draft.read(cx).get(key, PageScope::Global));
+        assert!(!value.is_null(), "{key} has a default");
+    }
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| d.set("languages.typescript.version", json!("workspace"), PageScope::Global, cx))
+    });
+    rig.cx.update(|window, cx| Draft::apply(&draft, window, cx).detach());
+    let config = rig.dir.path().join("config/settings.toml");
+    rig.until("the written version", |_| std::fs::read_to_string(&config).is_ok_and(|t| t.contains("\"workspace\"")));
+}
