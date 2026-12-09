@@ -2364,7 +2364,7 @@ impl Workspace {
     /// Go Generate File / Package on the active editor's file.
     pub fn go_generate(&mut self, scope: crate::golang::Scope, cx: &mut Context<Self>) {
         let path = self.active_editor(cx).map(|v| v.read(cx).path.clone());
-        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, None)) {
+        if let Some(config) = path.and_then(|p| crate::golang::generate(&p, scope, &[])) {
             self.run_config(config, cx);
         }
     }
@@ -2372,6 +2372,7 @@ impl Workspace {
     /// Run golangci-lint: lints the project's Go module and lists its issues in Problems (Project Errors).
     pub fn golangci_lint(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
+        let project = root.clone();
         let task = self.backend.call_trusted(cx, move |_, _| async move {
             tokio::task::spawn_blocking(move || crate::golint::run(&root))
                 .await
@@ -2387,7 +2388,7 @@ impl Workspace {
                         this.notify(Level::Error, text.join("; "), cx);
                     }
                     let dirs: Vec<_> = failed.into_iter().map(|(d, _)| d).collect();
-                    let gone = crate::golint::remember(&issues, &dirs);
+                    let gone = crate::golint::remember(&project, &issues, &dirs);
                     let count: usize = issues.values().map(Vec::len).sum();
                     events.update(cx, |_, cx| {
                         let empty = gone.into_iter().map(|p| (p, Vec::new()));
@@ -2413,14 +2414,35 @@ impl Workspace {
     /// A `go mod` / `go work` command on the `go.mod` or `go.work` at `path`; Add Directory asks which one first.
     pub fn go_module(&mut self, op: crate::golang::ModOp, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if op != crate::golang::ModOp::Use {
-            if op == crate::golang::ModOp::Tidy {
-                for view in self.editors.read(cx).tabs().to_vec() {
-                    view.update(cx, |v, cx| v.tidy_done(&path, cx));
-                }
+            let Some(config) = crate::golang::module_command(op, &path, None) else { return };
+            if op != crate::golang::ModOp::Tidy {
+                return self.run_config(config, cx);
             }
-            if let Some(config) = crate::golang::module_command(op, &path, None) {
-                self.run_config(config, cx);
-            }
+            // The banner goes once tidy succeeded on the go.mod as saved when it started.
+            let saved: Vec<_> = self
+                .editors
+                .read(cx)
+                .tabs()
+                .iter()
+                .filter_map(|view| Some((view.downgrade(), view.read(cx).tidy_revision(&path)?)))
+                .collect();
+            let run = self.run_bar.read(cx).run().clone();
+            self.show_tool(ToolId::Run, cx);
+            cx.defer(move |cx| {
+                run.update(cx, |r, cx| {
+                    r.start_then(
+                        config,
+                        move |_, exit, cx| {
+                            if exit.is_some_and(|e| e.code == Some(0)) {
+                                for (view, revision) in saved {
+                                    view.update(cx, |v, cx| v.tidy_done(&path, revision, cx)).ok();
+                                }
+                            }
+                        },
+                        cx,
+                    )
+                })
+            });
             return;
         }
         let ws = cx.entity();

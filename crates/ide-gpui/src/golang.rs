@@ -68,7 +68,7 @@ impl ModOp {
 }
 
 /// The command `op` runs for the `go.mod` / `go.work` at `path`, in its folder; `Use` adds `directory`
-/// (relative to `go.work` or absolute).
+/// (relative to `go.work` or absolute). A `go work` command works on that `go.work`, whatever `GOWORK` says.
 pub fn module_command(op: ModOp, path: &Path, directory: Option<&str>) -> Option<RunConfig> {
     if path.file_name()? != op.file() {
         return None;
@@ -80,7 +80,11 @@ pub fn module_command(op: ModOp, path: &Path, directory: Option<&str>) -> Option
         let directory = directory.map(str::trim).filter(|d| !d.is_empty() && !d.contains('\0'))?;
         args.extend(["--".into(), directory.to_owned()]);
     }
-    Some(config(format!("go:{}:{}", args[1], path.display()), name, args, dir))
+    let mut config = config(format!("go:{}:{}", args[1], path.display()), name, args, dir);
+    if op.file() == "go.work" {
+        config.env.insert("GOWORK".into(), path.to_string_lossy().into_owned());
+    }
+    Some(config)
 }
 
 /// Whether a finished run was one of these commands: the module folders and libraries may have changed.
@@ -104,12 +108,45 @@ fn module_cache_dir(cache: &Path, module: &str, version: &str) -> PathBuf {
     cache.join(format!("{escaped}@{version}"))
 }
 
-/// The module cache: `GOMODCACHE`, else `GOPATH/pkg/mod`, else `~/go/pkg/mod`.
+/// The module cache: `GOMODCACHE`, else `GOPATH/pkg/mod`, else `~/go/pkg/mod`, from the environment or the
+/// `go env -w` file.
 pub fn module_cache() -> Option<PathBuf> {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    cache_dir(&Default::default())
+}
+
+/// The module cache `go` uses in the project at `root`: its Go settings (module environment, GOPATH) come first.
+pub fn project_module_cache(root: &Path, settings: &ide_core::settings::Settings) -> Option<PathBuf> {
+    let mut env = ide_sdk::go::module_environment(root, &settings.languages.go.modules);
+    if let Some(gopath) = ide_sdk::apply::setting_path(root, &settings.languages.go.gopath) {
+        env.entry("GOPATH".into()).or_insert_with(|| gopath.to_string_lossy().into_owned());
+    }
+    cache_dir(&env)
+}
+
+/// The module cache for the variables `project` sets over the environment and the `go env -w` file.
+fn cache_dir(project: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
+    let set =
+        |k: &str| project.get(k).cloned().or_else(|| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned()));
+    let file = match set("GOENV").filter(|v| !v.is_empty()) {
+        Some(v) if v == "off" => None,
+        Some(v) => Some(PathBuf::from(v)),
+        None => dirs::config_dir().map(|d| d.join("go/env")),
+    };
+    let written = file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let var = |k: &str| set(k).or_else(|| go_env_value(&written, k)).filter(|v| !v.is_empty());
+    cache_in(var, dirs::home_dir())
+}
+
+/// The value of `key` in a `go env -w` file.
+fn go_env_value(text: &str, key: &str) -> Option<String> {
+    text.lines().rev().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=').map(str::to_owned))
+}
+
+fn cache_in(var: impl Fn(&str) -> Option<String>, home: Option<PathBuf>) -> Option<PathBuf> {
     var("GOMODCACHE")
-        .or_else(|| var("GOPATH").map(|p| std::env::split_paths(&p).next().unwrap_or(p).join("pkg/mod")))
-        .or_else(|| dirs::home_dir().map(|h| h.join("go/pkg/mod")))
+        .map(PathBuf::from)
+        .or_else(|| var("GOPATH").map(|p| std::env::split_paths(&p).next().unwrap_or_else(|| p.into()).join("pkg/mod")))
+        .or_else(|| home.map(|h| h.join("go/pkg/mod")))
 }
 
 /// `dir/to` with its `.` and `..` resolved by name (a replace target need not exist yet).
@@ -131,79 +168,113 @@ fn is_local(path: &str) -> bool {
     path.starts_with("./") || path.starts_with("../") || Path::new(path).is_absolute()
 }
 
+/// The tokens of a `go.mod` line before its comment: each one's value (quotes removed) and byte span.
+fn go_mod_tokens(line: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    let mut out = Vec::new();
+    let mut chars = line.char_indices().peekable();
+    while let Some(&(start, c)) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if line[start..].starts_with("//") {
+            break;
+        } else if c == '"' || c == '`' {
+            chars.next();
+            let mut value = String::new();
+            let mut end = line.len();
+            while let Some((i, d)) = chars.next() {
+                if d == c {
+                    end = i + 1;
+                    break;
+                }
+                match chars.next_if(|_| c == '"' && d == '\\') {
+                    Some((_, e)) => value.push(e),
+                    None => value.push(d),
+                }
+            }
+            out.push((value, start..end));
+        } else {
+            let mut end = line.len();
+            while let Some(&(i, d)) = chars.peek() {
+                if d.is_whitespace() || line[i..].starts_with("//") {
+                    end = i;
+                    break;
+                }
+                chars.next();
+            }
+            out.push((line[start..end].to_owned(), start..end));
+        }
+    }
+    out
+}
+
 /// The folder a Cmd+click at byte `col` of line `row` in the `go.mod` at `path` opens: a `replace` target on disk,
 /// or the module cache folder of a required or replaced module (a module replaced by a folder opens that folder).
 pub fn go_mod_target(text: &str, row: usize, col: usize, path: &Path, cache: &Path) -> Option<PathBuf> {
+    type Token = (String, std::ops::Range<usize>);
     let dir = path.parent()?;
     // Directive of each line: its first word, or that of the block it is in.
-    let mut block: Option<&str> = None;
-    let mut entries: Vec<(&str, &str, usize)> = Vec::new();
+    let mut block: Option<String> = None;
+    let mut entries: Vec<(String, Vec<Token>, usize)> = Vec::new();
     for (i, raw) in text.lines().enumerate() {
-        let line = raw.split("//").next().unwrap_or("").trim();
-        if block.is_some() && line == ")" {
+        let mut tokens = go_mod_tokens(raw);
+        if block.is_some() && tokens.len() == 1 && tokens[0].0 == ")" {
             block = None;
             continue;
         }
-        let (directive, rest) = match block {
-            Some(d) => (d, line),
+        let directive = match &block {
+            Some(d) => d.clone(),
+            None if tokens.is_empty() => continue,
             None => {
-                let (d, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-                if rest.trim() == "(" {
+                let d = tokens.remove(0).0;
+                if tokens.len() == 1 && tokens[0].0 == "(" {
                     block = Some(d);
                     continue;
                 }
-                (d, rest.trim())
+                d
             }
         };
-        entries.push((directive, rest, i));
+        entries.push((directive, tokens, i));
     }
-    let replaces: Vec<(&str, &str)> = entries
+    let split = |tokens: &[Token]| -> Option<(Vec<Token>, Vec<Token>)> {
+        let arrow = tokens.iter().position(|t| t.0 == "=>")?;
+        Some((tokens[..arrow].to_vec(), tokens[arrow + 1..].to_vec()))
+    };
+    // A replacement: the module, the version it is limited to, and what it is replaced by.
+    let replaces: Vec<(String, Option<String>, Vec<Token>)> = entries
         .iter()
-        .filter(|(d, ..)| *d == "replace")
-        .filter_map(|(_, rest, _)| {
-            let (left, right) = rest.split_once("=>")?;
-            Some((left.split_whitespace().next()?, right.trim()))
+        .filter(|(d, ..)| d == "replace")
+        .filter_map(|(_, tokens, _)| {
+            let (left, right) = split(tokens)?;
+            Some((left.first()?.0.clone(), left.get(1).map(|t| t.0.clone()), right))
         })
         .collect();
+    let replaced_by = |right: &[Token]| -> Option<PathBuf> {
+        let to = &right.first()?.0;
+        if is_local(to) { Some(local(dir, to)) } else { Some(module_cache_dir(cache, to, &right.get(1)?.0)) }
+    };
+    // As Go does: a replacement of this version wins over one of every version.
     let target = |module: &str, version: Option<&str>| -> Option<PathBuf> {
-        let replaced = replaces.iter().find(|(m, _)| *m == module).map(|(_, r)| *r);
-        let mut words = replaced.map(|r| r.split_whitespace());
-        match words.as_mut().and_then(|w| w.next()) {
-            Some(to) if is_local(to) => Some(local(dir, to)),
-            Some(to) => Some(module_cache_dir(cache, to, words.as_mut().and_then(|w| w.next())?)),
+        let exact = replaces.iter().find(|(m, v, _)| m == module && v.is_some() && v.as_deref() == version);
+        match exact.or_else(|| replaces.iter().find(|(m, v, _)| m == module && v.is_none())) {
+            Some((.., right)) => replaced_by(right),
             None => Some(module_cache_dir(cache, module, version?)),
         }
     };
-    let (directive, rest, _) = *entries.iter().find(|(.., i)| *i == row)?;
-    let line = text.lines().nth(row)?;
-    // The word under the caret, as the text of the line has it.
-    let start = line[..col.min(line.len())]
-        .rfind(char::is_whitespace)
-        .map_or(0, |i| i + line[i..].chars().next().map_or(1, char::len_utf8));
-    let end = line[start..].find(char::is_whitespace).map_or(line.len(), |i| start + i);
-    let word = &line[start..end];
-    match directive {
+    let (directive, tokens, _) = entries.iter().find(|(.., i)| *i == row)?;
+    // The token under the caret, as the text of the line has it.
+    let hit = |tokens: &[Token]| tokens.iter().position(|t| t.1.start <= col && col <= t.1.end);
+    match directive.as_str() {
         "require" => {
-            let mut words = rest.split_whitespace();
-            let module = words.next()?;
-            (word == module || words.next() == Some(word)).then_some(())?;
-            target(module, rest.split_whitespace().nth(1))
+            (hit(tokens)? < 2).then_some(())?;
+            target(&tokens.first()?.0, tokens.get(1).map(|t| t.0.as_str()))
         }
         "replace" => {
-            let (left, right) = rest.split_once("=>")?;
-            let mut right_words = right.split_whitespace();
-            let to = right_words.next()?;
-            if word == to || right_words.next() == Some(word) {
-                return if is_local(to) {
-                    Some(local(dir, to))
-                } else {
-                    Some(module_cache_dir(cache, to, right.split_whitespace().nth(1)?))
-                };
+            let (left, right) = split(tokens)?;
+            if hit(&right).is_some_and(|i| i < 2) {
+                return replaced_by(&right);
             }
-            let mut left_words = left.split_whitespace();
-            let module = left_words.next()?;
-            (word == module).then_some(())?;
-            target(module, left_words.next())
+            (hit(&left)? == 0).then_some(())?;
+            target(&left.first()?.0, left.get(1).map(|t| t.0.as_str()))
         }
         _ => None,
     }
@@ -243,15 +314,19 @@ fn config(id: String, name: String, args: Vec<String>, dir: &Path) -> RunConfig 
     }
 }
 
-/// `go generate` of the file at `path` or its package, in its own directory; `directive` (the full
-/// `//go:generate …` line) narrows it to that line with `-run`, which matches the directive's source text.
-pub fn generate(path: &Path, scope: Scope, directive: Option<&str>) -> Option<RunConfig> {
+/// `go generate` of the file at `path` or its package, in its own directory; `directives` (full `//go:generate …`
+/// lines) narrow it with `-run`, which matches a directive's source text.
+pub fn generate(path: &Path, scope: Scope, directives: &[&str]) -> Option<RunConfig> {
     if path.extension().is_none_or(|e| e != "go") {
         return None;
     }
     let dir = path.parent()?;
     let file = path.file_name()?.to_string_lossy().into_owned();
-    let pattern = directive.map(|d| format!("^{}$", escape(d.trim_end())));
+    let pattern = match directives {
+        [] => None,
+        [one] => Some(format!("^{}$", escape(one.trim_end()))),
+        all => Some(format!("^(?:{})$", all.iter().map(|d| escape(d.trim_end())).collect::<Vec<_>>().join("|"))),
+    };
     let target = match scope {
         Scope::Package => ".".to_owned(),
         Scope::File if file.starts_with('-') => format!("./{file}"),
@@ -265,6 +340,37 @@ pub fn generate(path: &Path, scope: Scope, directive: Option<&str>) -> Option<Ru
     let scope = if scope == Scope::File { "file" } else { "package" };
     let id = format!("go:generate:{scope}:{}:{}", path.display(), pattern.unwrap_or_default());
     Some(config(id, format!("go generate {target}"), args, dir))
+}
+
+/// The `//go:generate` directive on a line, without its trailing spaces.
+fn directive(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("//go:generate")?;
+    rest.starts_with([' ', '\t']).then(|| line.trim_end())
+}
+
+/// What `go generate -run` must select to run the `directive` on `row` of `text` alone: the `-command` aliases
+/// defined above it, then the directive. `None` when another line has the same text: Go's filter selects both.
+pub fn directive_run<'a>(text: &'a str, row: usize, directive_text: &'a str) -> Option<Vec<&'a str>> {
+    let directive_text = directive_text.trim_end();
+    let lines: Vec<&str> = text.lines().filter_map(directive).collect();
+    if lines.iter().filter(|l| **l == directive_text).count() > 1 {
+        return None;
+    }
+    let mut out: Vec<&str> = text
+        .lines()
+        .take(row)
+        .filter_map(directive)
+        .filter(|l| l["//go:generate".len()..].split_whitespace().next() == Some("-command"))
+        .collect();
+    out.dedup();
+    out.push(directive_text);
+    Some(out)
+}
+
+/// The directives of `text` whose text another line repeats.
+pub fn repeated_directives(text: &str) -> std::collections::HashSet<&str> {
+    let mut seen = std::collections::HashSet::new();
+    text.lines().filter_map(directive).filter(|l| !seen.insert(*l)).collect()
 }
 
 #[cfg(test)]
@@ -281,11 +387,15 @@ mod tests {
         assert_eq!(module_command(ModOp::Vendor, m, None).unwrap().args, ["mod", "vendor"]);
         assert!(module_command(ModOp::Sync, m, None).is_none(), "go work sync is offered on go.work");
         let w = Path::new("/w/go.work");
-        assert_eq!(module_command(ModOp::Use, w, Some(" ./lib ")).unwrap().args, ["work", "use", "--", "./lib"]);
+        let add = module_command(ModOp::Use, w, Some(" ./lib ")).unwrap();
+        assert_eq!(add.args, ["work", "use", "--", "./lib"]);
+        assert_eq!(add.env.get("GOWORK").map(String::as_str), Some("/w/go.work"), "the go.work chosen, not $GOWORK");
+        assert_eq!(module_command(ModOp::Sync, w, None).unwrap().env["GOWORK"], "/w/go.work");
+        assert!(tidy.env.is_empty());
         assert!(module_command(ModOp::Use, w, Some("  ")).is_none());
         assert_eq!(ModOp::for_file(w), &ModOp::WORK);
         assert!(ModOp::for_file(Path::new("/w/main.go")).is_empty());
-        assert!(!changes_modules(&generate(Path::new("/w/a.go"), Scope::File, None).unwrap()));
+        assert!(!changes_modules(&generate(Path::new("/w/a.go"), Scope::File, &[]).unwrap()));
     }
 
     #[test]
@@ -309,6 +419,46 @@ mod tests {
     }
 
     #[test]
+    fn a_versioned_replace_applies_to_its_version_only() {
+        let text = "module demo\n\nrequire example.com/lib v1.2.0\n\nreplace example.com/lib v1.1.0 => ../old\n";
+        let (gomod, cache) = (Path::new("/w/app/go.mod"), Path::new("/c"));
+        let col = |row: usize, word: &str| text.lines().nth(row).unwrap().find(word).unwrap() + 1;
+        let lib = go_mod_target(text, 2, col(2, "example.com"), gomod, cache);
+        assert_eq!(lib, Some(PathBuf::from("/c/example.com/lib@v1.2.0")));
+        assert_eq!(go_mod_target(text, 4, col(4, "example.com"), gomod, cache), Some(PathBuf::from("/w/old")));
+        let both = format!("{text}replace example.com/lib => ../any\n");
+        assert_eq!(go_mod_target(&both, 2, col(2, "example.com"), gomod, cache), Some(PathBuf::from("/w/any")));
+        assert_eq!(go_mod_target(&both, 4, col(4, "example.com"), gomod, cache), Some(PathBuf::from("/w/old")));
+    }
+
+    #[test]
+    fn a_quoted_replacement_path_may_hold_spaces() {
+        let text =
+            "module demo\n\nrequire example.com/lib v1.0.0\n\nreplace example.com/lib => \"../shared lib\" // here\n";
+        let (gomod, cache) = (Path::new("/w/app/go.mod"), Path::new("/c"));
+        let want = Some(PathBuf::from("/w/shared lib"));
+        let col = |row: usize, word: &str| text.lines().nth(row).unwrap().find(word).unwrap() + 1;
+        assert_eq!(go_mod_target(text, 2, col(2, "example.com"), gomod, cache), want);
+        assert_eq!(go_mod_target(text, 4, col(4, "shared"), gomod, cache), want);
+        assert_eq!(go_mod_target(text, 4, col(4, "lib\""), gomod, cache), want);
+        assert_eq!(go_mod_target(text, 4, col(4, "here"), gomod, cache), None);
+    }
+
+    #[test]
+    fn the_module_cache_follows_the_project_go_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ide_core::settings::Settings::default();
+        settings.languages.go.modules.env.insert("GOMODCACHE".into(), "/cache/team".into());
+        assert_eq!(project_module_cache(dir.path(), &settings), Some(PathBuf::from("/cache/team")));
+        settings.languages.go.modules.env.insert("GOMODCACHE".into(), "cache".into());
+        assert_eq!(project_module_cache(dir.path(), &settings), Some(dir.path().join("cache")));
+        let written = "GOPROXY=direct\nGOPATH=/gp\n";
+        let var = |k: &str| go_env_value(written, k);
+        assert_eq!(cache_in(var, None), Some(PathBuf::from("/gp/pkg/mod")), "go env -w GOPATH");
+        assert_eq!(cache_in(|_| None, Some(PathBuf::from("/h"))), Some(PathBuf::from("/h/go/pkg/mod")));
+    }
+
+    #[test]
     fn go_mod_lookup_survives_multibyte_whitespace() {
         let text = "module demo\n\nrequire example.com/lib v1.0.0 // owner:\u{a0}Alice\n";
         let col = text.lines().nth(2).unwrap().find("Alice").unwrap() + 1;
@@ -318,14 +468,33 @@ mod tests {
     #[test]
     fn generate_runs_in_the_files_directory_without_a_shell() {
         let path = Path::new("/work/app/tools/generate.go");
-        let file = generate(path, Scope::File, None).unwrap();
+        let file = generate(path, Scope::File, &[]).unwrap();
         assert_eq!((file.command.as_str(), file.args.as_slice()), ("go", &["generate".into(), "generate.go".into()][..]));
         assert_eq!(file.cwd.unwrap().0, Path::new("/work/app/tools"));
         assert!(!file.is_test && file.debug_adapter.is_none());
-        assert_eq!(generate(path, Scope::Package, None).unwrap().args, ["generate", "."]);
-        assert_eq!(generate(Path::new("/w/-name.go"), Scope::File, None).unwrap().args, ["generate", "./-name.go"]);
-        assert!(generate(Path::new("/w/go.mod"), Scope::File, None).is_none());
-        let one = generate(path, Scope::File, Some("//go:generate go run gen.go -out=$GOFILE  ")).unwrap();
+        assert_eq!(generate(path, Scope::Package, &[]).unwrap().args, ["generate", "."]);
+        assert_eq!(generate(Path::new("/w/-name.go"), Scope::File, &[]).unwrap().args, ["generate", "./-name.go"]);
+        assert!(generate(Path::new("/w/go.mod"), Scope::File, &[]).is_none());
+        let one = generate(path, Scope::File, &["//go:generate go run gen.go -out=$GOFILE  "]).unwrap();
         assert_eq!(one.args, ["generate", "-run", r"^//go:generate go run gen\.go -out=\$GOFILE$", "generate.go"]);
+    }
+
+    #[test]
+    fn one_directive_runs_with_the_aliases_defined_above_it() {
+        let text = "package p\n//go:generate -command gen go run ./cmd/gen\n//go:generate gen\n//go:generate -command late x\n";
+        let run = directive_run(text, 2, "//go:generate gen").unwrap();
+        assert_eq!(run, ["//go:generate -command gen go run ./cmd/gen", "//go:generate gen"]);
+        let config = generate(Path::new("/w/a.go"), Scope::File, &run).unwrap();
+        assert_eq!(config.args[2], r"^(?://go:generate -command gen go run \./cmd/gen|//go:generate gen)$");
+        assert_eq!(directive_run("//go:generate a\n", 0, "//go:generate a").unwrap(), ["//go:generate a"]);
+    }
+
+    #[test]
+    fn a_repeated_directive_cannot_run_alone() {
+        let text =
+            "package p\n//go:generate go run ./cmd/gen\n\n//go:generate go run ./cmd/gen \n//go:generate other\n";
+        assert_eq!(directive_run(text, 3, "//go:generate go run ./cmd/gen"), None);
+        assert!(directive_run(text, 4, "//go:generate other").is_some());
+        assert_eq!(repeated_directives(text).into_iter().collect::<Vec<_>>(), ["//go:generate go run ./cmd/gen"]);
     }
 }

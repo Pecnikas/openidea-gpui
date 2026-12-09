@@ -1592,8 +1592,8 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         // Settings › Language Servers options are merged later, so look at them too.
         let init = cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok());
         let user_init = s.language_servers.get(&cfg.name).and_then(|ls| ls.initialization_options.as_ref());
-        let defaults =
-            [("buildFlags", json!([])), ("env", json!({})), ("gofumpt", json!(false)), ("staticcheck", json!(false))];
+        // `staticcheck` stays unset: gopls then runs its own curated set of staticcheck's analyzers.
+        let defaults = [("buildFlags", json!([])), ("env", json!({})), ("gofumpt", json!(false))];
         for (key, default) in defaults {
             if settings.get(key).is_none() {
                 let explicit = user_init.and_then(|v| v.get(key)).or_else(|| init.as_ref()?.get(key));

@@ -190,6 +190,9 @@ struct Session {
     /// Stops so far; the goroutines' wait reasons are those of stop `waits.0`.
     stops: u64,
     waits: (u64, BTreeMap<i64, &'static str>),
+    /// The stop `threads` were listed at; also read by a wait-reason lookup under way, which ends when it moves on.
+    threads_stop: u64,
+    current_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Session {
@@ -214,6 +217,8 @@ impl Session {
             epoch: 0,
             stops: 0,
             waits: (0, BTreeMap::new()),
+            threads_stop: 0,
+            current_stop: Default::default(),
         }
     }
 
@@ -667,6 +672,7 @@ impl Debugger {
                 s.clear_stop();
                 s.running = false;
                 s.stops += 1;
+                s.current_stop.store(s.stops, std::sync::atomic::Ordering::Relaxed);
                 s.thread = Some(*thread_id);
                 s.stopped = Some((*thread_id, reason.clone(), *all_threads_stopped));
                 s.reason = description.clone().unwrap_or_else(|| reason.clone());
@@ -750,14 +756,11 @@ impl Debugger {
             return;
         }
         s.threads = threads;
-        // The top frame can be library code without a source: start at the first one that has a file. In Go, past
-        // the runtime's frames too: a panic or a core dump stops inside them, below the code that failed.
-        let go = s.adapter == "delve";
-        let first = frames
-            .iter()
-            .position(|f| f.path.is_some() && !(go && goroutines::is_runtime(&f.name)))
-            .or_else(|| frames.iter().position(|f| f.path.is_some()))
-            .unwrap_or(0);
+        s.threads_stop = s.stops;
+        let core = s.config.as_ref().and_then(|c| c.extras.params.get("goKind")).is_some_and(|k| k == "core");
+        let reason = s.stopped.as_ref().map_or("", |(_, reason, _)| reason.as_str());
+        let crashed = s.adapter == "delve" && (matches!(reason, "panic" | "exception") || core);
+        let first = first_frame(&frames, crashed);
         s.frames = frames;
         self.select_frame(first, cx);
     }
@@ -877,15 +880,25 @@ impl Debugger {
         const MOST: usize = 500;
         let Some(id) = self.active else { return };
         let s = self.session_mut(id);
-        if s.running || s.adapter != "delve" || s.threads.is_empty() || s.waits.0 == s.stops {
+        // The goroutines of this stop: the list of the last one may lack those that started since.
+        if s.running
+            || s.adapter != "delve"
+            || s.threads.is_empty()
+            || s.waits.0 == s.stops
+            || s.threads_stop != s.stops
+        {
             return;
         }
         let stop = s.stops;
         s.waits = (stop, BTreeMap::new());
         let ids: Vec<i64> = s.threads.iter().map(|t| t.id).take(MOST).collect();
+        let current = s.current_stop.clone();
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             let mut out = BTreeMap::new();
             for g in ids {
+                if current.load(std::sync::atomic::Ordering::Relaxed) != stop {
+                    break;
+                }
                 let Ok(frames) = ops::debug::debug_stack_trace(&host, id, g).await else { continue };
                 if let Some(reason) = goroutines::wait_reason(frames.iter().map(|f| f.name.as_str())) {
                     out.insert(g, reason);
@@ -3963,8 +3976,36 @@ pub fn thread_title(name: &str) -> &str {
     }
 }
 
+/// The frame a stop shows first: the top one with a source. When a Go program `crashed` (a panic, a fatal error, a core
+/// dump), past the runtime's frames too: it stopped inside them, below the code that failed.
+fn first_frame(frames: &[StackFrame], crashed: bool) -> usize {
+    frames
+        .iter()
+        .position(|f| f.path.is_some() && !(crashed && goroutines::is_runtime(&f.name)))
+        .or_else(|| frames.iter().position(|f| f.path.is_some()))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn go_skips_the_runtime_frames_only_when_it_crashed() {
+        let frame = |name: &str| super::StackFrame {
+            id: 0,
+            name: name.into(),
+            path: Some(std::path::PathBuf::from("/src/x.go").into()),
+            line: 1,
+            column: 1,
+            presentation_hint: None,
+            instruction_pointer_reference: None,
+        };
+        let frames = [frame("internal/poll.(*FD).Read"), frame("os.(*File).Read"), frame("main.main")];
+        assert_eq!(super::first_frame(&frames, false), 0, "a step into the standard library shows where it is");
+        let panic = [frame("runtime.gopanic"), frame("main.main")];
+        assert_eq!(super::first_frame(&panic, true), 1);
+        assert_eq!(super::first_frame(&panic[..1], true), 0);
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn a_refused_attach_names_ptrace_scope_only_when_it_restricts() {

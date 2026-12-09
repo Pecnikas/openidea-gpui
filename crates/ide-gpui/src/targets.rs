@@ -1579,7 +1579,12 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 /// [`config`] where a Python file's classification reads `text` (the open buffer) instead of the saved file.
 pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
     if target.kind == Kind::Generate {
-        return crate::golang::generate(file, crate::golang::Scope::File, Some(&target.name));
+        let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
+        let directives = match text.or(saved.as_deref()) {
+            Some(text) => crate::golang::directive_run(text, target.row as usize, &target.name)?,
+            None => vec![target.name.as_str()],
+        };
+        return crate::golang::generate(file, crate::golang::Scope::File, &directives);
     }
     let dir = file.parent()?;
     if rel.ends_with(".swift") {

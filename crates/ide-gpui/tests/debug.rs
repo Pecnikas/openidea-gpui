@@ -1948,14 +1948,17 @@ fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoin
     let main = dir.join("main.go");
     std::fs::write(&main, LOOP).unwrap();
     let port = free_port();
-    let mut server = std::process::Command::new("dlv")
-        .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
-        .arg(format!("--listen=127.0.0.1:{port}"))
-        .current_dir(&dir)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    // Stopped and reaped however the test ends: a failed assertion must not leave the server running.
+    let _server = Killed(
+        std::process::Command::new("dlv")
+            .args(["debug", "--headless", "--api-version=2", "--accept-multiclient"])
+            .arg(format!("--listen=127.0.0.1:{port}"))
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
         assert!(std::time::Instant::now() < end, "the Delve server did not start");
@@ -1982,8 +1985,6 @@ fn a_go_remote_configuration_attaches_to_a_delve_server_and_stops_at_a_breakpoin
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
     let d = dbg.clone();
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
-    server.kill().ok();
-    server.wait().ok();
 }
 
 #[gpui_kit::test]
