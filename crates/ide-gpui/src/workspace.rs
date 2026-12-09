@@ -2691,7 +2691,7 @@ impl Workspace {
         if !self.files_settings().auto_save {
             return;
         }
-        let dirty = self.editors.read(cx).dirty(cx).into_iter().find(|v| v.read(cx).path == left);
+        let dirty = self.editors.read(cx).to_save(cx).into_iter().find(|v| v.read(cx).path == left);
         if let Some(view) = dirty {
             view.update(cx, |v, cx| v.save(cx));
         }

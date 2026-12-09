@@ -473,3 +473,24 @@ fn emptied_text_of_a_gone_file_is_restored_unsaved_and_saves_an_empty_file(
     b.cx.dispatch_action(Save);
     b.until("the empty file", |_| std::fs::read(&path).is_ok_and(|t| t.is_empty()));
 }
+
+#[gpui_kit::test]
+fn an_operation_that_saves_first_leaves_a_gone_file_to_the_user(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = gone(first, second, dir.path());
+    let editors = b.ws.read_with(&b.cx, |w, _| w.editors().clone());
+    assert!(editors.read_with(&b.cx, |a, cx| a.to_save(cx).is_empty()), "nothing for an operation to save");
+    // Another unsaved file is saved before the operation runs; the gone one is not.
+    std::fs::write(b.project.join("c.txt"), "c\n").unwrap();
+    let c = b.project.join("c.txt");
+    b.cx.update(|window, cx| b.ws.update(cx, |w, cx| w.open_file(c, None, window, cx)));
+    b.until("the second tab", |r| r.tabs() == 2 && r.text() == "c\n");
+    b.type_text("Y");
+    let ran = Rc::new(std::cell::Cell::new(false));
+    let flag = ran.clone();
+    b.cx.update(|_, cx| editors.update(cx, |a, cx| a.save_all_then(move |_, _| flag.set(true), cx)));
+    b.until("the operation", |_| ran.get());
+    assert_eq!(std::fs::read(b.project.join("c.txt")).unwrap(), b"Yc\n");
+    assert!(!b.project.join("a.txt").exists(), "the gone file is not recreated");
+    assert_eq!(b.files().len(), 1, "its text stays recoverable");
+}

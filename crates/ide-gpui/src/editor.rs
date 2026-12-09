@@ -4193,6 +4193,12 @@ impl EditorArea {
         self.tabs.iter().filter(|t| t.read(cx).is_dirty()).cloned().collect()
     }
 
+    /// What an operation saves before it runs ([`Self::save_all_then`]): the unsaved tabs except recovered text of a
+    /// file that no longer exists, which only the user's Save or Save As writes.
+    pub fn to_save(&self, cx: &App) -> Vec<Entity<DocView>> {
+        self.tabs.iter().filter(|t| t.read(cx).is_dirty() && !t.read(cx).gone).cloned().collect()
+    }
+
     pub fn dirty_notebooks(&self, cx: &App) -> Vec<Entity<crate::notebook::NotebookView>> {
         let notebooks = self.groups.iter().flat_map(|g| &g.extras).filter_map(|x| x.view.clone().downcast().ok());
         notebooks.filter(|n: &Entity<crate::notebook::NotebookView>| n.read(cx).is_dirty(cx)).collect()
@@ -4335,7 +4341,7 @@ impl EditorArea {
                 ok &= save.await;
             }
             if ok {
-                this.update_in(cx, |a, window, cx| match a.dirty(cx).is_empty() {
+                this.update_in(cx, |a, window, cx| match a.to_save(cx).is_empty() {
                     true => window.defer(cx, then),
                     false => a.save_all_then(then, cx),
                 })
@@ -4905,7 +4911,7 @@ impl EditorArea {
         for view in ready {
             self.remove(&view, window, cx);
         }
-        if self.dirty(cx).is_empty()
+        if self.to_save(cx).is_empty()
             && let Some(then) = self.when_clean.take()
         {
             window.defer(cx, then);
@@ -4919,8 +4925,9 @@ impl EditorArea {
         }
     }
 
+    /// The automatic saves (leaving the window, starting a debug session): [`Self::to_save`].
     pub fn save_all(&mut self, cx: &mut Context<Self>) {
-        for view in self.dirty(cx) {
+        for view in self.to_save(cx) {
             view.update(cx, |v, cx| v.save(cx));
         }
     }
@@ -5117,6 +5124,7 @@ impl EditorArea {
     }
 
     /// Saves every unsaved tab, then runs `then`; nothing runs when a save fails.
+    /// Saves [`Self::to_save`], then runs `then`; callers run it at once when there is nothing to save.
     pub fn save_all_then(&mut self, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut Context<Self>) {
         self.when_clean = Some(Box::new(then));
         self.save_all(cx);

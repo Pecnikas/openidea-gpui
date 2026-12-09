@@ -468,7 +468,7 @@ impl Git {
     /// save fails nothing runs and the editor says why.
     fn after_saving(&mut self, run: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
         let editors = self.workspace.read_with(cx, |w, _| w.editors().clone()).ok();
-        let Some(editors) = editors.filter(|e| !e.read(cx).dirty(cx).is_empty()) else {
+        let Some(editors) = editors.filter(|e| !e.read(cx).to_save(cx).is_empty()) else {
             return run(self, cx);
         };
         let git = cx.entity();
