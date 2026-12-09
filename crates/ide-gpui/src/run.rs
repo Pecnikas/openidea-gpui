@@ -76,7 +76,7 @@ struct RunTab {
 }
 
 /// Called when a before launch step or a launch is over: whether it succeeded.
-type Done = Box<dyn FnOnce(&mut Run, bool, &mut Context<Run>)>;
+pub type Done = Box<dyn FnOnce(&mut Run, bool, &mut Context<Run>)>;
 
 /// How a run started with [`Run::start_then`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1189,9 +1189,10 @@ impl Run {
         job.fail(self, text, cx);
     }
 
-    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`).
-    pub fn debug_after_steps(&mut self, config: RunConfig, cx: &mut Context<Self>) {
-        self.start_job(config, Job { debug: true, ..Job::default() }, cx);
+    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`);
+    /// `done` learns whether the steps succeeded.
+    pub fn debug_after_steps(&mut self, config: RunConfig, done: Done, cx: &mut Context<Self>) {
+        self.start_job(config, Job { debug: true, done: Some(done), ..Job::default() }, cx);
     }
 
     fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
