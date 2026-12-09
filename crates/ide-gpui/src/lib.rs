@@ -157,6 +157,7 @@ pub mod toolbar;
 pub mod toolprompt;
 pub mod tplui;
 pub mod tree;
+pub mod tsmove;
 pub mod trust;
 pub mod valgrind;
 pub mod venv;

@@ -585,3 +585,72 @@ fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
     .unwrap();
     wait_for(&mut rig, "vtsls on the chosen TypeScript", 120, |rig| running(rig).as_deref() == Some(wanted.as_str()));
 }
+
+/// The titles of the open code action list of `view`, once it is open.
+fn listed_actions(rig: &mut Rig, view: &Entity<DocView>) -> Vec<String> {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let mut titles = Vec::new();
+    wait_for(rig, "the code action list", 60, |rig| {
+        titles = state.read_with(&rig.cx, |s, _| {
+            let menu = s.code_action_menu_state();
+            if menu.open { menu.items.iter().map(|i| i.action.title.clone()).collect() } else { Vec::new() }
+        });
+        !titles.is_empty()
+    });
+    titles
+}
+
+/// Refactor › Move (F6) on a function lists both moves; Move to File asks for the target, offering tsserver's
+/// suggestions and the project's `.ts` files, and moves the function with its imports in one undoable change.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContext) {
+    let (mut rig, index) = index_ready(cx);
+    let money = open(&mut rig, "src/money.ts");
+    let before = (text(&rig, &money), text(&rig, &index), read(rig.project().join("src/cart.ts")));
+    caret_on(&mut rig, &money, "formatMoney(value", 0);
+    rig.cx.simulate_keystrokes("f6");
+    let titles = listed_actions(&mut rig, &money);
+    assert!(titles.iter().any(|t| t == "Move to a new file"), "{titles:?}");
+    let at = titles.iter().position(|t| t == "Move to file").unwrap_or_else(|| panic!("{titles:?}"));
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
+    wait_for(&mut rig, "the target chooser", 60, |rig| {
+        chooser.read_with(&rig.cx, |c, _| c.is_open() && c.labels().iter().any(|l| l == "src/cart.ts"))
+    });
+    let labels = chooser.read_with(&rig.cx, |c, _| c.labels());
+    assert_eq!(chooser.read_with(&rig.cx, |c, _| c.title().to_owned()), "Move to File");
+    assert!(!labels.iter().any(|l| l == "src/money.ts"), "the file itself is no target: {labels:?}");
+    assert!(labels.iter().any(|l| l == "tests/cart.test.ts"), "the project's other files are: {labels:?}");
+    rig.cx.update(|window, cx| {
+        chooser.update(cx, |c, cx| {
+            c.set_query("src/cart.ts", window, cx);
+            c.pick(window, cx);
+        })
+    });
+    let cart = rig.project().join("src/cart.ts");
+    let cart_text = |rig: &Rig| {
+        rig.ws
+            .read_with(&rig.cx, |w, cx| {
+                w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == cart).map(|v| v.read(cx).text(cx))
+            })
+            .unwrap_or_else(|| read(cart.clone()))
+    };
+    let index2 = index.clone();
+    wait_for(&mut rig, "the import of formatMoney from cart.ts", 60, move |rig| {
+        text(rig, &index2).lines().any(|l| l.starts_with("import") && l.contains("formatMoney") && l.contains("./cart"))
+    });
+    assert!(cart_text(&rig).contains("export function formatMoney(value: Cents"), "{}", cart_text(&rig));
+    assert!(!text(&rig, &money).contains("function formatMoney"), "{}", text(&rig, &money));
+
+    // One undo takes the move back in every file.
+    money.update_in(&mut rig.cx, |v, window, cx| v.state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.dispatch_action(gpui_kit::base::input::Undo);
+    let index3 = index.clone();
+    wait_for(&mut rig, "the undone move", 60, move |rig| text(rig, &index3) == before.1);
+    assert_eq!(text(&rig, &money), before.0);
+    assert_eq!(cart_text(&rig), before.2);
+}
