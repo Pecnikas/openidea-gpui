@@ -324,8 +324,9 @@ fn a_diff_tab_keeps_the_threads_of_its_own_pull_request(cx: &mut TestAppContext)
 
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open(8, cx)));
     idle(&mut rig, &panel, "#8", |p| p.details().is_some_and(|d| d.summary.number == 8) && p.threads().len() == 1);
-    let bodies =
-        tab.read_with(&rig.cx, |t, _| t.review().unwrap().threads().iter().map(|th| th.comments[0].body.clone()).collect::<Vec<_>>());
+    let bodies = tab.read_with(&rig.cx, |t, _| {
+        t.review().unwrap().threads().iter().map(|th| th.comments[0].body.clone()).collect::<Vec<_>>()
+    });
     assert_eq!(bodies, ["Why upper case?"]);
 }
 
@@ -337,7 +338,9 @@ fn opening_another_project_resets_the_pull_request_panel(cx: &mut TestAppContext
     std::fs::create_dir(&other).unwrap();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.load_project(other.clone(), None, window, cx)));
     let ws = rig.ws.clone();
-    rig.until("the other project", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other"))));
+    rig.until("the other project", |cx| {
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other")))
+    });
     rig.cx.run_until_parked();
     panel.read_with(&rig.cx, |p, _| {
         assert!(p.selected().is_none() && p.details().is_none() && p.list().is_empty());
@@ -355,4 +358,33 @@ fn merge_goes_to_the_repository_the_pull_request_was_read_from(cx: &mut TestAppC
     click(&mut rig, "gh-pr-merge-squash");
     idle(&mut rig, &panel, "the merge", |p| p.details().is_some_and(|d| d.summary.state == PrState::Merged));
     assert_eq!(gh.read()["merges"], json!([{"number": 7, "method": "squash"}]));
+}
+
+#[gpui_kit::test]
+fn a_review_draft_stays_with_its_own_pull_request(cx: &mut TestAppContext) {
+    let (mut rig, _gh, _git, panel) = open(cx, true);
+    open_seven(&mut rig, &panel);
+    let body = panel.read_with(&rig.cx, |p, _| p.review_input().clone());
+    type_into(&mut rig, &body, "Draft for seven");
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.back(cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open(8, cx)));
+    idle(&mut rig, &panel, "#8", |p| p.details().is_some_and(|d| d.summary.number == 8));
+    assert_eq!(body.read_with(&rig.cx, |b, _| b.value().to_string()), "", "#8 starts without #7's text");
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open(7, cx)));
+    idle(&mut rig, &panel, "#7 again", |p| p.details().is_some_and(|d| d.summary.number == 7));
+    assert_eq!(body.read_with(&rig.cx, |b, _| b.value().to_string()), "Draft for seven");
+}
+
+#[gpui_kit::test]
+fn merge_is_refused_when_the_head_moved_since_it_was_shown(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    open_seven(&mut rig, &panel);
+    gh.edit(|s| s["pulls"][0]["headRefOid"] = json!("ffffffffffffffffffffffffffffffffffffffff"));
+    click(&mut rig, "gh-pr-merge-squash");
+    idle(&mut rig, &panel, "the new head", |p| {
+        p.details().is_some_and(|d| d.head_oid == "ffffffffffffffffffffffffffffffffffffffff")
+    });
+    assert!(gh.read()["merges"].is_null(), "nothing merged");
+    let notice = panel.read_with(&rig.cx, |p, _| p.notice().map(str::to_owned)).unwrap_or_default();
+    assert!(notice.contains("new commits"), "{notice}");
 }

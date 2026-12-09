@@ -385,9 +385,7 @@ fn the_push_dialog_shows_in_zen_mode(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     wait(&mut rig, &git, "one commit ahead", |g| g.info.as_ref().is_some_and(|i| i.ahead == 1));
     focus_workspace(&mut rig);
-    rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::modes::Mode::Zen, window, cx))
-    });
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::modes::Mode::Zen, window, cx)));
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
     rig.cx.simulate_keystrokes("cmd-shift-k");
     rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
@@ -982,4 +980,37 @@ fn history_for_selection_lists_the_commits_that_touched_the_lines(cx: &mut TestA
 
 fn rig_has_diff(ws: &Entity<ide_gpui::workspace::Workspace>, cx: &gpui_kit::App) -> bool {
     ws.read(cx).editors().read(cx).diff_tab().is_some()
+}
+
+#[gpui_kit::test]
+fn a_project_protected_branch_is_never_force_pushed(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let bare = rig.dir.path().join("remote.git");
+    git_cli(rig.dir.path(), &["init", "--bare", bare.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Project,
+        "vcs.git.protectedBranches".into(),
+        "\"release/*\"".into(),
+    )
+    .unwrap();
+    commit_file(&dir, "c1.txt", "1\n", "second");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "a commit to push", |g| g.info.is_some());
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.open_push(window, cx)));
+    rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
+    rig.cx.update(|window, cx| {
+        let target = dialog.read(cx).target().clone();
+        target.update(cx, |t, cx| t.set_value("release/1.0", window, cx));
+        dialog.update(cx, |d, cx| d.set_options(false, true, true, false, cx));
+        dialog.update(cx, |d, cx| d.run_push(window, cx));
+    });
+    rig.cx.run_until_parked();
+    overlay.read_with(&rig.cx, |o, _| assert_eq!(o.title(), None, "no force confirmation for a protected branch"));
 }

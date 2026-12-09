@@ -1883,3 +1883,69 @@ fn a_click_on_a_branch_of_the_popup_opens_its_menu_and_does_not_check_it_out(cx:
     assert!(rig.cx.debug_bounds("git-popup-branch-menu-0").is_some(), "the branch menu with Checkout");
     assert_eq!(git_cli(&dir, &["branch", "--show-current"]).trim(), base);
 }
+
+fn set_setting(rig: &Rig, scope: ide_workspace::settings::SettingsScope, key: &str, value: &str) {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), value.into()).unwrap();
+}
+
+#[gpui_kit::test]
+fn undo_of_a_drop_restores_this_branch_when_another_branch_is_ahead(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = linear(&mut rig);
+    let (c, head) = (id_of(&dir, "c"), id_of(&dir, "d"));
+    git_cli(&dir, &["checkout", "-q", "-b", "topic"]);
+    std::fs::write(dir.join("e.txt"), "e\n").unwrap();
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-qm", "e"]);
+    git_cli(&dir, &["checkout", "-q", "-"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "back on the base", |g| g.branch_name().is_some_and(|b| b != "topic"));
+    menu(&mut rig, &panel, &c, 11);
+    asked(&mut rig);
+    choose(&mut rig, "Drop");
+    wait(&mut rig, &git, "the drop", |_| git_cli(&dir, &["log", "--format=%s", "HEAD"]).lines().count() == 3);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let undo = overlay
+        .read_with(&rig.cx, |o, _| {
+            o.log().iter().flat_map(|e| e.actions.iter()).find(|a| a.0 == "Undo").map(|a| a.1.clone())
+        })
+        .expect("the notice offers Undo");
+    rig.cx.update(|window, cx| undo(window, cx));
+    wait(&mut rig, &git, "the undo", |_| git_cli(&dir, &["log", "--format=%s", "HEAD"]).lines().count() == 4);
+    assert_eq!(git_cli(&dir, &["rev-parse", "HEAD"]).trim(), head);
+}
+
+#[gpui_kit::test]
+fn the_project_confirmation_setting_decides_whether_a_drop_asks(cx: &mut TestAppContext) {
+    use ide_workspace::settings::SettingsScope::{Global, Project};
+    let mut rig = rig(cx);
+    let (_git, dir, panel) = linear(&mut rig);
+    set_setting(&rig, Global, "vcs.confirmation.confirmDropCommits", "false");
+    set_setting(&rig, Project, "vcs.confirmation.confirmDropCommits", "true");
+    let c = id_of(&dir, "c");
+    menu(&mut rig, &panel, &c, 11);
+    let (open, labels) = asked(&mut rig);
+    assert!(open && labels.contains(&"Drop"), "{labels:?}");
+    assert_eq!(subjects(&dir).len(), 4, "nothing moves before the answer");
+}
+
+#[gpui_kit::test]
+fn a_project_protected_branch_stops_a_rewrite_of_its_commits(cx: &mut TestAppContext) {
+    use ide_workspace::settings::SettingsScope::Project;
+    let mut rig = rig(cx);
+    let (git, dir, panel) = linear(&mut rig);
+    let remote = bare_remote(&rig, &dir);
+    git_cli(&dir, &["branch", "-m", "work"]);
+    git_cli(&dir, &["push", "-q", "-u", "origin", "work"]);
+    git_cli(&dir, &["fetch", "-q"]);
+    set_setting(&rig, Project, "vcs.git.protectedBranches", "\"work\"");
+    refresh(&mut rig, &git);
+    let c = id_of(&dir, "c");
+    let before = git_cli(&dir, &["rev-parse", "HEAD"]);
+    menu(&mut rig, &panel, &c, 11);
+    let (_, labels) = asked(&mut rig);
+    assert_eq!(labels, ["OK"], "{labels:?}");
+    assert_eq!(git_cli(&dir, &["rev-parse", "HEAD"]), before);
+    drop(remote);
+}

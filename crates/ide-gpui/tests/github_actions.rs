@@ -262,3 +262,21 @@ fn a_project_without_a_github_remote_says_so(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("gh-actions-not-connected").is_some());
     assert!(gh.callers("actions").is_empty(), "no GitHub call");
 }
+
+#[gpui_kit::test]
+fn a_failed_log_read_of_a_finished_job_is_retried_on_refresh(cx: &mut TestAppContext) {
+    let mut s = state();
+    s["actions"]["logs"] = json!({});
+    let (mut rig, gh, _git, panel) = open(cx, true, s);
+    loaded(&mut rig, &panel, "the runs", |p| !p.runs().is_empty());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle(1, cx)));
+    loaded(&mut rig, &panel, "the jobs", |p| p.jobs(1).is_some());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Selected::Job(11), cx)));
+    loaded(&mut rig, &panel, "the error", |p| p.log().is_some_and(|l| l.message.is_some()));
+
+    gh.edit(|s| s["actions"]["logs"] = json!({"11": "2024-01-01T00:00:01.0000000Z back\n"}));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.refresh(cx)));
+    loaded(&mut rig, &panel, "the log after the retry", |p| {
+        p.log().is_some_and(|l| l.message.is_none() && l.lines.len() == 1)
+    });
+}

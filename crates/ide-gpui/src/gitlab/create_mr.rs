@@ -49,6 +49,8 @@ pub struct CreateMrDialog {
     busy: bool,
     focus: FocusHandle,
     tasks: Vec<Task<()>>,
+    /// The project the branches were read from: the merge request is created there or not at all.
+    key: Option<ide_host::gitlab::ProjectKey>,
 }
 
 /// Users by user name (`@` optional), as the server knows them in the project.
@@ -97,6 +99,7 @@ impl CreateMrDialog {
             busy: false,
             focus: cx.focus_handle(),
             tasks: Vec::new(),
+            key: None,
         }
     }
 
@@ -139,21 +142,40 @@ impl CreateMrDialog {
 
     /// Opens the form for merging `source` (the current branch).
     pub fn open(&mut self, source: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_for(source, None, window, cx);
+    }
+
+    /// [`Self::open`] for a branch pushed to the project `expected`: refused when the remote names another
+    /// project by now.
+    pub fn open_for(
+        &mut self,
+        source: String,
+        expected: Option<ide_host::gitlab::ProjectKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open = true;
         self.error = None;
         self.busy = false;
         self.title.update(cx, |i, cx| i.set_value(title_from_branch(&source), window, cx));
         self.source = source;
         self.title.update(cx, |i, cx| i.focus(window, cx));
-        let task = self.gitlab.read(cx).with_project(cx, |client, link| async move {
+        self.key = None;
+        let read = |client: ide_gitlab::Client, link: ide_host::gitlab::ProjectLink| async move {
             let (project, branches) = futures::join!(client.project(&link.project), client.branches(&link.project));
-            Ok((project?.default_branch, branches?))
-        });
+            Ok((link.key(), project?.default_branch, branches?))
+        };
+        let gitlab = self.gitlab.read(cx);
+        let task = match expected {
+            Some(key) => gitlab.with_project_as(cx, key, read),
+            None => gitlab.with_project(cx, read),
+        };
         self.tasks.push(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
                 match result {
-                    Ok((default, branches)) => {
+                    Ok((key, default, branches)) => {
+                        this.key = Some(key);
                         let items: Vec<BranchItem> = branches
                             .iter()
                             .filter(|b| b.name != this.source)
@@ -192,6 +214,11 @@ impl CreateMrDialog {
             cx.notify();
             return;
         };
+        let Some(key) = self.key.clone() else {
+            self.error = Some("The project's branches are still loading".into());
+            cx.notify();
+            return;
+        };
         let text = |i: &Entity<InputState>| i.read(cx).value().trim().to_owned();
         let (assignees, reviewers) = (text(&self.assignees), text(&self.reviewers));
         let req = CreateMergeRequest {
@@ -207,7 +234,7 @@ impl CreateMrDialog {
         };
         self.busy = true;
         self.error = None;
-        let task = self.gitlab.read(cx).with_project(cx, move |client, link| async move {
+        let task = self.gitlab.read(cx).with_project_as(cx, key, move |client, link| async move {
             let p = link.project.as_str();
             let req = CreateMergeRequest {
                 assignee_ids: user_ids(&client, p, &assignees).await?,

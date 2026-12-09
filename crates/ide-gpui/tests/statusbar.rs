@@ -327,6 +327,9 @@ fn the_memory_indicator_is_shown_from_the_status_bar_menu_and_a_click_frees_memo
     let read = bar.clone();
     rig.until("the reading after the click", |cx| read.read_with(cx, |b, _| b.collected() == 1));
     assert!(bar.read_with(&rig.cx, |b, _| b.memory()).is_some());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let notice = overlay.read_with(&rig.cx, |o, _| o.notice().map(|(_, t)| t.clone()));
+    assert!(notice.as_deref().is_some_and(|t| t.starts_with("Released ")), "{notice:?}");
     // Hiding it in the status bar menu removes it.
     menu(&mut rig);
     assert!(!bar.read_with(&rig.cx, |b, _| b.memory_shown()));

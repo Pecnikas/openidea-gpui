@@ -1139,6 +1139,7 @@ fn create_virtual_environment_with_uv_is_suggested_by_uv_lock_and_selected(cx: &
     assert!(settings.contains("envs/uv-env/bin/python"), "{settings}");
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 #[ignore = "needs python3"]
 fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
@@ -1204,6 +1205,25 @@ fn new_python_project_dialog_loads_its_offer_with_no_project_open(cx: &mut TestA
     let mut rig = Rig { dir, ws, cx: VisualTestContext::from_window(handle, cx) };
     let dialog = new_project_dialog(&mut rig);
     assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error.clone()), None);
+}
+
+#[gpui_kit::test]
+fn a_name_typed_while_interpreters_load_stays(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("main.py", b"print(1)\n")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let dialog = rig.cx.update(|window, cx| {
+        let dialog = ws.update(cx, |w, cx| {
+            w.new_python_project(window, cx);
+            w.python_project_dialog().cloned().expect("the dialog")
+        });
+        dialog.update(cx, |d, cx| d.name.update(cx, |s, cx| s.set_value("billing", window, cx)));
+        dialog
+    });
+    let d = dialog.clone();
+    rig.until("the environments and interpreters", move |cx| d.read_with(cx, |d, _| !d.loading()));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error.clone()), None);
+    assert_eq!(dialog.read_with(&rig.cx, |d, cx| d.name.read(cx).value().to_string()), "billing");
 }
 
 /// Names the project and its folder, creates it, and waits until it is the open project.
@@ -1482,7 +1502,11 @@ fn fixtures_project(cx: &mut TestAppContext, rel: &str) -> (Rig, PathBuf, Entity
         let installed = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
         let lib = std::fs::read_dir(env.join("lib")).unwrap().next().unwrap().unwrap().path();
         for package in ["_pytest", "pytest"] {
-            std::os::unix::fs::symlink(installed.join(package), lib.join("site-packages").join(package)).unwrap();
+            let (from, to) = (installed.join(package), lib.join("site-packages").join(package));
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(from, to).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(from, to).unwrap();
         }
     });
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
@@ -2262,4 +2286,24 @@ fn matplotlib_figures_of_a_run_and_the_console_land_in_the_plots_tool_window(cx:
     assert!(rig.cx.debug_bounds("plots-empty").is_some(), "the empty window explains itself");
     let last = listed[1].clone();
     rig.until("every figure's file", move |_| !last.exists() && !newest.exists());
+}
+
+#[gpui_kit::test]
+fn another_project_in_the_window_shows_neither_the_last_ones_plots_nor_its_ignored_banner(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("main.py", b"print(1)\n")]);
+    let plots = rig.ws.read_with(&rig.cx, |w, _| w.plots());
+    let figure = rig.project().join(".cache/plots/1-1-0.png");
+    rig.cx.update(|_, cx| plots.update(cx, |p, cx| p.add(figure.clone(), cx)));
+    let requirements = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).requirements().clone());
+    rig.cx.update(|_, cx| requirements.update(cx, |r, cx| r.ignore(cx)));
+    let other = rig.dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.load_project(other.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the other project", |cx| {
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("other")))
+    });
+    rig.cx.run_until_parked();
+    plots.read_with(&rig.cx, |p, _| assert!(p.plots.is_empty() && p.selected.is_none(), "{:?}", p.plots));
+    assert!(!requirements.read_with(&rig.cx, |r, _| r.ignored), "Ignore applied to the last project only");
 }

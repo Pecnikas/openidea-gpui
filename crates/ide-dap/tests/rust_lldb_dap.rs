@@ -339,6 +339,7 @@ async fn a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_sh
         condition: None,
         hit_condition: None,
         enabled: true,
+        adapter: None,
     };
     let states = manager.set_data_breakpoints("test", vec![watch]).await.unwrap();
     assert!(states[0].verified, "{states:?}");

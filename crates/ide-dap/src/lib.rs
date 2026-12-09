@@ -114,6 +114,18 @@ pub struct DataBreakpoint {
     pub condition: Option<String>,
     pub hit_condition: Option<String>,
     pub enabled: bool,
+    /// The adapter whose session made the id; only its sessions (or another JVM adapter's) get it. `None`: every
+    /// session.
+    #[serde(default)]
+    pub adapter: Option<String>,
+}
+
+impl DataBreakpoint {
+    /// Whether a session of `adapter` takes it.
+    pub fn is_for(&self, adapter: &str) -> bool {
+        const JVM: [&str; 3] = ["java-debug", "kotlin-debug-adapter", "java-analyzer"];
+        self.adapter.as_deref().is_none_or(|a| a == adapter || JVM.contains(&a) && JVM.contains(&adapter))
+    }
 }
 
 /// Answer of `dataBreakpointInfo`: `data_id` is `None` when the value cannot be watched.
@@ -2593,19 +2605,25 @@ impl DebugManager {
         list: Vec<DataBreakpoint>,
     ) -> IdeResult<Vec<BreakpointState>> {
         self.breakpoints.lock().entry(owner.to_owned()).or_default().data = list.clone();
-        let mut result = None;
+        // Each entry's state comes from the first session it was sent to.
+        let mut result: Vec<Option<BreakpointState>> = vec![None; list.len()];
         for s in self.configured_sessions(owner) {
             if !s.supports("supportsDataBreakpoints") {
                 continue;
             }
             match s.send_data_breakpoints(&list).await {
                 Ok(states) => {
-                    result.get_or_insert(states);
+                    for ((state, b), got) in result.iter_mut().zip(&list).zip(states) {
+                        if state.is_none() && b.is_for(&s.adapter) {
+                            *state = Some(got);
+                        }
+                    }
                 }
                 Err(e) => tracing::debug!("setDataBreakpoints on session {} failed: {e}", s.id.0),
             }
         }
-        Ok(result.unwrap_or_else(|| unverified(list.iter().map(|b| b.enabled))))
+        let fallback = unverified(list.iter().map(|b| b.enabled));
+        Ok(result.into_iter().zip(fallback).map(|(state, none)| state.unwrap_or(none)).collect())
     }
 
     /// Whether (and how) `name` in the variables container `container` can be watched.

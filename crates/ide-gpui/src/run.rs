@@ -65,6 +65,8 @@ struct RunTab {
     serial: usize,
     exit: Option<Option<i32>>,
     stopping: bool,
+    /// Stop clicks before the host gave the id: the first interrupts, a second kills.
+    stops: u8,
     started: std::time::SystemTime,
     tests: Option<(testtree::Feed, Entity<TestPanel>, Subscription)>,
     sanitizers: (sanitizers::Feed, Entity<SanitizerPanel>, Subscription),
@@ -411,9 +413,19 @@ impl Run {
 
     /// The last test result of the gutter target at `path` (module path of a Rust test), over every test run.
     pub fn test_state(&self, path: &[String], cx: &App) -> Option<testtree::Status> {
+        self.test_state_in(path, None, cx)
+    }
+
+    /// The last result of the gutter target `path`; `python` is its Python file (project-relative), whose name
+    /// the results must have too.
+    pub fn test_state_in(&self, path: &[String], python: Option<&str>, cx: &App) -> Option<testtree::Status> {
         let mut state = None;
         for panel in self.tabs.iter().filter_map(|t| t.tests.as_ref()).map(|t| t.1.read(cx)) {
-            match panel.state_of(path) {
+            let found = match python {
+                Some(file) => panel.state_where(|p| crate::python::result_of_target(p, file, path)),
+                None => panel.state_of(path),
+            };
+            match found {
                 Some(testtree::Status::Failed) => return Some(testtree::Status::Failed),
                 Some(s) => state = Some(s),
                 None => {}
@@ -653,9 +665,10 @@ impl Run {
 
     /// A CMake configure runs or has just ended.
     fn configuring(&self) -> bool {
-        let running = self.tabs.iter().any(|t| {
-            t.exit.is_none() && !cmake::configure_configs(std::slice::from_ref(&t.config)).is_empty()
-        });
+        let running = self
+            .tabs
+            .iter()
+            .any(|t| t.exit.is_none() && !cmake::configure_configs(std::slice::from_ref(&t.config)).is_empty());
         running || self.configure_ended.is_some_and(|at| at.elapsed() < CONFIGURE_SETTLE)
     }
 
@@ -1186,13 +1199,12 @@ impl Run {
                 .call(cx, |host, _| async move { Ok(ops::project::settings_get_global(&host).run.confirm_rerun) });
             cx.spawn(async move |this, cx| {
                 let confirm = confirm.await.unwrap_or(true);
-                this.update(cx, |this, cx| {
-                    if confirm {
-                        this.ask_rerun(config, job, cx)
-                    } else {
-                        this.restart(config, job, cx)
-                    }
-                })
+                this.update(
+                    cx,
+                    |this, cx| {
+                        if confirm { this.ask_rerun(config, job, cx) } else { this.restart(config, job, cx) }
+                    },
+                )
                 .ok();
             })
             .detach();
@@ -1280,10 +1292,14 @@ impl Run {
         if let Some(started) = job.started.take() {
             self.reporting.push((serial, started));
         }
+        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let tests = testtree::recognised(&config).then(|| {
             let (feed, wake) = testtree::Shared::new(&config);
+            // The paths of the results are relative to the folder the run works in.
+            let cwd = testtree::run_dir(config.cwd.as_deref(), root.as_deref());
+            feed.lock().unwrap().cwd = cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
             let panel = cx.new(|cx| TestPanel::new(feed.clone(), wake, cx));
-            let (rerun_of, cwd) = (config.clone(), config.cwd.clone().map(|p| p.0));
+            let rerun_of = config.clone();
             let sub = cx.subscribe(&panel, move |this, panel, event: &TestEvt, cx| match event {
                 TestEvt::Selected => cx.notify(),
                 TestEvt::Jump(target) => {
@@ -1301,7 +1317,6 @@ impl Run {
             (feed, panel, sub)
         });
         let feed = tests.as_ref().map(|t| t.0.clone());
-        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let run_dir = config.cwd.clone().map(|p| match (&root, p.0.is_absolute()) {
             (Some(root), false) => root.join(&p.0),
             _ => p.0,
@@ -1323,6 +1338,7 @@ impl Run {
             serial,
             exit: None,
             stopping: false,
+            stops: 0,
             started: std::time::SystemTime::now(),
             tests,
             sanitizers: (san_feed, san_panel, san_sub),
@@ -1410,10 +1426,14 @@ impl Run {
                         let (_, started) = this.reporting.remove(at);
                         started(this, Ok(()), cx);
                     }
-                    // Stop was asked while it started (Rerun, or its tab was closed). An interrupt this early can
-                    // reach the process before it is ready for it, so the second stop, which kills, follows.
-                    if this.tabs.iter().find(|t| t.serial == serial).is_none_or(|t| t.stopping) {
-                        this.send_stop(info.id, cx);
+                    // Stop was asked while it started: as many stops as were asked (a second one kills), so the
+                    // configured graceful shutdown gets its time. A closed tab shows nothing more: it is killed.
+                    let stops = match this.tabs.iter().find(|t| t.serial == serial) {
+                        None => 2,
+                        Some(t) if t.stopping => t.stops.clamp(1, 2),
+                        Some(_) => 0,
+                    };
+                    for _ in 0..stops {
                         this.send_stop(info.id, cx);
                     }
                     if let Some(i) = this.early.iter().position(|(run, _)| *run == info.id) {
@@ -1573,8 +1593,9 @@ impl Run {
     pub fn stop(&mut self, tab: usize, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get_mut(tab).filter(|t| t.exit.is_none()) else { return };
         t.stopping = true;
-        if let Some(id) = t.id.get() {
-            self.send_stop(id, cx);
+        match t.id.get() {
+            Some(id) => self.send_stop(id, cx),
+            None => t.stops = t.stops.saturating_add(1),
         }
         cx.notify();
     }

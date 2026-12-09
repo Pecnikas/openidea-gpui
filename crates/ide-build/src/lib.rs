@@ -258,6 +258,25 @@ pub fn affects_build(rel: &Path) -> bool {
         || matches!(name, "mvnw" | "mvnw.cmd" | "gradlew" | "gradlew.bat")
 }
 
+/// The `javac` on `PATH` when it is a JDK's, else `None` (the test is skipped). macOS has a
+/// `/usr/bin/javac` without a JDK too: a stub that only says no Java runtime is installed.
+#[cfg(test)]
+pub(crate) fn working_javac() -> Option<std::path::PathBuf> {
+    let exe = if cfg!(windows) { "javac.exe" } else { "javac" };
+    let javac =
+        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(exe)).find(|p| p.is_file()))?;
+    let out = std::process::Command::new(&javac).arg("-version").env_remove("JAVA_TOOL_OPTIONS").output().ok()?;
+    // JDK 8 prints the version on stderr, later ones on stdout.
+    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    let version =
+        text.lines().any(|l| l.strip_prefix("javac ").is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
+    if !(out.status.success() && version) {
+        eprintln!("skipped: needs a JDK's javac on PATH, {} is not one", javac.display());
+        return None;
+    }
+    Some(javac)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

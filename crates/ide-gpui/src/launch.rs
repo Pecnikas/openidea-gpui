@@ -97,6 +97,14 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
     (cargo, filters)
 }
 
+/// The value of `flag` in `args`, as `--flag value` or `--flag=value`.
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix(flag)? {
+        "" => args.get(i + 1).map(String::as_str),
+        rest => rest.strip_prefix('='),
+    })
+}
+
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
@@ -128,9 +136,12 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain((!profile).then_some(["--profile", "dev"]).into_iter().flatten())
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
-        let name = rest.iter().position(|a| a == "--bench").and_then(|i| rest.get(i + 1));
-        let filter = match name {
-            Some(name) => json!({ "name": name, "kind": "bench" }),
+        // The harness of the target the arguments select; the library's without a selection.
+        let selected = ["bench", "bin", "test", "example"]
+            .into_iter()
+            .find_map(|kind| flag_value(rest, &format!("--{kind}")).map(|name| (kind, name)));
+        let filter = match selected {
+            Some((kind, name)) => json!({ "name": name, "kind": kind }),
             None => json!({ "kind": "lib" }),
         };
         harness.push("--bench".to_owned());
@@ -548,13 +559,6 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
     }
-    let p = &rc.extras.params;
-    if adapter == "delve"
-        && p.get("goKind").is_some_and(|k| k == "test")
-        && p.get("scope").is_some_and(|s| s == "file")
-    {
-        return unsupported("a single Go test file (debug its package, or a test from the gutter)");
-    }
     None
 }
 
@@ -911,6 +915,16 @@ mod tests {
     }
 
     #[test]
+    fn a_benchmark_of_a_binary_or_an_equals_form_target_keeps_its_kind() {
+        let filter =
+            |args: &[&str]| extra(&launch(&rc("cargo", "cargo", args, Some("codelldb"))))["cargo"]["filter"].clone();
+        assert_eq!(filter(&["bench", "--bin", "worker"]), json!({ "name": "worker", "kind": "bin" }));
+        assert_eq!(filter(&["bench", "--bench=fib"]), json!({ "name": "fib", "kind": "bench" }));
+        assert_eq!(filter(&["bench", "--test=api"]), json!({ "name": "api", "kind": "test" }));
+        assert_eq!(filter(&["bench", "--lib"]), json!({ "kind": "lib" }));
+    }
+
+    #[test]
     fn native_programs_get_program_args_cwd_and_env() {
         let mut config = rc("shell", "./build/app", &["-v"], Some("codelldb"));
         config.cwd = Some(std::path::PathBuf::from("c").into());
@@ -1115,8 +1129,15 @@ mod tests {
             [("goKind", "test"), ("scope", "directory"), ("target", "./calc")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         let t = launch(&test);
         assert_eq!((t.program.as_deref(), &extra(&t)["mode"]), (Some("/p/calc"), &json!("test")));
-        test.extras.params.insert("scope".into(), "file".into());
-        assert!(launch_config(&test, "/p").unwrap_err().contains("single Go test file"));
+        // A test file is debugged in its package, the tests of the other files skipped (`ide-sdk` `apply_to_debug`).
+        let mut file = rc("go", "go", &["test", "-run", "^TestA$", "calc/calc_test.go"], Some("delve"));
+        file.extras.params = [("goKind", "test"), ("scope", "file"), ("target", "calc/calc_test.go")]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let f = launch_config(&file, "/p").unwrap();
+        assert_eq!((&extra(&f)["mode"], &extra(&f)["__goTargets"]), (&json!("test"), &json!(["calc/calc_test.go"])));
+        assert_eq!(f.args, ["-test.run", "^TestA$"]);
     }
 
     #[test]
