@@ -414,6 +414,8 @@ def prompt(message):
         update(session, {"sessionUpdate": "usage_update", "used": 150000, "size": 200000,
                          "cost": {"amount": 0.42, "currency": "USD"}})
         say(session, "Counted.")
+    elif text.startswith("Write a commit message"):
+        say(session, "```\nAdd the scripted notes\n\nThe agent read " + str(text.count("diff --git")) + " file diff(s).\n```")
     elif text.startswith(CONTINUATION):
         say(session, "Picked up where I left off.")
     elif word == "fail":
