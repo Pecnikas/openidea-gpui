@@ -103,6 +103,8 @@ pub enum BackendEvent {
     Refactored {
         id: u32,
         redo: bool,
+        /// `id` is a file move's (`refactor_undo_file_move`), not a workspace edit's.
+        file_move: bool,
         result: IdeResult<()>,
     },
     /// A plugin event for this window (or for every window).

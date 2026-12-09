@@ -73,6 +73,7 @@ pub enum DocEvent {
     Refactoring {
         id: u32,
         redo: bool,
+        file_move: bool,
     },
     /// The host accepted an edit of this view: the other views of the document take it over.
     Acked {
@@ -122,6 +123,8 @@ struct Refactor {
     id: u32,
     hash: u64,
     undone: bool,
+    /// A file move of the Project tree (a rename that updated imports); it is undone, not redone.
+    file_move: bool,
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
@@ -2475,15 +2478,18 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, paths, .. })
                 if paths.iter().any(|p| p.0 == self.path) =>
             {
-                self.refactor = Some(Refactor { id: *id, hash: recovery::hash(&self.text(cx)), undone: false });
+                self.refactor =
+                    Some(Refactor { id: *id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: false });
             }
-            BackendEvent::Refactored { id, redo, result } if self.refactor.is_some_and(|r| r.id == *id) => {
+            BackendEvent::Refactored { id, redo, file_move, result }
+                if self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) =>
+            {
                 self.host_undo = false;
                 self.state.update(cx, |s, _| s.set_history_paused(false));
                 match result {
                     Ok(_) => {
                         self.state.update(cx, |s, _| s.skip_history_step(*redo));
-                        self.refactor = self.refactor.map(|r| Refactor {
+                        self.refactor = self.refactor.filter(|r| !r.file_move).map(|r| Refactor {
                             hash: recovery::hash(&self.text(cx)),
                             undone: !*redo,
                             ..r
@@ -2506,7 +2512,13 @@ impl DocView {
             return;
         }
         cx.stop_propagation();
-        cx.emit(DocEvent::Refactoring { id: r.id, redo });
+        cx.emit(DocEvent::Refactoring { id: r.id, redo, file_move: r.file_move });
+    }
+
+    /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
+    /// text is still what the move left.
+    pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
+        self.refactor = Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: true });
     }
 
     /// The text is still what a refactoring left, so the next undo goes to the host.
@@ -2515,8 +2527,8 @@ impl DocView {
     }
 
     /// Edits that come from the host while a refactoring is undone stay out of the history.
-    fn pause_for(&mut self, id: u32, cx: &mut Context<Self>) {
-        if self.refactor.is_some_and(|r| r.id == id) {
+    fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
+        if self.refactor.is_some_and(|r| r.id == id && r.file_move == file_move) {
             self.host_undo = true;
             self.state.update(cx, |s, _| s.set_history_paused(true));
         }
@@ -3422,6 +3434,8 @@ pub enum AreaEvent {
     Notebook(PathBuf),
     /// Resolve or Update Swift Packages on this `Package.swift`.
     SwiftPackage(crate::swift::PackageOperation, PathBuf),
+    /// Undo in a tab the Project tree's file move `id` left: the tree takes the move back.
+    UndoFileMove(u32),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -3648,6 +3662,8 @@ pub struct EditorArea {
     preview: Option<EntityId>,
     /// The file a preview open waits for until its tab is there.
     want_preview: Option<PathBuf>,
+    /// A file move of the Project tree and where it put a file whose tab opens again there.
+    file_move: Option<(u32, PathBuf)>,
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
 }
@@ -3733,6 +3749,7 @@ impl EditorArea {
             pinned: Default::default(),
             preview: None,
             want_preview: None,
+            file_move: None,
             closed: Vec::new(),
         }
     }
@@ -4456,6 +4473,9 @@ impl EditorArea {
                                 let (overlay, services) = (this.overlay.clone(), this.services.clone());
                                 let virtual_doc = ide_core::is_virtual_uri(&path.to_string_lossy());
                                 let view = cx.new(|cx| DocView::new(info, overlay, services, window, cx));
+                                if let Some((id, _)) = this.file_move.take_if(|(_, p)| *p == path) {
+                                    view.update(cx, |v, cx| v.remember_file_move(id, cx));
+                                }
                                 view.update(cx, |v, _| {
                                     v.root = this.root.clone();
                                     if virtual_doc {
@@ -4599,18 +4619,19 @@ impl EditorArea {
             DocEvent::Debug(config) => cx.emit(AreaEvent::Debug(config.clone())),
             DocEvent::Coverage(config) => cx.emit(AreaEvent::Coverage(config.clone())),
             DocEvent::Profile(config) => cx.emit(AreaEvent::Profile(config.clone())),
-            DocEvent::Refactoring { id, redo } => {
+            // The tree that made the move takes it back, and the tabs it moved with it.
+            DocEvent::Refactoring { id, redo: false, file_move: true } => cx.emit(AreaEvent::UndoFileMove(*id)),
+            DocEvent::Refactoring { file_move: true, .. } => {}
+            DocEvent::Refactoring { id, redo, file_move: false } => {
                 let (id, redo) = (*id, *redo);
-                for tab in self.tabs.clone() {
-                    tab.update(cx, |v, cx| v.pause_for(id, cx));
-                }
+                self.pause_for(id, false, cx);
                 view.read(cx).backend.call_ordered(move |host, w| async move {
                     let result = if redo {
                         ops::lsp::redo_workspace_edit(&host, &w, id).await
                     } else {
                         ops::lsp::undo_workspace_edit(&host, &w, id).await
                     };
-                    BackendEvent::Refactored { id, redo, result }
+                    BackendEvent::Refactored { id, redo, file_move: false, result }
                 });
             }
             DocEvent::Acked { base_version, version, changes } => {
@@ -4825,6 +4846,25 @@ impl EditorArea {
     /// Closes the tabs under `path` (deleted or moved on disk).
     pub fn overlay(&self) -> &Entity<Overlay> {
         &self.overlay
+    }
+
+    /// The Project tree's file move `id` updated the references in `edited` (paths after the move) and moved the file
+    /// of a tab that opens again at `reopened`: undo in those tabs takes the move back while their text is what the
+    /// move left.
+    pub fn file_moved(&mut self, id: u32, edited: &[PathBuf], reopened: Option<PathBuf>, cx: &mut Context<Self>) {
+        for view in self.tabs.clone() {
+            if edited.contains(&view.read(cx).path) {
+                view.update(cx, |v, cx| v.remember_file_move(id, cx));
+            }
+        }
+        self.file_move = reopened.map(|path| (id, path));
+    }
+
+    /// Edits the host makes while refactoring `id` is undone stay out of the tabs' histories.
+    pub fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
+        for tab in self.tabs.clone() {
+            tab.update(cx, |v, cx| v.pause_for(id, file_move, cx));
+        }
     }
 
     pub fn forget_under(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {

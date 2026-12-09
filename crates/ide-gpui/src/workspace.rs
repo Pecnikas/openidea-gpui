@@ -932,6 +932,7 @@ impl Workspace {
                         cx.defer(move |cx| git.update(cx, |g, cx| g.stage_lines(path, start, lines, cx)));
                     }
                     AreaEvent::Changed => this.schedule_session_save(cx),
+                    AreaEvent::UndoFileMove(_) => {}
                 }
                 cx.notify()
             }),
