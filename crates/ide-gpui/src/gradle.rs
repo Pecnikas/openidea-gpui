@@ -1340,6 +1340,13 @@ mod tests {
     }
 
     #[test]
+    fn a_task_row_of_the_root_project_names_only_its_own_task() {
+        let m = model();
+        assert_eq!(task_path(&m.projects[0], "hello"), ":hello");
+        assert_eq!(task_path(&m.projects[1], "hello"), ":app:hello");
+    }
+
+    #[test]
     fn saved_configurations_belong_to_the_innermost_build() {
         let outer =
             GradleModel { dir: String::new(), projects: vec![project(":", "shop", None)], ..Default::default() };

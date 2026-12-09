@@ -1814,6 +1814,7 @@ impl DebugManager {
     /// Drops `owner`'s breakpoints (its window closed).
     pub fn forget_breakpoints(&self, owner: &str) {
         self.breakpoints.lock().remove(owner);
+        self.exception_classes.lock().remove(owner);
     }
 
     async fn send_file_breakpoints(

@@ -30,7 +30,7 @@ pub struct Listing {
 
 /// Finds the classes `source` compiled to; none, or older than the source, is an error that says so.
 fn find(root: &Path, source: &Path, text: &str) -> IdeResult<Vec<PathBuf>> {
-    let outputs = bytecode::output_dirs(&bytecode::module_of(source, root));
+    let outputs = bytecode::output_dirs_of(&bytecode::module_of(source, root), source);
     let classes = bytecode::classes_of(source, text, &outputs);
     if classes.is_empty() {
         return Err(IdeError::not_found("No class files"));
@@ -90,7 +90,19 @@ pub fn show(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
     if !source.extension().and_then(|e| e.to_str()).is_some_and(|e| JVM_SOURCES.contains(&e)) {
         return ws.notify(Level::Info, "Show Bytecode works on Kotlin, Java, Groovy and Scala files.", cx);
     }
-    show_for(ws, source, text, method, true, window, cx);
+    if !view.read(cx).is_dirty() {
+        return show_for(ws, source, text, method, true, window, cx);
+    }
+    // The class files are compared with the file on disk: unsaved edits are saved first, as a build does.
+    let weak = cx.entity().downgrade();
+    ws.editors().update(cx, |a, cx| {
+        a.save_all_then(
+            move |window, cx| {
+                weak.update(cx, |w, cx| show_for(w, source, text, method, true, window, cx)).ok();
+            },
+            cx,
+        )
+    });
 }
 
 fn show_for(

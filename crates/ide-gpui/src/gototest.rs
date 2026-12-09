@@ -268,6 +268,16 @@ pub fn template(name: &str, subject: &str, package: &str) -> String {
     }
 }
 
+/// Whether `dir` is in a Kotlin Multiplatform test source set that does not run on the JVM (`src/commonTest`,
+/// `src/iosTest`, …): its tests use `kotlin.test`, JUnit is not there.
+fn multiplatform_test(dir: &Path) -> bool {
+    let parts: Vec<String> = dir.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let Some(at) = parts.iter().rposition(|p| p == "src") else { return false };
+    parts.get(at + 1).is_some_and(|set| {
+        set.len() > 4 && set.ends_with("Test") && !["jvm", "android", "desktop"].iter().any(|j| set.starts_with(j))
+    })
+}
+
 /// The package a Go file declares (`package foo`), for its test.
 pub fn go_package(text: &str) -> Option<String> {
     text.lines()
@@ -325,7 +335,11 @@ pub fn choices(
                 crate::newfile::jvm_package(&rel_dir, roots)
             }
         };
-        (!file.exists()).then(|| Choice::Create(file, template(&test_name, &name, &package)))
+        let mut text = template(&test_name, &name, &package);
+        if ext_of(&name) == "kt" && multiplatform_test(&dir) {
+            text = text.replace("import org.junit.jupiter.api.Test", "import kotlin.test.Test");
+        }
+        (!file.exists()).then(|| Choice::Create(file, text))
     };
     out.extend(create);
     (false, out)
@@ -576,6 +590,25 @@ mod tests {
             test_directory_for(root, &root.join("lib/src/main/kotlin/shop/Order.kt"), &roots),
             root.join("lib/src/test/kotlin/shop")
         );
+    }
+
+    #[test]
+    fn a_common_multiplatform_test_uses_kotlin_test() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let roots = [
+            source("shared/src/commonMain/kotlin", RootKind::Source),
+            source("shared/src/commonTest/kotlin", RootKind::Test),
+        ];
+        let from = root.join("shared/src/commonMain/kotlin/shop/Cart.kt");
+        let (_, list) = choices(root, &roots, &from, "", Vec::new());
+        let Choice::Create(file, text) = &list[0] else { panic!("{list:?}") };
+        assert_eq!(*file, root.join("shared/src/commonTest/kotlin/shop/CartTest.kt"));
+        assert!(text.contains("import kotlin.test.Test\n") && !text.contains("junit"), "{text}");
+        let jvm = [source("app/src/main/kotlin", RootKind::Source), source("app/src/test/kotlin", RootKind::Test)];
+        let (_, list) = choices(root, &jvm, &root.join("app/src/main/kotlin/shop/Cart.kt"), "", Vec::new());
+        let Choice::Create(_, text) = &list[0] else { panic!("{list:?}") };
+        assert!(text.contains("import org.junit.jupiter.api.Test\n"), "{text}");
     }
 
     #[test]

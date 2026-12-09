@@ -690,6 +690,25 @@ mod tests {
     }
 
     #[test]
+    fn a_declaration_matches_whole_coordinates_and_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("build.gradle.kts");
+        let catalog = dir.path().join("libs.versions.toml");
+        std::fs::write(
+            &script,
+            "dependencies {\n    implementation(\"g:client-core:1\")\n    implementation(\"g:client:1\")\n    implementation(libs.ktor.client.core)\n    implementation(libs.ktor.client)\n}\n",
+        )
+        .unwrap();
+        let toml = "[libraries]\nktor-client-core = { module = \"io.ktor:ktor-client-core\", version = \"2\" }\nktor-client = \"io.ktor:ktor-client:2\"\n";
+        std::fs::write(&catalog, toml).unwrap();
+        let client = dep("g", "client", "1", None, vec![]);
+        assert_eq!(declaration(&script, Some(&catalog), &client), Some((script.clone(), 2)));
+        assert_eq!(catalog_alias(toml, "io.ktor", "ktor-client"), Some(("ktor-client".into(), 2)));
+        let ktor = dep("io.ktor", "ktor-client", "2", None, vec![]);
+        assert_eq!(declaration(&script, Some(&catalog), &ktor), Some((script.clone(), 4)));
+    }
+
+    #[test]
     fn compile_classpath_is_shown_first() {
         let list = ["annotationProcessor", "runtimeClasspath", "compileClasspath"].map(String::from);
         assert_eq!(default_configuration(&list), "compileClasspath");

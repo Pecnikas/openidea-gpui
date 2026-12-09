@@ -1190,6 +1190,36 @@ fn java_exception_breakpoints_are_added_with_class_filters_toggled_kept_and_remo
 }
 
 #[gpui_kit::test]
+fn saving_the_edit_of_a_removed_exception_breakpoint_adds_it_again(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    write_project(&rig);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.add_exception("java.lang.NullPointerException", "", cx)));
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.run_until_parked();
+
+    let edit = at(&mut rig, "bpd-class-edit-0").center();
+    rig.cx.simulate_click(edit, Modifiers::default());
+    let filters = at(&mut rig, "bpd-class-filters").center();
+    rig.cx.simulate_click(filters, Modifiers::default());
+    rig.cx.simulate_input("com.acme.*");
+    let remove = at(&mut rig, "bpd-class-rm-0").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert!(bps.read_with(&rig.cx, |b, _| b.exceptions().is_empty()));
+
+    let add = at(&mut rig, "bpd-class-add").center();
+    rig.cx.simulate_click(add, Modifiers::default());
+    rig.cx.run_until_parked();
+    let list = bps.read_with(&rig.cx, |b, _| b.exceptions().to_vec());
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].class_name, "java.lang.NullPointerException");
+    assert_eq!(list[0].class_filters, ["com.acme.*"]);
+}
+
+#[gpui_kit::test]
 fn a_live_adapter_offers_exception_filters_and_accepts_a_choice(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
         println!("SKIPPED: lldb-dap is not installed on this machine");

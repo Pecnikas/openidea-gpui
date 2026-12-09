@@ -330,9 +330,14 @@ impl Render for BreakpointsDialog {
                     .child(toggle("bpd-class-uncaught", e.uncaught, |e| &mut e.uncaught).label("Uncaught"))
                     .child(div().flex_1().truncate().text_color(theme.muted_foreground).child(filters))
                     .child(
-                        div().id(("bpd-class-edit", i)).cursor_pointer().child("Edit").on_click(
-                            cx.listener(move |this, _, window, cx| this.edit_exception(&edit_id, window, cx)),
-                        ),
+                        div()
+                            .id(("bpd-class-edit", i))
+                            .debug_selector(move || format!("bpd-class-edit-{i}"))
+                            .cursor_pointer()
+                            .child("Edit")
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.edit_exception(&edit_id, window, cx)),
+                            ),
                     )
                     .child(
                         div()

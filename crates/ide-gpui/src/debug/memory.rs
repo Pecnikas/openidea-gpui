@@ -207,6 +207,8 @@ pub fn find_source(root: &Path, class: &str, file: Option<&str>) -> Option<PathB
             }
         }
     }
+    // A file facade (`MainKt`) is the file `Main.kt`, or the one renamed by `@file:JvmName("Helpers")`.
+    let facade = outer.strip_suffix("Kt").filter(|s| !s.is_empty()).map(|s| format!("{s}.kt"));
     let declares = |text: &str| {
         text.contains(&format!("@file:JvmName(\"{outer}\")"))
             || ["class", "object", "interface"].iter().any(|k| {
@@ -217,6 +219,9 @@ pub fn find_source(root: &Path, class: &str, file: Option<&str>) -> Option<PathB
         })
     };
     kotlin.sort();
+    if let Some(file) = facade.and_then(|f| kotlin.iter().find(|p| p.file_name().is_some_and(|n| *n == *f)).cloned()) {
+        return Some(file);
+    }
     kotlin.into_iter().find(|p| std::fs::read_to_string(p).is_ok_and(|t| declares(&t)))
 }
 
@@ -1269,6 +1274,22 @@ JNI global refs: 5, weak refs: 0
         let named = file("src/main/kotlin/shop/Prices.kt", "@file:JvmName(\"PriceTools\")\npackage shop\n");
         assert_eq!(find_source(root, "shop.UtilKt", None), Some(util));
         assert_eq!(find_source(root, "shop.PriceTools", None), Some(named));
+    }
+
+    #[test]
+    fn a_kotlin_file_facade_finds_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        let main = file("src/main/kotlin/shop/Main.kt", "package shop\n\nfun main() {}\n");
+        let named = file("src/main/kotlin/shop/Util.kt", "@file:JvmName(\"Helpers\")\npackage shop\n\nfun help() {}\n");
+        assert_eq!(find_source(root, "shop.MainKt", None), Some(main));
+        assert_eq!(find_source(root, "shop.Helpers", None), Some(named));
     }
 
     #[test]
