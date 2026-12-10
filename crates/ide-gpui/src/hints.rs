@@ -444,6 +444,14 @@ impl CodeActionProvider for Fixes {
         let wanted = self.cache.borrow().iter().find(|a| a.title == action.title).cloned();
         let Some(wanted) = wanted else { return Task::ready(Ok(())) };
         let (provider, slot) = (self.provider.clone(), self.slot.clone());
+        if let Some(command) = crate::tsmove::needs_target(wanted.command.as_ref()) {
+            // The kit calls this inside `state.update`: the chooser opens once that is over.
+            window.defer(cx, move |window, cx| {
+                let len = state.read(cx).text().len();
+                crate::tsmove::choose(provider, slot, len, command, window, cx);
+            });
+            return Task::ready(Ok(()));
+        }
         // An extraction's new name is renamed in place once the server's edit is in, as IDEA does.
         let naming = [Only::Variable, Only::Constant, Only::Method].into_iter().any(|o| o.keeps(&wanted));
         let view = self.provider.view();

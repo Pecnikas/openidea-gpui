@@ -734,3 +734,143 @@ fn a_file_outside_every_tsconfig_still_gets_code_intelligence(cx: &mut TestAppCo
         })
     });
 }
+
+/// The titles of the open code action list of `view`, once it is open.
+fn listed_actions(rig: &mut Rig, view: &Entity<DocView>) -> Vec<String> {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let mut titles = Vec::new();
+    wait_for(rig, "the code action list", 60, |rig| {
+        titles = state.read_with(&rig.cx, |s, _| {
+            let menu = s.code_action_menu_state();
+            if menu.open { menu.items.iter().map(|i| i.action.title.clone()).collect() } else { Vec::new() }
+        });
+        !titles.is_empty()
+    });
+    titles
+}
+
+/// Refactor › Move (F6) on a function lists both moves; Move to File asks for the target, offering tsserver's
+/// suggestions and the project's `.ts` files, and moves the function with its imports in one undoable change.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContext) {
+    let (mut rig, index) = index_ready(cx);
+    let money = open(&mut rig, "src/money.ts");
+    let before = (text(&rig, &money), text(&rig, &index), read(rig.project().join("src/cart.ts")));
+    caret_on(&mut rig, &money, "formatMoney(value", 0);
+    rig.cx.simulate_keystrokes("f6");
+    let titles = listed_actions(&mut rig, &money);
+    assert!(titles.iter().any(|t| t == "Move to a new file"), "{titles:?}");
+    let at = titles.iter().position(|t| t == "Move to file").unwrap_or_else(|| panic!("{titles:?}"));
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
+    wait_for(&mut rig, "the target chooser", 60, |rig| {
+        chooser.read_with(&rig.cx, |c, _| c.is_open() && c.labels().iter().any(|l| l == "src/cart.ts"))
+    });
+    let labels = chooser.read_with(&rig.cx, |c, _| c.labels());
+    assert_eq!(chooser.read_with(&rig.cx, |c, _| c.title().to_owned()), "Move to File");
+    assert!(!labels.iter().any(|l| l == "src/money.ts"), "the file itself is no target: {labels:?}");
+    assert!(labels.iter().any(|l| l == "tests/cart.test.ts"), "the project's other files are: {labels:?}");
+    rig.cx.update(|window, cx| {
+        chooser.update(cx, |c, cx| {
+            c.set_query("src/cart.ts", window, cx);
+            c.pick(window, cx);
+        })
+    });
+    let cart = rig.project().join("src/cart.ts");
+    let cart_text = |rig: &Rig| {
+        rig.ws
+            .read_with(&rig.cx, |w, cx| {
+                w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == cart).map(|v| v.read(cx).text(cx))
+            })
+            .unwrap_or_else(|| read(cart.clone()))
+    };
+    let index2 = index.clone();
+    wait_for(&mut rig, "the import of formatMoney from cart.ts", 60, move |rig| {
+        text(rig, &index2).lines().any(|l| l.starts_with("import") && l.contains("formatMoney") && l.contains("./cart"))
+    });
+    assert!(cart_text(&rig).contains("export function formatMoney(value: Cents"), "{}", cart_text(&rig));
+    assert!(!text(&rig, &money).contains("function formatMoney"), "{}", text(&rig, &money));
+
+    // One undo takes the move back in every file.
+    money.update_in(&mut rig.cx, |v, window, cx| v.state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.dispatch_action(gpui_kit::base::input::Undo);
+    let index3 = index.clone();
+    wait_for(&mut rig, "the undone move", 60, move |rig| text(rig, &index3) == before.1);
+    assert_eq!(text(&rig, &money), before.0);
+    assert_eq!(cart_text(&rig), before.2);
+}
+
+/// Types `typed` at the caret and accepts the completion `label`, waiting for vtsls to offer it.
+fn accept_completion(rig: &mut Rig, view: &Entity<DocView>, typed: &str, label: &str) {
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.simulate_input(typed);
+    let end = Instant::now() + Duration::from_secs(90);
+    let at = loop {
+        rig.cx.executor().advance_clock(Duration::from_millis(50));
+        rig.cx.run_until_parked();
+        let found = state.read_with(&rig.cx, |s, _| {
+            let menu = s.completion_menu_state();
+            menu.open.then(|| menu.items.iter().position(|i| i.label == label)).flatten()
+        });
+        if let Some(at) = found {
+            break at;
+        }
+        assert!(Instant::now() < end, "vtsls never offered {label}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for _ in 0..at {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+}
+
+/// Accepting a prop of a TSX (and JSX) component adds `=""` for a string and `={}` for anything else, the caret inside.
+#[gpui_kit::test]
+#[ignore = "needs vtsls"]
+fn accepting_a_jsx_prop_adds_its_value_braces_or_quotes(cx: &mut TestAppContext) {
+    let mut rig = ts_app(cx);
+    let tsconfig = rig.project().join("tsconfig.json");
+    let options = "\"strict\": true,\n    \"jsx\": \"preserve\",\n    \"allowJs\": true,\n    \"checkJs\": true,";
+    let config = read(tsconfig.clone()).replace("\"strict\": true,", options);
+    std::fs::write(&tsconfig, config).unwrap();
+    let jsx_types = "declare global {\n  namespace JSX {\n    interface Element {}\n    \
+        interface IntrinsicElements { [name: string]: unknown }\n  }\n}\n\n";
+    let button = "export function Button(props: { label: string; count: number }) {\n  return null;\n}\n";
+    let tsx = format!("{jsx_types}{button}\nexport const view = <Button />;\n");
+    std::fs::write(rig.project().join("src/button.tsx"), tsx).unwrap();
+    std::fs::write(
+        rig.project().join("src/view.jsx"),
+        "import { Button } from \"./button.tsx\";\n\nexport const other = <Button />;\n",
+    )
+    .unwrap();
+    // Hovers on `Button` tell the project is loaded.
+    for (file, hover) in [("src/button.tsx", ide_core::Pos::new(7, 18)), ("src/view.jsx", ide_core::Pos::new(0, 10))] {
+        let needle = "<Button ";
+        let view = open(&mut rig, file);
+        ready(&mut rig, &view, hover);
+        let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+        let at = text(&rig, &view).rfind(needle).unwrap() + needle.len();
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(at..at, cx);
+        });
+        accept_completion(&mut rig, &view, "lab", "label");
+        let view2 = view.clone();
+        wait_for(&mut rig, "label=\"\"", 30, move |rig| text(rig, &view2).contains("<Button label=\"\"/>"));
+        let caret = state.read_with(&rig.cx, |s, _| s.selected_range().start);
+        assert_eq!(caret, at + "label=\"".len(), "{file}: the caret is between the quotes");
+        let end = at + "label=\"\"".len();
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.set_selected_range(end..end, cx);
+            s.insert(" ", window, cx);
+        });
+        accept_completion(&mut rig, &view, "cou", "count");
+        let view2 = view.clone();
+        wait_for(&mut rig, "count={}", 30, move |rig| text(rig, &view2).contains("<Button label=\"\" count={}/>"));
+    }
+}

@@ -1978,6 +1978,7 @@ impl DocView {
         let accepted =
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
         let mut late = None;
+        let mut typed = None;
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -2036,6 +2037,9 @@ impl DocView {
                     self.refactor = None;
                 }
             }
+            if !own && event.edits().len() == 1 {
+                typed = Some((edit.start_byte, edit.old_end_byte, insert.to_string()));
+            }
             if !own
                 && event.edits().len() == 1
                 && insert.len() == 1
@@ -2055,6 +2059,9 @@ impl DocView {
             let text = self.state.read(cx).text().to_string();
             let range = units(&text, span.start)..units(&text, span.end);
             self.state.update(cx, |s, cx| s.replace_text_in_range(Some(range), &indent, window, cx));
+        }
+        if let Some((start, old_end, inserted)) = typed {
+            self.follow_tags(start, old_end, &inserted, window, cx);
         }
         if let Some(after) = last
             && pasted_cr
@@ -2094,6 +2101,55 @@ impl DocView {
         self.pump(cx);
         self.release_held(window, cx);
         cx.notify();
+    }
+
+    /// JSX: `>` closes the tag, `</` completes the closing tag, and the other tag of a pair takes a tag's new name
+    /// (Smart Keys › Simultaneous tag editing).
+    fn follow_tags(
+        &mut self,
+        start: usize,
+        old_end: usize,
+        inserted: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only || self.snippet.is_some() || self.rename_active() || !crate::jsxtags::is_jsx(&self.language) {
+            return;
+        }
+        let (text, caret) = {
+            let s = self.state.read(cx);
+            let sels = crate::actions::selections(s);
+            if sels.len() != 1 || sels[0].anchor != sels[0].head {
+                return;
+            }
+            (s.text().to_string(), sels[0].head)
+        };
+        let lang = self.language.as_str();
+        let end = start + inserted.len();
+        let follow = match inserted {
+            ">" => crate::jsxtags::close_on_gt(lang, &text, end),
+            "/" => crate::jsxtags::complete_close(lang, &text, end),
+            _ => None,
+        };
+        let follow = follow.or_else(|| {
+            let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.simultaneous_tag_editing;
+            let on = match self.backend.host.project(&self.backend.window) {
+                Ok(project) => project.settings.read_effective(read),
+                Err(_) => self.backend.host.global_settings.read_effective(read),
+            };
+            on.then(|| crate::jsxtags::rename_partner(lang, &text, start, end, old_end - start)).flatten()
+        });
+        let Some(f) = follow else { return };
+        let caret = f.caret.unwrap_or_else(|| {
+            if f.range.end <= caret { (caret + f.insert.len()).saturating_sub(f.range.len()) } else { caret }
+        });
+        // The follow-up is the editor's own edit, not typing.
+        self.mirrored = 1;
+        self.state.update(cx, |s, cx| {
+            let out =
+                crate::actions::Out { edits: vec![(f.range, f.insert)], sels: vec![crate::actions::Sel::caret(caret)] };
+            crate::actions::apply(s, out, window, cx);
+        });
     }
 
     fn start_snippet(&mut self, snippet: &snippet::Snippet, at: usize, cx: &mut Context<Self>) {
