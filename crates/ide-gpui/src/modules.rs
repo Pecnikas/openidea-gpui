@@ -576,7 +576,6 @@ mod tests {
         let modules = root.join("node_modules");
         let expected = [
             (modules.join("@types/node"), "Node.js Core".to_owned()),
-            (modules.join("@types/node"), "@types/node".to_owned()),
             (modules.join("jest"), "jest".to_owned()),
             (modules.join("lodash"), "lodash".to_owned()),
             (modules.join("react"), "react".to_owned()),
