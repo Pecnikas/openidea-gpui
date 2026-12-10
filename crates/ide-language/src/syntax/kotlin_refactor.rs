@@ -111,6 +111,8 @@ pub struct KotlinClass {
     /// The other declarations of the class (overriding members, constructor parameters), with their
     /// text: a moved member must not use one, and one that uses a moved private member makes it `protected`.
     pub others: Vec<(String, Range<usize>)>,
+    /// Why the class can't get a superclass (generic, an enum, an interface), if it can't.
+    pub no_superclass: Option<String>,
     pub package: Option<String>,
     pub imports: Vec<String>,
 }
@@ -748,7 +750,7 @@ fn class_info(tree: &Tree, class: Node, text: &str) -> KotlinClass {
             let property = words.split_whitespace().any(|w| w == "val" || w == "var");
             let parts = named_children(p);
             let Some(id) = parts.iter().find(|n| n.kind() == "identifier") else { continue };
-            if !property {
+            if !property || has_modifier(p, text, "override") {
                 others.push((text_of(*id, text).to_owned(), p.byte_range()));
                 continue;
             }
@@ -844,10 +846,26 @@ fn class_info(tree: &Tree, class: Node, text: &str) -> KotlinClass {
                         private: private(m),
                     });
                 }
+                "anonymous_initializer" | "secondary_constructor" => others.push((String::new(), span)),
+                "companion_object" => {
+                    let inner = child_kind(m, "class_body").map(named_children).unwrap_or_default();
+                    others.extend(inner.into_iter().filter_map(|d| declared_name(d, text)).map(|n| (n, span.clone())));
+                }
+                "class_declaration" | "object_declaration" => {
+                    others.extend(declared_name(m, text).map(|n| (n, span)));
+                }
                 _ => {}
             }
         }
     }
+    let header = &text[class.start_byte()..class.child_by_field_name("name").map_or(class.start_byte(), |n| n.start_byte())];
+    let no_superclass = if child_kind(class, "type_parameters").is_some() {
+        Some(format!("{name} has type parameters: the new class can't be declared for them"))
+    } else if header.split_whitespace().any(|w| matches!(w, "enum" | "value" | "inline" | "annotation" | "interface")) {
+        Some(format!("{name} is not a plain class: it can't extend a new class"))
+    } else {
+        None
+    };
     let specifiers = child_kind(class, "delegation_specifiers");
     let superclass = specifiers
         .into_iter()
@@ -879,6 +897,7 @@ fn class_info(tree: &Tree, class: Node, text: &str) -> KotlinClass {
         has_supertypes: specifiers.is_some(),
         superclass,
         others,
+        no_superclass,
         package,
         imports,
     }
@@ -975,6 +994,9 @@ pub fn kotlin_extract_superclass(
     if members.is_empty() {
         return Err("Choose at least one member".into());
     }
+    if let Some(why) = &class.no_superclass {
+        return Err(why.clone());
+    }
     if let Some((_, call)) = &class.superclass
         && !call.trim_end().ends_with("()")
     {
@@ -992,7 +1014,7 @@ pub fn kotlin_extract_superclass(
         .chain(class.others.iter().map(|(n, r)| (n.as_str(), &text[r.clone()])))
         .collect();
     for m in members.iter().filter(|m| !m.constructor) {
-        if let Some((used, _)) = staying.iter().find(|(s, _)| contains_word(&text[m.span.clone()], s)) {
+        if let Some((used, _)) = staying.iter().find(|(s, _)| !s.is_empty() && contains_word(&text[m.span.clone()], s)) {
             return Err(format!("`{}` uses `{used}`, which stays in {}: move it too", m.name, class.name));
         }
     }
@@ -1007,8 +1029,11 @@ pub fn kotlin_extract_superclass(
         let (kdoc, decl) = (&text[m.span.start..m.modifiers_at], &text[m.modifiers_at..m.span.end]);
         // A private member the class still uses becomes visible to it.
         let used = staying.iter().any(|(_, t)| contains_word(t, &m.name));
-        let decl = match decl.split_once(' ') {
-            Some(("private", rest)) if used => format!("protected {rest}"),
+        let private_at = decl
+            .find("private ")
+            .filter(|&i| !decl[..i].contains(['=', '{']) && decl[..i].ends_with(|c: char| c.is_whitespace()) || decl.starts_with("private "));
+        let decl = match private_at {
+            Some(i) if used => format!("{}protected {}", &decl[..i], &decl[i + "private ".len()..]),
             _ => decl.to_owned(),
         };
         body.push(format!("    {kdoc}{decl}"));
@@ -1032,8 +1057,11 @@ pub fn kotlin_extract_superclass(
     if let Some(p) = &class.package {
         file.push_str(&format!("package {p}\n\n"));
     }
-    push_imports(&mut file, class, &body);
-    let kind = if members.iter().any(|m| m.constructor) { "abstract" } else { "open" };
+    let mut used = body.clone();
+    used.push(parent.clone());
+    push_imports(&mut file, class, &used);
+    let abstract_member = body.iter().any(|b| b.split_whitespace().take_while(|w| !matches!(*w, "val" | "var" | "fun")).any(|w| w == "abstract"));
+    let kind = if members.iter().any(|m| m.constructor) || abstract_member { "abstract" } else { "open" };
     file.push_str(&format!("{kind} class {name}{parent} {{\n{}\n}}\n", body.join("\n\n")));
     Ok((edits, file))
 }
@@ -1484,6 +1512,54 @@ class Cart(val owner: String, private val discount: Int) {
         let with_args = src.replace("Base()", "Base(1)");
         let class = s.kotlin_class_at(&lang(), &with_args, with_args.find("fun close").unwrap()).unwrap();
         assert!(kotlin_extract_superclass(&with_args, &class, "Store", &[1]).unwrap_err().contains("Base(1)"));
+    }
+
+    fn superclass_of(src: &str, at: &str, name: &str, chosen: &[usize]) -> Result<(KotlinEdits, String), String> {
+        let class = Syntax::new().kotlin_class_at(&lang(), src, src.find(at).unwrap()).unwrap();
+        kotlin_extract_superclass(src, &class, name, chosen)
+    }
+
+    #[test]
+    fn extract_superclass_sees_init_companion_and_nested_declarations() {
+        let src = "class A {\n    companion object {\n        const val LIMIT = 3\n    }\n\n    private val seed = 1\n\n    init {\n        println(seed)\n    }\n\n    fun cap() = LIMIT\n}\n";
+        let refused = superclass_of(src, "fun cap", "B", &[1]).unwrap_err();
+        assert!(refused.contains("`cap` uses `LIMIT`"), "{refused}");
+        let (edits, file) = superclass_of(src, "fun cap", "B", &[0]).unwrap();
+        assert!(file.contains("protected val seed = 1"), "{file}");
+        assert!(apply(src, edits).contains("init {"));
+        let nested = "class A {\n    class Key\n\n    fun key() = Key()\n}\n";
+        assert!(superclass_of(nested, "fun key", "B", &[0]).unwrap_err().contains("`Key`"));
+    }
+
+    #[test]
+    fn extract_superclass_refuses_classes_it_cannot_extend() {
+        let generic = "class Repo<T>(val items: List<T>) {\n    fun size() = 1\n}\n";
+        assert!(superclass_of(generic, "fun size", "B", &[1]).unwrap_err().contains("type parameters"));
+        let enumeration = "enum class Mode(val n: Int) {\n    A(1)\n}\n";
+        let refused = superclass_of(enumeration, "enum class", "B", &[0]).unwrap_err();
+        assert!(refused.contains("not a plain class"), "{refused}");
+    }
+
+    #[test]
+    fn extract_superclass_of_an_abstract_member_is_abstract_and_keeps_the_old_import() {
+        let src = "import a.Base\n\nabstract class A : Base() {\n    abstract fun run()\n}\n";
+        let (_, file) = superclass_of(src, "abstract fun", "B", &[0]).unwrap();
+        assert_eq!(file, "import a.Base\n\nabstract class B : Base() {\n    abstract fun run()\n}\n");
+    }
+
+    #[test]
+    fn a_volatile_private_member_becomes_protected() {
+        let src = "class A {\n    @Volatile private var n = 0\n\n    fun bump() {\n        n++\n    }\n\n    fun read() = n\n}\n";
+        let (_, file) = superclass_of(src, "fun bump", "B", &[0, 1]).unwrap();
+        assert!(file.contains("@Volatile protected var n = 0"), "{file}");
+    }
+
+    #[test]
+    fn an_override_constructor_property_is_not_a_member() {
+        let src = "class A(override val id: Int) : Base() {\n    fun a() = id\n}\n";
+        let class = Syntax::new().kotlin_class_at(&lang(), src, src.find("fun a").unwrap()).unwrap();
+        assert_eq!(class.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert!(superclass_of(src, "fun a", "B", &[0]).unwrap_err().contains("`a` uses `id`"));
     }
 
     const BILL: &str = "class Bill(val rate: Int) {
