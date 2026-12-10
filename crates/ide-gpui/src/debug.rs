@@ -754,7 +754,7 @@ impl Debugger {
                 if on_stop.show {
                     self.show(cx);
                 }
-                if on_stop.variables {
+                if on_stop.variables && (reason.contains("breakpoint") || reason == "exception") {
                     self.tab_request = Some(DebugTab::Threads);
                 }
                 if on_stop.focus_app {
