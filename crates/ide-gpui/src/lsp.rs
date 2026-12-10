@@ -60,6 +60,7 @@ actions!(
         RefactorInline,
         RefactorSignature,
         RefactorInterface,
+        RefactorSuperclass,
         RefactorTypeAlias,
         RefactorSafeDelete,
         RefactorPullUp,

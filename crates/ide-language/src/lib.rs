@@ -30,8 +30,8 @@ pub use syntax::{
 };
 pub use syntax::{
     JavaToKotlin, KotlinArg, KotlinCall, KotlinClass, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,
-    KotlinParam, NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_introduce_parameter,
-    kotlin_introduce_property, kotlin_literal_type,
+    KotlinParam, NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_extract_superclass,
+    kotlin_introduce_parameter, kotlin_introduce_property, kotlin_literal_type,
 };
 pub use syntax::{
     MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,

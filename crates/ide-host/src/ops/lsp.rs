@@ -1838,6 +1838,40 @@ pub async fn lsp_extract_interface(
     .await
 }
 
+/// The Kotlin class at `pos` and the members Extract Superclass can move to a new superclass.
+#[command(trust = trusted)]
+pub async fn lsp_extract_superclass_info(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+) -> IdeResult<ExtractInterfaceInfo> {
+    let project = host.project(window)?;
+    blocking(move || project.lsp.extract_superclass_info(doc, pos)).await
+}
+
+/// Computes Extract Superclass for the Kotlin class at `pos` without applying it: `members` are handles of
+/// [`lsp_extract_superclass_info`], moved to the new class `name` next to it.
+#[command(trust = trusted)]
+pub async fn lsp_extract_superclass(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+    members: Vec<String>,
+    name: String,
+) -> IdeResult<ServerRefactored> {
+    let project = host.project(window)?;
+    blocking(move || {
+        let mut extracted = project.lsp.extract_superclass(doc, pos, &members, &name)?;
+        if let Some(edit) = &mut extracted.edit {
+            project.documents.prepare_workspace_edit(edit)?;
+        }
+        Ok(extracted)
+    })
+    .await
+}
+
 /// Computes the rename edit without applying it, so the UI can preview conflicts.
 #[command(trust = trusted)]
 pub async fn lsp_rename(
@@ -3547,6 +3581,8 @@ ide_command::domain!(
     lsp_execute_command,
     lsp_extract_interface,
     lsp_extract_interface_info,
+    lsp_extract_superclass,
+    lsp_extract_superclass_info,
     lsp_format,
     lsp_format_text,
     ruff_fix,

@@ -338,6 +338,17 @@ impl LspManager {
     }
 
     pub(crate) fn kotlin_interface_info(snap: &DocSnap, pos: Pos) -> IdeResult<ExtractInterfaceInfo> {
+        Self::kotlin_members_info(snap, pos, false)
+    }
+
+    /// The class at `pos` and the members Extract Superclass can move: its private ones too.
+    pub fn extract_superclass_info(&self, doc: DocId, pos: Pos) -> IdeResult<ExtractInterfaceInfo> {
+        let snap =
+            self.kotlin_snapshot(doc).ok_or_else(|| IdeError::invalid("Extract Superclass works on Kotlin classes"))?;
+        Self::kotlin_members_info(&snap, pos, true)
+    }
+
+    fn kotlin_members_info(snap: &DocSnap, pos: Pos, private: bool) -> IdeResult<ExtractInterfaceInfo> {
         let class = syntax()
             .kotlin_class_at(&snap.language, snap.text.as_str(), snap.text.byte_offset(pos))
             .ok_or_else(|| IdeError::invalid("The caret should be in a class"))?;
@@ -348,8 +359,9 @@ impl LspManager {
                 .members
                 .iter()
                 .enumerate()
+                .filter(|(_, m)| private || !m.private)
                 .map(|(i, m)| InterfaceMember {
-                    name: m.declaration.clone(),
+                    name: m.declaration.trim_end().trim_end_matches(':').to_owned(),
                     type_name: String::new(),
                     parameters: None,
                     handle_identifier: i.to_string(),
@@ -369,13 +381,38 @@ impl LspManager {
             .kotlin_class_at(&snap.language, snap.text.as_str(), snap.text.byte_offset(pos))
             .ok_or_else(|| IdeError::invalid("The caret should be in a class"))?;
         let chosen: Vec<usize> = members.iter().filter_map(|m| m.parse().ok()).collect();
-        let (edits, file) = match ide_language::kotlin_extract_interface(snap.text.as_str(), &class, name, &chosen) {
-            Ok(done) => done,
-            Err(e) => return Ok(fatal(e)),
-        };
+        match ide_language::kotlin_extract_interface(snap.text.as_str(), &class, name, &chosen) {
+            Ok((edits, file)) => Ok(Self::kotlin_new_type(snap, name, edits, file)),
+            Err(e) => Ok(fatal(e)),
+        }
+    }
+
+    /// Extract Superclass for the Kotlin class at `pos`: the `members` (indexes of [`Self::kotlin_interface_info`])
+    /// move to the class `name` next to it, which the class extends.
+    pub fn extract_superclass(
+        &self,
+        doc: DocId,
+        pos: Pos,
+        members: &[String],
+        name: &str,
+    ) -> IdeResult<ServerRefactored> {
+        let snap =
+            self.kotlin_snapshot(doc).ok_or_else(|| IdeError::invalid("Extract Superclass works on Kotlin classes"))?;
+        let class = syntax()
+            .kotlin_class_at(&snap.language, snap.text.as_str(), snap.text.byte_offset(pos))
+            .ok_or_else(|| IdeError::invalid("The caret should be in a class"))?;
+        let chosen: Vec<usize> = members.iter().filter_map(|m| m.parse().ok()).collect();
+        match ide_language::kotlin_extract_superclass(snap.text.as_str(), &class, name, &chosen) {
+            Ok((edits, file)) => Ok(Self::kotlin_new_type(&snap, name, edits, file)),
+            Err(e) => Ok(fatal(e)),
+        }
+    }
+
+    /// The edit writing `file` as `name.kt` next to the class and applying `edits` to the class's file.
+    fn kotlin_new_type(snap: &DocSnap, name: &str, edits: ide_language::KotlinEdits, file: String) -> ServerRefactored {
         let target = snap.path.with_file_name(format!("{name}.kt"));
         if target.exists() {
-            return Ok(fatal(format!("{name}.kt already exists")));
+            return fatal(format!("{name}.kt already exists"));
         }
         let edit = WorkspaceEdit {
             files: vec![
@@ -396,7 +433,7 @@ impl LspManager {
             ],
             ..Default::default()
         };
-        Ok(ServerRefactored { problems: Vec::new(), edit: Some(edit), confirmation: None })
+        ServerRefactored { problems: Vec::new(), edit: Some(edit), confirmation: None }
     }
 
     /// The expression `range` selects in the Kotlin file `doc`, for Introduce Parameter or Property.

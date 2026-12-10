@@ -40,8 +40,8 @@ pub use inheritance::ClassBases;
 pub use java_to_kotlin::JavaToKotlin;
 pub use kotlin_refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam,
-    NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_introduce_parameter, kotlin_introduce_property,
-    kotlin_literal_type,
+    NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_extract_superclass, kotlin_introduce_parameter,
+    kotlin_introduce_property, kotlin_literal_type,
 };
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};

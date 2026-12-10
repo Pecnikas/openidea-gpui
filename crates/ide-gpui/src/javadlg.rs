@@ -1,4 +1,4 @@
-//! Change Signature and Extract Interface for Java and Kotlin (`ChangeSignatureDialog.tsx`, `ExtractInterfaceDialog.tsx`):
+//! Change Signature and Extract Interface for Java and Kotlin, Extract Superclass for Kotlin (`ChangeSignatureDialog.tsx`, `ExtractInterfaceDialog.tsx`):
 //! the host reads the method or class at the caret, a card over the editor edits what the web dialog edits, the host checks
 //! the change and computes the edit, problems are confirmed first (`confirmation` token) and the edit is applied as one
 //! change. Introduce Parameter and Introduce Property for Kotlin use a card of the same kind.
@@ -49,8 +49,10 @@ pub struct IntroduceCard {
     range: PosRange,
 }
 
+/// Extract Interface, or Extract Superclass (Kotlin) when `superclass` is set: the members move to the new class.
 pub struct InterfaceCard {
     pub info: ExtractInterfaceInfo,
+    pub superclass: bool,
     pub name: Entity<InputState>,
     pub package: usize,
     pub checked: Vec<bool>,
@@ -208,9 +210,11 @@ impl IntroduceCard {
 }
 
 impl InterfaceCard {
-    pub fn new(info: ExtractInterfaceInfo, at: usize, window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(info: ExtractInterfaceInfo, at: usize, superclass: bool, window: &mut Window, cx: &mut App) -> Self {
+        let name = if superclass { format!("Abstract{}", info.class_name) } else { format!("I{}", info.class_name) };
         Self {
-            name: input(&format!("I{}", info.class_name), window, cx),
+            name: input(&name, window, cx),
+            superclass,
             checked: vec![false; info.members.len()],
             package: 0,
             info,
@@ -259,16 +263,29 @@ impl DocView {
     }
 
     pub(crate) fn start_interface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_extract(false, window, cx);
+    }
+
+    /// Extract Superclass of a Kotlin class: the Extract Interface card, whose members move to the superclass.
+    pub(crate) fn start_superclass(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_extract(true, window, cx);
+    }
+
+    fn start_extract(&mut self, superclass: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return self.say(Level::Info, "Cannot perform refactoring. The file is read-only".into(), cx);
         }
         let at = self.state.read(cx).cursor();
         self.ask(
-            |host, w, id, doc, pos| async move {
-                ide_host::ops::lsp::lsp_extract_interface_info(&host, &w, id, doc, pos).await
+            move |host, w, id, doc, pos| async move {
+                if superclass {
+                    ide_host::ops::lsp::lsp_extract_superclass_info(&host, &w, doc, pos).await
+                } else {
+                    ide_host::ops::lsp::lsp_extract_interface_info(&host, &w, id, doc, pos).await
+                }
             },
             move |this, info, window, cx| {
-                this.iface = Some(InterfaceCard::new(info, at, window, cx));
+                this.iface = Some(InterfaceCard::new(info, at, superclass, window, cx));
                 cx.notify();
             },
             window,
@@ -385,7 +402,21 @@ impl DocView {
             .map(|(m, _)| m.handle_identifier.clone())
             .collect();
         if !is_name(&name) || members.is_empty() {
-            return self.card_failed("Choose an interface name and at least one member".into(), cx);
+            let what = if card.superclass { "a superclass" } else { "an interface" };
+            return self.card_failed(format!("Choose {what} name and at least one member"), cx);
+        }
+        if card.superclass {
+            (card.busy, card.error) = (true, None);
+            let at = card.at;
+            return self.ask_at(
+                Some(at),
+                move |host, w, _, doc, pos| async move {
+                    Ok(ide_host::ops::lsp::lsp_extract_superclass(&host, &w, doc, pos, members, name).await)
+                },
+                |this, refactored, window, cx| this.card_next(refactored, false, window, cx),
+                window,
+                cx,
+            );
         }
         let Some(destination) = card.info.packages.get(card.package).cloned() else {
             return self.card_failed("No package to put the interface in".into(), cx);
@@ -719,17 +750,18 @@ impl DocView {
                 )
         });
         let ready = !c.busy && c.checked.iter().any(|b| *b);
+        let (title, members_label) = if c.superclass {
+            ("Extract Superclass", "Members to move to the superclass:")
+        } else {
+            ("Extract Interface", "Members to declare in the interface:")
+        };
         Some(
             shell("iface-card")
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Extract Interface from '{}'", c.info.class_name)),
-                )
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{title} from '{}'", c.info.class_name)))
                 .child(Input::new(&c.name))
                 .child(div().text_color(p.fg_secondary).child("Package:"))
                 .child(div().flex().flex_col().max_h(px(90.)).overflow_hidden().children(packages))
-                .child(div().text_color(p.fg_secondary).child("Members to declare in the interface:"))
+                .child(div().text_color(p.fg_secondary).child(members_label))
                 .child(div().id("iface-members").flex().flex_col().overflow_y_scroll().children(members))
                 .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
                 .child(buttons("iface-ok", "iface-cancel", ready, cx))
