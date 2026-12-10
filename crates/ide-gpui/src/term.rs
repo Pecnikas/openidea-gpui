@@ -221,7 +221,11 @@ impl Prefs {
             mouse_reporting: settings.mouse_reporting,
             copy_on_selection: settings.copy_on_selection,
             font,
-            line_height: if settings.line_height.is_finite() { settings.line_height.clamp(0.5, 3.) } else { 1. },
+            line_height: if settings.use_editor_font || !settings.line_height.is_finite() {
+                1.
+            } else {
+                settings.line_height.clamp(0.5, 3.)
+            },
             scrollback: settings.scrollback_lines.min(MAX_SCROLLBACK) as usize,
         }
     }
@@ -236,7 +240,7 @@ impl Prefs {
 }
 
 /// The most scrollback lines a terminal keeps, whatever the settings say.
-pub const MAX_SCROLLBACK: u32 = 1_000_000;
+pub const MAX_SCROLLBACK: u32 = 100_000;
 
 #[derive(Clone, Copy)]
 struct Size2 {
@@ -2279,6 +2283,8 @@ mod tests {
         assert_eq!(prefs.font, Some((SharedString::from("Fira Code"), 15.)));
         assert_eq!(prefs.line_height, 1.4);
         assert_eq!(prefs.scrollback, super::MAX_SCROLLBACK as usize);
+        let editor_font = TerminalSettings { use_editor_font: true, ..own };
+        assert_eq!(Prefs::of(&editor_font).line_height, 1., "the line height goes with the font setting");
     }
     use ide_core::workflow_settings::TerminalSettings;
     use std::path::{Path, PathBuf};

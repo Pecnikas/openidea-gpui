@@ -572,11 +572,12 @@ impl Git {
             return;
         }
         let patterns = crate::todo::Pattern::all(&settings.todo);
+        let base = if request.amend { "HEAD~1" } else { "HEAD" };
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let mut found = Vec::new();
             for path in include {
                 let Ok(after) = std::fs::read_to_string(&path) else { continue };
-                let before = vcs::vcs_file_at(&host, &w, path.clone(), Some("HEAD".into())).await.ok().flatten();
+                let before = vcs::vcs_file_at(&host, &w, path.clone(), Some(base.into())).await.ok().flatten();
                 let items = crate::todo::new_items(before.as_deref(), &after, &patterns);
                 found.extend(items.into_iter().map(|(line, text)| (path.clone(), line, text)));
             }
