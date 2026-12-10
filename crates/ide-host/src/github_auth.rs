@@ -1,4 +1,4 @@
-//! Project-scoped GitHub CLI (`gh`) account selection and opt-in `GH_TOKEN` injection.
+//! Project-scoped GitHub CLI (`gh`) account selection for the IDE's GitHub operations.
 //!
 //! Each project may pin a GitHub login in `vcs.github.account` (`.openidea/settings.toml`) or
 //! leave it empty (`Automatic`). `Automatic` leaves `gh`'s own behaviour untouched—no `GH_TOKEN`
@@ -6,7 +6,9 @@
 //! When the user inspects GitHub settings or Pull Requests with multiple `gh` keyring accounts,
 //! OpenIDEA probes the repository remote (`owner/repo`) to suggest a matching non-active account
 //! ("Use <login> for this project"). Only when an account is explicitly chosen does OpenIDEA
-//! resolve its token into [`ide_core::project_env`] (for both `project.root` and `.worktrees`).
+//! resolve its token into [`ide_core::project_env`] (for both `project.root` and `.worktrees`):
+//! the IDE's `gh` calls run with it and its git commands get a credential helper for GitHub that
+//! answers as that account. Processes of the project (runs, tests, terminals) get neither.
 
 use crate::Project;
 use ide_agent::GhAuthAccount;
@@ -50,11 +52,7 @@ type AutoCacheMap = HashMap<(String, Vec<String>), CachedAutoAccount>;
 static AUTO_CACHE: LazyLock<Mutex<AutoCacheMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn is_valid_github_login(login: &str) -> bool {
-    let bytes = login.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 39
-        && bytes[0].is_ascii_alphanumeric()
-        && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+    ide_vcs::is_github_login(login)
 }
 
 fn find_gh_executable() -> Option<PathBuf> {
@@ -241,11 +239,14 @@ pub fn apply_to_project(project: &Project) {
     }
     let configured_account = project.settings.effective().vcs.github.account.trim().to_owned();
     if configured_account.is_empty() {
-        set_project_token(project, None);
+        set_project_account(project, None);
         return;
     }
-    let token = find_gh_executable().and_then(|program| gh_token_for_account(&program, &configured_account));
-    set_project_token(project, token);
+    let account = find_gh_executable().and_then(|program| {
+        let token = gh_token_for_account(&program, &configured_account)?;
+        Some((token, ide_vcs::github_credential_env(&program, &configured_account)))
+    });
+    set_project_account(project, account);
 }
 
 /// Applies the project's explicit account setting and returns the full account status,
@@ -281,13 +282,14 @@ pub fn project_status(project: &Project) -> GhProjectAccountStatus {
     GhProjectAccountStatus { gh_installed, accounts, configured_account, effective_account, suggested_account }
 }
 
-fn set_project_token(project: &Project, token: Option<String>) {
-    let os_tok = token.map(std::ffi::OsString::from);
-    let changed_root = ide_core::project_env::set_github_token(&project.root, os_tok.clone());
-    let changed_wt = ide_core::project_env::set_github_token(project.agents.worktrees_dir(), os_tok);
-    if changed_root || changed_wt {
-        project.agents.notify_mcp_servers_changed();
-    }
+fn set_project_account(project: &Project, account: Option<(String, Vec<(String, String)>)>) {
+    let (token, git) = match account {
+        Some((token, git)) => (Some(std::ffi::OsString::from(token)), git),
+        None => (None, Vec::new()),
+    };
+    let git: Vec<_> = git.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+    ide_core::project_env::set_github_account(&project.root, token.clone(), git.clone());
+    ide_core::project_env::set_github_account(project.agents.worktrees_dir(), token, git);
 }
 
 pub fn clear_project_env(project: &Project) {

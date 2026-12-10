@@ -183,4 +183,11 @@ impl Forge for GitHub {
             serde_json::from_str(&out).map_err(|e| IdeError::internal(format!("unexpected gh output: {e}")))?;
         Ok(repo(created))
     }
+
+    fn git_env(&self, account: &Account) -> Vec<(String, String)> {
+        match ide_core::tool_path::find_gh_executable() {
+            Some(gh) if account.host == HOST => ide_vcs::github_credential_env(&gh, &account.login),
+            _ => Vec::new(),
+        }
+    }
 }

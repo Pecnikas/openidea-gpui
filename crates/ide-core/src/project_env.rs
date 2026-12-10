@@ -16,6 +16,7 @@ struct Entry {
     root: PathBuf,
     direnv: Vec<(OsString, Option<OsString>)>,
     github_token: Option<OsString>,
+    git_credentials: Vec<(OsString, OsString)>,
     developer_dir: Option<OsString>,
     changes: Changes,
     loading: bool,
@@ -27,6 +28,7 @@ impl Entry {
             root,
             direnv: Vec::new(),
             github_token: None,
+            git_credentials: Vec::new(),
             developer_dir: None,
             changes: Changes::default(),
             loading: false,
@@ -34,13 +36,9 @@ impl Entry {
     }
 
     fn rebuild(&mut self) {
-        let mut combined = Vec::with_capacity(self.direnv.len() + usize::from(self.github_token.is_some()));
-        if let Some(token) = &self.github_token {
-            combined.push(("GH_TOKEN".into(), Some(token.clone())));
-        }
-        // `.envrc` entries override the project GitHub token when both define `GH_TOKEN`.
-        combined.retain(|(k, _)| !self.direnv.iter().any(|(dk, _)| dk == k));
-        combined.extend(self.direnv.iter().cloned());
+        // The project's GitHub token is not here: only the IDE's GitHub operations get it
+        // ([`github_token`], [`git_env`]), not every process started in the project.
+        let mut combined = self.direnv.clone();
         // The project's chosen Xcode overrides a `DEVELOPER_DIR` from `.envrc`: it is set for this project only.
         if let Some(dir) = &self.developer_dir {
             combined.retain(|(k, _)| k != DEVELOPER_DIR);
@@ -50,7 +48,11 @@ impl Entry {
     }
 
     fn is_idle_empty(&self) -> bool {
-        !self.loading && self.direnv.is_empty() && self.github_token.is_none() && self.developer_dir.is_none()
+        !self.loading
+            && self.direnv.is_empty()
+            && self.github_token.is_none()
+            && self.git_credentials.is_empty()
+            && self.developer_dir.is_none()
     }
 }
 
@@ -113,7 +115,7 @@ pub fn settle(root: &Path) {
 }
 
 /// `root` has no direnv environment of its own any more (no `.envrc`, closed, or not trusted).
-/// Preserves any project-scoped GitHub token until [`remove_all`] or [`set_github_token`].
+/// Preserves any project-scoped GitHub token until [`remove_all`] or [`set_github_account`].
 pub fn remove(root: &Path) {
     let mut entries = entries();
     if let Some(idx) = entries.iter().position(|e| e.root == root) {
@@ -128,33 +130,31 @@ pub fn remove(root: &Path) {
     SETTLED.notify_all();
 }
 
-/// Sets or clears the project-scoped `GH_TOKEN` injected for children started in `root`
-/// (unless overridden by `root`'s direnv `.envrc`). Returns whether the effective token changed.
-pub fn set_github_token(root: &Path, token: Option<OsString>) -> bool {
+/// Sets or clears the GitHub account chosen for `root`: the token the IDE's own `gh` calls in it
+/// run with ([`github_token`]) and the environment its git commands get so they authenticate to
+/// GitHub as that account ([`git_env`]). Processes of the project get neither. Returns whether
+/// the token changed.
+pub fn set_github_account(root: &Path, token: Option<OsString>, git: Vec<(OsString, OsString)>) -> bool {
     let token = token.filter(|t| !t.is_empty());
+    let git = if token.is_some() { git } else { Vec::new() };
     let mut entries = entries();
-    match entries.iter().position(|e| e.root == root) {
-        Some(idx) => {
-            if entries[idx].github_token == token {
-                return false;
-            }
-            let entry = &mut entries[idx];
-            entry.github_token = token;
-            entry.rebuild();
-            if entry.is_idle_empty() {
-                entries.remove(idx);
-            }
-            true
-        }
+    let idx = match entries.iter().position(|e| e.root == root) {
+        Some(idx) if entries[idx].github_token == token && entries[idx].git_credentials == git => return false,
+        Some(idx) => idx,
+        None if token.is_none() => return false,
         None => {
-            let Some(token) = token else { return false };
-            let mut entry = Entry::new(root.to_path_buf());
-            entry.github_token = Some(token);
-            entry.rebuild();
-            entries.push(entry);
-            true
+            entries.push(Entry::new(root.to_path_buf()));
+            entries.len() - 1
         }
+    };
+    let entry = &mut entries[idx];
+    let changed = entry.github_token != token;
+    (entry.github_token, entry.git_credentials) = (token, git);
+    entry.rebuild();
+    if entry.is_idle_empty() {
+        entries.remove(idx);
     }
+    changed
 }
 
 const DEVELOPER_DIR: &str = "DEVELOPER_DIR";
@@ -182,9 +182,16 @@ pub fn set_developer_dir(root: &Path, dir: Option<OsString>) -> bool {
     true
 }
 
-/// The project-scoped `GH_TOKEN` configured for the innermost project holding `dir`, if any.
+/// The token of the GitHub account chosen for the innermost project holding `dir`, if any: the
+/// `GH_TOKEN` of the IDE's `gh` calls there.
 pub fn github_token(dir: &Path) -> Option<OsString> {
     find(&entries(), dir).and_then(|e| e.github_token.clone())
+}
+
+/// What the IDE's git commands in `dir` get on top of their environment so GitHub authenticates
+/// them as the project's chosen account (empty without one).
+pub fn git_env(dir: &Path) -> Vec<(OsString, OsString)> {
+    find(&entries(), dir).map(|e| e.git_credentials.clone()).unwrap_or_default()
 }
 
 /// Removes both direnv and project GitHub token entries for `root` (project closed or untrusted).
@@ -288,20 +295,25 @@ mod tests {
     }
 
     #[test]
-    fn github_token_survives_direnv_absence_and_yields_to_explicit_envrc_override() {
+    fn the_github_account_reaches_github_operations_but_not_project_processes() {
         let root = Path::new("/openidea-test-env/gh-project");
         let worktrees = Path::new("/openidea-test-env/gh-project.worktrees");
-        assert!(set_github_token(root, Some("gho_work".into())));
-        assert!(!set_github_token(root, Some("gho_work".into())), "idempotent");
-        assert!(set_github_token(worktrees, Some("gho_work".into())));
+        let git = vec![(OsString::from("GIT_CONFIG_COUNT"), OsString::from("2"))];
+        assert!(set_github_account(root, Some("gho_work".into()), git.clone()));
+        assert!(!set_github_account(root, Some("gho_work".into()), git.clone()), "idempotent");
+        assert!(set_github_account(worktrees, Some("gho_work".into()), git.clone()));
         remove(root); // no `.envrc` in `root`
-        assert_eq!(*for_dir(&root.join("src")), [change("GH_TOKEN", Some("gho_work"))]);
-        assert_eq!(*for_dir(&worktrees.join("task-1")), [change("GH_TOKEN", Some("gho_work"))]);
+        assert!(for_dir(&root.join("src")).is_empty(), "a test or terminal gets no GH_TOKEN");
+        assert!(for_dir(&worktrees.join("task-1")).is_empty());
         assert_eq!(github_token(&worktrees.join("task-1")), Some("gho_work".into()));
+        assert_eq!(git_env(&root.join("src")), git);
 
-        // An explicit `.envrc` GH_TOKEN overrides the project GitHub account token.
+        // A `.envrc` still sets what it sets.
         set(root, vec![change("GH_TOKEN", Some("gho_from_envrc")), change("FOO", Some("bar"))]);
         assert_eq!(*for_dir(root), [change("GH_TOKEN", Some("gho_from_envrc")), change("FOO", Some("bar"))]);
+
+        assert!(set_github_account(worktrees, None, git));
+        assert!(git_env(worktrees).is_empty());
 
         remove_all(root);
         remove_all(worktrees);

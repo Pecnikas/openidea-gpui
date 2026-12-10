@@ -128,6 +128,17 @@ fn the_github_source_lists_searches_and_clones(cx: &mut TestAppContext) {
         probe.read_with(cx, |d, cx| d.listed(cx).iter().map(|r| r.full_name.clone()).collect::<Vec<_>>() == ["bob/lib"])
     });
 
+    // A github.com URL clones as the chosen account, through a credential helper asking gh for its token.
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.set_url("https://github.com/bob/lib.git", window, cx)));
+    let (forge, account) = dialog.read_with(&rig.cx, |d, cx| d.clone_account(cx)).expect("the chosen account");
+    assert_eq!(account.login, "bob");
+    let env = forge.git_env(&account);
+    let helper = env.iter().find(|(_, v)| v.contains("auth token")).map(|(_, v)| v.as_str()).unwrap_or_default();
+    assert!(helper.contains("--user bob") && helper.contains("fake_gh.py"), "{env:?}");
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.select_tab(0, window, cx)));
+    assert!(dialog.read_with(&rig.cx, |d, cx| d.clone_account(cx)).is_none(), "the URL tab uses git's own helper");
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.select_tab(1, window, cx)));
+
     let repo = dialog.read_with(&rig.cx, |d, cx| d.listed(cx).remove(0));
     rig.cx.update(|window, cx| {
         dialog.update(cx, |d, cx| {

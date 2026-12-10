@@ -28,9 +28,11 @@ OpenIDEA works with GitHub through the [GitHub CLI](https://cli.github.com) (`gh
     When multiple `github.com` accounts are signed into `gh`, **Automatic** uses `gh`'s own active account without
     setting `GH_TOKEN`. In **Settings › Version Control › GitHub** and in the **Pull Requests** header, OpenIDEA can
     suggest a matching account for the repository (**Use `<login>` for this project**) or let you choose one
-    explicitly (saved in `.openidea/settings.toml`). Choosing an account passes its `GH_TOKEN` to processes started in
-    that project (terminals, agents, Git, Pull Requests, and run configurations) without changing your global
-    `gh auth switch` selection.
+    explicitly (saved in `.openidea/settings.toml`). The chosen account is used by OpenIDEA's own GitHub operations:
+    Pull Requests and commit checks, and Git fetch, pull and push of `https://github.com` remotes. The Clone dialog's
+    GitHub tab and **Share Project on GitHub** clone and push as the account chosen there. Processes of the project
+    (terminals, agents, tests and run configurations) don't get the account's token, and your global
+    `gh auth switch` selection doesn't change.
 
   </Step>
 </Steps>

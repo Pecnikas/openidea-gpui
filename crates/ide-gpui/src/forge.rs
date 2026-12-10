@@ -93,6 +93,12 @@ pub trait Forge: Send + Sync {
     fn owners(&self, account: &Account) -> IdeResult<Vec<String>>;
     fn repo_exists(&self, account: &Account, full_name: &str) -> IdeResult<bool>;
     fn create_repository(&self, account: &Account, repo: &NewRepo) -> IdeResult<RemoteRepo>;
+    /// Environment for a `git clone` or `git push` of this forge's HTTPS URLs that authenticates as
+    /// `account` instead of whoever the user's credential helper would answer as.
+    fn git_env(&self, account: &Account) -> Vec<(String, String)> {
+        let _ = account;
+        Vec::new()
+    }
     /// What Share Project offers, the default first.
     fn visibilities(&self) -> &'static [Visibility] {
         &[Visibility::Private, Visibility::Public]

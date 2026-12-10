@@ -63,7 +63,7 @@ impl Default for SvnSettings {
 #[serde(default, rename_all = "camelCase")]
 pub struct GithubSettings {
     /// GitHub CLI (`gh`) account login on `github.com` explicitly chosen for this project.
-    /// Empty means automatic (`gh`'s own active account, with no `GH_TOKEN` injected).
+    /// Empty means automatic (`gh`'s own active account and git's own credential helper).
     pub account: String,
 }
 

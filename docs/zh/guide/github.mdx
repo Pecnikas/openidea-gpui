@@ -22,7 +22,7 @@ OpenIDEA 通过 [GitHub CLI](https://cli.github.com)（`gh`）对接 GitHub：�
     项目需要有一个指向 `github.com` 或 GitHub Enterprise Server 主机的 Git 远程。只有一个 GitHub 远程时自动连接；有多个时，工具窗口会让你选择
     **仓库**，选择按项目记住。之后要切换，可在工具窗口的 `⋮` 菜单中选 **更改仓库或账户…**。
 
-    当 `gh` 中登录了多个 `github.com` 账户时，**自动**模式沿用 `gh` 当前的活动账户，不会在项目环境中设置 `GH_TOKEN`。在 **设置 › 版本控制 › GitHub** 和 **拉取请求** 标题栏中，OpenIDEA 会根据仓库远程提示匹配的账户（**对此项目使用 `<login>`**），也可以手动为项目指定账户（保存在 `.openidea/settings.toml`）。显式选择账户后，OpenIDEA 会将该账户的 `GH_TOKEN` 传递给此项目中启动的进程（终端、智能体、Git、拉取请求和运行配置），而不会改动全局的 `gh auth switch` 状态。
+    当 `gh` 中登录了多个 `github.com` 账户时，**自动**模式沿用 `gh` 当前的活动账户，不会在项目环境中设置 `GH_TOKEN`。在 **设置 › 版本控制 › GitHub** 和 **拉取请求** 标题栏中，OpenIDEA 会根据仓库远程提示匹配的账户（**对此项目使用 `<login>`**），也可以手动为项目指定账户（保存在 `.openidea/settings.toml`）。显式选择账户后，OpenIDEA 自身的 GitHub 操作使用该账户：拉取请求和提交检查，以及对 `https://github.com` 远程的 Git 获取、拉取和推送。克隆对话框的 GitHub 标签页和 **在 GitHub 上共享项目** 会以其中选定的账户克隆和推送。项目中的进程（终端、智能体、测试和运行配置）不会拿到该账户的令牌，全局的 `gh auth switch` 状态也不会改变。
 
   </Step>
 </Steps>

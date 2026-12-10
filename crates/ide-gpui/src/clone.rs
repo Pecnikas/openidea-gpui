@@ -377,6 +377,15 @@ impl CloneDialog {
         self.set_url(&repo.clone_url, window, cx);
     }
 
+    /// The account of the forge tab that the clone authenticates as: the one chosen there, when the URL is that
+    /// forge's. Git's own credential helper answers otherwise.
+    pub fn clone_account(&self, cx: &App) -> Option<(Arc<dyn Forge>, Account)> {
+        let source = self.sources.get(self.tab.checked_sub(1)?)?;
+        let account = source.accounts.get(source.account)?;
+        source.forge.repo_of_remote(self.url(cx).trim())?;
+        Some((source.forge.clone(), account.clone()))
+    }
+
     fn problem(&self, cx: &App) -> Option<&'static str> {
         let depth = self.shallow.then(|| self.depth.read(cx).value().to_string());
         clone_problem(&self.url(cx), &self.dir(cx), depth.as_deref())
@@ -398,6 +407,7 @@ impl CloneDialog {
         if let Some(parent) = dest.parent() {
             cx.set_global(LastParent(parent.to_path_buf()));
         }
+        let account = self.clone_account(cx);
         let id = RequestId::next();
         (self.request, self.error, self.progress) = (Some(id), None, "Cloning\u{2026}".into());
         let (tx, mut lines) = futures::channel::mpsc::unbounded::<String>();
@@ -406,7 +416,11 @@ impl CloneDialog {
             let out = Channel::new(move |line: String| {
                 tx.unbounded_send(line).ok();
             });
-            ide_host::ops::vcs::commands::vcs_clone_with(&host, id, url, target, options, out).await
+            let env = match account {
+                Some((forge, account)) => ide_host::ops::blocking(move || Ok(forge.git_env(&account))).await?,
+                None => Vec::new(),
+            };
+            ide_host::ops::vcs::commands::vcs_clone_with(&host, id, url, target, options, env, out).await
         });
         self.task = Some(cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
