@@ -19,6 +19,8 @@ pub enum Control {
     Check,
     /// The Python interpreter: Project default, a detected interpreter, or a command of its own.
     Interpreter,
+    /// The Node interpreter: Project default (empty), a detected install, or the path typed in the field.
+    NodeInterpreter,
 }
 
 pub struct Field {
@@ -53,6 +55,9 @@ const fn req(key: &'static str, label: &'static str) -> Field {
 }
 const fn sel(key: &'static str, label: &'static str, options: &'static [(&'static str, &'static str)]) -> Field {
     Field { control: Control::Select(options), ..f(key, label) }
+}
+const fn node_interpreter(key: &'static str) -> Field {
+    Field { control: Control::NodeInterpreter, ..f(key, "Node interpreter") }
 }
 const fn check(key: &'static str, label: &'static str) -> Field {
     Field { control: Control::Check, ..f(key, label) }
@@ -159,14 +164,14 @@ static NPM: Type = Type {
     id: "npm",
     label: "npm",
     owns_cwd: true,
-    defaults: &[("packageManager", "npm"), ("command", "run")],
+    defaults: &[("command", "run")],
     fields: &[
         f("packageDir", "package.json directory"),
         sel("command", "Command", NPM_COMMANDS),
         only(req("script", "Script"), |q| p(q, "command") == "run"),
         f("arguments", "Arguments"),
         sel("packageManager", "Package manager", MANAGERS),
-        f("nodeInterpreter", "Node interpreter"),
+        node_interpreter("nodeInterpreter"),
     ],
     line: |q| {
         let command = if p(q, "command").is_empty() { "run" } else { p(q, "command") };
@@ -243,7 +248,7 @@ static NODE: Type = Type {
     owns_cwd: false,
     defaults: &[],
     fields: &[
-        f("interpreter", "Node interpreter"),
+        node_interpreter("interpreter"),
         f("nodeOptions", "Node options"),
         req("file", "JavaScript file"),
         f("arguments", "Application arguments"),

@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::run::Run;
+use ide_gpui::run::{ConfigForm, Run};
 
 fn has(tool: &str) -> bool {
     std::process::Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
@@ -662,4 +662,67 @@ fn a_package_without_node_modules_offers_npm_install_and_install_runs_it(cx: &mu
     rig.until("npm install ran", move |_| modules.exists());
     let run = run(&rig);
     assert!(run.read_with(&rig.cx, |r, _| r.tab_config(0).is_some_and(|c| c.name == "npm install")));
+}
+
+/// The run configuration form of a new configuration of `kind`, its interpreters loaded.
+fn new_form(rig: &mut Rig, kind: &'static str) -> Entity<ConfigForm> {
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
+    rig.cx.update(|window, cx| bar.update(cx, |b, cx| b.edit(true, window, cx)));
+    rig.cx.run_until_parked();
+    let form = bar.read_with(&rig.cx, |b, _| b.form().unwrap().clone());
+    rig.cx.update(|window, cx| form.update(cx, |f, cx| f.set_kind(kind, window, cx)));
+    let f = form.clone();
+    rig.until("the interpreters", move |cx| f.read_with(cx, |f, _| !f.loading_interpreters()));
+    form
+}
+
+#[gpui_kit::test]
+fn the_node_interpreter_is_chosen_from_the_detected_installs_and_npm_shows_the_folders_package_manager(
+    cx: &mut TestAppContext,
+) {
+    let Some(on_path) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|d| d.join("node"))
+        .find(|n| n.is_file())
+    else {
+        return eprintln!("skipped: no node on PATH");
+    };
+    let version = std::process::Command::new(&on_path).arg("--version").output().unwrap();
+    let version = String::from_utf8_lossy(&version.stdout).trim().trim_start_matches('v').to_owned();
+    let files: &[(&str, &[u8])] = &[
+        ("package.json", br#"{"name": "app", "scripts": {"start": "node index.js"}}"#),
+        ("pnpm-lock.yaml", b"lockfileVersion: '9.0'\n"),
+        ("index.js", b"console.log(process.version);\n"),
+    ];
+    let mut rig = rig_with(cx, files);
+    rig.trust();
+
+    let form = new_form(&mut rig, "node");
+    let options = form.read_with(&rig.cx, |f, _| f.interpreters.clone());
+    let real = |p: &str| std::fs::canonicalize(p).ok();
+    let at = options
+        .iter()
+        .position(|(path, _)| real(path) == on_path.canonicalize().ok())
+        .unwrap_or_else(|| panic!("the node on PATH is not offered: {options:?}"));
+    let (path, label) = options[at].clone();
+    assert!(label.starts_with(&format!("Node.js {version} (")), "version and source: {label}");
+    // Chip 0 is Project default.
+    click(&mut rig, &format!("cfg-p-interpreter-{}", at + 1), 1);
+    let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
+    assert_eq!(config.extras.params.get("interpreter"), Some(&path));
+    assert_eq!(config.command, path);
+    click(&mut rig, "cfg-p-interpreter-0", 1);
+    let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
+    assert_eq!(config.command, "node");
+    assert!(!config.extras.params.contains_key("interpreter"), "{:?}", config.extras.params);
+    // A path of its own, typed in the field.
+    rig.cx.update(|window, cx| form.update(cx, |f, cx| f.set_param("interpreter", "/opt/node/bin/node", window, cx)));
+    assert_eq!(form.read_with(&rig.cx, |f, cx| f.config(cx)).command, "/opt/node/bin/node");
+    rig.cx.update(gpui_kit::component::WindowExt::close_dialog);
+
+    let form = new_form(&mut rig, "npm");
+    assert_eq!(form.read_with(&rig.cx, |f, cx| f.param("packageManager", cx)), "pnpm");
+    click(&mut rig, &format!("cfg-p-nodeInterpreter-{}", at + 1), 1);
+    let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
+    assert_eq!(config.extras.params.get("nodeInterpreter"), Some(&path));
+    assert_eq!(config.command, "pnpm");
 }

@@ -99,6 +99,7 @@ pub mod menus;
 pub mod modes;
 pub mod modules;
 pub mod nav;
+pub mod node;
 pub mod newfile;
 pub mod newproject;
 pub mod newpyproject;

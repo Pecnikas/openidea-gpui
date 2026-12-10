@@ -562,6 +562,46 @@ mod tests {
     }
 
     #[test]
+    fn a_js_project_lists_node_js_core_and_its_installed_direct_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("app");
+        let package = r#"{"name": "app", "dependencies": {"lodash": "^4.17.21", "missing": "1"},
+            "devDependencies": {"@types/node": "^22", "jest": "^30"}, "peerDependencies": {"react": "*"}}"#;
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("package.json"), package).unwrap();
+        for module in ["lodash", "@types/node", "jest", "react", "transitive"] {
+            std::fs::create_dir_all(root.join("node_modules").join(module)).unwrap();
+        }
+        let modules = root.join("node_modules");
+        let expected = [
+            (modules.join("@types/node"), "Node.js Core".to_owned()),
+            (modules.join("@types/node"), "@types/node".to_owned()),
+            (modules.join("jest"), "jest".to_owned()),
+            (modules.join("lodash"), "lodash".to_owned()),
+            (modules.join("react"), "react".to_owned()),
+        ];
+        assert_eq!(node_dependencies(&root, None), expected);
+        let roots = library_roots(&root, None, &Caches::default());
+        assert_eq!(roots, expected.iter().map(|(dir, _)| dir.clone()).collect::<Vec<_>>());
+
+        // Without its own @types/node, Node.js Core is the one installed beside the runtime on PATH.
+        std::fs::remove_dir_all(modules.join("@types/node")).unwrap();
+        std::fs::create_dir_all(base.join("node/bin")).unwrap();
+        std::fs::write(base.join("node/bin/node"), "").unwrap();
+        std::fs::create_dir_all(base.join("node/lib/node_modules/@types/node")).unwrap();
+        let path = std::ffi::OsString::from(base.join("node/bin"));
+        let found = node_dependencies(&root, Some(&path));
+        assert_eq!(found[0], (base.join("node/lib/node_modules/@types/node"), "Node.js Core".to_owned()));
+        assert_eq!(
+            found[1..].iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(),
+            ["jest", "lodash", "react"],
+            "{found:?}"
+        );
+        assert!(node_dependencies(&base.join("node"), Some(&path)).is_empty(), "no package.json");
+    }
+
+    #[test]
     fn the_pinned_toolchain_is_read_from_files_and_never_run() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
