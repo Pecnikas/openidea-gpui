@@ -90,7 +90,7 @@ pub fn show(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
     if !source.extension().and_then(|e| e.to_str()).is_some_and(|e| JVM_SOURCES.contains(&e)) {
         return ws.notify(Level::Info, "Show Bytecode works on Kotlin, Java, Groovy and Scala files.", cx);
     }
-    if !view.read(cx).is_dirty() {
+    if ws.editors().read(cx).to_save(cx).is_empty() {
         return show_for(ws, source, text, method, true, window, cx);
     }
     // The class files are compared with the file on disk: unsaved edits are saved first, as a build does.

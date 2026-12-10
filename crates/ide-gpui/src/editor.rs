@@ -3512,7 +3512,13 @@ fn touch(touched: &mut Vec<(usize, usize)>, top: usize, bottom: usize) {
         !joins
     });
     touched.push((first, last));
+    if touched.len() > MAX_TOUCHED_PARTS {
+        let (first, last) = touched.iter().fold((usize::MAX, 0), |(f, l), &(a, b)| (f.min(a), l.max(b)));
+        *touched = vec![(first, last)];
+    }
 }
+
+const MAX_TOUCHED_PARTS: usize = 256;
 
 /// `edits` (UTF-16 positions in the current text) as one undo step; the carets keep their place in the text.
 fn apply_text_edits(
@@ -6329,5 +6335,19 @@ mod cmd_ids {
                 panic!("{other} and {name} share command id {value}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::{touch, MAX_TOUCHED_PARTS};
+
+    #[test]
+    fn many_apart_parts_collapse_into_one_span() {
+        let mut touched = Vec::new();
+        for i in 0..=MAX_TOUCHED_PARTS {
+            touch(&mut touched, i * 10, i * 10);
+        }
+        assert_eq!(touched, vec![(0, MAX_TOUCHED_PARTS * 10)]);
     }
 }
