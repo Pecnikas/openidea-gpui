@@ -21,6 +21,8 @@ use ide_core::CancellationToken;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 actions!(logcat, [OlderFilter, NewerFilter, CopyLines, SelectAllLines]);
@@ -148,23 +150,99 @@ pub fn level_color(level: LogcatLevel, p: &theme::Palette) -> Hsla {
     }
 }
 
+/// Writes `text` to a file next to `path` and renames it over `path` once it is complete: a write that fails
+/// (a full disk) leaves the file that was there as it was.
+pub fn write_replacing(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let name = path.file_name().map_or_else(|| "log".into(), |n| n.to_string_lossy().into_owned());
+    let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let written = std::fs::File::create(&temp).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    });
+    match written.and_then(|()| std::fs::rename(&temp, path)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(e)
+        }
+    }
+}
+
 /// The running `adb logcat`: dropping it cancels the stream, which kills the process.
 struct Stream {
     cancel: CancellationToken,
     /// Hangs up when the stream's thread is done, its process killed.
     done: std::sync::mpsc::Receiver<()>,
+    /// Its entry in [`live_streams`].
+    id: u64,
     _task: Task<()>,
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
         self.cancel.cancel();
+        live_streams::remove(self.id);
     }
 }
 
-enum Event {
-    Lines(Vec<LogcatLine>),
-    End(Result<(), String>),
+/// What a stream's thread has read and the panel not yet taken: at most a buffer's worth, the oldest dropped first.
+#[derive(Default)]
+pub struct Inbox {
+    pub lines: VecDeque<LogcatLine>,
+    pub dropped: usize,
+    pub end: Option<Result<(), String>>,
+}
+
+impl Inbox {
+    pub fn push(&mut self, batch: Vec<LogcatLine>, cap: usize) {
+        self.lines.extend(batch);
+        if self.lines.len() > cap {
+            let over = self.lines.len() - cap;
+            self.lines.drain(..over);
+            self.dropped += over;
+        }
+    }
+}
+
+/// Every running stream, so an exit that skips the app's quit (a SIGTERM) still ends their `adb logcat`.
+mod live_streams {
+    use ide_core::CancellationToken;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    type Live = (u64, CancellationToken, Arc<AtomicBool>);
+    static LIVE: Mutex<Vec<Live>> = Mutex::new(Vec::new());
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn add(cancel: CancellationToken, ended: Arc<AtomicBool>) -> u64 {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        LIVE.lock().unwrap_or_else(|e| e.into_inner()).push((id, cancel, ended));
+        id
+    }
+
+    pub(super) fn remove(id: u64) {
+        LIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(i, ..)| *i != id);
+    }
+
+    /// Cancels every stream and waits, at most `limit`, for their processes to be gone.
+    pub fn stop_all(limit: Duration) {
+        let live = std::mem::take(&mut *LIVE.lock().unwrap_or_else(|e| e.into_inner()));
+        for (_, cancel, _) in &live {
+            cancel.cancel();
+        }
+        let deadline = Instant::now() + limit;
+        while live.iter().any(|(.., ended)| !ended.load(Ordering::Acquire)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Ends every Logcat stream of the process (see [`live_streams`]); for exits that do not run the app's quit.
+pub fn stop_streams(limit: Duration) {
+    live_streams::stop_all(limit);
 }
 
 pub struct LogcatPanel {
@@ -181,6 +259,8 @@ pub struct LogcatPanel {
     lines: VecDeque<Row>,
     /// Lines received while paused, applied on resume.
     pending: Vec<Row>,
+    /// Lines the stream dropped because they came faster than the panel took them.
+    dropped: usize,
     next_id: u64,
     list: ListState,
     /// The rows the list shows, in order: the lines that pass the filters.
@@ -264,6 +344,7 @@ impl LogcatPanel {
             status: Status::Idle,
             lines: VecDeque::new(),
             pending: Vec::new(),
+            dropped: 0,
             next_id: 0,
             list,
             shown: Vec::new(),
@@ -411,6 +492,8 @@ impl LogcatPanel {
     /// Keeps the filter in the box in the history (Enter, or picking one from the history).
     pub fn remember_filter(&mut self, cx: &mut Context<Self>) {
         let text = self.filter_text(cx);
+        // Another window may have remembered one since: add to what is stored, not to this window's copy.
+        self.reload_history(cx);
         remember(&mut self.history, &text);
         crate::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
         cx.notify();
@@ -560,6 +643,7 @@ impl LogcatPanel {
             return;
         }
         self.select(keep.or_else(|| usable.first().cloned()), cx);
+        cx.notify();
     }
 
     pub fn avds(&self) -> &[String] {
@@ -598,13 +682,23 @@ impl LogcatPanel {
             }
             let end = Instant::now() + BOOT_WAIT;
             loop {
-                let android = cx.background_spawn(async move { ide_android::devices().map_err(|e| e.message) }).await;
+                // Another emulator can come online meanwhile: the one that runs this AVD is the one it says.
+                let (before, wanted) = (before.clone(), avd.clone());
+                let (android, online) = cx
+                    .background_spawn(async move {
+                        let android = ide_android::devices().map_err(|e| e.message);
+                        let online = android.as_ref().ok().and_then(|list| {
+                            list.iter()
+                                .filter(|d| {
+                                    d.is_online() && d.serial.starts_with("emulator-") && !before.contains(&d.serial)
+                                })
+                                .find(|d| ide_android::emulator_avd(&d.serial).ok().flatten() == Some(wanted.clone()))
+                                .map(|d| d.serial.clone())
+                        });
+                        (android, online)
+                    })
+                    .await;
                 let done = this.update(cx, |this, cx| {
-                    let online = android.as_ref().ok().and_then(|list| {
-                        list.iter()
-                            .find(|d| d.is_online() && d.serial.starts_with("emulator-") && !before.contains(&d.serial))
-                            .map(|d| d.serial.clone())
-                    });
                     let simulators = this.simulators.clone();
                     this.set_devices(android, simulators, cx);
                     if let Some(serial) = online {
@@ -653,32 +747,49 @@ impl LogcatPanel {
 
     fn start(&mut self, serial: String, resume: bool, cx: &mut Context<Self>) {
         let cancel = CancellationToken::new();
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
+        // The thread queues lines in a bounded inbox and wakes the panel; it never waits for the panel, so neither it
+        // nor the pipe reader before it falls behind a device that logs faster than the panel shows.
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let (wake, mut woken) = futures::channel::mpsc::channel::<()>(1);
         let (who, stop) = (serial, cancel.clone());
         let (finished, done) = std::sync::mpsc::channel::<()>();
+        let ended = Arc::new(AtomicBool::new(false));
+        let id = live_streams::add(cancel.clone(), ended.clone());
+        let queue = inbox.clone();
         // `adb logcat` runs until cancelled: a thread of its own, not one of the shared background workers.
         std::thread::Builder::new()
             .name("logcat".into())
             .spawn(move || {
-                let lines = tx.clone();
+                let mut signal = wake.clone();
                 let mut send = |batch| {
-                    let _ = lines.unbounded_send(Event::Lines(batch));
+                    queue.lock().unwrap_or_else(|e| e.into_inner()).push(batch, MAX_LINES);
+                    let _ = signal.try_send(());
                 };
                 let result = match simulator_udid(&who) {
                     Some(udid) => ide_android::simulator_log(udid, &stop, &mut send),
                     None => ide_android::logcat(&who, false, resume, &stop, &mut send),
                 };
-                let _ = tx.unbounded_send(Event::End(result.map_err(|e| e.message)));
+                queue.lock().unwrap_or_else(|e| e.into_inner()).end = Some(result.map_err(|e| e.message));
+                let mut wake = wake;
+                let _ = wake.try_send(());
+                ended.store(true, Ordering::Release);
                 drop(finished);
             })
             .ok();
         self.status = Status::Running;
         let task = cx.spawn(async move |this, cx| {
-            while let Some(event) = rx.next().await {
+            while woken.next().await.is_some() {
+                let (batch, dropped, end) = {
+                    let mut inbox = inbox.lock().unwrap_or_else(|e| e.into_inner());
+                    (std::mem::take(&mut inbox.lines), std::mem::take(&mut inbox.dropped), inbox.end.take())
+                };
                 let alive = this
-                    .update(cx, |this, cx| match event {
-                        Event::Lines(batch) => this.append(batch, cx),
-                        Event::End(result) => {
+                    .update(cx, |this, cx| {
+                        this.dropped += dropped;
+                        if !batch.is_empty() {
+                            this.append(batch.into(), cx);
+                        }
+                        if let Some(result) = end {
                             // A simulator's stream ends when it shuts down: it leaves the picker.
                             if result.is_ok() && this.serial.as_deref().is_some_and(|s| simulator_udid(s).is_some()) {
                                 this.refresh_devices(cx);
@@ -696,7 +807,12 @@ impl LogcatPanel {
                 }
             }
         });
-        self.stream = Some(Stream { cancel, done, _task: task });
+        self.stream = Some(Stream { cancel, done, id, _task: task });
+    }
+
+    /// Lines the stream read faster than the panel took them, and dropped (the oldest first).
+    pub fn dropped(&self) -> usize {
+        self.dropped
     }
 
     /// Applies a stream batch. While paused the lines wait instead, so resuming shows what happened meanwhile.
@@ -820,7 +936,7 @@ impl LogcatPanel {
 
     /// Writes the lines that pass the filters, in threadtime form.
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        std::fs::write(path, format_lines(self.shown.iter().map(|r| &*r.line)))
+        write_replacing(path, &format_lines(self.shown.iter().map(|r| &*r.line)))
     }
 
     /// Asks where to save the shown lines, then writes them.
@@ -833,7 +949,7 @@ impl LogcatPanel {
             let Ok(Ok(Some(path))) = asked.await else { return };
             let written = cx.background_spawn({
                 let path = path.clone();
-                async move { std::fs::write(path, text) }
+                async move { write_replacing(&path, &text) }
             });
             let notice = match written.await {
                 Ok(()) => Ok(format!("Saved to {}", path.display())),
@@ -1346,6 +1462,18 @@ impl Render for LogcatPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_that_outpaces_the_panel_keeps_a_bounded_inbox_and_counts_what_it_dropped() {
+        let line = |n: usize| ide_android::parse_line(&format!("12-08 10:00:00.000     7     7 I T       : {n}"));
+        let mut inbox = Inbox::default();
+        for start in (0..50).step_by(10) {
+            inbox.push((start..start + 10).map(line).collect(), 25);
+        }
+        assert_eq!(inbox.lines.len(), 25);
+        assert_eq!(inbox.dropped, 25);
+        assert_eq!(inbox.lines.front().map(|l| l.message.as_str()), Some("25"), "the oldest go first");
+    }
     use core::prelude::v1::test;
 
     #[test]

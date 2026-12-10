@@ -167,7 +167,12 @@ impl AgentPanel {
         let Some(t) = self.task(task).cloned() else { return };
         let worktree = t.isolation == Isolation::Worktree;
         let body = if worktree {
-            format!("Delete \u{201c}{}\u{201d}? Its branch {} is kept.", t.title, t.branch.clone().unwrap_or_default())
+            format!(
+                "Delete \u{201c}{}\u{201d}? Its branch {} and its worktree folder are kept. Delete with Worktree also \
+                 removes the folder, with any uncommitted or untracked files in it.",
+                t.title,
+                t.branch.clone().unwrap_or_default()
+            )
         } else {
             format!("Delete \u{201c}{}\u{201d}? Files it changed are kept.", t.title)
         };
@@ -182,10 +187,10 @@ impl AgentPanel {
                 })
             }
         };
-        let mut choices = vec![Choice::new("Delete", run(false)).danger()];
-        if worktree {
-            choices.insert(0, Choice::new("Delete with Worktree", run(true)).danger().primary());
-        }
+        let mut choices: Vec<Choice> = delete_choices(worktree)
+            .into_iter()
+            .map(|(label, remove, primary)| Choice::new(label, run(remove)).danger().primary_if(primary))
+            .collect();
         choices.push(Choice::cancel());
         let prompt = Prompt { title: "Delete Agent Task".into(), body, input: None, choices };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
@@ -461,5 +466,29 @@ impl AgentPanel {
             )
             .children(menu)
             .into_any_element()
+    }
+}
+
+/// The Delete choices of a task, as (label, whether it removes the worktree, whether it is the default). For a worktree
+/// task keeping the worktree is the default: removing it loses what was not committed there.
+pub fn delete_choices(worktree: bool) -> Vec<(&'static str, bool, bool)> {
+    if worktree {
+        vec![("Delete", false, true), ("Delete with Worktree", true, false)]
+    } else {
+        vec![("Delete", false, false)]
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn deleting_a_worktree_task_keeps_its_worktree_by_default() {
+        let choices = delete_choices(true);
+        let default = choices.iter().find(|c| c.2).unwrap();
+        assert!(!default.1, "the default keeps the worktree: {choices:?}");
+        assert!(choices.iter().any(|c| c.1), "removing it stays a choice");
     }
 }

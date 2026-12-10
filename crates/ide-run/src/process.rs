@@ -1002,6 +1002,19 @@ impl ProcessManager {
 pub struct DetachedProcessKills(Vec<(Arc<Entry>, u32)>);
 
 impl DetachedProcessKills {
+    /// Runs each run's stop command (bounded, side by side) before killing it: what a run set up outside its
+    /// process tree (a device's port forward, a container) is undone though the run itself gets no chance to.
+    pub fn stop_and_kill(self) {
+        std::thread::scope(|scope| {
+            for (entry, _) in &self.0 {
+                if let Some(stop) = entry.stop.as_ref().filter(|_| !entry.exited.load(Ordering::Acquire)) {
+                    scope.spawn(move || run_stop_command(stop, entry));
+                }
+            }
+        });
+        self.kill();
+    }
+
     pub fn kill(self) {
         for (entry, pid) in self.0 {
             if !entry.exited.load(Ordering::Acquire) {

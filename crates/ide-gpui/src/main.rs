@@ -55,6 +55,7 @@ fn main() {
         ide_gpui::keymap::bind(cx);
         let core = Backend::core(cx);
         let ended = ide_gpui::signals::on_terminate(move || {
+            ide_gpui::logcat::stop_streams(std::time::Duration::from_secs(1));
             futures::executor::block_on(core.shutdown(ide_gpui::backend::SHUTDOWN_LIMIT));
             std::process::exit(143);
         });

@@ -563,7 +563,7 @@ impl Host {
         let runtime = self.runtime.clone();
         std::thread::spawn(move || {
             if let Some(processes) = work.processes {
-                processes.kill();
+                processes.stop_and_kill();
             }
             if let Some(terminals) = work.terminals {
                 terminals.terminate();

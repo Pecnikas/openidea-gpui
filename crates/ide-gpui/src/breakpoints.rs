@@ -306,8 +306,8 @@ pub struct Breakpoints {
     exception_store: PathBuf,
     /// Called once the host has every edit made so far.
     flushed: Vec<Flushed>,
-    /// Why a send of the flush in progress failed (the first failure).
-    flush_error: Option<String>,
+    /// Lists the host refused during this flush, by file (empty for the whole replacement), with why.
+    refused: BTreeMap<PathBuf, String>,
     /// An exception breakpoint list is on its way to the host; `exceptions_again`: send the
     /// current one when it arrives, so that an older list never lands after a newer one.
     exceptions_sending: bool,
@@ -315,6 +315,7 @@ pub struct Breakpoints {
 }
 
 /// Called once the host has the breakpoints.
+/// Told whether the host took every edit: `Err` names the lists it refused.
 type Flushed = Box<dyn FnOnce(Result<(), String>, &mut gpui_kit::App)>;
 
 impl Breakpoints {
@@ -335,7 +336,7 @@ impl Breakpoints {
             live: false,
             muted: false,
             flushed: Vec::new(),
-            flush_error: None,
+            refused: BTreeMap::new(),
             exceptions_sending: false,
             exceptions_again: false,
         }
@@ -549,7 +550,7 @@ impl Breakpoints {
         }
     }
 
-    /// Calls `then` once the host has been given every edit made so far, with why one of them did not arrive.
+    /// Calls `then` once the host has been given every edit made so far, with an error when it refused one.
     pub fn when_flushed(
         &mut self,
         then: impl FnOnce(Result<(), String>, &mut gpui_kit::App) + 'static,
@@ -611,7 +612,11 @@ impl Breakpoints {
             }
             this.update(cx, |t, cx| {
                 t.flusher = None;
-                let result = t.flush_error.take().map_or(Ok(()), Err);
+                let refused = std::mem::take(&mut t.refused);
+                let result = match refused.into_values().next() {
+                    None => Ok(()),
+                    Some(why) => Err(format!("Breakpoints were not sent to the debugger: {why}")),
+                };
                 for then in std::mem::take(&mut t.flushed) {
                     then(result.clone(), cx);
                 }
@@ -651,11 +656,15 @@ impl Breakpoints {
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(states) if !path.as_os_str().is_empty() => self.apply_states(&path, &lines, &states, cx),
-            Ok(_) => {}
+            Ok(states) => {
+                self.refused.remove(&path);
+                if !path.as_os_str().is_empty() {
+                    self.apply_states(&path, &lines, &states, cx);
+                }
+            }
             Err(e) => {
                 tracing::warn!("breakpoints not sent: {e}");
-                self.flush_error.get_or_insert_with(|| format!("Breakpoints were not sent to the debugger: {}", e.message));
+                self.refused.insert(path, e.message);
             }
         }
     }

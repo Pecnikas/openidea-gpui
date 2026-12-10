@@ -56,6 +56,9 @@ impl AgentPanel {
         if self.recall.is_some_and(|i| self.sent.get(i) != Some(&text)) {
             self.recall = None;
         }
+        // Every edit makes the answers still on their way stale, also one that leaves no token.
+        self.completion_seq += 1;
+        let seq = self.completion_seq;
         let Some((sigil, start, query)) = token_at(&text, caret) else {
             if self.completion.take().is_some() {
                 cx.notify();
@@ -63,8 +66,6 @@ impl AgentPanel {
             return;
         };
         let query = query.to_owned();
-        self.completion_seq += 1;
-        let seq = self.completion_seq;
         match sigil {
             '/' => self.complete_commands(start, query, seq, cx),
             _ => self.complete_files(start, query, seq, cx),
@@ -146,6 +147,7 @@ impl AgentPanel {
     }
 
     pub fn cancel_completion(&mut self, cx: &mut Context<Self>) {
+        self.completion_seq += 1;
         self.completion = None;
         cx.notify();
     }
@@ -154,6 +156,16 @@ impl AgentPanel {
     pub fn accept_completion(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.completion.take() else { return };
         let Some(item) = c.items.get(index.unwrap_or(c.at)).cloned() else { return };
+        // The token it completes must still be at the caret.
+        let still = {
+            let state = self.composer.read(cx);
+            token_at(&state.value(), state.cursor())
+                .is_some_and(|(sigil, start, _)| sigil == c.sigil && start == c.start)
+        };
+        if !still {
+            cx.notify();
+            return;
+        }
         self.composer.update(cx, |state, cx| {
             let caret = state.cursor();
             state.set_selected_range(c.start..caret, cx);
@@ -289,22 +301,29 @@ impl AgentPanel {
         cx.notify();
     }
 
-    pub(super) fn new_task_request(&mut self, prompt: AgentPrompt, provider: String, idle: bool) -> NewAgentTask {
+    /// The request for a new task with the settings chosen for it; they stay until [`Self::new_task_created`], so a
+    /// creation that fails leaves them for the retry.
+    pub(super) fn new_task_request(&self, prompt: AgentPrompt, provider: String, idle: bool) -> NewAgentTask {
         NewAgentTask {
             prompt,
             provider,
-            config: std::mem::take(&mut self.new_config)
-                .into_iter()
-                .map(|(id, value)| AgentConfigChoice { id, value })
-                .collect(),
+            config: self.new_config.iter().map(|(id, value)| AgentConfigChoice { id: id.clone(), value: value.clone() }).collect(),
             isolation: self.isolation,
             base: (self.isolation == Isolation::Worktree).then(|| self.base.clone()).flatten(),
-            skill_overrides: std::mem::take(&mut self.new_skills),
-            memory_overrides: Some(std::mem::take(&mut self.new_memory)).filter(|m| !m.is_empty()),
-            mcp_overrides: std::mem::take(&mut self.new_mcp),
+            skill_overrides: self.new_skills.clone(),
+            memory_overrides: Some(self.new_memory.clone()).filter(|m| !m.is_empty()),
+            mcp_overrides: self.new_mcp.clone(),
             idle,
             ..Default::default()
         }
+    }
+
+    /// The next new task starts from the defaults again: the settings were the created task's.
+    pub(super) fn new_task_created(&mut self) {
+        self.new_config.clear();
+        self.new_skills.clear();
+        self.new_memory = Default::default();
+        self.new_mcp.clear();
     }
 
     /// Runs `!command` in the shown task, or in a new task that starts idle.
@@ -321,6 +340,7 @@ impl AgentPanel {
                 self.after(
                     create,
                     move |this, task, cx| {
+                        this.new_task_created();
                         let id = task.id.clone();
                         if this.task(&id).is_none() {
                             this.tasks.insert(0, task);

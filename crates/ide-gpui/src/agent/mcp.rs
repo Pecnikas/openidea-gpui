@@ -109,16 +109,39 @@ pub fn split_args(text: &str) -> Vec<String> {
 
 /// Joins arguments so that [`split_args`] reads them back.
 pub fn join_args(args: &[String]) -> String {
-    args.iter()
-        .map(|a| {
-            if a.is_empty() || a.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
-                if a.contains('"') { format!("'{a}'") } else { format!("\"{a}\"") }
-            } else {
-                a.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>().join(" ")
+}
+
+/// One argument as [`split_args`] reads it: in double quotes, or single quotes when it holds double ones; with both,
+/// its runs of double quotes go in single quotes next to the rest in double quotes (adjacent quoted parts join).
+fn quote_arg(a: &str) -> String {
+    if !a.is_empty() && !a.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+        return a.to_owned();
+    }
+    if !a.contains('"') {
+        return format!("\"{a}\"");
+    }
+    if !a.contains('\'') {
+        return format!("'{a}'");
+    }
+    let mut out = String::new();
+    let mut rest = a;
+    while !rest.is_empty() {
+        let quotes = rest.starts_with('"');
+        let end = rest.find(|c: char| (c == '"') != quotes).unwrap_or(rest.len());
+        let (run, tail) = rest.split_at(end);
+        if quotes {
+            out.push('\'');
+            out.push_str(run);
+            out.push('\'');
+        } else {
+            out.push('"');
+            out.push_str(run);
+            out.push('"');
+        }
+        rest = tail;
+    }
+    out
 }
 
 /// `KEY=value` (or `Name: value`) lines; blank lines and lines without a name are skipped.
@@ -1690,6 +1713,12 @@ impl AgentPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_argument_with_both_quotes_and_a_space_survives_a_save() {
+        let args = vec![r#"say "it's" now"#.to_owned(), "plain".to_owned(), String::new(), "a'b".to_owned()];
+        assert_eq!(split_args(&join_args(&args)), args);
+    }
     use core::prelude::v1::test;
 
     fn server(name: &str, scope: McpScope) -> McpServer {

@@ -151,9 +151,20 @@ pub fn context_groups(categories: &[AgentContextCategory]) -> Vec<(&'static str,
     [("System", system), ("User Context", user)].into_iter().filter(|(_, c)| !c.is_empty()).collect()
 }
 
+/// Whether an answer about `task`'s context window is the one the popover waits for.
+pub fn awaits_context(details: Option<&ContextDetails>, task: &str) -> bool {
+    matches!(details, Some(ContextDetails::Loading(t)) if t == task)
+}
+
+/// The usage limits still in force: one whose window has reset says nothing until the agent reports it again.
+pub fn current_limits(limits: &[AgentLimit], now: f64) -> impl Iterator<Item = &AgentLimit> {
+    limits.iter().filter(move |l| l.resets_ms.is_none_or(|at| at > now))
+}
+
 /// The context window breakdown, once asked for.
 pub enum ContextDetails {
-    Loading,
+    /// Asked for this task's breakdown; an answer for another task is not this one's.
+    Loading(String),
     Loaded(AgentContextUsage),
     Unavailable(String),
 }
@@ -227,14 +238,15 @@ impl AgentPanel {
             return;
         }
         let Some(task) = self.selected.clone() else { return };
-        self.context = Some(ContextDetails::Loading);
+        self.context = Some(ContextDetails::Loading(task.clone()));
+        let asked = task.clone();
         let call = self
             .backend
             .call_trusted(cx, move |host, w| async move { ops::agent::agent_context_usage(&host, &w, task).await });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             this.update(cx, |this, cx| {
-                if this.context.is_some() {
+                if awaits_context(this.context.as_ref(), &asked) {
                     this.context = Some(match result {
                         Ok(usage) => ContextDetails::Loaded(usage),
                         Err(e) => ContextDetails::Unavailable(e.message),
@@ -363,7 +375,7 @@ impl AgentPanel {
                 );
             }
         }
-        for limit in self.limits.get(&task.provider).into_iter().flatten() {
+        for limit in self.limits.get(&task.provider).into_iter().flat_map(|l| current_limits(l, now)) {
             let (short, percent, detail) = limit_label(limit, now);
             let selector = format!("agent-limit-{}", limit.window);
             items.push(
@@ -376,7 +388,7 @@ impl AgentPanel {
                     .into_any_element(),
             );
         }
-        if task.status == AgentStatus::Limited {
+        if task.status == AgentStatus::Limited && task.resets_ms.is_none_or(|at| at > now) {
             let text = match task.resets_ms {
                 Some(at) => format!("Usage limit resets in {}", until_reset(at - now)),
                 None => "Usage limit reached".to_owned(),
@@ -409,7 +421,7 @@ impl AgentPanel {
         let p = *theme::palette(cx);
         let small = |text: String, color: Hsla| div().text_size(metrics::fs_small()).text_color(color).child(text);
         let body: Vec<AnyElement> = match details {
-            ContextDetails::Loading => vec![small("Loading\u{2026}".into(), p.fg_muted).into_any_element()],
+            ContextDetails::Loading(_) => vec![small("Loading\u{2026}".into(), p.fg_muted).into_any_element()],
             ContextDetails::Unavailable(why) => vec![small(why.clone(), p.fg_muted).into_any_element()],
             ContextDetails::Loaded(usage) => {
                 let share = |t: u32| {
@@ -493,6 +505,14 @@ mod tests {
         assert_eq!(until_reset(45. * 60_000.), "45m");
         assert_eq!(until_reset(125. * 60_000.), "2h 05m");
         assert_eq!(until_reset(28. * 3_600_000.), "1d 4h");
+        let expired = AgentLimit { window: "five_hour".into(), used_percent: 97., resets_ms: Some(1_000.) };
+        let open = AgentLimit { window: "seven_day".into(), used_percent: 40., resets_ms: None };
+        let limits = [expired, open];
+        let shown: Vec<&str> = current_limits(&limits, 2_000.).map(|l| l.window.as_str()).collect();
+        assert_eq!(shown, ["seven_day"], "a limit whose window reset is not shown at its old share");
+        assert!(awaits_context(Some(&ContextDetails::Loading("b".into())), "b"));
+        assert!(!awaits_context(Some(&ContextDetails::Loading("b".into())), "a"), "a's late answer is not b's");
+        assert!(!awaits_context(None, "a"));
         let limit = AgentLimit { window: "five_hour".into(), used_percent: 85.2, resets_ms: Some(7_200_000.) };
         assert_eq!(limit_label(&limit, 0.), ("5h 85%".into(), 85, "5-hour limit: 85% used, resets in 2h 00m".into()));
         let retry =

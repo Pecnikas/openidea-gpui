@@ -124,6 +124,16 @@ impl Job {
 }
 
 /// The serial of the only online device, else why there is no way to choose one.
+/// Adds detected configurations to the host's list: not one a saved configuration of the same id stands in for, nor
+/// one the user deleted (`hidden`).
+pub fn add_detected(configs: &mut Vec<RunConfig>, detected: Vec<RunConfig>, hidden: &[String]) {
+    for config in detected {
+        if !hidden.contains(&config.id) && !configs.iter().any(|c| c.id == config.id) {
+            configs.push(config);
+        }
+    }
+}
+
 fn single_device(found: Result<Vec<ide_android::AndroidDevice>, String>) -> Result<String, String> {
     let online: Vec<String> = found?.into_iter().filter(|d| d.is_online()).map(|d| d.serial).collect();
     match online.as_slice() {
@@ -589,8 +599,14 @@ impl Run {
         self.cmake_settings = self.cmake_settings();
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
-        let android =
-            cx.background_spawn(async move { root.map(|r| crate::android::run_configs(&r)).unwrap_or_default() });
+        // The host leaves out the detected configurations the user deleted; Android ones are detected here, so here.
+        let android = cx.background_spawn(async move {
+            root.map(|r| {
+                let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
+                (crate::android::run_configs(&r), hidden)
+            })
+            .unwrap_or_default()
+        });
         let asked = self.key.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -601,12 +617,8 @@ impl Run {
                 }
                 match result {
                     Ok(mut configs) => {
-                        // A saved configuration of the same id stands in for the detected one.
-                        for config in android {
-                            if !configs.iter().any(|c| c.id == config.id) {
-                                configs.push(config);
-                            }
-                        }
+                        let (android, hidden) = android;
+                        add_detected(&mut configs, android, &hidden);
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
                         let database = cmake::Database::of(&configs);
@@ -3562,6 +3574,11 @@ impl ConfigForm {
             for field in ty.missing(&config.extras.params) {
                 errors.insert(field.key, format!("{} is required", field.label));
             }
+            if config.kind == "android" {
+                for (key, error) in runtypes::android_errors(&config.extras.params) {
+                    errors.entry(key).or_insert_with(|| error.to_owned());
+                }
+            }
         } else if config.command.trim().is_empty() {
             errors.insert("command", "Command is required".to_owned());
         }
@@ -4009,6 +4026,29 @@ impl Render for ConfigForm {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_deleted_detected_android_configuration_stays_hidden() {
+        let config = |id: &str| RunConfig {
+            id: id.into(),
+            name: id.into(),
+            kind: "android".into(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            env: Default::default(),
+            detected: true,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        let mut configs = vec![config("saved")];
+        let detected = vec![config("android::app"), config("android::wear"), config("saved")];
+        add_detected(&mut configs, detected, &["android::app".to_owned()]);
+        let ids: Vec<&str> = configs.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["saved", "android::wear"]);
+    }
 
     #[test]
     fn a_device_is_picked_only_when_exactly_one_is_online() {

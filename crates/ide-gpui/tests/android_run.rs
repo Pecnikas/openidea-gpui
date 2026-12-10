@@ -115,7 +115,11 @@ fn run_builds_installs_and_starts_the_app_on_the_watched_device_and_stop_force_s
     assert_eq!(params.get("module").map(String::as_str), Some(":app"));
     assert_eq!(params.get("wrapper").map(String::as_str), Some("true"));
     let adb = fake().join("fake-adb").display().to_string();
-    assert_eq!(config.extras.stop_command, Some(format!("{adb} shell am force-stop com.example.app")));
+    let stop = config.extras.stop_command.clone().unwrap();
+    assert!(
+        stop.starts_with("'sh' '-c' ") && stop.ends_with(&format!("'android-stop' '{adb}' 'com.example.app'")),
+        "{stop}"
+    );
 
     watch_phone(&mut rig);
     let _ = std::fs::remove_file(fake().join("calls"));
@@ -133,9 +137,9 @@ fn run_builds_installs_and_starts_the_app_on_the_watched_device_and_stop_force_s
         rig_calls[..3],
         [
             format!("[0a1b2c3d] install -r -t {apk}"),
-            "[0a1b2c3d] shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.example.app"
+            "[0a1b2c3d] shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER 'com.example.app'"
                 .to_owned(),
-            "[0a1b2c3d] shell am start -n com.example.app/.MainActivity".to_owned(),
+            "[0a1b2c3d] shell am start -n 'com.example.app/.MainActivity'".to_owned(),
         ],
         "{rig_calls:#?}"
     );
@@ -144,7 +148,7 @@ fn run_builds_installs_and_starts_the_app_on_the_watched_device_and_stop_force_s
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
     assert_eq!(wait_exit(&mut rig, &run), Some(0));
     wait_text(&mut rig, &run, "com.example.app is no longer running");
-    assert!(calls().contains(&"[0a1b2c3d] shell am force-stop com.example.app".to_owned()), "{:#?}", calls());
+    assert!(calls().contains(&"[0a1b2c3d] shell am force-stop 'com.example.app'".to_owned()), "{:#?}", calls());
 }
 
 #[gpui_kit::test]
@@ -227,14 +231,14 @@ fn debug_starts_the_app_waiting_and_announces_its_forwarded_jdwp_port_until_it_e
     assert_eq!(port, Some(45123));
     let made = calls();
     let at = |call: &str| made.iter().position(|c| c == &format!("[emulator-5554] {call}"));
-    let started = at("shell am start -D -n com.example.app/.MainActivity").expect("am start -D");
+    let started = at("shell am start -D -n 'com.example.app/.MainActivity'").expect("am start -D");
     let forwarded = at("forward tcp:0 jdwp:4242").expect("the forward");
     assert!(started < forwarded, "{made:#?}");
 
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
     assert_eq!(wait_exit(&mut rig, &run), Some(0));
     let made = calls();
-    assert!(made.contains(&"[emulator-5554] shell am force-stop com.example.app".to_owned()), "{made:#?}");
+    assert!(made.contains(&"[emulator-5554] shell am force-stop 'com.example.app'".to_owned()), "{made:#?}");
     assert!(made.contains(&"[emulator-5554] forward --remove tcp:45123".to_owned()), "the forward goes: {made:#?}");
 }
 
@@ -276,7 +280,7 @@ fn debug_attaches_the_java_debugger_to_the_forwarded_port(cx: &mut TestAppContex
     );
     let made = calls();
     assert!(
-        made.contains(&"[emulator-5554] shell am start -D -n com.example.app/.MainActivity".to_owned()),
+        made.contains(&"[emulator-5554] shell am start -D -n 'com.example.app/.MainActivity'".to_owned()),
         "{made:#?}"
     );
     assert!(made.contains(&"[emulator-5554] forward tcp:0 jdwp:4242".to_owned()), "{made:#?}");

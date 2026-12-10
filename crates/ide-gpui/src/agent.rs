@@ -242,6 +242,12 @@ pub struct AgentPanel {
     pub entries: HashMap<String, Vec<AgentEntry>>,
     composer: Entity<TextareaState>,
     pub files: Vec<PathBuf>,
+    /// Tasks whose conversation is held, the most recently shown last; the oldest beyond a few are dropped.
+    held: Vec<String>,
+    /// What the composer held for each task it was left on (`None`: the new task's), restored on return.
+    composers: HashMap<Option<String>, ComposerDraft>,
+    /// The window the panel was made in, to set the composer's text where no `Window` is at hand.
+    window_handle: AnyWindowHandle,
     pub images: Vec<AgentImage>,
     pub error: Option<String>,
     pub picker: Option<Picker>,
@@ -314,6 +320,8 @@ pub struct AgentPanel {
     _copied: Option<Task<()>>,
     /// The account's usage limits each agent last reported, by provider.
     pub limits: HashMap<String, Vec<ide_agent::AgentLimit>>,
+    /// Repaints when the next usage limit resets, so an expired one does not stay on screen while nothing else moves.
+    limits_reset: Option<Task<()>>,
     /// The context window breakdown, while open.
     pub context: Option<status::ContextDetails>,
     _ticker: Option<Task<()>>,
@@ -354,6 +362,34 @@ pub struct AgentPanel {
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
     _search: Subscription,
+}
+
+/// How many conversations stay in memory: the one shown and the last few shown before it. Another one is read again
+/// from the host when it is selected.
+const HELD_TRANSCRIPTS: usize = 6;
+
+/// Takes the oldest tasks off `held` (most recent last) beyond `keep`, and returns them.
+pub fn dropped_transcripts(held: &mut Vec<String>, keep: usize) -> Vec<String> {
+    let over = held.len().saturating_sub(keep);
+    held.drain(..over).collect()
+}
+
+/// The composer's content kept for a task while another one is shown.
+#[derive(Default)]
+struct ComposerDraft {
+    text: String,
+    files: Vec<PathBuf>,
+    images: Vec<AgentImage>,
+}
+
+impl ComposerDraft {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.is_empty() && self.images.is_empty()
+    }
+}
+
+fn composer_text(composer: &Entity<TextareaState>, cx: &App) -> String {
+    composer.read(cx).value().to_string()
 }
 
 /// Find in the conversation: the query, the entries it matches, and the one shown.
@@ -413,6 +449,9 @@ impl AgentPanel {
             composer,
             files: Vec::new(),
             images: Vec::new(),
+            composers: HashMap::new(),
+            held: Vec::new(),
+            window_handle: window.window_handle(),
             error: None,
             picker: None,
             skills: None,
@@ -458,6 +497,7 @@ impl AgentPanel {
             copied: None,
             _copied: None,
             limits: HashMap::new(),
+            limits_reset: None,
             context: None,
             _ticker: None,
             changes: None,
@@ -635,6 +675,7 @@ impl AgentPanel {
             | AgentEvent::Truncated { task, .. } => Some(task.clone()),
             _ => None,
         };
+        let shown_changed = of_task.is_some() && of_task == self.selected;
         if let Some(buffer) = of_task.and_then(|task| self.loading.get_mut(&task)) {
             buffer.push(event);
             return;
@@ -649,6 +690,10 @@ impl AgentPanel {
                 if was_busy && !busy(&task) && self.changes.as_ref().is_some_and(|c| c.task == task.id) {
                     self.load_changes(cx);
                 }
+                if was_busy && !busy(&task) {
+                    // A turn can create the files an earlier reply named: look for those again.
+                    self.files_seen.retain(|_, file| *file);
+                }
                 match self.tasks.iter_mut().find(|t| t.id == task.id) {
                     Some(have) => *have = task,
                     None => self.tasks.push(task),
@@ -660,6 +705,8 @@ impl AgentPanel {
                     cx.emit(AgentPanelEvent::Removed { task: id.clone() });
                 }
                 self.tasks.retain(|t| t.id != id);
+                self.composers.remove(&Some(id.clone()));
+                self.held.retain(|t| *t != id);
                 self.entries.remove(&id);
                 self.loading.remove(&id);
                 self.utf16_len.retain(|(t, _), _| *t != id);
@@ -713,6 +760,15 @@ impl AgentPanel {
             }
             AgentEvent::Limits { provider, limits } => {
                 self.limits.insert(provider, limits);
+                let now = now_ms();
+                let next = self.limits.values().flatten().filter_map(|l| l.resets_ms).filter(|at| *at > now);
+                self.limits_reset = next.min_by(f64::total_cmp).map(|at| {
+                    let wait = std::time::Duration::from_millis((at - now) as u64 + 1);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    })
+                });
                 cx.notify();
             }
             AgentEvent::Providers => self.load_providers(cx),
@@ -724,6 +780,9 @@ impl AgentPanel {
                 }
             }
             _ => {}
+        }
+        if shown_changed {
+            self.refind(cx);
         }
         self.update_counts(cx);
     }
@@ -752,6 +811,7 @@ impl AgentPanel {
                         for event in buffered {
                             this.apply(event, cx);
                         }
+                        this.refind(cx);
                     }
                     Err(e) => this.error = Some(e.message),
                 }
@@ -769,6 +829,7 @@ impl AgentPanel {
         }
         self.picker = None;
         if self.selected != task {
+            self.switch_composer(&task, cx);
             self.find = None;
             self.context = None;
             self.message_menu = None;
@@ -784,9 +845,45 @@ impl AgentPanel {
             }
         }
         self.selected = task;
+        if let Some(id) = &self.selected {
+            self.held.retain(|t| t != id);
+            self.held.push(id.clone());
+            for gone in dropped_transcripts(&mut self.held, HELD_TRANSCRIPTS) {
+                if !self.loading.contains_key(&gone) {
+                    self.entries.remove(&gone);
+                    self.utf16_len.retain(|(t, _), _| *t != gone);
+                }
+            }
+        }
         self.rows.0 = None;
         self.update_counts(cx);
         cx.notify();
+    }
+
+    /// Keeps what the composer holds for the task left, and puts back what it held for `next`: a draft, its file
+    /// references and images never go to another task.
+    fn switch_composer(&mut self, next: &Option<String>, cx: &mut Context<Self>) {
+        let leaving = ComposerDraft {
+            text: composer_text(&self.composer, cx),
+            files: std::mem::take(&mut self.files),
+            images: std::mem::take(&mut self.images),
+        };
+        if leaving.is_empty() {
+            self.composers.remove(&self.selected);
+        } else {
+            self.composers.insert(self.selected.clone(), leaving);
+        }
+        let back = self.composers.remove(next).unwrap_or_default();
+        self.files = back.files;
+        self.images = back.images;
+        self.completion = None;
+        let composer = self.composer.clone();
+        if back.text != composer_text(&composer, cx) {
+            let (handle, text) = (self.window_handle, back.text);
+            cx.defer(move |cx| {
+                handle.update(cx, |_, window, cx| composer.update(cx, |c, cx| c.set_value(text, window, cx))).ok();
+            });
+        }
     }
 
     /// A reply on the task on screen is seen: only a drawn panel calls this.
@@ -924,6 +1021,22 @@ impl AgentPanel {
         self.show_match(cx);
     }
 
+    /// Searches again after the shown conversation changed, staying on the entry shown when it still matches; Enter
+    /// then never steps to an entry that is gone.
+    fn refind(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let query = find.input.read(cx).value().to_string();
+        let entries = self.selected.as_ref().and_then(|id| self.entries.get(id));
+        let matches = entries.map(|e| timeline::find_matches(e, &query)).unwrap_or_default();
+        if matches == find.matches {
+            return;
+        }
+        let shown = find.matches.get(find.at).copied();
+        find.at = shown.and_then(|i| matches.iter().position(|m| *m == i)).unwrap_or(0);
+        find.matches = matches;
+        cx.notify();
+    }
+
     /// Shows the next (or previous) match, wrapping around.
     pub fn step_find(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
@@ -997,13 +1110,7 @@ impl AgentPanel {
                     cx.notify();
                     return;
                 };
-                let kept = (
-                    prompt.text.clone(),
-                    self.new_config.clone(),
-                    self.new_skills.clone(),
-                    self.new_memory.clone(),
-                    self.new_mcp.clone(),
-                );
+                let kept = prompt.text.clone();
                 let request = self.new_task_request(prompt, provider, false);
                 let create = self
                     .backend
@@ -1011,6 +1118,7 @@ impl AgentPanel {
                 self.after_or(
                     create,
                     |this, task: AgentTask, _, cx| {
+                        this.new_task_created();
                         let id = task.id.clone();
                         if this.task(&id).is_none() {
                             this.tasks.insert(0, task);
@@ -1018,13 +1126,11 @@ impl AgentPanel {
                         this.select(Some(id.clone()), cx);
                     },
                     move |this, window, cx| {
-                        let (text, config, skills, memory, mcp) = kept;
                         if this.composer.read(cx).value().is_empty() {
-                            this.composer.update(cx, |c, cx| c.set_value(text, window, cx));
+                            this.composer.update(cx, |c, cx| c.set_value(kept, window, cx));
                         }
                         this.files = files;
                         this.images = images;
-                        (this.new_config, this.new_skills, this.new_memory, this.new_mcp) = (config, skills, memory, mcp);
                     },
                     window,
                     cx,
@@ -2204,6 +2310,14 @@ impl Render for AgentPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_last_shown_conversations_stay_in_memory() {
+        let mut held: Vec<String> = (0..9).map(|i| format!("t{i}")).collect();
+        assert_eq!(dropped_transcripts(&mut held, 6), ["t0", "t1", "t2"]);
+        assert_eq!(held, ["t3", "t4", "t5", "t6", "t7", "t8"]);
+        assert!(dropped_transcripts(&mut held, 6).is_empty());
+    }
     use core::prelude::v1::test;
 
     #[test]
