@@ -313,7 +313,7 @@ static NEXTEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+ tests? run: (\d+) passed(?:.*?(\d+) failed)?")
         .unwrap()
 });
-static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
+pub(crate) static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
 
 /// `cargo test` (libtest) and `cargo nextest` output, line by line.
 #[derive(Default)]
@@ -652,7 +652,7 @@ fn js_tool(config: &RunConfig, root: Option<&std::path::Path>) -> Option<JsTool>
         }
         "npm" | "pnpm" | "yarn" | "bun" => match args.next()? {
             "run" | "run-script" => args.next()?,
-            "test" | "t" => "test",
+            "test" | "t" if program != "bun" => "test",
             _ => return None,
         },
         other => return JsTool::named(other),
@@ -700,6 +700,10 @@ pub trait LineParser: Send {
     /// The folder the run works in (absolute), for a parser whose input names files absolutely.
     fn set_cwd(&mut self, _cwd: &str) {}
     fn feed(&mut self, line: &str) -> Vec<Event>;
+    /// A line of stdout or stderr; most parsers read both.
+    fn feed_from(&mut self, _stderr: bool, line: &str) -> Vec<Event> {
+        self.feed(line)
+    }
     fn end(&mut self) -> Vec<Event> {
         Vec::new()
     }
@@ -2261,7 +2265,7 @@ impl Shared {
             } else {
                 self.pending[s].push_str(&rest[..at]);
                 let line = std::mem::take(&mut self.pending[s]);
-                events.extend(self.parser.feed(line.trim_end_matches('\r')));
+                events.extend(self.parser.feed_from(stderr, line.trim_end_matches('\r')));
             }
             rest = &rest[at + 1..];
         }
@@ -2278,8 +2282,8 @@ impl Shared {
 
     pub fn finish(&mut self, code: Option<i32>) {
         let mut events = Vec::new();
-        for rest in std::mem::take(&mut self.pending) {
-            events.extend(self.parser.feed(rest.trim_end()));
+        for (stderr, rest) in std::mem::take(&mut self.pending).into_iter().enumerate() {
+            events.extend(self.parser.feed_from(stderr == 1, rest.trim_end()));
         }
         self.dropping = [false; 2];
         events.extend(self.parser.end());
@@ -3116,6 +3120,13 @@ mod tests {
         // Arguments would reach the last command only, or no runner: left alone and read from the console.
         assert_eq!(in_web(&["run", "both"]), ["run", "both"]);
         assert_eq!(in_web(&["run", "lint"]), ["run", "lint"]);
+        let bun = |args: &[&str]| {
+            let mut c = cfg("bun", "bun", args);
+            c.cwd = Some(std::path::PathBuf::from("web").into());
+            with_js_report(c, root).args
+        };
+        assert_eq!(bun(&["test"]), ["test"], "bun test is bun's own runner, not the script");
+        assert_eq!(bun(&["run", "test"]).last().unwrap(), "--testLocationInResults");
 
         let mut gutter = cfg("node", "npx", &["vitest", "run", "test/a.test.js", "-t", "a b"]);
         gutter.extras.test_runner = Some("vitest".into());
