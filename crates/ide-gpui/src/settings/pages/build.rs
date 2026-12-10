@@ -10,13 +10,14 @@ pub(super) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("build.sdks", groups::BUILD, "SDKs")
             .order(0)
-            .keywords(&["jdk", "toolchain", "go sdk", "rust toolchain", "add jdk", "platform settings"])
+            .keywords(&["jdk", "toolchain", "go sdk", "rust toolchain", "add jdk", "download jdk", "platform settings"])
             .section(Section::new(
                 "JDKs",
                 vec![
                     Opt::list("languages.java.addedJdks", "JDKs added from disk")
                         .hint("Comma-separated JDK homes listed with the detected ones in every JDK picker."),
                     sdk_picker("Detected JDKs", SdkKind::Jdk, "languages.java.jdk", "Auto (per module)"),
+                    super::jdk_download(),
                 ],
             ))
             .section(Section::new(
@@ -36,12 +37,39 @@ pub(super) fn pages() -> Vec<PageSpec> {
             ])),
         PageSpec::new("build.debugger", groups::BUILD, "Debugger")
             .order(40)
-            .keywords(&["gdb", "lldb", "native debugger", "step into", "step filters", "data views", "inline values"])
+            .keywords(&[
+                "gdb",
+                "lldb",
+                "native debugger",
+                "step into",
+                "step filters",
+                "data views",
+                "inline values",
+                "breakpoints",
+                "hotswap",
+                "reload classes",
+            ])
+            .section(Section::new(
+                "Breakpoints",
+                vec![
+                    Opt::toggle("debugger.showOnBreakpoint", "Show debug window on breakpoint"),
+                    Opt::toggle("debugger.variablesOnBreakpoint", "Show Threads & Variables on breakpoint")
+                        .hint("A stop switches the Debug window to its Threads & Variables tab."),
+                    Opt::toggle("debugger.focusAppOnBreakpoint", "Focus application on breakpoint")
+                        .hint("A stop brings the IDE in front of the other applications."),
+                    Opt::toggle("debugger.hideOnTermination", "Hide debug window on process termination")
+                        .hint("When the last debug session ends."),
+                ],
+            ))
             .section(Section::new(
                 "Data Views",
                 vec![
                     Opt::toggle("debugger.inlineValues", "Show values inline")
                         .hint("The values of the locals after the lines of the suspended frame."),
+                    Opt::toggle("debugger.sortValues", "Sort values alphabetically")
+                        .hint("Variables expanded from now on; array elements keep their index order."),
+                    Opt::toggle("debugger.valueTooltip", "Show value tooltip")
+                        .hint("Hovering a name while suspended shows its value."),
                 ],
             ))
             .section(Section::new(
@@ -56,6 +84,17 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::toggle("debugger.stepping.skipSynthetics", "Skip synthetic methods"),
                     Opt::toggle("debugger.stepping.skipConstructors", "Skip constructors"),
                     Opt::toggle("debugger.stepping.skipStaticInitializers", "Skip static initializers"),
+                ],
+            ))
+            .section(Section::new(
+                "HotSwap",
+                vec![
+                    Opt::select(
+                        "debugger.hotSwapAfterCompile",
+                        "Reload classes after compilation",
+                        &[("ask", "Ask"), ("always", "Always"), ("never", "Never")],
+                    )
+                    .hint("After Build Project, into Java debug sessions that can reload classes."),
                 ],
             ))
             .section(Section::new(

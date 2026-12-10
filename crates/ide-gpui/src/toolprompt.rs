@@ -294,6 +294,11 @@ impl ToolPrompts {
         );
     }
 
+    /// Whether a download or install named `key` (`jdk:21`) is running.
+    pub fn is_running(&self, key: &str) -> bool {
+        self.running.contains(key)
+    }
+
     pub fn download_jdk(&mut self, version: u32, _language_server: bool, cx: &mut Context<Self>) {
         let key = format!("jdk:{version}");
         if !self.running.insert(key.clone()) {
@@ -335,6 +340,9 @@ impl ToolPrompts {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.running.remove(&key);
+                if key.starts_with("jdk:") && result.is_ok() {
+                    crate::settings::pages::forget_detected(ide_sdk::SdkKind::Jdk, cx);
+                }
                 Self::progress(&this.backend, id, &title, None, Some(1.), true);
                 let (level, text) = match result {
                     Ok(value) => (Level::Info, done(value)),

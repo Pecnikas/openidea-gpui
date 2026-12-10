@@ -1077,3 +1077,59 @@ fn a_project_protected_branch_is_never_force_pushed(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     overlay.read_with(&rig.cx, |o, _| assert_eq!(o.title(), None, "no force confirmation for a protected branch"));
 }
+
+/// Commit Checks › Check TODO asks before committing changes that add TODO items; Clear initial commit
+/// message off keeps the committed message in the box, on empties it.
+#[gpui_kit::test]
+fn check_todo_asks_first_and_the_message_stays_unless_cleared(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = changed(&mut rig);
+    let set_message = |rig: &mut Rig, text: &'static str| {
+        rig.cx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.message().update(cx, |m, cx| m.set_value(text, window, cx)))
+        })
+    };
+    let message = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.message().read(cx).value().to_string());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+
+    apply_settings(
+        &mut rig,
+        &[
+            ("vcs.commit.checkTodo", serde_json::json!(true)),
+            ("vcs.commit.clearInitialMessage", serde_json::json!(false)),
+        ],
+    );
+    std::fs::write(dir.join("a.txt"), "a\n// TODO: finish\n").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    rig.cx.run_until_parked();
+    let a = dir.join("a.txt");
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_checked(std::slice::from_ref(&a), true, cx)));
+    set_message(&mut rig, "Add a todo");
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    let o = overlay.clone();
+    rig.until("the question", move |cx| o.read_with(cx, |o, _| o.is_open()));
+    overlay.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.title(), Some("1 TODO item found"));
+        assert!(o.body().is_some_and(|b| b.contains("a.txt:2: // TODO: finish")), "{:?}", o.body());
+    });
+    assert_eq!(git_cli(&dir, &["log", "--format=%s"]).trim(), "first", "nothing is committed before the answer");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Commit Anyway", window, cx)));
+    wait(&mut rig, &git, "the commit", |g| g.history.len() == 1);
+    assert_eq!(git_cli(&dir, &["log", "-1", "--format=%s"]).trim(), "Add a todo");
+    rig.cx.run_until_parked();
+    assert_eq!(message(&rig), "Add a todo", "off, the message stays for the next commit");
+
+    // A change that adds no TODO item commits without asking; on, the box is emptied.
+    apply_settings(&mut rig, &[("vcs.commit.clearInitialMessage", serde_json::json!(true))]);
+    let n = dir.join("n.txt");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_checked(std::slice::from_ref(&n), true, cx)));
+    set_message(&mut rig, "Add n");
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    wait(&mut rig, &git, "the second commit", |g| g.history.len() == 2);
+    rig.cx.run_until_parked();
+    assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+    assert_eq!(git_cli(&dir, &["log", "-1", "--format=%s"]).trim(), "Add n");
+    assert_eq!(message(&rig), "");
+}

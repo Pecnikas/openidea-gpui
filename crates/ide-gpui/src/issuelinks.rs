@@ -53,6 +53,21 @@ pub fn links(text: &str, links: &[IssueLink]) -> Vec<(Range<usize>, String)> {
     found
 }
 
+/// `own` links (GitLab references) with the matches of `issue_links` that do not overlap them, in text order.
+pub fn beside(
+    text: &str,
+    mut own: Vec<(Range<usize>, String)>,
+    issue_links: &[IssueLink],
+) -> Vec<(Range<usize>, String)> {
+    let extra: Vec<_> = links(text, issue_links)
+        .into_iter()
+        .filter(|(r, _)| !own.iter().any(|(o, _)| o.start < r.end && r.start < o.end))
+        .collect();
+    own.extend(extra);
+    own.sort_by_key(|(r, _)| r.start);
+    own
+}
+
 /// `text` with the issue links of the effective settings; plain text when none match.
 pub fn linked_text(id: impl Into<ElementId>, text: String, issue_links: &[IssueLink], cx: &App) -> AnyElement {
     let found = links(&text, issue_links);
@@ -101,5 +116,15 @@ mod tests {
             ]
         );
         assert!(links(text, &[link("(", "x"), link("", "y")]).is_empty(), "invalid and empty patterns are skipped");
+    }
+
+    #[test]
+    fn issue_links_show_beside_gitlab_references_which_win_an_overlap() {
+        let text = "Fix #12 for ABC-3 and !4";
+        let gitlab = vec![(4..7, "https://gl/i/12".to_owned()), (22..24, "https://gl/mr/4".to_owned())];
+        let rules = [link(r"[A-Z]+-\d+", "https://t/$0"), link(r"#\d+", "https://other/$0")];
+        let all = beside(text, gitlab, &rules);
+        let shown: Vec<(&str, &str)> = all.iter().map(|(r, u)| (&text[r.clone()], u.as_str())).collect();
+        assert_eq!(shown, [("#12", "https://gl/i/12"), ("ABC-3", "https://t/ABC-3"), ("!4", "https://gl/mr/4")]);
     }
 }

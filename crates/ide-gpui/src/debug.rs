@@ -156,6 +156,47 @@ impl Node {
     }
 }
 
+/// What a breakpoint or exception stop does besides selecting the stopped session (Debugger page).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnStop {
+    /// Bring the Debug tool window to the front.
+    pub show: bool,
+    /// Bring the IDE's window to the front of the other applications.
+    pub focus_app: bool,
+    /// Switch the Debug window to Threads & Variables.
+    pub variables: bool,
+}
+
+impl OnStop {
+    pub fn of(settings: &ide_core::workflow_settings::DebuggerSettings) -> Self {
+        Self {
+            show: settings.show_on_breakpoint,
+            focus_app: settings.focus_app_on_breakpoint,
+            variables: settings.variables_on_breakpoint,
+        }
+    }
+}
+
+/// Sort values alphabetically: by name, numbers in names (`[2]`, `[10]`) by their value.
+pub fn sort_by_name(nodes: &mut [Node]) {
+    fn key(name: &str) -> Vec<(bool, u128, String)> {
+        let mut out = Vec::new();
+        let mut chars = name.chars().peekable();
+        while let Some(&c) = chars.peek() {
+            let digit = c.is_ascii_digit();
+            let mut run = String::new();
+            while let Some(&c) = chars.peek().filter(|c| c.is_ascii_digit() == digit) {
+                run.push(c);
+                chars.next();
+            }
+            let number = if digit { run.parse().unwrap_or(u128::MAX) } else { 0 };
+            out.push((digit, number, if digit { String::new() } else { run.to_lowercase() }));
+        }
+        out
+    }
+    nodes.sort_by_cached_key(|n| key(&n.name));
+}
+
 /// A map's entry is a `(K, V)` pair: its two fields read as the key and the value.
 fn label_entry(children: &mut [Node]) {
     if let [key, value] = children {
@@ -709,7 +750,16 @@ impl Debugger {
                 s.stopped = Some((*thread_id, reason.clone(), *all_threads_stopped));
                 s.reason = description.clone().unwrap_or_else(|| reason.clone());
                 self.activate(Some(id));
-                self.show(cx);
+                let on_stop = OnStop::of(&self.backend.effective().debugger);
+                if on_stop.show {
+                    self.show(cx);
+                }
+                if on_stop.variables {
+                    self.tab_request = Some(DebugTab::Threads);
+                }
+                if on_stop.focus_app {
+                    cx.activate(true);
+                }
                 self.fetch_stack(id, *thread_id, cx);
                 self.heap_on_stop(id, cx);
             }
@@ -753,6 +803,24 @@ impl Debugger {
         }
         let live = self.is_live();
         self.breakpoints.update(cx, |b, cx| b.set_live(live, cx));
+        if !live && self.backend.effective().debugger.hide_on_termination {
+            self.hide_window(cx);
+        }
+    }
+
+    /// Hides the Debug tool window (Hide debug window on process termination).
+    fn hide_window(&self, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone() else { return };
+        cx.spawn(async move |_, cx| {
+            workspace
+                .update(cx, |w, cx| {
+                    if w.tool_shown(ToolId::Debug) {
+                        w.toggle_tool(ToolId::Debug, cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
     }
 
     // --- stop: frames, scopes, variables ----------------------------------------------------
@@ -992,6 +1060,7 @@ impl Debugger {
         node.open = !node.open;
         if node.open && node.children.is_none() && node.reference > 0 {
             let reference = node.reference;
+            let sort = self.backend.effective().debugger.sort_values;
             let task = self.backend.call_trusted(cx, move |host, _| async move {
                 ops::debug::debug_variables(&host, id, reference).await
             });
@@ -1010,6 +1079,9 @@ impl Debugger {
                             Ok(vars) => vars.into_iter().map(Node::from).collect(),
                             Err(e) => vec![Node::text("error", e.message)],
                         };
+                        if sort {
+                            sort_by_name(&mut children);
+                        }
                         if entry {
                             label_entry(&mut children);
                         }
@@ -1274,6 +1346,9 @@ impl Debugger {
     /// Evaluates the identifier under the mouse for a hover; `None` unless a session stands at a frame.
     pub fn hover_value(&self, expr: String, cx: &mut Context<Self>) -> Option<Task<Option<String>>> {
         let id = self.active.filter(|_| self.is_stopped())?;
+        if !self.backend.effective().debugger.value_tooltip {
+            return None;
+        }
         let (frame, context) = (self.frame_id(), self.eval_context(id));
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             ops::debug::debug_evaluate_in(&host, id, frame, expr.clone(), context).await
@@ -1865,6 +1940,37 @@ impl Debugger {
         self.tab_request = Some(tab);
         self.show(cx);
         cx.notify();
+    }
+
+    /// After a successful build: reloads the changed classes into the Java sessions that can take them, or offers
+    /// to, as Debugger › HotSwap says. Returns what it did.
+    pub fn after_compile(&mut self, cx: &mut Context<Self>) -> Option<HotSwapAfter> {
+        let capable = self
+            .sessions
+            .iter()
+            .any(|s| ops::debug::debug_capabilities(&self.backend.host, s.id).is_ok_and(|c| c.hot_code_replace));
+        let action = hot_swap_after(self.backend.effective().debugger.hot_swap_after_compile, capable)?;
+        match action {
+            HotSwapAfter::Reload => self.reload_changed_classes(cx),
+            HotSwapAfter::Ask => {
+                let Some(workspace) = self.workspace.clone() else { return Some(action) };
+                let debugger = cx.entity().downgrade();
+                cx.spawn(async move |_, cx| {
+                    workspace
+                        .update(cx, |w, cx| {
+                            let reload = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                                debugger.update(cx, |d, cx| d.reload_changed_classes(cx)).ok();
+                            });
+                            let text = "Classes changed. Reload them into the debug session?";
+                            let actions = vec![("Reload", reload as _)];
+                            w.overlay().update(cx, |o, cx| o.notify_with(Level::Info, text, actions, cx));
+                        })
+                        .ok();
+                })
+                .detach();
+            }
+        }
+        Some(action)
     }
 
     /// HotSwap (`reloadChangedClasses`): compiles the modules of the sessions that can reload classes, then reloads them.
@@ -2613,6 +2719,24 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
 }
 
 /// The notification of a reload (`hotSwapMessage`, IDEA's wording).
+/// What a successful build does to the running Java debug sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotSwapAfter {
+    Reload,
+    Ask,
+}
+
+/// `capable`: a running session can reload classes.
+pub fn hot_swap_after(policy: ide_core::workflow_settings::HotSwapPolicy, capable: bool) -> Option<HotSwapAfter> {
+    use ide_core::workflow_settings::HotSwapPolicy as P;
+    match policy {
+        _ if !capable => None,
+        P::Always => Some(HotSwapAfter::Reload),
+        P::Ask => Some(HotSwapAfter::Ask),
+        P::Never => None,
+    }
+}
+
 fn hot_swap_message(changed: usize, errors: &[String]) -> (Level, String) {
     // java-debug reports this after redefineClasses succeeded.
     let obsolete = |e: &String| e.trim() == "JVM contains obsolete methods";
@@ -4073,6 +4197,35 @@ fn first_frame(frames: &[StackFrame], crashed: bool) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sorted_values_go_by_name_and_numbers_by_their_value() {
+        let mut nodes: Vec<super::Node> =
+            ["b", "A", "[10]", "[2]", "a1", "a10", "a2"].iter().map(|n| super::Node::text(n, String::new())).collect();
+        super::sort_by_name(&mut nodes);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["[2]", "[10]", "A", "a1", "a2", "a10", "b"]);
+    }
+
+    #[test]
+    fn a_stop_shows_focuses_and_switches_tabs_as_the_debugger_settings_say() {
+        let mut s = ide_core::workflow_settings::DebuggerSettings::default();
+        assert_eq!(super::OnStop::of(&s), super::OnStop { show: true, focus_app: false, variables: true });
+        s.show_on_breakpoint = false;
+        s.focus_app_on_breakpoint = true;
+        s.variables_on_breakpoint = false;
+        assert_eq!(super::OnStop::of(&s), super::OnStop { show: false, focus_app: true, variables: false });
+    }
+
+    #[test]
+    fn a_build_reloads_asks_or_leaves_the_sessions_as_hotswap_says() {
+        use super::{HotSwapAfter, hot_swap_after};
+        use ide_core::workflow_settings::HotSwapPolicy as P;
+        assert_eq!(hot_swap_after(P::Always, true), Some(HotSwapAfter::Reload));
+        assert_eq!(hot_swap_after(P::Ask, true), Some(HotSwapAfter::Ask));
+        assert_eq!(hot_swap_after(P::Never, true), None);
+        assert_eq!(hot_swap_after(P::Always, false), None, "no session can reload classes");
+    }
+
     #[test]
     fn go_skips_the_runtime_frames_only_when_it_crashed() {
         let frame = |name: &str| super::StackFrame {

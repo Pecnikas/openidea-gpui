@@ -276,10 +276,11 @@ pub struct CommitSettings {
     pub non_modal: bool,
     pub include_changes_by_default: bool,
     pub commit_all_when_nothing_staged: bool,
-    /// Start with an empty message instead of the last one / the changelist's.
+    /// After a commit the message box starts empty; off, it keeps the message just committed.
     pub clear_initial_message: bool,
     pub analyze_code: bool,
     pub postpone_slow_checks: bool,
+    /// Ask before committing changes that add TODO items (Editor › TODO patterns).
     pub check_todo: bool,
     pub reformat: bool,
     pub optimize_imports: bool,
@@ -320,10 +321,11 @@ impl Default for CommitSettings {
             non_modal: true,
             include_changes_by_default: true,
             commit_all_when_nothing_staged: true,
-            clear_initial_message: false,
+            // Both were read by nothing before: these keep the Commit window as it was.
+            clear_initial_message: true,
             analyze_code: true,
             postpone_slow_checks: true,
-            check_todo: true,
+            check_todo: false,
             reformat: false,
             optimize_imports: false,
             cleanup: false,
@@ -716,6 +718,8 @@ pub struct TerminalSettings {
     pub fallback_font_family: String,
     /// Multiple of the cell width.
     pub column_width: f32,
+    /// Lines a terminal keeps above its screen.
+    pub scrollback_lines: u32,
 }
 
 impl Default for TerminalSettings {
@@ -748,6 +752,7 @@ impl Default for TerminalSettings {
             line_height: 1.0,
             fallback_font_family: String::new(),
             column_width: 1.0,
+            scrollback_lines: 10_000,
         }
     }
 }

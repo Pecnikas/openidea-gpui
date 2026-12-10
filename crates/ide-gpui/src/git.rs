@@ -565,6 +565,78 @@ impl Git {
     /// Commits like [`Self::commit_with`]; when Settings › Version Control › Git warns about large
     /// files and ticked files are over the limit, asks first.
     pub fn commit_checked(&mut self, request: CommitRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.backend.effective();
+        let include = request.include.clone().filter(|i| settings.vcs.commit.check_todo && !i.is_empty());
+        let Some(include) = include else { return self.commit_large_checked(request, window, cx) };
+        if self.commit_block_for(&request.message, request.amend, include.len()).is_some() {
+            return;
+        }
+        let patterns = crate::todo::Pattern::all(&settings.todo);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let mut found = Vec::new();
+            for path in include {
+                let Ok(after) = std::fs::read_to_string(&path) else { continue };
+                let before = vcs::vcs_file_at(&host, &w, path.clone(), Some("HEAD".into())).await.ok().flatten();
+                let items = crate::todo::new_items(before.as_deref(), &after, &patterns);
+                found.extend(items.into_iter().map(|(line, text)| (path.clone(), line, text)));
+            }
+            Ok(found)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = task.await.unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                if found.is_empty() {
+                    this.commit_large_checked(request, window, cx);
+                } else {
+                    this.ask_todos(found, request, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Commit Checks › Check TODO: the commit adds TODO items; commit anyway or go back to them.
+    fn ask_todos(
+        &mut self,
+        found: Vec<(PathBuf, u32, String)>,
+        request: CommitRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items: Vec<String> = found
+            .iter()
+            .take(5)
+            .map(|(path, line, text)| {
+                let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
+                format!("{name}:{}: {}", line + 1, text.trim())
+            })
+            .collect();
+        if found.len() > 5 {
+            items.push(format!("and {} more", found.len() - 5));
+        }
+        let git = cx.entity();
+        let prompt = Prompt {
+            title: if found.len() == 1 {
+                "1 TODO item found".into()
+            } else {
+                format!("{} TODO items found", found.len())
+            },
+            body: format!("The changes add:\n{}", items.join("\n")),
+            input: None,
+            choices: vec![
+                Choice::new("Commit Anyway", move |_, window, cx| {
+                    git.update(cx, |g, cx| g.commit_large_checked(request, window, cx))
+                }),
+                Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
+    }
+
+    fn commit_large_checked(&mut self, request: CommitRequest, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.backend.effective().vcs.git;
         let include = request.include.clone().filter(|_| settings.warn_large_files && settings.large_file_mb > 0);
         let Some(include) = include else { return self.commit_with(request, cx) };

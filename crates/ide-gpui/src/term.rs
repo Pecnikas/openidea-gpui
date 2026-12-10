@@ -178,18 +178,31 @@ pub struct TermView {
 }
 
 /// Settings › Tools › Terminal options a view applies as it runs.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     /// The cursor while the program has not asked for another one.
     pub cursor: CursorShape,
     /// Mouse clicks and the wheel go to programs that ask for them (vim, htop).
     pub mouse_reporting: bool,
     pub copy_on_selection: bool,
+    /// The font family and size; `None`: the editor's.
+    pub font: Option<(SharedString, f32)>,
+    /// Multiple of the default line spacing.
+    pub line_height: f32,
+    /// Lines kept above the screen.
+    pub scrollback: usize,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { cursor: CursorShape::Block, mouse_reporting: true, copy_on_selection: false }
+        Self {
+            cursor: CursorShape::Block,
+            mouse_reporting: true,
+            copy_on_selection: false,
+            font: None,
+            line_height: 1.,
+            scrollback: SCROLLBACK,
+        }
     }
 }
 
@@ -200,9 +213,30 @@ impl Prefs {
             "bar" => CursorShape::Beam,
             _ => CursorShape::Block,
         };
-        Self { cursor, mouse_reporting: settings.mouse_reporting, copy_on_selection: settings.copy_on_selection }
+        let family = settings.font_family.trim();
+        let font = (!settings.use_editor_font && !family.is_empty())
+            .then(|| (SharedString::from(family.to_owned()), settings.font_size.clamp(6., 72.)));
+        Self {
+            cursor,
+            mouse_reporting: settings.mouse_reporting,
+            copy_on_selection: settings.copy_on_selection,
+            font,
+            line_height: if settings.line_height.is_finite() { settings.line_height.clamp(0.5, 3.) } else { 1. },
+            scrollback: settings.scrollback_lines.min(MAX_SCROLLBACK) as usize,
+        }
+    }
+
+    /// The family and size the grid is drawn in: the configured font, else the editor's.
+    fn font(&self, theme: &gpui_kit::component::Theme) -> (SharedString, Pixels) {
+        match &self.font {
+            Some((family, size)) => (family.clone(), px(*size)),
+            None => (theme.mono_font_family.clone(), theme.mono_font_size),
+        }
     }
 }
+
+/// The most scrollback lines a terminal keeps, whatever the settings say.
+pub const MAX_SCROLLBACK: u32 = 1_000_000;
 
 #[derive(Clone, Copy)]
 struct Size2 {
@@ -252,9 +286,20 @@ impl TermView {
 
     pub fn set_prefs(&mut self, prefs: Prefs, cx: &mut Context<Self>) {
         if self.prefs != prefs {
-            self.prefs = prefs;
+            self.apply_prefs(prefs);
             cx.notify();
         }
+    }
+
+    fn apply_prefs(&mut self, prefs: Prefs) {
+        if prefs.scrollback != self.prefs.scrollback {
+            self.term.set_options(Config { scrolling_history: prefs.scrollback, ..Config::default() });
+        }
+        self.prefs = prefs;
+    }
+
+    pub fn prefs(&self) -> &Prefs {
+        &self.prefs
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -750,10 +795,10 @@ impl Render for TermView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let view = cx.entity();
-        let (font, size) = (theme.mono_font_family.clone(), theme.mono_font_size);
+        let (font, size) = self.prefs.font(theme);
         let font_id = window.text_system().resolve_font(&Font { family: font, ..Font::default() });
         let width = window.text_system().advance(font_id, size, 'm').map_or(size * 0.6, |s| s.width);
-        let cell = Size2 { w: width, h: (size * 1.3).round() };
+        let cell = Size2 { w: width, h: (size * 1.3 * self.prefs.line_height).round() };
         let focused = self.focus.is_focused(window);
         div()
             .id("terminal")
@@ -801,7 +846,7 @@ impl TermView {
     fn paint(&self, bounds: Bounds<Pixels>, focused: bool, window: &mut Window, cx: &mut Context<Self>) {
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, cx.entity()), cx);
         let theme = cx.theme();
-        let (family, size) = (theme.mono_font_family.clone(), theme.mono_font_size);
+        let (family, size) = self.prefs.font(theme);
         let (background, foreground) = (crate::theme::code_background(cx), theme.foreground);
         let selection_bg = theme.selection;
         let content = self.term.renderable_content();
@@ -1376,7 +1421,7 @@ impl TermPanel {
             BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
                 let prefs = this.prefs();
                 for tab in &this.tabs {
-                    tab.view.update(cx, |v, cx| v.set_prefs(prefs, cx));
+                    tab.view.update(cx, |v, cx| v.set_prefs(prefs.clone(), cx));
                 }
             }
             _ => {}
@@ -1688,7 +1733,7 @@ impl TermPanel {
 
     /// The options the views of the tabs run with.
     pub fn view_prefs(&self, cx: &App) -> Vec<Prefs> {
-        self.tabs.iter().map(|t| t.view.read(cx).prefs).collect()
+        self.tabs.iter().map(|t| t.view.read(cx).prefs.clone()).collect()
     }
 
     fn exited(&mut self, id: TerminalId, code: Option<i32>, cx: &mut Context<Self>) {
@@ -1787,7 +1832,7 @@ impl TermPanel {
                 false,
                 cx,
             );
-            view.prefs = prefs;
+            view.apply_prefs(prefs);
             view.attach(feed, cx);
             view.on_link(Rc::new(move |link, cx| {
                 crate::run::open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
@@ -2214,7 +2259,27 @@ mod layout_merge_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::tab_options;
+    use super::{Prefs, SCROLLBACK, tab_options};
+    use gpui_kit::SharedString;
+
+    #[test]
+    fn the_terminal_font_applies_only_without_the_editor_font_and_the_scrollback_is_capped() {
+        let defaults = TerminalSettings::default();
+        let prefs = Prefs::of(&defaults);
+        assert_eq!((prefs.font.clone(), prefs.line_height, prefs.scrollback), (None, 1., SCROLLBACK));
+        let own = TerminalSettings {
+            use_editor_font: false,
+            font_family: "Fira Code".into(),
+            font_size: 15.,
+            line_height: 1.4,
+            scrollback_lines: u32::MAX,
+            ..defaults
+        };
+        let prefs = Prefs::of(&own);
+        assert_eq!(prefs.font, Some((SharedString::from("Fira Code"), 15.)));
+        assert_eq!(prefs.line_height, 1.4);
+        assert_eq!(prefs.scrollback, super::MAX_SCROLLBACK as usize);
+    }
     use ide_core::workflow_settings::TerminalSettings;
     use std::path::{Path, PathBuf};
 

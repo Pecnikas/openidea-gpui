@@ -3,6 +3,7 @@
 //! settings and open tabs take the view options at once; the proxy applies to the next request
 //! once written; automatic sync runs on startup and after a change (`settingsync.rs`).
 
+use crate::settings::rows::{Codec, Column, KEEPING_RECORDS, rows_with};
 use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -11,7 +12,9 @@ use gpui_kit::*;
 use ide_host::ops::settings_sync::{SettingsSyncMode, SettingsSyncResult};
 use serde_json::Value as Json;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
+    let font = crate::backend::Backend::settings(cx).map(|s| s.terminal.font_family).unwrap_or_default();
+    let fonts = super::font_families(cx, &[&font]);
     vec![
         PageSpec::new("tools.terminal", groups::TOOLS, "Terminal")
             .order(10)
@@ -37,8 +40,45 @@ pub(super) fn pages() -> Vec<PageSpec> {
                         "Cursor shape",
                         &[("block", "Block"), ("underline", "Underline"), ("bar", "Vertical")],
                     ),
+                    Opt::int("terminal.scrollbackLines", "Scrollback lines", 0, MAX_SCROLLBACK as i64)
+                        .hint("Lines kept above the screen; applies to open terminals."),
+                ],
+            ))
+            .section(Section::new(
+                "Font",
+                vec![
+                    Opt::toggle("terminal.useEditorFont", "Use the editor font"),
+                    Opt::select_owned("terminal.fontFamily", "Font", fonts),
+                    Opt::float("terminal.fontSize", "Size", 6., 72., 1.),
+                    Opt::float("terminal.lineHeight", "Line height", 0.5, 3., 0.1)
+                        .hint("Font, size and line height apply when the editor font is off."),
                 ],
             )),
+        PageSpec::new("tools.externalTools", groups::TOOLS, "External Tools")
+            .order(20)
+            .keywords(&["external tools", "macros", "program", "arguments", "working directory"])
+            .section(Section::plain(vec![rows_with(
+                "Tools",
+                "externalTools",
+                &[
+                    ("name", "Name"),
+                    ("program", "Program"),
+                    ("arguments", "Arguments: $FilePath$, $FileDir$, $FileName$, $LineNumber$…"),
+                    ("workingDirectory", "Working directory, e.g. $ProjectFileDir$"),
+                ],
+                &["external tool", "program", "$FilePath$", "$ProjectFileDir$", "$FileDir$"],
+                KEEPING_RECORDS,
+            )])),
+        PageSpec::new("tools.ssh", groups::TOOLS, "SSH Configurations")
+            .order(30)
+            .keywords(&["ssh", "remote host", "private key", "sftp"])
+            .section(Section::plain(vec![rows_with(
+                "SSH configurations",
+                "ssh.configs",
+                SSH_COLUMNS,
+                &["ssh host", "port", "user name", "key file"],
+                SSH,
+            )])),
         PageSpec::new("general.proxy", groups::APPEARANCE, "System Settings › HTTP Proxy")
             .order(12)
             .keywords(&["proxy", "http proxy", "socks", "no proxy"])
@@ -89,6 +129,62 @@ pub(super) fn pages() -> Vec<PageSpec> {
             ))
             .section(Section::plain(vec![Opt::custom("Sync now", &["sync now", "push settings"], render_sync)])),
     ]
+}
+
+const MAX_SCROLLBACK: u32 = crate::term::MAX_SCROLLBACK;
+
+const SSH_COLUMNS: &[Column] = &[
+    ("name", "Name"),
+    ("host", "Host"),
+    ("port", "Port (22)"),
+    ("user", "User name"),
+    ("keyFile", "Private key file; empty: ~/.ssh/config and the agent"),
+];
+
+/// SSH configurations as rows. A row keeps the id (deployment servers name it), the authentication and the
+/// saved-password choice of the configuration it shows; a key file makes it a key pair configuration.
+pub const SSH: Codec = Codec { read: read_ssh, write: write_ssh };
+
+fn ssh_cells(item: &Json) -> Vec<String> {
+    let text = |f: &str| item.get(f).and_then(Json::as_str).unwrap_or_default().to_owned();
+    let port = item.get("port").and_then(Json::as_u64).map(|p| p.to_string()).unwrap_or_default();
+    vec![text("name"), text("host"), port, text("user"), text("keyFile")]
+}
+
+fn read_ssh(value: &Json, _: &[Column]) -> Vec<Vec<String>> {
+    value.as_array().into_iter().flatten().map(ssh_cells).collect()
+}
+
+fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
+    let mut old: Vec<Option<&Json>> = current.as_array().into_iter().flatten().map(Some).collect();
+    let mut taken: Vec<String> =
+        old.iter().flatten().filter_map(|c| c.get("id").and_then(Json::as_str)).map(str::to_owned).collect();
+    let configs = rows
+        .into_iter()
+        .map(|row| {
+            let same = old.iter_mut().find(|c| c.is_some_and(|c| ssh_cells(c) == row)).and_then(Option::take);
+            if let Some(same) = same {
+                return same.clone();
+            }
+            let cell = |i: usize| row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default();
+            let id = (1..).map(|n| format!("ssh-{n}")).find(|id| !taken.contains(id)).unwrap_or_default();
+            taken.push(id.clone());
+            let key = cell(4);
+            let auth = if key.is_empty() { "openSsh" } else { "keyPair" };
+            let name = if cell(0).is_empty() { cell(1) } else { cell(0) };
+            serde_json::json!({
+                "id": id,
+                "name": name,
+                "host": cell(1),
+                "port": cell(2).parse::<u16>().ok(),
+                "user": cell(3),
+                "auth": auth,
+                "keyFile": key,
+                "saveSecret": true,
+            })
+        })
+        .collect();
+    Json::Array(configs)
 }
 
 /// The proxy password, masked; written with Apply like the other options, never into settings.toml.
@@ -252,6 +348,29 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn ssh_rows_keep_the_configurations_they_show_and_new_ones_get_a_free_id() {
+        let current = serde_json::json!([
+            {"id": "ssh-1", "name": "prod", "host": "p.example", "port": 2222, "user": "deploy", "auth": "password",
+             "keyFile": "", "saveSecret": false},
+            {"id": "ssh-2", "name": "old", "host": "o.example", "port": null, "user": "", "auth": "openSsh",
+             "keyFile": "", "saveSecret": true},
+        ]);
+        let mut rows = read_ssh(&current, SSH_COLUMNS);
+        assert_eq!(rows[0], ["prod", "p.example", "2222", "deploy", ""]);
+        rows.remove(1);
+        rows.push(["", "new.example", "2200", "me", "~/.ssh/id_ed25519"].map(str::to_owned).to_vec());
+        rows.push(["agent", "a.example", "x", "", ""].map(str::to_owned).to_vec());
+        let written = write_ssh(rows, SSH_COLUMNS, &current);
+        let configs: Vec<ide_core::remote_settings::SshConfiguration> = serde_json::from_value(written).unwrap();
+        assert_eq!(configs[0], serde_json::from_value(current[0].clone()).unwrap(), "the shown one is kept whole");
+        let new = &configs[1];
+        assert_eq!((new.id.as_str(), new.name.as_str(), new.port), ("ssh-3", "new.example", Some(2200)));
+        assert_eq!(new.auth, ide_core::remote_settings::SshAuth::KeyPair);
+        assert_eq!((configs[2].id.as_str(), configs[2].port), ("ssh-4", None), "not a port: the default");
+        assert_eq!(configs[2].auth, ide_core::remote_settings::SshAuth::OpenSsh);
+    }
 
     #[test]
     fn a_pending_choice_belongs_to_the_repository_that_asked() {

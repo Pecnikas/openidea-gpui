@@ -1273,10 +1273,10 @@ mod tests {
             commit,
             json!({
                 "nonModal": true,
-                "clearInitialMessage": false,
+                "clearInitialMessage": true,
                 "analyzeCode": true,
                 "postponeSlowChecks": true,
-                "checkTodo": true,
+                "checkTodo": false,
                 "reformat": false,
                 "optimizeImports": false,
                 "cleanup": false,

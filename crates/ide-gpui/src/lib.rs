@@ -43,6 +43,7 @@ pub mod docsync;
 pub mod editor;
 pub mod envdialog;
 pub mod everywhere;
+pub mod exttools;
 pub mod exprfield;
 pub mod filecolor;
 pub mod find;

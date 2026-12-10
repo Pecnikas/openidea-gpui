@@ -2256,3 +2256,80 @@ fn a_flush_whose_breakpoints_did_not_reach_the_host_reports_why(cx: &mut TestApp
     let result = result.borrow().clone().unwrap();
     assert!(result.as_ref().is_err_and(|e| e.contains("not sent")), "{result:?}");
 }
+
+fn set(rig: &mut Rig, key: &str, value: &str) {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        key.into(),
+        value.into(),
+    )
+    .unwrap();
+}
+
+fn debug_shown(rig: &mut Rig) -> bool {
+    rig.cx.run_until_parked();
+    rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::workspace::ToolId::Debug))
+}
+
+/// Debugger › Breakpoints: Show debug window on breakpoint and Hide debug window on process termination.
+#[gpui_kit::test]
+fn the_debug_window_follows_the_breakpoint_and_termination_options(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    use ide_gpui::workspace::ToolId;
+    let mut rig = rig(cx);
+    let dbg = debugger(&mut rig);
+    let stop = E::Stopped { thread_id: 1, reason: "breakpoint".into(), description: None, all_threads_stopped: true };
+    let deliver = |rig: &mut Rig, id: u32, event: &E| {
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(ide_core::DebugSessionId(id), event, cx)));
+    };
+    let hide = |rig: &mut Rig| {
+        rig.cx.update(|_, cx| {
+            rig.ws.update(cx, |w, cx| {
+                if w.tool_shown(ToolId::Debug) {
+                    w.toggle_tool(ToolId::Debug, cx)
+                }
+            })
+        })
+    };
+    let started = E::Started { name: "t".into(), adapter: "java".into(), parent: None };
+
+    set(&mut rig, "debugger.showOnBreakpoint", "false");
+    deliver(&mut rig, 1, &started);
+    hide(&mut rig);
+    deliver(&mut rig, 1, &stop);
+    assert!(!debug_shown(&mut rig), "off, a breakpoint leaves the window hidden");
+    set(&mut rig, "debugger.showOnBreakpoint", "true");
+    deliver(&mut rig, 1, &stop);
+    assert!(debug_shown(&mut rig), "on, a breakpoint brings it back");
+
+    deliver(&mut rig, 1, &E::Terminated);
+    assert!(debug_shown(&mut rig), "by default the window stays after the session ends");
+    set(&mut rig, "debugger.hideOnTermination", "true");
+    deliver(&mut rig, 2, &started);
+    deliver(&mut rig, 3, &started);
+    deliver(&mut rig, 2, &E::Terminated);
+    assert!(debug_shown(&mut rig), "another session still runs");
+    deliver(&mut rig, 3, &E::Terminated);
+    assert!(!debug_shown(&mut rig), "the last session ended");
+}
+
+/// Debugger › Data Views › Show value tooltip: off, hovering a name while suspended asks the session nothing.
+#[gpui_kit::test]
+fn the_value_tooltip_option_turns_the_hover_value_off(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    let dbg = debugger(&mut rig);
+    let id = ide_core::DebugSessionId(5);
+    let started = E::Started { name: "t".into(), adapter: "java".into(), parent: None };
+    let stop = E::Stopped { thread_id: 1, reason: "breakpoint".into(), description: None, all_threads_stopped: true };
+    for event in [started, stop] {
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(id, &event, cx)));
+    }
+    let asks = |rig: &mut Rig| rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.hover_value("x".into(), cx).is_some()));
+    assert!(asks(&mut rig));
+    set(&mut rig, "debugger.valueTooltip", "false");
+    assert!(!asks(&mut rig));
+}

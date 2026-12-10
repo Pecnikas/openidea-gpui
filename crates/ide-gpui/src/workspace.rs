@@ -1135,6 +1135,10 @@ impl Workspace {
         &self.backend
     }
 
+    pub fn tool_prompts(&self) -> &Entity<crate::toolprompt::ToolPrompts> {
+        &self.tool_prompts
+    }
+
     pub fn intel(&self) -> &Entity<Intel> {
         &self.intel
     }
@@ -5126,6 +5130,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(cx.listener(|this, _: &crate::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::exttools::ExternalTools, _, cx| this.choose_external_tool(cx)))
             .on_action(cx.listener(|this, _: &crate::plugins::ShowPlugins, window, cx| {
                 this.open_plugins(window, cx);
             }))
