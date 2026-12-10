@@ -725,6 +725,31 @@ fn the_external_libraries_node_lists_go_modules_when_opened(cx: &mut TestAppCont
     assert!(rig.tree().read_with(&rig.cx, |t, _| t.inline_input()).is_none(), "no name editor in a library");
 }
 
+/// `fixtures/ts-app` after `npm install`: each package it depends on is in `node_modules`, and External Libraries
+/// lists Node.js Core (`@types/node`) and the direct dependencies.
+#[gpui_kit::test]
+fn the_external_libraries_node_lists_the_node_packages_of_ts_app(cx: &mut TestAppContext) {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app/package.json");
+    let manifest = std::fs::read_to_string(fixture).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let mut rig = rig_with(cx, |project| {
+        std::fs::write(project.join("package.json"), &manifest).unwrap();
+        for kind in ["dependencies", "devDependencies"] {
+            for name in json[kind].as_object().into_iter().flat_map(|o| o.keys()) {
+                let dir = project.join("node_modules").join(name);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("package.json"), format!("{{\"name\":\"{name}\"}}")).unwrap();
+            }
+        }
+    });
+    rig.until("the libraries node", |r| r.tree().read_with(&r.cx, |t, _| !t.extra_roots().is_empty()));
+    let at = rig.visible().len();
+    rig.click(Box::leak(format!("tree-row-{at}").into_boxed_str()));
+    rig.until("the node libraries", |r| r.visible().contains(&"vitest".to_owned()));
+    let rows = rig.visible();
+    assert_eq!(rows[at..], ["Node.js Core", "typescript", "vitest"], "{rows:?}");
+}
+
 #[gpui_kit::test]
 fn a_single_click_opens_a_preview_unless_the_preview_tab_is_off(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
