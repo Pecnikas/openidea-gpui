@@ -35,7 +35,29 @@ when = { kind = "app" }
 label = "Running bundle gem"
 program = "bundle"
 cwd = "parent"
-args = ["gem", "{{name}}", "--test={{test}}", "--ci=none", "--linter=none", "--no-coc", "--no-mit", "--no-changelog"]
+# `--no-ci` / `--no-linter`: Bundler 4 accepts only a CI or linter name after `--ci=` and `--linter=`.
+args = ["gem", "{{name}}", "--test={{test}}", "--no-ci", "--no-linter", "--no-coc", "--no-mit", "--no-changelog"]
+when = { kind = "gem" }
+
+# `bundle gem` leaves a test that fails on purpose and TODO placeholders that older Bundlers refuse in the
+# gemspec: the new project's tests pass and its bundle installs.
+[[steps]]
+label = "Preparing the tests"
+program = "ruby"
+args = ["-e", '''
+Dir.glob("{spec,test}/**/*.rb").each do |f|
+  t = File.read(f)
+  n = t.sub(/\n\n  it "does something useful" do\n    expect\(false\)\.to eq\(true\)\n  end\n/, "\n")
+       .sub(/\n\n  def test_it_does_something_useful\n    assert false\n  end\n/, "\n")
+  File.write(f, n) unless n == t
+end
+Dir.glob("*.gemspec").each do |f|
+  t = File.read(f)
+  n = t.gsub(/^(\s*spec\.summary\s*=\s*)"TODO[^"]*"/) { "#{$1}#{File.basename(f, ".gemspec").inspect}" }
+       .gsub(/^(\s*)(spec\.(description|homepage)\s*=\s*"TODO|spec\.metadata\[[^\]]+\]\s*=\s*(spec\.homepage|"TODO))/) { "#{$1}# #{$2}" }
+  File.write(f, n) unless n == t
+end
+''']
 when = { kind = "gem" }
 
 [[files]]

@@ -100,3 +100,71 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
     panel.update(&mut rig.cx, |p, cx| p.close_suite(id, cx));
     assert_eq!(stripes(&rig, &view), []);
 }
+
+/// A stand-in `python3` without coverage.py until `-m pip install coverage` ran; `-m coverage lcov` then writes a
+/// report that covers line 1 of `main.py`.
+#[cfg(unix)]
+const FAKE_PYTHON: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$*" in
+  "-m pip install coverage") echo installed > "$here/installed"; echo "Successfully installed coverage"; exit 0 ;;
+  "-m coverage --version") [ -f "$here/installed" ] || exit 1; echo "Coverage.py 7"; exit 0 ;;
+  "-m coverage run --branch main.py") [ -f "$here/installed" ] || exit 1; echo ran >> "$here/runs"; exit 0 ;;
+  "-m coverage lcov"*)
+    for last; do :; done
+    printf 'SF:main.py\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n' > "$last"; exit 0 ;;
+esac
+echo "unexpected: $*" >&2
+exit 2
+"#;
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_missing_coverage_tool_is_installed_from_its_balloon_and_the_run_goes_on(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut rig = rig_with(cx, &[("main.py", b"print(1)\nprint(2)\n")]);
+    rig.trust();
+    let bin = rig.project().join("fakebin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = bin.join("python3");
+    std::fs::write(&python, FAKE_PYTHON).unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = ide_run::RunConfig {
+        id: "main".into(),
+        name: "main".into(),
+        kind: "python".into(),
+        command: python.to_string_lossy().into_owned(),
+        args: vec!["main.py".into()],
+        cwd: Some(rig.project().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::coverage::run(w, config, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    wait_for(&mut rig, "the install offer", |r| o.read_with(&r.cx, |o, _| !o.log().is_empty()));
+    let (id, text, labels) = overlay.read_with(&rig.cx, |o, _| {
+        let entry = o.log().last().unwrap();
+        (entry.id, entry.text.clone(), entry.actions.iter().map(|a| a.0).collect::<Vec<_>>())
+    });
+    assert!(text.starts_with("coverage is not installed."), "{text}");
+    assert!(text.ends_with(&format!("Install runs: {} -m pip install coverage", python.display())), "{text}");
+    assert_eq!(labels, ["Install"]);
+
+    let take = overlay.update(&mut rig.cx, |o, _| o.take_action(id, 0)).expect("the Install action");
+    rig.cx.update(|window, cx| take(window, cx));
+    let panel: Entity<CoveragePanel> = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
+    let p = panel.clone();
+    wait_for(&mut rig, "the suite of the run after the install", |r| p.read_with(&r.cx, |p, _| p.active().is_some()));
+    assert!(bin.join("installed").is_file());
+    assert_eq!(std::fs::read_to_string(bin.join("runs")).unwrap(), "ran\n", "the run went on once");
+    let (name, lines) = panel.read_with(&rig.cx, |p, _| {
+        let s = p.active().unwrap();
+        (s.name.clone(), s.data.files.iter().map(|f| (f.lines_covered, f.lines_total)).collect::<Vec<_>>())
+    });
+    assert_eq!((name.as_str(), lines), ("main", vec![(1, 2)]));
+}

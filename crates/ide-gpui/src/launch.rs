@@ -555,13 +555,19 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
 /// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the
 /// host puts the program and its arguments on rdbg's command line (web: the generic launch of `launchConfigFor`).
 fn rdbg_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
-    let (command, args) = rake_test_in_process(rc).unwrap_or_else(|| (rc.command.clone(), rc.args.clone()));
-    LaunchConfig { program: Some(resolve_command(&command, cwd)), args, ..base(rc, "rdbg", cwd) }
+    let (command, args, env) =
+        rake_test_in_process(rc).unwrap_or_else(|| (rc.command.clone(), rc.args.clone(), Vec::new()));
+    let mut out = LaunchConfig { program: Some(resolve_command(&command, cwd)), args, ..base(rc, "rdbg", cwd) };
+    out.env.extend(env);
+    out
 }
 
-/// `rake test` runs the tests in a child Ruby that rdbg does not follow: under the debugger the same
-/// tests load in one process, as Rake's test loader does (`ruby -Itest -Ilib <file> <TESTOPTS>`).
-fn rake_test_in_process(rc: &RunConfig) -> Option<(String, Vec<String>)> {
+/// Loads the test files `OPENIDEA_TEST_FILES` names (one a line: a file, else a glob) as Rake's test loader does;
+/// the names stay data, never Ruby source.
+const RUBY_TEST_LOADER: &str = "ENV.fetch(\"OPENIDEA_TEST_FILES\").split(\"\\n\").flat_map { |g| File.file?(g) ? [g] : Dir[g] }.uniq.each { |f| require File.expand_path(f) }";
+
+/// `rake` (or `bundle exec rake`) with its task and the rest of its arguments.
+fn rake_task(rc: &RunConfig) -> Option<(bool, &String, &[String])> {
     let bundled = command_name(&rc.command) == "bundle";
     let rest = if bundled { rc.args.strip_prefix(&["exec".to_owned()][..])? } else { &rc.args[..] };
     let rest = if bundled { rest.strip_prefix(&["rake".to_owned()][..])? } else { rest };
@@ -569,39 +575,68 @@ fn rake_test_in_process(rc: &RunConfig) -> Option<(String, Vec<String>)> {
         return None;
     }
     let (task, vars) = rest.split_first()?;
-    if task != "test" {
-        return None;
+    Some((bundled, task, vars))
+}
+
+/// `program` next to `launcher` (`/opt/rubies/3.3/bin/rake` → `/opt/rubies/3.3/bin/ruby`), else on `PATH`.
+fn sibling(launcher: &str, program: &str) -> String {
+    match launcher.rfind(['/', '\\']) {
+        Some(i) => {
+            let exe = if command_name(launcher).len() + i + 1 < launcher.len() { ".exe" } else { "" };
+            format!("{}{program}{exe}", &launcher[..=i])
+        }
+        None => program.to_owned(),
     }
+}
+
+/// The program, arguments and environment a test task runs in one process with.
+type InProcess = (String, Vec<String>, Vec<(String, String)>);
+
+/// `rake test` and `rake spec` run the tests in a child Ruby that rdbg does not follow: under the debugger the same
+/// tests load in one process, as Rake's test loader does (`ruby -Itest -Ilib <file> <TESTOPTS>`), or as RSpec's
+/// Rake task runs them (`rspec <SPEC> <SPEC_OPTS>`). `TESTOPTS` and `SPEC_OPTS` are read with the quoting of the
+/// shell Rake runs them through.
+fn rake_test_in_process(rc: &RunConfig) -> Option<InProcess> {
+    let (bundled, task, vars) = rake_task(rc)?;
+    let (files_var, opts_var, tool) = match task.as_str() {
+        "test" => ("TEST=", "TESTOPTS=", "ruby"),
+        "spec" => ("SPEC=", "SPEC_OPTS=", "rspec"),
+        _ => return None,
+    };
     let mut files = None;
     let mut options = Vec::new();
     for var in vars {
-        if let Some(value) = var.strip_prefix("TEST=") {
+        if let Some(value) = var.strip_prefix(files_var) {
             files = Some(value.to_owned());
         } else {
-            options.extend(var.strip_prefix("TESTOPTS=")?.split_whitespace().map(str::to_owned));
+            options.extend(crate::testtree::rake_words(var.strip_prefix(opts_var)?));
         }
     }
-    let mut args: Vec<String> = ["-Itest", "-Ilib"].map(str::to_owned).into();
-    match files.clone().filter(|f| !f.contains(['*', '?', '{', ','])) {
-        Some(file) => args.push(file),
-        None => {
-            let globs = files.unwrap_or_else(|| "test/**/*_test.rb,test/**/test_*.rb".into());
-            let list = globs.split(',').map(|g| format!("{g:?}")).collect::<Vec<_>>().join(", ");
-            args.extend([
-                "-e".to_owned(),
-                format!("[{list}].flat_map {{ |g| Dir[g] }}.uniq.each {{ |f| require File.expand_path(f) }}"),
-            ]);
-            if !options.is_empty() {
-                args.push("--".into());
+    let mut env = Vec::new();
+    let mut args: Vec<String> = Vec::new();
+    if tool == "rspec" {
+        args.extend(options);
+        args.extend(files);
+    } else {
+        args.extend(["-Itest", "-Ilib"].map(str::to_owned));
+        match files.clone().filter(|f| !f.contains(['*', '?', '{', '[', ','])) {
+            Some(file) => args.push(file),
+            None => {
+                let globs = files.unwrap_or_else(|| "test/**/*_test.rb\ntest/**/test_*.rb".into());
+                env.push(("OPENIDEA_TEST_FILES".to_owned(), globs));
+                args.extend(["-e".to_owned(), RUBY_TEST_LOADER.to_owned()]);
+                if !options.is_empty() {
+                    args.push("--".into());
+                }
             }
         }
+        args.extend(options);
     }
-    args.extend(options);
     if bundled {
-        args.splice(0..0, ["exec".to_owned(), "ruby".to_owned()]);
-        Some(("bundle".into(), args))
+        args.splice(0..0, ["exec".to_owned(), tool.to_owned()]);
+        Some((rc.command.clone(), args, env))
     } else {
-        Some(("ruby".into(), args))
+        Some((sibling(&rc.command, tool), args, env))
     }
 }
 
@@ -620,6 +655,18 @@ fn unsupported_reason(rc: &RunConfig, adapter: &str) -> Option<String> {
     }
     if adapter == "js-debug" && (rc.kind == "deno" || name == "deno") {
         return unsupported("Deno");
+    }
+    if adapter == "rdbg"
+        && let Some((_, task, _)) = rake_task(rc)
+        && (task.ends_with(":test")
+            || task.ends_with(":spec")
+            || task.starts_with("test:")
+            || task.starts_with("spec:"))
+    {
+        return Some(format!(
+            "The Rake task `{task}` runs its tests in another Ruby process, which the debugger does not follow. \
+             Debug `rake test`, `rake spec` or a test from the gutter instead."
+        ));
     }
     None
 }
@@ -913,10 +960,48 @@ mod tests {
         assert_eq!(l.args, ["exec", "ruby", "-Itest", "-Ilib", "test/a_test.rb", "--name=A#test_x", "-v"]);
         let all = launch(&rc("rake", "rake", &["test"], Some("rdbg")));
         assert_eq!(all.program.as_deref(), Some("ruby"));
-        assert_eq!(all.args[..3], ["-Itest", "-Ilib", "-e"]);
-        assert!(all.args[3].contains(r#"["test/**/*_test.rb", "test/**/test_*.rb"]"#), "{:?}", all.args);
+        assert_eq!(all.args, ["-Itest", "-Ilib", "-e", RUBY_TEST_LOADER]);
+        assert_eq!(
+            all.env.get("OPENIDEA_TEST_FILES").map(String::as_str),
+            Some("test/**/*_test.rb\ntest/**/test_*.rb")
+        );
         let other = launch(&rc("rake", "bundle", &["exec", "rake", "report"], Some("rdbg")));
         assert_eq!(other.args, ["exec", "rake", "report"]);
+    }
+
+    /// The names a Rake run passes through its shell reach the debugged Ruby as the run's Ruby gets them: quoted
+    /// `TESTOPTS` stay one argument, a file name stays data, and the launcher's Ruby stays the one used.
+    #[test]
+    fn rdbg_rake_tests_keep_quoted_options_file_names_and_the_launchers_ruby() {
+        let quoted = rc("rake", "rake", &["test", "TESTOPTS=--name='Cart spec#test_total' -v"], Some("rdbg"));
+        let l = launch(&quoted);
+        assert_eq!(l.args[l.args.len() - 3..], ["--", "--name=Cart spec#test_total", "-v"]);
+        let odd = rc("rake", "rake", &["test", "TEST=test/#{season}_test.rb"], Some("rdbg"));
+        let l = launch(&odd);
+        assert_eq!(l.args, ["-Itest", "-Ilib", "-e", RUBY_TEST_LOADER]);
+        assert_eq!(l.env.get("OPENIDEA_TEST_FILES").map(String::as_str), Some("test/#{season}_test.rb"));
+        let pinned = rc("rake", "/opt/rubies/3.3/bin/rake", &["test", "TEST=test/a_test.rb"], Some("rdbg"));
+        assert_eq!(launch(&pinned).program.as_deref(), Some("/opt/rubies/3.3/bin/ruby"));
+        let bundle = rc("rake", "/opt/rubies/3.3/bin/bundle", &["exec", "rake", "test"], Some("rdbg"));
+        assert_eq!(launch(&bundle).program.as_deref(), Some("/opt/rubies/3.3/bin/bundle"));
+        assert_eq!(sibling(r"C:\Ruby33\bin\rake.exe", "ruby"), r"C:\Ruby33\bin\ruby.exe");
+    }
+
+    #[test]
+    fn rdbg_runs_rspecs_rake_task_in_process_and_refuses_other_test_tasks() {
+        let spec = rc(
+            "rake",
+            "bundle",
+            &["exec", "rake", "spec", "SPEC=spec/a_spec.rb", "SPEC_OPTS=-e 'it works'"],
+            Some("rdbg"),
+        );
+        let l = launch(&spec);
+        assert_eq!(l.program.as_deref(), Some("bundle"));
+        assert_eq!(l.args, ["exec", "rspec", "-e", "it works", "spec/a_spec.rb"]);
+        let models = rc("rake", "bundle", &["exec", "rake", "test:models"], Some("rdbg"));
+        let reason = unsupported_reason(&models, "rdbg").unwrap();
+        assert!(reason.contains("`test:models`"), "{reason}");
+        assert!(unsupported_reason(&spec, "rdbg").is_none());
     }
 
     #[test]

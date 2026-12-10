@@ -5,6 +5,7 @@
 
 use crate::prompt::Level;
 use crate::quick::{Item, ItemRun};
+use crate::testcreate;
 use crate::workspace::Workspace;
 use gpui_kit::*;
 use ide_core::Pos;
@@ -47,7 +48,7 @@ pub fn is_test_name(name: &str) -> bool {
     match e {
         "go" => stem.ends_with("_test"),
         "py" => stem.starts_with("test_") || stem.ends_with("_test") || stem == "conftest",
-        "rb" => stem.ends_with("_spec") || stem.ends_with("_test"),
+        "rb" => stem.ends_with("_spec") || stem.ends_with("_test") || stem.starts_with("test_"),
         _ if JVM.contains(&e) => {
             upper_after_test(stem)
                 || ((stem.ends_with("Test") || stem.ends_with("Tests")) && stem != "Test" && stem != "Tests")
@@ -65,7 +66,7 @@ pub fn test_names_for(name: &str) -> Vec<String> {
         _ if JS.contains(&e) => vec![format!("{stem}.test{ext}"), format!("{stem}.spec{ext}")],
         "go" => vec![format!("{stem}_test.go")],
         "py" => vec![format!("test_{stem}.py"), format!("{stem}_test.py")],
-        "rb" => vec![format!("{stem}_spec.rb"), format!("{stem}_test.rb")],
+        "rb" => vec![format!("{stem}_spec.rb"), format!("{stem}_test.rb"), format!("test_{stem}.rb")],
         "rs" => vec![format!("{stem}.rs"), format!("{stem}_test.rs"), format!("{stem}_tests.rs")],
         _ if JVM.contains(&e) => vec![
             format!("{stem}Test{ext}"),
@@ -187,6 +188,17 @@ pub fn rank(root: &Path, roots: &[SourceFolder], from: &Path, mut candidates: Ve
 
 /// Where Create Test puts the test of `path`: the mirrored package under the closest test root, else next to the file.
 pub fn test_directory_for(root: &Path, path: &Path, roots: &[SourceFolder]) -> PathBuf {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("py") => {
+            let project = testcreate::project_of(root, path, testcreate::PYTHON_MARKERS);
+            return testcreate::python_test_dir(&project, path);
+        }
+        Some("rb") => {
+            let project = testcreate::project_of(root, path, testcreate::RUBY_MARKERS);
+            return testcreate::ruby_test_dir(&project, path, testcreate::RubyFramework::of(&project));
+        }
+        _ => {}
+    }
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let Some(rel) = rel(root, path) else { return dir };
     let own = root_of(&rel, roots);
@@ -297,6 +309,11 @@ pub enum Choice {
     Create(PathBuf, String),
     /// Add a `#[cfg(test)]` module to the Rust file itself.
     CreateRustModule(PathBuf),
+    /// Tests for chosen functions and methods of the Python module `subject`, in `test` (created or extended).
+    CreatePython {
+        subject: PathBuf,
+        test: PathBuf,
+    },
 }
 
 /// The test side of `path` (its tests, or its subjects when it is a test) among `found`, the project files with the
@@ -324,6 +341,18 @@ pub fn choices(
     out.extend(rank(root, roots, path, tests).into_iter().map(|p| Choice::Open(p, None)));
     let create = if name.ends_with(".rs") {
         (rust_test_module_line(text).is_none()).then(|| Choice::CreateRustModule(path.to_path_buf()))
+    } else if name.ends_with(".py") {
+        let project = testcreate::project_of(root, path, testcreate::PYTHON_MARKERS);
+        let test = testcreate::python_test_dir(&project, path).join(new_test_name(&name));
+        Some(Choice::CreatePython { subject: path.to_path_buf(), test })
+    } else if name.ends_with(".rb") {
+        let project = testcreate::project_of(root, path, testcreate::RUBY_MARKERS);
+        let framework = testcreate::RubyFramework::of(&project);
+        let (stem, _) = split_name(&name);
+        let file = testcreate::ruby_test_dir(&project, path, framework).join(framework.test_name(stem));
+        let class = testcreate::ruby_class(text, stem);
+        (!file.exists())
+            .then(|| Choice::Create(file.clone(), testcreate::ruby_test_text(framework, &project, path, &file, &class)))
     } else {
         let test_name = new_test_name(&name);
         let dir = test_directory_for(root, path, roots);
@@ -465,6 +494,9 @@ fn pick(
                 Choice::CreateRustModule(p) => {
                     ("Create New Test\u{2026}".to_owned(), format!("{name} (#[cfg(test)])"), p.clone(), None)
                 }
+                Choice::CreatePython { test, .. } => {
+                    ("Create New Test\u{2026}".to_owned(), rel(root, test).unwrap_or_default(), test.clone(), None)
+                }
             };
             let pinned = !matches!(choice, Choice::Open(..));
             let run = pinned.then(|| {
@@ -501,6 +533,7 @@ pub fn apply(ws: &mut Workspace, choice: Choice, window: &mut Window, cx: &mut C
             })
             .detach();
         }
+        Choice::CreatePython { subject, test } => create_python(ws, subject, test, window, cx),
         Choice::CreateRustModule(path) => {
             let Some(view) = ws.active_editor(cx).filter(|v| v.read(cx).path == path) else { return };
             let text = view.read(cx).text(cx);
@@ -514,6 +547,93 @@ pub fn apply(ws: &mut Workspace, choice: Choice, window: &mut Window, cx: &mut C
             ws.open_file(path, Some(Pos::new(line, 0)), window, cx);
         }
     }
+}
+
+/// Create Test for a Python module: the dialog picks its functions and methods, then the test file is written (or
+/// the open one extended as one undoable edit).
+fn create_python(
+    ws: &mut Workspace,
+    subject: PathBuf,
+    test: PathBuf,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
+    let text = match ws.active_editor(cx).filter(|v| v.read(cx).path == subject) {
+        Some(view) => view.read(cx).text(cx),
+        None => std::fs::read_to_string(&subject).unwrap_or_default(),
+    };
+    let project = testcreate::project_of(&root, &subject, testcreate::PYTHON_MARKERS);
+    let runner = testcreate::PyRunner::of(&crate::python::test_runner(ws.backend()), &project);
+    let target = rel(&root, &test).unwrap_or_else(|| test.display().to_string());
+    let members = testcreate::python_members(&text);
+    let dialog = cx.new(|cx| testcreate::CreateTestDialog::new(target, runner, members, cx));
+    let module = testcreate::python_module(&subject);
+    cx.subscribe_in(&dialog, window, move |ws, _, event: &testcreate::CreateTestEvent, window, cx| {
+        ws.close_dialog(window, cx);
+        if let testcreate::CreateTestEvent::Create(chosen) = event {
+            write_python_test(ws, runner, &module, chosen, test.clone(), window, cx);
+        }
+    })
+    .detach();
+    let focus = dialog.read(cx).focus_handle();
+    ws.show_dialog(dialog.into(), Some(focus), window, cx);
+}
+
+/// The single edit that turns `old` into `new`: the byte range of `old` that changes and its replacement.
+pub fn change(old: &str, new: &str) -> (std::ops::Range<usize>, String) {
+    let prefix = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    let prefix = (0..=prefix).rev().find(|&i| old.is_char_boundary(i) && new.is_char_boundary(i)).unwrap_or(0);
+    let max = old.len().min(new.len()) - prefix;
+    let suffix = old.bytes().rev().zip(new.bytes().rev()).take(max).take_while(|(a, b)| a == b).count();
+    let suffix = (0..=suffix)
+        .rev()
+        .find(|&i| old.is_char_boundary(old.len() - i) && new.is_char_boundary(new.len() - i))
+        .unwrap_or(0);
+    (prefix..old.len() - suffix, new[prefix..new.len() - suffix].to_owned())
+}
+
+fn write_python_test(
+    ws: &mut Workspace,
+    runner: testcreate::PyRunner,
+    module: &str,
+    chosen: &[testcreate::Member],
+    test: PathBuf,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    if !test.is_file() {
+        let text = testcreate::python_test_text(runner, module, chosen, None);
+        return apply(ws, Choice::Create(test, text), window, cx);
+    }
+    let (module, chosen) = (module.to_owned(), chosen.to_vec());
+    ws.open_file(test.clone(), None, window, cx);
+    cx.spawn_in(window, async move |ws, cx| {
+        // The tab may still be reading the file.
+        for _ in 0..200 {
+            let done = ws
+                .update_in(cx, |ws, window, cx| {
+                    let view = ws.active_editor(cx).filter(|v| v.read(cx).path == test)?;
+                    let old = view.read(cx).text(cx);
+                    if old.is_empty() && std::fs::metadata(&test).is_ok_and(|m| m.len() > 0) {
+                        return None;
+                    }
+                    let new = testcreate::python_test_text(runner, &module, &chosen, Some(&old));
+                    let (range, text) = change(&old, &new);
+                    if !range.is_empty() || !text.is_empty() {
+                        view.update(cx, |v, cx| v.replace_text(range, text, window, cx));
+                    }
+                    Some(())
+                })
+                .ok()
+                .flatten();
+            if done.is_some() {
+                return;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

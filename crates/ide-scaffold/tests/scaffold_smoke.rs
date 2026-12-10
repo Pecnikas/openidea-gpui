@@ -16,6 +16,7 @@ fn smoke(generator: &str, values: &[(&str, &str)], build: &[&str]) {
         name: "smoke-app".into(),
         git: true,
         values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        tool_dirs: Vec::new(),
     };
     let dir = create(&req, &CancellationToken::new(), &|e| match e {
         ScaffoldEvent::Step { text } => eprintln!("== {text}"),
@@ -92,6 +93,8 @@ smoke! {
     laravel: "laravel", [], ["php", "artisan", "--version"];
     symfony: "symfony", [], ["php", "bin/console", "about"];
     ruby: "ruby", [], ["ruby", "main.rb"];
+    ruby_gem_rspec: "ruby", [("kind", "gem"), ("test", "rspec")], ["bundle", "exec", "rspec"];
+    ruby_gem_minitest: "ruby", [("kind", "gem"), ("test", "minitest")], ["bundle", "exec", "rake", "test"];
     rails: "rails", [], ["bin/rails", "about"];
     dart: "dart", [], ["dart", "analyze"];
     flutter: "flutter", [], ["flutter", "analyze"];
@@ -126,6 +129,7 @@ fn python_environments_run_the_sample_from_the_project_folder() {
             name: "Hello App".into(),
             git: true,
             values: [("environment".to_owned(), environment.to_owned())].into_iter().collect(),
+            tool_dirs: Vec::new(),
         };
         let dir =
             create(&req, &CancellationToken::new(), &|_| {}).unwrap_or_else(|e| panic!("{environment}: {}", e.message));

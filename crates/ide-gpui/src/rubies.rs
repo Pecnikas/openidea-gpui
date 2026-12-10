@@ -179,14 +179,20 @@ pub struct Rubies {
     _subscription: Subscription,
 }
 
-/// The version `ruby --version` prints.
-async fn version_of(ruby: PathBuf) -> Option<String> {
-    let run = tokio::task::spawn_blocking(move || {
-        let mut command = std::process::Command::new(&ruby);
-        command.arg("--version").stdin(std::process::Stdio::null());
-        command.output().ok().and_then(|o| parse_version(&String::from_utf8_lossy(&o.stdout)))
-    });
-    tokio::time::timeout(Duration::from_secs(5), run).await.ok()?.ok()?
+/// The version `ruby --version` prints in `cwd` (the project, where an rbenv or asdf shim picks its pin), within five
+/// seconds: a wrapper that hangs is killed.
+pub fn probe_version(ruby: &Path, cwd: Option<&Path>) -> Option<String> {
+    let mut command = std::process::Command::new(ruby);
+    command.arg("--version");
+    if let Some(dir) = cwd.filter(|d| d.is_dir()) {
+        command.current_dir(dir);
+    }
+    let (ok, out) = ide_tools::run_quiet(command, Duration::from_secs(5))?;
+    ok.then(|| parse_version(&out)).flatten()
+}
+
+async fn version_of(ruby: PathBuf, root: PathBuf) -> Option<String> {
+    tokio::task::spawn_blocking(move || probe_version(&ruby, Some(&root))).await.ok()?
 }
 
 impl Rubies {
@@ -196,10 +202,13 @@ impl Rubies {
             match event {
                 IdeEvent::SettingsChanged { .. } => this.schedule(cx),
                 IdeEvent::FsChanged { created, modified, removed, .. } => {
+                    // The project's own markers: not the Gemfiles of the gems `bundle install --path` unpacks.
+                    let root = this.key.as_ref().map(|(root, _)| root.clone());
                     let marker = |p: &ide_core::IpcPath| {
-                        p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| MARKERS.contains(&n) || n == ".tool-versions" || n == "mise.toml")
+                        p.parent().is_some_and(|d| root.as_deref() == Some(d))
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| MARKERS.contains(&n) || n == ".tool-versions" || n == "mise.toml")
                     };
                     if created.iter().chain(modified).chain(removed).any(marker) {
                         this.detected = None;
@@ -264,7 +273,7 @@ impl Rubies {
                 .unwrap_or_default()
             };
             let version = match &ruby {
-                Some(r) => version_of(r.clone()).await,
+                Some(r) => version_of(r.clone(), root.clone()).await,
                 None => None,
             };
             let sdks = match detected {
@@ -333,10 +342,9 @@ impl Rubies {
     /// Adds a Ruby the user picked: a `ruby` executable or an install folder with `bin/ruby`.
     pub fn add(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let ruby = if path.is_dir() { path.join("bin/ruby") } else { path.clone() };
+        let root = self.key.as_ref().map(|(root, _)| root.clone());
         let task = cx.background_spawn(async move {
-            let mut command = std::process::Command::new(&ruby);
-            command.arg("--version").stdin(std::process::Stdio::null());
-            let version = command.output().ok().and_then(|o| parse_version(&String::from_utf8_lossy(&o.stdout)));
+            let version = probe_version(&ruby, root.as_deref());
             (ruby, version)
         });
         cx.spawn(async move |this, cx| {

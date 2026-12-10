@@ -508,9 +508,12 @@ impl Run {
         true
     }
 
-    /// The running tab of `config_id` once its process has started and printed something (a console's prompt).
+    /// The running tab of `config_id` once its process has started and printed something (a console's prompt). A
+    /// console answers a first Stop's interrupt with a new prompt, so it stays ready.
     pub fn ready_tab(&self, config_id: &str, cx: &App) -> Option<usize> {
-        let i = self.tabs.iter().rposition(|t| t.config.id == config_id && t.exit.is_none() && !t.stopping)?;
+        let i = self.tabs.iter().rposition(|t| {
+            t.config.id == config_id && t.exit.is_none() && (!t.stopping || t.config.extras.emulate_terminal)
+        })?;
         let tab = &self.tabs[i];
         (tab.id.get().is_some() && !tab.view.read(cx).text().trim().is_empty()).then_some(i)
     }
@@ -1681,6 +1684,15 @@ impl Run {
             return;
         }
         self.stop(index, cx);
+        // A console (IRB, a Rails console) answers the interrupt with a new prompt: closing its tab kills it. One
+        // still starting is killed once it has an id, as its tab is gone.
+        let tab = &self.tabs[index];
+        if tab.config.extras.emulate_terminal
+            && tab.exit.is_none()
+            && let Some(id) = tab.id.get()
+        {
+            self.send_stop(id, cx);
+        }
         let closed = self.tabs.remove(index);
         if let Some(name) = closed.config.extras.params.get(ide_host::mcp::AGENT_PARAM).cloned() {
             self.backend
@@ -3270,6 +3282,11 @@ impl ConfigForm {
                         s.set_items(adapter_items("rdbg"), window, cx);
                         s.set_selected_value(&"rdbg".to_owned(), window, cx)
                     });
+                }
+                // An RSpec run is a test run: its results fill the test tree, as a detected one's do.
+                if kind == "rspec" {
+                    self.is_test = true;
+                    self.emulate_terminal = false;
                 }
                 self.load_params(runtypes::type_for(kind).map(|ty| ty.new_params()), window, cx)
             }

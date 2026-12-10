@@ -220,7 +220,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     assert_eq!(doctest.name, "format_price (line 112)");
     assert!(!targets::debuggable(doctest));
     let config = targets::config(doctest, &lib, "src/lib.rs").unwrap();
-    assert_eq!(config.args, ["test", "--doc", "--", "format_price (line 112)"]);
+    assert_eq!(config.args, ["test", "-p", "inventory", "--doc", "--", "format_price"]);
     // A gutter run of a doctest stays with cargo test when the runner is nextest.
     let config = targets::with_rust_test_runner(config, true);
     let (code, out) = run_to_end(&host, config.clone(), &events).await;
@@ -242,7 +242,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     let failed = results.failed_paths();
     assert_eq!(failed, [["Doc-tests inventory", "src/lib.rs", "format_price (line 112)"]]);
     let again = rerun_failed(&all, &failed).unwrap();
-    assert_eq!(again.args, ["test", "--doc", "--", "src/lib.rs - format_price (line 112)"]);
+    assert_eq!(again.args, ["test", "--doc", "--", "format_price"]);
     let (code, out) = run_to_end(&host, again, &events).await;
     println!("{out}");
     assert_eq!(code, Some(101), "{out}");
@@ -271,7 +271,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     let found = targets::find("benches/prices.rs", bench);
     assert_eq!(found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["format/price", "prices"]);
     let mut config = targets::config(&found[0], &file, "benches/prices.rs").unwrap();
-    assert_eq!(config.args, ["bench", "--bench", "prices", "--", "format/price", "--exact"]);
+    assert_eq!(config.args, ["bench", "-p", "inventory", "--bench", "prices", "--", "format/price", "--exact"]);
     config.args.extend(["--warm-up-time", "0.2", "--measurement-time", "0.5"].map(String::from));
     let (code, out) = run_to_end(&host, config, &events).await;
     println!("{out}");

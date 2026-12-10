@@ -1690,6 +1690,21 @@ impl Workspace {
         &self.askpass
     }
 
+    /// Shows `view` as the window's modal dialog (Create Test), focusing `focus`; [`Self::close_dialog`] gives the focus back.
+    pub fn show_dialog(
+        &mut self,
+        view: AnyView,
+        focus: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_deploy_dialog(view, focus, window, cx);
+    }
+
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_deploy_dialog(window, cx);
+    }
+
     /// The open deployment dialog, when it is a `T`.
     pub fn deploy_dialog<T: 'static>(&self) -> Option<Entity<T>> {
         self.deploy_dialog.clone()?.downcast::<T>().ok()

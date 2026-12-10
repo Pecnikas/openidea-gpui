@@ -527,7 +527,11 @@ fn console_ready(rig: &mut Rig, other_than: Option<ide_core::RunId>) -> (usize, 
 
 fn console_shows(rig: &mut Rig, tab: usize, what: &'static str) {
     let run = run(rig);
-    rig.until(what, move |cx| run.read_with(cx, |r, cx| r.view(tab).is_some_and(|v| v.read(cx).text().contains(what))));
+    rig.until(what, move |cx| {
+        // A console that is starting is polled for its prompt on a timer.
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        run.read_with(cx, |r, cx| r.view(tab).is_some_and(|v| v.read(cx).text().contains(what)))
+    });
 }
 
 #[gpui_kit::test]
@@ -564,6 +568,53 @@ fn the_irb_console_runs_on_the_bundle_takes_a_selection_and_restarts(cx: &mut Te
     rig.cx.update(|_, cx| rubies.update(cx, |r, cx| r.select(PathBuf::new(), cx)));
     let (_, third) = console_ready(&mut rig, Some(second));
     assert_ne!(third, second);
+}
+
+/// Execute Selection with no console starts one (after saving the edited file) and sends the line once its prompt
+/// shows; a Stop interrupts IRB, which keeps taking code; closing its tab kills it.
+#[cfg(unix)]
+#[gpui_kit::test]
+#[ignore = "needs ruby and bundle with irb"]
+fn execute_selection_starts_irb_survives_a_stop_and_closing_the_tab_ends_it(cx: &mut TestAppContext) {
+    let mut rig = shelf(&mut *cx);
+    std::fs::write(rig.project().join("sample.rb"), "\n").unwrap();
+    let view = open_at(&mut rig, "sample.rb", "", 0);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let line = "File.write(\"irb.pid\", Process.pid.to_s); puts \"started=#{6 * 7}\"";
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert(line.to_owned(), window, cx)));
+    rig.cx.dispatch_action(ide_gpui::irb::ExecuteSelectionInIrbConsole);
+    let (tab, _) = console_ready(&mut rig, None);
+    console_shows(&mut rig, tab, "started=42");
+
+    let run = run(&rig);
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(tab, cx)));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_value("puts \"again=#{6 * 8}\"", window, cx);
+            s.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx);
+        })
+    });
+    rig.cx.dispatch_action(ide_gpui::irb::ExecuteSelectionInIrbConsole);
+    console_shows(&mut rig, tab, "again=48");
+
+    let pid: i32 = std::fs::read_to_string(rig.project().join("irb.pid")).unwrap().trim().parse().unwrap();
+    let alive = move || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(alive());
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(tab, cx)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        rig.cx.run_until_parked();
+    }
+    assert!(!alive(), "IRB is gone with its tab");
 }
 
 #[gpui_kit::test]

@@ -149,6 +149,7 @@ pub mod targets;
 pub mod tbdialog;
 pub mod templates;
 pub mod term;
+pub mod testcreate;
 pub mod testexport;
 pub mod testtree;
 pub mod theme;

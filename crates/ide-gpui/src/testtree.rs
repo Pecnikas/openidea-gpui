@@ -1088,7 +1088,7 @@ impl LineParser for JvmParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         let mut events = Vec::new();
         let totals = |run: u32, failed: u32, skipped: u32| Event::Summary {
-            passed: run.saturating_sub(failed + skipped),
+            passed: run.saturating_sub(failed.saturating_add(skipped)),
             failed,
             skipped,
             ms: None,
@@ -1470,16 +1470,24 @@ fn seconds_ms(d: Option<f64>) -> Option<f64> {
     d.map(|d| (d * 1_000_000.).round() / 1000.)
 }
 
+/// The most a reporter record may hold: a test's path is nested groups, a record one line of JSON.
+const MAX_RECORD: usize = 1 << 20;
+const MAX_PATH_DEPTH: usize = 64;
+
 fn from_record(json: &str) -> Vec<Event> {
+    if json.len() > MAX_RECORD {
+        return Vec::new();
+    }
     let Ok(r) = serde_json::from_str::<Record>(json) else { return Vec::new() };
     if r.t == "summary" {
-        let failed = r.failures.unwrap_or(0) + r.errors.unwrap_or(0);
+        let failed = r.failures.unwrap_or(0).saturating_add(r.errors.unwrap_or(0));
         let skipped = r.skips.unwrap_or(0);
-        let passed = r.passed.unwrap_or_else(|| r.runs.unwrap_or(0).saturating_sub(failed + skipped));
+        let passed = r.passed.unwrap_or_else(|| r.runs.unwrap_or(0).saturating_sub(failed.saturating_add(skipped)));
         return vec![Event::Summary { passed, failed, skipped, ms: seconds_ms(r.d) }];
     }
     let path = match (r.p, r.c, r.n) {
-        (Some(p), ..) if !p.is_empty() => p,
+        (Some(p), ..) if !p.is_empty() && p.len() <= MAX_PATH_DEPTH => p,
+        (Some(_), ..) => return Vec::new(),
         (None, Some(c), Some(n)) => vec![c, n],
         _ => return Vec::new(),
     };
@@ -1598,8 +1606,8 @@ impl LineParser for RubyParser {
             self.section = None;
             let n = |i: usize| m[i].parse::<u32>().unwrap_or(0);
             let (runs, failures, errors, skips) = (n(1), n(2), n(3), n(4));
-            let failed = failures + errors;
-            let passed = runs.saturating_sub(failed + skips);
+            let failed = failures.saturating_add(errors);
+            let passed = runs.saturating_sub(failed.saturating_add(skips));
             events.push(Event::Summary { passed, failed, skipped: skips, ms: self.finished });
             return events;
         }
@@ -1729,7 +1737,9 @@ pub fn rerun_failed_runs(
     kotest: &std::collections::BTreeSet<String>,
 ) -> Vec<RunConfig> {
     if !matches!(framework_of(config), Some(Framework::Jvm)) {
-        return rerun_failed_once(config, failed, kotest).into_iter().collect();
+        // Failed doctests next to other Rust tests rerun afterwards, in a `--doc` run of their own.
+        let doctests = rerun_failed_doctests(config, failed);
+        return rerun_failed_once(config, failed, kotest).into_iter().chain(doctests).collect();
     }
     let (specs, mut first): (Vec<&Vec<String>>, Vec<&Vec<String>>) =
         failed.iter().filter(|p| !p.is_empty()).partition(|p| is_kotest(config, p, kotest));
@@ -1806,6 +1816,23 @@ pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// One word of the command Rake runs through a shell (`TESTOPTS`, `SPEC_OPTS`): as it is when the shell reads it
+/// literally, else quoted for the platform's shell (`sh`, or `cmd` through Ruby on Windows).
+pub(crate) fn rake_word(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-+=:#/.,@%^".contains(c)) {
+        s.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{}\"", s.replace('"', "\\\""))
+    } else {
+        shell_quote(s)
+    }
+}
+
+/// The words of a `TESTOPTS` / `SPEC_OPTS` value, as the shell Rake runs them through reads them.
+pub(crate) fn rake_words(s: &str) -> Vec<String> {
+    ide_run::import::split_args(s)
+}
+
 /// RSpec reruns its failed examples by their full descriptions (`-e`, which matches a part of one); the run's own
 /// example and line filters go, the files and folders stay. `rake spec` takes them in `SPEC_OPTS`, through a shell.
 fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
@@ -1819,9 +1846,18 @@ fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>
         args.push(format!("SPEC_OPTS={opts}"));
         return Some(args);
     }
-    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb(:\d+)+$|\.rb\[[\d:,]+\]$").unwrap());
-    let mut args = drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]);
-    args.retain(|a| !LOCATION.is_match(a));
+    // `spec/a_spec.rb:12` (a gutter run) keeps its file, so the rerun stays in it.
+    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb((:\d+)+|\[[\d:,]+\])$").unwrap());
+    let mut args: Vec<String> = Vec::new();
+    for a in drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]) {
+        let a = match LOCATION.find(&a) {
+            Some(m) => format!("{}.rb", &a[..m.start()]),
+            None => a,
+        };
+        if !args.contains(&a) {
+            args.push(a);
+        }
+    }
     args.extend(names.into_iter().flat_map(|n| ["-e".to_owned(), n]));
     Some(args)
 }
@@ -1840,10 +1876,8 @@ fn ruby_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>>
     if tests.is_empty() {
         return None;
     }
-    // Rake's TestTask runs Ruby through a shell, which would read `|`, `(` and `$` of a pattern.
-    let name = match (tests.as_slice(), config.kind == "rake") {
-        ([one], _) if !one.contains('\\') => format!("--name={one}"),
-        (_, true) => format!("--name='/^({})$/'", tests.join("|")),
+    let name = match tests.as_slice() {
+        [one] if !one.contains('\\') => format!("--name={one}"),
         _ => format!("--name=/^({})$/", tests.join("|")),
     };
     let is_name = |a: &str| a.starts_with("--name=") || a.starts_with("-n");
@@ -1857,12 +1891,23 @@ fn ruby_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>>
         }
     }
     if config.kind == "rake" {
+        // Rake's TestTask runs Ruby through a shell, which would split a name at its spaces and read its quotes,
+        // `|`, `(` and `$`: each word goes quoted.
         let opts = args.iter().position(|a| a.starts_with("TESTOPTS="));
-        let kept = opts.map(|i| {
-            args.remove(i)["TESTOPTS=".len()..].split_whitespace().filter(|o| !is_name(o)).collect::<Vec<_>>().join(" ")
-        });
-        let opts = kept.filter(|k| !k.is_empty()).map_or(name.clone(), |k| format!("{k} {name}"));
-        args.push(format!("TESTOPTS={opts}"));
+        let mut words: Vec<String> = Vec::new();
+        if let Some(i) = opts {
+            let old = rake_words(&args.remove(i)["TESTOPTS=".len()..]);
+            let mut it = old.into_iter();
+            while let Some(o) = it.next() {
+                if o == "-n" || o == "--name" {
+                    it.next();
+                } else if !is_name(&o) {
+                    words.push(o);
+                }
+            }
+        }
+        words.push(name);
+        args.push(format!("TESTOPTS={}", words.iter().map(|w| rake_word(w)).collect::<Vec<_>>().join(" ")));
     } else {
         args.push(name);
     }
@@ -2049,40 +2094,92 @@ fn jasmine_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<Strin
     Some(append_script_args(&config.command, &base, extra))
 }
 
+const CARGO_TARGETS: [&str; 11] = [
+    "--doc",
+    "--lib",
+    "--bin",
+    "--bins",
+    "--test",
+    "--tests",
+    "--example",
+    "--examples",
+    "--bench",
+    "--benches",
+    "--all-targets",
+];
+
+fn is_doctest(p: &[String]) -> bool {
+    p.len() == 3 && p[0].starts_with("Doc-tests ")
+}
+
+/// The filter that reruns a doctest: rustdoc splits its test arguments at whitespace, so the whole name
+/// (`src/lib.rs - Inv::speak (line 38)`) would be five filters, `-` among them matching every doctest. Its item
+/// (`Inv::speak`) is one word; a crate-level doctest goes by its file.
+fn doctest_filter(p: &[String]) -> String {
+    let item = p[2].split("(line").next().unwrap_or("").split_whitespace().next().unwrap_or("");
+    if item.is_empty() { p[1].split_whitespace().next().unwrap_or("").to_owned() } else { item.to_owned() }
+}
+
+/// `config.args` split at `--`.
+fn cargo_parts(config: &RunConfig) -> (Vec<String>, Vec<String>) {
+    match config.args.iter().position(|a| a == "--") {
+        Some(i) => {
+            (config.args[..i].to_vec(), config.args[i + 1..].iter().filter(|a| *a != "--exact").cloned().collect())
+        }
+        None => (config.args.clone(), Vec::new()),
+    }
+}
+
 fn rerun_cargo(config: &RunConfig, failed: Vec<&Vec<String>>) -> Option<RunConfig> {
-    let doctest = |p: &&&Vec<String>| p[0].starts_with("Doc-tests ") && p.len() == 3;
-    let doctests = failed.iter().filter(doctest).count();
+    let doctests: Vec<String> = unique(failed.iter().filter(|p| is_doctest(p)).map(|p| doctest_filter(p)));
     let mut names: Vec<String> = failed
         .iter()
-        .filter(|p| !p[0].starts_with("Doc-tests ") || doctest(p))
+        .filter(|p| !p[0].starts_with("Doc-tests "))
         .map(|p| match p.len() {
-            // rustdoc's whole name: `src/lib.rs - price (line 5)`.
-            3 if doctest(&p) => format!("{} - {}", p[1], p[2]),
             1 => p.join("::"),
             _ => p[1..].join("::"),
         })
         .collect();
     names.sort();
     names.dedup();
+    let (mut before, rest) = cargo_parts(config);
+    let chose = before.iter().any(|a| CARGO_TARGETS.contains(&a.as_str()));
     if names.is_empty() {
+        // Only doctests failed: only the doctests are built and run again, when no target was chosen.
+        if doctests.is_empty() {
+            return None;
+        }
+        if !chose {
+            before.push("--doc".into());
+        }
+        let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(doctests).collect();
+        return Some(RunConfig { args, ..config.clone() });
+    }
+    // Doctests failed too: they run again afterwards (`rerun_failed_doctests`), as `--exact` would match none of
+    // them and applies to every test binary of one cargo run.
+    if !doctests.is_empty() && !chose {
+        before.push("--tests".into());
+    }
+    before.retain(|a| a != "--doc");
+    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(names).chain(["--exact".to_owned()]);
+    Some(RunConfig { args: args.collect(), ..config.clone() })
+}
+
+/// The second run of a Rerun Failed in which both doctests and other Rust tests failed: the doctests, by item.
+fn rerun_failed_doctests(config: &RunConfig, failed: &[Vec<String>]) -> Option<RunConfig> {
+    if framework_of(config)? != Framework::Cargo
+        || !failed.iter().any(|p| !p.is_empty() && !p[0].starts_with("Doc-tests "))
+    {
         return None;
     }
-    let (mut before, after) = match config.args.iter().position(|a| a == "--") {
-        Some(i) => (config.args[..i].to_vec(), config.args[i + 1..].to_vec()),
-        None => (config.args.clone(), Vec::new()),
-    };
-    // Only doctests failed: only the doctests are built and run again, when no target was chosen.
-    const TARGETS: [&str; 11] = [
-        "--doc", "--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches",
-        "--all-targets",
-    ];
-    if doctests == failed.len() && !before.iter().any(|a| TARGETS.contains(&a.as_str())) {
-        before.push("--doc".into());
+    let doctests = unique(failed.iter().filter(|p| is_doctest(p)).map(|p| doctest_filter(p)));
+    if doctests.is_empty() {
+        return None;
     }
-    let rest = after.into_iter().filter(|a| a != "--exact");
-    // libtest's `--exact` never matches a doctest's name: with doctests, the (whole) names are substrings.
-    let exact = (doctests == 0).then(|| "--exact".to_owned());
-    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(names).chain(exact).collect();
+    let (mut before, rest) = cargo_parts(config);
+    before.retain(|a| !CARGO_TARGETS.contains(&a.as_str()));
+    before.push("--doc".into());
+    let args = before.into_iter().chain(["--".to_owned()]).chain(rest).chain(doctests).collect();
     Some(RunConfig { args, ..config.clone() })
 }
 
@@ -2717,10 +2814,21 @@ mod tests {
             extras: Default::default(),
         };
         let again = rerun_failed(&config, &r.failed_paths()).unwrap();
-        assert_eq!(again.args, ["test", "--doc", "--", "src/lib.rs - Inv::speak (line 38)"]);
+        assert_eq!(again.args, ["test", "--doc", "--", "Inv::speak"]);
+        assert!(rerun_failed_doctests(&config, &r.failed_paths()).is_none());
+        // With other tests: those exactly (`tests::a`, not `tests::a_b`), then the doctests in a run of their own.
         let mixed = [path(&["src/lib.rs", "tests", "a"]), r.failed_paths()[0].clone()];
         let again = rerun_failed(&config, &mixed).unwrap();
-        assert_eq!(again.args, ["test", "--", "src/lib.rs - Inv::speak (line 38)", "tests::a"]);
+        assert_eq!(again.args, ["test", "--tests", "--", "tests::a", "--exact"]);
+        let runs: Vec<Vec<String>> =
+            rerun_failed_runs(&config, &mixed, &Default::default()).into_iter().map(|c| c.args).collect();
+        assert_eq!(
+            runs,
+            [vec!["test", "--tests", "--", "tests::a", "--exact"], vec!["test", "--doc", "--", "Inv::speak"]]
+        );
+        assert_eq!(rerun_failed_runs(&config, &r.failed_paths(), &Default::default()).len(), 1);
+        let crate_level = path(&["Doc-tests probe", "src/lib.rs", "(line 3)"]);
+        assert_eq!(doctest_filter(&crate_level), "src/lib.rs");
     }
 
     #[test]
@@ -3444,6 +3552,18 @@ RuntimeError: boom
     }
 
     #[test]
+    fn malformed_records_neither_overflow_nor_nest_without_end() {
+        let big =
+            format!("{{\"t\":\"summary\",\"runs\":1,\"failures\":{},\"errors\":1,\"skips\":{}}}", u32::MAX, u32::MAX);
+        match from_record(&big).as_slice() {
+            [Event::Summary { passed, failed, .. }] => assert_eq!((*passed, *failed), (0, u32::MAX)),
+            other => panic!("{}", other.len()),
+        }
+        let deep = format!("{{\"t\":\"start\",\"p\":{:?}}}", vec!["g"; 10_000]);
+        assert!(from_record(&deep).is_empty());
+    }
+
+    #[test]
     fn rerun_failed_minitest_tests_by_name() {
         let r = parse(&cfg("rake", "rake", &["test"]), MINITEST_RECORDS);
         let rake = cfg("rake", "bundle", &["exec", "rake", "test", "TESTOPTS=-v --name=Old#test_y"]);
@@ -3453,7 +3573,7 @@ RuntimeError: boom
                 "exec",
                 "rake",
                 "test",
-                "TESTOPTS=-v --name='/^(Outer::MixedTest#test_fail|Outer::MixedTest#test_error)$/'"
+                "TESTOPTS=-v '--name=/^(Outer::MixedTest#test_fail|Outer::MixedTest#test_error)$/'"
             ]
         );
         let runner = cfg("ruby", "ruby", &["-Ilib", "-Itest", "-e", "RUNNER", "test", "-v"]);
@@ -3463,6 +3583,17 @@ RuntimeError: boom
         );
         let one = rerun_failed(&cfg("rake", "rake", &["test"]), &[vec!["A::BTest".into(), "test_x".into()]]).unwrap();
         assert_eq!(one.args, ["test", "TESTOPTS=--name=A::BTest#test_x"]);
+        // A Minitest spec's group is the class name, spaces and quotes included; the shell Rake runs reads it whole.
+        let spec = vec!["Customer's cart".to_owned(), "test_0001_totals".to_owned()];
+        let kept = cfg("rake", "rake", &["test", "TESTOPTS=-v --seed='1 2' --name=Old#test_y"]);
+        let args = rerun_failed(&kept, &[spec]).unwrap().args;
+        if cfg!(unix) {
+            assert_eq!(args, ["test", "TESTOPTS=-v '--seed=1 2' '--name=Customer'\\''s cart#test_0001_totals'"]);
+        }
+        assert_eq!(
+            rake_words(&args[1]["TESTOPTS=".len()..]),
+            ["-v", "--seed=1 2", "--name=Customer's cart#test_0001_totals"]
+        );
     }
 
     const RSPEC_RECORDS: &str = r##"@@OPENIDEA@@{"t":"group","p":["Shelf::Book"],"f":"/p/spec/book_spec.rb","l":5}
@@ -3505,7 +3636,14 @@ Finished in 0.00801 seconds (files took 0.05938 seconds to load)
         let narrowed = cfg("rspec", "rspec", &["--format", "d", "spec/book_spec.rb:13", "spec/models", "-e", "old"]);
         assert_eq!(
             rerun_args(&narrowed, &r),
-            ["--format", "d", "spec/models", "-e", "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"]
+            [
+                "--format",
+                "d",
+                "spec/book_spec.rb",
+                "spec/models",
+                "-e",
+                "Shelf::Book when OPENIDEA_FAIL is set fails on purpose"
+            ]
         );
         let rake = cfg("rake", "rake", &["spec"]);
         let it = vec!["Shelf::Book".to_owned(), "it's done".to_owned()];

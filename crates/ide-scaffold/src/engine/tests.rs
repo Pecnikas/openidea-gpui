@@ -10,6 +10,7 @@ fn request(generator: &str, location: &Path, name: &str, values: &[(&str, &str)]
         name: name.into(),
         git: false,
         values: values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        tool_dirs: Vec::new(),
     }
 }
 
@@ -248,6 +249,44 @@ fn a_failing_version_command_does_not_meet_a_minimum() {
     assert_eq!(req.found, None);
     // Only a minimum asks for a usable version; the program alone is found.
     assert!(requirement(&def(""), &Values::new(), &search).satisfied);
+}
+
+/// New Project › Ruby with a Ruby chosen in Settings: its folder comes before `PATH` for the requirement check and
+/// the steps.
+#[cfg(unix)]
+#[test]
+fn tool_dirs_come_before_path_for_requirements_and_steps() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tempfile::tempdir().unwrap();
+    let tool = bin.path().join("openidea-fake-tool");
+    std::fs::write(&tool, "#!/bin/sh\n[ \"$1\" = --version ] || echo 9.8.7 > from-tool-dirs.txt\necho 9.8.7\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let def = failing_def(
+        r#"
+[[requires]]
+program = "openidea-fake-tool"
+version-args = ["--version"]
+min = "9.0"
+[[after]]
+label = "Tool"
+program = "openidea-fake-tool"
+"#,
+    );
+    let dirs = [bin.path().to_path_buf()];
+    let search = search_path_with(&dirs);
+    assert_eq!(std::env::split_paths(&search).next().as_deref(), Some(bin.path()));
+    let found = requirement(&def.requires[0], &Values::new(), &search);
+    assert!(found.satisfied);
+    assert_eq!(found.found.as_deref(), Some("9.8.7"));
+    assert!(!requirement(&def.requires[0], &Values::new(), &search_path()).satisfied);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let err = create_with(&def, &request("t", tmp.path(), "p", &[]), &CancellationToken::new(), &|_| {}).unwrap_err();
+    assert!(err.message.contains("openidea-fake-tool"), "{}", err.message);
+    let mut req = request("t", tmp.path(), "p", &[]);
+    req.tool_dirs = vec![bin.path().to_path_buf().into()];
+    let dir = create_with(&def, &req, &CancellationToken::new(), &|_| {}).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("from-tool-dirs.txt")).unwrap(), "9.8.7\n");
 }
 
 fn failing_def(steps: &str) -> Def {
