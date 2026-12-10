@@ -155,6 +155,18 @@ fn read_ssh(value: &Json, _: &[Column]) -> Vec<Vec<String>> {
     value.as_array().into_iter().flatten().map(ssh_cells).collect()
 }
 
+/// An id no earlier configuration had: ids key saved secrets and server links, so a deleted one must not return.
+fn new_ssh_id(taken: &[String]) -> String {
+    let mut now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros());
+    loop {
+        let id = format!("ssh-{now:x}");
+        if !taken.contains(&id) {
+            return id;
+        }
+        now += 1;
+    }
+}
+
 fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
     let mut old: Vec<Option<&Json>> = current.as_array().into_iter().flatten().map(Some).collect();
     let mut taken: Vec<String> =
@@ -167,7 +179,7 @@ fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
                 return same.clone();
             }
             let cell = |i: usize| row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default();
-            let id = (1..).map(|n| format!("ssh-{n}")).find(|id| !taken.contains(id)).unwrap_or_default();
+            let id = new_ssh_id(&taken);
             taken.push(id.clone());
             let key = cell(4);
             let auth = if key.is_empty() { "openSsh" } else { "keyPair" };
@@ -366,9 +378,11 @@ mod tests {
         let configs: Vec<ide_core::remote_settings::SshConfiguration> = serde_json::from_value(written).unwrap();
         assert_eq!(configs[0], serde_json::from_value(current[0].clone()).unwrap(), "the shown one is kept whole");
         let new = &configs[1];
-        assert_eq!((new.id.as_str(), new.name.as_str(), new.port), ("ssh-3", "new.example", Some(2200)));
+        assert_eq!((new.name.as_str(), new.port), ("new.example", Some(2200)));
+        assert!(new.id.starts_with("ssh-") && !["ssh-1", "ssh-2"].contains(&new.id.as_str()), "a deleted id is not reused");
         assert_eq!(new.auth, ide_core::remote_settings::SshAuth::KeyPair);
-        assert_eq!((configs[2].id.as_str(), configs[2].port), ("ssh-4", None), "not a port: the default");
+        assert_ne!(configs[2].id, new.id);
+        assert_eq!(configs[2].port, None, "not a port: the default");
         assert_eq!(configs[2].auth, ide_core::remote_settings::SshAuth::OpenSsh);
     }
 
