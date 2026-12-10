@@ -1,6 +1,6 @@
 use ide_core::settings::Settings;
 use ide_core::{IdeError, IdeResult, project_dir};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -467,6 +467,9 @@ impl SettingsStore {
             }
         }
 
+        // Two sets at once (the Cargo window's feature and profile) would read the same file and drop one change.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _writing = WRITING.lock();
         let text = match std::fs::read_to_string(&file) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
