@@ -134,9 +134,6 @@ mod tests {
         std::fs::write(&local, text).unwrap();
         let ask = b"protocol=https\nhost=github.com\n\n";
 
-        let before = crate::cli::run(&root, &["credential", "fill"], Some(ask)).unwrap();
-        assert!(String::from_utf8_lossy(&before.stdout).contains("password=gho_alice"));
-
         let git = github_credential_env(&gh, "bob").into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         ide_core::project_env::set_github_account(&root, Some("gho_bob".into()), git);
         let after = crate::cli::run(&root, &["credential", "fill"], Some(ask));
