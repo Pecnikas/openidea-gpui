@@ -1434,7 +1434,7 @@ impl Workspace {
                 let (path, backend) = (std::path::PathBuf::from(path), self.backend.clone());
                 self.breakpoints.update(cx, |b, cx| {
                     b.put(&path, bp, cx);
-                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                    b.when_flushed(move |result, cx| answer(&backend, id, result, cx), cx);
                 });
             }
             R::RemoveBreakpoints { path, line } => {
@@ -1444,12 +1444,12 @@ impl Workspace {
                         (Some(path), Some(line)) => b.remove(path, line.saturating_sub(1), cx),
                         (path, _) => b.clear(path.as_deref(), cx),
                     }
-                    b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx);
+                    b.when_flushed(move |result, cx| answer(&backend, id, result, cx), cx);
                 });
             }
             R::FlushBreakpoints => {
                 let backend = self.backend.clone();
-                self.breakpoints.update(cx, |b, cx| b.when_flushed(move |cx| answer(&backend, id, Ok(()), cx), cx));
+                self.breakpoints.update(cx, |b, cx| b.when_flushed(move |result, cx| answer(&backend, id, result, cx), cx));
             }
             R::AgentRun { name, command, cwd, env, target } => {
                 let (name, command, cwd, env, target) =
@@ -2691,7 +2691,7 @@ impl Workspace {
         if !self.files_settings().auto_save {
             return;
         }
-        let dirty = self.editors.read(cx).dirty(cx).into_iter().find(|v| v.read(cx).path == left);
+        let dirty = self.editors.read(cx).to_save(cx).into_iter().find(|v| v.read(cx).path == left);
         if let Some(view) = dirty {
             view.update(cx, |v, cx| v.save(cx));
         }
@@ -5617,7 +5617,7 @@ impl Render for Workspace {
                                 .child(self.editors.clone()),
                         ),
                 )
-                .children(crate::look::background(cx.global::<theme::Setting>()))
+                .children(crate::look::background(cx.global::<theme::Setting>(), window.viewport_size()))
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
@@ -5669,7 +5669,7 @@ impl Render for Workspace {
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
-            .children(crate::look::background(cx.global::<theme::Setting>()))
+            .children(crate::look::background(cx.global::<theme::Setting>(), window.viewport_size()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)
@@ -5713,7 +5713,8 @@ fn plugin_folder(plugins: &ide_host::plugins::PluginHost, picked: &std::path::Pa
 /// An update that needs no question keeps what the installed version was granted.
 fn granted_consent(preview: &ide_host::plugins::InstallPreview) -> ide_host::plugins::Consent {
     let optional = preview.capabilities.iter().filter(|c| c.optional && c.granted).map(|c| c.id.clone()).collect();
-    ide_host::plugins::Consent { optional, signer_change: false }
+    let package = (!preview.digest.is_empty()).then(|| preview.digest.clone());
+    ide_host::plugins::Consent { optional, signer_change: false, package }
 }
 
 #[cfg(test)]

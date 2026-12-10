@@ -22,13 +22,18 @@ pub struct Look {
     pub brackets: bool,
     pub guides: bool,
     pub separators: bool,
-    /// Round, square and curly brackets coloured (`editor.rainbowBracketKinds`).
-    pub kinds: [bool; 3],
+    /// Round, square, curly and angle brackets coloured (`editor.rainbowBracketKinds`); angle ones only where the
+    /// syntax tree makes them delimiters.
+    pub kinds: [bool; 4],
     /// Colours the depth cycles through (2–5).
     pub colors: usize,
 }
 
 impl Look {
+    /// The options before any settings are read: all off.
+    pub const OFF: Look =
+        Look { brackets: false, guides: false, separators: false, kinds: [true, true, true, false], colors: 3 };
+
     pub fn of(settings: &Settings) -> Look {
         let e = &settings.editor;
         let k = &e.rainbow_bracket_kinds;
@@ -36,24 +41,23 @@ impl Look {
             brackets: e.rainbow_brackets,
             guides: e.appearance.rainbow_indent_guides && e.appearance.indent_guides,
             separators: e.appearance.method_separators,
-            kinds: [k.round, k.square, k.curly],
+            kinds: [k.round, k.square, k.curly, k.angle],
             colors: (e.rainbow_bracket_colors as usize).clamp(2, 5),
         }
     }
 }
 
 thread_local! {
-    static LOOK: std::cell::Cell<Look> = const {
-        std::cell::Cell::new(Look { brackets: false, guides: false, separators: false, kinds: [true; 3], colors: 3 })
-    };
+    static LOOK: std::cell::Cell<Look> = const { std::cell::Cell::new(Look::OFF) };
 }
 
-/// The options in effect; UI thread only.
+/// The options the View menu shows: those of the editor focused last. Each editor paints its own project's
+/// ([`crate::decor::Decor::look`]); UI thread only.
 pub fn look() -> Look {
     LOOK.get()
 }
 
-/// Takes the options from the settings; the View menu check marks follow.
+/// Takes the options of the focused editor's project; the View menu check marks follow.
 pub fn set_look(look: Look, cx: &mut gpui_kit::App) {
     if LOOK.replace(look) != look {
         cx.set_menus(crate::menus::menus());
@@ -68,12 +72,19 @@ pub struct Bracket {
 }
 
 /// The brackets of `text` with the depth of their pair, outermost 0; brackets for which `skip` is true
-/// (strings, comments) are left out. A kind switched off keeps counting so the others keep their depth.
-pub fn brackets(text: &str, kinds: [bool; 3], skip: impl Fn(usize) -> bool) -> Vec<Bracket> {
+/// (strings, comments) are left out, and `<` `>` count only where `angle` says they delimit (generics, tags). A kind
+/// switched off keeps counting so the others keep their depth.
+pub fn brackets(
+    text: &str,
+    kinds: [bool; 4],
+    skip: impl Fn(usize) -> bool,
+    angle: impl Fn(usize) -> bool,
+) -> Vec<Bracket> {
     let kind = |c: u8| match c {
         b'(' | b')' => Some(0),
         b'[' | b']' => Some(1),
         b'{' | b'}' => Some(2),
+        b'<' | b'>' => Some(3),
         _ => None,
     };
     let mut out = Vec::new();
@@ -81,10 +92,10 @@ pub fn brackets(text: &str, kinds: [bool; 3], skip: impl Fn(usize) -> bool) -> V
     let mut open: Vec<(usize, usize)> = Vec::new();
     for (at, c) in text.bytes().enumerate() {
         let Some(k) = kind(c) else { continue };
-        if skip(at) {
+        if skip(at) || (k == 3 && !(kinds[3] && angle(at))) {
             continue;
         }
-        if matches!(c, b'(' | b'[' | b'{') {
+        if matches!(c, b'(' | b'[' | b'{' | b'<') {
             open.push((k, out.len()));
             out.push(Bracket { at, depth: None });
         } else if open.last().is_some_and(|(o, _)| *o == k) {
@@ -115,7 +126,7 @@ pub fn method_rows(outline: &Outline) -> Vec<u32> {
 
 /// Paints the options into `view` when the text, the theme, the outline or the options changed.
 pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
-    let look = look();
+    let look = view.decor.look;
     let key = (view.decor.rev, crate::theme::generation(), view.decor.outline_rev, look);
     if view.decor.rainbow_seen == Some(key) {
         return;
@@ -130,7 +141,7 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
         let text = state.text();
         if text.len() <= MAX_SCAN {
             let text = text.to_string();
-            brackets(&text, look.kinds, |at| state.in_string_or_comment(at))
+            brackets(&text, look.kinds, |at| state.in_string_or_comment(at), |at| state.is_angle_delimiter(at))
                 .into_iter()
                 .map(|b| {
                     let color = b.depth.map_or(p.danger, |d| colors[d % look.colors]);
@@ -210,7 +221,7 @@ mod tests {
     #[test]
     fn nested_pairs_take_their_depth_and_strays_have_none() {
         let text = "f(a[b{c}]) )";
-        let depths: Vec<_> = brackets(text, [true; 3], |_| false).iter().map(|b| (b.at, b.depth)).collect();
+        let depths: Vec<_> = brackets(text, [true; 4], |_| false, |_| false).iter().map(|b| (b.at, b.depth)).collect();
         assert_eq!(
             depths,
             vec![(1, Some(0)), (3, Some(1)), (5, Some(2)), (7, Some(2)), (8, Some(1)), (9, Some(0)), (11, None)]
@@ -220,9 +231,9 @@ mod tests {
     #[test]
     fn skipped_and_switched_off_brackets_are_left_out_but_still_count() {
         let text = "(\"(\" [x])";
-        let found = brackets(text, [true, false, true], |at| (1..4).contains(&at));
+        let found = brackets(text, [true, false, true, false], |at| (1..4).contains(&at), |_| false);
         assert_eq!(found, vec![Bracket { at: 0, depth: Some(0) }, Bracket { at: 8, depth: Some(0) }]);
-        let all = brackets(text, [true; 3], |at| (1..4).contains(&at));
+        let all = brackets(text, [true; 4], |at| (1..4).contains(&at), |_| false);
         assert_eq!(all.iter().find(|b| b.at == 5).and_then(|b| b.depth), Some(1));
     }
 

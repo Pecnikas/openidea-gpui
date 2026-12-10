@@ -189,6 +189,7 @@ pub fn consent_for(preview: &InstallPreview) -> Consent {
             .map(|c| c.id.clone())
             .collect(),
         signer_change: preview.signer_changed,
+        package: (!preview.digest.is_empty()).then(|| preview.digest.clone()),
     }
 }
 

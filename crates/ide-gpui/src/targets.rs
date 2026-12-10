@@ -1964,6 +1964,11 @@ pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, wind
 /// Whether the package spec `spec` of `-p` / `--exclude` (`name`, `name@version`, a glob of names) names `package`.
 fn package_spec_matches(spec: &str, package: &str) -> bool {
     let name = spec.split_once('@').map_or(spec, |(name, _)| name);
+    glob_matches(name, package)
+}
+
+/// Whether `text` matches the glob `pattern` (`*` any run, `?` one character), as cargo's package and member globs.
+fn glob_matches(pattern: &str, text: &str) -> bool {
     fn glob(p: &[u8], s: &[u8]) -> bool {
         match (p.first(), s.first()) {
             (None, _) => s.is_empty(),
@@ -1973,7 +1978,32 @@ fn package_spec_matches(spec: &str, package: &str) -> bool {
             (Some(_), None) => false,
         }
     }
-    glob(name.as_bytes(), package.as_bytes())
+    glob(pattern.as_bytes(), text.as_bytes())
+}
+
+/// The folders a workspace path of `root` names: the path itself, or for a glob (`crates/*`) every folder it
+/// matches, sorted, as cargo expands `members` and `default-members`.
+fn member_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![root.to_path_buf()];
+    for segment in pattern.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        dirs = if segment.contains(['*', '?']) {
+            let matching = |dir: &PathBuf| {
+                let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| e.path().is_dir() && glob_matches(segment, &e.file_name().to_string_lossy()))
+                    .map(|e| e.path())
+                    .collect();
+                found.sort();
+                found
+            };
+            dirs.iter().flat_map(matching).collect()
+        } else {
+            dirs.into_iter().map(|d| d.join(segment)).collect()
+        };
+    }
+    dirs
 }
 
 /// The packages a cargo command without `-p` or `--workspace` selects in the project at `root`: the workspace's
@@ -1983,7 +2013,12 @@ pub fn default_packages(root: &Path) -> Vec<String> {
         std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str(&t).ok());
     let members = manifest.as_ref().and_then(|m| m.get("workspace")?.get("default-members")?.as_array().cloned());
     match members {
-        Some(members) => members.iter().filter_map(|m| root_package(&root.join(m.as_str()?))).collect(),
+        Some(members) => members
+            .iter()
+            .filter_map(|m| m.as_str())
+            .flat_map(|m| member_dirs(root, m))
+            .filter_map(|dir| root_package(&dir))
+            .collect(),
         None => root_package(root).into_iter().collect(),
     }
 }
@@ -2694,6 +2729,12 @@ criterion_main!(benches);
         write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
         write("crates/extra/Cargo.toml", "[package]\nname = \"extra\"\n");
         assert_eq!(default_packages(dir.path()), ["core", "app"]);
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/*\"]\n",
+        );
+        write("crates/notes/README", "not a package\n");
+        assert_eq!(default_packages(dir.path()), ["core", "extra"], "a glob names every package folder it matches");
         write("Cargo.toml", "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\n");
         assert_eq!(default_packages(dir.path()), ["app"]);
         write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");

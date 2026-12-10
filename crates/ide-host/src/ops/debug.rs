@@ -508,9 +508,15 @@ pub async fn debug_threads(host: &Host, session: DebugSessionId) -> IdeResult<Ve
     host.debugger.threads(session).await
 }
 
+/// The frames of `thread_id`, the top `levels` of them when given (all, up to a limit, otherwise).
 #[command(trust = trusted)]
-pub async fn debug_stack_trace(host: &Host, session: DebugSessionId, thread_id: i64) -> IdeResult<Vec<StackFrame>> {
-    host.debugger.stack_trace(session, thread_id).await
+pub async fn debug_stack_trace(
+    host: &Host,
+    session: DebugSessionId,
+    thread_id: i64,
+    levels: Option<u32>,
+) -> IdeResult<Vec<StackFrame>> {
+    host.debugger.stack_trace_levels(session, thread_id, levels.map(u64::from)).await
 }
 
 #[command(trust = trusted)]

@@ -761,7 +761,7 @@ impl Debugger {
         let epoch = self.session_mut(id).epoch;
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             let threads = ops::debug::debug_threads(&host, id).await.unwrap_or_default();
-            let frames = ops::debug::debug_stack_trace(&host, id, thread).await?;
+            let frames = ops::debug::debug_stack_trace(&host, id, thread, None).await?;
             Ok((threads, frames))
         });
         cx.spawn(async move |this, cx| {
@@ -917,6 +917,8 @@ impl Debugger {
     /// Looks at the stacks of the paused goroutines (once a stop) for why each one waits.
     pub fn fetch_waits(&mut self, cx: &mut Context<Self>) {
         const MOST: usize = 500;
+        // The wait reason is in the runtime frames at the top of a blocked goroutine's stack.
+        const WAIT_FRAMES: u32 = 8;
         let Some(id) = self.active else { return };
         let s = self.session_mut(id);
         // The goroutines of this stop: the list of the last one may lack those that started since.
@@ -938,7 +940,7 @@ impl Debugger {
                 if current.load(std::sync::atomic::Ordering::Relaxed) != stop {
                     break;
                 }
-                let Ok(frames) = ops::debug::debug_stack_trace(&host, id, g).await else { continue };
+                let Ok(frames) = ops::debug::debug_stack_trace(&host, id, g, Some(WAIT_FRAMES)).await else { continue };
                 if let Some(reason) = goroutines::wait_reason(frames.iter().map(|f| f.name.as_str())) {
                     out.insert(g, reason);
                 }

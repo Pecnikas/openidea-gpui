@@ -6,11 +6,11 @@ use crate::settings::rows::{Codec, Column, rows, rows_with};
 use crate::settings::{Opt, PageSpec, Section, groups};
 use serde_json::{Map, Value as Json};
 
-const FILE_TYPE_COLUMNS: &[Column] = &[("language", "Language id, e.g. rust"), ("pattern", "Pattern, e.g. *.foo")];
+pub const FILE_TYPE_COLUMNS: &[Column] = &[("language", "Language id, e.g. rust"), ("pattern", "Pattern, e.g. *.foo")];
 
 /// `files.fileTypes` (language → its added `patterns`, removed patterns and hashbangs) as one row
 /// per added pattern.
-const FILE_TYPES: Codec = Codec { read: read_file_types, write: write_file_types };
+pub const FILE_TYPES: Codec = Codec { read: read_file_types, write: write_file_types };
 
 fn read_file_types(value: &Json, _: &[Column]) -> Vec<Vec<String>> {
     let mut rows = Vec::new();

@@ -256,6 +256,19 @@ impl Draft {
         Json::Object(map.iter().filter(|(k, v)| kept(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
+    /// What Apply writes for `value` of `key`: a keymap edit goes onto the keymaps stored now, not the ones this
+    /// window read when it opened, so the shortcuts another window applied meanwhile stay.
+    fn rebased(&self, scope: SettingsScope, key: &str, value: &Json) -> Json {
+        if scope != SettingsScope::Global || !keymap::REBASED_KEYS.contains(&key) {
+            return value.clone();
+        }
+        let stored = serde_json::to_value(self.backend.host.global_settings.layer(SettingsScope::Global))
+            .ok()
+            .and_then(|v| v.pointer(&pointer(key)).cloned())
+            .unwrap_or(Json::Null);
+        keymap::rebase(key, &self.saved(key, PageScope::Global), value, &stored)
+    }
+
     /// Reset: drops every unapplied edit.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.pending = Default::default();
@@ -285,7 +298,11 @@ impl Draft {
             cx.notify();
         });
         let backend = draft.read(cx).backend.clone();
-        let (writes, file_writes, config) = (changes.clone(), files.clone(), backend.dirs.config.clone());
+        let writes: Vec<_> = {
+            let d = draft.read(cx);
+            changes.iter().map(|(scope, key, value)| (*scope, key.clone(), d.rebased(*scope, key, value))).collect()
+        };
+        let (file_writes, config) = (files.clone(), backend.dirs.config.clone());
         let task = backend.call(cx, move |host, w| async move {
             let mut results = Vec::new();
             for (scope, key, value) in writes {

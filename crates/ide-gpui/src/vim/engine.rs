@@ -7,6 +7,7 @@ use super::objects::object;
 use super::text::*;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -90,8 +91,9 @@ pub struct Vim {
     want_col: Option<usize>,
     last_find: Option<(char, char)>,
     maps: HashMap<MapMode, Vec<Mapping>>,
-    /// Working copy of the text and the caret.
-    text: String,
+    /// Working copy of the text and the caret. Shared with the text the key came with until a command changes it, so
+    /// a motion neither copies nor compares the document.
+    text: Rc<String>,
     cur: usize,
     history: Option<(bool, usize)>,
     action: Option<String>,
@@ -196,9 +198,14 @@ impl Vim {
 
     /// One key (`"d"`, `"<Esc>"`, `"<C-r>"`) with the text and the editor's selection now.
     pub fn key(&mut self, key: &str, text: &str, selection: Range<usize>, reversed: bool) -> Outcome {
-        self.text = text.to_owned();
+        self.key_shared(key, Rc::new(text.to_owned()), selection, reversed)
+    }
+
+    /// [`Self::key`] for a text the engine may keep without copying it.
+    pub fn key_shared(&mut self, key: &str, text: Rc<String>, selection: Range<usize>, reversed: bool) -> Outcome {
+        self.text = text.clone();
         let (start, end) = (selection.start.min(text.len()), selection.end.min(text.len()));
-        let last = prev(text, end.max(next(text, start)));
+        let last = prev(&text, end.max(next(&text, start)));
         self.cur = if self.mode.visual() && !reversed { last } else { start };
         if self.mode.visual() {
             self.anchor = if reversed { last } else { start };
@@ -208,7 +215,7 @@ impl Vim {
         self.budget = MAPPED_KEYS_LIMIT;
         let mode = self.map_mode();
         let handled = self.mapped(key.to_owned(), mode, 0);
-        self.finish(text, handled)
+        self.finish(&text, handled)
     }
 
     /// Types the keys held for an Insert mode mapping that will not come now.
@@ -216,7 +223,8 @@ impl Vim {
         if self.typed.is_empty() {
             return None;
         }
-        self.text = text.to_owned();
+        let text = Rc::new(text.to_owned());
+        self.text = text.clone();
         self.cur = selection.start.min(text.len());
         self.history = None;
         self.action = None;
@@ -226,7 +234,7 @@ impl Vim {
                 self.insert_text(&k);
             }
         }
-        Some(self.finish(text, false))
+        Some(self.finish(&text, false))
     }
 
     /// Focus moved to another editor: what was being typed is dropped, Insert mode stays.
@@ -304,12 +312,13 @@ impl Vim {
     }
 
     fn insert_text(&mut self, s: &str) {
-        self.text.insert_str(self.cur, s);
+        Rc::make_mut(&mut self.text).insert_str(self.cur, s);
         self.cur += s.len();
     }
 
-    fn finish(&mut self, before: &str, handled: bool) -> Outcome {
-        let edit = diff(before, &self.text);
+    fn finish(&mut self, before: &Rc<String>, handled: bool) -> Outcome {
+        // Still the text the key came with: nothing changed it, so there is nothing to compare.
+        let edit = if Rc::ptr_eq(before, &self.text) { None } else { diff(before, &self.text) };
         let t = &self.text;
         let selection = if !handled && edit.is_none() {
             None
@@ -587,6 +596,7 @@ impl Vim {
 
     fn operate(&mut self, op: &str, (range, kind): (Range<usize>, Kind), reg: char) {
         let t = self.text.clone();
+        let t = t.as_str();
         match (op, kind) {
             ("y", _) => {
                 let text = if kind == Kind::Linewise {
@@ -604,24 +614,24 @@ impl Vim {
                 } else {
                     (range.start.saturating_sub(usize::from(range.start > 0)), range.end)
                 };
-                self.text.replace_range(s..e, "");
+                Rc::make_mut(&mut self.text).replace_range(s..e, "");
                 self.cur = first_non_blank(&self.text, s.min(self.text.len()));
             }
             ("d", _) => {
                 self.store(reg, t[range.clone()].to_owned(), false, true);
-                self.text.replace_range(range.clone(), "");
+                Rc::make_mut(&mut self.text).replace_range(range.clone(), "");
                 self.cur = range.start;
             }
             ("c", Kind::Linewise) => {
                 self.store(reg, format!("{}\n", &t[range.clone()]), true, true);
                 let indent = indent_of(&t, range.start).to_owned();
-                self.text.replace_range(range.clone(), &indent);
+                Rc::make_mut(&mut self.text).replace_range(range.clone(), &indent);
                 self.cur = range.start + indent.len();
                 self.mode = Mode::Insert;
             }
             ("c", _) => {
                 self.store(reg, t[range.clone()].to_owned(), false, true);
-                self.text.replace_range(range.clone(), "");
+                Rc::make_mut(&mut self.text).replace_range(range.clone(), "");
                 self.cur = range.start;
                 self.mode = Mode::Insert;
             }
@@ -647,7 +657,7 @@ impl Vim {
                         out.push_str(line);
                     }
                 }
-                self.text = out;
+                self.text = Rc::new(out);
                 self.cur = first_non_blank(&self.text, start_of_line(&self.text, first));
             }
             ("gu" | "gU" | "g~", _) => {
@@ -661,7 +671,7 @@ impl Vim {
                     })
                     .collect();
                 if s.len() == r.len() {
-                    self.text.replace_range(r.clone(), &s);
+                    Rc::make_mut(&mut self.text).replace_range(r.clone(), &s);
                 }
                 self.cur = r.start;
             }
@@ -863,13 +873,13 @@ impl Vim {
                     "o" => {
                         let e = line_end(t, cur);
                         let indent = indent_of(t, cur).to_owned();
-                        self.text.insert_str(e, &format!("\n{indent}"));
+                        Rc::make_mut(&mut self.text).insert_str(e, &format!("\n{indent}"));
                         self.cur = e + 1 + indent.len();
                     }
                     "O" => {
                         let s = line_start(t, cur);
                         let indent = indent_of(t, cur).to_owned();
-                        self.text.insert_str(s, &format!("{indent}\n"));
+                        Rc::make_mut(&mut self.text).insert_str(s, &format!("{indent}\n"));
                         self.cur = s + indent.len();
                     }
                     _ => {}
@@ -948,7 +958,7 @@ impl Vim {
                         r.text.clone()
                     };
                     let old = t[range.clone()].to_owned();
-                    self.text.replace_range(range.clone(), &text);
+                    Rc::make_mut(&mut self.text).replace_range(range.clone(), &text);
                     self.cur = range.start;
                     self.store('"', if linewise { old + "\n" } else { old }, linewise, true);
                     return done;
@@ -958,22 +968,22 @@ impl Vim {
                     let at = if k == "p" {
                         let e = line_end(t, cur);
                         if e >= t.len() {
-                            self.text.push('\n');
-                            self.text.push_str(body.trim_end_matches('\n'));
+                            Rc::make_mut(&mut self.text).push('\n');
+                            Rc::make_mut(&mut self.text).push_str(body.trim_end_matches('\n'));
                             e + 1
                         } else {
-                            self.text.insert_str(e + 1, &body);
+                            Rc::make_mut(&mut self.text).insert_str(e + 1, &body);
                             e + 1
                         }
                     } else {
                         let s = line_start(t, cur);
-                        self.text.insert_str(s, &body);
+                        Rc::make_mut(&mut self.text).insert_str(s, &body);
                         s
                     };
                     self.cur = first_non_blank(&self.text, at);
                 } else {
                     let at = if k == "p" && line_start(t, cur) < line_end(t, cur) { next(t, cur) } else { cur };
-                    self.text.insert_str(at, &body);
+                    Rc::make_mut(&mut self.text).insert_str(at, &body);
                     self.cur = prev(&self.text, at + body.len()).max(at);
                 }
                 done
@@ -1001,7 +1011,7 @@ impl Vim {
                     end = next(t, end);
                 }
                 let count = t[cur..end].chars().count();
-                self.text.replace_range(cur..end, &c.repeat(count));
+                Rc::make_mut(&mut self.text).replace_range(cur..end, &c.repeat(count));
                 self.cur = cur + c.len() * count.saturating_sub(1);
                 done
             }
@@ -1019,7 +1029,7 @@ impl Vim {
                     if e >= self.text.len() {
                         break;
                     }
-                    let rest = &self.text[e + 1..];
+                    let rest = &self.text.as_str()[e + 1..];
                     let blanks = rest.len() - rest.trim_start_matches([' ', '\t']).len();
                     let joiner = if rest[blanks..].starts_with(')')
                         || rest[blanks..].starts_with('\n')
@@ -1029,8 +1039,8 @@ impl Vim {
                     } else {
                         " "
                     };
-                    let trimmed_end = self.text[..e].trim_end_matches([' ', '\t']).len();
-                    self.text.replace_range(trimmed_end..e + 1 + blanks, joiner);
+                    let trimmed_end = self.text.as_str()[..e].trim_end_matches([' ', '\t']).len();
+                    Rc::make_mut(&mut self.text).replace_range(trimmed_end..e + 1 + blanks, joiner);
                     self.cur = trimmed_end;
                 }
                 done
@@ -1051,7 +1061,7 @@ impl Vim {
                 };
                 let s: String = t[from..to].chars().map(toggle_case).collect();
                 if s.len() == to - from {
-                    self.text.replace_range(from..to, &s);
+                    Rc::make_mut(&mut self.text).replace_range(from..to, &s);
                 }
                 self.cur = if visual { from } else { to };
                 done
@@ -1234,6 +1244,32 @@ pub fn diff(a: &str, b: &str) -> Option<(Range<usize>, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_motion_shares_the_text_and_an_edit_leaves_the_callers_text_alone() {
+        let mut vim = Vim::default();
+        let text = Rc::new("hello world\n".repeat(1000));
+        let out = vim.key_shared("l", text.clone(), 0..0, false);
+        assert_eq!((out.edit, out.selection), (None, Some((1..1, false))));
+        assert!(Rc::ptr_eq(&vim.text, &text), "the motion kept the text it was given, not a copy");
+        let out = vim.key_shared("x", text.clone(), 0..0, false);
+        assert_eq!(out.edit, Some((0..1, String::new())));
+        assert_eq!(*text, "hello world\n".repeat(1000), "the text the key came with is not changed");
+    }
+
+    /// `cargo test -p ide-gpui --lib vim::engine::tests::holding_l -- --ignored --nocapture`: the cost of a motion in
+    /// a 5 MB text.
+    #[test]
+    #[ignore]
+    fn holding_l_in_a_large_text() {
+        let text = "let value = compute(42); // a line of code\n".repeat(120_000);
+        let mut vim = Vim::default();
+        let started = std::time::Instant::now();
+        for i in 0..200 {
+            vim.key("l", &text, i..i, false);
+        }
+        println!("200 `l` keys in {} bytes: {:?}", text.len(), started.elapsed());
+    }
 
     /// Feeds `keys` to the engine as the editor would: each edit applied, the caret moved.
     pub fn play(vim: &mut Vim, text: &str, at: usize, keys: &str) -> (String, usize) {

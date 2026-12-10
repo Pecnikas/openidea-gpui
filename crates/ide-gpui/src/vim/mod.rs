@@ -223,9 +223,9 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     }
     let (text, selection, reversed) = {
         let s = state.read(cx);
-        (s.text().to_string(), s.selected_range(), s.is_selection_reversed())
+        (std::rc::Rc::new(s.text().to_string()), s.selected_range(), s.is_selection_reversed())
     };
-    let out = cx.global_mut::<State>().engine.key(&key, &text, selection, reversed);
+    let out = cx.global_mut::<State>().engine.key_shared(&key, text, selection, reversed);
     if !out.handled && out.edit.is_none() {
         return;
     }

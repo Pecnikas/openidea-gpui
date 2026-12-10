@@ -39,10 +39,62 @@ pub fn set_defaults(defaults: &[KeyBinding], cx: &mut App) {
 fn saved_overrides(cx: &App) -> Overrides {
     crate::backend::Backend::settings(cx)
         .map(|s| match s.custom_keymaps.get(&s.keymap) {
-            Some(custom) => custom.overrides.clone(),
-            None => s.keymap_overrides,
+            Some(custom) => migrate(custom.overrides.clone()),
+            None => migrate(s.keymap_overrides),
         })
         .unwrap_or_default()
+}
+
+/// Action ids an earlier build stored overrides under, and the id they have now.
+const RENAMED: &[(&str, &str)] = &[("view.zoomReset", "view.resetZoom")];
+
+/// `overrides` with those of a renamed action under its id now (an override saved under the new id wins).
+fn migrate(mut overrides: Overrides) -> Overrides {
+    for (old, new) in RENAMED {
+        if let Some(keys) = overrides.remove(*old) {
+            overrides.entry((*new).to_owned()).or_insert(keys);
+        }
+    }
+    overrides
+}
+
+/// The settings whose Apply goes through [`rebase`].
+pub const REBASED_KEYS: [&str; 2] = [KEY, "customKeymaps"];
+
+/// `mine`, an edit of `key` made from `base` (what the window read), applied to `stored` (what the settings hold now):
+/// only the actions this window changed are written, so another window's Apply in between keeps its shortcuts.
+pub fn rebase(key: &str, base: &Json, mine: &Json, stored: &Json) -> Json {
+    if key == KEY {
+        let (base, mine) = (parse(base), parse(mine));
+        let mut out = parse(stored);
+        for id in base.keys().chain(mine.keys()) {
+            if base.get(id) != mine.get(id) {
+                match mine.get(id) {
+                    Some(keys) => out.insert(id.clone(), keys.clone()),
+                    None => out.remove(id),
+                };
+            }
+        }
+        return serde_json::to_value(out).unwrap_or_default();
+    }
+    let (Some(base), Some(mine)) = (base.as_object(), mine.as_object()) else { return mine.clone() };
+    let mut out = stored.as_object().cloned().unwrap_or_default();
+    for id in base.keys().chain(mine.keys()) {
+        let (before, after) = (base.get(id), mine.get(id));
+        if before == after {
+            continue;
+        }
+        let Some(after) = after else {
+            out.remove(id);
+            continue;
+        };
+        let mut keymap = after.clone();
+        if let (Some(before), Some(now)) = (before, out.get(id)) {
+            keymap["overrides"] = rebase(KEY, &before["overrides"], &after["overrides"], &now["overrides"]);
+        }
+        out.insert(id.clone(), keymap);
+    }
+    Json::Object(out)
 }
 
 /// Brings the live key bindings in line with the saved overrides (after Apply or a hand edit).
@@ -53,7 +105,7 @@ pub fn sync(cx: &mut App) {
 
 /// The overrides as JSON (`keymapOverrides`).
 fn parse(value: &Json) -> Overrides {
-    serde_json::from_value(value.clone()).unwrap_or_default()
+    migrate(serde_json::from_value(value.clone()).unwrap_or_default())
 }
 
 /// Rebinds the actions whose override changed since the last call: their present keys are unbound

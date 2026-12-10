@@ -394,8 +394,14 @@ fn a_leftover_lock_file_nobody_holds_is_dead_and_removed_when_unreferenced() {
     let root = dir.path().join("p");
     std::fs::write(recovery.join("old.lock"), "").unwrap();
     std::fs::write(recovery.join("unused.lock"), "").unwrap();
-    let entry =
-        Entry { root: root.clone(), path: root.join("a.txt"), base: None, text: "t".into(), lock: "old.lock".into() };
+    let entry = Entry {
+        root: root.clone(),
+        path: root.join("a.txt"),
+        base: None,
+        text: "t".into(),
+        lock: "old.lock".into(),
+        mode: None,
+    };
     std::fs::write(recovery.join("1.json"), serde_json::to_vec(&entry).unwrap()).unwrap();
     // The older format: a pid and an owner, no lock.
     std::fs::write(
@@ -440,4 +446,84 @@ fn a_killed_process_leaves_files_that_are_offered() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert_eq!(reader.scan(&root).len(), 1);
+}
+
+#[gpui_kit::test]
+fn emptied_text_of_a_gone_file_is_restored_unsaved_and_saves_an_empty_file(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = rig(first, dir.path(), &[("a.txt", "hello\n")]);
+    a.open("a.txt");
+    let view = a.ws.read_with(&a.cx, |w, cx| w.active_editor(cx)).expect("an open tab");
+    let state = view.read_with(&a.cx, |v, _| v.state.clone());
+    a.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_selected_range(0..s.text().len(), cx);
+            s.replace(String::new(), window, cx);
+        })
+    });
+    a.until("the recovery file", |r| !r.files().is_empty());
+    a.crash();
+    let path = a.project.join("a.txt");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(a.project.join("b.txt"), "b\n").unwrap();
+    let mut b = rig(second, dir.path(), &[]);
+    b.until("the question", |r| r.prompt().is_some());
+    b.answer("Restore");
+    b.until("the tab", |r| r.tabs() == 1);
+    assert!(gone_view(&b).read_with(&b.cx, |v, _| v.gone), "the tab says the file is gone");
+    assert!(b.dirty(), "the empty text is unsaved, not the same as the missing file");
+    assert_eq!(b.files().len(), 1, "the text stays recoverable");
+    b.cx.dispatch_action(Save);
+    b.until("the empty file", |_| std::fs::read(&path).is_ok_and(|t| t.is_empty()));
+}
+
+#[gpui_kit::test]
+fn an_operation_that_saves_first_leaves_a_gone_file_to_the_user(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = gone(first, second, dir.path());
+    let editors = b.ws.read_with(&b.cx, |w, _| w.editors().clone());
+    assert!(editors.read_with(&b.cx, |a, cx| a.to_save(cx).is_empty()), "nothing for an operation to save");
+    // Another unsaved file is saved before the operation runs; the gone one is not.
+    std::fs::write(b.project.join("c.txt"), "c\n").unwrap();
+    let c = b.project.join("c.txt");
+    b.cx.update(|window, cx| b.ws.update(cx, |w, cx| w.open_file(c, None, window, cx)));
+    b.until("the second tab", |r| r.tabs() == 2 && r.text() == "c\n");
+    b.type_text("Y");
+    let ran = Rc::new(std::cell::Cell::new(false));
+    let flag = ran.clone();
+    b.cx.update(|_, cx| editors.update(cx, |a, cx| a.save_all_then(move |_, _| flag.set(true), cx)));
+    b.until("the operation", |_| ran.get());
+    assert_eq!(std::fs::read(b.project.join("c.txt")).unwrap(), b"Yc\n");
+    assert!(!b.project.join("a.txt").exists(), "the gone file is not recreated");
+    assert_eq!(b.files().len(), 1, "its text stays recoverable");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_private_gone_file_comes_back_private(first: &mut TestAppContext, second: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = rig(first, dir.path(), &[("a.txt", "hello\n")]);
+    let path = a.project.join("a.txt");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    a.open("a.txt");
+    a.type_text("X");
+    a.until("the recovery file", |r| !r.files().is_empty());
+    assert_eq!(a.entries()[0].mode, Some(0o600));
+    a.crash();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(a.project.join("b.txt"), "b\n").unwrap();
+    let mut b = rig(second, dir.path(), &[]);
+    b.until("the question", |r| r.prompt().is_some());
+    b.answer("Restore");
+    b.until("the text", |r| r.tabs() == 1 && r.text() == "Xhello\n");
+    b.cx.dispatch_action(Save);
+    b.until("the file", |_| std::fs::read(&path).is_ok_and(|t| t == b"Xhello\n"));
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 }

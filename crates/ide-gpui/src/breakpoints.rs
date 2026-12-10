@@ -306,6 +306,8 @@ pub struct Breakpoints {
     exception_store: PathBuf,
     /// Called once the host has every edit made so far.
     flushed: Vec<Flushed>,
+    /// Why a send of the flush in progress failed (the first failure).
+    flush_error: Option<String>,
     /// An exception breakpoint list is on its way to the host; `exceptions_again`: send the
     /// current one when it arrives, so that an older list never lands after a newer one.
     exceptions_sending: bool,
@@ -313,7 +315,7 @@ pub struct Breakpoints {
 }
 
 /// Called once the host has the breakpoints.
-type Flushed = Box<dyn FnOnce(&mut gpui_kit::App)>;
+type Flushed = Box<dyn FnOnce(Result<(), String>, &mut gpui_kit::App)>;
 
 impl Breakpoints {
     pub fn new(backend: Backend) -> Self {
@@ -333,6 +335,7 @@ impl Breakpoints {
             live: false,
             muted: false,
             flushed: Vec::new(),
+            flush_error: None,
             exceptions_sending: false,
             exceptions_again: false,
         }
@@ -546,10 +549,14 @@ impl Breakpoints {
         }
     }
 
-    /// Calls `then` once the host has been given every edit made so far.
-    pub fn when_flushed(&mut self, then: impl FnOnce(&mut gpui_kit::App) + 'static, cx: &mut Context<Self>) {
+    /// Calls `then` once the host has been given every edit made so far, with why one of them did not arrive.
+    pub fn when_flushed(
+        &mut self,
+        then: impl FnOnce(Result<(), String>, &mut gpui_kit::App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.flusher.is_none() && (self.dirty.is_empty() && !self.replace || !self.trusted || self.root.is_none()) {
-            return then(cx);
+            return then(Ok(()), cx);
         }
         self.flushed.push(Box::new(then));
         self.flush(cx);
@@ -604,8 +611,9 @@ impl Breakpoints {
             }
             this.update(cx, |t, cx| {
                 t.flusher = None;
+                let result = t.flush_error.take().map_or(Ok(()), Err);
                 for then in std::mem::take(&mut t.flushed) {
-                    then(cx);
+                    then(result.clone(), cx);
                 }
             })
             .ok();
@@ -645,7 +653,10 @@ impl Breakpoints {
         match result {
             Ok(states) if !path.as_os_str().is_empty() => self.apply_states(&path, &lines, &states, cx),
             Ok(_) => {}
-            Err(e) => tracing::warn!("breakpoints not sent: {e}"),
+            Err(e) => {
+                tracing::warn!("breakpoints not sent: {e}");
+                self.flush_error.get_or_insert_with(|| format!("Breakpoints were not sent to the debugger: {}", e.message));
+            }
         }
     }
 

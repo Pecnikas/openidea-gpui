@@ -30,6 +30,23 @@ pub struct Entry {
     /// File name of the lock its writer holds while it lives; empty in files of the older format.
     #[serde(default)]
     pub lock: String,
+    /// Unix permission bits of the file when the text was written; a save that creates the file again uses them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+}
+
+/// The permission bits of `path` (Unix), `None` when unknown.
+fn file_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 pub struct Found {
@@ -85,7 +102,9 @@ impl Store {
     }
 
     pub fn write(&self, root: &Path, path: &Path, base: Option<u64>, text: String) {
-        let entry = Entry { root: root.to_path_buf(), path: path.to_path_buf(), base, text, lock: self.lock.clone() };
+        let mode = file_mode(path);
+        let entry =
+            Entry { root: root.to_path_buf(), path: path.to_path_buf(), base, text, lock: self.lock.clone(), mode };
         self.send(Cmd::Write(self.dir.join(file_name(root, path)), Box::new(entry)));
     }
 

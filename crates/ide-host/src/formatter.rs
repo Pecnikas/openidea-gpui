@@ -619,18 +619,103 @@ async fn format_source(
     options: FormatOptions,
 ) -> IdeResult<Vec<TextEdit>> {
     let settings = project.settings.effective();
+    let style = &settings.editor.code_style;
+    if excluded_from_formatting(&style.do_not_format, &project.root, &snap.path) {
+        return Ok(Vec::new());
+    }
+    let off = formatter_off_regions(&snap.text, style);
+    let unformatted = (!off.is_empty()).then(|| snap.text.clone());
     let alignment = php_alignment(&settings, &snap.language);
     let original = alignment.any().then(|| (snap.language.clone(), snap.text.clone()));
     let Some(edits) = provider_edits(host, window, project, snap, settings, range, options).await? else {
         return Ok(Vec::new());
     };
-    let Some((language, text)) = original else {
-        return Ok(edits);
+    let edits = match original {
+        Some((language, text)) => {
+            let syntax = host.syntax();
+            tokio::task::spawn_blocking(move || align_formatted(&syntax, &language, &text, edits, range, alignment))
+                .await
+                .map_err(|e| IdeError::internal(e.to_string()))??
+        }
+        None => edits,
     };
-    let syntax = host.syntax();
-    tokio::task::spawn_blocking(move || align_formatted(&syntax, &language, &text, edits, range, alignment))
-        .await
-        .map_err(|e| IdeError::internal(e.to_string()))?
+    Ok(match unformatted {
+        Some(text) => outside_regions(&text, edits, &off),
+        None => edits,
+    })
+}
+
+/// Code Style › Formatter › Do not format: whether one of the globs matches `path` relative to the project
+/// (`generated/**`), or its file name (`*.min.js`).
+fn excluded_from_formatting(globs: &[String], root: &Path, path: &Path) -> bool {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    globs.iter().map(|g| g.trim()).filter(|g| !g.is_empty()).any(|glob| {
+        let Ok(glob) = globset::GlobBuilder::new(glob).literal_separator(true).build() else { return false };
+        let matcher = glob.compile_matcher();
+        matcher.is_match(relative) || relative.file_name().is_some_and(|name| matcher.is_match(name))
+    })
+}
+
+/// Code Style › Formatter › formatter markers: the UTF-16 ranges from each line with the off marker to the end of
+/// the next line with the on marker (or of the text), which formatting leaves as they are.
+fn formatter_off_regions(text: &str, style: &ide_core::editor_settings::CodeStyleSettings) -> Vec<(u32, u32)> {
+    if !style.formatter_tags_enabled || style.formatter_off_tag.trim().is_empty() {
+        return Vec::new();
+    }
+    let matcher = |tag: &str| -> Box<dyn Fn(&str) -> bool> {
+        let tag = tag.trim().to_owned();
+        if tag.is_empty() {
+            return Box::new(|_| false);
+        }
+        match style.formatter_tags_regexp.then(|| regex_lite::Regex::new(&tag)) {
+            Some(Ok(re)) => Box::new(move |line| re.is_match(line)),
+            Some(Err(_)) => Box::new(|_| false),
+            None => Box::new(move |line| line.contains(&tag)),
+        }
+    };
+    let (is_off, is_on) = (matcher(&style.formatter_off_tag), matcher(&style.formatter_on_tag));
+    let mut regions = Vec::new();
+    let (mut at, mut start) = (0u32, None);
+    for line in text.split_inclusive('\n') {
+        let end = at + line.encode_utf16().count() as u32;
+        match start {
+            None if is_off(line) => start = Some(at),
+            Some(from) if is_on(line) => {
+                regions.push((from, end));
+                start = None;
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    if let Some(from) = start {
+        regions.push((from, at));
+    }
+    regions
+}
+
+/// `edits` to `text` without the changes inside `regions`: the formatted text is compared with `text` and only the
+/// differences outside them are kept.
+fn outside_regions(text: &str, edits: Vec<TextEdit>, regions: &[(u32, u32)]) -> Vec<TextEdit> {
+    let touches = |from: u32, to: u32| regions.iter().any(|&(s, e)| from < e && (to > s || from >= s));
+    let original = ide_text::Document::new(text);
+    let mut formatted = ide_text::Document::new(text);
+    if formatted.apply_edits(&edits).is_err() {
+        return edits
+            .into_iter()
+            .filter(|e| !touches(original.pos_to_offset(e.range.start), original.pos_to_offset(e.range.end)))
+            .collect();
+    }
+    original
+        .diff(&formatted.text())
+        .changes
+        .into_iter()
+        .filter(|c| !touches(c.from, c.to))
+        .map(|c| TextEdit {
+            range: Range::new(original.offset_to_pos(c.from), original.offset_to_pos(c.to)),
+            new_text: c.insert,
+        })
+        .collect()
 }
 
 /// PHP Code Style › Align key-value pairs / Align consecutive assignments (off by default, as in PhpStorm).
@@ -1011,6 +1096,42 @@ pub async fn python_import_edits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn do_not_format_globs_match_project_paths_and_file_names() {
+        let root = Path::new("/p");
+        let globs = vec!["generated/**".to_owned(), " *.min.js ".to_owned(), "[".to_owned()];
+        assert!(excluded_from_formatting(&globs, root, Path::new("/p/generated/api/client.rs")));
+        assert!(excluded_from_formatting(&globs, root, Path::new("/p/web/app.min.js")));
+        assert!(!excluded_from_formatting(&globs, root, Path::new("/p/src/generated.rs")));
+        assert!(!excluded_from_formatting(&globs, root, Path::new("/p/web/app.js")));
+        assert!(!excluded_from_formatting(&[], root, Path::new("/p/generated/x.rs")));
+    }
+
+    #[test]
+    fn formatter_markers_keep_their_region_as_written() {
+        let mut style = ide_core::editor_settings::CodeStyleSettings::default();
+        let text = "a  =  1\n// @formatter:off\nb  =  2\n// @formatter:on\nc  =  3\n";
+        assert!(formatter_off_regions(text, &style).is_empty(), "markers are off by default");
+        style.formatter_tags_enabled = true;
+        let regions = formatter_off_regions(text, &style);
+        assert_eq!(regions.len(), 1);
+        // A formatter that rewrites the whole text in one edit.
+        let whole = TextEdit {
+            range: Range::new(Pos::new(0, 0), Pos::new(5, 0)),
+            new_text: text.replace("  =  ", " = "),
+        };
+        let kept = outside_regions(text, vec![whole], &regions);
+        let mut doc = ide_text::Document::new(text);
+        doc.apply_edits(&kept).unwrap();
+        assert_eq!(doc.text(), "a = 1\n// @formatter:off\nb  =  2\n// @formatter:on\nc = 3\n");
+
+        style.formatter_tags_regexp = true;
+        style.formatter_off_tag = "fmt:\\s*off".into();
+        style.formatter_on_tag = "fmt:\\s*on".into();
+        let open_ended = "x\n# fmt: off\ny\n";
+        assert_eq!(formatter_off_regions(open_ended, &style), [(2, open_ended.len() as u32)]);
+    }
     use ExternalFormatter::{Biome, Black, Dprint, Oxfmt, Prettier, Ruff};
     use ide_core::LanguageId;
     use ide_language::LanguageRegistry;

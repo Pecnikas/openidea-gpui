@@ -781,7 +781,7 @@ fn updates_announced(events: &Events) -> Vec<Vec<String>> {
 /// What the install page sends for an update it doesn't need to show: the grants the installed version has.
 fn as_granted(preview: &InstallPreview) -> Consent {
     let optional = preview.capabilities.iter().filter(|c| c.optional && c.granted).map(|c| c.id.clone()).collect();
-    Consent { optional, signer_change: false }
+    Consent { optional, signer_change: false, package: Some(preview.digest.clone()) }
 }
 
 #[test]
@@ -930,4 +930,23 @@ fn marketplace_icons_are_sanitised_or_dropped() {
     assert!(by_id("acme.hello").entry.icon.as_ref().unwrap().light.contains("<rect"));
     assert!(by_id("acme.hostile").entry.icon.is_none(), "an unsafe icon is dropped, the entry stays");
     assert!(by_id("acme.padded").entry.icon.is_none(), "an icon over 16 KiB is dropped before it is sanitised");
+}
+
+#[test]
+fn consent_covers_only_the_package_that_was_shown() {
+    let f = fixture();
+    let pkg = variant(&misbehave(), &f.work, "dev", |t| t.to_owned());
+    let preview = f.host.preview_install(&pkg).unwrap();
+    let consent = Consent { optional: Vec::new(), signer_change: false, package: Some(preview.digest.clone()) };
+    // The folder is rebuilt while the install page is open.
+    let manifest = pkg.join("plugin.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replace("version = \"0.0.2\"", "version = \"0.0.3\"")).unwrap();
+    let error = f.host.install_from_dir(&pkg, &consent).unwrap_err();
+    assert!(error.message.contains("changed after it was shown"), "{error}");
+    assert!(f.host.info_of("misbehave").is_err(), "nothing was installed");
+
+    let preview = f.host.preview_install(&pkg).unwrap();
+    let consent = Consent { package: Some(preview.digest.clone()), ..consent };
+    assert_eq!(f.host.install_from_dir(&pkg, &consent).unwrap().version, "0.0.3");
 }

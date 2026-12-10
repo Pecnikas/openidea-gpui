@@ -218,7 +218,7 @@ impl Review {
         };
         let note_sha = pos.head_sha.clone();
         let editors = self.gitlab.read(cx).editors.clone();
-        if editors.read(cx).dirty(cx).is_empty() {
+        if editors.read(cx).to_save(cx).is_empty() {
             return self.apply_saved(head_sha, note_sha, path, line, suggestion, cx);
         }
         let review = cx.entity();

@@ -32,13 +32,12 @@ pub fn open_arguments(args: Vec<PathBuf>, cx: &mut App) {
     }
 }
 
-/// The arguments of a later launch of the binary: a file inside an open window becomes a tab there, the rest
-/// opens as at the start; without arguments the app comes to the front.
+/// The arguments of a later launch of the binary, in their order: a folder opens as a window, a file becomes a tab
+/// in a folder argument before it that holds it, else in an open window that holds it, else as at the start; without
+/// arguments the app comes to the front.
 pub fn open_forwarded(args: Vec<PathBuf>, cx: &mut App) {
     cx.activate(true);
-    let (inside, rest): (Vec<_>, Vec<_>) =
-        args.into_iter().partition(|a| !a.is_dir() && Workspace::find_containing(a, cx).is_some());
-    if inside.is_empty() && rest.is_empty() {
+    if args.is_empty() {
         match Workspace::last_opened(cx) {
             Some(ws) => Workspace::update_in_window(&ws, cx, |_, window, _| window.activate_window()),
             None => {
@@ -46,16 +45,27 @@ pub fn open_forwarded(args: Vec<PathBuf>, cx: &mut App) {
             }
         }
     }
-    for file in inside {
-        if let Some(ws) = Workspace::find_containing(&file, cx) {
-            Workspace::update_in_window(&ws, cx, |w, window, cx| {
-                window.activate_window();
-                w.open_in_project(file, window, cx)
-            });
+    let mut folders: Vec<(PathBuf, WeakEntity<Workspace>)> = Vec::new();
+    for arg in args {
+        if arg.is_dir() {
+            if let Some(ws) = Workspace::open_target(arg.clone(), cx) {
+                folders.push((canonical(&arg), ws));
+            }
+            continue;
         }
-    }
-    if !rest.is_empty() {
-        open_arguments(rest, cx);
+        // A folder asked for with the file wins over a window of a folder around it.
+        let path = canonical(&arg);
+        let asked =
+            folders.iter().filter(|(root, _)| path.starts_with(root)).max_by_key(|(root, _)| root.as_os_str().len());
+        match asked.map(|(_, ws)| ws.clone()).or_else(|| Workspace::find_containing(&arg, cx)) {
+            Some(ws) => Workspace::update_in_window(&ws, cx, |w, window, cx| {
+                window.activate_window();
+                w.open_in_project(arg, window, cx)
+            }),
+            None => {
+                Workspace::open_target(arg, cx);
+            }
+        }
     }
 }
 

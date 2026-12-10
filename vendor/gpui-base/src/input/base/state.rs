@@ -1316,6 +1316,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         rc.borrow().as_ref().is_some_and(|h| h.is_string_or_comment(offset))
     }
 
+    /// OpenIDEA: whether the `<` or `>` at `offset` is a generic, template or tag delimiter (see the highlighter).
+    pub fn is_angle_delimiter(&self, offset: usize) -> bool {
+        let Some(rc) = self.mode.highlighter() else { return false };
+        rc.borrow().as_ref().is_some_and(|h| h.is_angle_delimiter(offset))
+    }
+
     /// OpenIDEA: the syntax colours of `range` as the editor paints them (no semantic overlay), for views that
     /// draw a copy of a line.
     pub fn syntax_styles(&self, range: &std::ops::Range<usize>) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {

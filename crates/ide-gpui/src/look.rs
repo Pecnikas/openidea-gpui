@@ -9,31 +9,96 @@ use ide_core::settings::BackgroundImageSettings;
 use std::path::PathBuf;
 
 /// The layer over the workbench that shows the background image, or `None` when none is set. It takes no
-/// mouse events, and popups and dialogs paint above it (`--z-background-image` of the web).
-pub fn background(setting: &Setting) -> Option<Div> {
+/// mouse events, and popups and dialogs paint above it (`--z-background-image` of the web). `viewport` is the
+/// window's size, which the copies of the image are laid out in.
+pub fn background(setting: &Setting, viewport: Size<Pixels>) -> Option<Div> {
     let bg = &setting.background;
     if bg.path.is_empty() || bg.opacity == 0 {
         return None;
     }
-    let fit = match bg.fill.as_str() {
-        "plain" | "tile" => ObjectFit::None,
-        _ => ObjectFit::Cover,
+    let path = PathBuf::from(&bg.path);
+    let opacity = f32::from(bg.opacity.min(100)) / 100.;
+    let layer =
+        div().absolute().top_0().left_0().size_full().overflow_hidden().debug_selector(|| "background-image".into());
+    let Some(size) = image_size(&path) else {
+        // A size that cannot be read (an image format the header reader does not know): one copy covering the window.
+        return Some(layer.child(img(path).object_fit(ObjectFit::Cover).opacity(opacity).size_full()));
     };
-    let cover = matches!(fit, ObjectFit::Cover);
-    let image = img(PathBuf::from(&bg.path)).object_fit(fit).opacity(f32::from(bg.opacity.min(100)) / 100.);
-    let (h, v) = anchor(&bg.anchor);
-    let layer = div().absolute().top_0().left_0().size_full().flex().overflow_hidden();
-    let layer = match h {
-        -1 => layer.justify_start(),
-        1 => layer.justify_end(),
-        _ => layer.justify_center(),
+    let copies = placements(&bg.fill, &bg.anchor, size, (f32::from(viewport.width), f32::from(viewport.height)));
+    Some(layer.children(copies.into_iter().map(|r| {
+        img(path.clone())
+            .object_fit(ObjectFit::Fill)
+            .opacity(opacity)
+            .absolute()
+            .left(px(r.x))
+            .top(px(r.y))
+            .w(px(r.w))
+            .h(px(r.h))
+    })))
+}
+
+/// The pixel size of the image at `path`, read from its header once per path and modification time.
+fn image_size(path: &std::path::Path) -> Option<(f32, f32)> {
+    type Sizes = std::collections::HashMap<(PathBuf, Option<std::time::SystemTime>), Option<(f32, f32)>>;
+    thread_local!(static SIZES: std::cell::RefCell<Sizes> = Default::default());
+    let key = (path.to_path_buf(), std::fs::metadata(path).and_then(|m| m.modified()).ok());
+    SIZES.with_borrow_mut(|sizes| {
+        *sizes.entry(key).or_insert_with(|| {
+            let size = imagesize::size(path).ok()?;
+            (size.width > 0 && size.height > 0).then_some((size.width as f32, size.height as f32))
+        })
+    })
+}
+
+/// Where one copy of the image goes in the layer, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// The most copies a tiled image is drawn with; a smaller image is drawn larger to stay within it.
+const MAX_TILES: f32 = 64.;
+
+/// The copies of an image of `image` size in a layer of `layer` size: `scale` covers the layer and crops on the
+/// side away from the anchor, `plain` is one copy of the original size at the anchor, `tile` repeats it from the
+/// anchor over the whole layer.
+pub fn placements(fill: &str, anchor_name: &str, image: (f32, f32), layer: (f32, f32)) -> Vec<Placement> {
+    let (h, v) = anchor(anchor_name);
+    let at = |free: f32, side: i8| match side {
+        -1 => 0.,
+        1 => free,
+        _ => free / 2.,
     };
-    let layer = match v {
-        -1 => layer.items_start(),
-        1 => layer.items_end(),
-        _ => layer.items_center(),
-    };
-    Some(layer.debug_selector(|| "background-image".into()).child(image.when(cover, |i| i.size_full())))
+    let (iw, ih) = image;
+    let (lw, lh) = layer;
+    match fill {
+        "plain" => vec![Placement { x: at(lw - iw, h), y: at(lh - ih, v), w: iw, h: ih }],
+        "tile" => {
+            let (w, h_) = (iw.max(lw / MAX_TILES), ih.max(lh / MAX_TILES));
+            // The tile at the anchor sits where `plain` puts the image; the others repeat from it in every direction.
+            let (x0, y0) = (at(lw - w, h).rem_euclid(w), at(lh - h_, v).rem_euclid(h_));
+            let (x0, y0) = (if x0 > 0. { x0 - w } else { x0 }, if y0 > 0. { y0 - h_ } else { y0 });
+            let mut out = Vec::new();
+            let mut y = y0;
+            while y < lh {
+                let mut x = x0;
+                while x < lw {
+                    out.push(Placement { x, y, w, h: h_ });
+                    x += w;
+                }
+                y += h_;
+            }
+            out
+        }
+        _ => {
+            let scale = (lw / iw).max(lh / ih);
+            let (w, h_) = (iw * scale, ih * scale);
+            vec![Placement { x: at(lw - w, h), y: at(lh - h_, v), w, h: h_ }]
+        }
+    }
 }
 
 /// Horizontal and vertical place of an anchor (`top-left` → (-1, -1), `center` → (0, 0)).
@@ -190,6 +255,40 @@ pub fn close_splash(window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_covers_the_window_and_crops_away_from_the_anchor() {
+        // A wide image in a square window: the height fits, the sides are cropped.
+        let at = |anchor| placements("scale", anchor, (400., 100.), (200., 200.))[0];
+        assert_eq!(at("left"), Placement { x: 0., y: 0., w: 800., h: 200. });
+        assert_eq!(at("right"), Placement { x: -600., y: 0., w: 800., h: 200. });
+        assert_eq!(at("center"), Placement { x: -300., y: 0., w: 800., h: 200. });
+    }
+
+    #[test]
+    fn tile_repeats_the_image_over_the_window() {
+        let tiles = placements("tile", "top-left", (32., 32.), (100., 70.));
+        assert_eq!(tiles.len(), 4 * 3, "{tiles:?}");
+        assert_eq!(tiles[0], Placement { x: 0., y: 0., w: 32., h: 32. });
+        assert!(
+            tiles.iter().any(|t| t.x <= 99. && t.x + t.w >= 100. && t.y <= 69. && t.y + t.h >= 70.),
+            "the far corner"
+        );
+        // From the centre: a tile is centred and the others reach the edges.
+        let centred = placements("tile", "center", (32., 32.), (100., 70.));
+        assert!(centred.contains(&Placement { x: 34., y: 19., w: 32., h: 32. }), "{centred:?}");
+        assert!(centred.iter().any(|t| t.x <= 0.) && centred.iter().any(|t| t.y <= 0.));
+        // A tiny image is drawn larger rather than as thousands of copies.
+        assert!(placements("tile", "center", (1., 1.), (6400., 6400.)).len() <= 65 * 65);
+    }
+
+    #[test]
+    fn plain_is_one_copy_of_the_original_size_at_the_anchor() {
+        assert_eq!(
+            placements("plain", "bottom-right", (10., 20.), (100., 100.)),
+            [Placement { x: 90., y: 80., w: 10., h: 20. }]
+        );
+    }
     use core::prelude::v1::test;
 
     #[test]
@@ -216,10 +315,11 @@ mod tests {
     #[test]
     fn no_image_or_no_opacity_shows_no_layer() {
         let mut s = Setting::default();
-        assert!(background(&s).is_none());
+        let window = size(px(800.), px(600.));
+        assert!(background(&s, window).is_none());
         s.background.path = "/tmp/a.png".into();
-        assert!(background(&s).is_some());
+        assert!(background(&s, window).is_some());
         s.background.opacity = 0;
-        assert!(background(&s).is_none());
+        assert!(background(&s, window).is_none());
     }
 }

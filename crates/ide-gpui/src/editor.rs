@@ -204,8 +204,9 @@ pub struct DocView {
     pub(crate) diags: Vec<Diag>,
     /// The widget's counts of `diags`, set when they are replaced.
     pub(crate) inspections: [usize; 4],
-    /// The rows (first, last) edits touched since the host last reported, and the first row of an edit that changed the line count.
-    touched: Option<(usize, usize)>,
+    /// The rows (first, last) of each part of the text edits touched since the host last reported (apart ones kept
+    /// apart), and the first row of an edit that changed the line count.
+    touched: Vec<(usize, usize)>,
     shifted_from: Option<usize>,
     pub(crate) grown: Vec<Vec<crate::actions::Sel>>,
     pub(crate) chord: crate::carets::Chord,
@@ -383,7 +384,8 @@ impl DocView {
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
-        let decor = state.update(cx, |state, cx| Decor::new(state, cx));
+        let mut decor = state.update(cx, Decor::new);
+        decor.look = crate::rainbow::Look::of(&settings);
         let lens = Lens::default();
         if provider.is_some() {
             state.update(cx, |state, cx| lens.install(state, cx));
@@ -494,7 +496,7 @@ impl DocView {
             manifest,
             diags: Vec::new(),
             inspections: [0; 4],
-            touched: None,
+            touched: Vec::new(),
             shifted_from: None,
             grown: Vec::new(),
             chord: Default::default(),
@@ -712,7 +714,7 @@ impl DocView {
         // The host analysed the text it held; with edits still on their way the columns can be a few off until it reports again.
         self.diags = lsp::diags_in(self.state.read(cx).text(), &items);
         self.diags.extend(crate::depupdates::diags(&self.updates));
-        (self.touched, self.shifted_from) = (None, None);
+        (self.touched, self.shifted_from) = (Vec::new(), None);
         self.inspections = deco_ui::inspection_counts(&self.diags);
         let inset = deco_ui::corner_inset(self.inspections);
         self.state.update(cx, |s, _| s.set_corner_inset(inset));
@@ -724,7 +726,8 @@ impl DocView {
     /// Whether a problem the host reported at `line` still sits there: no edit since touched that line or changed the line count above it.
     pub(crate) fn diagnostic_current(&self, line: u32) -> bool {
         let line = line as usize;
-        self.touched.is_none_or(|(first, last)| line < first || line > last) && self.shifted_from.is_none_or(|row| line < row)
+        !self.touched.iter().any(|&(first, last)| (first..=last).contains(&line))
+            && self.shifted_from.is_none_or(|row| line < row)
     }
 
     fn push_diags(&mut self, cx: &mut Context<Self>) {
@@ -1643,9 +1646,10 @@ impl DocView {
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }
 
-    /// Unsaved work: what the backend holds unsaved, and what has not reached it yet.
+    /// Unsaved work: what the backend holds unsaved, what has not reached it yet, and recovered text of a file that no
+    /// longer exists (even empty text).
     pub fn is_dirty(&self) -> bool {
-        self.backend_dirty || !self.sync.is_idle() || self.siblings_unsent()
+        self.backend_dirty || !self.sync.is_idle() || self.siblings_unsent() || self.gone
     }
 
     fn siblings_unsent(&self) -> bool {
@@ -1719,7 +1723,7 @@ impl DocView {
     /// Diagnostics again after a producer of the editor's own changed (dependency updates), keeping what the edits
     /// since the host's last report made stale.
     pub(crate) fn refresh_extra_diags(&mut self, cx: &mut Context<Self>) {
-        let kept = (self.touched, self.shifted_from);
+        let kept = (std::mem::take(&mut self.touched), self.shifted_from);
         self.refresh_diags(cx);
         (self.touched, self.shifted_from) = kept;
     }
@@ -1907,19 +1911,23 @@ impl DocView {
     /// Puts recovered text into the fresh tab as an ordinary unsaved edit; the file on disk is not touched.
     fn restore(&mut self, text: String, base: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.text(cx);
-        if self.read_only || current == text {
+        // A missing file opens as empty text: recovered empty text is still a file to write, not the same text.
+        let missing = !self.path.exists();
+        if self.read_only || (current == text && !missing) {
             return self.recovery.delete(&self.path);
         }
-        if !self.path.exists() {
+        if missing {
             (self.gone, self.conflict) = (true, Some(true));
         } else if !self.backend_dirty && base.is_some_and(|b| b != recovery::hash(&current)) {
             self.conflict = Some(false);
         }
         self.base = base;
-        self.state.update(cx, |state, cx| {
-            state.set_selected_range(0..state.text().len(), cx);
-            state.replace(text, window, cx);
-        });
+        if current != text {
+            self.state.update(cx, |state, cx| {
+                state.set_selected_range(0..state.text().len(), cx);
+                state.replace(text, window, cx);
+            });
+        }
         self.recovery_touch(cx);
         cx.notify();
     }
@@ -1992,7 +2000,7 @@ impl DocView {
             breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
             bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
             let (top, bottom) = (row_edit.start.0, row_edit.old_end.0.max(row_edit.new_end.0));
-            self.touched = Some(self.touched.map_or((top, bottom), |(a, b)| (a.min(top), b.max(bottom))));
+            touch(&mut self.touched, top, bottom);
             if row_edit.old_end.0 != row_edit.new_end.0 {
                 self.shifted_from = Some(self.shifted_from.map_or(top, |row| row.min(top)));
             }
@@ -2516,6 +2524,11 @@ impl DocView {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         self.refactoring_event(event, cx);
+        if let BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. }) = event
+            && self.manifest.as_mut().is_some_and(|check| check.again_if_failed())
+        {
+            cx.notify();
+        }
         if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
             let settings = ide_host::ops::project::settings_get(&self.backend.host, &self.backend.window);
             self.features = theme::code_features(settings.editor.ligatures);
@@ -2533,7 +2546,8 @@ impl DocView {
                 let state = self.state.clone();
                 self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
             }
-            crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
+            self.decor.look = crate::rainbow::Look::of(&settings);
+            crate::rainbow::set_look(self.decor.look, cx);
             cx.notify();
         }
         let ours = match event {
@@ -3068,6 +3082,7 @@ impl Render for DocView {
             }
         }
         if self.state.read(cx).focus_handle(cx).contains_focused(window, cx) {
+            crate::rainbow::set_look(self.decor.look, cx);
             let [wrap, whitespace] = crate::viewopts::shown(&self.state, cx);
             crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline(), self.lens.on], cx);
         }
@@ -3486,6 +3501,25 @@ async fn save_step(
     }
 }
 
+/// Adds the rows `top..=bottom` to the touched rows, joining the parts it overlaps or adjoins.
+fn touch(touched: &mut Vec<(usize, usize)>, top: usize, bottom: usize) {
+    let (mut first, mut last) = (top, bottom);
+    touched.retain(|&(a, b)| {
+        let joins = a <= last + 1 && first <= b + 1;
+        if joins {
+            (first, last) = (first.min(a), last.max(b));
+        }
+        !joins
+    });
+    touched.push((first, last));
+    if touched.len() > MAX_TOUCHED_PARTS {
+        let (first, last) = touched.iter().fold((usize::MAX, 0), |(f, l), &(a, b)| (f.min(a), l.max(b)));
+        *touched = vec![(first, last)];
+    }
+}
+
+const MAX_TOUCHED_PARTS: usize = 256;
+
 /// `edits` (UTF-16 positions in the current text) as one undo step; the carets keep their place in the text.
 fn apply_text_edits(
     state: &mut EditorState,
@@ -3626,8 +3660,12 @@ mod format_tests {
 }
 
 enum DocOp {
-    /// The path, and whether it is a recovered file that no longer exists.
-    Open(PathBuf, bool, futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>),
+    /// The path, and for a recovered file that no longer exists the permission bits it had (`Some(None)`: unknown).
+    Open(
+        PathBuf,
+        Option<Option<u32>>,
+        futures::channel::oneshot::Sender<ide_core::IdeResult<(DocumentInfo, bool, Library)>>,
+    ),
     Close(DocId),
 }
 
@@ -3905,10 +3943,10 @@ impl EditorArea {
                 match op {
                     DocOp::Open(path, missing, reply) => {
                         let uri = path.to_string_lossy().into_owned();
-                        let opened = if missing {
+                        let opened = if let Some(mode) = missing {
                             match host.project(&w) {
                                 Ok(project) => host
-                                    .blocking(move || project.documents.open_missing(&path))
+                                    .blocking(move || project.documents.open_missing(&path, mode))
                                     .await
                                     .map(|info| (info, false, Library::default())),
                                 Err(e) => Err(e),
@@ -4188,6 +4226,12 @@ impl EditorArea {
         self.tabs.iter().filter(|t| t.read(cx).is_dirty()).cloned().collect()
     }
 
+    /// What an operation saves before it runs ([`Self::save_all_then`]): the unsaved tabs except recovered text of a
+    /// file that no longer exists, which only the user's Save or Save As writes.
+    pub fn to_save(&self, cx: &App) -> Vec<Entity<DocView>> {
+        self.tabs.iter().filter(|t| t.read(cx).is_dirty() && !t.read(cx).gone).cloned().collect()
+    }
+
     pub fn dirty_notebooks(&self, cx: &App) -> Vec<Entity<crate::notebook::NotebookView>> {
         let notebooks = self.groups.iter().flat_map(|g| &g.extras).filter_map(|x| x.view.clone().downcast().ok());
         notebooks.filter(|n: &Entity<crate::notebook::NotebookView>| n.read(cx).is_dirty(cx)).collect()
@@ -4330,7 +4374,7 @@ impl EditorArea {
                 ok &= save.await;
             }
             if ok {
-                this.update_in(cx, |a, window, cx| match a.dirty(cx).is_empty() {
+                this.update_in(cx, |a, window, cx| match a.to_save(cx).is_empty() {
                     true => window.defer(cx, then),
                     false => a.save_all_then(then, cx),
                 })
@@ -4681,7 +4725,7 @@ impl EditorArea {
             return self.changed(cx);
         }
         let (reply, answer) = futures::channel::oneshot::channel();
-        let missing = self.recovered.contains_key(&path) && !path.exists();
+        let missing = self.recovered.get(&path).filter(|_| !path.exists()).map(|found| found.entry.mode);
         self.docs.push(DocOp::Open(path.clone(), missing, reply));
         cx.spawn_in(window, async move |this, cx| {
             let opened = answer.await.unwrap_or_else(|_| Err(ide_core::IdeError::cancelled()));
@@ -4900,7 +4944,7 @@ impl EditorArea {
         for view in ready {
             self.remove(&view, window, cx);
         }
-        if self.dirty(cx).is_empty()
+        if self.to_save(cx).is_empty()
             && let Some(then) = self.when_clean.take()
         {
             window.defer(cx, then);
@@ -4914,8 +4958,9 @@ impl EditorArea {
         }
     }
 
+    /// The automatic saves (leaving the window, starting a debug session): [`Self::to_save`].
     pub fn save_all(&mut self, cx: &mut Context<Self>) {
-        for view in self.dirty(cx) {
+        for view in self.to_save(cx) {
             view.update(cx, |v, cx| v.save(cx));
         }
     }
@@ -5112,6 +5157,7 @@ impl EditorArea {
     }
 
     /// Saves every unsaved tab, then runs `then`; nothing runs when a save fails.
+    /// Saves [`Self::to_save`], then runs `then`; callers run it at once when there is nothing to save.
     pub fn save_all_then(&mut self, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut Context<Self>) {
         self.when_clean = Some(Box::new(then));
         self.save_all(cx);
@@ -6289,5 +6335,19 @@ mod cmd_ids {
                 panic!("{other} and {name} share command id {value}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::{touch, MAX_TOUCHED_PARTS};
+
+    #[test]
+    fn many_apart_parts_collapse_into_one_span() {
+        let mut touched = Vec::new();
+        for i in 0..=MAX_TOUCHED_PARTS {
+            touch(&mut touched, i * 10, i * 10);
+        }
+        assert_eq!(touched, vec![(0, MAX_TOUCHED_PARTS * 10)]);
     }
 }

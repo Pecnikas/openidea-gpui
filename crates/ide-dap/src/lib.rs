@@ -1977,7 +1977,18 @@ impl DebugManager {
     }
 
     pub async fn stack_trace(&self, s: DebugSessionId, thread_id: i64) -> IdeResult<Vec<StackFrame>> {
+        self.stack_trace_levels(s, thread_id, None).await
+    }
+
+    /// [`Self::stack_trace`] with at most `levels` frames from the top (all of them, up to a limit, for `None`).
+    pub async fn stack_trace_levels(
+        &self,
+        s: DebugSessionId,
+        thread_id: i64,
+        levels: Option<u64>,
+    ) -> IdeResult<Vec<StackFrame>> {
         const MAX_FRAMES: u64 = 400;
+        let most = levels.unwrap_or(MAX_FRAMES).clamp(1, MAX_FRAMES);
         let session = self.session(s)?;
         session.check_thread(thread_id)?;
         let request = |start: u64, levels: u64| {
@@ -1991,7 +2002,7 @@ impl DebugManager {
             Some(Value::Array(frames)) => frames,
             _ => Vec::new(),
         };
-        let raw = match request(0, MAX_FRAMES).await {
+        let raw = match request(0, most).await {
             Ok(body) => frames_of(body),
             // java-debug fails the whole request when one frame's source lookup throws (on Windows,
             // a CGLIB proxy's `<generated>` source against `sourcePaths`): the frames come one at a
@@ -1999,7 +2010,7 @@ impl DebugManager {
             // ponytail: one request per frame; page around the failing ones if deep stacks get slow.
             Err(first @ DapError::Failed { .. }) => {
                 let Ok(top) = request(0, 1).await else { return Err(first.into()) };
-                let total = top.get("totalFrames").and_then(Value::as_u64).unwrap_or(MAX_FRAMES).min(MAX_FRAMES);
+                let total = top.get("totalFrames").and_then(Value::as_u64).unwrap_or(most).min(most);
                 let mut raw = frames_of(top);
                 for start in 1..total {
                     if let Ok(body) = request(start, 1).await {

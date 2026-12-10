@@ -515,7 +515,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::viewopts::DecreaseFontSize>("View", "editor.decreaseFontSize", "Decrease Font Size"),
         a::<crate::viewopts::ZoomIdeIn>("View", "view.zoomIn", "Zoom IDE In"),
         a::<crate::viewopts::ZoomIdeOut>("View", "view.zoomOut", "Zoom IDE Out"),
-        a::<crate::viewopts::ZoomIdeReset>("View", "view.zoomReset", "Reset IDE Zoom"),
+        a::<crate::viewopts::ZoomIdeReset>("View", "view.resetZoom", "Reset IDE Zoom"),
         a::<RunSelected>("Run", "run.run", "Run"),
         a::<RunContext>("Run", "run.runContext", "Run Context Configuration"),
         a::<DebugContext>("Run", "run.debugContext", "Debug Context Configuration"),

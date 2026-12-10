@@ -7,7 +7,7 @@ mod build;
 pub mod cmake;
 mod code_style;
 mod editor;
-mod files;
+pub mod files;
 mod go;
 mod java;
 mod rust;

@@ -366,7 +366,7 @@ impl RemotePlugins {
                 continue;
             }
             // The desktop asked the user, change of signer included.
-            let consent = Consent { optional: pkg.granted.clone(), signer_change: true };
+            let consent = Consent { optional: pkg.granted.clone(), signer_change: true, package: None };
             if self.current_digest(&pkg.id).as_deref() == Some(pkg.digest.as_str()) {
                 if let Err(e) = self.follow_grants(&pkg, &consent) {
                     report.failed.push(format!("{}: {e}", pkg.id));

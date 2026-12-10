@@ -35,6 +35,12 @@ pub trait InputHighlighter {
         false
     }
 
+    /// OpenIDEA: whether the `<` or `>` at byte `offset` delimits type arguments or parameters (generics,
+    /// templates) or a markup tag, as the syntax tree says; a comparison or a shift is not.
+    fn is_angle_delimiter(&self, _offset: usize) -> bool {
+        false
+    }
+
     /// OpenIDEA: the names of the opening and the closing tag (HTML, JSX) the byte range `at` touches.
     fn tag_names_at(&self, _at: std::ops::Range<usize>) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
         None

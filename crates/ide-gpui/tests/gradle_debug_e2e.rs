@@ -338,7 +338,7 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
             );
             break;
         };
-        let frames = ops::debug::debug_stack_trace(&host, session, thread).await.unwrap();
+        let frames = ops::debug::debug_stack_trace(&host, session, thread, None).await.unwrap();
         let top = &frames[0];
         // host lines are 0-based: Main.kt:8 and LedgerPaymentGateway.java:12 are lines 9 and 13 in an editor
         let at = format!("{}:{}", top.path.as_ref().map(|p| p.0.display().to_string()).unwrap_or_default(), top.line);

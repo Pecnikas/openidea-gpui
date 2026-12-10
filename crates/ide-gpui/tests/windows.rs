@@ -625,3 +625,17 @@ fn a_second_launch_opens_its_folder_as_a_window_and_its_file_in_the_window_that_
     assert_eq!(tabs(&pb), Some(0));
     forwarded(cx, vec![pb.clone()], 2, 1);
 }
+
+#[gpui_kit::test]
+fn a_second_launch_puts_a_file_in_the_folder_asked_for_with_it_not_the_window_around_it(cx: &mut TestAppContext) {
+    let (_dir, pa, _pb) = setup(cx);
+    let sub = pa.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("a.txt"), "a\n").unwrap();
+    cx.update(|cx| ide_gpui::commands::open_arguments(vec![pa.clone()], cx));
+    forwarded(cx, vec![], 1, 0);
+    let shown = forwarded(cx, vec![sub.clone(), sub.join("a.txt")], 2, 1);
+    let tabs = |root: &Path| shown.iter().find(|s| s.0 == root).map(|s| s.1);
+    assert_eq!(tabs(&sub), Some(1), "the file opens in the window of the folder asked for: {shown:?}");
+    assert_eq!(tabs(&pa), Some(0), "{shown:?}");
+}

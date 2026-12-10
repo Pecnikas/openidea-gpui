@@ -2628,6 +2628,24 @@ async fn kotlin_official_release_ten_no_delay_runs() {
 }
 
 #[tokio::test]
+async fn a_stack_trace_with_levels_asks_the_adapter_for_that_many_frames() {
+    let h = harness(Script::default());
+    let id = h.start(config()).await.unwrap();
+    h.wait_event(|e| matches!(e, DebugEvent::Stopped { .. })).await;
+    h.manager.stack_trace_levels(id, 1, Some(8)).await.unwrap();
+    h.manager.stack_trace(id, 1).await.unwrap();
+    let levels: Vec<Option<u64>> = h
+        .log
+        .lock()
+        .iter()
+        .filter(|m| m["command"] == "stackTrace")
+        .map(|m| m["arguments"]["levels"].as_u64())
+        .collect();
+    assert_eq!(levels, [Some(8), Some(400)]);
+    h.manager.stop(id).await.unwrap();
+}
+
+#[tokio::test]
 async fn stack_trace_leaves_out_a_frame_the_adapter_cannot_describe() {
     let h = harness(Script { failing_frame: Some(1), ..Script::default() });
     let id = h.start(config()).await.unwrap();
