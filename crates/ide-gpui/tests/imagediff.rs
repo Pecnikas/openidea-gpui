@@ -85,8 +85,19 @@ fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git)
     rig.until(what, |cx| git.read_with(cx, |g, _| g.busy.is_none() && done(g)));
 }
 
+/// The backend's git reads no global or system configuration, as `git_cli` does not: a developer's own settings
+/// must not change what the tests see.
+fn isolate_git_config() {
+    // SAFETY: every test of this binary sets the same values.
+    unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+    }
+}
+
 /// A trusted repository with `logo.png` (red, 200 × 100) committed.
 fn repo(rig: &mut Rig) -> (Entity<Git>, PathBuf) {
+    isolate_git_config();
     rig.trust();
     let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
     wait(rig, &git, "the repository state", |g| g.repo == RepoState::NotRepo);
@@ -111,7 +122,11 @@ fn refresh(rig: &mut Rig, git: &Entity<Git>) {
 /// Opens the diff of the change of `path` and waits for its pictures.
 fn open(rig: &mut Rig, git: &Entity<Git>, path: &Path, changes: usize) -> (Entity<DiffTab>, Entity<ImageDiff>) {
     refresh(rig, git);
-    wait(rig, git, "the change", |g| g.changes.len() == changes);
+    // The change of `path` itself: the list before the refresh may have as many changes, of other files.
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    wait(rig, git, "the change", |g| {
+        g.changes.len() == changes && g.changes.iter().any(|c| c.rel_path.ends_with(name.as_str()))
+    });
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.open_diff(path.to_path_buf(), cx)));
     let tab = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().expect("a diff tab").0);
     pictures(rig, tab)

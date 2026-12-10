@@ -70,12 +70,36 @@ fn line_counts(segments: &[Segment]) -> Vec<(u32, u64)> {
     out
 }
 
+/// The highest line a segment may name: past it, the report is malformed.
+const MAX_LINE: u32 = 10_000_000;
+/// How many lines all of a report's segment spans may cover together.
+const MAX_SPANNED: u64 = 50_000_000;
+
 /// Parses `text`, keeping the files `keep` maps to a path of the project.
 pub(crate) fn parse(text: &str, keep: impl Fn(&Path) -> Option<PathBuf>) -> Result<Accumulator, serde_json::Error> {
     let export: Export = serde_json::from_str(text)?;
+    let files: Vec<(PathBuf, File)> = export
+        .data
+        .into_iter()
+        .flat_map(|d| d.files)
+        .filter_map(|f| Some((keep(Path::new(&f.filename))?, f)))
+        .collect();
+    // Checked before any line is expanded: a malformed report must not allocate a hit per line it names.
+    let mut spanned = 0u64;
+    for (_, file) in &files {
+        if file.segments.iter().any(|s| s.0 == 0 || s.0 > MAX_LINE) {
+            return Err(serde::de::Error::custom(format!("{}: a segment's line is out of range", file.filename)));
+        }
+        let lines = file.segments.iter().map(|s| s.0);
+        if let (Some(first), Some(last)) = (lines.clone().min(), lines.max()) {
+            spanned += u64::from(last - first) + 1;
+        }
+    }
+    if spanned > MAX_SPANNED {
+        return Err(serde::de::Error::custom("the report's segments span too many lines"));
+    }
     let mut acc = Accumulator::default();
-    for mut file in export.data.into_iter().flat_map(|d| d.files) {
-        let Some(path) = keep(Path::new(&file.filename)) else { continue };
+    for (path, mut file) in files {
         acc.file(&path);
         file.segments.sort_by_key(|s| (s.0, s.1));
         for (line, count) in line_counts(&file.segments) {
@@ -135,5 +159,22 @@ mod tests {
         let lines: Vec<(u32, u32)> = a.lines.iter().map(|l| (l.line, l.hits)).collect();
         assert_eq!(lines, [(1, 2), (2, 2), (3, 2)]);
         assert_eq!((a.branches_total, a.branches_covered), (2, 1));
+    }
+
+    #[test]
+    fn out_of_range_lines_are_rejected_before_they_are_expanded() {
+        let report = |segments: &str| {
+            format!(r#"{{"data": [{{"files": [{{"filename": "/p/a.swift", "segments": {segments}}}]}}]}}"#)
+        };
+        let keep = |p: &Path| Some(p.to_path_buf());
+        let far = report("[[1, 1, 1, true, true, false], [4000000000, 1, 0, false, false, false]]");
+        assert!(parse(&far, keep).is_err());
+        let zero = report("[[0, 1, 1, true, true, false]]");
+        assert!(parse(&zero, keep).is_err());
+        let many: Vec<String> = (0..10)
+            .map(|i| format!(r#"{{"filename": "/p/{i}.swift", "segments": [[1, 1, 1, true, true, false], [9000000, 1, 0, false, false, false]]}}"#))
+            .collect();
+        let many = format!(r#"{{"data": [{{"files": [{}]}}]}}"#, many.join(","));
+        assert!(parse(&many, keep).is_err(), "a budget for the whole report");
     }
 }

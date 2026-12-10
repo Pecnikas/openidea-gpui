@@ -102,8 +102,16 @@ pub enum CoverageReportSpec {
     /// An Xcode result bundle, read with `xcrun xccov`; only files under `root` are kept.
     Xccov { bundle: IpcPath, root: IpcPath },
     /// An llvm-cov JSON export (SwiftPM's `--show-codecov-path`); only files under `root` and
-    /// outside `exclude` (test targets) are kept.
-    LlvmCov { runner: String, path: IpcPath, root: IpcPath, exclude: Vec<IpcPath> },
+    /// outside `exclude` (test targets) are kept. `previous` is when the export there before the run was written
+    /// (nanoseconds since the epoch): a report no newer than that is the previous run's, not this one's.
+    LlvmCov {
+        runner: String,
+        path: IpcPath,
+        root: IpcPath,
+        exclude: Vec<IpcPath>,
+        #[serde(default)]
+        previous: Option<u64>,
+    },
 }
 
 /// A command line that installs a missing tool (run in the Run tool window).
@@ -244,7 +252,13 @@ pub fn collect(spec: &CoverageReportSpec) -> IdeResult<CoverageSuite> {
             let text = read_report(lcov)?;
             Ok(lcov::parse(&text, cwd).finish(runner))
         }
-        CoverageReportSpec::LlvmCov { runner, path, root, exclude } => {
+        CoverageReportSpec::LlvmCov { runner, path, root, exclude, previous } => {
+            if previous.is_some() && modified(path) == *previous {
+                return Err(IdeError::not_found(format!(
+                    "the run wrote no new coverage report ({} is the previous run's)",
+                    path.display()
+                )));
+            }
             let text = read_report(path)?;
             let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
             let real_exclude: Vec<PathBuf> = exclude.iter().filter_map(|e| e.canonicalize().ok()).collect();
@@ -266,6 +280,12 @@ pub fn collect(spec: &CoverageReportSpec) -> IdeResult<CoverageSuite> {
                 .finish("xccov"))
         }
     }
+}
+
+/// When the file at `path` was last written, in nanoseconds since the epoch.
+pub fn modified(path: &Path) -> Option<u64> {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    at.duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| u64::try_from(d.as_nanos()).ok())
 }
 
 /// Whether `p` (named through `root`) is under an excluded folder, named through the root or through its real path.

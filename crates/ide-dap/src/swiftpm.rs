@@ -3,6 +3,8 @@
 //! The run configuration's before launch task has built the product; this asks
 //! `swift build <buildArgs> --show-bin-path` where it went (`.build/<triple>/<configuration>`,
 //! or wherever `--scratch-path` / `--build-path` put it) and launches it from there.
+//! With `"argument": "<placeholder>"` the built product (a test bundle that `xctest` loads) replaces that
+//! placeholder in `args` instead.
 
 use crate::adapter::find_binary;
 use ide_core::{IdeError, IdeResult};
@@ -48,8 +50,24 @@ pub async fn program(cwd: &Path, swiftpm: &Value, cancel: &ide_core::Cancellatio
     if dir.is_empty() {
         return Err(IdeError::invalid("swift build --show-bin-path printed no path"));
     }
-    let exe = if cfg!(windows) { format!("{product}.exe") } else { product.to_owned() };
+    let exe =
+        if cfg!(windows) && swiftpm.get("argument").is_none() { format!("{product}.exe") } else { product.to_owned() };
     Ok(cwd.join(dir).join(exe))
+}
+
+/// Puts the built product into the launch arguments: as the program, or in place of `swiftpm.argument` in `args`.
+pub fn apply(arguments: &mut Value, swiftpm: &Value, built: &Path) {
+    let built = built.to_string_lossy();
+    match swiftpm.get("argument").and_then(Value::as_str) {
+        Some(placeholder) => {
+            for a in arguments.get_mut("args").and_then(Value::as_array_mut).into_iter().flatten() {
+                if a.as_str() == Some(placeholder) {
+                    *a = Value::from(built.as_ref());
+                }
+            }
+        }
+        None => arguments["program"] = Value::from(built.as_ref()),
+    }
 }
 
 #[cfg(test)]
@@ -64,5 +82,19 @@ mod tests {
             bin_path_args(&json!({"product": "greet", "buildArgs": ["-c", "release"]})),
             ["build", "-c", "release", "--show-bin-path"]
         );
+    }
+
+    #[test]
+    fn a_test_bundle_goes_where_its_placeholder_is() {
+        let built = Path::new("/p/.b/release/PPackageTests.xctest");
+        let mut arguments = json!({"program": "/usr/bin/xctest", "args": ["-XCTest", "M.C/t", "${bundle}"]});
+        apply(&mut arguments, &json!({"product": "PPackageTests.xctest", "argument": "${bundle}"}), built);
+        assert_eq!(
+            arguments,
+            json!({"program": "/usr/bin/xctest", "args": ["-XCTest", "M.C/t", "/p/.b/release/PPackageTests.xctest"]})
+        );
+        let mut arguments = json!({"program": "swift"});
+        apply(&mut arguments, &json!({"product": "greet"}), Path::new("/p/greet"));
+        assert_eq!(arguments["program"], "/p/greet");
     }
 }

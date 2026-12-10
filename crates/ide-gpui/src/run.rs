@@ -76,7 +76,7 @@ struct RunTab {
 }
 
 /// Called when a before launch step or a launch is over: whether it succeeded.
-type Done = Box<dyn FnOnce(&mut Run, bool, &mut Context<Run>)>;
+pub type Done = Box<dyn FnOnce(&mut Run, bool, &mut Context<Run>)>;
 
 /// How a run started with [`Run::start_then`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1192,9 +1192,10 @@ impl Run {
         job.fail(self, text, cx);
     }
 
-    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`).
-    pub fn debug_after_steps(&mut self, config: RunConfig, cx: &mut Context<Self>) {
-        self.start_job(config, Job { debug: true, ..Job::default() }, cx);
+    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`);
+    /// `done` learns whether the steps succeeded.
+    pub fn debug_after_steps(&mut self, config: RunConfig, done: Done, cx: &mut Context<Self>) {
+        self.start_job(config, Job { debug: true, done: Some(done), ..Job::default() }, cx);
     }
 
     fn proceed(&mut self, mut config: RunConfig, job: Job, cx: &mut Context<Self>) {
@@ -1348,10 +1349,9 @@ impl Run {
             self.reporting.push((serial, started));
         }
         let tests = testtree::recognised(&config).then(|| {
-            let (feed, wake) = testtree::Shared::new(&config);
             // The paths of the results are relative to the folder the run works in.
             let cwd = testtree::run_dir(config.cwd.as_deref(), root.as_deref());
-            feed.lock().unwrap().set_cwd(cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default());
+            let (feed, wake) = testtree::Shared::in_dir(&config, cwd.as_deref());
             let panel = cx.new(|cx| TestPanel::new(feed.clone(), wake, cx));
             let rerun_of = config.clone();
             let sub = cx.subscribe(&panel, move |this, panel, event: &TestEvt, cx| match event {
@@ -1436,7 +1436,8 @@ impl Run {
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
-                    feed.lock().unwrap().push(text);
+                    let stderr = matches!(chunk, OutputChunk::Stderr { .. });
+                    feed.lock().unwrap().push_from(stderr, text);
                 }
                 // The sanitizers write to stderr; a terminal merges the streams.
                 let report_text = match &chunk {

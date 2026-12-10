@@ -376,6 +376,8 @@ pub struct Debugger {
     key: Option<(PathBuf, bool)>,
     /// A start is on its way: another press does nothing.
     starting: bool,
+    /// The before launch steps of a start are running: another press does not run them again.
+    steps_running: bool,
     /// A tab of the Debug window somebody asked for; the panel takes it on its next frame.
     tab_request: Option<DebugTab>,
     /// The result tree of the Evaluate dialog.
@@ -507,6 +509,7 @@ impl Debugger {
             store,
             key: None,
             starting: false,
+            steps_running: false,
             report: None,
             tab_request: None,
             eval: None,
@@ -2128,7 +2131,7 @@ impl Debugger {
 
     /// Debugs `config` as the Debug action would, and tells `report` the session it started or why it did not.
     pub fn start_reporting(&mut self, config: ide_run::RunConfig, report: DebugReport, cx: &mut Context<Self>) {
-        if self.starting {
+        if self.starting || self.steps_running {
             return report(Err("A debug session is already starting".to_owned()), cx);
         }
         self.report = Some(report);
@@ -2147,8 +2150,11 @@ impl Debugger {
 
     /// `check`: a native program that is still running is found first, since the build would rewrite its binary.
     fn start_checked(&mut self, config: Option<ide_run::RunConfig>, check: bool, steps_done: bool, cx: &mut Context<Self>) {
-        if self.starting {
+        if self.starting || (self.steps_running && !steps_done) {
             return;
+        }
+        if steps_done {
+            self.steps_running = false;
         }
         let Some(workspace) = self.workspace.clone() else { return };
         self.message = None;
@@ -2187,7 +2193,18 @@ impl Debugger {
                 self.stop_session(id, cx);
             }
             // The steps run first (a build, another configuration); the session starts when they succeed.
-            return run.update(cx, |r, cx| r.debug_after_steps(config, cx));
+            // Until they end (or are dropped unfinished), another press does not run them again.
+            self.steps_running = true;
+            let (ended, end) = futures::channel::oneshot::channel::<bool>();
+            cx.spawn(async move |this, cx| {
+                end.await.ok();
+                this.update(cx, |d, _| d.steps_running = false).ok();
+            })
+            .detach();
+            let done = Box::new(move |_: &mut crate::run::Run, ok: bool, _: &mut Context<crate::run::Run>| {
+                ended.send(ok).ok();
+            });
+            return run.update(cx, |r, cx| r.debug_after_steps(config, done, cx));
         }
         if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);

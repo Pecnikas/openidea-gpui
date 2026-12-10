@@ -58,10 +58,15 @@ fn word_at(s: &str, word: &str) -> Option<usize> {
     })
 }
 
-fn ident(rest: &str) -> Option<&str> {
-    let rest = rest.trim_start().trim_start_matches('`');
+/// The identifier at the start of `rest` and what follows it; an escaped one (`` `default` ``) without its backticks.
+fn ident(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.trim_start();
+    if let Some(escaped) = rest.strip_prefix('`') {
+        let end = escaped.find('`')?;
+        return (end > 0).then(|| (&escaped[..end], &escaped[end + 1..]));
+    }
     let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
-    (end > 0).then(|| &rest[..end])
+    (end > 0).then(|| (&rest[..end], &rest[end..]))
 }
 
 /// A type declaration on the line: (keyword, name, what follows the name).
@@ -69,12 +74,11 @@ fn type_decl(line: &str) -> Option<(&'static str, String, String)> {
     for kw in ["class", "struct", "actor", "enum", "extension"] {
         let Some(i) = word_at(line, kw) else { continue };
         let rest = &line[i + kw.len()..];
-        let Some(name) = ident(rest) else { continue };
+        let Some((name, after)) = ident(rest) else { continue };
         if matches!(name, "func" | "var" | "let" | "subscript") {
             continue;
         }
-        let after = rest.trim_start().trim_start_matches('`')[name.len()..].to_owned();
-        return Some((kw, name.to_owned(), after));
+        return Some((kw, name.to_owned(), after.to_owned()));
     }
     None
 }
@@ -137,9 +141,8 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
             suite_attr = true;
         }
         let func = word_at(&line, "func").and_then(|i| {
-            let rest = &line[i + 4..];
-            let name = ident(rest)?;
-            let after = rest.trim_start().trim_start_matches('`')[name.len()..].trim_start();
+            let (name, after) = ident(&line[i + 4..])?;
+            let after = after.trim_start();
             after.starts_with('(').then(|| (name.to_owned(), after.starts_with("()") || after.starts_with("( )")))
         });
         if let Some((kw, name, after)) = type_decl(&line).filter(|_| func.is_none() || !line.contains("func ")) {
@@ -182,11 +185,11 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
     out
 }
 
-/// The `swift test --filter` expression of a test or suite path: a regular expression over
-/// `Module.Type/test()` (XCTest on Linux: `Type/test`), anchored at the dot after the module.
-pub fn filter(path: &[String]) -> String {
+/// The `swift test --filter` expression of a test or suite path in the test target `module`: a regular expression
+/// over `Module.Type/test()`, from the start of the module's name to the end of the last name.
+pub fn filter(module: &str, path: &[String]) -> String {
     let parts: Vec<String> = path.iter().map(|p| regex::escape(p.trim_end_matches("()"))).collect();
-    format!(r"\.{}\b", parts.join("/"))
+    format!(r"(?:^|[^\w.]){}\.{}(?:[^\w]|$)", regex::escape(module), parts.join("/"))
 }
 
 /// The executable products of a manifest whose targets include `target`; a target no product names
@@ -248,7 +251,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
             }
             (
                 format!("Test {}", target.name),
-                vec!["test".to_owned(), "--filter".to_owned(), filter(&target.path)],
+                vec!["test".to_owned(), "--filter".to_owned(), filter(&module, &target.path)],
                 true,
                 format!("swiftpm:gutter:test:{package}:{module}.{}", target.path.join("/")),
             )
@@ -394,11 +397,18 @@ fn filters(args: &[String]) -> Vec<String> {
     out
 }
 
-/// The launch that debugs the tests of a `swift test` configuration in `cwd` (its package folder).
-/// Linux and Windows: the test executable `<Package>PackageTests.xctest`, where the host finds it with
-/// `swift build --show-bin-path`, given an XCTest selection or Swift Testing's options. macOS: the bundle
-/// is loaded by `xcrun xctest` (XCTest) or `swiftpm-testing-helper` (Swift Testing).
+/// Where the test bundle goes in a macOS launch: the host puts the bundle `swift build --show-bin-path` names there.
+const BUNDLE_ARG: &str = "${swiftpm.product}";
+
+/// The launch that debugs the tests of a `swift test` configuration in `cwd` (its package folder): the test
+/// executable (Linux, Windows) or bundle (macOS) `<Package>PackageTests.xctest`, where the host finds it with
+/// `swift build --show-bin-path` and the configuration's build options, given an XCTest selection or Swift Testing's
+/// options. macOS: the bundle is loaded by `xcrun xctest` (XCTest) or `swiftpm-testing-helper` (Swift Testing).
 pub fn test_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> Result<ide_dap::LaunchConfig, String> {
+    test_launch_on(rc, cwd, adapter, cfg!(target_os = "macos"))
+}
+
+fn test_launch_on(rc: &RunConfig, cwd: &str, adapter: &str, macos: bool) -> Result<ide_dap::LaunchConfig, String> {
     let manifest = std::fs::read_to_string(Path::new(cwd).join("Package.swift"))
         .map_err(|_| format!("No Package.swift in {cwd}: the tests of '{}' cannot be found.", rc.name))?;
     let name = package_name(&manifest).ok_or("Package.swift names no package.")?;
@@ -419,21 +429,21 @@ pub fn test_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> Result<ide_dap::
     if adapter == "lldb-dap" {
         extra["env"] = serde_json::json!(env);
     }
-    let program = if cfg!(target_os = "macos") {
-        // The bundle at the default build path; `--scratch-path` builds are not followed here.
-        let config = build.iter().position(|a| a == "-c" || a == "--configuration").and_then(|i| build.get(i + 1));
-        let dir = format!("{cwd}/.build/{}", config.map_or("debug", String::as_str));
-        let bundle = format!("{dir}/{bundle}");
+    let program = if macos {
+        extra["swiftpm"] = serde_json::json!({ "product": bundle, "buildArgs": build, "argument": BUNDLE_ARG });
         if swift_testing {
-            args.splice(0..0, ["--test-bundle-path".to_owned(), bundle]);
+            args.splice(0..0, ["--test-bundle-path".to_owned(), BUNDLE_ARG.to_owned()]);
             // /usr/bin/swift is a shim; the helper sits beside the selected toolchain.
-            let swift = xcrun_find("swift").map(PathBuf::from).or_else(|| which("swift")).unwrap_or_else(|| PathBuf::from("/usr/bin/swift"));
+            let swift = xcrun_find("swift")
+                .map(PathBuf::from)
+                .or_else(|| which("swift"))
+                .unwrap_or_else(|| PathBuf::from("/usr/bin/swift"));
             let helper = swift.parent().unwrap_or(Path::new("/")).join("../libexec/swift/pm/swiftpm-testing-helper");
             helper.to_string_lossy().into_owned()
         } else {
             let selection = std::mem::take(&mut args);
             args = selection.into_iter().flat_map(|s| ["-XCTest".to_owned(), s]).collect();
-            args.push(bundle);
+            args.push(BUNDLE_ARG.to_owned());
             xcrun_find("xctest").unwrap_or_else(|| "xctest".into())
         }
     } else {
@@ -555,12 +565,38 @@ mod tests {
 
     #[test]
     fn filters_match_what_swift_test_names() {
-        let re = |p: &[&str]| regex::Regex::new(&filter(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>())).unwrap();
-        assert!(re(&["TallySuite", "addsPrices"]).is_match("TallyTests.TallySuite/addsPrices()"));
-        assert!(!re(&["TallySuite", "adds"]).is_match("TallyTests.TallySuite/addsPrices()"));
-        assert!(re(&["TallyXCTests", "testTotalAddsPrices"]).is_match("TallyTests.TallyXCTests/testTotalAddsPrices"));
-        assert!(re(&["TallySuite"]).is_match("TallyTests.TallySuite/singlePrice()"));
-        assert!(re(&["freeFunctionTest"]).is_match("TallyTests.freeFunctionTest()"));
+        let re = |m: &str, p: &[&str]| {
+            regex::Regex::new(&filter(m, &p.iter().map(|s| s.to_string()).collect::<Vec<_>>())).unwrap()
+        };
+        assert!(re("TallyTests", &["TallySuite", "addsPrices"]).is_match("TallyTests.TallySuite/addsPrices()"));
+        assert!(
+            re("TallyTests", &["TallySuite", "addsPrices"]).is_match("TallyTests.TallySuite/addsPrices()/A.swift:5:6")
+        );
+        assert!(!re("TallyTests", &["TallySuite", "adds"]).is_match("TallyTests.TallySuite/addsPrices()"));
+        let xc = re("TallyTests", &["TallyXCTests", "testTotalAddsPrices"]);
+        assert!(xc.is_match("TallyTests.TallyXCTests/testTotalAddsPrices"));
+        assert!(re("TallyTests", &["TallySuite"]).is_match("TallyTests.TallySuite/singlePrice()"));
+        assert!(re("TallyTests", &["freeFunctionTest"]).is_match("TallyTests.freeFunctionTest()"));
+    }
+
+    #[test]
+    fn a_gutter_filter_selects_its_own_test_module() {
+        let path = ["ParserTests".to_owned(), "testEmpty".to_owned()];
+        let core = regex::Regex::new(&filter("CoreTests", &path)).unwrap();
+        assert!(core.is_match("CoreTests.ParserTests/testEmpty"));
+        assert!(!core.is_match("UITests.ParserTests/testEmpty"));
+        assert!(!core.is_match("MyCoreTests.ParserTests/testEmpty"));
+        assert!(!core.is_match("CoreTests.ParserTests/testEmptyList"));
+    }
+
+    #[test]
+    fn a_backtick_named_test_function_gets_its_target() {
+        let text = "import Testing\n\nstruct `Edge cases` {\n    @Test func `default`() {}\n}\n";
+        let found = targets(text, "Tests/T/A.swift");
+        assert_eq!(
+            summary(&found),
+            [(2, Kind::Suite, "Edge cases".into()), (3, Kind::Test, "Edge cases/default".into())]
+        );
     }
 
     #[test]
@@ -577,7 +613,7 @@ mod tests {
         let found = targets("import XCTest\nfinal class ATests: XCTestCase {\n    func testA() {}\n}\n", rel);
         let c = config(&found[1], &dir.path().join(rel), rel).unwrap();
         assert_eq!((c.command.as_str(), c.kind.as_str(), c.is_test), ("swift", "swiftpm", true));
-        assert_eq!(c.args, ["test", "--filter", r"\.ATests/testA\b"]);
+        assert_eq!(c.args, ["test", "--filter", r"(?:^|[^\w.])AppTests\.ATests/testA(?:[^\w]|$)"]);
         assert_eq!(c.cwd.unwrap().0, pkg);
         let rel = "tools/pkg/Sources/App/main.swift";
         let main = targets("print(1)\n", rel);
@@ -613,7 +649,12 @@ mod tests {
         }
         let st = config_of("Tests/TallyTests/TallySwiftTests.swift", "addsPrices");
         let l = test_launch(&st, &cwd, "lldb-dap").unwrap();
-        let tail = ["--testing-library", "swift-testing", "--filter", r"\.TallySuite/addsPrices\b"];
+        let tail = [
+            "--testing-library",
+            "swift-testing",
+            "--filter",
+            r"(?:^|[^\w.])TallyTests\.TallySuite/addsPrices(?:[^\w]|$)",
+        ];
         assert_eq!(l.args[l.args.len() - 4..], tail);
         let mut release = st.clone();
         release.args.extend(["-c".to_owned(), "release".to_owned()]);
@@ -622,6 +663,43 @@ mod tests {
         spaced.args.extend(["--scratch-path".to_owned(), "/my dir/.b".to_owned()]);
         let spaced = for_debug(spaced);
         assert_eq!(spaced.extras.before_launch[0].target, "swift build --build-tests --scratch-path '/my dir/.b'");
+    }
+
+    #[test]
+    fn a_macos_test_launch_takes_the_bundle_from_the_build_the_prerequisite_made() {
+        let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app").canonicalize().unwrap();
+        let cwd = pkg.to_string_lossy();
+        let config_of = |rel: &str, name: &str| {
+            let file = pkg.join(rel);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let t = targets(&text, rel).into_iter().find(|t| t.path.last().is_some_and(|l| l == name)).unwrap();
+            let mut c = config(&t, &file, rel).unwrap();
+            c.args.extend(["--scratch-path", "/tmp/swift-build", "--configuration=release"].map(String::from));
+            c
+        };
+        let swiftpm = serde_json::json!({
+            "product": "TallyPackageTests.xctest",
+            "buildArgs": ["--scratch-path", "/tmp/swift-build", "--configuration=release"],
+            "argument": BUNDLE_ARG,
+        });
+        let xc = config_of("Tests/TallyTests/TallyXCTests.swift", "testTotalAddsPrices");
+        let l = test_launch_on(&xc, &cwd, "lldb-dap", true).unwrap();
+        assert_eq!(l.args, ["-XCTest", "TallyTests.TallyXCTests/testTotalAddsPrices", BUNDLE_ARG]);
+        let extra: serde_json::Value = serde_json::from_str(l.extra_json.as_deref().unwrap()).unwrap();
+        assert_eq!(extra["swiftpm"], swiftpm);
+        let st = config_of("Tests/TallyTests/TallySwiftTests.swift", "addsPrices");
+        let l = test_launch_on(&st, &cwd, "lldb-dap", true).unwrap();
+        assert_eq!(l.args[..2], ["--test-bundle-path", BUNDLE_ARG]);
+        let extra: serde_json::Value = serde_json::from_str(l.extra_json.as_deref().unwrap()).unwrap();
+        assert_eq!(extra["swiftpm"], swiftpm);
+        // The host puts the bundle where the build options put it.
+        let mut arguments = serde_json::json!({ "args": l.args });
+        ide_dap::swiftpm::apply(
+            &mut arguments,
+            &swiftpm,
+            Path::new("/tmp/swift-build/release/TallyPackageTests.xctest"),
+        );
+        assert_eq!(arguments["args"][1], "/tmp/swift-build/release/TallyPackageTests.xctest");
     }
 
     #[cfg(target_os = "macos")]

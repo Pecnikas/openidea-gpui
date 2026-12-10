@@ -520,8 +520,9 @@ fn swift(config: &RunConfig, dir: &Path) -> CoveragePrepared {
         Ok(_) => return unsupported("swift test did not name its coverage file."),
         Err(e) => return unsupported(format!("Cannot find where swift test writes coverage: {e}")),
     };
-    // A failed build leaves the previous run's export behind.
-    let _ = std::fs::remove_file(&report);
+    // A failed build leaves the previous run's export behind: it is told apart by its time, not deleted (the path
+    // comes from the command's output, which a wrapper may answer with any file).
+    let previous = crate::modified(&report);
     let exclude = swift_test_dirs(config, dir, &options).into_iter().map(Into::into).collect();
     let mut args = vec![s("test")];
     if !config.args.iter().any(|a| a == "--enable-code-coverage") {
@@ -533,6 +534,7 @@ fn swift(config: &RunConfig, dir: &Path) -> CoveragePrepared {
         path: report.into(),
         root: dir.to_path_buf().into(),
         exclude,
+        previous,
     };
     ready("swift test", config, config.command.clone(), args, report)
 }
@@ -578,6 +580,36 @@ mod tests {
             CoveragePrepared::Ready { launch, report, .. } => (launch, report),
             other => panic!("not ready: {other:?}"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn swift_coverage_keeps_the_file_the_command_names_and_rejects_it_unchanged() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let swift = dir.path().join("bin/swift");
+        std::fs::create_dir_all(swift.parent().unwrap()).unwrap();
+        std::fs::write(
+            &swift,
+            "#!/bin/sh\ncase \"$*\" in *--show-codecov-path*) echo \"$REPORT\";; *) exit 1;; esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&swift, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The previous run's export, or any file a wrapper names.
+        let named = dir.path().join("keep.json");
+        std::fs::write(&named, "{}").unwrap();
+        let mut config = cfg("swiftpm", &swift.to_string_lossy(), &["test"]);
+        config.env.insert("REPORT".into(), named.to_string_lossy().into_owned());
+        let prepared = prepare(dir.path(), &config, dir.path());
+        let (_, report) = launch(&prepared);
+        assert!(named.exists(), "prepare deleted the file the command named");
+        let err = crate::collect(report).unwrap_err();
+        assert!(err.message.contains("previous run"), "{}", err.message);
+        // A run that writes the report again is read.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&named, r#"{"data":[{"files":[]}],"type":"llvm.coverage.json.export","version":"2.0.1"}"#)
+            .unwrap();
+        assert!(crate::collect(report).is_ok());
     }
 
     #[test]

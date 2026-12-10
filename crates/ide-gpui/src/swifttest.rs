@@ -54,33 +54,74 @@ fn is_stream_record(v: &Value) -> bool {
     matches!(v["kind"].as_str(), Some("test" | "event")) && v.get("payload").is_some() && v["version"] == 0
 }
 
-/// Keeps the event stream out of the console: whole lines pass once they end, without their records.
+/// The longest unfinished record a consumer keeps; a longer one is dropped up to the end of its line.
+pub const MAX_RECORD: usize = 1 << 20;
+
+/// Where in `text` a record may begin: its first record, else an unfinished `{"kind":` at its end.
+fn record_start(text: &str) -> Option<usize> {
+    text.find(RECORD)
+        .or_else(|| (1..RECORD.len()).rev().find(|&k| text.ends_with(&RECORD[..k])).map(|k| text.len() - k))
+}
+
+/// Keeps the event stream out of the console. Text that cannot be part of a record passes at once, with its own
+/// line ends (a terminator's `\r` included); a line keeps only its text once it ends.
 #[derive(Default)]
 pub struct ConsoleFilter {
     pending: String,
+    /// Part of the current line has been shown.
+    shown: bool,
+    /// An oversized record is dropped until its line ends.
+    dropping: bool,
 }
 
 impl ConsoleFilter {
     pub fn filter(&mut self, text: &str) -> String {
-        self.pending.push_str(text);
-        let Some(end) = self.pending.rfind('\n') else { return String::new() };
-        let done: String = self.pending.drain(..=end).collect();
-        let mut out = String::with_capacity(done.len());
-        for line in done.split_inclusive('\n') {
-            let (records, text) = split_records(line.trim_end_matches(['\n', '\r']));
-            // A record's own line break leaves an empty line behind; a line that was only records goes.
-            if !records.is_empty() && text.trim().is_empty() {
+        let mut out = String::new();
+        let mut rest = text;
+        while !rest.is_empty() {
+            let line_end = rest.find('\n').map(|i| i + 1);
+            if self.dropping {
+                let Some(end) = line_end else { break };
+                self.dropping = false;
+                if std::mem::take(&mut self.shown) {
+                    out.push('\n');
+                }
+                rest = &rest[end..];
                 continue;
             }
-            out.push_str(&text);
-            out.push('\n');
+            let Some(end) = line_end else {
+                self.pending.push_str(rest);
+                break;
+            };
+            self.pending.push_str(&rest[..end]);
+            rest = &rest[end..];
+            let line = std::mem::take(&mut self.pending);
+            let body = line.trim_end_matches(['\n', '\r']);
+            let (records, text) = split_records(body);
+            // A record's own line break leaves an empty line behind; a line that was only records goes.
+            if std::mem::take(&mut self.shown) || records.is_empty() || !text.trim().is_empty() {
+                out.push_str(&text);
+                out.push_str(&line[body.len()..]);
+            }
+        }
+        if !self.dropping {
+            let hold = record_start(&self.pending).unwrap_or(self.pending.len());
+            if hold > 0 {
+                out.extend(self.pending.drain(..hold));
+                self.shown = true;
+            }
+            if self.pending.len() > MAX_RECORD {
+                self.pending = String::new();
+                self.dropping = true;
+            }
         }
         out
     }
 
     pub fn flush(&mut self) -> String {
         let rest = std::mem::take(&mut self.pending);
-        split_records(&rest).1
+        self.shown = false;
+        if std::mem::take(&mut self.dropping) { String::new() } else { split_records(&rest).1 }
     }
 }
 
@@ -102,6 +143,14 @@ pub fn test_path(id: &str) -> Vec<String> {
     }
     out.extend(parts[1..].iter().map(|p| (*p).to_owned()));
     out
+}
+
+/// The longest test ID, and the most `/` parts one has, that become tree rows: a longer one is malformed.
+const MAX_ID: usize = 4096;
+const MAX_ID_PARTS: usize = 64;
+
+fn valid_id(id: &str) -> bool {
+    id.len() <= MAX_ID && id.split('/').count() <= MAX_ID_PARTS
 }
 
 fn location(v: &Value) -> Option<FileTarget> {
@@ -209,7 +258,9 @@ impl TestParser {
             return vec![self.summary()];
         }
         // Suites finish through their tests; their own events only repeat them.
-        let Some(id) = p["testID"].as_str().filter(|id| !self.suites.contains(*id)) else { return Vec::new() };
+        let Some(id) = p["testID"].as_str().filter(|id| !self.suites.contains(*id) && valid_id(id)) else {
+            return Vec::new();
+        };
         let path = test_path(id);
         let mut out: Vec<Event> = Vec::new();
         let at = self.locations.get(id).cloned();
@@ -227,10 +278,14 @@ impl TestParser {
                 out.push(Event::Result { path, status: Status::Skipped, ms: None });
             }
             "issueRecorded" if p["issue"]["isKnown"] != true => {
-                self.failed.insert(id.to_owned());
-                // The failing line, ahead of the test's own declaration.
-                if let Some(target) = location(&p["issue"]["sourceLocation"]) {
-                    out.push(Event::Location { path: path.clone(), target });
+                // A warning (`Issue.record(_:severity: .warning)`) is reported, but the test still passes.
+                let issue = &p["issue"];
+                if issue["severity"] != "warning" && issue["isFailure"] != false {
+                    self.failed.insert(id.to_owned());
+                    // The failing line, ahead of the test's own declaration.
+                    if let Some(target) = location(&issue["sourceLocation"]) {
+                        out.push(Event::Location { path: path.clone(), target });
+                    }
                 }
                 for m in p["messages"].as_array().into_iter().flatten() {
                     if let Some(text) = m["text"].as_str() {
@@ -366,12 +421,14 @@ fn without_event_stream(args: &[String]) -> Vec<String> {
 }
 
 /// `swift test` arguments that run only `failed` tests: a `--filter` per test, a regular expression over
-/// `Module.Type/test()` (XCTest on Linux names no module), so the path's parts may be joined by either separator.
+/// `Module.Type/test(label:)` (XCTest on Linux names no module), so the path's parts may be joined by either
+/// separator. A Swift Testing function keeps its argument labels, which tell its overloads apart.
 pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
     let mut filters: Vec<String> = Vec::new();
     for p in failed {
-        let parts: Vec<String> = p.iter().map(|n| regex::escape(n.split('(').next().unwrap_or(n))).collect();
-        let f = format!(r"\b{}\b", parts.join("[./]"));
+        let parts: Vec<String> = p.iter().map(|n| regex::escape(n)).collect();
+        let end = if p.last().is_some_and(|n| n.ends_with(')')) { "(?:/|$)" } else { r"\b" };
+        let f = format!(r"\b{}{end}", parts.join("[./]"));
         if !filters.contains(&f) {
             filters.push(f);
         }
@@ -582,6 +639,78 @@ mod tests {
     }
 
     #[test]
+    fn the_console_keeps_line_ends_and_shows_progress_at_once() {
+        let mut filter = ConsoleFilter::default();
+        // An emulated terminal ends lines with `\r\n` and redraws progress with a lone `\r`.
+        assert_eq!(filter.filter("Building\r\n"), "Building\r\n");
+        assert_eq!(filter.filter("[1/9] Compiling\r"), "[1/9] Compiling\r");
+        assert_eq!(filter.filter("[2/9] Compil"), "[2/9] Compil");
+        let record = r#"{"kind":"event","payload":{"kind":"runStarted"},"version":0}"#;
+        assert_eq!(filter.filter(&format!("ing\r\n{record}\r\n")), "ing\r\n");
+        // An unfinished record start is held back; text before it is not.
+        assert_eq!(filter.filter("done {\"ki"), "done ");
+        assert_eq!(filter.filter("nd\":\"event\",\"payload\":{},\"version\":0}\r\n"), "\r\n");
+        assert_eq!(filter.filter("{\"ki"), "");
+        assert_eq!(filter.filter("t\": 1}\n"), "{\"kit\": 1}\n");
+    }
+
+    #[test]
+    fn output_without_line_ends_is_bounded_and_streamed() {
+        let mut filter = ConsoleFilter::default();
+        let chunk = "x".repeat(64 * 1024);
+        let mut shown = 0;
+        for _ in 0..64 {
+            shown += filter.filter(&chunk).len();
+        }
+        assert_eq!(shown, 64 * chunk.len(), "plain text passes before its line ends");
+        assert!(filter.pending.is_empty());
+        assert_eq!(filter.filter("\n"), "\n");
+        // An oversized record is dropped up to its line end, and what follows shows again.
+        let mut shown = filter.filter("{\"kind\":\"event\",\"payload\":\"");
+        for _ in 0..(MAX_RECORD / chunk.len() + 2) {
+            shown += &filter.filter(&chunk);
+            assert!(filter.pending.len() <= MAX_RECORD + chunk.len());
+        }
+        shown += &filter.filter("\"}\nnext\n");
+        assert_eq!(shown, "next\n");
+    }
+
+    #[test]
+    fn a_warning_issue_does_not_fail_its_test() {
+        let lines = [
+            r#"{"kind":"event","payload":{"kind":"testStarted","testID":"M.S/slow()/A.swift:3:4"},"version":0}"#,
+            r#"{"kind":"event","payload":{"kind":"issueRecorded","issue":{"isKnown":false,"severity":"warning","isFailure":false},"messages":[{"text":"slow response"}],"testID":"M.S/slow()/A.swift:3:4"},"version":0}"#,
+            r#"{"kind":"event","payload":{"kind":"testEnded","testID":"M.S/slow()/A.swift:3:4"},"version":0}"#,
+        ];
+        let all = events(&lines.join("\n"), None);
+        assert!(all.iter().any(|e| matches!(e, Event::Output { line, .. } if line == "slow response")));
+        let r = results(all);
+        assert_eq!(r.state_of(&path(&["M", "S", "slow()"])), Some(Status::Passed));
+        assert!(r.failed_paths().is_empty());
+    }
+
+    #[test]
+    fn a_test_id_with_too_many_parts_is_ignored() {
+        let deep = format!("M.S/{}f()/A.swift:1:1", "T/".repeat(100_000));
+        let line = format!(r#"{{"kind":"event","payload":{{"kind":"testStarted","testID":"{deep}"}},"version":0}}"#);
+        assert!(events(&line, None).is_empty());
+        let long = format!("M.S/{}()", "f".repeat(MAX_ID));
+        let line = format!(r#"{{"kind":"event","payload":{{"kind":"testStarted","testID":"{long}"}},"version":0}}"#);
+        assert!(events(&line, None).is_empty());
+    }
+
+    #[test]
+    fn rerun_failed_keeps_the_argument_labels_of_an_overload() {
+        let failed = [path(&["M", "S", "check(id:)"])];
+        let rerun = rerun_args(&["test".to_owned()], &failed.iter().collect::<Vec<_>>()).unwrap();
+        let re = regex::Regex::new(&rerun[2]).unwrap();
+        assert!(re.is_match("M.S/check(id:)"));
+        assert!(re.is_match("M.S/check(id:)/A.swift:3:4"));
+        assert!(!re.is_match("M.S/check(name:)"));
+        assert!(!re.is_match("M.S/check(id:other:)"));
+    }
+
+    #[test]
     fn a_class_two_targets_declare_is_left_without_a_module() {
         let tmp = tempfile::tempdir().unwrap();
         for (module, class) in [("ATests", "Same"), ("BTests", "Same"), ("BTests", "Own")] {
@@ -628,7 +757,7 @@ mod tests {
                 "-c",
                 "debug",
                 "--filter",
-                r"\bTallyTests[./]TallySuite[./]deliberatelyFails\b",
+                r"\bTallyTests[./]TallySuite[./]deliberatelyFails\(\)(?:/|$)",
                 "--filter",
                 r"\bTallyTests[./]TallyXCTests[./]testDeliberatelyFails\b"
             ]

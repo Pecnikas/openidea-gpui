@@ -2333,3 +2333,33 @@ fn the_value_tooltip_option_turns_the_hover_value_off(cx: &mut TestAppContext) {
     set(&mut rig, "debugger.valueTooltip", "false");
     assert!(!asks(&mut rig));
 }
+
+#[gpui_kit::test]
+fn debug_pressed_again_while_its_steps_run_does_not_run_them_twice(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    write_project(&rig);
+    let count = rig.project().join("steps.count");
+    let mut slow = config(&["run"]);
+    // The step fails, so no session starts; it only counts how often it ran.
+    slow.extras.before_launch = vec![ide_run::BeforeLaunchTask {
+        kind: "command".into(),
+        target: "echo x >> steps.count; sleep 1; exit 1".into(),
+        project_dir: None,
+    }];
+    let dbg = debugger(&mut rig);
+    let ran = |count: &Path| std::fs::read_to_string(count).unwrap_or_default().lines().count();
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(slow.clone()), cx)));
+    let c = count.clone();
+    rig.until("the step", move |_| ran(&c) == 1);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(slow.clone()), cx)));
+    let r: Entity<Run> = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    let step = format!("before-launch:{}:{}", slow.id, slow.extras.before_launch[0].target);
+    rig.until("the step's end", |cx| r.read_with(cx, |r, _| r.tab_count() > 0 && !r.is_running(&step)));
+    rig.cx.run_until_parked();
+    assert_eq!(ran(&count), 1, "the second press ran the step again");
+    // Once the steps have ended, Debug runs them again.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(slow.clone()), cx)));
+    let c = count.clone();
+    rig.until("the step again", move |_| ran(&c) == 2);
+}
