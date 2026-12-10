@@ -48,7 +48,7 @@ pub fn is_test_name(name: &str) -> bool {
     match e {
         "go" => stem.ends_with("_test"),
         "py" => stem.starts_with("test_") || stem.ends_with("_test") || stem == "conftest",
-        "rb" => stem.ends_with("_spec") || stem.ends_with("_test") || stem.starts_with("test_"),
+        "rb" => stem.ends_with("_spec") || stem.ends_with("_test") || (stem.starts_with("test_") && stem != "test_helper"),
         _ if JVM.contains(&e) => {
             upper_after_test(stem)
                 || ((stem.ends_with("Test") || stem.ends_with("Tests")) && stem != "Test" && stem != "Tests")
@@ -655,6 +655,8 @@ mod tests {
         assert!(is_test_name("OrderServiceTest.kt"));
         assert!(is_test_name("foo_test.go"));
         assert!(!is_test_name("Test.kt"));
+        assert!(is_test_name("test_book.rb"));
+        assert!(!is_test_name("test_helper.rb"));
         assert!(!is_test_name("Contest.kt"));
     }
 

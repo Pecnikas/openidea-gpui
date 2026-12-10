@@ -2298,16 +2298,16 @@ pub fn apply_to_run_configs(configs: &mut [RunConfig], root: &Path, s: &Settings
     apply_to_run_configs_in(configs, root, None, s)
 }
 
-/// [`apply_to_run_configs`] with an inherited fallback project: a workspace member
-/// (`root`) with no Python of its own (no interpreter setting, virtualenv or pin)
-/// runs on the primary project's (`fallback`) — the module SDK a member without its
-/// own inherits in IDEA. `None` keeps the configuration's own project.
 /// The bare launcher (`bundle`) a Ruby configuration's command was resolved from, kept so that applying settings again
 /// (at launch, after another Ruby was chosen) starts from it rather than from the Ruby chosen before.
 const DERIVED_RUBY_LAUNCHER: &str = "derivedRubyLauncher";
 /// The `PATH` applying settings gave a Ruby configuration, for the same reason.
 const DERIVED_RUBY_PATH: &str = "derivedRubyPath";
 
+/// [`apply_to_run_configs`] with an inherited fallback project: a workspace member
+/// (`root`) with no Python of its own (no interpreter setting, virtualenv or pin)
+/// runs on the primary project's (`fallback`) — the module SDK a member without its
+/// own inherits in IDEA. `None` keeps the configuration's own project.
 pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback: Option<&Path>, s: &Settings) {
     let inherited = fallback.filter(|f| *f != root);
     // An interpreter whose executable is gone is skipped (like PyCharm's "Invalid"

@@ -681,7 +681,7 @@ fn the_node_interpreter_is_chosen_from_the_detected_installs_and_npm_shows_the_f
     cx: &mut TestAppContext,
 ) {
     let Some(on_path) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|d| d.join("node"))
+        .map(|d| d.join(if cfg!(windows) { "node.exe" } else { "node" }))
         .find(|n| n.is_file())
     else {
         return eprintln!("skipped: no node on PATH");

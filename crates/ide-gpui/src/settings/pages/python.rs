@@ -46,12 +46,8 @@ pub(super) fn pages() -> Vec<PageSpec> {
             .keywords(&["interpreter paths", "sys.path", "hide interpreter", "add interpreter"])
             .project_scope()
             .section(Section::plain(vec![
-                Opt::list("languages.python.interpreters", "Added interpreters")
-                    .hint("Interpreters listed beside the detected ones (executable paths)."),
                 Opt::list("languages.python.hiddenInterpreters", "Hidden interpreters")
                     .hint("Detected interpreters that are not listed."),
-                Opt::toggle("languages.python.hideOtherProjectInterpreters", "Hide virtualenvs of other projects"),
-                Opt::toggle("languages.python.showInterpreterPaths", "Show interpreter paths"),
             ]))
             .section(Section::new(
                 "Interpreter Paths",

@@ -4,7 +4,7 @@
 //! ([`ReportParser`]).
 
 use crate::links::FileTarget;
-use crate::testtree::{Event, LineParser, Status};
+use crate::testtree::{ANSI, Event, LineParser, Status};
 use base64::Engine as _;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -193,18 +193,25 @@ impl LineParser for ReportParser {
         self.cwd = cwd.to_owned();
     }
 
+    fn feed_from(&mut self, stderr: bool, line: &str) -> Vec<Event> {
+        if stderr { Vec::new() } else { self.feed(line) }
+    }
+
     fn feed(&mut self, line: &str) -> Vec<Event> {
         let Some(at) = line.find(JEST_REPORT).or_else(|| line.find(VITEST_REPORT)) else { return Vec::new() };
-        let Ok(report) = serde_json::from_str::<Report>(&line[at..]) else { return Vec::new() };
+        let value = serde_json::Deserializer::from_str(&line[at..]).into_iter::<serde_json::Value>().next();
+        let Some(Ok(report)) = value.map(|v| v.and_then(serde_json::from_value::<Report>)) else { return Vec::new() };
         let mut events = Vec::new();
         for f in report.files {
             let file = self.relative(&f.name);
-            if f.tests.is_empty() && f.status == "failed" {
-                // The file failed to run (a syntax error, a failing import): it is the failed node.
+            // The file failed to run (a syntax error, a failing import), or a hook (`afterAll`) failed after its
+            // tests passed: it is the failed node.
+            let hook_failed = !f.message.is_empty() && !f.tests.iter().any(|t| t.status == "failed");
+            if f.status == "failed" && (f.tests.is_empty() || hook_failed) {
                 let path = vec![file.clone()];
                 events.push(Event::Result { path: path.clone(), status: Status::Failed, ms: None });
                 for text in f.message.lines() {
-                    events.push(Event::Output { path: path.clone(), line: text.to_owned() });
+                    events.push(Event::Output { path: path.clone(), line: ANSI.replace_all(text, "").into_owned() });
                 }
             }
             for t in f.tests {
@@ -227,7 +234,7 @@ impl LineParser for ReportParser {
                     events.push(Event::Location { path: path.clone(), target });
                 }
                 for text in t.failures.iter().flat_map(|m| m.lines()) {
-                    events.push(Event::Output { path: path.clone(), line: text.to_owned() });
+                    events.push(Event::Output { path: path.clone(), line: ANSI.replace_all(text, "").into_owned() });
                 }
             }
         }
@@ -350,6 +357,23 @@ mod tests {
                 format!("result {file} > later Skipped None"),
                 "result test/broken.test.js Failed None".into(),
                 "out test/broken.test.js: SyntaxError: Unexpected token".into(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_hook_fails_the_file_and_the_report_is_read_from_stdout_only() {
+        let line = r#"{"numFailedTestSuites":1,"testResults":[{"assertionResults":[{"ancestorTitles":[],"title":"ok","status":"passed","failureMessages":[]}],"message":"\u001b[31mError: afterAll boom\u001b[39m\n    at x","name":"/w/a.test.js","status":"failed"}]} trailing"#;
+        let mut parser = ReportParser::default();
+        parser.set_cwd("/w");
+        assert!(parser.feed_from(true, line).is_empty());
+        assert_eq!(
+            kinds(&parser.feed_from(false, line)),
+            [
+                "result a.test.js Failed None",
+                "out a.test.js: Error: afterAll boom",
+                "out a.test.js:     at x",
+                "result a.test.js > ok Passed None",
             ]
         );
     }

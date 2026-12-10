@@ -87,12 +87,14 @@ const ESLINT_FLAT: [&str; 6] = [
 const ESLINTRC: [&str; 6] =
     [".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml"];
 
-/// Whether the ESLint configuration nearest to `file` (up to `root`) is an eslintrc one, not a flat config.
+/// Whether the ESLint configuration nearest to `file` (up to `root`) is an eslintrc one; a flat config in
+/// any folder from the file's up to `root` wins, since ESLint then ignores eslintrc files.
 pub(crate) fn eslintrc_applies(file: &std::path::Path, root: &std::path::Path) -> bool {
+    let mut up_to_root = file.ancestors().skip(1).take_while(|d| *d != root).chain(Some(root));
+    if up_to_root.any(|dir| ESLINT_FLAT.iter().any(|name| dir.join(name).is_file())) {
+        return false;
+    }
     for dir in file.ancestors().skip(1) {
-        if ESLINT_FLAT.iter().any(|name| dir.join(name).is_file()) {
-            return false;
-        }
         let in_package = || {
             std::fs::read(dir.join("package.json"))
                 .ok()
@@ -868,6 +870,9 @@ impl Handler for ClientHandler {
             "eslint/status" if params.get("state").and_then(Value::as_u64) == Some(3) => {
                 self.eslint_failed(&mgr, &params)
             }
+            "eslint/status" if matches!(params.get("state").and_then(Value::as_u64), Some(1 | 2)) => {
+                *self.server.logged_error.lock() = None;
+            }
             "eslint/status" | "eslint/probeFailed" | "eslint/exitCalled" => {}
             other => tracing::trace!("[{}] unhandled notification {other}", self.server.name),
         }
@@ -996,6 +1001,19 @@ mod tests {
     use ide_core::{LanguageId, TaskId};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_flat_config_above_the_file_beats_a_nearer_eslintrc() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let file = src.join("a.js");
+        std::fs::write(src.join(".eslintrc.json"), "{}").unwrap();
+        assert!(eslintrc_applies(&file, root));
+        std::fs::write(root.join("eslint.config.mjs"), "").unwrap();
+        assert!(!eslintrc_applies(&file, root));
+    }
 
     #[test]
     fn rust_analyzer_s_own_entry_yields_to_the_compiler_s_for_the_same_error() {
