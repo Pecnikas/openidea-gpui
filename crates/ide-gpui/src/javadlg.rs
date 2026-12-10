@@ -759,8 +759,10 @@ impl DocView {
             shell("iface-card")
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{title} from '{}'", c.info.class_name)))
                 .child(Input::new(&c.name))
-                .child(div().text_color(p.fg_secondary).child("Package:"))
-                .child(div().flex().flex_col().max_h(px(90.)).overflow_hidden().children(packages))
+                .when(!c.superclass, |d| {
+                    d.child(div().text_color(p.fg_secondary).child("Package:"))
+                        .child(div().flex().flex_col().max_h(px(90.)).overflow_hidden().children(packages))
+                })
                 .child(div().text_color(p.fg_secondary).child(members_label))
                 .child(div().id("iface-members").flex().flex_col().overflow_y_scroll().children(members))
                 .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
