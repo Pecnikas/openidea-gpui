@@ -597,6 +597,95 @@ pub fn recognised(config: &RunConfig) -> bool {
     }
 }
 
+/// Jest or Vitest, whose results come from its own JSON report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsTool {
+    Jest,
+    Vitest,
+}
+
+impl JsTool {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "jest" => Some(Self::Jest),
+            "vitest" => Some(Self::Vitest),
+            _ => None,
+        }
+    }
+
+    /// What starts its JSON report line on stdout, which the console hides.
+    pub fn report_mark(self) -> &'static str {
+        match self {
+            Self::Jest => jsrecords::JEST_REPORT,
+            Self::Vitest => jsrecords::VITEST_REPORT,
+        }
+    }
+}
+
+/// The runner of a Jest or Vitest run that prints its JSON report ([`with_js_report`]).
+pub fn js_report(config: &RunConfig) -> Option<JsTool> {
+    if framework_of(config) != Some(Framework::Js) {
+        return None;
+    }
+    let args = || config.args.iter().map(String::as_str);
+    if args().any(|a| a == "--json") {
+        Some(JsTool::Jest)
+    } else if args().any(|a| a == "--reporter=json") {
+        Some(JsTool::Vitest)
+    } else {
+        None
+    }
+}
+
+/// The Jest or Vitest a JS run starts: the gutter's runner, `npx jest …`, or a `package.json` script that is the
+/// runner alone (`jest`, `OPENIDEA_FAIL=1 vitest run`), read from the package in the run's folder.
+fn js_tool(config: &RunConfig, root: Option<&std::path::Path>) -> Option<JsTool> {
+    if let Some(tool) = config.extras.test_runner.as_deref().and_then(JsTool::named) {
+        return Some(tool);
+    }
+    let program = std::path::Path::new(&config.command).file_stem()?.to_string_lossy().into_owned();
+    let mut args = config.args.iter().map(String::as_str);
+    let script = match program.as_str() {
+        "npx" | "bunx" => return JsTool::named(args.next()?),
+        "pnpm" | "yarn" if config.args.first().is_some_and(|a| a == "exec") => {
+            return JsTool::named(config.args.get(1)?);
+        }
+        "npm" | "pnpm" | "yarn" | "bun" => match args.next()? {
+            "run" | "run-script" => args.next()?,
+            "test" | "t" => "test",
+            _ => return None,
+        },
+        other => return JsTool::named(other),
+    };
+    let dir = run_dir(config.cwd.as_deref(), root)?;
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("package.json")).ok()?).ok()?;
+    let line = json["scripts"][script].as_str()?;
+    // Arguments after `--` reach the last command of a script: only a script that is the runner alone takes them.
+    if line.contains(['&', '|', ';', '<', '>', '`', '(']) {
+        return None;
+    }
+    let runner = line
+        .split_whitespace()
+        .find(|t| !t.contains('=') && !matches!(*t, "cross-env" | "npx" | "pnpm" | "yarn" | "bunx" | "exec"))?;
+    JsTool::named(runner.rsplit('/').next()?)
+}
+
+/// A Jest or Vitest run prints its own JSON report on stdout for the test tree, the console keeping its usual output:
+/// `--json --testLocationInResults` (Jest prints the rest to stderr), `--reporter=default --reporter=json` (Vitest);
+/// after `--` for a `package.json` script. `root` is the project's, for a script's package.
+pub fn with_js_report(mut config: RunConfig, root: Option<&std::path::Path>) -> RunConfig {
+    if framework_of(&config) != Some(Framework::Js) || js_report(&config).is_some() {
+        return config;
+    }
+    let extra: &[&str] = match js_tool(&config, root) {
+        Some(JsTool::Jest) => &["--json", "--testLocationInResults"],
+        Some(JsTool::Vitest) => &["--reporter=default", "--reporter=json"],
+        None => return config,
+    };
+    config.args = append_script_args(&config.command, &config.args, extra.iter().map(|a| (*a).to_owned()).collect());
+    config
+}
+
 /// The runner whose results come as records (`jsrecords`), whose lines the console hides.
 pub fn records_runner(config: &RunConfig) -> Option<jsrecords::Runner> {
     match framework_of(config)? {
@@ -608,6 +697,8 @@ pub fn records_runner(config: &RunConfig) -> Option<jsrecords::Runner> {
 }
 
 pub trait LineParser: Send {
+    /// The folder the run works in (absolute), for a parser whose input names files absolutely.
+    fn set_cwd(&mut self, _cwd: &str) {}
     fn feed(&mut self, line: &str) -> Vec<Event>;
     fn end(&mut self) -> Vec<Event> {
         Vec::new()
@@ -625,6 +716,12 @@ pub fn parser_for(config: &RunConfig) -> Box<dyn LineParser> {
         Some(Framework::Go) => Box::<GoParser>::default(),
         Some(Framework::Pytest) => Box::<PytestParser>::default(),
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
+        Some(Framework::Js) if js_report(config).is_some() => {
+            let flag = config.args.iter().rposition(|a| a == "-t" || a == "--testNamePattern");
+            let inline = config.args.iter().rev().find_map(|a| a.strip_prefix("--testNamePattern="));
+            let filter = flag.and_then(|i| config.args.get(i + 1)).map(String::as_str).or(inline);
+            Box::new(jsrecords::ReportParser::new(filter))
+        }
         Some(Framework::Js) => Box::<JsParser>::default(),
         Some(Framework::NodeTest | Framework::Mocha | Framework::Jasmine) => Box::<jsrecords::RecordsParser>::default(),
         Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
@@ -2026,6 +2123,12 @@ impl Shared {
         )
     }
 
+    /// The folder the run works in, against which its results' files are relative.
+    pub fn set_cwd(&mut self, cwd: String) {
+        self.parser.set_cwd(&cwd);
+        self.cwd = cwd;
+    }
+
     pub fn push(&mut self, text: &str) {
         self.pending.push_str(&ANSI.replace_all(text, ""));
         let mut events = Vec::new();
@@ -2179,6 +2282,12 @@ impl TestPanel {
             .into_iter()
             .map(|(i, d)| (r.get(i).map(|n| n.name.clone()).unwrap_or_default(), d))
             .collect()
+    }
+
+    /// The duration of the test or group at `path`, in milliseconds.
+    pub fn duration_of(&self, path: &[String]) -> Option<f64> {
+        let r = &self.feed.lock().unwrap().results;
+        r.duration(*r.index.get(path)?)
     }
 
     /// The captured output of the selected test (or group).
@@ -2835,6 +2944,49 @@ mod tests {
             allow_parallel: false,
             extras: Default::default(),
         }
+    }
+
+    #[test]
+    fn jest_and_vitest_runs_print_their_json_report_once_and_their_reruns_keep_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = r#"{"scripts": {"test": "jest", "test:failing": "OPENIDEA_FAIL=1 jest", "unit": "vitest run",
+            "both": "tsc && jest", "lint": "eslint ."}}"#;
+        std::fs::create_dir(dir.path().join("web")).unwrap();
+        std::fs::write(dir.path().join("web/package.json"), scripts).unwrap();
+        let root = Some(dir.path());
+        let in_web = |args: &[&str]| {
+            let mut c = cfg("npm", "npm", args);
+            c.cwd = Some(std::path::PathBuf::from("web").into());
+            with_js_report(c, root).args
+        };
+        assert_eq!(in_web(&["run", "test"]), ["run", "test", "--", "--json", "--testLocationInResults"]);
+        assert_eq!(in_web(&["test"]), ["test", "--", "--json", "--testLocationInResults"]);
+        assert_eq!(in_web(&["run", "test:failing"]).last().unwrap(), "--testLocationInResults");
+        assert_eq!(in_web(&["run", "unit"]), ["run", "unit", "--", "--reporter=default", "--reporter=json"]);
+        // Arguments would reach the last command only, or no runner: left alone and read from the console.
+        assert_eq!(in_web(&["run", "both"]), ["run", "both"]);
+        assert_eq!(in_web(&["run", "lint"]), ["run", "lint"]);
+
+        let mut gutter = cfg("node", "npx", &["vitest", "run", "test/a.test.js", "-t", "a b"]);
+        gutter.extras.test_runner = Some("vitest".into());
+        let gutter = with_js_report(gutter, None);
+        assert_eq!(gutter.args[5..], ["--reporter=default", "--reporter=json"]);
+        assert_eq!(js_report(&gutter), Some(JsTool::Vitest));
+        assert_eq!(with_js_report(gutter.clone(), None).args, gutter.args, "added once");
+        let jest = with_js_report(cfg("node", "npx", &["jest", "a.test.js"]), None);
+        assert_eq!(jest.args, ["jest", "a.test.js", "--json", "--testLocationInResults"]);
+        assert!(with_js_report(cfg("node", "node", &["main.js"]), None).args == ["main.js"]);
+
+        // A rerun keeps the report and selects the failed tests.
+        let mut c = cfg("npm", "npm", &["run", "test"]);
+        c.cwd = Some(std::path::PathBuf::from("web").into());
+        let c = with_js_report(c, root);
+        let failed = vec!["test/a.test.js".to_owned(), "Ledger".into(), "fails (1)".into()];
+        let rerun = with_js_report(rerun_failed(&c, &[failed]).unwrap(), root);
+        let expected = ["run", "test", "--", "--json", "--testLocationInResults", "test/a.test.js", "-t"];
+        assert_eq!(rerun.args[..7], expected);
+        assert_eq!(rerun.args[7], r"^(?:Ledger fails \(1\))$");
+        assert_eq!(js_report(&rerun), Some(JsTool::Jest));
     }
 
     fn parse(config: &RunConfig, text: &str) -> Results {

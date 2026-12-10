@@ -270,6 +270,8 @@ fn an_npm_script_profiles_its_node_process_and_a_cpuprofile_opens_from_the_proje
         p.frames[m.frame as usize].file.clone()
     });
     assert_eq!(top.as_deref(), Some(script.as_path()), "the project's frame, through npm");
+    let top = top_project_frame(&view, &rig, &project);
+    assert_eq!(top, ("spin".to_owned(), 0), "the script's own hot function is the top project frame");
 
     let dir = rig.project().join("profiles");
     let ok = Command::new("node")
@@ -287,6 +289,21 @@ fn an_npm_script_profiles_its_node_process_and_a_cpuprofile_opens_from_the_proje
     rig.cx.run_until_parked();
     let ws = rig.ws.clone();
     rig.until("the snapshot's tab", |cx| profiler_tabs(&ws, cx).len() == before + 1);
+    let opened = profiler_tabs(&rig.ws, &mut rig.cx).pop().unwrap();
+    assert_eq!(top_project_frame(&opened, &rig, &project), ("spin".to_owned(), 0), "the saved profile too");
+}
+
+/// The project frame that spent the most time itself, the top project row of the method list: its name and 0-based line.
+fn top_project_frame(view: &Entity<ProfilerView>, rig: &Rig, project: &Path) -> (String, u32) {
+    view.read_with(&rig.cx, |v, _| {
+        let p = v.profile();
+        let frame = |m: &&ide_profiler::MethodStat| &p.frames[m.frame as usize];
+        let mut own: Vec<_> =
+            p.methods.iter().filter(|m| frame(m).file.as_deref().is_some_and(|f| f.starts_with(project))).collect();
+        own.sort_by(|a, b| b.self_weight.total_cmp(&a.self_weight));
+        let top = frame(own.first().expect("a project frame"));
+        (top.name.clone(), top.line.unwrap_or_default())
+    })
 }
 
 #[gpui_kit::test]

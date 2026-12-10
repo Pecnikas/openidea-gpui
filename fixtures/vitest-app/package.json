@@ -1,0 +1,13 @@
+{
+  "name": "openidea-fixture-warehouse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenIDEA QA fixture: an npm workspace whose member is tested with Vitest, in plain JavaScript",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces"
+  }
+}

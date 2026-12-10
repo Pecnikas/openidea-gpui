@@ -1,4 +1,5 @@
-//! JavaScript through the real `node`: Run Context Configuration of a file. Skipped when `node` is not on PATH.
+//! JavaScript through the real `node`: Run Context Configuration of a file, and the test runners (node:test, Mocha,
+//! Jasmine, Jest, Vitest) on the fixtures. Skipped when `node`, or a fixture's `npm install`, is missing.
 
 mod common;
 
@@ -136,13 +137,18 @@ fn tab_of(rig: &Rig, run: &Entity<Run>, id: &str) -> Option<usize> {
 /// The detected `npm run test` of the fixture, failing on purpose (`OPENIDEA_FAIL`), started from the run list:
 /// its tab.
 fn run_failing_tests(rig: &mut Rig, run: &Entity<Run>) -> usize {
+    run_failing(rig, run, "npm:test")
+}
+
+/// The detected configuration `id`, failing on purpose (`OPENIDEA_FAIL`), started from the run list: its tab.
+fn run_failing(rig: &mut Rig, run: &Entity<Run>, id: &str) -> usize {
     let r = run.clone();
-    rig.until("the detected test script", |cx| r.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == "npm:test")));
-    let mut config = run.read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.id == "npm:test").unwrap().clone());
+    rig.until("the detected test script", |cx| r.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == id)));
+    let mut config = run.read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.id == id).unwrap().clone());
     config.env.insert("OPENIDEA_FAIL".into(), "1".into());
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
     rig.cx.run_until_parked();
-    let tab = tab_of(rig, run, "npm:test").expect("the run's tab");
+    let tab = tab_of(rig, run, id).expect("the run's tab");
     let r = run.clone();
     rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(tab).is_some()));
     rig.cx.run_until_parked();
@@ -294,6 +300,232 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
     let p = panel.clone();
     rig.until("the rerun's tree", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 0, "only the failed test ran");
+}
+
+/// Whether `fixtures/<fixture>` has `bin` installed (`npm install` there) and npm is on PATH.
+fn installed(fixture: &str, bin: &str) -> bool {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(fixture);
+    has("npm") && root.join("node_modules/.bin").join(bin).exists()
+}
+
+fn path(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|p| (*p).to_owned()).collect()
+}
+
+/// Clicks Rerun Failed Tests of the shown tree and waits for the rerun's tree to have its failed test: the rerun's
+/// configuration.
+fn rerun_failed(rig: &mut Rig, run: &Entity<Run>, tab: usize) -> ide_run::RunConfig {
+    click(rig, "tests-rerun-failed", 1);
+    let r = run.clone();
+    rig.until("the rerun", |cx| r.read_with(cx, |r, _| r.exit_code(tab).is_some_and(|c| c.is_some())));
+    let panel = tree(rig, run, tab);
+    let p = panel.clone();
+    rig.until("the rerun's tree", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    run.read_with(&rig.cx, |r, _| r.tab_config(tab).cloned().unwrap())
+}
+
+#[gpui_kit::test]
+fn jest_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx: &mut TestAppContext) {
+    if !installed("js-app", "jest") {
+        return eprintln!("skipped: no npm, or no Jest in fixtures/js-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "js-app");
+    let run = run(&rig);
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("Jest's report", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (3, 1, 0), "{counts:?}");
+    let failed = path(&["test/ledger.test.js", "Ledger", "formatting", "fails on request"]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [failed.clone()]);
+    let passed = path(&["test/ledger.test.js", "Ledger", "sums the entries"]);
+    for test in [&failed, &passed] {
+        assert!(panel.read_with(&rig.cx, |p, _| p.duration_of(test)).is_some(), "the duration of {test:?}");
+    }
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    click(&mut rig, "test-row-fails on request", 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("Expected: 2")), "the failure's message: {out:?}");
+    let console = output(&rig, &run);
+    assert!(console.contains("fails on request") && !console.contains("numFailedTestSuites"), "{console}");
+    // Where it failed: the `expect` line.
+    opens_at(&mut rig, "test-row-fails on request", "test/ledger.test.js", 21);
+
+    let config = rerun_failed(&mut rig, &run, tab);
+    let pattern = "^(?:Ledger formatting fails on request)$";
+    let expected = ["run", "test", "--", "--json", "--testLocationInResults", "test/ledger.test.js", "-t", pattern];
+    assert_eq!(config.args, expected);
+    let counts = tree(&rig, &run, tab).read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (0, 1, 0), "only the failed test ran: {counts:?}");
+}
+
+const STOCK: &str = "npm:@warehouse/stock:test";
+
+#[gpui_kit::test]
+fn vitest_results_of_a_workspace_member_fill_the_tree_and_rerun_failed_runs_in_the_member(cx: &mut TestAppContext) {
+    if !installed("vitest-app", "vitest") {
+        return eprintln!("skipped: no npm, or no Vitest in fixtures/vitest-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "vitest-app");
+    let run = run(&rig);
+    let tab = run_failing(&mut rig, &run, STOCK);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("Vitest's report", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (3, 1, 0), "{counts:?}");
+    let failed = path(&["test/stock.test.js", "Stock", "shipping", "fails on request"]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [failed.clone()]);
+    assert!(panel.read_with(&rig.cx, |p, _| p.duration_of(&failed)).is_some(), "the failed test's duration");
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    click(&mut rig, "test-row-fails on request", 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("expected 1 to be 2")), "the failure's message: {out:?}");
+    let console = output(&rig, &run);
+    assert!(console.contains("fails on request") && !console.contains("numTotalTestSuites"), "{console}");
+    opens_at(&mut rig, "test-row-fails on request", "packages/stock/test/stock.test.js", 20);
+
+    let config = rerun_failed(&mut rig, &run, tab);
+    assert!(config.cwd.as_deref().is_some_and(|c| c.ends_with("packages/stock")), "in the member: {:?}", config.cwd);
+    let pattern = "^(?:Stock shipping fails on request)$";
+    let expected = ["run", "test", "--", "--reporter=default", "--reporter=json", "test/stock.test.js", "-t", pattern];
+    assert_eq!(config.args, expected);
+    let counts = tree(&rig, &run, tab).read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (0, 1, 0), "only the failed test ran: {counts:?}");
+}
+
+#[gpui_kit::test]
+fn a_vitest_test_in_a_workspace_member_runs_alone_from_the_member(cx: &mut TestAppContext) {
+    if !installed("vitest-app", "vitest") {
+        return eprintln!("skipped: no npm, or no Vitest in fixtures/vitest-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "vitest-app");
+    let run = run(&rig);
+    let file = "packages/stock/test/stock.test.js";
+    open(&mut rig, file);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let text = std::fs::read_to_string(rig.project().join(file)).unwrap();
+    let at = text.find("it(\"ships").unwrap();
+    let row = text[..at].matches('\n').count() as u32;
+    let v = view.clone();
+    rig.until("the test icons", |cx| v.read_with(cx, |v, _| v.decor.marks.run_rows().contains(&row)));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
+    let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
+    assert_eq!(ide_gpui::targets::title(&target), "Run 'Stock > shipping > ships what is there'");
+    rig.cx.simulate_keystrokes("ctrl-shift-r");
+    let r = run.clone();
+    rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
+    let config = run.read_with(&rig.cx, |r, _| r.tab_config(0).cloned().unwrap());
+    assert_eq!(config.command, "npx");
+    assert_eq!(config.cwd.as_deref(), Some(rig.project().join("packages/stock").as_path()), "from the member");
+    let name = "Stock shipping ships what is there";
+    let expected = ["vitest", "run", "test/stock.test.js", "-t", name, "--reporter=default", "--reporter=json"];
+    assert_eq!(config.args, expected);
+    let panel = tree(&rig, &run, 0);
+    let p = panel.clone();
+    rig.until("the result", |cx| p.read_with(cx, |p, _| p.counts().passed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed, counts.skipped), (1, 0, 0), "only that test: {counts:?}");
+    let v = view.clone();
+    rig.until("the passed icon", |cx| {
+        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testtree::Status::Passed))
+    });
+}
+
+#[gpui_kit::test]
+fn a_failing_vitest_test_in_a_ts_file_is_red_in_the_tree_and_the_gutter(cx: &mut TestAppContext) {
+    if !installed("ts-app", "vitest") {
+        return eprintln!("skipped: no npm, or no Vitest in fixtures/ts-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "ts-app");
+    let run = run(&rig);
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("Vitest's report", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let failed = path(&["tests/cart.test.ts", "Cart", "intentionally fails (set OPENIDEA_FAIL=1)"]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [failed.clone()]);
+    let status = |path: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&self::path(path)));
+    use ide_gpui::testtree::Status::{Failed, Passed};
+    assert_eq!(status(&failed.iter().map(String::as_str).collect::<Vec<_>>()), Some(Failed));
+    assert_eq!(status(&["tests/cart.test.ts", "money", "formats cents"]), Some(Passed));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (4, 1), "{counts:?}");
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    let row = "test-row-intentionally fails (set OPENIDEA_FAIL=1)";
+    click(&mut rig, row, 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("expected '$19.99' to be '$19.98'")), "the failure's message: {out:?}");
+    opens_at(&mut rig, row, "tests/cart.test.ts", 29);
+
+    // The test's play icon in the editor is the failed one.
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let text = std::fs::read_to_string(rig.project().join("tests/cart.test.ts")).unwrap();
+    let line = text[..text.find("it.skipIf").unwrap()].matches('\n').count() as u32;
+    let v = view.clone();
+    rig.until("the failed icon", |cx| v.read_with(cx, |v, _| v.decor.marks.run_state(line) == Some(Failed)));
+}
+
+#[gpui_kit::test]
+fn a_jasmine_spec_runs_alone_from_its_line_and_rerun_failed_filters_the_failed_spec(cx: &mut TestAppContext) {
+    if !installed("jasmine-app", "jasmine") {
+        return eprintln!("skipped: no npm, or no Jasmine in fixtures/jasmine-app (npm install there)");
+    }
+    let mut rig = rig_of(cx, "jasmine-app");
+    let run = run(&rig);
+    let file = "spec/cartSpec.js";
+    open(&mut rig, file);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let v = view.clone();
+    rig.until("the spec icons", |cx| v.read_with(cx, |v, _| v.decor.marks.run_rows().len() == 8));
+    let text = std::fs::read_to_string(rig.project().join(file)).unwrap();
+    let at = text.find("it(\"rejects").unwrap();
+    let row = text[..at].matches('\n').count() as u32;
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
+    let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
+    assert_eq!(ide_gpui::targets::title(&target), "Run 'cart > addItem > rejects a zero quantity'");
+    rig.cx.simulate_keystrokes("ctrl-shift-r");
+    let r = run.clone();
+    rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
+    let config = run.read_with(&rig.cx, |r, _| r.tab_config(0).cloned().unwrap());
+    assert_eq!(config.command, "npx");
+    assert_eq!(config.args, ["jasmine", file, "--filter=^cart addItem rejects a zero quantity$"]);
+    let panel = tree(&rig, &run, 0);
+    let p = panel.clone();
+    rig.until("the result", |cx| p.read_with(cx, |p, _| p.counts().passed == 1));
+    let counts = panel.read_with(&rig.cx, |p, _| p.counts());
+    assert_eq!((counts.passed, counts.failed), (1, 0), "only that spec ran: {counts:?}");
+    let v = view.clone();
+    rig.until("the passed icon", |cx| {
+        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testtree::Status::Passed))
+    });
+
+    let tab = run_failing_tests(&mut rig, &run);
+    let panel = tree(&rig, &run, tab);
+    let p = panel.clone();
+    rig.until("the failed spec", |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
+    let failed = "intentionally fails (set OPENIDEA_FAIL=1)";
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [[file, "cart", failed]]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 4);
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.cx.run_until_parked();
+    click(&mut rig, &format!("test-row-{failed}"), 1);
+    let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
+    assert!(out.iter().any(|l| l.contains("Expected 6 to be 7")), "the failure's message: {out:?}");
+    let console = output(&rig, &run);
+    assert!(!console.contains("@@openidea"), "{console}");
+    opens_at(&mut rig, &format!("test-row-{failed}"), file, 24);
+
+    let config = rerun_failed(&mut rig, &run, tab);
+    let filter = r"--filter=^(?:cart intentionally fails \(set OPENIDEA_FAIL=1\))(?: |$)";
+    assert_eq!(config.args, ["run", "test", "--", file, filter]);
+    assert_eq!(tree(&rig, &run, tab).read_with(&rig.cx, |p, _| p.counts().passed), 0, "only the failed spec ran");
 }
 
 fn editor_text(rig: &Rig) -> String {

@@ -1327,6 +1327,8 @@ impl Run {
     }
 
     fn launch_on(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
+        let config = testtree::with_js_report(config, root.as_deref());
         let config = sanitizers::with_defaults(testtree::with_reporting(config));
         let pty = config.extras.emulate_terminal;
         let watch_sanitizers = sanitizers::watches(&config);
@@ -1342,12 +1344,11 @@ impl Run {
         if let Some(started) = job.started.take() {
             self.reporting.push((serial, started));
         }
-        let root = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         let tests = testtree::recognised(&config).then(|| {
             let (feed, wake) = testtree::Shared::new(&config);
             // The paths of the results are relative to the folder the run works in.
             let cwd = testtree::run_dir(config.cwd.as_deref(), root.as_deref());
-            feed.lock().unwrap().cwd = cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+            feed.lock().unwrap().set_cwd(cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default());
             let panel = cx.new(|cx| TestPanel::new(feed.clone(), wake, cx));
             let rerun_of = config.clone();
             let sub = cx.subscribe(&panel, move |this, panel, event: &TestEvt, cx| match event {
@@ -1425,7 +1426,10 @@ impl Run {
         let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
             .then(|| std::sync::Mutex::new(crate::swifttest::ConsoleFilter::default()));
         // The records of the IDE's JS test reporter are the test tree's, not the console's.
-        let js_records = testtree::records_runner(&config).map(|_| std::sync::Mutex::new(JsRecordFilter::default()));
+        let js_records = testtree::records_runner(&config)
+            .map(|_| JsRecordFilter::default())
+            .or_else(|| testtree::js_report(&config).map(|tool| JsRecordFilter::with_mark(tool.report_mark())))
+            .map(std::sync::Mutex::new);
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             let channel = Channel::new(move |mut chunk: OutputChunk| {
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
