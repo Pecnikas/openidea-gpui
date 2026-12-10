@@ -315,8 +315,14 @@ fn groups(runner: PyRunner, module: &str, members: &[Member]) -> Vec<(Option<Str
 
 /// The end (byte offset after its last non-blank line) of the top-level class `name` in `text`.
 fn class_end(text: &str, name: &str) -> Option<usize> {
+    class_span(text, name).map(|(_, end)| end)
+}
+
+/// The start (its `class` line) and end of the top-level class `name` in `text`.
+fn class_span(text: &str, name: &str) -> Option<(usize, usize)> {
     let mut offset = 0;
     let mut inside = false;
+    let mut start = 0;
     let mut end = None;
     for line in text.split_inclusive('\n') {
         let next = offset + line.len();
@@ -327,6 +333,7 @@ fn class_end(text: &str, name: &str) -> Option<usize> {
             }
             inside = declared(line, "class") == Some(name);
             if inside {
+                start = offset;
                 end = Some(next);
             }
         } else if inside {
@@ -334,7 +341,7 @@ fn class_end(text: &str, name: &str) -> Option<usize> {
         }
         offset = next;
     }
-    end
+    end.map(|end| (start, end))
 }
 
 /// The text of the test file after Create Test for `members` of `module`: `existing` (when the file is there) with
@@ -384,7 +391,12 @@ pub fn python_test_text(runner: PyRunner, module: &str, members: &[Member], exis
         text = format!("{}{imports}{after}{tail}", &text[..at]);
     }
     for (class, functions) in groups(runner, module, members) {
-        let fresh: Vec<&String> = functions.iter().filter(|f| !text.contains(&format!("def test_{f}("))).collect();
+        let scope = match &class {
+            Some(class) => class_span(&text, class).map_or("", |(start, end)| &text[start..end]),
+            None => text.as_str(),
+        };
+        let fresh: Vec<String> =
+            functions.iter().filter(|f| !scope.contains(&format!("def test_{f}("))).cloned().collect();
         if fresh.is_empty() {
             continue;
         }
@@ -401,7 +413,7 @@ pub fn python_test_text(runner: PyRunner, module: &str, members: &[Member], exis
             }
             None => {
                 for f in fresh {
-                    push_block(&mut text, &stub(runner, f, false, ""));
+                    push_block(&mut text, &stub(runner, &f, false, ""));
                 }
             }
         }
@@ -629,6 +641,15 @@ mod tests {
             text,
             "import os\n\nimport pytest\n\nfrom tasks import TaskList\nfrom tasks.models import parse\n\n\ndef test_old():\n    assert TaskList()\n\n\ndef test_parse():\n    assert False\n"
         );
+    }
+
+    #[test]
+    fn a_test_of_another_class_does_not_count_as_existing() {
+        let existing = "class TestTaskList:\n    def test_add(self):\n        pass\n";
+        let members = [member(Some("TaskList"), "add"), member(Some("Other"), "add")];
+        let text = python_test_text(PyRunner::Pytest, "tasks.models", &members, Some(existing));
+        assert_eq!(text.matches("def test_add(").count(), 2, "{text}");
+        assert!(text.contains("class TestOther"), "{text}");
     }
 
     #[test]

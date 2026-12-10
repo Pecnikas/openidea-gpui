@@ -1554,7 +1554,11 @@ impl Type {
     /// The params the form edits for `config`: its own, else derived from its command line when the
     /// type reproduces exactly what runs today; `None` when the command line is edited as a command.
     pub fn form_params(&self, config: &RunConfig) -> Option<Params> {
-        let own = &config.extras.params;
+        // Bookkeeping `ide-sdk` writes beside a Ruby configuration's params: not a form field.
+        let own: Params = (config.extras.params.iter())
+            .filter(|(k, _)| !matches!(k.as_str(), "derivedRubyLauncher" | "derivedRubyPath"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         // A CMake target's params are the detection's own (its sources): the form's come from its command line.
         if matches!(self.id, "cmake-application" | "meson-application") {
             let mut merged = own.clone();
