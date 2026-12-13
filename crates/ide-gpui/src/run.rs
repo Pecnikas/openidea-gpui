@@ -58,6 +58,8 @@ const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 /// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
 const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 const CMAKE_RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
+/// How long a Flutter app gets to stop on its device before Stop signals `flutter run`.
+const FLUTTER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether a change of `path` can change the detected configurations.
 pub fn is_config_file(path: &Path) -> bool {
@@ -195,6 +197,9 @@ pub struct Run {
     after: Vec<(usize, Done)>,
     /// Who waits for the start of a launch, by its serial.
     reporting: Vec<(usize, Started)>,
+    /// Documents a launch saves first, with the automatic reruns of the launched configuration: that save reruns
+    /// the other automatic tabs, not the one the launch runs anyway.
+    launch_saves: std::collections::HashMap<ide_core::DocId, Vec<Rc<automation::Schedule>>>,
     key: Option<(PathBuf, bool)>,
     templates: Vec<RunConfig>,
     soft_wrap: bool,
@@ -248,7 +253,12 @@ impl Run {
                 this.flutter.update(list.clone());
                 cx.notify();
             }
-            BackendEvent::Saved { result: Ok(()), .. } => this.schedule_tests(cx),
+            BackendEvent::Saved { doc, result } => {
+                let launched = this.launch_saves.remove(doc).unwrap_or_default();
+                if result.is_ok() {
+                    this.schedule_tests(&launched, cx);
+                }
+            }
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
             // Changed CMake profiles or toolchains configure again; the listed configurations carry the selected
             // toolchains (interpreter, JDK, Maven home).
@@ -305,6 +315,7 @@ impl Run {
             restarting: Vec::new(),
             after: Vec::new(),
             reporting: Vec::new(),
+            launch_saves: Default::default(),
             key: None,
             templates: Vec::new(),
             soft_wrap: false,
@@ -1175,7 +1186,7 @@ impl Run {
             cx.notify();
             return job.fail(self, RESTRICTED.into(), cx);
         }
-        if let Err(why) = self.supported(&config, 0) {
+        if let Err(why) = self.supported(&config, job.debug, 0) {
             self.tell(why.clone(), cx);
             return job.fail(self, why, cx);
         }
@@ -1185,12 +1196,17 @@ impl Run {
         let Some(editors) = editors.filter(|e| !job.quiet && !e.read(cx).to_save(cx).is_empty()) else {
             return self.steps(config, 0, job, cx);
         };
+        let launched = self.tabs.iter().filter(|t| t.config.id == config.id).filter_map(|t| t.automatic.clone());
+        let launched: Vec<_> = launched.chain(job.automatic.clone()).collect();
+        for view in editors.read(cx).to_save(cx) {
+            self.launch_saves.entry(view.read(cx).doc).or_default().extend(launched.iter().cloned());
+        }
         let run = cx.entity();
         editors
             .update(cx, |e, cx| e.save_all_then(move |_, cx| run.update(cx, |r, cx| r.steps(config, 0, job, cx)), cx));
     }
 
-    fn supported(&self, config: &RunConfig, depth: usize) -> Result<(), String> {
+    fn supported(&self, config: &RunConfig, debug: bool, depth: usize) -> Result<(), String> {
         let name = &config.name;
         if depth > 8 {
             return Err(format!("The compound '{name}' includes itself."));
@@ -1201,7 +1217,9 @@ impl Run {
                 step.kind
             ));
         }
-        if let Some(why) = runtypes::unavailable(&config.kind, cfg!(windows)) {
+        let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
+        let has_sh = || runtypes::finds_sh(config, &root);
+        if let Some(why) = runtypes::unavailable(config, debug, cfg!(windows), has_sh) {
             return Err(why.to_owned());
         }
         if config.kind == "compound" {
@@ -1209,7 +1227,7 @@ impl Run {
                 let member = self.configs.iter().find(|c| &c.id == id);
                 member
                     .ok_or_else(|| format!("A configuration of '{name}' no longer exists."))
-                    .and_then(|m| self.supported(m, depth + 1))?;
+                    .and_then(|m| self.supported(m, debug, depth + 1))?;
             }
         }
         Ok(())
@@ -1506,9 +1524,10 @@ impl Run {
                     let link = Link::File { start: 0, end: 0, target: target.clone() };
                     open_link(link, &this.workspace, this.window.get(), &this.backend, cwd.clone(), cx);
                 }
-                TestEvt::UpdateSnapshots => {
-                    this.start_in_turn(panel.read(cx).snapshot_runs(&rerun_of), 1, true, cx);
-                }
+                TestEvt::UpdateSnapshots => match panel.read(cx).snapshot_runs(&rerun_of) {
+                    Ok(runs) => this.start_in_turn(runs, 1, true, cx),
+                    Err(why) => this.tell(why, cx),
+                },
                 TestEvt::RerunFailed => {
                     let (failed, kotest) = (panel.read(cx).failed(), panel.read(cx).kotest());
                     let runs = testtree::rerun_failed_runs(&rerun_of, &failed, &kotest);
@@ -1946,22 +1965,44 @@ impl Run {
                 self.last_exit = None;
             }
         }
-        if let Some(state) = automatic {
-            self.auto_run(&state, cx);
+        // A stop also drops the rerun a save queued while the test ran.
+        match automatic {
+            Some(state) if stopped => state.cancel(),
+            Some(state) => self.auto_run(&state, cx),
+            None => {}
         }
         cx.emit(());
         cx.notify();
     }
 
-    /// A process still starting is stopped once the host gives its id.
+    /// A process still starting is stopped once the host gives its id. A first Stop of `flutter run --machine` asks
+    /// it to stop the app on the device, and signals it only if it is still running [`FLUTTER_STOP_GRACE`] later.
     pub fn stop(&mut self, tab: usize, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get_mut(tab).filter(|t| t.exit.is_none()) else { return };
+        let first = !t.stopping;
         t.stopping = true;
         match t.id.get() {
-            Some(id) => self.send_stop(id, cx),
+            Some(id) => match t.flutter.as_ref().filter(|_| first).and_then(|m| m.lock().unwrap().stop()) {
+                Some(request) => self.stop_flutter(id, request, cx),
+                None => self.send_stop(id, cx),
+            },
             None => t.stops = t.stops.saturating_add(1),
         }
         cx.notify();
+    }
+
+    fn stop_flutter(&mut self, id: RunId, request: String, cx: &mut Context<Self>) {
+        self.backend.call_trusted(cx, move |host, _| async move { ops::run::run_stdin(&host, id, request) }).detach();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FLUTTER_STOP_GRACE).await;
+            this.update(cx, |this, cx| {
+                if this.tabs.iter().find(|t| t.id.get() == Some(id)).is_none_or(|t| t.exit.is_none()) {
+                    this.send_stop(id, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn send_stop(&self, id: RunId, cx: &mut Context<Self>) {
@@ -1978,10 +2019,20 @@ impl Run {
     }
 
     pub fn stop_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selected.clone() else { return };
-        if let Some(i) = self.tabs.iter().rposition(|t| t.config.id == id && t.exit.is_none()) {
+        if let Some(i) = self.stop_target() {
             self.stop(i, cx);
         }
+    }
+
+    /// The tab Stop ends: the selected configuration's, else the active one while it runs (CMake Install starts a
+    /// configuration other than the selected one).
+    pub fn stop_target(&self) -> Option<usize> {
+        let running = |t: &RunTab| t.exit.is_none();
+        let selected = self.selected.as_ref();
+        self.tabs
+            .iter()
+            .rposition(|t| Some(&t.config.id) == selected && running(t))
+            .or_else(|| self.tabs.get(self.active).filter(|t| running(t)).map(|_| self.active))
     }
 
     pub fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {

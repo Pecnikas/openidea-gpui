@@ -20,13 +20,150 @@ pub(super) struct Graph {
     methods: BTreeMap<Key, Vec<Method>>,
     calls: Vec<(Key, Id, Vec<Id>)>,
     unresolved: BTreeSet<Id>,
+    /// Vertices of the current method's syntax nodes. A loop body is walked twice.
+    seen: BTreeMap<usize, Id>,
+}
+
+/// Where the walk is in a node: entering or leaving it, or between the parts of
+/// a statement whose parts do not run one after the other.
+#[derive(Clone, Copy)]
+enum Phase {
+    Enter,
+    Exit,
+    Then,
+    Else,
+    Head,
+    Continued,
+    Again,
+    Case,
+    CaseEnd,
+    Caught,
+    Catch,
+    CatchEnd,
+    Finally,
+    FinallyAgain,
+}
+
+/// Definitions saved at a branch point (`before`), joined where branches meet (`out`, also
+/// where a `break` or `yield` lands), and carried to the next part (`next`: a fall-through case,
+/// a catch, a loop's second pass). A loop joins `continued` after its body; a try sends `jumps`
+/// (target, continues) on once its finally block has run.
+#[derive(Default)]
+struct Region {
+    before: Definitions,
+    out: Definitions,
+    next: Option<Definitions>,
+    continued: Definitions,
+    jumps: Vec<(usize, bool)>,
+}
+
+fn join(into: &mut Definitions, from: &Definitions) {
+    for (id, sources) in from {
+        into.entry(*id).or_default().extend(sources);
+    }
+}
+
+/// An exception can leave a try block after any assignment, so each enclosing try
+/// collects every definition made inside it.
+fn define(defs: &mut Definitions, tries: &mut [Definitions], at: usize, v: Id) {
+    defs.insert(at, BTreeSet::from([v]));
+    for collected in tries {
+        collected.entry(at).or_default().insert(v);
+    }
+}
+
+const LOOPS: &[&str] = &["while_statement", "do_statement", "for_statement", "enhanced_for_statement"];
+const TRIES: &[&str] = &["try_statement", "try_with_resources_statement"];
+
+/// The parts of a loop that run once, then those that repeat, in the order they run.
+fn loop_parts(n: Node<'_>) -> (Vec<Node<'_>>, Vec<Node<'_>>) {
+    let field = |name| n.children_by_field_name(name, &mut n.walk()).collect::<Vec<_>>();
+    match n.kind() {
+        "for_statement" => (field("init"), [field("condition"), field("body"), field("update")].concat()),
+        "enhanced_for_statement" => {
+            let value = n.child_by_field_name("value");
+            (value.into_iter().collect(), children(n).into_iter().filter(|c| Some(*c) != value).collect())
+        }
+        "do_statement" => (vec![], [field("body"), field("condition")].concat()),
+        _ => (vec![], children(n)),
+    }
+}
+
+/// The repeating parts of a loop, with the point a `continue` returns to after the body.
+fn repeat(n: Node<'_>) -> Vec<(Node<'_>, Phase)> {
+    let body = n.child_by_field_name("body");
+    let mut plan = vec![];
+    for part in loop_parts(n).1 {
+        plan.push((part, Phase::Enter));
+        if Some(part) == body {
+            plan.push((n, Phase::Continued));
+        }
+    }
+    plan
+}
+
+/// The statement a `break`, `continue` or `yield` leaves, and whether it continues that loop.
+fn jump_target<'a>(jump: Node<'a>, src: &str) -> Option<(Node<'a>, bool)> {
+    let label = children(jump).into_iter().find(|c| c.kind() == "identifier").map(|c| text(c, src));
+    let continues = jump.kind() == "continue_statement";
+    let mut at = jump;
+    while let Some(p) = at.parent() {
+        let k = p.kind();
+        if METHODS.contains(&k) || TYPES.contains(&k) || k == "lambda_expression" {
+            return None;
+        }
+        let hit = match label {
+            Some(l) => k == "labeled_statement" && children(p).first().is_some_and(|c| text(*c, src) == l),
+            None if jump.kind() == "yield_statement" => k == "switch_expression",
+            None => LOOPS.contains(&k) || (!continues && k == "switch_expression"),
+        };
+        if hit {
+            if label.is_some() && continues {
+                return children(p).last().copied().filter(|l| LOOPS.contains(&l.kind())).map(|l| (l, true));
+            }
+            return Some((p, continues));
+        }
+        at = p;
+    }
+    None
+}
+
+/// Joins the definitions of a jump from `from` into `target`, or hands them to the first try
+/// on the way whose finally block runs before the jump lands.
+fn send(regions: &mut BTreeMap<usize, Region>, from: Node<'_>, target: usize, continues: bool, defs: &Definitions) {
+    let mut at = from;
+    while let Some(p) = at.parent() {
+        if p.id() == target {
+            break;
+        }
+        if TRIES.contains(&p.kind())
+            && at.kind() != "finally_clause"
+            && children(p).iter().any(|c| c.kind() == "finally_clause")
+        {
+            regions.entry(p.id()).or_default().jumps.push((target, continues));
+            return;
+        }
+        at = p;
+    }
+    let region = regions.entry(target).or_default();
+    join(if continues { &mut region.continued } else { &mut region.out }, defs);
 }
 
 impl Graph {
     fn node(&mut self, unit: &Unit<'_>, n: Node<'_>) -> Id {
+        if let Some(&id) = self.seen.get(&n.id()) {
+            return id;
+        }
         let label = text(n, unit.source).split_whitespace().collect::<Vec<_>>().join(" ");
         self.nodes.push(unit.step(n, label.chars().take(140).collect()));
+        self.seen.insert(n.id(), self.nodes.len() - 1);
         self.nodes.len() - 1
+    }
+
+    fn opaque(&mut self, unit: &Unit<'_>, n: Node<'_>) -> Id {
+        let v = self.node(unit, n);
+        self.unresolved.insert(v);
+        v
     }
 
     fn link(&mut self, from: Id, to: Id) {
@@ -42,11 +179,9 @@ impl Graph {
             let Some(owner) = parent(method, TYPES).and_then(|p| unit.qualified_type(p)) else { continue };
             let Some(name) = method.child_by_field_name("name") else { continue };
             let Some(params) = method.child_by_field_name("parameters") else { continue };
+            self.seen.clear();
             let mut data = Method { parameters: vec![], returns: vec![] };
             let mut defs = Definitions::new();
-            // Reaching definitions on each side of an if are independent. Join
-            // them only after the alternative, so a later read sees either source.
-            let mut branches = BTreeMap::<usize, (Definitions, Option<Definitions>)>::new();
             for p in children(params) {
                 if let Some(id) = p.child_by_field_name("name") {
                     let vertex = self.node(unit, id);
@@ -55,52 +190,231 @@ impl Graph {
                 }
             }
             let Some(body) = method.child_by_field_name("body") else { continue };
-            let mut stack = vec![(body, false)];
+            let mut stack = vec![(body, Phase::Enter)];
             let mut values = BTreeMap::new();
-            while let Some((n, exit)) = stack.pop() {
+            let mut regions = BTreeMap::<usize, Region>::new();
+            let mut tries = Vec::<Definitions>::new();
+            let mut called = BTreeSet::new();
+            let enter = |c| (c, Phase::Enter);
+            while let Some((n, phase)) = stack.pop() {
                 if cancel.is_cancelled() {
                     return;
                 }
-                if METHODS.contains(&n.kind()) || TYPES.contains(&n.kind()) || n.kind() == "lambda_expression" {
-                    continue;
+                match phase {
+                    Phase::Exit => {}
+                    Phase::Enter => {
+                        if METHODS.contains(&n.kind()) || TYPES.contains(&n.kind()) {
+                            continue;
+                        }
+                        if matches!(n.kind(), "lambda_expression" | "method_reference") {
+                            // Runs later, if at all: nothing here flows into it.
+                            values.insert(n.id(), self.opaque(unit, n));
+                            continue;
+                        }
+                        let mut plan = vec![];
+                        match n.kind() {
+                            "if_statement" => {
+                                plan.extend(n.child_by_field_name("condition").map(enter));
+                                plan.push((n, Phase::Then));
+                                plan.extend(n.child_by_field_name("consequence").map(enter));
+                                plan.push((n, Phase::Else));
+                                plan.extend(n.child_by_field_name("alternative").map(enter));
+                            }
+                            k if LOOPS.contains(&k) => {
+                                plan.extend(loop_parts(n).0.into_iter().map(enter));
+                                plan.push((n, Phase::Head));
+                                plan.extend(repeat(n));
+                                plan.push((n, Phase::Again));
+                            }
+                            "switch_expression" => {
+                                plan.extend(n.child_by_field_name("condition").map(enter));
+                                plan.push((n, Phase::Head));
+                                for case in n.child_by_field_name("body").map(children).unwrap_or_default() {
+                                    plan.extend([(n, Phase::Case), (case, Phase::Enter), (case, Phase::CaseEnd)]);
+                                }
+                            }
+                            k if TRIES.contains(&k) => {
+                                plan.push((n, Phase::Head));
+                                plan.extend(n.child_by_field_name("resources").map(enter));
+                                plan.extend(n.child_by_field_name("body").map(enter));
+                                plan.push((n, Phase::Caught));
+                                for c in children(n).into_iter().filter(|c| c.kind() == "catch_clause") {
+                                    plan.extend([(n, Phase::Catch), (c, Phase::Enter), (n, Phase::CatchEnd)]);
+                                }
+                                plan.push((n, Phase::Finally));
+                            }
+                            // Labels are not values.
+                            "break_statement" | "continue_statement" => {}
+                            "labeled_statement" => plan.extend(children(n).into_iter().skip(1).map(enter)),
+                            _ => plan.extend(children(n).into_iter().map(enter)),
+                        }
+                        plan.push((n, Phase::Exit));
+                        stack.extend(plan.into_iter().rev());
+                        continue;
+                    }
+                    Phase::CaseEnd => {
+                        let Some(switch) = n.parent().and_then(|b| b.parent()) else { continue };
+                        let last_case = n.parent().and_then(|b| children(b).last().copied()) == Some(n);
+                        let region = regions.entry(switch.id()).or_default();
+                        // A case that ends in a jump has nothing left to fall through with.
+                        if n.kind() == "switch_block_statement_group" && !last_case {
+                            region.next = Some(defs.clone());
+                        } else {
+                            join(&mut region.out, &defs);
+                        }
+                        continue;
+                    }
+                    control => {
+                        let region = regions.entry(n.id()).or_default();
+                        match control {
+                            Phase::Then => {
+                                *region = Region { before: defs.clone(), ..Default::default() };
+                                continue;
+                            }
+                            Phase::Else => {
+                                region.out = std::mem::replace(&mut defs, region.before.clone());
+                                continue;
+                            }
+                            Phase::Head => {
+                                *region = Region { before: defs.clone(), ..Default::default() };
+                                if TRIES.contains(&n.kind()) {
+                                    tries.push(Definitions::new());
+                                }
+                                continue;
+                            }
+                            Phase::Continued => {
+                                join(&mut defs, &region.continued);
+                                continue;
+                            }
+                            Phase::Again => {
+                                // One more pass from the entry joined with the end of the first
+                                // reaches every assignment a read in the loop can see.
+                                if region.next.is_none() {
+                                    join(&mut defs, &region.before);
+                                    region.before = defs.clone();
+                                    region.next = Some(Definitions::new());
+                                    stack.push((n, Phase::Again));
+                                    stack.extend(repeat(n).into_iter().rev());
+                                }
+                                continue;
+                            }
+                            Phase::Case => {
+                                defs = region.before.clone();
+                                if let Some(fall) = region.next.take() {
+                                    join(&mut defs, &fall);
+                                }
+                                continue;
+                            }
+                            Phase::Caught => {
+                                region.out = defs.clone();
+                                let mut caught = region.before.clone();
+                                join(&mut caught, tries.last().unwrap_or(&Definitions::new()));
+                                region.next = Some(caught);
+                                continue;
+                            }
+                            Phase::Catch => {
+                                defs = region.next.clone().unwrap_or_default();
+                                continue;
+                            }
+                            Phase::CatchEnd => {
+                                join(&mut region.out, &defs);
+                                continue;
+                            }
+                            Phase::Finally => {
+                                let thrown = tries.pop().unwrap_or_default();
+                                // First as an exception leaves the try or a catch, then after normal completion.
+                                if let Some(f) = children(n).into_iter().find(|c| c.kind() == "finally_clause") {
+                                    defs = region.before.clone();
+                                    join(&mut defs, &thrown);
+                                    stack.extend([(n, Phase::FinallyAgain), (f, Phase::Enter)]);
+                                } else {
+                                    defs = std::mem::take(&mut region.out);
+                                }
+                                continue;
+                            }
+                            Phase::FinallyAgain => {
+                                // `defs` is where the finally block ends: jumps through it land from there.
+                                let jumps = std::mem::take(&mut region.jumps);
+                                let normal = std::mem::take(&mut region.out);
+                                for (target, continues) in jumps {
+                                    send(&mut regions, n, target, continues, &defs);
+                                }
+                                defs = normal;
+                                stack.extend(children(n).into_iter().find(|c| c.kind() == "finally_clause").map(enter));
+                                continue;
+                            }
+                            Phase::Enter | Phase::Exit | Phase::CaseEnd => {}
+                        }
+                        continue;
+                    }
                 }
-                if !exit {
-                    if let Some(p) = n.parent().filter(|p| p.kind() == "if_statement") {
-                        if p.child_by_field_name("consequence") == Some(n) {
-                            branches.insert(p.id(), (defs.clone(), None));
-                        } else if p.child_by_field_name("alternative") == Some(n)
-                            && let Some((before, yes)) = branches.get_mut(&p.id())
-                        {
-                            *yes = Some(std::mem::replace(&mut defs, before.clone()));
+                let region = regions.remove(&n.id()).unwrap_or_default();
+                match n.kind() {
+                    "if_statement" | "labeled_statement" | "do_statement" => join(&mut defs, &region.out),
+                    k if LOOPS.contains(&k) => {
+                        join(&mut defs, &region.before);
+                        join(&mut defs, &region.out);
+                    }
+                    "break_statement" | "continue_statement" | "yield_statement" => {
+                        if let Some((target, continues)) = jump_target(n, src) {
+                            send(&mut regions, n, target.id(), continues, &defs);
+                        }
+                        defs.clear();
+                    }
+                    "return_statement" | "throw_statement" => defs.clear(),
+                    "switch_expression" => {
+                        let default = children(n.child_by_field_name("body").unwrap_or(n)).into_iter().any(|case| {
+                            children(case).into_iter().any(|label| {
+                                label.kind() == "switch_label"
+                                    && text(label, src)
+                                        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                                        .any(|w| w == "default")
+                            })
+                        });
+                        defs = region.out;
+                        if !default {
+                            join(&mut defs, &region.before);
                         }
                     }
-                    stack.push((n, true));
-                    stack.extend(children(n).into_iter().rev().map(|c| (c, false)));
-                    continue;
-                }
-                if n.kind() == "if_statement" {
-                    if let Some((before, yes)) = branches.remove(&n.id()) {
-                        for (id, sources) in yes.unwrap_or(before) {
-                            defs.entry(id).or_default().extend(sources);
-                        }
-                    }
-                    continue;
+                    _ => {}
                 }
                 let value = |n: Node<'_>| values.get(&n.id()).copied();
                 let field = |name: &str| n.child_by_field_name(name).and_then(value);
                 let id = match n.kind() {
                     "identifier" => {
-                        let Some(decl) = bindings.lookup(text(n, src), n.start_byte()) else { continue };
                         let is_label = n.parent().is_some_and(|p| {
                             matches!(p.kind(), "method_invocation" | "field_access")
                                 && p.child_by_field_name("object") != Some(n)
                         });
+                        let Some(decl) = bindings.lookup(text(n, src), n.start_byte()) else {
+                            // A name declared elsewhere, such as an inherited field or a static import.
+                            if !is_label && n.parent().is_some_and(|p| VALUES.contains(&p.kind())) {
+                                values.insert(n.id(), self.opaque(unit, n));
+                            }
+                            continue;
+                        };
                         if is_label {
                             continue;
                         }
                         let v = self.node(unit, n);
                         if decl.at == n.start_byte() {
-                            defs.insert(decl.at, BTreeSet::from([v]));
+                            define(&mut defs, &mut tries, decl.at, v);
+                            let Some(p) = n.parent() else { continue };
+                            match p.kind() {
+                                "instanceof_expression" => {
+                                    if let Some(from) = p.child_by_field_name("left").and_then(value) {
+                                        self.link(from, v);
+                                    }
+                                }
+                                // An element of a collection or array, or a thrown exception.
+                                "enhanced_for_statement" | "catch_formal_parameter" => {
+                                    self.unresolved.insert(v);
+                                    if let Some(from) = p.child_by_field_name("value").and_then(value) {
+                                        self.link(from, v);
+                                    }
+                                }
+                                _ => {}
+                            }
                         } else if n.parent().is_some_and(|p| {
                             p.child_by_field_name("left") == Some(n)
                                 && p.kind() == "assignment_expression"
@@ -116,7 +430,7 @@ impl Graph {
                         }
                         v
                     }
-                    "variable_declarator" => {
+                    "variable_declarator" | "resource" => {
                         let Some(to) = field("name") else { continue };
                         if let Some(from) = field("value") {
                             self.link(from, to);
@@ -131,7 +445,7 @@ impl Graph {
                         };
                         self.link(from, to);
                         if let Some(d) = bindings.lookup(text(left, src), left.start_byte()) {
-                            defs.insert(d.at, BTreeSet::from([to]));
+                            define(&mut defs, &mut tries, d.at, to);
                         }
                         to
                     }
@@ -139,7 +453,9 @@ impl Graph {
                         let Some(from) = n.named_child(0).and_then(value) else { continue };
                         let v = self.node(unit, n);
                         self.link(from, v);
-                        data.returns.push(v);
+                        if !data.returns.contains(&v) {
+                            data.returns.push(v);
+                        }
                         v
                     }
                     "method_invocation" => {
@@ -164,7 +480,9 @@ impl Graph {
                             _ => None,
                         };
                         if let Some(target) = target {
-                            self.calls.push(((target, text(name, src).into(), args.len()), v, args));
+                            if called.insert(v) {
+                                self.calls.push(((target, text(name, src).into(), args.len()), v, args));
+                            }
                         } else {
                             self.unresolved.insert(v);
                             if let Some(receiver) = field("object") {
@@ -173,6 +491,13 @@ impl Graph {
                             for arg in args {
                                 self.link(arg, v);
                             }
+                        }
+                        v
+                    }
+                    "instanceof_expression" => {
+                        let v = self.node(unit, n);
+                        if let Some(from) = field("left") {
+                            self.link(from, v);
                         }
                         v
                     }
@@ -195,7 +520,21 @@ impl Graph {
                             && let Some(target) = n.named_child(0)
                             && let Some(d) = bindings.lookup(text(target, src), target.start_byte())
                         {
-                            defs.insert(d.at, BTreeSet::from([v]));
+                            define(&mut defs, &mut tries, d.at, v);
+                        }
+                        v
+                    }
+                    // Heap reads and values this analysis does not follow.
+                    "array_access"
+                    | "field_access"
+                    | "array_creation_expression"
+                    | "array_initializer"
+                    | "switch_expression" => {
+                        let v = self.opaque(unit, n);
+                        for child in children(n) {
+                            if let Some(from) = value(child) {
+                                self.link(from, v)
+                            }
                         }
                         v
                     }

@@ -158,8 +158,9 @@ jobs:
   android-kvm:
     name: Linux KVM and Android emulator
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: KVM
         run: |
           ls -l /dev/kvm
@@ -173,13 +174,30 @@ jobs:
           sdk="$ANDROID_SDK_ROOT"
           export PATH="$sdk/cmdline-tools/latest/bin:$sdk/emulator:$sdk/platform-tools:$PATH"
           image='system-images;android-34;google_apis;x86_64'
+          # avdmanager and the emulator look for AVDs in different default folders: name one for both.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           yes | sdkmanager --install emulator "$image" > /dev/null
           echo no | avdmanager create avd -n ci -k "$image" --force
+          emulator -list-avds
           emulator -avd ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emulator.log 2>&1 &
-          adb wait-for-device
-          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 5; done
+          pid=$!
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 "$pid" 2>/dev/null || { echo "::error::the emulator exited before it booted"; exit 1; }
+            sleep 5
+          done
           adb devices -l
           adb shell getprop ro.build.version.release
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-linux
+          save-cache: "false"
+      # The repository's real-device tests (adb, device list, Logcat stream and its cancel) on the emulator.
+      - name: Device tests on the emulator
+        timeout-minutes: 20
+        run: |
+          export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
+          cargo test --locked -p ide-android --test device -- --ignored --nocapture
       - name: Emulator log
         if: always()
         run: tail -n 40 emulator.log || true

@@ -236,12 +236,39 @@ impl Results {
             .collect()
     }
 
-    /// Each file gets its own name filter so tests with the same titles in other files keep their snapshots.
-    fn snapshot_runs(&self, config: &RunConfig) -> std::collections::VecDeque<RunConfig> {
-        if !self.finished || self.snapshot_failures.is_empty() || js_report(config).is_none() {
-            return Default::default();
+    /// Each file gets its own name filter so tests with the same titles in other files keep their snapshots. Vitest
+    /// selects files by part of their path (case aside), so a file whose path is part of another's of the run (`a.test.ts`
+    /// of `data.test.ts`) is refused: that file's snapshots would change too.
+    fn snapshot_runs(&self, config: &RunConfig) -> Result<std::collections::VecDeque<RunConfig>, String> {
+        let Some(report) = js_report(config).filter(|_| self.finished && !self.snapshot_failures.is_empty()) else {
+            return Ok(Default::default());
+        };
+        if report != jsrecords::JEST_REPORT {
+            let files: Vec<String> = self.roots.iter().filter_map(|&r| self.nodes[r].path.first()).cloned().collect();
+            for failed in self.snapshot_failures.keys() {
+                let part = failed.to_lowercase();
+                let others: Vec<&str> = files
+                    .iter()
+                    .filter(|f| *f != failed && f.to_lowercase().contains(&part))
+                    .map(String::as_str)
+                    .collect();
+                if !others.is_empty() {
+                    return Err(format!(
+                        "Snapshots were not updated: Vitest selects test files by part of their path, so updating {failed} \
+                         would also update {}.",
+                        others.join(", ")
+                    ));
+                }
+            }
         }
-        self.snapshot_failures.values().filter_map(|paths| rerun_failed(config, paths)).collect()
+        Ok(self
+            .snapshot_failures
+            .values()
+            .filter_map(|paths| {
+                let failed: Vec<&Vec<String>> = paths.iter().filter(|p| !p.is_empty()).collect();
+                Some(RunConfig { args: js_file_args(config, &failed)?, ..config.clone() })
+            })
+            .collect())
     }
 
     /// Visible rows in tree order: (node, depth). Groups hide when none of their tests pass the filters.
@@ -2035,6 +2062,100 @@ fn js_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
     Some(append_script_args(&config.command, &args, extra))
 }
 
+/// Jest 30's options that take a value (`jest --help`), aliases included.
+const JEST_VALUE_FLAGS: &str = "-c --config -w --maxWorkers -t --testNamePattern --env --testEnvironment --cacheDirectory \
+    --changedSince --collectCoverageFrom --coverageDirectory --coverageProvider --coverageThreshold --filter \
+    --globalSetup --globalTeardown --globals --haste --maxConcurrency --moduleNameMapper --notifyMode \
+    --openHandlesTimeout --outputFile --preset --prettierPath --resolver --rootDir --runner --seed --shard \
+    --testEnvironmentOptions --testFailureExitCode --testResultsProcessor --testRunner --testSequencer --testTimeout \
+    --transform --workerGracefulExitTimeout";
+
+/// Jest's array options, which take every argument up to the next option.
+const JEST_ARRAY_FLAGS: &str = "--coveragePathIgnorePatterns --coverageReporters --ignoreProjects --moduleDirectories \
+    --moduleFileExtensions --modulePathIgnorePatterns --modulePaths --projects --reporters --roots --selectProjects \
+    --setupFiles --setupFilesAfterEnv --snapshotSerializers --testMatch --testPathIgnorePatterns --testPathPatterns \
+    --testRegex --transformIgnorePatterns --unmockedModulePathPatterns --watchPathIgnorePatterns";
+
+/// Vitest 5's options that take a value (`vitest --help`), optional ones (`--changed [since]`) and nested ones included.
+const VITEST_VALUE_FLAGS: &str = "-c -p -r -t -u --api --attachmentsDir --bail --browser --changed --config \
+    --configLoader --diff --dir --environment --exclude --execArgv --experimental --fsModuleCachePath --hookTimeout \
+    --inspect --inspectBrk --listTags --maxConcurrency --maxWorkers --mergeReports --mode --outputFile --pool --project \
+    --repeats --reporter --retry --root --sequence --shard --silent --slowTestThreshold --tagsFilter --teardownTimeout \
+    --testNamePattern --testTimeout --update --vmMemoryLimit --browser.connectTimeout --browser.detailsPanelPosition \
+    --browser.locators --browser.name --browser.trace --browser.traceView.mode --coverage.changed \
+    --coverage.customProviderModule --coverage.exclude --coverage.htmlDir --coverage.ignoreClassMethods \
+    --coverage.include --coverage.processingConcurrency --coverage.provider --coverage.reporter \
+    --coverage.reportsDirectory --coverage.thresholds.autoUpdate --coverage.thresholds.branches \
+    --coverage.thresholds.functions --coverage.thresholds.lines --coverage.thresholds.perFile \
+    --coverage.thresholds.statements --coverage.watermarks.branches --coverage.watermarks.functions \
+    --coverage.watermarks.lines --coverage.watermarks.statements --diff.aAnnotation --diff.aIndicator \
+    --diff.bAnnotation --diff.bIndicator --diff.commonIndicator --diff.contextLines \
+    --diff.emptyFirstOrLastLinePlaceholder --diff.maxDepth --diff.truncateAnnotation --diff.truncateThreshold \
+    --expect.poll.interval --expect.poll.timeout --experimental.importDurations.limit \
+    --experimental.importDurations.print --experimental.importDurations.thresholds.danger \
+    --experimental.importDurations.thresholds.warn --experimental.vcsProvider --retry.condition --retry.count \
+    --retry.delay --sequence.hooks --sequence.seed --sequence.setupFiles --typecheck.checker --typecheck.spawnTimeout \
+    --typecheck.tsconfig";
+
+/// Whether `arg` is one of `flags`, spelled in camelCase or kebab-case as both runners take.
+fn js_flag_in(flags: &str, arg: &str) -> bool {
+    let name = arg.trim_start_matches('-');
+    let mut camel = arg[..arg.len() - name.len()].to_owned();
+    let mut upper = false;
+    for c in name.chars() {
+        match c {
+            '-' => upper = true,
+            c if upper => {
+                camel.extend(c.to_uppercase());
+                upper = false;
+            }
+            c => camel.push(c),
+        }
+    }
+    flags.split_ascii_whitespace().any(|f| f == camel)
+}
+
+/// [`js_args`] for the failed tests of one file alone, as `-u` needs: the run's own file filters would add their
+/// files (the filters are alternatives), so they go, and Jest takes the file as an exact path. Vitest has no exact
+/// form: it matches the path, folders included, as part of the file's path.
+fn js_file_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    let (files, names) = files_and_names(failed)?;
+    let jest = js_report(config)? == jsrecords::JEST_REPORT;
+    let args = &config.args;
+    let first = |n: usize| args.get(n).map(String::as_str);
+    let mut start = match args.iter().position(|a| a == "--") {
+        Some(i) => i + 1,
+        None => match std::path::Path::new(&config.command).file_stem().and_then(|s| s.to_str()) {
+            Some("npx" | "bunx") => 1,
+            Some("pnpm" | "yarn") if first(0) == Some("exec") => 2,
+            Some("npm" | "pnpm" | "yarn" | "bun") if matches!(first(0), Some("run" | "run-script")) => 2,
+            Some("npm" | "pnpm" | "yarn" | "bun") => 1,
+            _ => 0,
+        },
+    };
+    if !jest && matches!(first(start), Some("run" | "watch" | "dev" | "related" | "bench")) {
+        start += 1;
+    }
+    let start = start.min(args.len());
+    let (values, arrays) = if jest { (JEST_VALUE_FLAGS, JEST_ARRAY_FLAGS) } else { (VITEST_VALUE_FLAGS, "") };
+    let (mut value, mut array) = (false, false);
+    let options = drop_flag(&args[start..], &["-t", "--testNamePattern", "--testPathPattern", "--testPathPatterns"])
+        .into_iter()
+        .filter(|a| {
+            if a.starts_with('-') {
+                (value, array) = (js_flag_in(values, a), js_flag_in(arrays, a));
+                return true;
+            }
+            std::mem::take(&mut value) || array
+        });
+    let kept: Vec<String> = args[..start].iter().cloned().chain(options).collect();
+    let mut extra: Vec<String> = jest.then(|| "--runTestsByPath".to_owned()).into_iter().chain(files).collect();
+    if !names.is_empty() {
+        extra.extend(["-t".to_owned(), format!("^(?:{})$", any_of(&names))]);
+    }
+    Some(append_script_args(&config.command, &kept, extra))
+}
+
 /// The files of `failed` (records start with the file) and the full names of its tests (describe chain and name).
 fn files_and_names(failed: &[&Vec<String>]) -> Option<(Vec<String>, Vec<String>)> {
     let files = unique(failed.iter().map(|p| p[0].clone()));
@@ -2428,7 +2549,7 @@ impl TestPanel {
         self.feed.lock().unwrap().results.failed_paths()
     }
 
-    pub(crate) fn snapshot_runs(&self, config: &RunConfig) -> std::collections::VecDeque<RunConfig> {
+    pub(crate) fn snapshot_runs(&self, config: &RunConfig) -> Result<std::collections::VecDeque<RunConfig>, String> {
         self.feed.lock().unwrap().results.snapshot_runs(config)
     }
 
@@ -3207,13 +3328,99 @@ mod tests {
         ]});
         let line = format!("{}1,{}", jsrecords::JEST_REPORT, &report.to_string()[1..]);
         let mut r = parse(&config, &line);
-        assert!(r.snapshot_runs(&config).is_empty(), "cannot update a running test");
+        assert!(r.snapshot_runs(&config).unwrap().is_empty(), "cannot update a running test");
         r.finish(Some(1));
-        let runs = r.snapshot_runs(&config);
+        let runs = r.snapshot_runs(&config).unwrap();
         assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].args[3..], ["a.test.js", "-t", r"^(?:a \(snap\))$"]);
-        assert_eq!(runs[1].args[3..], ["b.test.js", "-t", "^(?:second)$"]);
-        assert!(r.snapshot_runs(&cfg("node", "node", &["--test"])).is_empty());
+        assert_eq!(runs[0].args[3..], ["--runTestsByPath", "a.test.js", "-t", r"^(?:a \(snap\))$"]);
+        assert_eq!(runs[1].args[3..], ["--runTestsByPath", "b.test.js", "-t", "^(?:second)$"]);
+        assert!(r.snapshot_runs(&cfg("node", "node", &["--test"])).unwrap().is_empty());
+    }
+
+    #[test]
+    fn update_snapshots_runs_the_failed_file_alone_without_the_runs_own_file_filters() {
+        let report = |name: &str| {
+            let tests =
+                serde_json::json!([{"title":"a", "status":"failed", "failureMessages":["Snapshot name: `a 1`"]}]);
+            serde_json::json!({"testResults": [{"name": "src/a.test.js", "assertionResults": tests}]})
+                .to_string()
+                .replacen('{', &format!("{name}1,"), 1)
+        };
+        let snapshot_args = |config: RunConfig, mark: &str| {
+            let mut r = parse(&config, &report(mark));
+            r.finish(Some(1));
+            r.snapshot_runs(&config).unwrap().pop_front().unwrap().args
+        };
+        let jest = with_js_report(cfg("node", "npx", &["jest", "--config", "jest.config.js", "src", "-t", "x"]), None);
+        assert_eq!(
+            snapshot_args(jest, jsrecords::JEST_REPORT),
+            ["jest", "--config", "jest.config.js", "--json", "--testLocationInResults", "--runTestsByPath"]
+                .into_iter()
+                .chain(["src/a.test.js", "-t", "^(?:a)$"])
+                .collect::<Vec<_>>()
+        );
+        let mut script = cfg("npm", "npm", &["test", "--", "src", "lib"]);
+        script.extras.test_runner = Some("jest".into());
+        let script = with_js_report(script, None);
+        assert_eq!(
+            snapshot_args(script, jsrecords::JEST_REPORT),
+            ["test", "--", "--json", "--testLocationInResults", "--runTestsByPath", "src/a.test.js", "-t", "^(?:a)$"]
+        );
+        let vitest = with_js_report(cfg("node", "npx", &["vitest", "run", "src", "--reporter", "dot"]), None);
+        assert_eq!(
+            snapshot_args(vitest, jsrecords::VITEST_REPORT),
+            ["vitest", "run", "--reporter", "dot", "--reporter=default", "--reporter=json", "src/a.test.js", "-t"]
+                .into_iter()
+                .chain(["^(?:a)$"])
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// The values of the run's options stay (Jest 30 and Vitest 5 option lists, kebab-case spellings, Jest's arrays
+    /// that take every value up to the next option); only its file filters go.
+    #[test]
+    fn update_snapshots_keeps_the_values_of_every_option_that_takes_one() {
+        let failed = vec!["src/a.test.js".to_owned(), "a".to_owned()];
+        let args = |args: &[&str]| js_file_args(&with_js_report(cfg("node", "npx", args), None), &[&failed]).unwrap();
+        let kept = |args: &[&str], report: &[&str]| -> Vec<String> {
+            let filters = args.iter().filter(|a| !matches!(**a, "src" | "lib"));
+            filters.chain(report).map(|a| (*a).to_owned()).collect()
+        };
+        let jest: Vec<&str> = "jest --cacheDirectory /tmp/c --changed-since main --coverageReporters text lcov \
+                               --testMatch **/*.test.js --ci src --coverageProvider v8 lib"
+            .split_ascii_whitespace()
+            .collect();
+        let report = ["--json", "--testLocationInResults", "--runTestsByPath", "src/a.test.js", "-t", "^(?:a)$"];
+        assert_eq!(args(&jest), kept(&jest, &report));
+        let vitest =
+            ["vitest", "run", "--coverage.reporter", "text", "--project", "web", "--changed", "main", "--run", "src"];
+        let report = ["--reporter=default", "--reporter=json", "src/a.test.js", "-t", "^(?:a)$"];
+        assert_eq!(args(&vitest), kept(&vitest, &report));
+    }
+
+    #[test]
+    fn vitest_snapshots_are_not_updated_for_a_file_whose_path_is_part_of_another_files() {
+        let runs = |runner: &str, files: &[&str]| {
+            let failed =
+                serde_json::json!({"title":"a", "status":"failed", "failureMessages":["Snapshot `a 1` mismatched"]});
+            let passed = serde_json::json!({"title":"b", "status":"passed", "failureMessages":[]});
+            let results: Vec<_> = files
+                .iter()
+                .map(|f| {
+                    let test = if *f == "a.test.ts" { &failed } else { &passed };
+                    serde_json::json!({"name": f, "assertionResults": [test]})
+                })
+                .collect();
+            let config = with_js_report(cfg("node", "npx", &[runner, "run"]), None);
+            let report = serde_json::json!({"testResults": results}).to_string();
+            let mut r = parse(&config, &format!("{}1,{}", js_report(&config).unwrap(), &report[1..]));
+            r.finish(Some(1));
+            r.snapshot_runs(&config).map(|runs| runs.len())
+        };
+        let refused = runs("vitest", &["a.test.ts", "Data.test.ts"]).unwrap_err();
+        assert!(refused.contains("a.test.ts would also update Data.test.ts"), "{refused}");
+        assert_eq!(runs("vitest", &["a.test.ts", "b.test.ts"]), Ok(1));
+        assert_eq!(runs("jest", &["a.test.ts", "data.test.ts"]), Ok(1), "Jest takes exact paths");
     }
 
     #[test]

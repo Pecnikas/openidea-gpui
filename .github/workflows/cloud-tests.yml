@@ -70,6 +70,9 @@ jobs:
             # mapfile requires Bash 4 or newer. macOS ships /bin/bash 3.2.
             brew list --versions bash >/dev/null || brew install bash
             echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+            # The Subversion tests fail in CI without svn, svnadmin and svnserve; the macOS image has none.
+            brew list --versions subversion >/dev/null || brew install subversion
+            svn --version --quiet
           fi
           if [ "$RUNNER_OS" = Windows ] && ! python3 --version 2>/dev/null; then
             # The tests start their fake language servers with python3; the runner's Python has only python.exe.
@@ -106,8 +109,9 @@ jobs:
                 "${each[@]}" --skips .github/linux-test-skips.txt ide-gpui 2>&1 | tee "$log" || status=$?
               fi ;;
             exclusions)
-              # Output not captured, so a test that skips itself (no lldb-dap, no swift) shows below.
-              RUST_TEST_NOCAPTURE=1 "${each[@]}" --only .github/linux-test-skips.txt ide-gpui 2>&1 |
+              # Output not captured, so a test that skips itself (no lldb-dap, no swift) shows below; with
+              # OPENIDEA_TEST_NO_SKIP (as in ci.yml) a test that uses common::skipped fails instead.
+              OPENIDEA_TEST_NO_SKIP=1 RUST_TEST_NOCAPTURE=1 "${each[@]}" --only .github/linux-test-skips.txt ide-gpui 2>&1 |
                 tee "$log" || status=$?
               if grep -nE '^(SKIPPED|skipped):' "$log"; then
                 echo "::error::a Linux exclusion skipped itself on macOS instead of running"

@@ -21,7 +21,12 @@ fn click(rig: &mut common::Rig, selector: &'static str, count: usize) {
             click_count,
             first_mouse: false,
         });
-        rig.cx.simulate_event(MouseUpEvent { position: at, button: MouseButton::Left, modifiers: Modifiers::none(), click_count });
+        rig.cx.simulate_event(MouseUpEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
     }
     rig.cx.run_until_parked();
 }
@@ -48,6 +53,14 @@ fn a_crlf_csv_keeps_its_bytes_through_the_data_view(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(std::fs::read(&file).unwrap(), original, "showing the data view changed the file");
 
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    if rig.cx.debug_bounds("data-cell-2-0").is_none() {
+        let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
+        let prompt = ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).title().map(str::to_owned));
+        let grid = rig.cx.debug_bounds("data-column-0").is_some();
+        panic!("the data view shows no row 3: grid on screen {grid}, prompt {prompt:?}, document text {text:?}");
+    }
     click(&mut rig, "data-cell-2-0", 2);
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| {
@@ -92,7 +105,12 @@ fn a_case_only_rename_changes_the_name_on_disk_and_of_the_open_tab(cx: &mut Test
         }
         // A case-insensitive file system reports the new name as existing: the rename must not stop there.
         let said: Vec<String> = overlay.read_with(&rig.cx, |o, _| {
-            o.log().iter().map(|e| e.text.clone()).chain(o.title().map(str::to_owned)).chain(o.body().map(str::to_owned)).collect()
+            o.log()
+                .iter()
+                .map(|e| e.text.clone())
+                .chain(o.title().map(str::to_owned))
+                .chain(o.body().map(str::to_owned))
+                .collect()
         });
         assert!(std::time::Instant::now() < end, "the file is still {:?}; the IDE said {said:?}", names(&project));
         rig.cx.run_until_parked();
@@ -102,7 +120,12 @@ fn a_case_only_rename_changes_the_name_on_disk_and_of_the_open_tab(cx: &mut Test
     // The move may close the tab and open it again: the open tabs show the new name only.
     let tabs = |cx: &mut gpui_kit::VisualTestContext| -> Vec<String> {
         ws.read_with(cx, |w, cx| {
-            w.editors().read(cx).tabs().iter().map(|v| v.read(cx).path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            w.editors()
+                .read(cx)
+                .tabs()
+                .iter()
+                .map(|v| v.read(cx).path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
         })
     };
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -152,7 +175,19 @@ fn a_run_output_link_opens_the_main_rs_its_path_names_among_two(cx: &mut TestApp
     let at = view.read_with(&rig.cx, |v, _| v.position_of(row, 3));
     rig.cx.simulate_click(at, Modifiers::default());
     let ws = rig.ws.clone();
-    rig.until("a main.rs tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some()));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().is_none()) {
+        if std::time::Instant::now() > end {
+            let said: Vec<String> =
+                ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect());
+            let line = view.read_with(&rig.cx, |v, _| v.text().lines().nth(row).map(str::to_owned));
+            panic!(
+                "a click on the link opened no tab in 60 s; the line {line:?}, clicked at {at:?}, the IDE said {said:?}"
+            );
+        }
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let opened = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().unwrap().read(cx).path.clone());
     assert!(opened.ends_with("b/src/main.rs"), "opened {}", opened.display());
     let line = ws.read_with(&rig.cx, |w, cx| {
@@ -163,19 +198,45 @@ fn a_run_output_link_opens_the_main_rs_its_path_names_among_two(cx: &mut TestApp
     assert_eq!(line, 2);
 }
 
-/// Windows and Linux stop the selected run with Ctrl+F2, as the IDE's Windows and Linux keymap does; the
-/// default binding `cmd-f2` is the Windows key there.
+/// Windows and Linux stop the running program with Ctrl+F2, the IDE's Stop key there (the default `cmd-f2` is
+/// the Windows key on those systems). The key is pressed in an editor, as a user does.
 #[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
-fn ctrl_f2_stops_the_selected_run(cx: &mut TestAppContext) {
-    let action = cx.update(|cx| {
-        ide_gpui::keymap::bind(cx);
-        let stack = [KeyContext::parse("Workspace").unwrap()];
-        let keymap = cx.key_bindings();
-        let (found, _) = keymap.borrow().bindings_for_input(&[Keystroke::parse("ctrl-f2").unwrap()], &stack);
-        found.first().map(|b| b.action().name().to_owned())
+fn ctrl_f2_stops_the_running_program(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().join("a.txt");
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let run = ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    let config = ide_run::RunConfig {
+        id: "test:sleep".into(),
+        name: "sleep".into(),
+        kind: "shell".into(),
+        command: "sh".into(),
+        args: vec!["-c".into(), "echo started; exec sleep 300".into()],
+        cwd: None,
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
+    let started = run.clone();
+    rig.until("the program", |cx| {
+        started.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().contains("started")))
     });
-    assert!(action.as_deref().is_some_and(|n| n.ends_with("StopSelected")), "ctrl-f2 runs {action:?}");
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("ctrl-f2");
+    let stopped = run.clone();
+    wait(&mut rig, 20, "Ctrl+F2 to end the program", |cx| stopped.read_with(cx, |r, _| r.exit_code(0).is_some()));
 }
 
 /// In a terminal Ctrl+Left moves the shell's caret a word back (Windows and Linux shells): the
@@ -190,7 +251,10 @@ fn ctrl_left_in_a_terminal_is_left_to_the_shell(cx: &mut TestAppContext) {
         let (found, _) = keymap.borrow().bindings_for_input(&[Keystroke::parse("ctrl-left").unwrap()], &stack);
         found.first().map(|b| b.action().name().to_owned())
     });
-    assert!(action.is_none() || action.as_deref().is_some_and(|n| n.ends_with("NoAction")), "ctrl-left in a terminal runs {action:?}");
+    assert!(
+        action.is_none() || action.as_deref().is_some_and(|n| n.ends_with("NoAction")),
+        "ctrl-left in a terminal runs {action:?}"
+    );
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
@@ -241,7 +305,11 @@ fn autosave_after_a_branch_switch_does_not_overwrite_the_checked_out_file(cx: &m
     rig.cx.run_until_parked();
     let settled = std::time::Instant::now() + std::time::Duration::from_secs(3);
     rig.until("the autosave", |_| std::time::Instant::now() >= settled);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "other\n", "the autosave overwrote the checked-out branch's file");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "other\n",
+        "the autosave overwrote the checked-out branch's file"
+    );
 }
 
 fn git_out(dir: &std::path::Path, args: &[&str]) -> String {
@@ -277,8 +345,32 @@ fn unstaging_a_renamed_file_then_committing_leaves_the_rename_out(cx: &mut TestA
         g.changes.iter().find(|c| c.renamed_from.is_some()).map(|c| c.path.0.clone()).expect("a staged rename row")
     });
     rig.cx.update(|_, cx| git_model.update(cx, |g, cx| g.unstage(vec![renamed], cx)));
-    wait(&mut rig, "the unstage", &|g| !g.staged().iter().any(|c| c.renamed_from.is_some()));
     let dir = rig.project();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let (idle, renamed, rows) = git_model.read_with(&rig.cx, |g, _| {
+            let staged = g.staged();
+            let rows: Vec<String> =
+                staged.iter().map(|c| format!("{} from {:?}", c.rel_path, c.renamed_from)).collect();
+            (g.busy.is_none(), staged.iter().any(|c| c.renamed_from.is_some()), rows)
+        });
+        if idle && !renamed {
+            break;
+        }
+        if std::time::Instant::now() > end {
+            let prompt = rig.ws.read_with(&rig.cx, |w, cx| {
+                let o = w.overlay().read(cx);
+                let said: Vec<String> = o.log().iter().map(|e| e.text.clone()).collect();
+                (o.title().map(str::to_owned), said)
+            });
+            let status = git_out(&dir, &["status", "--porcelain"]);
+            panic!(
+                "the rename is still staged after 120 s: idle {idle}, staged {rows:?}, git status {status:?}, the IDE said {prompt:?}"
+            );
+        }
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let staged = git_out(&dir, &["diff", "--cached", "--name-status"]);
     rig.cx.update(|_, cx| git_model.update(cx, |g, cx| g.commit("only c".into(), false, cx)));
     wait(&mut rig, "the commit", &|g| g.staged().is_empty());
@@ -359,15 +451,29 @@ fn go_to_definition_with_rust_analyzer_opens_the_other_file(cx: &mut TestAppCont
         &[("Cargo.toml", manifest.as_bytes()), ("src/main.rs", main.as_bytes()), ("src/shapes.rs", shapes.as_bytes())],
     );
     rig.trust();
-    let file = rig.project().join("src/main.rs");
+    // Opened under its real path, as intel.rs does: the temporary folder is reached through a link on macOS
+    // (/var -> /private/var) and an 8.3 short name on Windows (RUNNER~1), which the server never sees.
+    let real = std::fs::canonicalize(rig.project()).unwrap();
+    let real = real.to_str().and_then(|p| p.strip_prefix(r"\\?\")).map(std::path::PathBuf::from).unwrap_or(real);
+    let file = real.join("src/main.rs");
     let ws = rig.ws.clone();
     let open = file.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(open, None, window, cx)));
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
     let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let intel = ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let mut last = String::new();
     wait(&mut rig, 300, "rust-analyzer's type error in main.rs", |cx| {
-        intel.read_with(cx, |i, _| i.diagnostics_for(&file).iter().any(|d| d.message.contains("mismatched")))
+        intel.read_with(cx, |i, _| {
+            let now = i.status_text();
+            if now != last {
+                println!("intel: {now}");
+                last = now;
+            }
+            i.files()
+                .iter()
+                .any(|(p, d)| p.ends_with("src/main.rs") && d.iter().any(|d| d.message.contains("mismatched")))
+        })
     });
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let at = main.find("Point {").unwrap() + 1;
@@ -381,6 +487,8 @@ fn go_to_definition_with_rust_analyzer_opens_the_other_file(cx: &mut TestAppCont
             cx.dispatch_action(gpui_kit::component::input::GoToDefinition);
             asked = std::time::Instant::now();
         }
-        ws.read_with(cx, |w, cx| w.editors().read(cx).active().is_some_and(|v| v.read(cx).path.ends_with("src/shapes.rs")))
+        ws.read_with(cx, |w, cx| {
+            w.editors().read(cx).active().is_some_and(|v| v.read(cx).path.ends_with("src/shapes.rs"))
+        })
     });
 }

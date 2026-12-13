@@ -1252,12 +1252,12 @@ impl Workspace {
         &self.overlay
     }
 
-    /// Whether Run can start, whether a configuration is selected, and whether it is running.
+    /// Whether Run can start, whether a configuration is selected, and whether Stop has a run to end.
     pub fn run_state(&self, cx: &App) -> (bool, bool, bool) {
         let run = self.run_bar.read(cx).run().read(cx);
         let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
         let selected = run.selected_config().map(|c| c.id.clone());
-        (trusted && selected.is_some(), selected.is_some(), selected.is_some_and(|id| run.is_running(&id)))
+        (trusted && selected.is_some(), selected.is_some(), run.stop_target().is_some())
     }
 
     /// The CMake build of the selected run configuration (a target's), which Build Project runs (web: `run.cmakeBuild`).
@@ -3595,8 +3595,8 @@ impl Workspace {
     /// chain and nothing is lost; a second quit while a prompt is up does nothing.
     pub fn quit(cx: &mut App) {
         let windows = Workspace::live(cx);
-        let asking =
-            windows.iter().any(|(_, ws)| ws.read_with(cx, |w, cx| w.overlay.read(cx).is_open()).unwrap_or(false));
+        let asking = crate::remote::asking(cx)
+            || windows.iter().any(|(_, ws)| ws.read_with(cx, |w, cx| w.overlay.read(cx).is_open()).unwrap_or(false));
         let state = cx.default_global::<Windows>();
         if state.closing || (state.quitting && asking) {
             return;
@@ -3618,6 +3618,11 @@ impl Workspace {
                 .ok();
             return;
         }
+        // Remote windows keep their drafts outside the editor areas.
+        crate::remote::confirm_quit(Workspace::finish_quit, cx);
+    }
+
+    fn finish_quit(cx: &mut App) {
         match cx.default_global::<Windows>().quit.clone() {
             Some(quit) => quit(cx),
             None => Workspace::shutdown_and_quit(cx),

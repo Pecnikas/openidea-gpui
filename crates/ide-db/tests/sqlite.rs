@@ -506,3 +506,46 @@ async fn related_rows_bind_composite_keys_and_refresh_foreign_keys() -> IdeResul
     assert!(db.completion("s1").await?.foreign_keys.iter().all(|k| k.table != "shelf"));
     Ok(())
 }
+
+#[tokio::test]
+async fn related_rows_match_binary_keys_shown_as_hex() -> IdeResult<()> {
+    let (_tmp, db) = setup().await;
+    let c = CancellationToken::new();
+    for stmt in [
+        "CREATE TABLE owner (id BLOB PRIMARY KEY, name TEXT)",
+        "INSERT INTO owner VALUES (x'00FF10', 'bin'), (x'41', 'a')",
+    ] {
+        db.execute("s1", stmt, 10, &c).await?;
+    }
+    let shown = db.table_page("s1", "main", "owner", None, &[], 0, 10, &c).await?;
+    assert_eq!(shown.result.rows[0][0].as_deref(), Some("0x00FF10"));
+    // Bytes that are UTF-8 show as text.
+    for (id, name) in [("0x00FF10", "bin"), ("0x41", "a"), ("A", "a")] {
+        let key = [CellValue { column: "id".into(), value: Some(id.into()) }];
+        let page = db.related_page("s1", "main", "owner", &key, 10).await?;
+        assert_eq!(page.result.rows.len(), 1, "{id}");
+        assert_eq!(page.result.rows[0][1].as_deref(), Some(name));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn related_rows_match_a_blob_key_by_the_type_each_value_is_stored_as() -> IdeResult<()> {
+    let (_tmp, db) = setup().await;
+    let c = CancellationToken::new();
+    for stmt in [
+        "CREATE TABLE tag (id BLOB PRIMARY KEY, name TEXT)",
+        "INSERT INTO tag VALUES ('abc', 'text'), (x'00FF', 'bytes'), (x'6869', 'utf-8 bytes')",
+    ] {
+        db.execute("s1", stmt, 10, &c).await?;
+    }
+    let shown = db.table_page("s1", "main", "tag", None, &[], 0, 10, &c).await?;
+    assert_eq!(shown.result.rows.len(), 3);
+    for row in &shown.result.rows {
+        let key = [CellValue { column: "id".into(), value: row[0].clone() }];
+        let page = db.related_page("s1", "main", "tag", &key, 10).await?;
+        assert_eq!(page.result.rows.len(), 1, "{:?}", row[0]);
+        assert_eq!(page.result.rows[0][1], row[1]);
+    }
+    Ok(())
+}

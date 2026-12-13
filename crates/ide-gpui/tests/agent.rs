@@ -593,7 +593,7 @@ fn the_composer_draft_and_its_references_stay_with_their_task(cx: &mut TestAppCo
     click(a.cx(), "agent-attach");
     a.cx().simulate_path_prompt_response(|options| {
         assert!(options.files && options.multiple);
-        assert_eq!(options.directories, !cfg!(target_os = "linux"));
+        assert!(options.directories, "the test platform picks files and folders together");
         Some(vec![readme.clone(), image.clone()])
     });
     a.wait("the first attachment", |p| p.images.len() == 1 && p.files.len() == 1);
@@ -615,12 +615,11 @@ fn the_composer_draft_and_its_references_stay_with_their_task(cx: &mut TestAppCo
     assert_eq!(a.composer_text(), "");
     assert!(a.read(|p, _| p.files.is_empty() && p.images.is_empty()));
     a.type_text("draft for a new task");
-    #[cfg(target_os = "linux")]
     {
         let folder = a.rig.project();
-        click(a.cx(), "agent-attach-folder");
+        click(a.cx(), "agent-attach");
         a.cx().simulate_path_prompt_response(|options| {
-            assert!(options.directories && !options.files);
+            assert!(options.directories && options.files);
             Some(vec![folder])
         });
         a.wait("the new task's folder", |p| p.files.len() == 1);
@@ -634,8 +633,67 @@ fn the_composer_draft_and_its_references_stay_with_their_task(cx: &mut TestAppCo
     a.cx().run_until_parked();
     assert_eq!(a.composer_text(), "draft for a new task");
     assert!(a.read(|p, _| p.images.is_empty()));
-    #[cfg(target_os = "linux")]
     assert_eq!(a.read(|p, _| p.files.clone()), [a.rig.project()]);
+}
+
+/// Whether one chooser takes files and folders together is the platform's answer, not the OS name's.
+#[gpui_kit::test]
+fn attach_offers_folders_in_its_own_chooser_only_where_the_platform_cannot_mix_them(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    assert!(a.cx().update(|_, cx| cx.can_select_mixed_files_and_dirs()));
+    a.cx().update(|window, _| window.refresh());
+    a.cx().run_until_parked();
+    assert!(a.cx().debug_bounds("agent-attach").is_some());
+    assert!(a.cx().debug_bounds("agent-attach-folder").is_none(), "Attach\u{2026} already picks folders");
+    let folder = a.rig.project();
+    click(a.cx(), "agent-attach");
+    a.cx().simulate_path_prompt_response(|options| {
+        assert!(options.files && options.directories);
+        Some(vec![folder.clone()])
+    });
+    a.wait("the folder", |p| p.files == [folder.clone()]);
+}
+
+#[gpui_kit::test]
+fn where_one_chooser_cannot_pick_both_folders_have_their_own(cx: &mut TestAppContext) {
+    cx.set_can_select_mixed_files_and_dirs(false);
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|window, _| window.refresh());
+    a.cx().run_until_parked();
+    assert!(a.cx().debug_bounds("agent-attach-folder").is_some(), "Folder\u{2026} picks folders");
+    let (folder, file) = (a.rig.project(), a.rig.project().join("README.md"));
+    click(a.cx(), "agent-attach");
+    a.cx().simulate_path_prompt_response(|options| {
+        assert!(options.files && !options.directories, "Attach\u{2026} asks for files");
+        Some(vec![file.clone()])
+    });
+    a.wait("the file", |p| p.files == [file.clone()]);
+    click(a.cx(), "agent-attach-folder");
+    a.cx().simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files, "Folder\u{2026} asks for folders");
+        Some(vec![folder.clone()])
+    });
+    a.wait("the folder", |p| p.files == [file.clone(), folder.clone()]);
+}
+
+#[gpui_kit::test]
+fn a_failed_new_task_restores_its_draft_after_the_agent_was_changed(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    let image = a.rig.project().join("draft.png");
+    std::fs::write(&image, [1u8, 2, 3]).unwrap();
+    a.type_text("private draft");
+    a.update(|p, window, cx| {
+        p.isolation = ide_agent::Isolation::Worktree;
+        p.base = Some("no-such-branch".into());
+        p.attach_paths(vec![image], cx);
+        p.send(window, cx);
+        p.provider = Some("another-agent".into());
+    });
+    let panel = a.panel.clone();
+    until(a.cx(), "failed creation", |cx| panel.read_with(cx, |p, _| p.error.is_some()));
+    a.cx().run_until_parked();
+    assert_eq!(a.composer_text(), "private draft");
+    assert_eq!(a.read(|p, _| p.images.len()), 1);
 }
 
 #[gpui_kit::test]
@@ -2496,4 +2554,19 @@ fn comparing_agents_pins_the_commit_and_isolates_edits_and_cancellation(cx: &mut
         assert!(task.cwd.0.is_dir());
     }
     assert_eq!(std::fs::read_to_string(checkout).unwrap(), "user draft\n");
+}
+
+#[gpui_kit::test]
+fn handoff_from_a_worktree_task_says_the_new_task_starts_in_the_project_folder(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("shared.txt", b"starting point\n")], true);
+    a.update(|p, _, cx| p.set_isolation(ide_agent::Isolation::Worktree, cx));
+    a.wait("the branches", |p| p.branches.is_some());
+    a.new_task("plan");
+    let task = a.task().unwrap();
+    a.wait("the worktree task", |p| p.selected_task().is_some_and(|t| t.status == AgentStatus::Ready));
+    a.update(|p, window, cx| p.review_attempt(window, cx));
+    let worktree = a.read(|p, _| p.review.as_ref().unwrap().worktree.clone());
+    assert!(task.branch.is_some());
+    assert_eq!(worktree, task.branch);
+    a.click_until("agent-review-cancel", "cancelled handoff", |p, _| p.review.is_none());
 }
