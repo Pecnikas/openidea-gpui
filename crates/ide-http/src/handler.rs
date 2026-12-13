@@ -250,7 +250,7 @@ mod tests {
         let session = Session::default();
         assert!(session.run(input(0), false, &cancel).await.is_err());
         let first = session.run(input(0), true, &cancel).await.unwrap();
-        assert!(first.handler.as_ref().unwrap()[0].contains("oops"));
+        assert!(first.handler.as_ref().unwrap()[0].contains("oops"), "the handler said {:?}", first.handler);
         let second = session.run(input(1), true, &cancel).await.unwrap();
         let third = session.run(input(2), true, &cancel).await.unwrap();
         assert_eq!(third.handler.unwrap(), ["quoted123"]);
