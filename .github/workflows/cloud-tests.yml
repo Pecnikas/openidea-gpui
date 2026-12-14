@@ -71,6 +71,14 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         run: python .github/scripts/gh-state-probe.py .github/scripts/fake_gh_old.py crates/ide-gpui/tests/common/fake_gh.py
+      # Temporary: what the runner's Docker can run.
+      - name: Docker
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          docker info --format '{{.OSType}}' || true
+          docker run --rm busybox echo hi 2>&1 | tail -3 || true
       - name: Test tools
         run: |
           rustup component add rust-analyzer rust-src clippy

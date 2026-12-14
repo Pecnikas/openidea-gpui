@@ -1,3 +1,9 @@
+ide-gpui --test gradle_jdk -- --nocapture
+ide-gpui --test agent
+ide-gpui --test format
+ide-gpui --test logcat
+ide-gpui --test services
+ide-gpui --test completion
 ide-gpui --test github
 ide-gpui --test javadlg
 ide-gpui --test lens -- --nocapture

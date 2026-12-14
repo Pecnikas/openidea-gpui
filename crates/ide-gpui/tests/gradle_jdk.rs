@@ -131,10 +131,23 @@ fn a_toolchain_the_build_asks_for_is_offered_and_gradle_sees_the_app_jdks(cx: &m
         body: Some("The supplied phased action failed with an exception.".into()),
     });
     let ws = rig.ws.clone();
-    rig.until("the balloon", |cx| {
-        let overlay = ws.read_with(cx, |w, _| w.overlay().clone());
-        overlay.read_with(cx, |o, _| o.balloons().iter().any(|e| e.actions.iter().any(|a| a.0 == "Download JDK")))
-    });
+    // Temporary diagnostics (probe branch only).
+    let start = std::time::Instant::now();
+    loop {
+        rig.cx.run_until_parked();
+        let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+        if overlay.read_with(&rig.cx, |o, _| o.balloons().iter().any(|e| e.actions.iter().any(|a| a.0 == "Download JDK"))) {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            let jdks: Vec<_> = ide_sdk::java::rescan_jdks().iter().map(|j| (j.major, j.home.display().to_string())).collect();
+            eprintln!("DIAG jdks {jdks:?}");
+            eprintln!("DIAG balloons {:?}", balloons(&rig));
+            eprintln!("DIAG JAVA_HOME {:?}", std::env::var("JAVA_HOME"));
+            panic!("timed out waiting for the balloon");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
     let shown = balloons(&rig);
     assert!(shown[0].0.contains("needs JDK 17"), "{shown:?}");
