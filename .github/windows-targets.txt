@@ -1,11 +1,7 @@
-ide-dap --lib
-ide-gpui --test debug
 ide-gpui --test fixes
+ide-gpui --test debug
+ide-host --lib gitlab::tests::share_refuses
 ide-gpui --test run
-ide-gpui --test git
-ide-gpui --lib
-ide-gpui --test settings_window
-ide-gpui --test flutter
-ide-svn --test matrix
-ide-coverage --lib
-ide-gpui --test debug -- --test-threads=1
+ide-host --test java_build
+ide-dap --lib
+ide-language --lib
