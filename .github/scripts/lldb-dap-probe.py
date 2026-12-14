@@ -136,7 +136,7 @@ subprocess.run(["cargo", "build", "--quiet"], cwd=coll, check=True)
 coll_exe = os.path.join(coll, "target", "debug", "coll.exe")
 
 
-def variables(name, init_commands):
+def variables(name, init_commands, exe=None, src=None, line=8):
     p, q, err = start()
     seen, stages = [], []
     t0 = time.time()
@@ -149,10 +149,10 @@ def variables(name, init_commands):
         return resp
     ask(1, "initialize", {"clientID": "probe", "adapterID": "lldb-dap", "pathFormat": "path",
                           "linesStartAt1": True, "columnsStartAt1": True})
-    send(p, 2, "launch", {"program": coll_exe, "initCommands": init_commands, "cwd": coll})
+    send(p, 2, "launch", {"program": exe or coll_exe, "initCommands": init_commands, "cwd": coll})
     stages.append(("launch", until(q, seen, lambda m: m.get("event") == "initialized" or
                                    (m.get("command") == "launch" and not m.get("success")), 60)))
-    ask(3, "setBreakpoints", {"source": {"path": main_rs}, "breakpoints": [{"line": 8}]})
+    ask(3, "setBreakpoints", {"source": {"path": src or main_rs}, "breakpoints": [{"line": line}]})
     ask(4, "configurationDone", {})
     stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 60), round(time.time() - t0, 1)))
     stopped = next((m for m in seen if m.get("event") == "stopped"), None)
@@ -193,5 +193,19 @@ def variables(name, init_commands):
     print(flush=True)
 
 
-variables("no formatters", [])
-variables("the fixed line", [fixed(lookup)])
+simple = os.path.join(work, "simple")
+os.makedirs(os.path.join(simple, "src"))
+with open(os.path.join(simple, "Cargo.toml"), "w") as f:
+    f.write('[package]\nname = "simple"\nversion = "0.1.0"\nedition = "2021"\n')
+simple_rs = os.path.join(simple, "src", "main.rs")
+with open(simple_rs, "w") as f:
+    f.write('fn main() {\n    let a: i32 = 1;\n    let b: i32 = a + 2;\n    println!("{}", a + b);\n}\n')
+subprocess.run(["cargo", "build", "--quiet"], cwd=simple, check=True)
+variables("i32 locals, no formatters", [], os.path.join(simple, "target", "debug", "simple.exe"), simple_rs, 4)
+c_src = os.path.join(work, "hello.c")
+with open(c_src, "w") as f:
+    f.write('#include <stdio.h>\n\nint main(void) {\n    int a = 1;\n    int b = a + 2;\n    printf("%d\\n", a + b);\n    return 0;\n}\n')
+c_exe = os.path.join(work, "hello.exe")
+print("clang:", subprocess.run(["clang", "-g", "-O0", c_src, "-o", c_exe], capture_output=True, text=True).returncode, flush=True)
+if os.path.exists(c_exe):
+    variables("C, no formatters", [], c_exe, c_src, 6)
