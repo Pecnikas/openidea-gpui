@@ -1119,7 +1119,29 @@ fn before_launch_steps_run_in_order_in_their_own_tabs_and_a_failing_one_stops_th
     saved(&mut rig, good.clone());
     start(&mut rig, good);
     let r = run(&rig);
-    rig.until("the run", |cx| r.read_with(cx, |r, _| r.tab_count() == 4));
+    // Temporary diagnostic (cloud-tests/windows-tests only).
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !r.read_with(&rig.cx, |r, _| r.tab_count() == 4) {
+        if std::time::Instant::now() > end {
+            let tabs = r.read_with(&rig.cx, |r, cx| {
+                (0..r.tab_count())
+                    .map(|i| {
+                        format!(
+                            "{:?} exit={:?} text={:?}",
+                            r.tab_name(i),
+                            r.exit_code(i),
+                            r.view(i).map(|v| v.read(cx).text())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let notice = rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).notice().map(|n| n.1.clone()));
+            let markers = ["first.marker", "second.marker", "ran.marker"].map(|m| (m, rig.project().join(m).exists()));
+            panic!("DIAG tabs={tabs:#?}\nnotice={notice:?}\nmarkers={markers:?}");
+        }
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     for name in ["first.marker", "second.marker"] {
         assert!(rig.project().join(name).exists(), "{name}");
     }

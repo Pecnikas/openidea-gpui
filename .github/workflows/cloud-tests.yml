@@ -53,6 +53,17 @@ jobs:
         with:
           cache-key: ${{ matrix.cache }}
           save-cache: ${{ matrix.save == true }}
+      # Temporary: how the image's lldb-dap ends without Python 3.10, the exit code in full.
+      - name: lldb-dap without Python 3.10
+        if: runner.os == 'Windows' && matrix.part == 'targets' && matrix.shard == '1/2'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Get-Command lldb-dap -ErrorAction SilentlyContinue | Format-List Source
+          & lldb-dap --help *> $null
+          "lldb-dap --help without Python 3.10: {0} (0x{0:X8})" -f $LASTEXITCODE
+          Get-ChildItem 'C:\Program Files\LLVM\bin' -Filter 'python*.dll' -ErrorAction SilentlyContinue | Format-List Name
+          Get-Command python | Format-List Source
       # Temporary: LLVM's lldb-dap.exe on the image loads python310.dll and exits at once without it. The last
       # version listed stays the default python.
       - uses: actions/setup-python@v6

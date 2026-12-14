@@ -562,7 +562,10 @@ fn pause_stops_a_running_program(cx: &mut TestAppContext) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(25);
     // A pause before the program has started is refused; ask again until it takes.
     while !dbg.read_with(&rig.cx, |d, _| d.is_stopped()) {
-        assert!(std::time::Instant::now() < end, "never paused");
+        if std::time::Instant::now() >= end {
+            let diag = rig.debug_diag();
+            panic!("never paused\n{diag}");
+        }
         rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.pause(cx)));
         for _ in 0..100 {
             rig.cx.run_until_parked();

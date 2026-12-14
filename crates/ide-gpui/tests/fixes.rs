@@ -546,5 +546,14 @@ fn terminal_input_arrives_in_order(cx: &mut TestAppContext) {
     });
     let want = format!("GOT={line}");
     let v = view.clone();
-    rig.until("the echo", |cx| v.read_with(cx, |v, _| v.text().replace('\n', "").contains(&want)));
+    // Temporary diagnostic (cloud-tests/windows-tests only).
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !v.read_with(&rig.cx, |v, _| v.text().replace('\n', "").contains(&want)) {
+        if std::time::Instant::now() >= end {
+            let text = v.read_with(&rig.cx, |v, _| v.text());
+            panic!("DIAG the echo never came; the terminal holds:\n{text}\nDIAG as debug: {text:?}");
+        }
+        rig.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
