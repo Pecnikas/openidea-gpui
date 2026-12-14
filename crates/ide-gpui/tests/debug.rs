@@ -1756,9 +1756,17 @@ fn attach_to_process_lists_filters_and_stops_a_running_rust_program_and_drops_on
     let dir = dunce::canonicalize(rig.project()).unwrap();
     let built = std::process::Command::new("cargo").args(["build", "--quiet"]).current_dir(&dir).status().unwrap();
     assert!(built.success());
-    let child = Killed(std::process::Command::new(dir.join("target/debug/dbgtest")).spawn().unwrap());
+    let mut child = Killed(std::process::Command::new(dir.join("target/debug/dbgtest")).spawn().unwrap());
     let pid = child.0.id();
     attach_and_stop(&mut rig, pid, "dbgtest", &file, 1, "tick");
+    // Temporary diagnostic (cloud-tests/windows-probe only): how the attached program ends after Stop.
+    for _ in 0..30 {
+        if child.0.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    println!("DIAG dbgtest {pid} after Stop: {:?}", child.0.try_wait());
 
     // Listed again, the recent one first; once it exits, it leaves the open list.
     let dbg = debugger(&mut rig);

@@ -31,6 +31,7 @@ jobs:
       matrix:
         include:
           - { name: Windows targets 1/2, os: windows-2025, part: targets, shard: 1/2, cache: cloud-tests-windows }
+          - { name: Windows targets 2/2, os: windows-2025, part: targets, shard: 2/2, cache: cloud-tests-windows }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     defaults:
