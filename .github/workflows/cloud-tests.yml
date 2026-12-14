@@ -21,8 +21,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_DEV_STRIP: debuginfo
   RUST_BACKTRACE: 1
 
 jobs:
@@ -55,6 +53,14 @@ jobs:
         with:
           cache-key: ${{ matrix.cache }}
           save-cache: ${{ matrix.save == true }}
+      # Temporary: LLVM's lldb-dap.exe on the image loads python310.dll and exits at once without it. The last
+      # version listed stays the default python.
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Windows'
+        with:
+          python-version: |
+            3.10
+            3.12
       - name: Test tools
         run: |
           rustup component add rust-analyzer rust-src clippy
@@ -69,6 +75,13 @@ jobs:
             # The Subversion tests fail in CI without svn, svnadmin and svnserve; the macOS image has none.
             brew list --versions subversion >/dev/null || brew install subversion
             svn --version --quiet
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            # As ci.yml: the dev profile from this checkout's config, not from the environment the programs the
+            # debug tests build inherit (lldb needs their debug info).
+            printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+            where lldb-dap || true
+            lldb-dap --help > /dev/null; echo "lldb-dap --help: $?"
           fi
           if [ "$RUNNER_OS" = Windows ] && ! python3 --version 2>/dev/null; then
             # The tests start their fake language servers with python3; the runner's Python has only python.exe.

@@ -1,12 +1,23 @@
 # Temporary: the targets a targeted Windows run builds and runs, `<package> <cargo test target args>` a line.
-ide-gpui --lib
-ide-sdk --lib
-ide-gpui --test git
-ide-gpui --test commit
-ide-gpui --test localhistory
-ide-gpui --test submodules
-ide-gpui --test worktrees
-ide-gpui --test imagediff
-ide-gpui --test patch
-ide-gpui --test gototest
-ide-gpui --test copy_reference
+ide-dap --lib
+ide-gpui --test term
+ide-gpui --test fixes
+ide-gpui --test windows
+ide-gpui --test splits
+ide-gpui --test tabs
+ide-gpui --test ui
+ide-gpui --test typescript
+ide-gpui --test external_tools
+ide-gpui --test run
+ide-gpui --test occlude
+ide-gpui --test settings_sync
+ide-gpui --test debug
+ide-gpui --test cpp
+ide-gpui --test askpass
+ide-gpui --test database
+ide-gpui --test mcp
+ide-gpui --test intel
+ide-gpui --test dircompare
+ide-gpui --test recovery
+ide-gpui --test kmp
+ide-gpui --test rust_generate
