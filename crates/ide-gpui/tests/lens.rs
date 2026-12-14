@@ -234,7 +234,33 @@ fn a_count_the_server_could_not_give_is_asked_again(cx: &mut TestAppContext) {
     std::fs::write(format!("{}.refs_fail", log.display()), "").unwrap();
     let view = open(&mut rig);
     let v = view.clone();
-    wait(&mut rig, "the retried count", 500, |cx| rows(cx, &v).len() == 1);
+    // Temporary diagnostics (probe branch only).
+    let marker = std::path::PathBuf::from(format!("{}.refs_fail", log.display()));
+    let start = std::time::Instant::now();
+    let executor = rig.cx.executor();
+    let mut seen = (true, 0usize);
+    while start.elapsed() < Duration::from_secs(90) && rows(&rig.cx, &v).len() != 1 {
+        executor.advance_clock(Duration::from_millis(500));
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+        let now = (marker.exists(), rig.asked("textDocument/references"));
+        if now != seen {
+            eprintln!("DIAG {:?}: marker {} references asked {}", start.elapsed(), now.0, now.1);
+            seen = now;
+        }
+    }
+    if rows(&rig.cx, &view).len() != 1 {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        eprintln!("DIAG rows {:?}; log {} ({} bytes); marker exists {}", rows(&rig.cx, &view), log.display(), text.len(), marker.exists());
+        for line in text.lines() {
+            eprintln!("DIAG log: {}", line.chars().take(300).collect::<String>());
+        }
+        for e in std::fs::read_dir(log.parent().unwrap()).unwrap().flatten() {
+            eprintln!("DIAG dir: {}", e.path().display());
+        }
+        panic!("timed out waiting for the retried count");
+    }
     assert_eq!(rows(&rig.cx, &view)[0].1, Some(1));
     assert!(rig.asked("textDocument/references") >= 2);
     rig.cx.executor().advance_clock(Duration::from_secs(1));
