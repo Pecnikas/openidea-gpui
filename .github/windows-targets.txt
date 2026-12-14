@@ -1,2 +1,0 @@
-ide-gpui --test debug
-ide-dap --lib

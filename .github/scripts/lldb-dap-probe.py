@@ -122,72 +122,76 @@ def fixed(path):
             f"None if ci.HandleCommand({c}, r) != lldb.eReturnStatusFailed else print(r.GetError(), end='')")
 
 
-# Attach, then disconnect without ending the program: is it still running afterwards?
-os.makedirs(os.path.join(work, "sleeper", "src"))
-with open(os.path.join(work, "sleeper", "Cargo.toml"), "w") as f:
-    f.write('[package]\nname = "sleeper"\nversion = "0.1.0"\nedition = "2021"\n')
-with open(os.path.join(work, "sleeper", "src", "main.rs"), "w") as f:
-    f.write('fn tick(i: u64) -> u64 {\n    (i * 3) % 1000\n}\n\nfn main() {\n    let mut i = 0;\n    loop {\n'
-            '        i = std::hint::black_box(tick(i + 1));\n        std::thread::sleep(std::time::Duration::from_millis(20));\n    }\n}\n')
-subprocess.run(["cargo", "build", "--quiet"], cwd=os.path.join(work, "sleeper"), check=True)
-sleeper = os.path.join(work, "sleeper", "target", "debug", "sleeper.exe")
+# Stop at a breakpoint and read the variables, with and without the formatters.
+coll = os.path.join(work, "coll")
+os.makedirs(os.path.join(coll, "src"))
+with open(os.path.join(coll, "Cargo.toml"), "w") as f:
+    f.write('[package]\nname = "coll"\nversion = "0.1.0"\nedition = "2021"\n')
+main_rs = os.path.join(coll, "src", "main.rs")
+with open(main_rs, "w") as f:
+    f.write('use std::collections::HashMap;\n\nfn main() {\n    let v = vec![String::from("a"), String::from("b")];\n'
+            '    let mut m = HashMap::new();\n    m.insert(String::from("one"), 1);\n    let o = Some(5);\n'
+            '    println!("{} {} {:?}", v.len(), m.len(), o);\n}\n')
+subprocess.run(["cargo", "build", "--quiet"], cwd=coll, check=True)
+coll_exe = os.path.join(coll, "target", "debug", "coll.exe")
 
 
-def attach(name, breakpoint, clear, cont, kill=False):
-    target = subprocess.Popen([sleeper])
-    time.sleep(0.5)
+def variables(name, init_commands):
     p, q, err = start()
     seen, stages = [], []
-    send(p, 1, "initialize", {"clientID": "probe", "adapterID": "lldb-dap", "pathFormat": "path",
-                              "linesStartAt1": True, "columnsStartAt1": True})
-    stages.append(("initialize", until(q, seen, lambda m: m.get("command") == "initialize", 30)))
-    send(p, 2, "attach", {"pid": target.pid})
-    stages.append(("attach", until(q, seen, lambda m: m.get("event") == "initialized" or
-                                   (m.get("command") == "attach" and not m.get("success")), 60)))
-    source = {"path": os.path.join(work, "sleeper", "src", "main.rs")}
-    if breakpoint:
-        send(p, 3, "setBreakpoints", {"source": source, "breakpoints": [{"line": 2}]})
-        stages.append(("breakpoint", until(q, seen, lambda m: m.get("command") == "setBreakpoints", 30)))
-    send(p, 4, "configurationDone", {})
-    stages.append(("configured", until(q, seen, lambda m: m.get("command") == "configurationDone", 30)))
-    if breakpoint:
-        stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 30)))
-    else:
-        send(p, 5, "pause", {"threadId": 0})
-        stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 30)))
-    if clear:
-        send(p, 6, "setBreakpoints", {"source": source, "breakpoints": []})
-        stages.append(("cleared", until(q, seen, lambda m: m.get("command") == "setBreakpoints" and m.get("request_seq") == 6, 30)))
-    if cont:
-        send(p, 7, "continue", {"threadId": 0})
-        stages.append(("continued", until(q, seen, lambda m: m.get("command") == "continue", 30)))
-    send(p, 8, "disconnect", {"terminateDebuggee": False})
-    stages.append(("disconnect", until(q, seen, lambda m: m.get("command") == "disconnect", 15)))
-    if kill:
-        p.kill()
+    t0 = time.time()
+    def ask(seq, command, arguments, timeout=30):
+        send(p, seq, command, arguments)
+        r = until(q, seen, lambda m: m.get("type") == "response" and m.get("request_seq") == seq, timeout)
+        resp = next((m for m in reversed(seen) if m.get("type") == "response" and m.get("request_seq") == seq), None)
+        stages.append((command, r if resp is None else ("ok" if resp.get("success") else "error: " + str(resp.get("message"))),
+                       round(time.time() - t0, 1)))
+        return resp
+    ask(1, "initialize", {"clientID": "probe", "adapterID": "lldb-dap", "pathFormat": "path",
+                          "linesStartAt1": True, "columnsStartAt1": True})
+    send(p, 2, "launch", {"program": coll_exe, "initCommands": init_commands, "cwd": coll})
+    stages.append(("launch", until(q, seen, lambda m: m.get("event") == "initialized" or
+                                   (m.get("command") == "launch" and not m.get("success")), 60)))
+    ask(3, "setBreakpoints", {"source": {"path": main_rs}, "breakpoints": [{"line": 8}]})
+    ask(4, "configurationDone", {})
+    stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 60), round(time.time() - t0, 1)))
+    stopped = next((m for m in seen if m.get("event") == "stopped"), None)
+    out = []
+    if stopped:
+        tid = stopped["body"].get("threadId")
+        st = ask(5, "stackTrace", {"threadId": tid, "startFrame": 0, "levels": 20})
+        frames = (st or {}).get("body", {}).get("stackFrames", [])
+        out.append("frames: " + "; ".join(f"{f.get('name')}:{f.get('line')}" for f in frames[:3]))
+        if frames:
+            sc = ask(6, "scopes", {"frameId": frames[0]["id"]})
+            scopes = (sc or {}).get("body", {}).get("scopes", [])
+            if scopes:
+                vs = ask(7, "variables", {"variablesReference": scopes[0]["variablesReference"]}, 60)
+                seq = 8
+                for v in (vs or {}).get("body", {}).get("variables", []):
+                    out.append(f"{v.get('name')} = {v.get('value')} : {v.get('type')}")
+                    if v.get("variablesReference") and seq < 12:
+                        kids = ask(seq, "variables", {"variablesReference": v["variablesReference"]}, 60)
+                        seq += 1
+                        out.append("  " + ", ".join(f"{k.get('name')}={k.get('value')}" for k in (kids or {}).get("body", {}).get("variables", [])[:4]))
+    send(p, 20, "disconnect", {"terminateDebuggee": True})
     try:
         code = p.wait(timeout=15)
         code = f"{code} (0x{code & 0xFFFFFFFF:08X})"
     except subprocess.TimeoutExpired:
         p.kill()
         code = "still running (killed)"
-    time.sleep(2)
-    alive = target.poll() is None
-    gone = "" if alive else f" (exit {target.returncode} = 0x{target.returncode & 0xFFFFFFFF:08X})"
-    print(f"== attach, {name}: {stages}, adapter exit {code}; program alive 2 s after: {alive}{gone}")
+    time.sleep(0.5)
+    print(f"== variables, {name}: {stages}, exit {code}")
+    for line in out:
+        print(f"   {line[:300]}")
     for m in seen:
-        if m.get("type") == "event" and m.get("event") in ("output", "exited", "terminated", "stopped"):
-            print(f"   event {m.get('event')}: {json.dumps(m.get('body'))[:200]}")
-        elif m.get("type") == "response" and not m.get("success"):
-            print(f"   failed {m.get('command')}: {m.get('message')}")
+        if m.get("type") == "event" and m.get("event") == "output" and m["body"].get("category") != "console":
+            print(f"   output[{m['body'].get('category')}]: {m['body'].get('output', '').rstrip()[:300]}")
     for line in err[-15:]:
         print(f"   stderr: {line[:300]}")
-    if alive:
-        target.kill()
     print(flush=True)
 
 
-attach("paused, adapter killed at the answer", False, False, False, kill=True)
-attach("at a breakpoint, adapter killed at the answer", True, False, False, kill=True)
-attach("at a breakpoint, cleared, adapter killed at the answer", True, True, False, kill=True)
-attach("at a breakpoint, adapter left to exit", True, False, False)
+variables("no formatters", [])
+variables("the fixed line", [fixed(lookup)])
