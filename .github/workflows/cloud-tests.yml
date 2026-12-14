@@ -77,6 +77,19 @@ jobs:
             python3 --version
           fi
           df -h . || true
+      # Temporary: what cmd does with the C/C++ Single File compile step, before and after the fix.
+      - name: Diagnostics
+        if: matrix.part == 'targets' && matrix.shard == '1/2'
+        shell: cmd
+        run: |
+          mkdir diag-cc
+          cd diag-cc
+          cmd /D /S /C "mkdir -p "%TEMP%\openidea-run-diag" && echo built-1"
+          cmd /D /S /C "mkdir -p "%TEMP%\openidea-run-diag" && echo built-2"
+          dir /b /ad
+          cmd /D /S /C "(if not exist "%TEMP%\openidea-run-diag2" mkdir "%TEMP%\openidea-run-diag2") && echo fixed-1"
+          cmd /D /S /C "(if not exist "%TEMP%\openidea-run-diag2" mkdir "%TEMP%\openidea-run-diag2") && echo fixed-2"
+          exit /b 0
       - name: Test
         timeout-minutes: 220
         env:
