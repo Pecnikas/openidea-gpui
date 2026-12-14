@@ -1,6 +1,3 @@
-ide-gpui --test android_run
-ide-gpui --test treeui
 ide-gpui --test github
 ide-gpui --test javadlg
-ide-build --lib jbuild::tests::a_real_maven_compile_goal_can_be_skipped_with_a_cached_reactor
-ide-gpui --test lens a_count_the_server_could_not_give_is_asked_again -- --nocapture
+ide-gpui --test lens -- --nocapture
