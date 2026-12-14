@@ -133,7 +133,7 @@ subprocess.run(["cargo", "build", "--quiet"], cwd=os.path.join(work, "sleeper"),
 sleeper = os.path.join(work, "sleeper", "target", "debug", "sleeper.exe")
 
 
-def attach(name, breakpoint, clear, cont):
+def attach(name, breakpoint, clear, cont, kill=False):
     target = subprocess.Popen([sleeper])
     time.sleep(0.5)
     p, q, err = start()
@@ -163,6 +163,8 @@ def attach(name, breakpoint, clear, cont):
         stages.append(("continued", until(q, seen, lambda m: m.get("command") == "continue", 30)))
     send(p, 8, "disconnect", {"terminateDebuggee": False})
     stages.append(("disconnect", until(q, seen, lambda m: m.get("command") == "disconnect", 15)))
+    if kill:
+        p.kill()
     try:
         code = p.wait(timeout=15)
         code = f"{code} (0x{code & 0xFFFFFFFF:08X})"
@@ -185,7 +187,7 @@ def attach(name, breakpoint, clear, cont):
     print(flush=True)
 
 
-attach("paused, no breakpoint", False, False, False)
-attach("at a breakpoint", True, False, False)
-attach("at a breakpoint, cleared first", True, True, False)
-attach("at a breakpoint, cleared and continued", True, True, True)
+attach("paused, adapter killed at the answer", False, False, False, kill=True)
+attach("at a breakpoint, adapter killed at the answer", True, False, False, kill=True)
+attach("at a breakpoint, cleared, adapter killed at the answer", True, True, False, kill=True)
+attach("at a breakpoint, adapter left to exit", True, False, False)
