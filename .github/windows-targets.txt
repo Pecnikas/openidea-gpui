@@ -1,0 +1,12 @@
+# Temporary: the targets a targeted Windows run builds and runs, `<package> <cargo test target args>` a line.
+ide-gpui --lib
+ide-sdk --lib
+ide-gpui --test git
+ide-gpui --test commit
+ide-gpui --test localhistory
+ide-gpui --test submodules
+ide-gpui --test worktrees
+ide-gpui --test imagediff
+ide-gpui --test patch
+ide-gpui --test gototest
+ide-gpui --test copy_reference
