@@ -540,14 +540,17 @@ mod tests {
         let tick = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         let set_tick = || std::fs::File::options().write(true).open(&index).unwrap().set_modified(tick).unwrap();
         let repo = Repo::discover(dir).unwrap().expect("repository found");
+        // A trusted repository keeps its gitoxide handle, and with it the loaded index, between runs.
+        repo.set_execution_allowed(true);
         set_tick();
         let (before, _) = gix_status(&repo, &IgnoredNames::default()).unwrap();
         assert_eq!(before.get("b.txt").and_then(|e| e.unstaged), Some(ChangeKind::Untracked));
 
         git(dir, &["add", "b.txt"]);
         set_tick();
-        // Same content, new stat data: the status run has a refresh to write back.
-        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        // New stat data for an unchanged file: the status run has a refresh to write back.
+        let a = std::fs::File::options().write(true).open(dir.join("a.txt")).unwrap();
+        a.set_modified(tick - std::time::Duration::from_secs(1)).unwrap();
         let (after, _) = gix_status(&repo, &IgnoredNames::default()).unwrap();
         assert_eq!(after.get("b.txt").and_then(|e| e.staged), Some(ChangeKind::Added), "{:?}", after.keys());
         let staged = Command::new("git").current_dir(dir).args(["diff", "--cached", "--name-only"]).output().unwrap();
