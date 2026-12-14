@@ -1,0 +1,190 @@
+name: Cloud tests
+# cloud-tests/flaky: the tests that failed now and then after the merge of #577, each run many times in a
+# row beside CPU-bound loops (.github/scripts/diag/repeat.sh), on macOS and Linux. Where a failure can be
+# shown on the code before the fix, that code is run too. Not part of any pull request.
+on:
+  push:
+    branches: ["cloud-tests/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: debuginfo
+  RUST_BACKTRACE: 1
+  # The commit the fixes are based on: main after #577.
+  BEFORE: 831db4080
+
+jobs:
+  macos-workspace:
+    name: macOS jvm-attach, Xcode run script, Swift
+    runs-on: macos-15
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: A Stop while the command a script waits for ends by itself
+        run: bash .github/scripts/diag/sigint-loop.sh
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-macos
+          save-cache: "false"
+      - name: jvm-attach before the fix (stale_socket beside the sleep test)
+        if: always()
+        run: |
+          git show "$BEFORE:crates/ide-jvm-attach/src/threads.rs" > crates/ide-jvm-attach/src/threads.rs
+          cargo test --locked -p ide-jvm-attach --lib --no-run
+          bash .github/scripts/diag/repeat.sh 60 3 cargo test --locked -p ide-jvm-attach --lib -q || true
+          git checkout crates/ide-jvm-attach/src/threads.rs
+      - name: jvm-attach after the fix
+        if: always()
+        run: |
+          cargo test --locked -p ide-jvm-attach --lib --no-run
+          bash .github/scripts/diag/repeat.sh 60 3 cargo test --locked -p ide-jvm-attach --lib -q
+      - name: Xcode run script test before the fix (each run ended after 60 s)
+        if: always()
+        run: |
+          git show "$BEFORE:crates/ide-run/src/xcode.rs" > crates/ide-run/src/xcode.rs
+          t=xcode::tests::the_log_stream_ends_with_a_failed_or_stopped_build
+          cargo test --locked -p ide-run --lib --no-run
+          bash .github/scripts/diag/repeat.sh 40 3 perl -e 'alarm 60; exec @ARGV' cargo test --locked -p ide-run --lib "$t" -- --exact || true
+          git checkout crates/ide-run/src/xcode.rs
+      - name: Xcode run script test after the fix
+        if: always()
+        run: |
+          t=xcode::tests::the_log_stream_ends_with_a_failed_or_stopped_build
+          cargo test --locked -p ide-run --lib --no-run
+          bash .github/scripts/diag/repeat.sh 40 3 cargo test --locked -p ide-run --lib "$t" -- --exact
+      - name: Swift Expand Macro
+        if: always()
+        run: |
+          xcodebuild -version
+          xcrun --find sourcekit-lsp && xcrun sourcekit-lsp --help | head -3 || true
+          cargo test --locked -p ide-host --test swift_e2e expand_macro_shows_the_expansion -- --exact --nocapture
+
+  macos-gpui:
+    name: macOS ide-gpui
+    runs-on: macos-15
+    timeout-minutes: 200
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-macos
+          save-cache: "false"
+      - name: Test tools
+        run: |
+          rustup component add rust-analyzer rust-src
+          # As in ci.yml: a temp folder that is not behind the /var -> /private/var symlink.
+          mkdir -p "$RUNNER_TEMP/tmp"
+          echo "TMPDIR=$(cd "$RUNNER_TEMP/tmp" && pwd -P)/" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo test --locked -p ide-gpui --no-run --test tbdialog --test settings_watch --test gitlab --test rust_generate --test xcode_e2e
+      - name: Toolbar dialog Restore Defaults
+        if: always()
+        run: bash .github/scripts/diag/repeat.sh 30 3 cargo test --locked -p ide-gpui --test tbdialog -- --exact dragging_an_entry_moves_it_in_the_toolbar_and_restore_defaults_brings_back_the_order
+      - name: Settings poll and the app's own writes
+        if: always()
+        run: bash .github/scripts/diag/repeat.sh 10 3 cargo test --locked -p ide-gpui --test settings_watch
+      - name: GitLab pipelines
+        if: always()
+        run: bash .github/scripts/diag/repeat.sh 30 3 cargo test --locked -p ide-gpui --test gitlab -- --exact pipelines_show_their_jobs_and_coloured_logs_and_ask_before_a_retry_or_cancel
+      - name: Rust generate, optimize imports and completion
+        if: always()
+        run: bash .github/scripts/diag/repeat.sh 8 3 cargo test --locked -p ide-gpui --test rust_generate -- --exact optimize_imports_drops_an_unused_one_and_completion_imports_what_it_inserts
+      - name: iOS app on a simulator
+        if: always()
+        env:
+          OPENIDEA_TEST_NO_SKIP: "1"
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          bash .github/scripts/diag/repeat.sh 3 0 cargo test --locked -p ide-gpui --test xcode_e2e -- --ignored --exact an_ios_app_on_a_simulator_stops_at_its_breakpoint_and_stop_ends_the_run --nocapture
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-linux-gpui
+          save-cache: "false"
+      - name: Test tools
+        run: |
+          rustup component add rust-analyzer rust-src
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+      # As ci.yml does on main: the first run of this branch saves the repository, the next one restores it.
+      - name: Restore the Maven repository
+        id: maven-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          restore-keys: maven-${{ runner.os }}-
+      - name: Maven tests of ide-build and ide-host
+        run: |
+          du -sh ~/.m2/repository 2>/dev/null || echo "no Maven repository"
+          cargo test --locked -p ide-build --lib jbuild::tests 2>&1 | tee maven.log
+          cargo test --locked -p ide-host --test java_build 2>&1 | tee -a maven.log
+          echo "Downloads from Maven Central: $(grep -c 'Downloading from central' maven.log || true)"
+      - name: Drop failed Maven downloads
+        if: always() && steps.maven-cache.outputs.cache-hit != 'true'
+        run: |
+          [ ! -d ~/.m2/repository ] ||
+            find ~/.m2/repository \( -name '*.lastUpdated' -o -name resolver-status.properties \) -delete
+      - name: Save the Maven repository
+        if: always() && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+      - name: DevTools exit, Go CPU profile
+        if: always()
+        run: |
+          bash .github/scripts/diag/repeat.sh 100 4 cargo test --locked -p ide-flutter --lib devtools::tests::process -q
+          bash .github/scripts/diag/repeat.sh 30 4 cargo test --locked -p ide-profiler --test go_pprof -q
+      - name: Build the ide-gpui tests
+        if: always()
+        run: cargo test --locked -p ide-gpui --no-run --test git --test diff2 --test edit --test importpaste --test settings_watch --test tbdialog
+      - name: Git tests
+        if: always()
+        run: |
+          for t in an_unticked_staged_rename_is_left_out_whole resolved_blocks_survive_reselecting_and_closing_the_resolver \
+            the_signature_column_marks_signed_commits_of_the_rows_on_screen an_update_keeps_the_commits_it_received_for_the_update_info_log; do
+            xvfb-run --auto-servernum bash .github/scripts/diag/repeat.sh 30 4 cargo test --locked -p ide-gpui --test git -- --exact "$t" || status=1
+          done
+          xvfb-run --auto-servernum bash .github/scripts/diag/repeat.sh 30 4 cargo test --locked -p ide-gpui --test diff2 -- --exact the_stage_arrow_takes_the_hunk_of_the_saved_text || status=1
+          exit "${status:-0}"
+      - name: Editor timing tests
+        if: always()
+        run: |
+          xvfb-run --auto-servernum bash .github/scripts/diag/repeat.sh 50 4 cargo test --locked -p ide-gpui --test edit -- --exact a_late_selection_answer_does_not_select_in_newer_text || status=1
+          xvfb-run --auto-servernum bash .github/scripts/diag/repeat.sh 50 4 cargo test --locked -p ide-gpui --test importpaste -- --exact a_paste_at_column_zero_before_indented_text_keeps_its_import || status=1
+          exit "${status:-0}"
+      - name: Toolbar dialog and settings poll
+        if: always()
+        run: |
+          xvfb-run --auto-servernum bash .github/scripts/diag/repeat.sh 20 4 cargo test --locked -p ide-gpui --test tbdialog -- --exact dragging_an_entry_moves_it_in_the_toolbar_and_restore_defaults_brings_back_the_order || status=1
+          xvfb-run --auto-servernum bash .github/scripts/diag/repeat.sh 10 4 cargo test --locked -p ide-gpui --test settings_watch || status=1
+          exit "${status:-0}"
