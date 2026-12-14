@@ -57,7 +57,7 @@ jobs:
           save-cache: ${{ matrix.save == true }}
       - name: Test tools
         run: |
-          rustup component add rust-analyzer rust-src
+          rustup component add rust-analyzer rust-src clippy
           if [ "$RUNNER_OS" = Linux ]; then
             # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
             sudo sysctl -w kernel.yama.ptrace_scope=0
