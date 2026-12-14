@@ -1,2 +1,11 @@
-# Temporary: the targets a targeted Windows run builds and runs, `<package> <cargo test target args>` a line.
 ide-dap --lib
+ide-gpui --test debug
+ide-gpui --test fixes
+ide-gpui --test run
+ide-gpui --test git
+ide-gpui --lib
+ide-gpui --test settings_window
+ide-gpui --test flutter
+ide-svn --test matrix
+ide-coverage --lib
+ide-gpui --test debug -- --test-threads=1
