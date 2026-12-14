@@ -536,8 +536,13 @@ fn terminal_input_arrives_in_order(cx: &mut TestAppContext) {
     rig.until("the shell", |cx| p.read_with(cx, |p, _| p.terminal_id(0).is_some()));
     let view = panel.read_with(&rig.cx, |p, _| p.active_view().unwrap().clone());
     let line: String = (0..400).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
-    let read = if cfg!(windows) { "$a = Read-Host; \"GOT=$a\"\r" } else { "read a; echo GOT=$a\r" };
+    let read = if cfg!(windows) { "$a = Read-Host 'ASK'; \"GOT=$a\"\r" } else { "read a; echo GOT=$a\r" };
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write(read.into(), cx)));
+    // Keys typed before PowerShell's Read-Host starts reading do not reach it: type once it asks.
+    if cfg!(windows) {
+        let v = view.clone();
+        rig.until("the question", |cx| v.read_with(cx, |v, _| v.text().contains("ASK:")));
+    }
     rig.cx.update(|_, cx| {
         for c in line.chars() {
             view.update(cx, |v, cx| v.write(c.to_string(), cx));
@@ -546,14 +551,5 @@ fn terminal_input_arrives_in_order(cx: &mut TestAppContext) {
     });
     let want = format!("GOT={line}");
     let v = view.clone();
-    // Temporary diagnostic (cloud-tests/windows-tests only).
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while !v.read_with(&rig.cx, |v, _| v.text().replace('\n', "").contains(&want)) {
-        if std::time::Instant::now() >= end {
-            let text = v.read_with(&rig.cx, |v, _| v.text());
-            panic!("DIAG the echo never came; the terminal holds:\n{text}\nDIAG as debug: {text:?}");
-        }
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    rig.until("the echo", |cx| v.read_with(cx, |v, _| v.text().replace('\n', "").contains(&want)));
 }

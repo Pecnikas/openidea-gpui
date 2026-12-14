@@ -114,6 +114,12 @@ jobs:
           cmd /D /S /C "(if not exist "%TEMP%\openidea-run-diag2" mkdir "%TEMP%\openidea-run-diag2") && echo fixed-1"
           cmd /D /S /C "(if not exist "%TEMP%\openidea-run-diag2" mkdir "%TEMP%\openidea-run-diag2") && echo fixed-2"
           exit /b 0
+      # Temporary: how lldb-dap and lldb run Python commands, as the Rust formatters' initCommands do.
+      - name: lldb-dap Python probe
+        if: runner.os == 'Windows' && matrix.part == 'targets' && matrix.shard == '1/2'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python3 .github/scripts/lldb-dap-probe.py
       - name: Test
         timeout-minutes: 220
         env:

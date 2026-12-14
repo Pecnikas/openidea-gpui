@@ -1765,6 +1765,29 @@ print(answer)
         assert!(s.requests_to("POST", "/api/v4/projects").is_empty());
         std::fs::write(plain.join("a.txt"), "a\n").unwrap();
         let err = share(&host, "main", request.clone(), CancellationToken::new(), |_| {}).await.unwrap_err();
+        // Temporary diagnostic (cloud-tests/windows-tests only).
+        if err.message.contains("Set user.name") {
+            let run = |c: &mut std::process::Command| {
+                let o = c.output().unwrap();
+                let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                format!("{} | {} | {}", o.status, out.trim(), err.trim())
+            };
+            let mut report = String::new();
+            let var = ["var", "GIT_COMMITTER_IDENT"];
+            report += &format!("git var: {}\n", run(std::process::Command::new("git").args(var).current_dir(&plain)));
+            let exe = ide_vcs::detected_git_executable();
+            report += &format!("detected git: {exe:?}\n");
+            let mut c = std::process::Command::new(exe.unwrap_or_else(|| "git".into()));
+            c.current_dir(&plain).args(var);
+            ide_core::process::prepare(&mut c);
+            c.envs(ide_core::project_env::git_env(&plain));
+            let envs: Vec<String> = c.get_envs().map(|(k, v)| format!("{}={v:?}", k.to_string_lossy())).collect();
+            report += &format!("product env changes: {envs:?}\nproduct git var: {}\n", run(&mut c));
+            let list = ["config", "--show-origin", "--list"];
+            report += &format!("config: {}\n", run(std::process::Command::new("git").args(list).current_dir(&plain)));
+            report += &format!("known: {}\n", ide_vcs::committer_identity_known(&plain));
+            panic!("DIAG\n{report}");
+        }
         assert!(err.message.contains("has already been taken"), "{}", err.message);
         let head = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&plain).output().unwrap();
         assert!(!head.status.success());

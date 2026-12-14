@@ -1114,34 +1114,14 @@ fn before_launch_steps_run_in_order_in_their_own_tabs_and_a_failing_one_stops_th
     wait_notice(&mut rig, "'bad' was not started. Before launch: Run 'exit 3': 'exit 3' failed");
     assert_eq!(tabs(&rig), 1, "the step has a tab, the configuration was not started");
     let mut good = sh("good", "cat first.marker >/dev/null && touch ran.marker");
-    good.extras.before_launch = vec![step("command", "touch first.marker"), step("run", "test:second")];
+    // A command step runs in cmd on Windows, which has no `touch`.
+    let touch = if cfg!(windows) { "type nul > first.marker" } else { "touch first.marker" };
+    good.extras.before_launch = vec![step("command", touch), step("run", "test:second")];
     saved(&mut rig, sh("second", "test -f first.marker && touch second.marker"));
     saved(&mut rig, good.clone());
     start(&mut rig, good);
     let r = run(&rig);
-    // Temporary diagnostic (cloud-tests/windows-tests only).
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while !r.read_with(&rig.cx, |r, _| r.tab_count() == 4) {
-        if std::time::Instant::now() > end {
-            let tabs = r.read_with(&rig.cx, |r, cx| {
-                (0..r.tab_count())
-                    .map(|i| {
-                        format!(
-                            "{:?} exit={:?} text={:?}",
-                            r.tab_name(i),
-                            r.exit_code(i),
-                            r.view(i).map(|v| v.read(cx).text())
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            });
-            let notice = rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).notice().map(|n| n.1.clone()));
-            let markers = ["first.marker", "second.marker", "ran.marker"].map(|m| (m, rig.project().join(m).exists()));
-            panic!("DIAG tabs={tabs:#?}\nnotice={notice:?}\nmarkers={markers:?}");
-        }
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    rig.until("the run", |cx| r.read_with(cx, |r, _| r.tab_count() == 4));
     for name in ["first.marker", "second.marker"] {
         assert!(rig.project().join(name).exists(), "{name}");
     }
