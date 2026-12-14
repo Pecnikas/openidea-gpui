@@ -122,20 +122,18 @@ def fixed(path):
             f"None if ci.HandleCommand({c}, r) != lldb.eReturnStatusFailed else print(r.GetError(), end='')")
 
 
-case("the fixed line", program, [fixed(lookup), check])
-case("the fixed line, a missing file", program, [fixed(os.path.join(work, "missing.py")), check])
-
 # Attach, then disconnect without ending the program: is it still running afterwards?
 os.makedirs(os.path.join(work, "sleeper", "src"))
 with open(os.path.join(work, "sleeper", "Cargo.toml"), "w") as f:
     f.write('[package]\nname = "sleeper"\nversion = "0.1.0"\nedition = "2021"\n')
 with open(os.path.join(work, "sleeper", "src", "main.rs"), "w") as f:
-    f.write('fn main() {\n    loop {\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }\n}\n')
+    f.write('fn tick(i: u64) -> u64 {\n    (i * 3) % 1000\n}\n\nfn main() {\n    let mut i = 0;\n    loop {\n'
+            '        i = std::hint::black_box(tick(i + 1));\n        std::thread::sleep(std::time::Duration::from_millis(20));\n    }\n}\n')
 subprocess.run(["cargo", "build", "--quiet"], cwd=os.path.join(work, "sleeper"), check=True)
 sleeper = os.path.join(work, "sleeper", "target", "debug", "sleeper.exe")
 
 
-def attach(name, pause, kill_after):
+def attach(name, breakpoint, clear, cont):
     target = subprocess.Popen([sleeper])
     time.sleep(0.5)
     p, q, err = start()
@@ -146,29 +144,37 @@ def attach(name, pause, kill_after):
     send(p, 2, "attach", {"pid": target.pid})
     stages.append(("attach", until(q, seen, lambda m: m.get("event") == "initialized" or
                                    (m.get("command") == "attach" and not m.get("success")), 60)))
-    send(p, 3, "configurationDone", {})
+    source = {"path": os.path.join(work, "sleeper", "src", "main.rs")}
+    if breakpoint:
+        send(p, 3, "setBreakpoints", {"source": source, "breakpoints": [{"line": 2}]})
+        stages.append(("breakpoint", until(q, seen, lambda m: m.get("command") == "setBreakpoints", 30)))
+    send(p, 4, "configurationDone", {})
     stages.append(("configured", until(q, seen, lambda m: m.get("command") == "configurationDone", 30)))
-    if pause:
-        send(p, 4, "pause", {"threadId": 0})
+    if breakpoint:
         stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 30)))
-    send(p, 5, "disconnect", {"terminateDebuggee": False})
+    else:
+        send(p, 5, "pause", {"threadId": 0})
+        stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 30)))
+    if clear:
+        send(p, 6, "setBreakpoints", {"source": source, "breakpoints": []})
+        stages.append(("cleared", until(q, seen, lambda m: m.get("command") == "setBreakpoints" and m.get("request_seq") == 6, 30)))
+    if cont:
+        send(p, 7, "continue", {"threadId": 0})
+        stages.append(("continued", until(q, seen, lambda m: m.get("command") == "continue", 30)))
+    send(p, 8, "disconnect", {"terminateDebuggee": False})
     stages.append(("disconnect", until(q, seen, lambda m: m.get("command") == "disconnect", 15)))
-    time.sleep(1)
-    alive_after_answer = target.poll() is None
-    if kill_after:
-        p.kill()
     try:
         code = p.wait(timeout=15)
         code = f"{code} (0x{code & 0xFFFFFFFF:08X})"
     except subprocess.TimeoutExpired:
         p.kill()
         code = "still running (killed)"
-    time.sleep(1)
+    time.sleep(2)
     alive = target.poll() is None
-    print(f"== attach, {name}: {stages}, adapter exit {code}; program alive after the answer: {alive_after_answer}, "
-          f"after the adapter ended: {alive} (exit {target.returncode})")
+    gone = "" if alive else f" (exit {target.returncode} = 0x{target.returncode & 0xFFFFFFFF:08X})"
+    print(f"== attach, {name}: {stages}, adapter exit {code}; program alive 2 s after: {alive}{gone}")
     for m in seen:
-        if m.get("type") == "event" and m.get("event") in ("output", "exited", "terminated", "process"):
+        if m.get("type") == "event" and m.get("event") in ("output", "exited", "terminated", "stopped"):
             print(f"   event {m.get('event')}: {json.dumps(m.get('body'))[:200]}")
         elif m.get("type") == "response" and not m.get("success"):
             print(f"   failed {m.get('command')}: {m.get('message')}")
@@ -179,6 +185,7 @@ def attach(name, pause, kill_after):
     print(flush=True)
 
 
-attach("running", pause=False, kill_after=False)
-attach("paused", pause=True, kill_after=False)
-attach("paused, adapter killed after the answer", pause=True, kill_after=True)
+attach("paused, no breakpoint", False, False, False)
+attach("at a breakpoint", True, False, False)
+attach("at a breakpoint, cleared first", True, True, False)
+attach("at a breakpoint, cleared and continued", True, True, True)
