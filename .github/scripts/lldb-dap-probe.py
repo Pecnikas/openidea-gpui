@@ -112,25 +112,73 @@ importing = f'command script import "{lookup}"'
 guard = "all(any(hasattr(getattr(lldb, c), n) for c in dir(lldb) if c.startswith('SB')) for n in ['GetSyntheticValue'])"
 mark = lambda t: f"open('{MARKS}', 'a').write({t!r} + chr(10))"
 guarded = f"script if {guard}: lldb.debugger.HandleCommand({py_string(importing)})"
-case("python runs", program, [f"script {mark('ran')}"])
-case("the guard alone", program, [f"script {mark('a')}; ok = {guard}; {mark('b')}; open('{MARKS}', 'a').write(str(ok) + chr(10))"])
-case("nested HandleCommand('version')", program,
-     [f"script {mark('a')}; lldb.debugger.HandleCommand('version'); {mark('b')}"])
-case("nested HandleCommand(import)", program,
-     [f"script {mark('a')}; lldb.debugger.HandleCommand({py_string(importing)}); {mark('b')}"])
-case("nested SBCommandInterpreter.HandleCommand(import)", program,
-     [f"script {mark('a')}; r = lldb.SBCommandReturnObject(); "
-      f"lldb.debugger.GetCommandInterpreter().HandleCommand({py_string(importing)}, r); "
-      f"open('{MARKS}', 'a').write('b ' + str(r.Succeeded()) + ' ' + str(r.GetError()) + chr(10))"])
-case("the IDE's guarded line", program, [guarded])
-wrapper = os.path.join(work, "openidea_rust_formatters.py")
-with open(wrapper, "w") as f:
-    f.write("import lldb\n\n\ndef __lldb_init_module(debugger, internal_dict):\n"
-            f"    {mark('a')}\n"
-            f"    if {guard}:\n"
-            f"        debugger.HandleCommand({py_string(importing)})\n"
-            f"    {mark('b')}\n")
-case("a module that checks and imports", program, [f'command script import "{wrapper}"',
-                                                   f"script {mark('c')}; open('{MARKS}', 'a').write(str(lldb.debugger.GetCategory('Rust').IsValid()) + chr(10))"])
-case("import, then disable the category without the API", program,
-     [importing, f"script lldb.debugger.GetCategory('Rust').SetEnabled({guard}); {mark('done')}"])
+check = (f"script r = lldb.SBCommandReturnObject(); s = lldb.debugger.GetCommandInterpreter().HandleCommand('type category list', r); "
+         f"open('{MARKS}', 'a').write(' / '.join(l for l in r.GetOutput().splitlines() if 'Rust' in l) + chr(10))")
+
+
+def fixed(path):
+    c = py_string(f'command script import "{path}"')
+    return (f"script if {guard}: ci = lldb.debugger.GetCommandInterpreter(); r = lldb.SBCommandReturnObject(); "
+            f"None if ci.HandleCommand({c}, r) != lldb.eReturnStatusFailed else print(r.GetError(), end='')")
+
+
+case("the fixed line", program, [fixed(lookup), check])
+case("the fixed line, a missing file", program, [fixed(os.path.join(work, "missing.py")), check])
+
+# Attach, then disconnect without ending the program: is it still running afterwards?
+os.makedirs(os.path.join(work, "sleeper", "src"))
+with open(os.path.join(work, "sleeper", "Cargo.toml"), "w") as f:
+    f.write('[package]\nname = "sleeper"\nversion = "0.1.0"\nedition = "2021"\n')
+with open(os.path.join(work, "sleeper", "src", "main.rs"), "w") as f:
+    f.write('fn main() {\n    loop {\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }\n}\n')
+subprocess.run(["cargo", "build", "--quiet"], cwd=os.path.join(work, "sleeper"), check=True)
+sleeper = os.path.join(work, "sleeper", "target", "debug", "sleeper.exe")
+
+
+def attach(name, pause, kill_after):
+    target = subprocess.Popen([sleeper])
+    time.sleep(0.5)
+    p, q, err = start()
+    seen, stages = [], []
+    send(p, 1, "initialize", {"clientID": "probe", "adapterID": "lldb-dap", "pathFormat": "path",
+                              "linesStartAt1": True, "columnsStartAt1": True})
+    stages.append(("initialize", until(q, seen, lambda m: m.get("command") == "initialize", 30)))
+    send(p, 2, "attach", {"pid": target.pid})
+    stages.append(("attach", until(q, seen, lambda m: m.get("event") == "initialized" or
+                                   (m.get("command") == "attach" and not m.get("success")), 60)))
+    send(p, 3, "configurationDone", {})
+    stages.append(("configured", until(q, seen, lambda m: m.get("command") == "configurationDone", 30)))
+    if pause:
+        send(p, 4, "pause", {"threadId": 0})
+        stages.append(("stopped", until(q, seen, lambda m: m.get("event") == "stopped", 30)))
+    send(p, 5, "disconnect", {"terminateDebuggee": False})
+    stages.append(("disconnect", until(q, seen, lambda m: m.get("command") == "disconnect", 15)))
+    time.sleep(1)
+    alive_after_answer = target.poll() is None
+    if kill_after:
+        p.kill()
+    try:
+        code = p.wait(timeout=15)
+        code = f"{code} (0x{code & 0xFFFFFFFF:08X})"
+    except subprocess.TimeoutExpired:
+        p.kill()
+        code = "still running (killed)"
+    time.sleep(1)
+    alive = target.poll() is None
+    print(f"== attach, {name}: {stages}, adapter exit {code}; program alive after the answer: {alive_after_answer}, "
+          f"after the adapter ended: {alive} (exit {target.returncode})")
+    for m in seen:
+        if m.get("type") == "event" and m.get("event") in ("output", "exited", "terminated", "process"):
+            print(f"   event {m.get('event')}: {json.dumps(m.get('body'))[:200]}")
+        elif m.get("type") == "response" and not m.get("success"):
+            print(f"   failed {m.get('command')}: {m.get('message')}")
+    for line in err[-15:]:
+        print(f"   stderr: {line[:300]}")
+    if alive:
+        target.kill()
+    print(flush=True)
+
+
+attach("running", pause=False, kill_after=False)
+attach("paused", pause=True, kill_after=False)
+attach("paused, adapter killed after the answer", pause=True, kill_after=True)
