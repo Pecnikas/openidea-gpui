@@ -1,49 +1,112 @@
-"""Temporary (cloud-tests/windows-tests only): how the image's lldb-dap and lldb run Python commands."""
+"""Temporary (cloud-tests/windows-tests only): which initCommands a Windows lldb-dap launch survives."""
 import json
 import os
+import queue
 import subprocess
+import tempfile
+import threading
+import time
 
 
-def frame(seq, command, arguments):
+def start():
+    p = subprocess.Popen(["lldb-dap"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    q, err = queue.Queue(), []
+
+    def read():
+        f = p.stdout
+        while True:
+            header = b""
+            while not header.endswith(b"\r\n\r\n"):
+                c = f.read(1)
+                if not c:
+                    q.put(None)
+                    return
+                header += c
+            n = int(header.split(b"Content-Length:")[1].split(b"\r\n")[0])
+            q.put(json.loads(f.read(n)))
+
+    threading.Thread(target=read, daemon=True).start()
+    threading.Thread(target=lambda: err.extend(p.stderr.read().decode(errors="replace").splitlines()),
+                     daemon=True).start()
+    return p, q, err
+
+
+def send(p, seq, command, arguments):
     body = json.dumps({"seq": seq, "type": "request", "command": command, "arguments": arguments}).encode()
-    return b"Content-Length: %d\r\n\r\n" % len(body) + body
-
-
-def show(name, run):
     try:
-        p = run()
-        code, out, err = p.returncode, p.stdout, p.stderr
+        p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        p.stdin.flush()
+    except OSError:
+        pass
+
+
+def until(q, seen, done, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            m = q.get(timeout=max(0.01, end - time.time()))
+        except queue.Empty:
+            return "timeout"
+        if m is None:
+            return "closed"
+        seen.append(m)
+        if done(m):
+            return "ok"
+    return "timeout"
+
+
+def case(name, program, init_commands):
+    p, q, err = start()
+    seen, stages = [], []
+    send(p, 1, "initialize", {"clientID": "probe", "adapterID": "lldb-dap", "pathFormat": "path",
+                              "linesStartAt1": True, "columnsStartAt1": True})
+    stages.append(("initialize", until(q, seen, lambda m: m.get("command") == "initialize", 30)))
+    send(p, 2, "launch", {"program": program, "initCommands": init_commands})
+    stages.append(("launch", until(q, seen, lambda m: m.get("event") == "initialized" or
+                                   (m.get("command") == "launch" and not m.get("success")), 60)))
+    send(p, 3, "configurationDone", {})
+    stages.append(("run", until(q, seen, lambda m: m.get("event") in ("exited", "terminated"), 60)))
+    send(p, 4, "disconnect", {"terminateDebuggee": True})
+    try:
+        code = p.wait(timeout=15)
         code = f"{code} (0x{code & 0xFFFFFFFF:08X})"
-    except subprocess.TimeoutExpired as e:
-        code, out, err = "timeout", e.stdout or b"", e.stderr or b""
-    print(f"== {name}: exit {code}")
-    print("stdout:", out.decode(errors="replace")[-2500:])
-    print("stderr:", err.decode(errors="replace")[-2500:], flush=True)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        code = "still running (killed)"
+    time.sleep(0.5)
+    print(f"== {name}: {stages}, exit {code}")
+    for m in seen:
+        if m.get("type") == "event" and m.get("event") == "output":
+            text = m["body"].get("output", "")
+            if text.strip():
+                print(f"   output[{m['body'].get('category')}]: {text.rstrip()[:300]}")
+        elif m.get("type") == "response" and not m.get("success"):
+            print(f"   failed {m.get('command')}: {m.get('message')} {json.dumps(m.get('body'))[:300]}")
+    for line in err[-15:]:
+        print(f"   stderr: {line[:300]}")
+    print(flush=True)
 
 
-def dap(name, init_commands):
-    program = os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe")
-    requests = [
-        frame(1, "initialize", {"clientID": "probe", "adapterID": "lldb-dap", "pathFormat": "path",
-                                "linesStartAt1": True, "columnsStartAt1": True}),
-        frame(2, "launch", {"program": program, "initCommands": init_commands}),
-        frame(3, "configurationDone", {}),
-    ]
-    show(f"lldb-dap {name}", lambda: subprocess.run(["lldb-dap"], input=b"".join(requests), capture_output=True,
-                                                    timeout=60))
+def py_string(s):
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def cli(name, *args):
-    show(f"lldb {name}", lambda: subprocess.run(["lldb", *args], capture_output=True, timeout=60))
-
-
+work = tempfile.mkdtemp()
+os.makedirs(os.path.join(work, "src"))
+with open(os.path.join(work, "Cargo.toml"), "w") as f:
+    f.write('[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n')
+with open(os.path.join(work, "src", "main.rs"), "w") as f:
+    f.write('fn main() {\n    let v = vec![1, 2, 3];\n    println!("{}", v.len());\n}\n')
+subprocess.run(["cargo", "build", "--quiet"], cwd=work, check=True)
+program = os.path.join(work, "target", "debug", "probe.exe")
 sysroot = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True).stdout.strip()
 lookup = os.path.join(sysroot, "lib", "rustlib", "etc", "lldb_lookup.py")
-print("lldb_lookup.py:", lookup, os.path.isfile(lookup))
-cli("-P", "-P")
-cli("script sys", "-b", "-o", "script import sys; print(sys.version); print(sys.prefix); print(sys.path)")
-cli("import lookup", "-b", "-o", f'command script import "{lookup}"')
-dap("no initCommands", [])
-dap("script print", ["script print(1)"])
-dap("script sys", ["script import sys; print(sys.version); print(sys.prefix)"])
-dap("import lookup", [f'command script import "{lookup}"'])
+subprocess.run(["lldb-dap", "--version"])
+importing = f'command script import "{lookup}"'
+guarded = ("script if all(any(hasattr(getattr(lldb, c), n) for c in dir(lldb) if c.startswith('SB')) "
+           f"for n in ['GetSyntheticValue']): lldb.debugger.HandleCommand({py_string(importing)})")
+case("whoami, no initCommands", os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe"), [])
+case("rust, no initCommands", program, [])
+case("rust, script print(1)", program, ["script print(1)"])
+case("rust, import lldb_lookup.py", program, [importing])
+case("rust, the IDE's guarded line", program, [guarded])

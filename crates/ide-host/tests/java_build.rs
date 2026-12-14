@@ -178,10 +178,7 @@ async fn maven_launch_compiles_with_the_ides_java_build() {
             _ => None,
         })
         .collect();
-    // Temporary diagnostic (cloud-tests/windows-tests only).
-    if !steps.iter().any(|s| s.starts_with("javac lib")) {
-        panic!("DIAG {steps:?}\n{:#?}", events.lock().unwrap());
-    }
+    assert!(steps.iter().any(|s| s.starts_with("javac lib")), "{steps:?}");
     assert!(steps.iter().any(|s| s.starts_with("javac app")), "{steps:?}");
     assert!(!steps.iter().any(|s| s.contains("-am")), "{steps:?}");
     let first = Path::new(&info.class_paths[0]);

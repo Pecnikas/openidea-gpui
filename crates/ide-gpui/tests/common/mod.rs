@@ -25,32 +25,10 @@ impl Rig {
     pub fn until(&mut self, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
         let end = Instant::now() + Duration::from_secs(120);
         while !done(&mut self.cx) {
-            if Instant::now() >= end {
-                let diag = self.debug_diag();
-                panic!("timed out waiting for {what}\n{diag}");
-            }
+            assert!(Instant::now() < end, "timed out waiting for {what}");
             self.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
         }
-    }
-
-    /// Temporary diagnostic (cloud-tests/windows-tests only): the debugger's state and the end of its console.
-    pub fn debug_diag(&mut self) -> String {
-        let ws = self.ws.clone();
-        self.cx.update(|_, cx| {
-            let d = ws.read(cx).debugger().read(cx);
-            let console = d.console_text();
-            let start = console.char_indices().rev().nth(4000).map_or(0, |(i, _)| i);
-            let sessions: Vec<String> = d.sessions().into_iter().map(|(_, name)| name).collect();
-            format!(
-                "DIAG debugger live={} stopped={} message={:?} sessions={sessions:?} frames={:?}\nDIAG console:\n{}",
-                d.is_live(),
-                d.is_stopped(),
-                d.message(),
-                d.frames().into_iter().take(5).collect::<Vec<_>>(),
-                &console[start..]
-            )
-        })
     }
 
     pub fn trust(&mut self) {

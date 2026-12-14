@@ -1,7 +1,0 @@
-ide-gpui --test fixes
-ide-gpui --test debug
-ide-host --lib gitlab::tests::share_refuses
-ide-gpui --test run
-ide-host --test java_build
-ide-dap --lib
-ide-language --lib

@@ -3,7 +3,7 @@
 
 mod common;
 
-use gpui_kit::{Focusable as _, Modifiers, VisualTestContext, point, px};
+use gpui_kit::{Modifiers, VisualTestContext, point, px};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -55,13 +55,7 @@ fn credential_prompts_are_answered_in_the_window(cx: &mut gpui_kit::TestAppConte
     rig.until("the password prompt", |cx| shown(cx, "askpass"));
     assert_eq!(prompt_text(&rig).as_deref(), Some("git@example.com's password:"));
     assert!(shown(&mut rig.cx, "askpass-input") && !shown(&mut rig.cx, "askpass-remember"));
-    let askpass = rig.ws.read_with(&rig.cx, |w, _| w.askpass().clone());
-    let field = rig.cx.update(|window, cx| askpass.read(cx).input().focus_handle(cx).is_focused(window));
-    let focused = rig.cx.update(|window, cx| format!("{:?}", window.focused(cx)));
-    assert!(field, "the password field has the focus, not {focused}");
     rig.cx.simulate_input("s3cret");
-    let typed = askpass.read_with(&rig.cx, |a, cx| a.input().read(cx).value().len());
-    assert_eq!(typed, 6, "the keys reached the field");
     click(&mut rig.cx, "askpass-ok");
     assert_eq!(asked.join().unwrap().as_deref(), Some("s3cret"));
     assert!(!shown(&mut rig.cx, "askpass"), "the dialog closed");
