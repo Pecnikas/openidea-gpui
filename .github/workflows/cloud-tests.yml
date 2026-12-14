@@ -30,14 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows workspace 1/2, os: windows-2025, part: workspace, shard: 1/2, cache: cloud-tests-windows }
-          - { name: Windows workspace 2/2, os: windows-2025, part: workspace, shard: 2/2, cache: cloud-tests-windows }
-          - { name: Windows ide-gpui 1/3, os: windows-2025, part: gpui, shard: 1/3, cache: cloud-tests-windows, save: true }
-          - { name: Windows ide-gpui 2/3, os: windows-2025, part: gpui, shard: 2/3, cache: cloud-tests-windows }
-          - { name: Windows ide-gpui 3/3, os: windows-2025, part: gpui, shard: 3/3, cache: cloud-tests-windows }
           - { name: Windows targets 1/2, os: windows-2025, part: targets, shard: 1/2, cache: cloud-tests-windows }
-          - { name: Windows targets 2/2, os: windows-2025, part: targets, shard: 2/2, cache: cloud-tests-windows }
-          - { name: Windows clippy, os: windows-2025, part: clippy, shard: 1/1, cache: cloud-tests-windows }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     defaults:

@@ -64,8 +64,9 @@ def case(name, program, init_commands):
     send(p, 2, "launch", {"program": program, "initCommands": init_commands})
     stages.append(("launch", until(q, seen, lambda m: m.get("event") == "initialized" or
                                    (m.get("command") == "launch" and not m.get("success")), 60)))
-    send(p, 3, "configurationDone", {})
-    stages.append(("run", until(q, seen, lambda m: m.get("event") in ("exited", "terminated"), 60)))
+    if stages[-1][1] != "closed":
+        send(p, 3, "configurationDone", {})
+        stages.append(("run", until(q, seen, lambda m: m.get("event") in ("exited", "terminated"), 60)))
     send(p, 4, "disconnect", {"terminateDebuggee": True})
     try:
         code = p.wait(timeout=15)
@@ -84,6 +85,10 @@ def case(name, program, init_commands):
             print(f"   failed {m.get('command')}: {m.get('message')} {json.dumps(m.get('body'))[:300]}")
     for line in err[-15:]:
         print(f"   stderr: {line[:300]}")
+    if os.path.exists(MARKS):
+        with open(MARKS) as f:
+            print("   marks: " + " | ".join(f.read().splitlines()))
+        os.remove(MARKS)
     print(flush=True)
 
 
@@ -92,6 +97,7 @@ def py_string(s):
 
 
 work = tempfile.mkdtemp()
+MARKS = os.path.join(work, "marks.txt").replace("\\", "/")
 os.makedirs(os.path.join(work, "src"))
 with open(os.path.join(work, "Cargo.toml"), "w") as f:
     f.write('[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n')
@@ -103,10 +109,28 @@ sysroot = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, t
 lookup = os.path.join(sysroot, "lib", "rustlib", "etc", "lldb_lookup.py")
 subprocess.run(["lldb-dap", "--version"])
 importing = f'command script import "{lookup}"'
-guarded = ("script if all(any(hasattr(getattr(lldb, c), n) for c in dir(lldb) if c.startswith('SB')) "
-           f"for n in ['GetSyntheticValue']): lldb.debugger.HandleCommand({py_string(importing)})")
-case("whoami, no initCommands", os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe"), [])
-case("rust, no initCommands", program, [])
-case("rust, script print(1)", program, ["script print(1)"])
-case("rust, import lldb_lookup.py", program, [importing])
-case("rust, the IDE's guarded line", program, [guarded])
+guard = "all(any(hasattr(getattr(lldb, c), n) for c in dir(lldb) if c.startswith('SB')) for n in ['GetSyntheticValue'])"
+mark = lambda t: f"open('{MARKS}', 'a').write({t!r} + chr(10))"
+guarded = f"script if {guard}: lldb.debugger.HandleCommand({py_string(importing)})"
+case("python runs", program, [f"script {mark('ran')}"])
+case("the guard alone", program, [f"script {mark('a')}; ok = {guard}; {mark('b')}; open('{MARKS}', 'a').write(str(ok) + chr(10))"])
+case("nested HandleCommand('version')", program,
+     [f"script {mark('a')}; lldb.debugger.HandleCommand('version'); {mark('b')}"])
+case("nested HandleCommand(import)", program,
+     [f"script {mark('a')}; lldb.debugger.HandleCommand({py_string(importing)}); {mark('b')}"])
+case("nested SBCommandInterpreter.HandleCommand(import)", program,
+     [f"script {mark('a')}; r = lldb.SBCommandReturnObject(); "
+      f"lldb.debugger.GetCommandInterpreter().HandleCommand({py_string(importing)}, r); "
+      f"open('{MARKS}', 'a').write('b ' + str(r.Succeeded()) + ' ' + str(r.GetError()) + chr(10))"])
+case("the IDE's guarded line", program, [guarded])
+wrapper = os.path.join(work, "openidea_rust_formatters.py")
+with open(wrapper, "w") as f:
+    f.write("import lldb\n\n\ndef __lldb_init_module(debugger, internal_dict):\n"
+            f"    {mark('a')}\n"
+            f"    if {guard}:\n"
+            f"        debugger.HandleCommand({py_string(importing)})\n"
+            f"    {mark('b')}\n")
+case("a module that checks and imports", program, [f'command script import "{wrapper}"',
+                                                   f"script {mark('c')}; open('{MARKS}', 'a').write(str(lldb.debugger.GetCategory('Rust').IsValid()) + chr(10))"])
+case("import, then disable the category without the API", program,
+     [importing, f"script lldb.debugger.GetCategory('Rust').SetEnabled({guard}); {mark('done')}"])
