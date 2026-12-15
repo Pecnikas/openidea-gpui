@@ -32,7 +32,7 @@ jobs:
           # Linux as ci.yml runs it; its ide-gpui part runs in the CI of the combined PR.
           - { name: Linux workspace, os: ubuntu-24.04, part: workspace, shard: 1/1, cache: ci-linux }
           - { name: macOS workspace, os: macos-15, part: workspace, shard: 1/1, cache: ci-macos }
-          - { name: macOS ide-gpui Linux exclusions, os: macos-15, part: exclusions, shard: 1/1, cache: ci-macos }
+          # Not again for the staging fix (6a68b3d9): the exclusions (lldb-dap, Swift, Gradle JDK) stage nothing; they passed on 602a7b0b.
           - { name: macOS ide-gpui 1/2, os: macos-15, part: gpui, shard: 1/2, cache: ci-macos }
           - { name: macOS ide-gpui 2/2, os: macos-15, part: gpui, shard: 2/2, cache: ci-macos }
           - { name: Windows workspace 1/2, os: windows-2025, part: workspace, shard: 1/2, cache: cloud-tests-windows }
