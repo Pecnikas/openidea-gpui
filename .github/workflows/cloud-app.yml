@@ -2,6 +2,7 @@ name: Cloud app smoke
 # cloud-tests/fixes: the macOS release app only. bundle.sh --dmg builds the ad hoc signed app and its disk
 # image; the .dmg and its .sha256 are an artifact to download. .github/scripts/app-smoke.sh then opens a
 # Rust project in the app, runs it with Ctrl+R and uses the terminal, with screenshots as artifacts.
+# Built again for the head with the status fix (d2e297d5).
 on:
   push:
     branches: [openidea/cloud-tests, "cloud-tests/**"]
