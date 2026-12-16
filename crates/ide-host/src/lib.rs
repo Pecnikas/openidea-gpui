@@ -246,6 +246,14 @@ impl Host {
         self
     }
 
+    /// Uses `home` as the user's home folder (when given) instead of the system's.
+    pub fn with_home_dir(mut self, home: Option<PathBuf>) -> Self {
+        if home.is_some() {
+            self.home_dir = home;
+        }
+        self
+    }
+
     /// User home directory used by agent memory discovery.
     pub fn home_dir(&self) -> Option<PathBuf> {
         self.home_dir.clone()
@@ -621,16 +629,20 @@ impl Host {
         }
     }
 
-    /// Waits for every detached close to finish (language servers stopped, runs and terminals killed).
+    /// Waits for every detached close to finish (language servers stopped, runs and terminals killed). The closes
+    /// stay listed meanwhile: an open of the same root waits for them too, rather than reading the tasks' files
+    /// before the shutdown has settled them.
     pub async fn wait_closes(&self) {
-        let pending: Vec<_> = self.closing.lock().drain(..).map(|entry| entry.handle).collect();
-        tokio::task::spawn_blocking(move || {
-            for handle in pending {
-                let _ = handle.join();
+        loop {
+            {
+                let mut closing = self.closing.lock();
+                closing.retain(|entry| !entry.handle.is_finished());
+                if closing.is_empty() {
+                    return;
+                }
             }
-        })
-        .await
-        .ok();
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     /// Waits only for detached closes whose root overlaps `root`, so opening an unrelated project
@@ -926,6 +938,33 @@ mod tests {
         assert!(project.upgrade().is_none(), "the closed project is dropped");
         host.open_project("main", &root).unwrap();
         host.close_project("main");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiting_for_every_close_leaves_them_listed_for_an_open_of_the_same_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
+        let host =
+            Arc::new(Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) }));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            held.recv().ok();
+        });
+        host.closing.lock().push(DetachedClose { root: Some(base.clone()), handle });
+        let all = tokio::spawn({
+            let host = host.clone();
+            async move { host.wait_closes().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let open = std::thread::spawn({
+            let (host, base) = (host.clone(), base.clone());
+            move || host.wait_detached_closes_for(&base)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!open.is_finished(), "the open did not wait for the close that another wait had already taken");
+        release.send(()).unwrap();
+        open.join().unwrap();
+        all.await.unwrap();
     }
 
     async fn minimal_debug_adapter<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(
