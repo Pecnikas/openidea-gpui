@@ -1,0 +1,3 @@
+# Jobs a push to cloud-tests/ci-lane runs, one a line: probe, targets.
+# A [probe] or [targets] tag in the commit message overrides this file.
+probe

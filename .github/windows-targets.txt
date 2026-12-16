@@ -1,0 +1,9 @@
+# <shard> <package> <cargo test args>
+1 ide-gpui --test agent
+1 ide-core --lib process
+2 ide-gpui --test debug
+2 ide-gpui --test gradle_jdk
+2 ide-gpui --test logcat
+2 ide-gpui --test hover
+2 ide-dap --lib
+2 ide-run --lib
