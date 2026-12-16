@@ -116,6 +116,8 @@ pub mod node;
 pub mod notebook;
 pub mod npminstall;
 pub mod npmscripts;
+pub mod npmversions;
+pub mod npmversionsview;
 pub mod outline;
 pub mod plots;
 pub mod plugins;
