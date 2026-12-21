@@ -28,6 +28,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 
 | file | what | why |
 |---|---|---|
+| input/base/row_cache.rs, input state, element, inline line and gpui-pre/src/text_system.rs | cache exact styled rows by text, runs, tab stops, size and font generation | share expanded layouts on vertical code editor scroll |
 | `src/input/editor/lsp/completions.rs`, `gpui-component/src/input/popovers/{completion_menu,caret_anchored}.rs` | `CompletionMenuOptions::kind_icon` (the host draws the kind icon, the Lucide ones were not served); no empty documentation panel; the popup is shifted left to fit the window instead of squeezed | completion popup look (B28) |
 | `src/link_opener.rs`, `src/text/text_view.rs`, `gpui-component/src/input/popovers/mod.rs` | `LinkOpener`, a global that opens the links clicked in text views and hovers | plugins open links of their hosts in the IDE |
 | `src/input/base/state.rs` | `insert_pair`: a pair written at the cursors that the editor treats as closed by itself | `#{}` in Ruby strings (Smart Keys) |
