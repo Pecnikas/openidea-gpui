@@ -513,6 +513,8 @@ fn the_composer_completes_sets_the_session_runs_commands_and_queues(cx: &mut Tes
     let set = a.received("session/set_config_option");
     assert_eq!(set.last().unwrap()["params"]["value"], "smart", "{set:?}");
     assert!(rig::shown(a.cx(), "agent-config-model"));
+    // The settings that depend on the model come back with the agent's answer.
+    a.wait("the model's settings", |p| p.config_options().iter().any(|o| o.id == "ultracode"));
     // A switch flips in place.
     click(a.cx(), "agent-config-ultracode");
     a.wait("the switch", |p| {
@@ -579,8 +581,12 @@ fn a_model_the_agent_does_not_list_is_typed_in(cx: &mut TestAppContext) {
     a.update(|p, _, cx| {
         assert!(p.providers.iter().any(|p| p.id == "claude" && p.accepts_any_model));
         p.provider = Some("claude".into());
-        p.catalog.as_mut().unwrap().provider = "claude".into();
+        p.load_catalog(cx);
         cx.notify();
+    });
+    // Where its CLI is installed, a first answer is followed by the settings the CLI lists, which move the buttons.
+    a.wait("the settings of Claude Code", |p| {
+        p.catalog.as_ref().is_some_and(|c| c.provider == "claude" && !c.refreshing)
     });
     let model = |a: &rig::AgentRig| a.read(|p, _| p.new_config.get("model").cloned()).unwrap_or_default();
     let kept =

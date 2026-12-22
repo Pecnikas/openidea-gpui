@@ -43,9 +43,11 @@ fn publishing_from_the_tree_uses_the_profile_or_the_fields(cx: &mut TestAppConte
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
     let t = tree.clone();
     rig.until("the project file", |cx| t.read_with(cx, |t, _| t.visible().iter().any(|n| n == "App.csproj")));
-    let index = tree.read_with(&rig.cx, |t, _| t.visible().iter().position(|n| n == "App.csproj")).unwrap();
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
+    // Only now: rows that arrive while the window is drawn move the file.
+    let rows = tree.read_with(&rig.cx, |t, _| t.visible());
+    let index = rows.iter().position(|n| n == "App.csproj").unwrap();
     let row: &'static str = format!("tree-row-{index}").leak();
     let at = rig.cx.debug_bounds(row).unwrap_or_else(|| panic!("no {row}")).center();
     rig.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());

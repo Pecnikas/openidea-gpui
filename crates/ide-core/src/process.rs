@@ -353,6 +353,40 @@ pub fn terminate_tree(child: &mut Child, grace: Duration) {
     kill_tree(child);
 }
 
+/// What a cancellable child started. Taken right after the spawn, it lets a cancel reach
+/// programs that no longer name the child as their parent: on Windows the `sh` of Git
+/// detaches what it runs, so `taskkill /T` misses it. Dropping this ends nothing.
+pub struct ChildTree {
+    #[cfg(windows)]
+    job: Option<Job>,
+}
+
+impl ChildTree {
+    /// Follows `child`, spawned with [`own_group`].
+    pub fn follow(child: &Child) -> Self {
+        #[cfg(not(windows))]
+        let _ = child;
+        Self {
+            #[cfg(windows)]
+            job: Job::tracking(child),
+        }
+    }
+
+    /// [`terminate_tree`] for the followed `child`.
+    pub fn terminate(&self, child: &mut Child, grace: Duration) {
+        #[cfg(windows)]
+        if let Some(job) = self.job.as_ref().filter(|job| job.terminate()) {
+            let _ = child.wait();
+            let until = std::time::Instant::now() + TREE_EXIT_WAIT;
+            while job.is_running() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return;
+        }
+        terminate_tree(child, grace);
+    }
+}
+
 #[cfg(unix)]
 fn signal_group(child: &Child, signal: libc::c_int) {
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
@@ -858,7 +892,14 @@ mod windows_job {
         /// assignment (callers fall back to `taskkill /T /F` from the child's pid).
         pub fn for_child(child: &std::process::Child) -> Option<Job> {
             // SAFETY: the child's own handle is a live process handle.
-            Self::from_handle(child.as_raw_handle())
+            Self::from_handle(child.as_raw_handle(), JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        }
+
+        /// [`Job::for_child`] whose processes outlive the handle: a daemon the child
+        /// leaves behind on purpose keeps running.
+        pub(super) fn tracking(child: &std::process::Child) -> Option<Job> {
+            use std::os::windows::io::AsRawHandle;
+            Self::from_handle(child.as_raw_handle(), 0)
         }
 
         /// [`Job::for_child`] for a process known by its id (a PTY child, a follow-up run,
@@ -874,10 +915,10 @@ mod windows_job {
             }
             // SAFETY: the handle was just opened and is owned here.
             let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-            Self::from_handle(handle.as_raw_handle())
+            Self::from_handle(handle.as_raw_handle(), JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
         }
 
-        fn from_handle(handle: RawHandle) -> Option<Job> {
+        fn from_handle(handle: RawHandle, limit_flags: u32) -> Option<Job> {
             // SAFETY: plain calls; a non-null result is a job handle owned by the caller.
             let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
             if job.is_null() || job == INVALID_HANDLE_VALUE {
@@ -889,7 +930,7 @@ mod windows_job {
                 BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
                     PerProcessUserTimeLimit: 0,
                     PerJobUserTimeLimit: 0,
-                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    LimitFlags: limit_flags,
                     MinimumWorkingSetSize: 0,
                     MaximumWorkingSetSize: 0,
                     ActiveProcessLimit: 0,
@@ -1019,20 +1060,27 @@ pub fn host_env(cmd: &mut Command) -> &mut Command {
     let dir = cmd.get_current_dir().map(Path::to_path_buf);
     let fixes = child_env_changes(dir.as_deref());
     let shell: Vec<_> = shell_env_for(dir.as_deref()).collect();
+    add_unset(cmd, fixes, shell);
+    cmd
+}
+
+/// Applies `fixes`, then `shell`, except to the variables `cmd` sets itself.
+fn add_unset(cmd: &mut Command, fixes: Vec<(OsString, Option<OsString>)>, shell: Vec<(OsString, OsString)>) {
     if fixes.is_empty() && shell.is_empty() {
-        return cmd;
+        return;
     }
     let explicit: Vec<OsString> = cmd.get_envs().map(|(k, _)| k.to_owned()).collect();
-    for (key, value) in fixes.into_iter().filter(|(k, _)| !explicit.contains(k)) {
+    // The registry calls it `Path`, a call site `PATH`.
+    let unset = |key: &OsStr| !explicit.iter().any(|e| same_key(e, key));
+    for (key, value) in fixes.into_iter().filter(|(k, _)| unset(k)) {
         match value {
             Some(v) => cmd.env(key, v),
             None => cmd.env_remove(key),
         };
     }
-    for (key, value) in shell.into_iter().filter(|(k, _)| !explicit.contains(k)) {
+    for (key, value) in shell.into_iter().filter(|(k, _)| unset(k)) {
         cmd.env(key, value);
     }
-    cmd
 }
 
 /// The [`host_env`] changes as `(name, value)` pairs, `None` meaning "remove", for spawners
@@ -1332,8 +1380,8 @@ fn shell_env_for(dir: Option<&Path>) -> impl Iterator<Item = (OsString, OsString
         .iter()
         .filter(|(k, _)| {
             std::env::var_os(k).is_none()
-                && !overlay.iter().any(|(o, _)| o == k)
-                && !project.iter().any(|(p, _)| p == k)
+                && !overlay.iter().any(|(o, _)| same_key(o, k))
+                && !project.iter().any(|(p, _)| same_key(p, k))
         })
         .cloned()
         .collect();
@@ -1582,6 +1630,20 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(session, pid, "the child leads its own session");
+    }
+
+    #[test]
+    fn a_variable_the_call_site_sets_is_kept_whatever_its_case_on_windows() {
+        let mut cmd = Command::new("tool");
+        cmd.env("PATH", "chosen");
+        let fixes = vec![("Path".into(), Some("registry".into())), ("OTHER".into(), Some("new".into()))];
+        add_unset(&mut cmd, fixes, vec![("path".into(), "shell".into())]);
+        let get = |name: &str| cmd.get_envs().find(|(k, _)| *k == name).and_then(|(_, v)| v).map(OsStr::to_owned);
+        assert_eq!(get("PATH"), Some("chosen".into()));
+        assert_eq!(get("OTHER"), Some("new".into()));
+        // Elsewhere they are three variables.
+        assert_eq!(get("Path").is_none(), cfg!(windows));
+        assert_eq!(get("path").is_none(), cfg!(windows));
     }
 
     #[test]
