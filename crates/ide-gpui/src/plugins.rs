@@ -151,6 +151,7 @@ pub fn refresh(backend: &Backend, plugins: &PluginHost, cx: &mut App) {
     decorations::refresh(plugins, cx);
     apply_theme(snapshot.active_theme.as_ref(), cx);
     theme::set_plugin_schemes(themes_of(&snapshot), cx);
+    crate::settings::keymap::sync(cx);
 }
 
 /// The themes `snapshot`'s live plugins contribute, in plugin order.

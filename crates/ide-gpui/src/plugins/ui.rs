@@ -7,6 +7,7 @@ use crate::ctxpop::Row;
 use crate::theme::{self, metrics};
 use gpui_kit::*;
 use ide_extension::UiContribution;
+use ide_host::plugins::ui_points::KEYMAPS;
 use ide_host::plugins::{PluginInfo, PluginStatus, PluginsSnapshot};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -104,6 +105,61 @@ pub fn all_commands(cx: &App) -> Vec<super::PluginCommand> {
         }
     }
     out
+}
+
+/// How the keymap names the command of a plugin: this, the plugin's id, a dot and the command's.
+pub const ACTION_PREFIX: &str = "plugin.";
+
+pub fn action_id(plugin: &str, command: &str) -> String {
+    format!("{ACTION_PREFIX}{plugin}.{command}")
+}
+
+/// The shortcuts plugins declare, by [`action_id`], in the keymap's spelling. Escape is not among them.
+pub fn shortcuts(cx: &App) -> Vec<(String, String)> {
+    let declared = all_declarations(KEYMAPS, cx).into_iter().filter_map(|c| {
+        let own = c.decl["mac"].as_str().filter(|_| cfg!(target_os = "macos"));
+        let key = own.or(c.decl["key"].as_str()).filter(|k| *k != ESCAPE)?;
+        Some((action_id(&c.plugin_id, c.decl["command"].as_str()?), typed(key)))
+    });
+    declared.collect()
+}
+
+/// The commands of `window` that Escape runs once nothing else had a use for it, and holds for now.
+pub fn escape_commands(backend: &Backend, cx: &App) -> Vec<RunCommand> {
+    let declared = declarations(KEYMAPS, &backend.window, cx);
+    if declared.is_empty() {
+        return Vec::new();
+    }
+    let facts = facts(backend, cx);
+    let escape = declared.into_iter().filter(|c| c.decl["key"] == ESCAPE);
+    let holds = escape.filter(|c| when::holds(c.decl["when"].as_str(), &facts));
+    let run = |c: UiContribution| {
+        Some(RunCommand { command: c.decl["command"].as_str()?.to_owned(), plugin: c.plugin_id, ..Default::default() })
+    };
+    holds.filter_map(run).collect()
+}
+
+const ESCAPE: &str = "Escape";
+
+/// `Ctrl+Backslash` is `Ctrl+\`: a plugin names a key, the keymap what it types.
+fn typed(binding: &str) -> String {
+    let stroke = |stroke: &str| {
+        let (mods, key) = stroke.rsplit_once('+').map_or(("", stroke), |(m, k)| (m, k));
+        let key = match key {
+            "Minus" => "-",
+            "Equal" => "=",
+            "Comma" => ",",
+            "Period" => ".",
+            "Slash" => "/",
+            "Semicolon" => ";",
+            "Quote" => "'",
+            "Backslash" => "\\",
+            "Backquote" => "`",
+            key => key,
+        };
+        if mods.is_empty() { key.to_owned() } else { format!("{mods}+{key}") }
+    };
+    binding.split_whitespace().map(stroke).collect::<Vec<_>>().join(" ")
 }
 
 /// The declarations of one extension point in `window`, in the order plugins loaded.

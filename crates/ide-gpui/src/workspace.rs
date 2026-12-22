@@ -6177,10 +6177,10 @@ impl Render for Workspace {
             .bg(p.frame)
             .text_color(p.fg)
             .text_size(metrics::fs_ui())
-            .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
+            .on_action(cx.listener(|this, _: &CloseNotifications, window, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
-                } else {
+                } else if !this.run_plugin_escape(window, cx) {
                     cx.propagate();
                 }
             }))
@@ -6348,9 +6348,13 @@ impl Render for Workspace {
                 this.open_plugins(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::plugins::RunPluginCommand, _, cx| this.run_plugin_command(cx)))
-            .on_action(
-                cx.listener(|this, run: &crate::plugins::ui::RunCommand, _, cx| this.run_plugin(run.clone(), cx)),
-            )
+            .on_action(cx.listener(|this, run: &crate::plugins::ui::RunCommand, _, cx| {
+                // A shortcut is bound for every window, the plugin may be off in this one's project.
+                match crate::plugins::ui::runs(&run.plugin, &this.backend.window, cx) {
+                    true => this.run_plugin(run.clone(), cx),
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::plugins::InstallPluginFromDisk, window, cx| {
                 this.pick_plugin_source(false, window, cx)
             }))

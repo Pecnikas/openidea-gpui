@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{ClipboardItem, Modifiers, MouseButton, TestAppContext, px};
+use gpui_kit::{AppContext as _, ClipboardItem, Modifiers, MouseButton, TestAppContext, px};
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
@@ -1119,4 +1119,64 @@ fn a_message_of_a_plugin_has_one_button_and_the_icon_of_its_level(cx: &mut TestA
         rig.cx.simulate_keystrokes(key);
         assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()), "{key} closes it");
     }
+}
+
+/// A declared shortcut runs its command, one the IDE has is left alone, Escape in the editor runs what is bound to it
+/// where its `when` holds, and Settings › Keymap knows the command.
+#[gpui_kit::test]
+fn a_plugin_shortcut_runs_its_command_and_never_takes_a_key_of_the_ide(cx: &mut TestAppContext) {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/window-ui");
+    let copy = tempfile::tempdir().unwrap();
+    let dir = copy.path().join("window-ui");
+    std::fs::create_dir_all(dir.join("dist")).unwrap();
+    std::fs::create_dir_all(dir.join("web")).unwrap();
+    for file in ["dist/plugin.wasm", "web/index.html"] {
+        std::fs::copy(source.join(file), dir.join(file)).unwrap();
+    }
+    let keys = [
+        ("about", "Ctrl+Alt+Backslash", ""),
+        ("secret", "F1", ""),
+        ("drain", "Escape", "when = \"editorLangId == rust\"\n"),
+    ];
+    let mut manifest = std::fs::read_to_string(source.join("plugin.toml")).unwrap();
+    for (command, key, when) in keys {
+        manifest += &format!("\n[[contributes.keymaps]]\ncommand = \"{command}\"\nkey = \"{key}\"\n{when}");
+    }
+    std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+
+    let mut rig = with_plugin(cx, &[("main.rs", b"fn main() {}\n")], dir.to_str().unwrap());
+    let ws = rig.ws.clone();
+    rig.until("its status item", |cx| answer(&ws, cx).is_some());
+    let path = rig.project().join("main.rs");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.run_until_parked();
+
+    let bound = |rig: &mut Rig, command: &str| {
+        let run = RunCommand { plugin: PLUGIN.into(), command: command.into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| cx.key_bindings().borrow().bindings_for_action(&run).count())
+    };
+    assert_eq!(bound(&mut rig, "about"), 1);
+    assert_eq!(bound(&mut rig, "secret"), 0, "F1 is the IDE's");
+    rig.cx.simulate_keystrokes("ctrl-alt-\\");
+    expect(&mut rig, "about: nothing");
+    rig.cx.simulate_keystrokes("escape");
+    rig.until("Escape ran the command", |cx| answer(&ws, cx).is_some_and(|a| a != "about: nothing"));
+
+    let view = {
+        let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+        rig.cx.update(|window, cx| {
+            let draft = cx.new(|_| ide_gpui::settings::Draft::new(backend));
+            cx.new(|cx| ide_gpui::settings::keymap::KeymapView::new(draft, window, cx))
+        })
+    };
+    let keys = view.read_with(&rig.cx, |v, cx| v.keys("plugin.test.window-ui.about", cx));
+    assert_eq!(keys, ["Ctrl+Alt+\\"]);
+
+    // Without the plugin the key does nothing.
+    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.set_enabled(PLUGIN, false).unwrap();
+    rig.until("no commands", |cx| cx.read(|cx| ide_gpui::plugins::commands(cx).is_empty()));
+    rig.cx.run_until_parked();
+    assert_eq!(bound(&mut rig, "about"), 0);
 }

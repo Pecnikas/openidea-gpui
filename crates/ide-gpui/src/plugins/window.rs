@@ -92,6 +92,18 @@ impl Workspace {
         .detach();
     }
 
+    /// Escape in the editor, once nothing else used it: runs the plugin commands bound to it whose `when` holds.
+    pub(crate) fn run_plugin_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let editor = self.editors.read(cx).active().map(|v| v.read(cx).state.read(cx).focus_handle(cx));
+        if !editor.is_some_and(|f| f.is_focused(window)) {
+            return false;
+        }
+        let commands = ui::escape_commands(&self.backend, cx);
+        let any = !commands.is_empty();
+        commands.into_iter().for_each(|run| self.run_plugin(run, cx));
+        any
+    }
+
     /// The plugins of the open project load, and those that run only in some projects start or stop.
     pub(crate) fn sync_project_plugins(&mut self, cx: &mut Context<Self>) {
         let (Some(plugins), Some(root)) = (self.backend.plugins(), self.backend.plugin_project()) else { return };
