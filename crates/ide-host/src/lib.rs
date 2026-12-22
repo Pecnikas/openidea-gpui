@@ -27,8 +27,10 @@ mod phpstan;
 pub mod plugins;
 mod project;
 mod proxy;
+mod python_move;
 mod python_signature;
 pub mod relay;
+pub mod remote_link;
 mod requests;
 pub mod rpc;
 pub mod shell_env;
@@ -49,7 +51,7 @@ use ide_run::ProcessManager;
 use ide_terminal::TerminalManager;
 use ide_workspace::SettingsStore;
 use parking_lot::{Mutex, RwLock};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -96,7 +98,11 @@ impl HostConfig {
 }
 
 pub struct Host {
+    /// The connection of a remote window's host: its commands run on the project's machine.
+    remote_link: Option<Arc<remote_link::RemoteLink>>,
     pub(crate) local_desktop: bool,
+    /// See [`rpc::ServerInfo::instance`].
+    pub(crate) instance: String,
     local_database_tunnels: bool,
     /// Finders of non-Git working copies ([`Host::with_vcs_provider`]); Git is built in.
     pub(crate) vcs_providers: Vec<Arc<dyn ide_vcs::BackendProvider>>,
@@ -129,8 +135,9 @@ pub struct Host {
     pub local_data_dir: PathBuf,
     home_dir: Option<PathBuf>,
     pub languages: Arc<LanguageRegistry>,
-    syntax: Arc<OnceLock<Arc<Syntax>>>,
+    pub syntax: Arc<OnceLock<Arc<Syntax>>>,
     pub global_settings: SettingsStore,
+    warned_settings_files: Mutex<HashSet<ide_core::IpcPath>>,
     pub dependency_versions: Arc<ide_workspace::dependencies::VersionCache>,
     pub pypi_names: Arc<ide_workspace::dependencies::pypi::NameCache>,
     pub terminals: TerminalManager,
@@ -145,6 +152,7 @@ pub struct Host {
     pub(crate) rebase_editors: Arc<ops::vcs::RebaseEditors>,
     /// The IDE's Java build: resident javac processes shared by every window's launches.
     pub(crate) java_build: Arc<ide_build::jbuild::JavaBuildService>,
+    pub(crate) java_build_coordinator: Arc<ide_lsp::JavaBuildCoordinator>,
     pub(crate) metrics_sampler: Mutex<ops::host_metrics::HostMetricsSampler>,
     /// SSH connections of Settings › SSH Configurations.
     pub ssh: Arc<ide_ssh::SshManager>,
@@ -249,6 +257,24 @@ impl Host {
         self
     }
 
+    /// Sends this host's commands to the server behind `link` (see [`remote_link`]).
+    pub fn with_remote_link(mut self, link: Arc<remote_link::RemoteLink>) -> Self {
+        self.remote_link = Some(link);
+        self
+    }
+
+    /// The folder of `window`'s project, on the machine it is on.
+    pub fn project_root(&self, window: &str) -> IdeResult<PathBuf> {
+        match self.remote_link() {
+            Some(link) => link.root().ok_or_else(|| IdeError::unavailable("The remote project is not open.")),
+            None => Ok(self.project(window)?.root.clone()),
+        }
+    }
+
+    pub fn remote_link(&self) -> Option<&Arc<remote_link::RemoteLink>> {
+        self.remote_link.as_ref()
+    }
+
     /// Uses `home` as the user's home folder (when given) instead of the system's.
     pub fn with_home_dir(mut self, home: Option<PathBuf>) -> Self {
         if home.is_some() {
@@ -285,8 +311,10 @@ impl Host {
         let boot_override = if cfg!(test) { Some(data_dir.join("boot-services-test")) } else { None };
         let automations = automations::AutomationService::new(&data_dir, boot_override);
         let host = Self {
+            remote_link: None,
             plugin_host: RwLock::default(),
             local_desktop: false,
+            instance: uuid::Uuid::new_v4().to_string(),
             local_database_tunnels: false,
             vcs_providers: Vec::new(),
             subversion: None,
@@ -314,6 +342,7 @@ impl Host {
             environment: environment::Environment::new(project_environment, local_data_dir.clone()),
             web: ide_web::WebServer::new(),
             global_settings,
+            warned_settings_files: Mutex::default(),
             dependency_versions: Arc::new(ide_workspace::dependencies::VersionCache::new(
                 data_dir.join("cache/dependency-versions"),
             )),
@@ -327,6 +356,7 @@ impl Host {
             heap_requests: Default::default(),
             rebase_editors: Default::default(),
             java_build: Default::default(),
+            java_build_coordinator: Arc::default(),
             metrics_sampler: Default::default(),
             languages,
             syntax,
@@ -349,8 +379,11 @@ impl Host {
         host.apply_added_jdks();
         host.apply_git_executable();
         // Before any project starts jdtls; the deleting itself can take a while.
-        let unused =
-            ide_sdk::jdtls_workspaces::take_unused(&host.local_data_dir, ide_sdk::jdtls_workspaces::UNUSED_FOR);
+        let unused = ide_sdk::jdtls_workspaces::take_unused(
+            &host.local_data_dir,
+            ide_sdk::jdtls_workspaces::UNUSED_FOR,
+            ide_sdk::jdtls_workspaces::MAX_KEPT,
+        );
         if !unused.is_empty() {
             std::thread::spawn(move || ide_sdk::jdtls_workspaces::remove(unused));
         }
@@ -402,6 +435,9 @@ impl Host {
     }
 
     pub fn require_trust(&self, window: &str) -> IdeResult<()> {
+        if let Some(link) = &self.remote_link {
+            return link.authorize();
+        }
         self.project(window)?.require_trust()
     }
 
@@ -409,6 +445,9 @@ impl Host {
     /// also runs from a window without a project, such as Settings opened from the Welcome
     /// screen: there is no project there to trust.
     pub fn require_trust_if_project(&self, window: &str) -> IdeResult<()> {
+        if let Some(link) = &self.remote_link {
+            return link.authorize();
+        }
         match self.project(window) {
             Ok(project) => project.require_trust(),
             Err(_) => Ok(()),
@@ -597,6 +636,8 @@ impl Host {
             // isn't done on the closing caller's thread (the UI thread for a window close).
             let retired = work.retired.map(|project| {
                 std::thread::spawn(move || {
+                    #[cfg(windows)]
+                    project.stop_language_server_watches();
                     project.documents.clear_workspace_edit_history();
                     drop(project);
                 })
@@ -771,6 +812,7 @@ impl Host {
         self.stop_debug_sessions_on_exit();
         self.processes.kill_all();
         self.terminals.kill_all();
+        self.java_build.servers.shutdown();
         for project in self.projects() {
             project.flutter.kill();
             project.devtools.kill();
@@ -812,6 +854,7 @@ impl Host {
         ops::heap::shutdown(self).await;
         self.environment.shutdown();
         self.terminals.kill_all();
+        self.java_build.servers.shutdown();
         let projects: Vec<_> = self.projects.write().drain().map(|(_, p)| p).collect();
         for project in &projects {
             project.closed.cancel();
@@ -939,6 +982,14 @@ impl Host {
         ide_vcs::set_default_git_executable((!exe.is_empty()).then(|| Path::new(&exe)));
     }
 
+    /// Re-applies `agents.idleReleaseMinutes` to every open project and headless automation agent manager.
+    pub fn notify_agent_idle_release_changed(&self) {
+        for project in self.projects() {
+            project.agents.notify_idle_release_changed();
+        }
+        self.automations.notify_idle_release_changed();
+    }
+
     /// Settings › Version Control › Git › Enable Git integration, as it applies to `window`
     /// (its project's effective value, the global one without a project).
     pub fn git_enabled(&self, window: &str) -> bool {
@@ -957,6 +1008,11 @@ impl Host {
             Err(ide_core::IdeError::unavailable("Git integration is disabled in Settings › Version Control › Git"))
         }
     }
+}
+
+/// Where language servers' stderr is saved: `<dir>/<server>.log`.
+pub fn set_language_server_log_dir(dir: std::path::PathBuf) {
+    ide_lsp::set_server_log_dir(dir);
 }
 
 #[cfg(test)]

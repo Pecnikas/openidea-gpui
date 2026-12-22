@@ -152,6 +152,10 @@ fn parse_web_args(args: &[String]) -> Result<ParsedWebArgs, String> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(code) = ide_run::run_interrupt_helper() {
+        std::process::exit(code);
+    }
     let raw_args: Vec<String> = std::env::args().collect();
     if let Some(project) = ide_mcp::stdio_request(&raw_args) {
         let base = server_home();
@@ -256,6 +260,7 @@ fn init_tracing() {
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("OPENIDEA_LOG").unwrap_or_else(|_| "info".into()))
         .init();
+    ide_core::process::raise_open_file_limit();
 }
 
 fn init_process_env(base: &std::path::Path) {

@@ -54,6 +54,7 @@ fn method() -> SymbolTag {
         kind: SymbolKind::Method,
         container: None,
         range: Range::new(Pos::new(0, 4), Pos::new(0, 8)),
+        definition: true,
         bases: Vec::new(),
     }
 }
@@ -243,6 +244,7 @@ fn two_windows_of_same_root_keep_unsaved_snapshots_isolated() {
                         editor: None,
                         selected_paths: Vec::new(),
                         global_settings: false,
+                        git_action: None,
                     },
                 )
                 .unwrap();

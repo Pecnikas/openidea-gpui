@@ -4,7 +4,7 @@ use ide_command::command;
 use ide_core::{IdeError, IdeResult};
 use ide_plugin::Invocation;
 use std::{path::PathBuf, sync::Arc};
-#[derive(serde::Serialize, specta::Type)]
+#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct NavigationFiles {
     pub paths: Vec<ide_core::IpcPath>,
     pub indexing: bool,
@@ -199,6 +199,7 @@ pub async fn plugin_navigation_index(
                     editor: None,
                     selected_paths: Vec::new(),
                     global_settings: false,
+                    git_action: None,
                 },
                 Some(&cancel),
             ) {

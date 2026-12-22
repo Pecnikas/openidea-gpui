@@ -24,7 +24,7 @@ fn agent_can_bypass(config: &[AgentConfigOption]) -> bool {
 }
 
 pub(crate) fn add_client_options(spec: &crate::provider::ProviderSpec, config: &mut Vec<AgentConfigOption>) {
-    let id = if spec.id == "cursor" {
+    let id = if spec.base_id() == "cursor" {
         CURSOR_APPROVAL
     } else if spec.driver == crate::provider::Driver::Acp && !agent_can_bypass(config) {
         CLIENT_APPROVAL
@@ -172,6 +172,10 @@ pub(crate) fn is_approval_option(opt: &AgentConfigOption) -> bool {
     is_client_approval(&opt.id) || matches!(opt.category.as_deref(), Some("mode" | "permissions" | "approval"))
 }
 
+pub(crate) fn is_approval_option_id(id: &str) -> bool {
+    id == CURSOR_APPROVAL || matches!(id, "mode" | "allow_all" | "permissions" | "approval" | "approval_policy")
+}
+
 fn wanted_val(wanted: &[crate::model::AgentConfigChoice], id: &str) -> Option<String> {
     wanted.iter().find(|c| c.id == id).map(|c| c.value.clone())
 }
@@ -242,7 +246,7 @@ pub(crate) fn clamp_automation_permissions(
             let cur_wanted = wanted_val(wanted, "mode");
             let target = if allow_bypass {
                 match cur_wanted.as_deref() {
-                    Some("read-only" | "ask" | "auto") => cur_wanted.as_deref().unwrap().to_owned(),
+                    Some("read-only" | "ask" | "auto" | "auto-review") => cur_wanted.as_deref().unwrap().to_owned(),
                     _ => "full-access".to_owned(),
                 }
             } else if mode == Some(AutomationPermissionMode::Default) {
@@ -254,9 +258,11 @@ pub(crate) fn clamp_automation_permissions(
                     _ => "ask".to_owned(),
                 }
             } else {
-                // Scheduled /loop or Send Later under interactive Ask: never full-access.
+                // Scheduled /loop or Send Later under interactive Ask: never full-access, and requests
+                // to leave the sandbox go to the user, so Auto review becomes Workspace access.
                 match cur_wanted.as_deref() {
                     Some("read-only" | "ask" | "auto") => cur_wanted.as_deref().unwrap().to_owned(),
+                    Some("auto-review") => "auto".to_owned(),
                     _ => "ask".to_owned(),
                 }
             };
@@ -451,15 +457,19 @@ pub(crate) fn is_fast_option(id: &str) -> bool {
     id == "fast"
 }
 
+/// Whether a raw config option id belongs to the selected model rather than the provider.
+pub(crate) fn is_per_model_option_id(id: &str) -> bool {
+    matches!(id, "effort" | "reasoning_effort" | "thinking" | "reasoning" | "service_tier")
+        || is_fast_option(id)
+        || is_context_option(id)
+}
+
 /// Whether an option's available values and default belong to the selected model
 /// (`thought_level`, `context_tier`, and `model_config` options like `context`, `fast` and `service_tier`)
 /// rather than the provider as a whole.
 pub(crate) fn is_per_model_option(o: &AgentConfigOption) -> bool {
     matches!(o.category.as_deref(), Some("thought_level" | "context_tier" | "model_config"))
-        || matches!(o.id.as_str(), "effort" | "reasoning_effort" | "thinking" | "reasoning")
-        || is_fast_option(&o.id)
-        || is_context_option(&o.id)
-        || o.id == "service_tier"
+        || is_per_model_option_id(&o.id)
 }
 
 /// A `configOptions` array; select and boolean options are kept (the UI shows them as
@@ -583,6 +593,39 @@ pub(crate) fn set_request(option: &AgentConfigOption, value: &str) -> (&'static 
         AgentConfigVia::Mode => ("session/set_mode", json!({ "modeId": value })),
         AgentConfigVia::Model => ("session/set_model", json!({ "modelId": value })),
     }
+}
+
+/// The entry of a model the agent doesn't list, named by its ID.
+pub(crate) fn unlisted_model(id: &str) -> AgentConfigValue {
+    AgentConfigValue {
+        value: id.to_owned(),
+        name: id.to_owned(),
+        description: None,
+        cost_category: None,
+        usage_multiplier: None,
+        pricing: None,
+    }
+}
+
+/// The model option of an agent that reported none.
+pub(crate) fn unreported_model() -> AgentConfigOption {
+    AgentConfigOption {
+        id: "model".into(),
+        name: "Model".into(),
+        description: None,
+        category: Some("model".into()),
+        current: None,
+        default_value: None,
+        values: Vec::new(),
+        via: AgentConfigVia::Option,
+        boolean: None,
+    }
+}
+
+/// Whether the user asks for a model the agent doesn't list. Otherwise a native agent refuses one
+/// its session doesn't know, and the chat reopens with a current list.
+pub(crate) fn asks_for_unlisted_model(params: &Value) -> bool {
+    params.pointer("/_meta/openidea/unlistedModel").and_then(Value::as_bool) == Some(true)
 }
 
 /// Legacy setters and agents that report the change in a notification may return no model.
@@ -1120,6 +1163,46 @@ mod tests {
             assert_eq!(opts[0].current.as_deref(), Some(expected), "{perm:?} + {interactive:?}");
             assert!(w.iter().any(|c| c.id == "mode" && c.value == expected));
         }
+    }
+
+    /// Auto review keeps Workspace access's sandbox but lets a reviewer agent answer instead of
+    /// the user, so only a ceiling that allows approving everything keeps it.
+    #[test]
+    fn codex_auto_review_stays_only_under_a_ceiling_that_allows_full_access() {
+        use crate::automation::AutomationPermissionMode;
+        use crate::model::AgentConfigChoice;
+        use ide_core::settings::NewTaskApprovals;
+
+        let opts = || {
+            options_of(&json!({"configOptions": [{
+                "id": "mode", "category": "mode", "type": "select", "currentValue": "auto-review",
+                "defaultValue": "ask",
+                "options": [{"value": "read-only"}, {"value": "ask"}, {"value": "auto"}, {"value": "auto-review"},
+                    {"value": "full-access"}]
+            }]}))
+        };
+        for (perm, interactive, expected) in [
+            (None, NewTaskApprovals::Ask, "auto"),
+            (Some(AutomationPermissionMode::AllowAll), NewTaskApprovals::Bypass, "auto-review"),
+            (Some(AutomationPermissionMode::AllowAll), NewTaskApprovals::Ask, "ask"),
+            (Some(AutomationPermissionMode::Assisted), NewTaskApprovals::Bypass, "ask"),
+            (Some(AutomationPermissionMode::Default), NewTaskApprovals::Bypass, "read-only"),
+        ] {
+            let mut c = opts();
+            let mut w = vec![AgentConfigChoice { id: "mode".into(), value: "auto-review".into() }];
+            clamp_automation_permissions("codex", perm, interactive, &mut c, &mut w);
+            assert_eq!(c[0].current.as_deref(), Some(expected), "{perm:?} + {interactive:?}");
+            assert!(w.iter().any(|c| c.id == "mode" && c.value == expected), "{perm:?} + {interactive:?}");
+            assert!(verify_automation_ceiling("codex", perm, interactive, &c).is_ok(), "{perm:?} + {interactive:?}");
+            assert_eq!(
+                verify_automation_ceiling("codex", perm, interactive, &opts()).is_ok(),
+                expected == "auto-review",
+                "an unclamped auto-review under {perm:?} + {interactive:?}"
+            );
+        }
+        let mut c = opts();
+        ask_for_approvals(&mut c);
+        assert_eq!(c[0].current.as_deref(), Some("auto-review"), "auto review is a mode that asks");
     }
 
     #[test]

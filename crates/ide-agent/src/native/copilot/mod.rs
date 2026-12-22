@@ -241,9 +241,8 @@ pub(crate) fn connect(
     let launch_args = spec.args.clone();
     let cache_key = Some(catalog_cache_key(spec));
     attach_with_context(client, launch_args, cache_key, catalog_cache, |events| {
-        let command = super::newest_install(&spec.command);
         let args = headless_args(&spec.args);
-        Peer::spawn_framed(&command, &args, cwd, &spec.env, events, on_stderr, Framing::ContentLength)
+        Peer::spawn_framed(spec.executable(), &args, cwd, &spec.env, events, on_stderr, Framing::ContentLength)
     })
 }
 
@@ -981,7 +980,7 @@ impl CopilotShim {
                 "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
                 "mcpCapabilities": { "http": true, "sse": true, "stdio": true },
                 "sessionCapabilities": { "fork": {}, "close": {}, "list": {} },
-                "_meta": { "openidea": { "steer": true, "backgroundTasks": true, "contextUsage": true } },
+                "_meta": { "openidea": { "steer": true, "backgroundTasks": true, "contextUsage": true, "documents": true } },
             },
             "agentInfo": {
                 "name": "copilot",
@@ -2301,7 +2300,23 @@ fn build_prompt_payload(session_id: &str, blocks: &[Value]) -> (String, Vec<Valu
                 }
             }
             Some("resource") => {
-                if let Some(uri) = block.pointer("/resource/uri").and_then(Value::as_str)
+                if let (Some(blob), Some(mime)) = (
+                    block.pointer("/resource/blob").and_then(Value::as_str).filter(|b| !b.is_empty()),
+                    block.pointer("/resource/mimeType").and_then(Value::as_str).filter(|m| !m.is_empty()),
+                ) {
+                    let display_name = block
+                        .pointer("/resource/uri")
+                        .and_then(Value::as_str)
+                        .and_then(file_path_from_uri)
+                        .and_then(|p| Path::new(&p).file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                        .unwrap_or_else(|| "attachment".to_owned());
+                    attachments.push(json!({
+                        "type": "blob",
+                        "data": blob,
+                        "mimeType": mime,
+                        "displayName": display_name,
+                    }));
+                } else if let Some(uri) = block.pointer("/resource/uri").and_then(Value::as_str)
                     && let Some(path) = file_path_from_uri(uri)
                 {
                     let kind = if Path::new(&path).is_dir() { "directory" } else { "file" };
@@ -2392,8 +2407,7 @@ fn write_temp_image(session_id: &str, mime: &str, base64_data: &str) -> Option<P
     if bytes.is_empty() {
         return None;
     }
-    let dir = std::env::temp_dir().join("openidea-copilot");
-    std::fs::create_dir_all(&dir).ok()?;
+    let dir = ide_core::private_temp::dir("copilot").ok()?;
     let safe_sid: String = session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     let file = dir.join(format!("{safe_sid}-{}.{ext}", uuid::Uuid::new_v4().simple()));
     std::fs::write(&file, &bytes).ok()?;

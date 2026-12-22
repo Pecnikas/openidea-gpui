@@ -4,7 +4,9 @@
 //!
 //! A shim speaks ACP v1 as the agent side, plus:
 //! - `agentCapabilities.sessionCapabilities.fork` and `session/fork`
-//!   (`{ sessionId, cwd, mcpServers }` → a `session/new` result for the copy);
+//!   (`{ sessionId, cwd, mcpServers }` → a `session/new` result for the copy). With
+//!   `_meta.openidea.forkTurns`, the copy keeps only the source's first that many turns;
+//!   the result repeats it in its `_meta.openidea.forkTurns` when the shim cut the copy;
 //! - `agentCapabilities._meta.openidea.rollback` and `_openidea/rollback`
 //!   (`{ sessionId, turns }`: drops the last `turns` user turns from the session);
 //! - `agentCapabilities._meta.openidea.steer` and `_openidea/steer`
@@ -211,6 +213,20 @@ pub(crate) fn newest_install_in(command: &str, dirs: impl IntoIterator<Item = Pa
         .map_or_else(|| command.to_owned(), |(_, p)| p.to_string_lossy().into_owned())
 }
 
+/// Every install of `command` in directory order with its `--version`. Links to the same
+/// file count once.
+pub(crate) fn installs_in(command: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, Option<Vec<u64>>)> {
+    let candidates = path_installs(command, dirs);
+    let versions = probe_versions(&candidates);
+    candidates.into_iter().map(|(p, _)| p).zip(versions).collect()
+}
+
+/// `--version` of `program`, from the cache while it is fresh.
+pub(crate) fn install_version(program: &Path) -> Option<Vec<u64>> {
+    let real = dunce::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
+    cached_version_of(program, &real)
+}
+
 /// The distinct installations of `command`, each with its resolved path.
 fn path_installs(command: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, PathBuf)> {
     let mut seen = Vec::new();
@@ -369,6 +385,30 @@ mod tests {
         for dirs in [[&old, &new], [&new, &old]] {
             assert_eq!(newest_install_in("agent", dirs.into_iter().cloned()), new.join("agent").to_string_lossy());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installs_lists_each_file_once_in_path_order_with_its_version() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b, link) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("link"));
+        for (path, version) in [(&a, "2.10.0"), (&b, "garbled")] {
+            std::fs::create_dir_all(path).unwrap();
+            let executable = path.join("agent");
+            std::fs::write(&executable, format!("#!/bin/sh\necho {version}\n")).unwrap();
+            std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::create_dir_all(&link).unwrap();
+        std::os::unix::fs::symlink(a.join("agent"), link.join("agent")).unwrap();
+        let dirs = [b.clone(), link.clone(), a.clone()];
+        assert_eq!(
+            installs_in("agent", dirs.iter().cloned()),
+            [(b.join("agent"), None), (link.join("agent"), Some(vec![2, 10, 0]))],
+            "the link and its target are one install"
+        );
+        assert_eq!(installs_in("nope", dirs.iter().cloned()), []);
     }
 
     #[cfg(unix)]

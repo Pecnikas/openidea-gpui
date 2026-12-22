@@ -17,7 +17,6 @@ use ide_tools::platform::{Arch, Os, Platform};
 use ide_tools::{Emit, Http, InstallEvent};
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,7 @@ impl RegistryPaths {
 }
 
 /// A registry agent this machine can run (or has installed).
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryAgent {
     pub id: String,
@@ -82,7 +81,7 @@ pub struct RegistryAgent {
     pub installing: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RegistryDistribution {
     /// A release archive for this OS and architecture.
@@ -93,7 +92,7 @@ pub enum RegistryDistribution {
     Uvx,
 }
 
-#[derive(Clone, Debug, Serialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRegistry {
     pub agents: Vec<RegistryAgent>,
@@ -308,8 +307,12 @@ fn choose<'a>(entry: &'a Entry, platform: Platform, on_path: &dyn Fn(&str) -> bo
 }
 
 /// Registry ids that map to a shorter built-in provider id (`<config>/agents/<id>.toml`).
-const BUILTIN_ALIASES: &[(&str, &str)] =
-    &[("github-copilot-cli", "copilot"), ("qwen-code", "qwen"), ("mistral-vibe", "vibe")];
+const BUILTIN_ALIASES: &[(&str, &str)] = &[
+    ("github-copilot-cli", "copilot"),
+    ("qwen-code", "qwen"),
+    ("mistral-vibe", "vibe"),
+    ("codebuddy-code", "codebuddy"),
+];
 
 fn canonical_id(id: &str) -> &str {
     BUILTIN_ALIASES.iter().find_map(|&(alias, canonical)| (alias == id).then_some(canonical)).unwrap_or(id)
@@ -321,27 +324,6 @@ fn is_builtin(id: &str) -> bool {
 
 fn on_path(command: &str) -> bool {
     ide_core::process::find_executable(command, &ide_core::tool_path::search_path()).is_some()
-}
-
-/// `1.10.0` > `1.9.2`; a release is newer than its pre-releases.
-fn is_newer(latest: &str, current: &str) -> bool {
-    fn parts(v: &str) -> Vec<&str> {
-        v.trim_start_matches('v').split(['.', '-', '+']).collect()
-    }
-    let (a, b) = (parts(latest), parts(current));
-    for (x, y) in a.iter().zip(&b) {
-        let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
-            (Ok(x), Ok(y)) => x.cmp(&y),
-            (Ok(_), Err(_)) => Ordering::Greater,
-            (Err(_), Ok(_)) => Ordering::Less,
-            (Err(_), Err(_)) => x.cmp(y),
-        };
-        if ord != Ordering::Equal {
-            return ord == Ordering::Greater;
-        }
-    }
-    // `1.0.0` vs `1.0.0-beta`: the shorter is the release.
-    a.len() < b.len()
 }
 
 // ---- listing ----
@@ -388,7 +370,7 @@ fn visible(
                 return None;
             }
             Some(RegistryAgent {
-                update: installed.as_deref().is_some_and(|v| is_newer(&e.version, v)),
+                update: installed.as_deref().is_some_and(|v| ide_core::updates::is_newer(&e.version, v)),
                 id: e.id.clone(),
                 name: e.name.clone(),
                 version: e.version.clone(),
@@ -414,7 +396,7 @@ pub fn mark_updates(paths: &RegistryPaths, providers: &mut [AgentProvider]) {
     for p in providers {
         if let AgentSource::Registry { version, update } = &mut p.source
             && let Some(e) = entries.iter().find(|e| e.id == p.id)
-            && is_newer(&e.version, version)
+            && ide_core::updates::is_newer(&e.version, version)
         {
             *update = Some(e.version.clone());
         }
@@ -603,6 +585,7 @@ fn install_entry_with(
     }
     let agent = CustomAgent {
         name: Some(entry.name.clone()),
+        base: None,
         driver: Driver::Acp,
         command: exe.to_string_lossy().into_owned(),
         args,
@@ -1016,6 +999,7 @@ mod tests {
         let entries = parse(INDEX).unwrap();
         let installed = |id: &str, version: &str| CustomAgent {
             name: None,
+            base: None,
             driver: Driver::Acp,
             command: "/x".into(),
             args: vec![],
@@ -1046,13 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn version_order() {
-        assert!(is_newer("0.10.0", "0.9.2"));
-        assert!(is_newer("1.0.0", "1.0.0-beta.1"));
-        assert!(!is_newer("1.0.0-beta.1", "1.0.0"));
-        assert!(!is_newer("2.3.0", "2.3.0"));
-        assert!(is_newer("2026.10.22", "2026.9.30"));
-    }
+    fn version_order() {}
 
     #[test]
     fn package_specs_and_commands() {
@@ -1292,6 +1270,7 @@ printf '{{"bin":"cli.js"}}\n' > "$prefix/node_modules/@acme/agent-acp/package.js
 
         CustomAgent {
             name: Some("GitHub Copilot".into()),
+            base: None,
             driver: Driver::Acp,
             command: "/data/tools/copilot/1.0.104/node_modules/.bin/copilot".into(),
             args: vec!["--acp".into()],

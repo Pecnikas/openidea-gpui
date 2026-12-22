@@ -51,9 +51,10 @@ fn discover(path: &Path) -> IdeResult<Option<Repo>> {
 /// The repositories of a project with nested ones (an own `.git` under the project root, not a
 /// submodule), with the folder their files are named from: the root of the repository holding
 /// `cwd`, else `cwd`. `None` when only the repository holding `cwd` (if any) is there.
+/// Repositories in folders the outer one ignores are left out, as their files are.
 fn nested_repos(cwd: &Path) -> IdeResult<Option<(PathBuf, Vec<Repo>)>> {
     let Ok(cwd) = dunce::canonicalize(cwd) else { return Ok(None) };
-    let found = ide_vcs::Repos::discover(&cwd, &|_| false)?;
+    let found = ide_vcs::Repos::discover_unignored(&cwd, &|_| false)?;
     if found.all().iter().all(|r| cwd.starts_with(r.root())) {
         return Ok(None);
     }
@@ -1908,17 +1909,28 @@ fn line_stats(old: Option<&[u8]>, new: Option<&[u8]>) -> (u32, u32) {
         .fold((0, 0), |(added, removed), h| (added + h.lines, removed + h.old_lines))
 }
 
-/// The files among `changed` that differ from how they were as the turn `start` began.
+/// The files among `changed` that differ from how they were as the turn `start` began. With `budget`, the bytes that
+/// may be compared: the files beyond it are listed without line counts, and unread when they are larger than all of it.
 pub(crate) fn turn_changes(
     cwd: &Path,
     start: &TurnStart,
     dir: &Path,
     changed: &BTreeSet<String>,
+    budget: Option<usize>,
 ) -> IdeResult<Vec<AgentChange>> {
     let Some(at) = TurnRepos::of(cwd)? else { return Ok(Vec::new()) };
     let mut out = Vec::new();
+    let mut left = budget.unwrap_or(usize::MAX);
     for rel in changed {
         let path = at.base.join(rel);
+        let repo = at.nested.then(|| at.owner(&path).map(|r| IpcPath(r.root().to_path_buf()))).flatten();
+        if budget.is_some_and(|b| std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > b as u64)) {
+            let path = IpcPath(path);
+            let kind =
+                if matches!(start.before.get(rel), Some(None)) { ChangeKind::Added } else { ChangeKind::Modified };
+            out.push(AgentChange { rel_path: rel.clone(), kind, added: 0, removed: 0, old_path: None, repo, path });
+            continue;
+        }
         // A folder (a submodule, say) or a file that can't be read has nothing to compare.
         let Some(now) = on_disk(&path, rel) else { continue };
         let (kind, (added, removed)) = match at_turn_start(&at, rel, start, dir) {
@@ -1929,8 +1941,15 @@ pub(crate) fn turn_changes(
                     (_, None) => ChangeKind::Deleted,
                     _ => ChangeKind::Modified,
                 };
+                let bytes = [&then, &now].into_iter().flatten().map(|e| e.bytes.len()).sum::<usize>();
                 let (old, new) = (then.as_ref(), now.as_ref());
-                (kind, line_stats(old.map(|e| e.bytes.as_slice()), new.map(|e| e.bytes.as_slice())))
+                let counts = if bytes <= left {
+                    line_stats(old.map(|e| e.bytes.as_slice()), new.map(|e| e.bytes.as_slice()))
+                } else {
+                    (0, 0)
+                };
+                left = left.saturating_sub(bytes);
+                (kind, counts)
             }
             // Its start wasn't saved: listed, without counts.
             Err(_) => (ChangeKind::Modified, (0, 0)),
@@ -1941,7 +1960,7 @@ pub(crate) fn turn_changes(
             added,
             removed,
             old_path: None,
-            repo: at.nested.then(|| at.owner(&path).map(|r| IpcPath(r.root().to_path_buf()))).flatten(),
+            repo,
             path: IpcPath(path),
         });
     }
@@ -2280,6 +2299,38 @@ mod tests {
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].repo.as_ref().unwrap().0, deeper);
         assert_eq!(removed[0].kind, ChangeKind::Deleted);
+    }
+
+    #[test]
+    fn repositories_in_folders_the_project_ignores_are_not_tracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        let kept = root.join("libs/kept");
+        let (excluded, ignored) = (root.join("research/clones/x"), root.join("scratch/y"));
+        for repo in [&root, &kept, &excluded, &ignored] {
+            std::fs::create_dir_all(repo).unwrap();
+            git(repo, &["init", "-q", "-b", "main"]);
+            std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+            if repo == &root {
+                std::fs::write(root.join(".gitignore"), "scratch/\n").unwrap();
+            }
+            git(repo, &["add", "-A"]);
+            git(repo, &["commit", "-q", "-m", "init"]);
+        }
+        std::fs::write(root.join(".git/info/exclude"), "research/clones\n").unwrap();
+        // Clones the user keeps aside, with work of their own in them.
+        std::fs::remove_file(excluded.join("a.txt")).unwrap();
+        std::fs::remove_file(ignored.join("a.txt")).unwrap();
+
+        let dir = tmp.path().join("turns");
+        let start = start_turn(&root, &dir).unwrap();
+        let key = |p: &Path| root_key(p);
+        assert_eq!(start.heads.keys().cloned().collect::<Vec<_>>(), [key(&root), key(&kept)]);
+        assert!(start.before.is_empty(), "{:?}", start.before.keys().collect::<Vec<_>>());
+
+        std::fs::write(kept.join("a.txt"), "two\n").unwrap();
+        let (changed, _) = changed_in_turn(&root, &start).unwrap();
+        assert_eq!(changed, ["libs/kept/a.txt"]);
     }
 
     #[test]

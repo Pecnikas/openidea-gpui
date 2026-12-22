@@ -4,7 +4,7 @@
 use super::normalize::{Normalizer, base64};
 use super::*;
 use crate::conversation::Conversation;
-use crate::model::{AgentEntry, AgentSubagentStatus, AgentToolDiff, AgentToolStatus};
+use crate::model::{AgentEntry, AgentSubagentStatus, AgentToolStatus};
 use crate::timeline::Timeline;
 use ide_core::IpcPath;
 use ide_jsonrpc::Framing;
@@ -208,6 +208,7 @@ async fn discovery_reads_effort_and_fast_from_session_new_then_stops_the_agent()
             store_dir: tmp.path().join("store"),
             worktrees_dir: tmp.path().join("worktrees"),
             models_file: tmp.path().join("models.json"),
+            cli_dir: tmp.path().join("agent-cli"),
             custom_agents_dir: None,
             home_dir: None,
             env_secrets: None,
@@ -348,7 +349,9 @@ fn a_captured_v2_turn_folds_into_the_timeline() {
         (title.as_str(), *status, kind.as_str()),
         ("Write /work/proj/note.txt", AgentToolStatus::Completed, "edit")
     );
-    assert_eq!(diffs, &[AgentToolDiff { path: IpcPath("/work/proj/note.txt".into()), added: 1, removed: 0 }]);
+    let [diff] = diffs.as_slice() else { panic!() };
+    assert_eq!(diff.path, IpcPath("/work/proj/note.txt".into()));
+    assert_eq!((diff.added, diff.removed), (1, 0));
     assert_eq!(e[3], AgentEntry::Agent { text: "done".into() });
 }
 
@@ -520,6 +523,25 @@ fn a_compaction_shows_as_a_tool_call() {
         }
     }
     assert_eq!(tool(&t.entries[0]), ("Compact conversation", AgentToolStatus::Completed, Some("Fixed the lexer")));
+    assert!(matches!(&t.entries[0], AgentEntry::Tool { compaction: Some(c), started_ms: Some(_), .. } if !c.stopped));
+}
+
+#[test]
+fn a_cancelled_compaction_is_stopped_and_a_failed_one_says_why() {
+    let (mut n, mut t) = (Normalizer::default(), Timeline::default());
+    for u in [
+        json!({ "sessionUpdate": "compaction_update", "compactionId": "c1", "status": "in_progress" }),
+        json!({ "sessionUpdate": "compaction_update", "compactionId": "c1", "status": "cancelled" }),
+        json!({ "sessionUpdate": "compaction_update", "compactionId": "c2", "status": "failed", "error": "No quota" }),
+    ] {
+        for v in n.normalize("s", &u) {
+            t.apply(&v);
+        }
+    }
+    let stopped = |e: &AgentEntry| matches!(e, AgentEntry::Tool { compaction: Some(c), .. } if c.stopped);
+    assert_eq!(tool(&t.entries[0]), ("Compact conversation", AgentToolStatus::Failed, None));
+    assert_eq!(tool(&t.entries[1]), ("Compact conversation", AgentToolStatus::Failed, Some("No quota")));
+    assert_eq!((stopped(&t.entries[0]), stopped(&t.entries[1])), (true, false));
 }
 
 #[test]
@@ -534,6 +556,11 @@ fn git_patches_count_their_lines_per_file() {
         t.apply(&v);
     }
     let AgentEntry::Tool { diffs, .. } = &t.entries[0] else { panic!() };
+    let first = diffs[0].preview.as_ref().unwrap();
+    assert!(first.numbered && first.patch.contains("@@ -10,2 +10,3 @@"));
+    assert!(!first.patch.contains("old.rs"));
+    assert!(diffs[1].preview.as_ref().unwrap().patch.ends_with("-a\n-b\n"));
+    assert!(diffs[2].preview.is_none());
     let stats: Vec<(&str, u32, u32)> = diffs.iter().map(|d| (d.path.0.to_str().unwrap(), d.added, d.removed)).collect();
     assert_eq!(stats, [("/repo/src/a.rs", 2, 1), ("/repo/old.rs", 0, 2), ("/repo/bin.png", 0, 0)]);
 }
@@ -992,6 +1019,7 @@ async fn junie_discovery_advertises_jetbrains_air_capabilities_and_flattens_grou
             store_dir: tmp.path().join("store"),
             worktrees_dir: tmp.path().join("worktrees"),
             models_file: tmp.path().join("models.json"),
+            cli_dir: tmp.path().join("agent-cli"),
             custom_agents_dir: Some(custom_agents),
             home_dir: None,
             env_secrets: None,
