@@ -31,7 +31,7 @@ use ide_host::plugins::{
 };
 use ide_plugin::Limits;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -534,6 +534,19 @@ fn scope_choices(global: bool, own: Option<bool>) -> Vec<Option<(&'static str, b
     }
 }
 
+/// The plugins of `market` the open project has a use for and does not have: by id, the file or `*.<extension>` an
+/// index names that the project holds.
+fn suggestions(backend: &Backend, market: &[MarketPlugin]) -> BTreeMap<String, String> {
+    let Some(root) = backend.plugin_project() else { return BTreeMap::new() };
+    let extensions = ide_host::ops::nav::index_file_extensions(&backend.host, &backend.window).unwrap_or_default();
+    let has = |path: &&String| match path.strip_prefix("*.") {
+        Some(ext) => extensions.iter().any(|e| e.extension.eq_ignore_ascii_case(ext)),
+        None => root.join(path.as_str()).exists(),
+    };
+    let missing = market.iter().filter(|m| m.compatible && m.installed.is_none());
+    missing.filter_map(|m| Some((m.entry.id.clone(), m.entry.suggest.iter().find(has)?.clone()))).collect()
+}
+
 pub enum PluginsEvent {
     /// Ask about installing the package at this path, then install it.
     Install(PathBuf),
@@ -555,8 +568,10 @@ pub struct PluginsPage {
     /// The marketplace listing, or why it could not be read.
     pub market: Option<Result<Vec<MarketPlugin>, String>>,
     pub error: Option<String>,
-    /// A change in flight: the plugin it is about.
-    pub busy: Option<String>,
+    /// The plugins the open project has a use for, and the file of it that says so.
+    pub suggested: BTreeMap<String, String>,
+    /// Changes and downloads in flight: the plugins they are about.
+    pub busy: BTreeSet<String>,
     focus: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -569,7 +584,8 @@ impl PluginsPage {
             snapshot: None,
             market: None,
             error: None,
-            busy: None,
+            suggested: BTreeMap::new(),
+            busy: BTreeSet::new(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         };
@@ -577,8 +593,11 @@ impl PluginsPage {
         this
     }
 
-    /// Reads the installed plugins again.
+    /// Reads the installed plugins again, and which of the marketplace's they are.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.market, Some(Ok(_))) {
+            self.load_market(false, cx);
+        }
         let Some(plugins) = self.backend.plugins() else {
             self.error = Some("The plugin host is not running.".into());
             return;
@@ -606,11 +625,19 @@ impl PluginsPage {
 
     fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let Some(plugins) = self.backend.plugins() else { return };
-        let task = cx.background_spawn(async move { plugins.market_listing(refresh) });
+        let backend = self.backend.clone();
+        let task = cx.background_spawn(async move {
+            let list = plugins.market_listing(refresh)?;
+            let suggested = suggestions(&backend, &list);
+            Ok::<_, IdeError>((list, suggested))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.market = Some(result.map_err(|e| e.message));
+                this.market = Some(result.map_err(|e| e.message).map(|(list, suggested)| {
+                    this.suggested = suggested;
+                    list
+                }));
                 cx.notify();
             })
             .ok();
@@ -626,14 +653,14 @@ impl PluginsPage {
         cx: &mut Context<Self>,
     ) {
         let Some(plugins) = self.backend.plugins() else { return };
-        self.busy = Some(id.to_owned());
+        self.busy.insert(id.to_owned());
         self.error = None;
         cx.notify();
-        let task = cx.background_spawn(async move { work(&plugins) });
+        let (task, id) = (cx.background_spawn(async move { work(&plugins) }), id.to_owned());
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.busy = None;
+                this.busy.remove(&id);
                 if let Err(e) = result {
                     this.error = Some(e.message);
                 }
@@ -681,14 +708,14 @@ impl PluginsPage {
     /// Downloads a marketplace plugin, then asks about installing it.
     pub fn install_market(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(plugins) = self.backend.plugins() else { return };
-        self.busy = Some(id.to_owned());
+        self.busy.insert(id.to_owned());
         cx.notify();
-        let owned = id.to_owned();
+        let (id, owned) = (id.to_owned(), id.to_owned());
         let task = cx.background_spawn(async move { plugins.download_market_plugin(&owned) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.busy = None;
+                this.busy.remove(&id);
                 match result {
                     Ok(path) => cx.emit(PluginsEvent::Install(path)),
                     Err(e) => this.error = Some(e.message),
@@ -702,7 +729,7 @@ impl PluginsPage {
 
     fn installed(&self, plugin: &PluginInfo, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
-        let busy = self.busy.as_deref() == Some(plugin.id.as_str());
+        let busy = self.busy.contains(&plugin.id);
         let themes: Vec<(String, String)> = self
             .snapshot
             .iter()
@@ -869,7 +896,7 @@ impl PluginsPage {
     fn offered(&self, plugin: &MarketPlugin, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
         let entry = &plugin.entry;
-        let busy = self.busy.as_deref() == Some(entry.id.as_str());
+        let busy = self.busy.contains(&entry.id);
         let selector = format!("market-install-{}", entry.id);
         let id = entry.id.clone();
         let label = match &plugin.installed {
@@ -911,7 +938,11 @@ impl PluginsPage {
                             .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(entry.description.clone()),
-                    ),
+                    )
+                    .children(self.suggested.get(&entry.id).map(|file| {
+                        let text = crate::locale::message("Suggested because this project has {file}.", "file", file);
+                        div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
+                    })),
             )
             .child(
                 Button::new(SharedString::from(selector.clone()))
@@ -1009,7 +1040,23 @@ impl Render for PluginsPage {
                 None => vec![empty("Loading the marketplace\u{2026}")],
                 Some(Err(e)) => vec![empty(&format!("Could not read the marketplace: {e}"))],
                 Some(Ok(list)) if list.is_empty() => vec![empty("The marketplace lists no plugins")],
-                Some(Ok(list)) => list.clone().iter().map(|pl| self.offered(pl, cx)).collect(),
+                Some(Ok(list)) => {
+                    let (first, rest): (Vec<_>, Vec<_>) =
+                        list.clone().into_iter().partition(|pl| self.suggested.contains_key(&pl.entry.id));
+                    let heading = |text: &'static str| {
+                        let text = crate::locale::text(text);
+                        let line = div().px_3().pt_3().pb_1().text_size(metrics::fs_small()).text_color(p.fg_muted);
+                        line.child(text).into_any_element()
+                    };
+                    let mut rows = Vec::new();
+                    if !first.is_empty() {
+                        rows.push(heading("Suggested for This Project"));
+                        rows.extend(first.iter().map(|pl| self.offered(pl, cx)));
+                        rows.extend((!rest.is_empty()).then(|| heading("All Plugins")));
+                    }
+                    rows.extend(rest.iter().map(|pl| self.offered(pl, cx)));
+                    rows
+                }
             },
         };
         div()

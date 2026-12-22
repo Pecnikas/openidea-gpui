@@ -354,6 +354,10 @@ impl Workspace {
         }
         let action = crate::keymap::keymap_actions().into_iter().find(|a| a.id == id);
         match action {
+            // What a menu would show dimmed did not run.
+            Some(a) if !window.is_action_available(a.action.as_ref(), cx) => {
+                self.answer_plugin(&request, Err(format!("the action {id:?} is disabled")));
+            }
             Some(a) => {
                 window.dispatch_action(a.action, cx);
                 self.answer_plugin(&request, Ok(None));

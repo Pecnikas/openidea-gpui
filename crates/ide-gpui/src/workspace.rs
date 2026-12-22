@@ -5678,30 +5678,38 @@ impl Workspace {
                 Ok((path, preview)) if !preview.needs_consent => {
                     this.finish_install(path, granted_consent(&preview), cx)
                 }
-                Ok((path, preview)) => {
-                    let me = cx.weak_entity();
-                    let consent = crate::plugins::consent_for(&preview);
-                    let prompt = Prompt {
-                        title: crate::locale::messages(
-                            "Install {name} {version}?",
-                            &[("name", &preview.name), ("version", &preview.version)],
-                        ),
-                        body: crate::plugins::consent_text(&preview),
-                        input: None,
-                        choices: vec![
-                            Choice::new("Install", move |_, _, cx| {
-                                me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
-                            })
-                            .primary(),
-                            Choice::cancel(),
-                        ],
-                    };
-                    this.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
-                }
+                Ok((path, preview)) => this.ask_install(path, preview, window, cx),
             })
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn confirm_install(
+        &mut self,
+        path: PathBuf,
+        preview: ide_host::plugins::InstallPreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.weak_entity();
+        let consent = crate::plugins::consent_for(&preview);
+        let prompt = Prompt {
+            title: crate::locale::messages(
+                "Install {name} {version}?",
+                &[("name", &preview.name), ("version", &preview.version)],
+            ),
+            body: crate::plugins::consent_text(&preview),
+            input: None,
+            choices: vec![
+                Choice::new("Install", move |_, _, cx| {
+                    me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     fn finish_install(&mut self, path: PathBuf, consent: ide_host::plugins::Consent, cx: &mut Context<Self>) {
@@ -6348,10 +6356,13 @@ impl Render for Workspace {
                 this.open_plugins(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::plugins::RunPluginCommand, _, cx| this.run_plugin_command(cx)))
-            .on_action(cx.listener(|this, run: &crate::plugins::ui::RunCommand, _, cx| {
+            .on_action(cx.listener(|this, run: &crate::plugins::ui::RunCommand, window, cx| {
                 // A shortcut is bound for every window, the plugin may be off in this one's project.
                 match crate::plugins::ui::runs(&run.plugin, &this.backend.window, cx) {
-                    true => this.run_plugin(run.clone(), cx),
+                    true => {
+                        let run = this.tree.read(cx).about_selection(run.clone(), window, cx);
+                        this.run_plugin(run, cx)
+                    }
                     false => cx.propagate(),
                 }
             }))

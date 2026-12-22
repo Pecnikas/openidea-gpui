@@ -328,3 +328,98 @@ fn a_plugin_is_disabled_in_one_project_and_enabled_in_another(cx: &mut TestAppCo
     rig.until("the commands again", |cx| has(cx));
     rig.until("no choice of its own", |cx| info(&page, cx).is_some_and(|p| p.enabled && p.project_override.is_none()));
 }
+
+/// A marketplace index of two plugins, `acme.one` suggested for `*.pio` files.
+fn market(dir: &std::path::Path, host: &ide_host::plugins::PluginHost) -> String {
+    use ide_extension::package::{self, Index, IndexEntry, KeyEntry, Publisher, PublisherKey};
+    let key = PublisherKey::from_seed([7; 32]);
+    let entry = |name: &str, suggest: &[&str]| {
+        let id = format!("acme.{}", name.to_lowercase());
+        let src = dir.join(&id);
+        std::fs::create_dir_all(&src).unwrap();
+        let manifest = format!(
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
+        );
+        std::fs::write(src.join("plugin.toml"), manifest).unwrap();
+        let schema = r#"{"properties":{"path":{"type":"string","default":""}}}"#;
+        std::fs::write(src.join("settings.json"), schema).unwrap();
+        let files = host.package_files_of(&src).unwrap();
+        let digest = package::package_digest(&src, &files).unwrap();
+        let file = format!("{id}.oiplugin");
+        package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, "1.0.0", &digest))).unwrap();
+        let entry = serde_json::json!({
+            "id": id, "name": name, "version": "1.0.0", "publisher": "acme", "download": file, "digest": digest,
+            "engine": "^1.0", "suggest": suggest,
+        });
+        serde_json::from_value::<IndexEntry>(entry).unwrap()
+    };
+    let index = Index {
+        format: package::INDEX_FORMAT,
+        publishers: vec![Publisher {
+            id: "acme".into(),
+            name: "ACME".into(),
+            keys: vec![KeyEntry::new(key.public_base64())],
+        }],
+        plugins: vec![entry("Two", &["missing.txt"]), entry("One", &["*.pio"])],
+        revoked: vec![],
+        moved: None,
+    };
+    let path = dir.join("index.json");
+    std::fs::write(&path, serde_json::to_string(&index).unwrap()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// The marketplace puts what the project has files for first; two downloads run side by side and ask one after another.
+#[gpui_kit::test]
+fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("src/deep/blink.pio", b"x\n")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    host.set_market_url(Some(market(dir.path(), &host)));
+    let (backend, window) = ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
+    rig.until("the index", |_| {
+        ide_host::ops::nav::index_file_extensions(&backend, &window)
+            .is_ok_and(|e| e.iter().any(|e| e.extension == "pio"))
+    });
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.show(plugins::PageTab::Marketplace, cx)));
+    rig.until("the listing", |cx| page.read_with(cx, |p, _| matches!(p.market, Some(Ok(_)))));
+    page.read_with(&rig.cx, |p, _| {
+        assert_eq!(
+            p.suggested.iter().map(|(id, f)| (id.as_str(), f.as_str())).collect::<Vec<_>>(),
+            [("acme.one", "*.pio")]
+        );
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let mut top = |selector| rig.cx.debug_bounds(selector).expect("the row is on screen").top();
+    assert!(top("market-install-acme.one") < top("market-install-acme.two"));
+
+    rig.cx.update(|_, cx| {
+        page.update(cx, |p, cx| {
+            p.install_market("acme.one", cx);
+            p.install_market("acme.two", cx);
+            assert_eq!(p.busy.len(), 2);
+        })
+    });
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let mut asked = Vec::new();
+    for n in 1..=2 {
+        rig.until("a question", |cx| overlay.read_with(cx, |o, _| o.title().is_some()));
+        // Both packages are here before the first answer, so the second has to wait for it.
+        rig.until("the downloads", |cx| page.read_with(cx, |p, _| p.busy.is_empty()));
+        asked.push(overlay.read_with(&rig.cx, |o, _| o.title().unwrap().to_owned()));
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install", window, cx)));
+        rig.until("the plugin", |_| host.list(None).plugins.len() == n);
+    }
+    asked.sort();
+    assert_eq!(asked, ["Install One 1.0.0?", "Install Two 1.0.0?"]);
+    rig.until("the listing says so", |cx| {
+        page.read_with(cx, |p, _| {
+            p.suggested.is_empty()
+                && matches!(&p.market, Some(Ok(list)) if list.iter().all(|m| m.installed.as_deref() == Some("1.0.0")))
+        })
+    });
+}

@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{AppContext as _, ClipboardItem, Modifiers, MouseButton, TestAppContext, px};
+use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
@@ -29,7 +29,7 @@ fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) 
     rig.trust();
     let ws = rig.ws.clone();
     // These have no commands.
-    let commands = !["syntax-decorations", "settings-controls"].contains(&fixture);
+    let commands = !["syntax-decorations", "settings-controls", "settings-long"].iter().any(|f| fixture.ends_with(f));
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures").join(fixture);
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.install_plugin(fixture, window, cx)));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
@@ -1160,8 +1160,20 @@ fn a_plugin_shortcut_runs_its_command_and_never_takes_a_key_of_the_ide(cx: &mut 
     assert_eq!(bound(&mut rig, "secret"), 0, "F1 is the IDE's");
     rig.cx.simulate_keystrokes("ctrl-alt-\\");
     expect(&mut rig, "about: nothing");
+    // From the Project view it is about what is selected there, as in its menu.
+    let (tree, file) = (ws.read_with(&rig.cx, |w, _| w.tree().clone()), rig.project().join("main.rs"));
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| t.select(file.clone(), cx));
+        window.focus(&tree.focus_handle(cx), cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("ctrl-alt-\\");
+    expect(&mut rig, &format!("about: {}", file.display()));
+    let editor = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.cx.update(|window, cx| window.focus(&editor.read(cx).state.read(cx).focus_handle(cx), cx));
+    rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("escape");
-    rig.until("Escape ran the command", |cx| answer(&ws, cx).is_some_and(|a| a != "about: nothing"));
+    rig.until("Escape ran the command", |cx| answer(&ws, cx).is_some_and(|a| !a.starts_with("about: ")));
 
     let view = {
         let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
@@ -1179,4 +1191,53 @@ fn a_plugin_shortcut_runs_its_command_and_never_takes_a_key_of_the_ide(cx: &mut 
     rig.until("no commands", |cx| cx.read(|cx| ide_gpui::plugins::commands(cx).is_empty()));
     rig.cx.run_until_parked();
     assert_eq!(bound(&mut rig, "about"), 0);
+}
+
+/// A plugin points at one setting far down its page: Settings opens there, scrolls to it and focuses its field.
+#[gpui_kit::test]
+fn a_plugin_opens_settings_at_one_of_its_settings(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("settings-long");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = "id = \"long\"\nname = \"Long\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"\n\n[contributes.settings]\ntitle = \"Long\"\nschema = \"settings.json\"\n";
+    std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+    let properties: serde_json::Map<_, _> = (10..70)
+        .map(|n| {
+            (format!("path{n}"), serde_json::json!({"type": "string", "default": "", "title": format!("Path {n}")}))
+        })
+        .collect();
+    std::fs::write(dir.join("settings.json"), serde_json::json!({ "properties": properties }).to_string()).unwrap();
+
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], dir.to_str().unwrap());
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.until("its page", |cx| {
+        cx.update(|_, cx| ide_gpui::plugins::settings::page_id("long", None, false, cx)).is_some()
+    });
+    let open = |rig: &mut Rig, page: &str| {
+        let shown = rig.cx.update(|window, cx| {
+            ide_gpui::plugins::settings::open_page(&backend, "long", Some(page), false, window, cx)
+        });
+        assert_eq!(shown, Some(()));
+        for _ in 0..4 {
+            refresh(rig);
+        }
+        rig.cx.debug_bounds("plugin-setting-marked").expect("the setting is marked")
+    };
+    let height = rig.cx.update(|window, _| window.viewport_size().height);
+    let marked = open(&mut rig, "#path68");
+    assert!(marked.top() > px(0.) && marked.bottom() < height, "{marked:?} in {height:?}");
+    rig.cx.simulate_input("/opt");
+    refresh(&mut rig);
+    let view = settings_view(&mut rig);
+    let value = |rig: &Rig, key: &str| {
+        let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
+        let key = ide_workspace::settings::plugin_setting("long", key);
+        draft.read_with(&rig.cx, |d, _| d.get(&key, ide_gpui::settings::PageScope::Global))
+    };
+    assert_eq!(value(&rig, "path68"), "/opt");
+    // Again while the page is open.
+    let marked = open(&mut rig, "#path11");
+    assert!(marked.top() > px(0.) && marked.bottom() < height, "{marked:?} in {height:?}");
+    rig.cx.simulate_input("x");
+    assert_eq!(value(&rig, "path11"), "x");
 }
