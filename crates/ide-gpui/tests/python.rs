@@ -2463,6 +2463,10 @@ fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestA
     let ws = rig.ws.clone();
     rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
     rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
+    // A settings change while the interpreters are being detected starts over after a pause.
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let changed = ide_core::IdeEvent::SettingsChanged { key: "languages".into() };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(changed))));
     settle(&mut rig, &python);
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("python-interpreter-banner").is_some());
