@@ -805,6 +805,9 @@ impl DiffTab {
             self.reveal = Some((side, line));
             return;
         }
+        // Past the end is the last line.
+        let last = self.sides.as_ref().map(|s| if side == DiffSide::Original { &s.0 } else { &s.1 });
+        let line = line.min(last.map_or(1, |text| text.lines().count().max(1)));
         let position = DiffLinePosition::new(self.rel.clone(), side, line);
         self.state.update(cx, |s, cx| s.scroll_to_line(position, cx));
     }

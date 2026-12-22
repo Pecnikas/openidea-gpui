@@ -1569,8 +1569,14 @@ fn a_diff_opens_at_the_line_it_is_asked_for(cx: &mut TestAppContext) {
         })
     });
     // The line is in a folded part, far below the first change.
-    rig.until("the line", |cx| {
-        let state = tab.read_with(cx, |t, _| t.state().clone());
-        state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == "line 400"))
-    });
+    let shows = |rig: &mut Rig, line: &'static str| {
+        rig.until(line, |cx| {
+            let state = tab.read_with(cx, |t, _| t.state().clone());
+            state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == line))
+        });
+    };
+    shows(&mut rig, "line 400");
+    // Past the end is the last line.
+    rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.show_line(DiffSide::Original, 9000, cx)));
+    shows(&mut rig, "line 600");
 }
