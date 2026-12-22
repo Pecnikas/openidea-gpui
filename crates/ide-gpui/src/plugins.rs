@@ -6,6 +6,7 @@ pub mod content;
 pub mod decorations;
 pub mod events;
 pub mod markers;
+pub mod navigation;
 pub mod prompts;
 pub mod requests;
 pub mod settings;

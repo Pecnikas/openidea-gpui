@@ -276,11 +276,11 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 13],
+    tasks: [Option<Task<()>>; 15],
 }
 
 #[derive(Clone, Copy)]
-enum Slot {
+pub(crate) enum Slot {
     Changes,
     Outline,
     Occurrences,
@@ -294,6 +294,8 @@ enum Slot {
     Colors,
     ServerColors,
     Plugins,
+    Indexed,
+    Indexing,
 }
 
 impl Decor {
@@ -343,7 +345,7 @@ impl Decor {
         }
     }
 
-    fn put(&mut self, slot: Slot, task: Task<()>) {
+    pub(crate) fn put(&mut self, slot: Slot, task: Task<()>) {
         self.tasks[slot as usize] = Some(task);
     }
 
@@ -464,7 +466,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     colors_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
-    crate::plugins::markers::later(view, Duration::ZERO, cx);
+    crate::plugins::markers::open(view, cx);
     crate::cppcode::open(view, cx);
 }
 
@@ -1051,10 +1053,6 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
 }
 
 impl Decor {
-    pub(crate) fn put_plugins(&mut self, task: Task<()>) {
-        self.put(Slot::Plugins, task);
-    }
-
     fn overrides_clear(&mut self) {
         self.marks.most.take();
         self.marks.overrides.borrow_mut().clear();

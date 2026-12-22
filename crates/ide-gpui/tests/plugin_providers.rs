@@ -161,3 +161,60 @@ fn run_configurations_are_listed_again_when_a_plugin_asks(cx: &mut TestAppContex
         configs(cx).iter().any(|n| n == "Target two")
     });
 }
+
+/// A plugin's index of the project: found when it is installed, kept up by edits and by changes on disk. It puts icons
+/// into the gutter and answers Go to Declaration.
+#[gpui_kit::test]
+fn a_plugins_index_leads_from_a_reference_to_its_definition(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("a.idx", b"ref one\nref two\n"), ("b.idx", b"def one\n"), ("BUILD", b"def two\n")]);
+    rig.trust();
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/indexer");
+    let copy = dir.path().join("indexer");
+    std::fs::create_dir_all(copy.join("dist")).unwrap();
+    std::fs::copy(fixture.join("dist/plugin.wasm"), copy.join("dist/plugin.wasm")).unwrap();
+    let manifest = std::fs::read_to_string(fixture.join("plugin.toml")).unwrap();
+    let manifest = manifest
+        .replace("engines.openidea = \"^1.2\"", "engines.openidea = \"^1.24\"")
+        .replace("extensions = [\"idx\"]", "extensions = [\"idx\"]\nfilenames = [\"BUILD\"]");
+    std::fs::write(copy.join("plugin.toml"), manifest).unwrap();
+
+    let view = opened(&mut rig, "a.idx");
+    install(&mut rig, copy.to_str().unwrap());
+    let rows = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.decor.marks.plugins().iter().map(|m| m.row).collect::<Vec<_>>())
+    };
+    let wait = |rig: &mut Rig, want: &[u32]| {
+        rig.until("the icons", |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(50));
+            rows(cx) == want
+        });
+    };
+    wait(&mut rig, &[0, 1]);
+
+    // An edit is indexed too, unsaved: the third line refers to something defined.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let caret = |rig: &mut Rig, row: u32, column: u32| {
+        rig.cx.update(|window, cx| {
+            state.update(cx, |s, cx| {
+                s.focus(window, cx);
+                s.set_cursor_position(gpui_kit::component::input::Position::new(row, column), window, cx);
+            })
+        });
+    };
+    caret(&mut rig, 2, 0);
+    rig.cx.simulate_input("ref one");
+    wait(&mut rig, &[0, 1, 2]);
+
+    refresh(&mut rig);
+    caret(&mut rig, 1, 5);
+    rig.cx.dispatch_action(gpui_kit::component::input::GoToDefinition);
+    let ws = rig.ws.clone();
+    rig.until("the definition", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("BUILD")))
+    });
+
+    std::fs::write(rig.project().join("b.idx"), "def other\n").unwrap();
+    wait(&mut rig, &[1]);
+}

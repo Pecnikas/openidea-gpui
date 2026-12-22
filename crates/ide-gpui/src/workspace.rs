@@ -463,6 +463,7 @@ pub struct Workspace {
     /// The pick list of New Scratch File, Run Anything and New from Template.
     pub(crate) chooser: Entity<crate::chooser::Chooser>,
     pub(crate) plugin_prompts: crate::plugins::prompts::Prompts,
+    plugin_navigation: Entity<crate::plugins::navigation::Navigation>,
     pub(crate) plugin_events: crate::plugins::events::Events,
     pub(crate) plugin_debugs: Vec<crate::plugins::requests::PluginDebug>,
     search_panel: Entity<SearchPanel>,
@@ -591,6 +592,7 @@ impl Workspace {
         let recovery = services.recovery.clone();
         let weak = cx.entity().downgrade();
         let overlay = cx.new(Overlay::new);
+        let plugin_navigation = cx.new(|cx| crate::plugins::navigation::Navigation::new(backend.clone(), cx));
         let tool_prompts =
             cx.new(|cx| crate::toolprompt::ToolPrompts::new(backend.clone(), overlay.clone(), &intel, cx));
         let editors = cx.new(|cx| EditorArea::new(overlay.clone(), services, cx));
@@ -1293,6 +1295,7 @@ impl Workspace {
             }),
             cx.observe_in(&overlay, window, |this, _, window, cx| this.next_plugin_prompt(window, cx)),
             cx.observe(&tree, |this, _, cx| this.track_plugin_tree(cx)),
+            cx.subscribe(&plugin_navigation, |this, _, event, cx| this.on_navigation(event, cx)),
             cx.observe(&debugger, |this, _, cx| this.check_plugin_debugs(cx)),
             cx.observe_in(&chooser, window, |this, _, window, cx| this.next_plugin_prompt(window, cx)),
             cx.on_focus_lost(window, |this, window, cx| {
@@ -1343,6 +1346,7 @@ impl Workspace {
             find_popup: find_popup.clone(),
             chooser,
             plugin_prompts: Default::default(),
+            plugin_navigation,
             plugin_events: Default::default(),
             plugin_debugs: Vec::new(),
             http: Default::default(),
@@ -1601,6 +1605,10 @@ impl Workspace {
 
     pub fn unity(&self) -> &Entity<crate::unity::UnityBar> {
         &self.unity
+    }
+
+    pub(crate) fn plugin_navigation(&self) -> &Entity<crate::plugins::navigation::Navigation> {
+        &self.plugin_navigation
     }
 
     pub fn run_bar(&self) -> &Entity<RunBar> {
@@ -4269,6 +4277,7 @@ impl Workspace {
     }
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugin_navigation.update(cx, |n, cx| n.on_backend(event, cx));
         match event {
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => {
                 crate::filecolor::invalidate(&self.backend.window, cx);
@@ -5642,6 +5651,8 @@ impl Workspace {
             crate::plugins::refresh(&self.backend, &plugins, cx);
         }
         self.refresh_plugin_events(cx);
+        let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
+        self.plugin_navigation.update(cx, |n, cx| n.sync(trusted, cx));
         self.status_bar.update(cx, |bar, cx| bar.refresh_plugin_items(cx));
         let run = self.run_bar.read(cx).run().clone();
         run.update(cx, |r, cx| r.load_device_providers(cx));

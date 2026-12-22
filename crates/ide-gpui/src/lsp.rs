@@ -1634,7 +1634,16 @@ impl Provider {
         let segment = java.as_ref().map(|s| s.range.clone());
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
+        let plugins = self.backend.plugins();
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
+            // What a plugin's index says of its own files goes before a server that reads them as plain text.
+            if let Some(plugins) = plugins
+                && let Ok(Some(found)) =
+                    ide_host::plugins::index_ops::plugin_navigation_goto(&host, &plugins, &w, doc, pos).await
+                && !found.targets.is_empty()
+            {
+                return Ok(found.targets);
+            }
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
             }

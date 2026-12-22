@@ -2,12 +2,14 @@
 //! save of a file that can change them, and when a plugin asks. They keep their lines in between.
 
 use crate::backend::BackendEvent;
-use crate::decor::{self, Mark, MarkKind};
+use crate::decor::{self, Mark, MarkKind, Slot};
 use crate::editor::DocView;
 use crate::theme::{self, metrics};
 use gpui_kit::component::input::{GutterColumn, InputHitArea, RopeExt as _};
 use gpui_kit::*;
 use ide_core::Pos;
+use ide_host::plugins::index_ops;
+use ide_host::plugins::navigation::IndexedMarker;
 use ide_host::plugins::{LineMarkerInfo, LineMarkers, PluginEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,12 +17,19 @@ use std::time::Duration;
 
 const AFTER: Duration = Duration::from_millis(400);
 
+/// Who said there is a marker: a `line-markers` provider about the file, or the index of the project's documents.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    Provider,
+    Index,
+}
+
 /// One icon: the markers of a line that look alike.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginMark {
     icon: String,
     /// Every marker answered here, by plugin: one that answers too late keeps its own.
-    answered: Vec<LineMarkerInfo>,
+    answered: Vec<(Source, LineMarkerInfo)>,
 }
 
 impl PluginMark {
@@ -38,11 +47,15 @@ impl PluginMark {
     /// The distinct places the icon leads to, with what the plugin says of each.
     pub fn places(&self) -> Vec<(String, PathBuf, Pos)> {
         let mut out: Vec<(String, PathBuf, Pos)> = Vec::new();
-        for m in &self.answered {
+        for (_, m) in &self.answered {
             let Some(to) = &m.target else { continue };
             let (path, at) = (to.path.to_path_buf(), to.range.start);
             if !out.iter().any(|(_, p, a)| (p, a) == (&path, &at)) {
-                out.push((m.tooltip.clone(), path, at));
+                let label = match m.tooltip.is_empty() {
+                    true => format!("{}:{}", path.display(), at.line + 1),
+                    false => m.tooltip.clone(),
+                };
+                out.push((label, path, at));
             }
         }
         out
@@ -50,7 +63,7 @@ impl PluginMark {
 
     pub fn tooltip(&self) -> String {
         let mut lines: Vec<&str> = Vec::new();
-        for m in self.answered.iter().filter(|m| !m.tooltip.is_empty()) {
+        for (_, m) in self.answered.iter().filter(|(_, m)| !m.tooltip.is_empty()) {
             if !lines.contains(&m.tooltip.as_str()) {
                 lines.push(&m.tooltip);
             }
@@ -61,61 +74,119 @@ impl PluginMark {
 }
 
 /// `markers` as icons, sorted by row: one per line and look. A name the app has no icon for draws the usual arrow.
-fn placed(markers: Vec<LineMarkerInfo>, lines: usize) -> Vec<Mark> {
+fn placed(markers: Vec<(Source, LineMarkerInfo)>, lines: usize) -> Vec<Mark> {
     let mut out: Vec<(u32, PluginMark)> = Vec::new();
-    for m in markers.into_iter().filter(|m| (m.line as usize) < lines) {
+    for (source, m) in markers.into_iter().filter(|(_, m)| (m.line as usize) < lines) {
         let icon = m.icon.clone().unwrap_or_else(|| "navigate".to_owned());
         match out.iter_mut().find(|(row, mark)| *row == m.line && mark.icon == icon) {
-            Some((_, mark)) if mark.answered.contains(&m) => {}
-            Some((_, mark)) => mark.answered.push(m),
-            None => out.push((m.line, PluginMark { icon, answered: vec![m] })),
+            Some((_, mark)) if mark.answered.contains(&(source, m.clone())) => {}
+            Some((_, mark)) => mark.answered.push((source, m)),
+            None => out.push((m.line, PluginMark { icon, answered: vec![(source, m)] })),
         }
     }
     out.sort_by_key(|(row, _)| *row);
     out.into_iter().map(|(row, mark)| Mark { row, kind: MarkKind::Plugin(Arc::new(mark)) }).collect()
 }
 
-/// The markers shown from the plugins of `late`, at the lines they have moved to.
-fn kept(shown: &[Mark], late: &[String]) -> Vec<LineMarkerInfo> {
+/// The markers shown that `stay` picks, at the lines they have moved to.
+fn kept(shown: &[Mark], stay: impl Fn(Source, &LineMarkerInfo) -> bool) -> Vec<(Source, LineMarkerInfo)> {
     let of = |mark: &Mark| match &mark.kind {
         MarkKind::Plugin(p) => p
             .answered
             .iter()
-            .filter(|m| late.contains(&m.plugin_id))
-            .map(|m| LineMarkerInfo { line: mark.row, ..m.clone() })
+            .filter(|(source, m)| stay(*source, m))
+            .map(|(source, m)| (*source, LineMarkerInfo { line: mark.row, ..m.clone() }))
             .collect(),
         _ => Vec::new(),
     };
     shown.iter().flat_map(of).collect()
 }
 
-pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+/// A gutter icon of a plugin's index: it leads to every place its key is defined or used.
+fn indexed(marker: IndexedMarker) -> Vec<LineMarkerInfo> {
+    let (plugin_id, line) = (marker.plugin_id, marker.range.start.line);
+    let place = |target: ide_core::Location| LineMarkerInfo {
+        plugin_id: plugin_id.clone(),
+        line,
+        icon: None,
+        tooltip: String::new(),
+        target: Some(target),
+    };
+    marker.targets.into_iter().map(place).collect()
+}
+
+/// Shows what `source` says now; the other's markers stay.
+fn show(view: &mut DocView, source: Source, found: Option<LineMarkers>, cx: &mut Context<DocView>) {
+    let Some(LineMarkers { markers, late }) = found else { return };
+    let lines = view.state.read(cx).text().lines_len();
+    let shown = view.decor.marks.plugins();
+    let mut all = kept(&shown, |s, m| s != source || late.contains(&m.plugin_id));
+    all.extend(markers.into_iter().map(|m| (source, m)));
+    let marks = placed(all, lines);
+    if marks.is_empty() && shown.is_empty() {
+        return;
+    }
+    view.decor.marks.set_plugins(marks);
+    view.marker_tip = None;
+    view.state.clone().update(cx, |_, cx| cx.notify());
+}
+
+/// Asks the `line-markers` providers.
+fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     let task = decor::fetch(
         cx,
         delay,
         true,
         |_, _| (),
         |host, w, doc, ()| async move { ide_host::ops::lsp::plugin_line_markers(&host, &w, doc).await },
-        |v, found: Option<LineMarkers>, cx| {
-            let Some(LineMarkers { mut markers, late }) = found else { return };
-            let lines = v.state.read(cx).text().lines_len();
-            let shown = v.decor.marks.plugins();
-            markers.extend(kept(&shown, &late));
-            let marks = placed(markers, lines);
-            if marks.is_empty() && shown.is_empty() {
-                return;
-            }
-            v.decor.marks.set_plugins(marks);
-            v.marker_tip = None;
-            v.state.clone().update(cx, |_, cx| cx.notify());
-        },
+        |v, found, cx| show(v, Source::Provider, found, cx),
     );
-    view.decor.put_plugins(task);
+    view.decor.put(Slot::Plugins, task);
+}
+
+/// Asks the plugins' indexes, which have changed.
+pub fn from_indexes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    let Some(plugins) = view.backend.plugins() else { return };
+    let path = view.path.clone();
+    let task = decor::fetch(
+        cx,
+        delay,
+        true,
+        |_, _| (),
+        move |host, w, _, ()| async move {
+            let found = index_ops::plugin_navigation_markers(&host, &plugins, &w, vec![path]).await?;
+            let markers = found.into_iter().flat_map(|f| f.markers).flat_map(indexed).collect();
+            Ok(LineMarkers { markers, late: Vec::new() })
+        },
+        |v, found, cx| show(v, Source::Index, found, cx),
+    );
+    view.decor.put(Slot::Indexed, task);
+}
+
+/// Has the text indexed once the host holds it.
+fn index_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    let task = decor::fetch(
+        cx,
+        delay,
+        true,
+        |_, _| (),
+        |_, _, _, ()| async { Ok(()) },
+        |v, _, cx| super::navigation::edited(&v.backend, &v.path, cx),
+    );
+    view.decor.put(Slot::Indexing, task);
+}
+
+pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
+    later(view, Duration::ZERO, cx);
+    index_later(view, Duration::ZERO, cx);
+    // Edits that were dropped with the tab are not in the file.
+    cx.on_release(|v, cx| super::navigation::edited(&v.backend, &v.path, cx)).detach();
 }
 
 pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.marker_tip = None;
     later(view, AFTER, cx);
+    index_later(view, AFTER, cx);
 }
 
 pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocView>) {
@@ -128,7 +199,10 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
                     later(view, AFTER, cx);
                 }
             }
-            PluginEvent::DocumentIndexesChanged | PluginEvent::CommandsChanged => later(view, AFTER, cx),
+            PluginEvent::DocumentIndexesChanged | PluginEvent::CommandsChanged => {
+                later(view, AFTER, cx);
+                from_indexes(view, AFTER, cx);
+            }
             _ => {}
         },
         _ => {}
@@ -223,13 +297,15 @@ mod tests {
     #[test]
     fn markers_that_look_alike_share_an_icon_and_keep_every_place() {
         let marks = placed(
-            vec![
+            [
                 marker("a", 4, None, "Mapper", Some(("/p/A.java", 1))),
                 marker("b", 1, Some("run"), "Run", None),
                 marker("b", 4, Some("navigate"), "Query", Some(("/p/B.java", 2))),
                 marker("c", 4, Some("navigate"), "Again", Some(("/p/B.java", 2))),
                 marker("a", 99, None, "Past the end", None),
-            ],
+            ]
+            .map(|m| (Source::Provider, m))
+            .to_vec(),
             6,
         );
         assert_eq!(marks.iter().map(|m| m.row).collect::<Vec<_>>(), [1, 4]);
@@ -238,10 +314,16 @@ mod tests {
     }
 
     #[test]
-    fn a_late_plugin_keeps_its_markers_where_they_moved() {
-        let mut shown = placed(vec![marker("slow", 1, None, "S", None), marker("quick", 1, None, "Q", None)], 9);
+    fn what_is_kept_stands_where_it_moved() {
+        let own = |plugin| (Source::Provider, marker(plugin, 1, None, plugin, None));
+        let index = (Source::Index, marker("quick", 1, None, "", Some(("/p/A.idx", 1))));
+        let mut shown = placed(vec![own("slow"), own("quick"), index], 9);
         shown[0].row = 3;
-        let kept = kept(&shown, &["slow".to_owned()]);
-        assert_eq!(kept, [marker("slow", 3, None, "S", None)]);
+        let kept = kept(&shown, |s, m| s == Source::Index || m.plugin_id == "slow");
+        let moved = [
+            (Source::Provider, marker("slow", 3, None, "slow", None)),
+            (Source::Index, marker("quick", 3, None, "", Some(("/p/A.idx", 1)))),
+        ];
+        assert_eq!(kept, moved);
     }
 }
