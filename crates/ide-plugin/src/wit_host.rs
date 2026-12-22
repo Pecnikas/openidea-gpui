@@ -153,6 +153,14 @@ pub(crate) mod completion_list_bindings {
     });
 }
 
+/// The optional deferred hover export, bound independently of the base world.
+pub(crate) mod hover_append_bindings {
+    wasmtime::component::bindgen!({
+        world: "hover-append-exports",
+        path: "../../wit",
+    });
+}
+
 /// The optional `completion-resolve-provider` export (API 1.21), bound on its own when present.
 pub(crate) mod completion_resolve_bindings {
     wasmtime::component::bindgen!({
@@ -1291,6 +1299,29 @@ impl workspace::HostProject for StoreData {
 }
 
 impl editor::Host for StoreData {
+    fn refresh_line_markers(&mut self, project: Resource<ProjectRes>, path: Option<String>) -> Fallible<()> {
+        if let Err(e) = self.host.require_api("editor.refresh-line-markers", 24) {
+            return Ok(Err(to_wit(e)));
+        }
+        let root = &self.table.get(&project)?.root;
+        // This signal needs no read grant. Don't probe the filesystem, even for missing files.
+        let path = match path {
+            Some(path) => {
+                let relative = Path::new(&path);
+                if path.is_empty()
+                    || path.len() > 4096
+                    || path.contains('\0')
+                    || !relative.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+                {
+                    return Ok(Err(wit::Error::Invalid("expected a project-relative file path".into())));
+                }
+                Some(root.join(relative.components().collect::<PathBuf>()))
+            }
+            None => None,
+        };
+        Ok(self.host.refresh_line_markers(root, path.as_deref()).map_err(to_wit))
+    }
+
     fn document_at(&mut self, project: Resource<ProjectRes>, path: String) -> Fallible<editor::Document> {
         if let Err(error) = self.require(Capability::ProjectRead).and_then(|_| self.require(Capability::EditorRead)) {
             return Ok(Err(error));
@@ -3564,6 +3595,26 @@ impl bindings::openidea::plugin::run::Host for StoreData {
                 config_id,
                 &self.cancel.token(),
                 self.remaining(),
+            )
+            .map_err(to_wit))
+    }
+
+    fn refresh_configurations(&mut self, project: Option<Resource<ProjectRes>>) -> Fallible<()> {
+        if self.in_run_configurations {
+            return Ok(Err(wit::Error::Invalid(
+                "run.refresh-configurations cannot be called while listing run configurations".into(),
+            )));
+        }
+        let explicit_root = match project {
+            Some(res) => Some(self.table.get(&res)?.root.clone()),
+            None => None,
+        };
+        Ok(self
+            .host
+            .refresh_run_configurations(
+                self.invocation.client.as_deref(),
+                explicit_root.as_deref(),
+                self.invocation.workspace_root.as_deref(),
             )
             .map_err(to_wit))
     }

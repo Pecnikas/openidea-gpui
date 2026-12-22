@@ -211,6 +211,12 @@ pub trait PluginWorkspace: Send + Sync {
     fn apply_edits(&self, path: &Path, version: u64, edits: &[TextEdit], background: bool) -> Result<u64, HostError>;
     /// Code from the project may run (git hooks and config on fetch).
     fn trusted(&self, root: &Path) -> bool;
+    /// Open trusted project roots (excluding LightEdit windows).
+    fn open_project_roots(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// Invalidates any in-flight `run_configs` singleflight scan covering `root`.
+    fn invalidate_run_configs(&self, _root: &Path) {}
     /// Git roots with the same directory mappings as the VCS tool window.
     fn repositories(&self, _root: &Path) -> Result<ide_vcs::Repos, HostError> {
         Err(HostError::NotFound("no open project repositories".into()))
@@ -1085,6 +1091,8 @@ pub(super) struct Shared {
     pub(super) session_setting_hosts: Mutex<HashMap<String, BTreeMap<String, String>>>,
     pub(super) next_prompt: AtomicU64,
     pub(super) run_configurations: super::run_detectors::DynamicConfigurations,
+    pub(super) dev_roots: RwLock<HashMap<String, PathBuf>>,
+    run_config_refresh_at: Mutex<HashMap<(String, PathBuf), Instant>>,
     pub(super) run_targets: Mutex<super::run_targets::Targets>,
     pub(super) operations: Mutex<BTreeMap<String, super::execution::Operation>>,
     pub(super) active_plugin_runs: Mutex<BTreeMap<ide_core::RunId, super::execution::ActivePluginRun>>,
@@ -1123,6 +1131,7 @@ pub(super) struct Shared {
     pub ledger: Arc<Mutex<Ledger>>,
     pub project_pins: ProjectPins,
     pub event_editors: RwLock<HashMap<String, ide_plugin::EditorContext>>,
+    providers: Arc<super::providers::Providers>,
     /// Validated UI declarations (settings schemas, declared views).
     pub ui: Arc<ide_extension::UiStore>,
     /// Extension points plugins declare and what was contributed to them.
@@ -1171,9 +1180,11 @@ impl Shared {
         pins: Arc<RwLock<HashMap<(String, String), ProgramPin>>>,
         ui: Arc<ide_extension::UiStore>,
         ledger: Arc<Mutex<Ledger>>,
+        providers: Arc<super::providers::Providers>,
         registry: Arc<ide_extension::ExtensionRegistry>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            providers,
             ui,
             registry,
             locale: RwLock::new("en".into()),
@@ -1202,6 +1213,8 @@ impl Shared {
             session_setting_hosts: Mutex::default(),
             next_prompt: AtomicU64::new(1),
             run_configurations: Arc::default(),
+            dev_roots: RwLock::default(),
+            run_config_refresh_at: Mutex::default(),
             run_targets: Mutex::default(),
             operations: Mutex::default(),
             active_plugin_runs: Mutex::default(),
@@ -1453,6 +1466,7 @@ impl Shared {
     pub fn clear_plugin(&self, plugin: &str, subscriptions: bool) {
         self.withdraw_run_targets(Some(plugin), None);
         self.run_configurations.write().retain(|(p, _), _| p != plugin);
+        self.run_config_refresh_at.lock().retain(|(p, _), _| p != plugin);
         self.operations.lock().retain(|_, op| op.plugin != plugin);
         self.content_tabs.lock().retain(|(p, _, _), _| p != plugin);
         self.content_requests.lock().retain(|(p, _, _), _| p != plugin);
@@ -2621,6 +2635,95 @@ impl HostApi for PluginApi {
             self.window_request(client, super::WindowRequest::OpenEditConfigurations { config_id }, cancel, timeout)?;
         Ok(())
     }
+
+    fn refresh_run_configurations(
+        &self,
+        client: Option<&str>,
+        explicit_root: Option<&Path>,
+        invocation_root: Option<&Path>,
+    ) -> Result<(), HostError> {
+        const COOLDOWN: Duration = Duration::from_millis(300);
+        self.require_api("`run.refresh-configurations`", 24)?;
+        let decls = self.shared.ui.items("runConfigurations", Some(self.id()));
+        if decls.is_empty() {
+            return Err(HostError::Invalid("the plugin declares no runConfigurations".into()));
+        }
+        let files: Vec<&str> = decls
+            .iter()
+            .filter_map(|d| d.decl["files"].as_array())
+            .flat_map(|arr| arr.iter().filter_map(|f| f.as_str()))
+            .collect();
+        let dev_root = self.shared.dev_roots.read().get(self.id()).cloned();
+        let workspace = self.shared.workspace();
+        let matches_or_cached = |r: &Path| {
+            files.iter().any(|f| r.join(f).is_file())
+                || self.shared.run_configurations.read().contains_key(&(self.id().to_owned(), r.to_path_buf()))
+        };
+        let check_dev_root = |r: &Path| -> Result<(), HostError> {
+            if dev_root.as_deref().is_some_and(|d| d != r) {
+                return Err(HostError::Denied("project-local plugin cannot refresh another project".into()));
+            }
+            Ok(())
+        };
+        let mut targets = if let Some(r) = explicit_root {
+            check_dev_root(r)?;
+            if !workspace.as_ref().is_some_and(|w| w.trusted(r)) {
+                return Err(HostError::Denied("project is not trusted".into()));
+            }
+            if matches_or_cached(r) { vec![r.to_path_buf()] } else { Vec::new() }
+        } else if let Some(window) = client {
+            let project_root =
+                self.shared.project_of(window).ok_or_else(|| HostError::Invalid("no project in this window".into()))?;
+            check_dev_root(&project_root)?;
+            if !workspace.as_ref().is_some_and(|w| w.trusted(&project_root)) {
+                return Err(HostError::Denied("project is not trusted".into()));
+            }
+            if matches_or_cached(&project_root) { vec![project_root] } else { Vec::new() }
+        } else if let Some(r) = invocation_root {
+            check_dev_root(r)?;
+            if !workspace.as_ref().is_some_and(|w| w.trusted(r)) {
+                return Err(HostError::Denied("project is not trusted".into()));
+            }
+            if matches_or_cached(r) { vec![r.to_path_buf()] } else { Vec::new() }
+        } else {
+            workspace
+                .as_ref()
+                .map(|w| w.open_project_roots())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|r| dev_root.as_deref().is_none_or(|d| d == r) && matches_or_cached(r))
+                .collect()
+        };
+        targets.sort();
+        targets.dedup();
+        let now = Instant::now();
+        for target_root in targets {
+            {
+                let mut throttle = self.shared.run_config_refresh_at.lock();
+                let key = (self.id().to_owned(), target_root.clone());
+                if throttle.get(&key).is_some_and(|last| now.duration_since(*last) < COOLDOWN) {
+                    continue;
+                }
+                throttle.insert(key, now);
+            }
+            if let Some(ws) = workspace.as_ref() {
+                ws.invalidate_run_configs(&target_root);
+            }
+            let event = PluginEvent::RunConfigurationsChanged {
+                plugin_id: self.id().to_owned(),
+                root: to_ipc(&target_root).into(),
+            };
+            let windows = workspace.as_ref().map(|w| w.project_windows(&target_root)).unwrap_or_default();
+            if windows.is_empty() {
+                self.shared.sink.emit(None, event);
+            } else {
+                for window in windows {
+                    self.shared.sink.emit(Some(&window), event.clone());
+                }
+            }
+        }
+        Ok(())
+    }
     fn open_terminal_session(
         &self,
         client: &str,
@@ -3476,6 +3579,26 @@ impl HostApi for PluginApi {
 
     fn buffer_text(&self, path: &Path) -> Option<String> {
         self.shared.workspace()?.buffer_text(path)
+    }
+
+    fn refresh_line_markers(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError> {
+        let languages = self.shared.providers.languages_for(super::ProviderKind::LineMarkers, Some(self.id()));
+        if languages.is_empty() {
+            return Err(HostError::Invalid("the plugin declares no line-markers provider".into()));
+        }
+        if !self.shared.workspace().is_some_and(|w| w.trusted(root)) {
+            return Err(HostError::Denied("project is not trusted".into()));
+        }
+        self.shared.sink.emit(
+            None,
+            PluginEvent::LineMarkersChanged {
+                plugin_id: self.id().into(),
+                root: root.into(),
+                path: path.map(Into::into),
+                languages,
+            },
+        );
+        Ok(())
     }
 
     fn document(&self, path: &Path) -> Option<(u64, String)> {

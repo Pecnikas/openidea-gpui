@@ -5,6 +5,7 @@ pub mod console;
 pub mod content;
 pub mod decorations;
 pub mod events;
+pub mod markers;
 pub mod prompts;
 pub mod requests;
 pub mod settings;

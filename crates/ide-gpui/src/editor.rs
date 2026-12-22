@@ -298,6 +298,8 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
+    pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
     jumped: bool,
     pub(crate) menu: Option<crate::ctxmenu::Menu>,
@@ -607,6 +609,7 @@ impl DocView {
         let mut this = Self {
             blame,
             plugin_marks,
+            marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
             root: None,
@@ -4343,6 +4346,15 @@ impl Render for DocView {
                                 .relative()
                                 .font_features(self.features.clone())
                                 .capture_any_mouse_down(cx.listener(Self::gutter_click))
+                                .id("doc-text")
+                                .on_mouse_move(
+                                    cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),
+                                )
+                                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                                    if !over && this.marker_tip.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }))
                                 .child(
                                     Editor::new(&self.state)
                                         .readonly(self.read_only)
@@ -4364,6 +4376,7 @@ impl Render for DocView {
                                 .children(self.chooser_view(cx))
                                 .children(crate::cppcode::chooser_view(self, cx))
                                 .children(deco_ui::overlays(self, cx))
+                                .children(crate::plugins::markers::tip(self, cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),

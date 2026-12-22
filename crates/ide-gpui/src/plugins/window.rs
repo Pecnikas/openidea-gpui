@@ -222,6 +222,11 @@ impl Workspace {
             PluginEvent::PromptClosed { prompt_id } => self.close_plugin_prompt(prompt_id, window, cx),
             PluginEvent::PromptWaiting { .. } => window.activate_window(),
             PluginEvent::ContextChanged { .. } => cx.notify(),
+            PluginEvent::RunConfigurationsChanged { root, .. } => {
+                if self.backend.plugin_project().as_deref() == Some(&**root) {
+                    self.run_bar.read(cx).run().clone().update(cx, |r, cx| r.schedule_reload(cx));
+                }
+            }
             PluginEvent::StatusItemChanged { .. } | PluginEvent::WindowStatusItemChanged { .. } => {
                 self.status_bar.update(cx, |bar, cx| bar.refresh_plugin_items(cx));
             }

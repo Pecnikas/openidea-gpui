@@ -146,8 +146,17 @@ pub fn package_digest(dir: &Path, files: &[PathBuf]) -> IdeResult<String> {
 /// arrival: a server may send anything, and only what acts on the remote project
 /// passes. A command may only be another plugin command, which runs on the server.
 pub fn forwarded(event: &PluginEvent) -> bool {
-    if let PluginEvent::ExecuteCommand { id, .. } = event {
-        return plugin_command(id);
+    match event {
+        PluginEvent::ExecuteCommand { id, .. } => return plugin_command(id),
+        PluginEvent::RunConfigurationsChanged { plugin_id, root } => {
+            let valid_plugin =
+                !plugin_id.trim().is_empty() && plugin_id.len() <= 128 && !plugin_id.chars().any(char::is_control);
+            let root_str = root.0.to_string_lossy();
+            let valid_root =
+                !root_str.trim().is_empty() && root_str.len() <= 4096 && !root_str.chars().any(char::is_control);
+            return valid_plugin && valid_root;
+        }
+        _ => {}
     }
     matches!(
         event,
@@ -187,6 +196,7 @@ pub fn forwarded(event: &PluginEvent) -> bool {
             | PluginEvent::OpenSettings { .. }
             | PluginEvent::CommitRequested { .. }
             | PluginEvent::ClipboardRequested { .. }
+            | PluginEvent::LineMarkersChanged { .. }
             | PluginEvent::EndpointsChanged { .. }
     )
 }
@@ -722,5 +732,34 @@ mod tests {
             new_window: true,
         };
         assert!(!forwarded(&open));
+    }
+
+    #[test]
+    fn run_configurations_changed_requires_valid_plugin_and_root() {
+        let valid = PluginEvent::RunConfigurationsChanged {
+            plugin_id: "bazel".into(),
+            root: ide_core::ipc_path::IpcPath("/repo".into()),
+        };
+        assert!(forwarded(&valid));
+        for bad in [
+            PluginEvent::RunConfigurationsChanged {
+                plugin_id: "".into(),
+                root: ide_core::ipc_path::IpcPath("/repo".into()),
+            },
+            PluginEvent::RunConfigurationsChanged {
+                plugin_id: "bad\nid".into(),
+                root: ide_core::ipc_path::IpcPath("/repo".into()),
+            },
+            PluginEvent::RunConfigurationsChanged {
+                plugin_id: "bazel".into(),
+                root: ide_core::ipc_path::IpcPath("".into()),
+            },
+            PluginEvent::RunConfigurationsChanged {
+                plugin_id: "bazel".into(),
+                root: ide_core::ipc_path::IpcPath("/repo\0".into()),
+            },
+        ] {
+            assert!(!forwarded(&bad), "{bad:?}");
+        }
     }
 }

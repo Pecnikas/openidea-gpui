@@ -304,6 +304,8 @@ pub struct Provider {
     pub extras: Rc<Extras>,
     completion: Slot,
     hover: Slot,
+    /// What plugins add to the pointer's documentation once it is on screen.
+    appending: Slot,
     /// F1 asks on its own slot: a pointer resting on another word must not cancel it.
     pub help: Slot,
     definition: Slot,
@@ -460,6 +462,7 @@ impl Provider {
             extras: Rc::default(),
             completion: Slot::default(),
             hover: Slot::default(),
+            appending: Slot::default(),
             help: Slot::default(),
             definition: Slot::default(),
             action: Slot::default(),
@@ -1284,9 +1287,15 @@ impl Provider {
             return Task::ready(Ok(Some(hover)));
         }
         let (text, pos) = (text.clone(), pos_at(text, offset));
+        // Only the pointer's documentation grows after it opened; what a key asked for is complete.
+        let pointer = std::ptr::eq(slot, &self.hover) && self.view.read_with(cx, |v, _| !v.key_hover).unwrap_or(false);
         let ask = self.ask(slot, text.len(), cx, move |host, w, id, doc| async move {
-            ide_host::ops::lsp::lsp_hover(&host, &w, id, doc, pos).await
+            match pointer {
+                true => ide_host::ops::lsp::lsp_mouse_hover(&host, &w, id, doc, pos).await,
+                false => Ok((ide_host::ops::lsp::lsp_hover(&host, &w, id, doc, pos).await?, None)),
+            }
         });
+        let this = self.view.upgrade().and_then(|v| v.read(cx).provider());
         // A stopped debug session answers first with the value of the word; any failure falls back to the server.
         let word = text.word_range(offset).filter(|r| !r.is_empty());
         // The pointer over a squiggle already opens the kit's diagnostic popover: do not show the message twice.
@@ -1298,7 +1307,7 @@ impl Provider {
             let name = text.slice(r.clone()).to_string();
             self.debugger.update(cx, |d, cx| d.hover_value(name.clone(), cx)).map(|t| (name, r, t))
         });
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             if let Some((name, range, task)) = value
                 && let Some(value) = task.await
             {
@@ -1312,14 +1321,70 @@ impl Provider {
                     range: Some(range),
                 }));
             }
-            let answer = match ask.await {
+            let (answer, source) = match ask.await {
                 Ok(answer) => answer,
                 Err(e) if diags.is_empty() => return Err(e),
-                Err(_) => None,
+                Err(_) => (None, None),
             };
-            Ok(with_diagnostics(answer.map(|h| lsp_hover(h, &text)), &diags))
+            let shown = with_diagnostics(answer.map(|h| lsp_hover(h, &text)), &diags);
+            if let (Some(this), Some(source), Some(shown)) = (this, source, shown.clone()) {
+                cx.update(|cx| this.append_hover(source, shown, cx));
+            }
+            Ok(shown)
         })
     }
+
+    /// Asks plugins for more about the documentation in `source`, and puts it under `shown` while that is on screen.
+    fn append_hover(
+        self: Rc<Self>,
+        (revision, markup): (u32, ide_lsp::types::Markup),
+        shown: lsp_types::Hover,
+        cx: &mut App,
+    ) {
+        let Some(state) = self.view.upgrade().map(|v| v.read(cx).state.downgrade()) else { return };
+        let on_screen = {
+            let shown = shown.clone();
+            move |s: &gpui_kit::component::input::EditorState| {
+                s.hover_popover().is_some_and(|p| p.hover.contents == shown.contents)
+            }
+        };
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            if !state.read_with(cx, |s, _| on_screen(s)).unwrap_or(false) {
+                return;
+            }
+            let ask = cx.update(|cx| {
+                self.ask_at(&self.appending, None, cx, move |host, w, id, doc| async move {
+                    ide_host::ops::lsp::lsp_hover_append(&host, &w, id, doc, revision, markup).await
+                })
+            });
+            let Ok(more) = ask.await else { return };
+            let hover = appended(shown, &more);
+            state
+                .update(cx, |s, cx| {
+                    if !more.is_empty() && on_screen(s) {
+                        s.replace_hover(Some(hover), cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+}
+
+/// `hover` with the sections of `more` (Markdown) under it.
+fn appended(mut hover: lsp_types::Hover, more: &[String]) -> lsp_types::Hover {
+    if let lsp_types::HoverContents::Markup(m) = &mut hover.contents {
+        if m.kind == lsp_types::MarkupKind::PlainText {
+            m.value = format!("````text\n{}\n````", m.value);
+            m.kind = lsp_types::MarkupKind::Markdown;
+        }
+        for section in more {
+            m.value.push_str("\n\n---\n\n");
+            m.value.push_str(section);
+        }
+    }
+    hover
 }
 
 /// The diagnostics under the pointer joined to the server's hover, as the web tooltip shows them.

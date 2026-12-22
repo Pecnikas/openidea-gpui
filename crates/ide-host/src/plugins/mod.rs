@@ -572,6 +572,7 @@ impl PluginHost {
             pins.clone(),
             ui.clone(),
             ledger.clone(),
+            providers.clone(),
             registry.clone(),
         );
         let official_keys = market::built_in_official_keys();
@@ -3621,6 +3622,11 @@ impl PluginHost {
                 return (id, None);
             }
             plugins.insert(id.clone(), plugin.clone());
+            if let Some(ref dev_root) = plugin.dev_root {
+                self.shared.dev_roots.write().insert(id.clone(), dev_root.clone());
+            } else {
+                self.shared.dev_roots.write().remove(&id);
+            }
         }
         if source == PluginSource::Installed
             && install::awaiting_start(dir).unwrap_or(false)
@@ -3642,6 +3648,7 @@ impl PluginHost {
 
     fn unload(&self, id: &str) {
         let Some(plugin) = self.plugins.write().remove(id) else { return };
+        self.shared.dev_roots.write().remove(id);
         self.stop(&plugin);
     }
 
