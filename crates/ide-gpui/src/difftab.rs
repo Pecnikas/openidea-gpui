@@ -369,6 +369,8 @@ pub struct DiffTab {
     three: Option<ThreeWay>,
     three_scroll: UniformListScrollHandle,
     git: Entity<Git>,
+    /// The file is on another machine.
+    remote: bool,
     workspace: WeakEntity<Workspace>,
     pub path: PathBuf,
     /// The revisions whose difference is shown instead of the working tree: from, to.
@@ -457,6 +459,16 @@ impl DiffTab {
         Self::texts(git, workspace, path, sides, ("Shelf".to_owned(), "Shelved".to_owned()), cx)
     }
 
+    /// The file whose uncommitted changes this tab shows; `None` for a diff of revisions, texts or a history.
+    pub fn local_change(&self) -> Option<&Path> {
+        let other = self.revs.is_some()
+            || self.fixed.is_some()
+            || self.three.is_some()
+            || self.history.is_some()
+            || self.review.is_some();
+        (!other).then_some(self.path.as_path())
+    }
+
     /// Two texts of `path` that no revision holds, read-only, with the names of their sides.
     pub fn texts(
         git: Entity<Git>,
@@ -537,6 +549,7 @@ impl DiffTab {
         })];
         let mut tab = Self {
             history: history.then(|| Hist { root: chain[at].path.clone(), ..Hist::default() }),
+            remote: git.read(cx).backend().is_remote(),
             git,
             workspace,
             path: chain[at].path.clone(),

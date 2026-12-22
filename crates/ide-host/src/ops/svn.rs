@@ -86,7 +86,7 @@ impl From<SvnDepth> for ide_svn::Depth {
 }
 
 /// Options sent from the Subversion Merge From… dialog.
-#[derive(Deserialize, Type)]
+#[derive(Deserialize, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnMergeOptions {
     pub source_url: String,
@@ -220,6 +220,7 @@ pub async fn svn_repository_info(host: &Host, window: &str, repo: Option<PathBuf
 }
 
 /// Reads a changed path at a fixed revision without requiring a checkout of that path.
+/// It asks the server the working copy names, so the project has to be trusted.
 #[command(trust = trusted)]
 pub async fn svn_repository_file_at(
     host: &Host,
@@ -228,6 +229,7 @@ pub async fn svn_repository_file_at(
     path: String,
     revision: String,
 ) -> IdeResult<Option<String>> {
+    host.require_trust(window)?;
     let project = host.project(window)?;
     blocking(move || {
         with_working_copy(&project, Some(&repo), |wc| {
@@ -290,7 +292,7 @@ pub struct SvnPropertyDiff {
     pub base_value: Option<String>,
 }
 
-#[derive(Deserialize, Type)]
+#[derive(Deserialize, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnCleanupOptions {
     #[serde(default)]
@@ -303,7 +305,7 @@ pub struct SvnCleanupOptions {
     pub vacuum_pristines: bool,
 }
 
-#[derive(Deserialize, Type)]
+#[derive(Deserialize, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnUpdateOptions {
     #[serde(default)]

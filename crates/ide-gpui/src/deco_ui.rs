@@ -2,7 +2,7 @@
 //! and the breadcrumb strip under it.
 
 use crate::decor;
-use crate::editor::DocView;
+use crate::editor::{DocView, Highlighting};
 use crate::icons;
 use crate::theme::{self, metrics};
 use crate::workspace::ToolId;
@@ -321,7 +321,13 @@ fn inspection(view: &DocView, cx: &mut Context<DocView>) -> AnyElement {
             MouseButton::Left,
             cx.listener(|this, _, _, cx| this.intel.update(cx, |i, cx| i.show(ToolId::Problems, cx))),
         )
-        .when(clean, |d| d.child(icons::icon_tinted("check", px(14.), Some(p.success), cx)))
+        .when(clean && view.highlighting() == Highlighting::All, |d| {
+            d.child(icons::icon_tinted("check", px(14.), Some(p.success), cx))
+        })
+        .when(view.highlighting() != Highlighting::All, |d| {
+            let level = crate::locale::text_in_context("highlighting", view.highlighting().label());
+            d.child(div().debug_selector(|| "highlighting-level".into()).text_color(p.fg_muted).child(level))
+        })
         .children(counts.into_iter().filter(|(n, _)| *n > 0).map(|(n, color)| {
             div()
                 .flex()
@@ -379,7 +385,10 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                 cx.notify();
             }))
     };
-    let name = crate::targets::label(&target);
+    let name = match target.kind {
+        crate::targets::Kind::Make => target.name.split(' ').next().unwrap_or_default().to_owned(),
+        _ => crate::targets::label(&target),
+    };
     let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
     let menu =
         div()
@@ -402,6 +411,11 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             }))
             .children(native.iter().flat_map(|n| n.native.iter()).map(|c| {
                 item(format!("run-native-{}", c.id).into(), format!("Run '{}'", c.name), How::Run, c.clone(), cx)
+            }))
+            .children(crate::makefile::other_goals(&target).into_iter().filter_map(|goal| {
+                let config = crate::decor::target_config(view, row, &goal, cx)?;
+                let id = format!("run-item-{}", goal.name).into();
+                Some(item(id, crate::targets::title(&goal), How::Run, config, cx))
             }))
             .when_some(config, |m, config| {
                 m.child(item(
