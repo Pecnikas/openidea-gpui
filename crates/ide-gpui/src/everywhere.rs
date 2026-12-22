@@ -285,6 +285,8 @@ pub fn action_titles() -> Vec<(String, &'static str)> {
     fn walk(menu: &Menu, out: &mut Vec<(String, &'static str)>) {
         for item in &menu.items {
             match item {
+                // Plugins' commands are listed as such.
+                MenuItem::Action { action, .. } if action.as_any().is::<crate::plugins::ui::RunCommand>() => {}
                 MenuItem::Action { name, action, .. } => {
                     out.push((name.trim_end_matches('\u{2026}').to_string(), action.name()))
                 }

@@ -2773,7 +2773,7 @@ impl Tree {
         let task = self.backend.call(cx, move |host, w| async move {
             let project = host.project(&w)?;
             let detected = project.roots().detected;
-            let before = project.settings.effective().project_structure.clone();
+            let before = project.settings.own().project_structure;
             let after =
                 rels.iter().fold(before.clone(), |ps, rel| ide_workspace::roots::mark(&ps, rel, role, &detected));
             for (key, old, new) in [

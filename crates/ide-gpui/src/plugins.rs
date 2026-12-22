@@ -149,6 +149,7 @@ pub fn commands(cx: &App) -> Vec<PluginCommand> {
 pub fn refresh(backend: &Backend, plugins: &PluginHost, cx: &mut App) {
     let snapshot = plugins.list(backend.plugin_project().as_deref());
     ui::set(&backend.window, &snapshot, cx);
+    ui::sync_tools_menu(backend, false, cx);
     console::refresh(&backend.window, plugins, cx);
     decorations::refresh(plugins, cx);
     apply_theme(snapshot.active_theme.as_ref(), cx);

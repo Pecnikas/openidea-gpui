@@ -211,11 +211,12 @@ pub fn command_title(plugin: &str, command: &str, cx: &App) -> Option<String> {
     scopes(cx).find_map(|s| s.titles.get(&key)).map(|(title, _)| title.clone())
 }
 
-/// Remembers what the focused editor of `window` is, for the `when` clauses of every menu there.
-pub fn set_window_facts(window: &Arc<str>, facts: Facts, cx: &mut App) {
+/// Remembers what the focused editor of `backend`'s window is, for the `when` clauses of every menu there.
+pub fn set_window_facts(backend: &Backend, facts: Facts, cx: &mut App) {
     let all = cx.default_global::<Declared>();
-    if all.windows.get(window) != Some(&facts) {
-        all.windows.insert(window.clone(), facts);
+    if all.windows.get(&backend.window) != Some(&facts) {
+        all.windows.insert(backend.window.clone(), facts);
+        sync_tools_menu(backend, false, cx);
     }
 }
 
@@ -315,6 +316,74 @@ fn entries(
             })
         })
         .collect()
+}
+
+/// One row of the Tools menu: a command, or the commands its plugin puts under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolsEntry {
+    pub title: String,
+    run: RunCommand,
+    pub children: Vec<(String, RunCommand)>,
+}
+
+thread_local! {
+    /// The window whose entries the Tools menu shows, and those.
+    static TOOLS: std::cell::RefCell<(Option<Arc<str>>, Vec<ToolsEntry>)> = Default::default();
+}
+
+/// The plugins' entries of the Tools menu, by title; the commands of a submenu in the order their plugin lists them.
+fn tools_entries(backend: &Backend, cx: &App) -> Vec<ToolsEntry> {
+    if !declares("menus", &backend.window, cx) {
+        return Vec::new();
+    }
+    let facts = facts(backend, cx);
+    let Some(all) = scope(&backend.window, cx) else { return Vec::new() };
+    let children = |plugin: &str, command: &str| {
+        let subs = all.ui.iter().filter(|c| c.point == ide_host::plugins::ui_points::TOOLS_SUBMENUS);
+        let ids = subs
+            .filter(|c| c.plugin_id == plugin && c.decl["command"] == command)
+            .flat_map(|c| c.decl["commands"].as_array().into_iter().flatten().filter_map(|id| id.as_str()));
+        ids.filter_map(|id| {
+            let command = all.commands.iter().find(|c| c.plugin == plugin && c.decl.id == id)?;
+            let run = RunCommand { plugin: plugin.to_owned(), command: id.to_owned(), ..Default::default() };
+            when::holds(command.decl.when.as_deref(), &facts).then(|| (command.decl.title.clone(), run))
+        })
+        .collect()
+    };
+    let mut out: Vec<_> = menu("tools", &facts, &[], &backend.window, cx)
+        .into_iter()
+        .map(|e| ToolsEntry { children: children(&e.plugin, &e.command), run: e.action(None, &[]), title: e.title })
+        .collect();
+    out.sort_by_key(|e| e.title.to_lowercase());
+    out
+}
+
+/// Has the Tools menu show the entries of `backend`'s window: when the window is `front`, or was the last one there.
+pub fn sync_tools_menu(backend: &Backend, front: bool, cx: &mut App) {
+    if !front && TOOLS.with_borrow(|(window, _)| window.as_ref().is_some_and(|w| *w != backend.window)) {
+        return;
+    }
+    let entries = tools_entries(backend, cx);
+    let before = TOOLS.replace((Some(backend.window.clone()), entries.clone())).1;
+    if before != entries {
+        cx.set_menus(crate::menus::menus());
+    }
+}
+
+pub fn tools_menu() -> Vec<MenuItem> {
+    let item = |title: &str, run: &RunCommand| MenuItem::action(title.to_owned(), run.clone());
+    TOOLS.with_borrow(|(_, entries)| {
+        let rows = entries.iter().map(|e| match e.children.is_empty() {
+            true => item(&e.title, &e.run),
+            false => MenuItem::submenu(Menu {
+                name: e.title.clone().into(),
+                items: e.children.iter().map(|(title, run)| item(title, run)).collect(),
+                disabled: false,
+            }),
+        });
+        let line = (!entries.is_empty()).then(MenuItem::separator);
+        line.into_iter().chain(rows).collect()
+    })
 }
 
 /// The plugins' entries of the branches popup, or of the menu of a branch.

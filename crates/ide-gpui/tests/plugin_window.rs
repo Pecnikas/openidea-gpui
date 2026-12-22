@@ -1241,3 +1241,114 @@ fn a_plugin_opens_settings_at_one_of_its_settings(cx: &mut TestAppContext) {
     rig.cx.simulate_input("x");
     assert_eq!(value(&rig, "path11"), "x");
 }
+
+/// The window-ui fixture with more in its manifest, in `dir`: a path [`with_plugin`] takes for a fixture's.
+fn extended_window_ui(dir: &std::path::Path, more: &str) -> PathBuf {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/window-ui");
+    let copy = dir.join("window-ui");
+    for file in ["dist/plugin.wasm", "web/index.html"] {
+        std::fs::create_dir_all(copy.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(fixture.join(file), copy.join(file)).unwrap();
+    }
+    let manifest = std::fs::read_to_string(fixture.join("plugin.toml")).unwrap();
+    let at = manifest.find("engines.openidea").unwrap();
+    let end = at + manifest[at..].find('\n').unwrap();
+    let manifest = format!("{}engines.openidea = \"^1.24\"{}{more}", &manifest[..at], &manifest[end..]);
+    std::fs::write(copy.join("plugin.toml"), manifest).unwrap();
+    copy
+}
+
+fn tools_rows() -> Vec<(String, Vec<String>)> {
+    use gpui_kit::MenuItem::{Action, Submenu};
+    let title = |item: &gpui_kit::MenuItem| match item {
+        Action { name, .. } => name.to_string(),
+        _ => String::new(),
+    };
+    let rows = ide_gpui::plugins::ui::tools_menu();
+    let row = |item: &gpui_kit::MenuItem| match item {
+        Submenu(menu) => (menu.name.to_string(), menu.items.iter().map(title).collect()),
+        item => (title(item), Vec::new()),
+    };
+    rows.iter().skip(1).map(row).collect()
+}
+
+/// The commands a plugin puts into Tools: those that apply to the open file, one with its own commands under it.
+#[gpui_kit::test]
+fn the_tools_menu_has_the_plugins_commands(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = extended_window_ui(
+        dir.path(),
+        r#"
+[[contributes.menus]]
+menu = "tools"
+command = "where"
+
+[[contributes.menus]]
+menu = "tools"
+command = "drain"
+when = "editorLangId == rust"
+
+[[contributes.toolsSubmenus]]
+command = "where"
+commands = ["pick", "about"]
+"#,
+    );
+    let files: &[(&str, &[u8])] = &[("main.rs", b"fn main() {}\n"), ("a.txt", b"text\n")];
+    let mut rig = with_plugin(cx, files, plugin.to_str().unwrap());
+    let ws = rig.ws.clone();
+    let sub = ("Tell Where".to_owned(), vec!["Pick One".to_owned(), "Tell About".to_owned()]);
+    for (file, wanted) in [("a.txt", vec![sub.clone()]), ("main.rs", vec![("Drain Events".to_owned(), vec![]), sub])] {
+        let path = rig.project().join(file);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+        rig.until("the entries", |_| tools_rows() == wanted);
+    }
+}
+
+/// A project type of a plugin is offered with its own icon and its fields.
+#[gpui_kit::test]
+fn a_plugins_project_type_is_in_new_project(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin =
+        extended_window_ui(dir.path(), "\n[[contributes.projectGenerators]]\npath = \"generators/blade.toml\"\n");
+    std::fs::create_dir(plugin.join("generators")).unwrap();
+    let generator = r#"
+id = "window-ui-blade"
+name = "Blade Workspace"
+group = "Java"
+icon = "blade.svg"
+[[fields]]
+id = "product"
+label = "Product:"
+type = "text"
+default = "portal"
+[[files]]
+path = "blade.txt"
+content = "{{name}} {{product}}"
+"#;
+    std::fs::write(plugin.join("generators/blade.toml"), generator).unwrap();
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"8\" height=\"8\"/></svg>";
+    std::fs::write(plugin.join("blade.svg"), svg).unwrap();
+    let mut rig = with_plugin(cx, &[("a.txt", b"text\n")], plugin.to_str().unwrap());
+
+    rig.cx.dispatch_action(ide_gpui::newproject::NewProject);
+    rig.cx.run_until_parked();
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().unwrap().clone());
+    dialog.read_with(&rig.cx, |d, _| {
+        let own = d.generators.iter().find(|g| g.id == "window-ui-blade").expect("the plugin's project type");
+        assert!(own.icon_svg.as_ref().is_some_and(|svg| svg.contains("<rect")));
+    });
+    let home = tempfile::tempdir().unwrap();
+    let ws = rig.ws.clone();
+    let made = home.path().join("shop");
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.select_id("window-ui-blade", window, cx);
+            d.set_name("shop", window, cx);
+            d.set_location(&home.path().display().to_string(), window, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
+    rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("shop"))));
+    assert_eq!(std::fs::read_to_string(made.join("blade.txt")).unwrap(), "shop portal");
+}

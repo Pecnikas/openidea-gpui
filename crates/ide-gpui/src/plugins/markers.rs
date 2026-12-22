@@ -279,6 +279,7 @@ pub fn tip(view: &DocView, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::prelude::v1::test;
 
     fn marker(plugin: &str, line: u32, icon: Option<&str>, tip: &str, target: Option<(&str, u32)>) -> LineMarkerInfo {
         let target = target.map(|(path, row)| ide_core::Location {

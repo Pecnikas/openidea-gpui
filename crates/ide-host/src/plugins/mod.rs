@@ -54,6 +54,8 @@ mod mcp;
 pub mod navigation;
 mod network_inbox;
 mod points;
+mod project_generators;
+mod project_structure;
 mod project_view;
 mod providers;
 pub mod remote;
@@ -448,7 +450,7 @@ pub struct PluginHost {
     /// Validated UI declarations of installed packages (start-up reuses them).
     index: Arc<ContributionIndex>,
     ledger: Arc<Mutex<Ledger>>,
-    plugins: RwLock<BTreeMap<String, Arc<LoadedPlugin>>>,
+    plugins: Arc<RwLock<BTreeMap<String, Arc<LoadedPlugin>>>>,
     state: Mutex<PersistedState>,
     /// What every plugin's [`api::PluginApi`] shares: sink, registry,
     /// workspace, status items, tasks, subscriptions.
@@ -566,6 +568,36 @@ impl PluginHost {
             policy_pins.read().get(&(plugin.to_owned(), cap.to_string())).cloned()
         }));
         let ledger = Arc::new(Mutex::new(Ledger::load(&plugins_dir)));
+        let plugins: Arc<RwLock<BTreeMap<String, Arc<LoadedPlugin>>>> = Arc::default();
+        struct ScaffoldPolicy {
+            pins: Arc<RwLock<HashMap<(String, String), ProgramPin>>>,
+            plugins: Arc<RwLock<BTreeMap<String, Arc<LoadedPlugin>>>>,
+            ledger: Arc<Mutex<Ledger>>,
+        }
+        impl ide_scaffold::PluginPolicy for ScaffoldPolicy {
+            fn resolve_program(&self, plugin_id: &str, program: &str) -> Result<PathBuf, String> {
+                let cap = Capability::Process(program.to_owned()).to_string();
+                let pin = self.pins.read().get(&(plugin_id.to_owned(), cap.clone())).cloned().ok_or_else(|| {
+                    format!("`{cap}` is not granted for plugin `{plugin_id}`; approve it in Settings › Plugins")
+                })?;
+                pin.verify().map(Path::to_path_buf)
+            }
+            fn allow_net(&self, plugin_id: &str, host: &str) -> bool {
+                let Some(plugin) = self.plugins.read().get(plugin_id).cloned() else {
+                    return false;
+                };
+                let subject = plugin.subject();
+                let Ok(cap) = format!("net:{host}").parse::<Capability>() else {
+                    return false;
+                };
+                self.ledger.lock().get(&subject).is_some_and(|grant| grant.has(&cap))
+            }
+        }
+        ide_scaffold::set_plugin_policy(Arc::new(ScaffoldPolicy {
+            pins: pins.clone(),
+            plugins: plugins.clone(),
+            ledger: ledger.clone(),
+        }));
         let shared = api::Shared::new(
             sink.clone(),
             plugins_dir.join(".data"),
@@ -608,7 +640,7 @@ impl PluginHost {
             web_ptys: Mutex::default(),
             diagnostic_projects: Mutex::default(),
             index,
-            plugins: RwLock::default(),
+            plugins,
             state: Mutex::new(state),
             shared,
             queues: Mutex::default(),
@@ -1321,6 +1353,7 @@ impl PluginHost {
         } else {
             self.stop(plugin);
             plugin.meta.lock().status = PluginStatus::Disabled;
+            self.clear_project_structure(id);
         }
         // Plugins that need this one stop or start with it.
         self.reconcile();
@@ -3346,6 +3379,28 @@ impl PluginHost {
             .collect()
     }
 
+    /// `languageServers` entries for a remote project's server (API 1.24), with
+    /// the programs granted to each, as [`remote::RemoteServer`]s.
+    pub fn remote_servers_for(&self, project_key: Option<&str>) -> Vec<remote::RemoteServer> {
+        let subjects: HashMap<String, Subject> =
+            self.plugins.read().iter().map(|(id, p)| (id.clone(), p.subject())).collect();
+        let ledger = self.ledger.lock();
+        self.languages
+            .servers_with_owners()
+            .into_iter()
+            .filter(|(plugin, _, _)| self.is_enabled_for_key(plugin, project_key))
+            .filter_map(|(plugin, server, languages)| {
+                let cap = Capability::Process(server.command.clone());
+                let grant = subjects.get(&plugin).and_then(|subject| ledger.get(subject).cloned());
+                let granted = (grant.is_some_and(|g| g.confirmed && g.has(&cap)))
+                    .then(|| server.command.clone())
+                    .into_iter()
+                    .collect();
+                (!languages.is_empty()).then_some(remote::RemoteServer { plugin, server, languages, granted })
+            })
+            .collect()
+    }
+
     /// The overlay of plugin languages (for the language registry).
     pub fn language_store(&self) -> &Arc<PluginLanguages> {
         &self.languages
@@ -3650,6 +3705,15 @@ impl PluginHost {
         let Some(plugin) = self.plugins.write().remove(id) else { return };
         self.shared.dev_roots.write().remove(id);
         self.stop(&plugin);
+        self.clear_project_structure(id);
+    }
+
+    /// The Project Structure a plugin contributed (`project-structure.set`) leaves the open
+    /// projects with it.
+    fn clear_project_structure(&self, id: &str) {
+        if let Some(workspace) = self.shared.workspace() {
+            workspace.clear_project_structure(id);
+        }
     }
 
     fn check_not_uninstalling(&self, plugin: &LoadedPlugin) -> IdeResult<()> {

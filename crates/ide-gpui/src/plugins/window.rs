@@ -173,7 +173,7 @@ impl Workspace {
         if let Some(project) = &self.project {
             facts.insert(super::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
         }
-        ui::set_window_facts(&self.backend.window, facts, cx);
+        ui::set_window_facts(&self.backend, facts, cx);
     }
 
     pub(crate) fn on_plugin_event(&mut self, event: &PluginEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -221,7 +221,10 @@ impl Workspace {
             }
             PluginEvent::PromptClosed { prompt_id } => self.close_plugin_prompt(prompt_id, window, cx),
             PluginEvent::PromptWaiting { .. } => window.activate_window(),
-            PluginEvent::ContextChanged { .. } => cx.notify(),
+            PluginEvent::ContextChanged { .. } => {
+                ui::sync_tools_menu(&self.backend, false, cx);
+                cx.notify()
+            }
             PluginEvent::RunConfigurationsChanged { root, .. } => {
                 if self.backend.plugin_project().as_deref() == Some(&**root) {
                     self.run_bar.read(cx).run().clone().update(cx, |r, cx| r.schedule_reload(cx));

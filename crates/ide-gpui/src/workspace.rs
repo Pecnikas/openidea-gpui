@@ -1097,6 +1097,7 @@ impl Workspace {
                 if window.is_window_active() {
                     crate::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
+                    crate::plugins::ui::sync_tools_menu(&this.backend, true, cx);
                     if files.sync_on_focus {
                         this.sync_from_disk(cx);
                     }
