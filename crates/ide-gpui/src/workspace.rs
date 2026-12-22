@@ -1455,6 +1455,7 @@ impl Workspace {
                 crate::modes::leave_presentation();
             }
             this.close_detached_terminal(cx);
+            crate::plugins::ui::forget(&this.backend.window, cx);
             this.backend.close_window(cx)
         })
         .detach();
@@ -4287,6 +4288,7 @@ impl Workspace {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
                     self.unity.update(cx, |u, cx| u.trust_changed(*trusted, cx));
+                    self.sync_project_plugins(cx);
                     if *trusted {
                         self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
                     }
@@ -5279,6 +5281,7 @@ impl Workspace {
                             this.open_whats_new(window, cx);
                         }
                         this.tool_prompts.update(cx, |t, cx| t.check_toolchain(cx));
+                        this.sync_project_plugins(cx);
                         cx.notify();
                     }
                     Err(e) => {
@@ -5623,7 +5626,7 @@ impl Workspace {
     /// Reads the plugins' commands and theme again, and the Plugins page's list.
     pub fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
         if let Some(plugins) = self.backend.plugins() {
-            crate::plugins::refresh(&plugins, cx);
+            crate::plugins::refresh(&self.backend, &plugins, cx);
         }
         self.refresh_plugin_events(cx);
         self.status_bar.update(cx, |bar, cx| bar.refresh_plugin_items(cx));

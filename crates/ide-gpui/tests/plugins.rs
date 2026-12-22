@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{Entity, Modifiers, TestAppContext};
+use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use ide_gpui::everywhere::{Everywhere, Sec, Tab};
 use ide_gpui::plugins::{self, PluginsPage};
 use ide_gpui::theme;
@@ -278,4 +278,53 @@ fn a_theme_brings_its_background_image(cx: &mut TestAppContext) {
         theme::set_setting(of("dark", ""), true, cx);
         assert_eq!(theme::background_image(cx).path, "");
     });
+}
+
+/// The scope menu keeps a plugin out of one project: its commands go there and are back in the next project.
+#[gpui_kit::test]
+fn a_plugin_is_disabled_in_one_project_and_enabled_in_another(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("names.txt", b"hello world\n")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.install_plugin(string_tools(), window, cx)));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    rig.until("the consent question", |cx| o.read_with(cx, |o, _| o.title().is_some()));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install", window, cx)));
+    let has = |cx: &VisualTestContext| cx.read(|cx| plugins::commands(cx).iter().any(|c| c.title() == CAMEL_CASE));
+    rig.until("its commands", |cx| has(cx));
+
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    let info = |page: &Entity<PluginsPage>, cx: &VisualTestContext| {
+        page.read_with(cx, |p, _| p.snapshot.as_ref()?.plugins.iter().find(|p| p.id == STRING_TOOLS).cloned())
+    };
+    rig.until("the plugin on the page", |cx| info(&page, cx).is_some());
+    // Disable Globally, Disable for This Project, a separator, Enable Only for This Project.
+    click(&mut rig, "plugin-scope-openidea.string-tools");
+    rig.cx.simulate_keystrokes("down down enter");
+    rig.until("no commands here", |cx| !has(cx));
+    rig.until("the page says so", |cx| info(&page, cx).is_some_and(|p| !p.enabled));
+    let here = info(&page, &rig.cx).unwrap();
+    assert!(here.global_enabled);
+    assert_eq!(here.project_override, Some(false));
+
+    let other = rig.project().with_file_name("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let first = rig.project();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_project(other.clone(), None, window, cx)));
+    rig.until("the commands in the other project", |cx| has(cx));
+    rig.until("the trust question", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds("trust-TrustProject").is_some()
+    });
+    click(&mut rig, "trust-TrustProject");
+
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_project(first, None, window, cx)));
+    rig.until("no commands in the first again", |cx| !has(cx));
+    // Enable there clears the project's own choice.
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.until("the row", |cx| info(&page, cx).is_some_and(|p| !p.enabled));
+    click(&mut rig, "plugin-toggle-openidea.string-tools");
+    rig.until("the commands again", |cx| has(cx));
+    rig.until("no choice of its own", |cx| info(&page, cx).is_some_and(|p| p.enabled && p.project_override.is_none()));
 }

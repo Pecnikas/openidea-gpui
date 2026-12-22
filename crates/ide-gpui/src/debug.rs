@@ -4696,7 +4696,7 @@ impl Render for DebugPanel {
             }
             DebugTab::Coroutines => self.coroutines_body(cx),
             DebugTab::Console => {
-                let plugin_rules = crate::plugins::console::rules(cx);
+                let plugin_rules = crate::plugins::console::rules(&self.debugger.read(cx).backend.window, cx);
                 let lines = console.iter().rev().take(MAX_ROWS).rev().enumerate().map(|(i, l)| {
                     let color = match l.kind {
                         Kind::Err => theme.danger,

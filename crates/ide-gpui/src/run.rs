@@ -2519,7 +2519,7 @@ impl Run {
                 cx,
             );
             view.attach(feed, cx);
-            view.plugin_rules = true;
+            view.plugin_rules = Some(link_backend.window.clone());
             view.on_link(Rc::new(move |link, cx| {
                 open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
             }));

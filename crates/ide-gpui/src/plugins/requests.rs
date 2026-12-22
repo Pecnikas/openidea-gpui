@@ -344,7 +344,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let command = super::commands(cx).into_iter().find(|c| format!("plugin.{}.{}", c.plugin, c.decl.id) == id);
+        let command = super::ui::commands(&self.backend.window, cx)
+            .into_iter()
+            .find(|c| format!("plugin.{}.{}", c.plugin, c.decl.id) == id);
         if let Some(command) = command {
             let run = RunCommand { plugin: command.plugin, command: command.decl.id, arg, ..RunCommand::default() };
             let task = self.plugin_call(run, Some(chain), cx);

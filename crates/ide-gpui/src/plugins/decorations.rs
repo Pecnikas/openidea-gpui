@@ -41,7 +41,8 @@ struct Published {
 impl Global for Published {}
 
 /// Replaces what `plugin` published.
-pub fn set(plugin: &str, sets: Vec<DecorationSet>, cx: &mut App) {
+pub fn set(plugins: &PluginHost, plugin: &str, mut sets: Vec<DecorationSet>, cx: &mut App) {
+    sets.retain(|s| plugins.is_enabled_for_path(plugin, Some(&s.root)));
     let known = cx.try_global::<Published>().and_then(|p| p.sets.get(plugin));
     if known == Some(&sets) || (known.is_none() && sets.is_empty()) {
         return;
@@ -56,7 +57,11 @@ pub fn set(plugin: &str, sets: Vec<DecorationSet>, cx: &mut App) {
 
 /// Catches up with everything published, for a window opened later or a plugin that went away.
 pub fn refresh(plugins: &PluginHost, cx: &mut App) {
-    let sets: BTreeMap<_, _> = plugins.decoration_sets().into_iter().filter(|(_, s)| !s.is_empty()).collect();
+    let mut sets: BTreeMap<_, _> = plugins.decoration_sets().into_iter().collect();
+    for (plugin, sets) in &mut sets {
+        sets.retain(|s| plugins.is_enabled_for_path(plugin, Some(&s.root)));
+    }
+    sets.retain(|_, s| !s.is_empty());
     let languages = plugins.syntax_decoration_languages();
     let known = cx.try_global::<Published>();
     let same = known.map_or(sets.is_empty() && languages.is_empty(), |p| {

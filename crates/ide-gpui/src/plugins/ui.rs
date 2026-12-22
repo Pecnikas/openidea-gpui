@@ -7,7 +7,7 @@ use crate::ctxpop::Row;
 use crate::theme::{self, metrics};
 use gpui_kit::*;
 use ide_extension::UiContribution;
-use ide_host::plugins::PluginsSnapshot;
+use ide_host::plugins::{PluginInfo, PluginStatus, PluginsSnapshot};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,62 +25,125 @@ pub struct RunCommand {
     pub git: Option<ide_plugin::GitActionContext>,
 }
 
-/// The UI contributions of the live plugins, their names, and what each window's editor is.
+/// What the plugins enabled in one window's project contribute.
 #[derive(Default)]
-struct Declared {
-    tools: BTreeMap<Arc<str>, Vec<crate::workspace::ToolId>>,
-    ui: Arc<Vec<UiContribution>>,
+struct Scope {
+    ui: Vec<UiContribution>,
+    commands: Vec<super::PluginCommand>,
     names: BTreeMap<String, String>,
     /// The capabilities each running plugin declares.
     capabilities: BTreeMap<String, Vec<String>>,
     titles: BTreeMap<(String, String), (String, Option<String>)>,
+}
+
+/// Each window's scope, what its editor is, and the icons read so far.
+#[derive(Default)]
+struct Declared {
+    scopes: BTreeMap<Arc<str>, Scope>,
+    tools: BTreeMap<Arc<str>, Vec<crate::workspace::ToolId>>,
     windows: BTreeMap<Arc<str>, Facts>,
     images: BTreeMap<(String, String), Option<Arc<Image>>>,
 }
 
 impl Global for Declared {}
 
-pub fn set(snapshot: &PluginsSnapshot, cx: &mut App) {
-    let titles = super::commands_of(snapshot)
-        .into_iter()
-        .map(|c| ((c.plugin, c.decl.id), (c.decl.title, c.decl.icon)))
-        .collect();
-    let all = cx.default_global::<Declared>();
-    all.ui = Arc::new(snapshot.ui.clone());
-    all.names = snapshot.plugins.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
-    all.capabilities = snapshot
-        .plugins
+/// Replaces what `window` has: `snapshot` is the plugins as its project sees them.
+pub fn set(window: &Arc<str>, snapshot: &PluginsSnapshot, cx: &mut App) {
+    let commands = super::commands_of(snapshot);
+    let titles = commands
         .iter()
-        .filter(|p| p.enabled && p.status != ide_host::plugins::PluginStatus::NeedsConsent)
-        .map(|p| (p.id.clone(), p.capabilities.iter().map(|c| c.id.clone()).collect()))
+        .map(|c| ((c.plugin.clone(), c.decl.id.clone()), (c.decl.title.clone(), c.decl.icon.clone())))
         .collect();
-    all.titles = titles;
+    let running = |p: &&PluginInfo| p.enabled && p.status != PluginStatus::NeedsConsent;
+    let scope = Scope {
+        ui: snapshot.ui.clone(),
+        commands,
+        names: snapshot.plugins.iter().map(|p| (p.id.clone(), p.name.clone())).collect(),
+        capabilities: snapshot
+            .plugins
+            .iter()
+            .filter(running)
+            .map(|p| (p.id.clone(), p.capabilities.iter().map(|c| c.id.clone()).collect()))
+            .collect(),
+        titles,
+    };
+    let all = cx.default_global::<Declared>();
+    all.scopes.insert(window.clone(), scope);
     all.images.clear();
 }
 
-/// The declarations of one extension point, in the order plugins loaded.
-pub fn declarations(point: &str, cx: &App) -> Vec<UiContribution> {
-    let Some(all) = cx.try_global::<Declared>() else { return Vec::new() };
-    all.ui.iter().filter(|c| c.point == point).cloned().collect()
+/// The window is gone.
+pub fn forget(window: &Arc<str>, cx: &mut App) {
+    if cx.has_global::<Declared>() {
+        let all = cx.global_mut::<Declared>();
+        all.scopes.remove(window);
+        all.tools.remove(window);
+        all.windows.remove(window);
+    }
 }
 
-pub fn declares(point: &str, cx: &App) -> bool {
-    cx.try_global::<Declared>().is_some_and(|all| all.ui.iter().any(|c| c.point == point))
+fn scope<'a>(window: &Arc<str>, cx: &'a App) -> Option<&'a Scope> {
+    cx.try_global::<Declared>()?.scopes.get(window)
+}
+
+fn scopes(cx: &App) -> impl Iterator<Item = &Scope> {
+    cx.try_global::<Declared>().into_iter().flat_map(|all| all.scopes.values())
+}
+
+/// The commands plugins contribute to `window`.
+pub fn commands(window: &Arc<str>, cx: &App) -> Vec<super::PluginCommand> {
+    scope(window, cx).map(|s| s.commands.clone()).unwrap_or_default()
+}
+
+/// The commands plugins contribute to any window.
+pub fn all_commands(cx: &App) -> Vec<super::PluginCommand> {
+    let mut out: Vec<super::PluginCommand> = Vec::new();
+    for c in scopes(cx).flat_map(|s| &s.commands) {
+        if !out.contains(c) {
+            out.push(c.clone());
+        }
+    }
+    out
+}
+
+/// The declarations of one extension point in `window`, in the order plugins loaded.
+pub fn declarations(point: &str, window: &Arc<str>, cx: &App) -> Vec<UiContribution> {
+    scope(window, cx).into_iter().flat_map(|s| &s.ui).filter(|c| c.point == point).cloned().collect()
+}
+
+/// The declarations of one extension point in any window.
+pub fn all_declarations(point: &str, cx: &App) -> Vec<UiContribution> {
+    let mut out: Vec<UiContribution> = Vec::new();
+    for c in scopes(cx).flat_map(|s| &s.ui).filter(|c| c.point == point) {
+        if !out.iter().any(|o| o.plugin_id == c.plugin_id && o.key == c.key) {
+            out.push(c.clone());
+        }
+    }
+    out
+}
+
+pub fn declares(point: &str, window: &Arc<str>, cx: &App) -> bool {
+    scope(window, cx).is_some_and(|s| s.ui.iter().any(|c| c.point == point))
+}
+
+/// Whether `plugin` runs in the project of `window`.
+pub fn runs(plugin: &str, window: &Arc<str>, cx: &App) -> bool {
+    scope(window, cx).is_some_and(|s| s.capabilities.contains_key(plugin))
 }
 
 pub fn plugin_name(plugin: &str, cx: &App) -> String {
-    cx.try_global::<Declared>().and_then(|all| all.names.get(plugin).cloned()).unwrap_or_else(|| plugin.to_owned())
+    scopes(cx).find_map(|s| s.names.get(plugin).cloned()).unwrap_or_else(|| plugin.to_owned())
 }
 
-/// The enabled plugins: id, name, and whether they declare any capability.
+/// The plugins enabled in some window: id, name, and whether they declare any capability.
 pub fn plugins(cx: &App) -> Vec<(String, String, bool)> {
-    let Some(all) = cx.try_global::<Declared>() else { return Vec::new() };
-    all.capabilities.iter().map(|(id, caps)| (id.clone(), plugin_name(id, cx), !caps.is_empty())).collect()
+    let all: BTreeMap<_, _> = scopes(cx).flat_map(|s| &s.capabilities).collect();
+    all.into_iter().map(|(id, caps)| (id.clone(), plugin_name(id, cx), !caps.is_empty())).collect()
 }
 
 /// Whether a network permission of `plugin` takes its host from the setting `key`.
 pub fn reads_host_of(plugin: &str, key: &str, cx: &App) -> bool {
-    let caps = cx.try_global::<Declared>().and_then(|all| all.capabilities.get(plugin));
+    let caps = scopes(cx).find_map(|s| s.capabilities.get(plugin));
     caps.into_iter().flatten().any(|c| {
         c.strip_prefix("net:setting:").or_else(|| c.strip_prefix("net.http:setting:")).is_some_and(|k| k == key)
     })
@@ -89,7 +152,7 @@ pub fn reads_host_of(plugin: &str, key: &str, cx: &App) -> bool {
 /// The title of a plugin's command.
 pub fn command_title(plugin: &str, command: &str, cx: &App) -> Option<String> {
     let key = (plugin.to_owned(), command.to_owned());
-    cx.try_global::<Declared>()?.titles.get(&key).map(|(title, _)| title.clone())
+    scopes(cx).find_map(|s| s.titles.get(&key)).map(|(title, _)| title.clone())
 }
 
 /// Remembers what the focused editor of `window` is, for the `when` clauses of every menu there.
@@ -152,19 +215,26 @@ impl MenuEntry {
 }
 
 /// The entries of `menu` whose `when` holds for every one of `about` (once per selected thing), over `base`.
-pub fn menu(menu: &str, base: &Facts, about: &[Facts], cx: &App) -> Vec<MenuEntry> {
-    entries(menu, None, base, about, cx)
+pub fn menu(menu: &str, base: &Facts, about: &[Facts], window: &Arc<str>, cx: &App) -> Vec<MenuEntry> {
+    entries(menu, None, base, about, window, cx)
 }
 
 /// The context menu entries `plugin` declares for the items of its own view.
-pub fn view_item_menu(plugin: &str, view: &str, key: &str, base: &Facts, cx: &App) -> Vec<MenuEntry> {
+pub fn view_item_menu(plugin: &str, view: &str, key: &str, backend: &Backend, cx: &App) -> Vec<MenuEntry> {
     let kind = key.split(':').next().unwrap_or_default();
     let item = Facts::from([("viewItem".into(), json!(key)), ("viewItemKind".into(), json!(kind))]);
-    entries("viewItem.context", Some((plugin, view)), base, &[item], cx)
+    entries("viewItem.context", Some((plugin, view)), &facts(backend, cx), &[item], &backend.window, cx)
 }
 
-fn entries(menu: &str, view: Option<(&str, &str)>, base: &Facts, about: &[Facts], cx: &App) -> Vec<MenuEntry> {
-    let Some(all) = cx.try_global::<Declared>() else { return Vec::new() };
+fn entries(
+    menu: &str,
+    view: Option<(&str, &str)>,
+    base: &Facts,
+    about: &[Facts],
+    window: &Arc<str>,
+    cx: &App,
+) -> Vec<MenuEntry> {
+    let Some(all) = scope(window, cx) else { return Vec::new() };
     all.ui
         .iter()
         .filter(|c| c.point == "menus" && c.decl["menu"] == menu)
@@ -195,15 +265,15 @@ fn entries(menu: &str, view: Option<(&str, &str)>, base: &Facts, about: &[Facts]
 pub fn git_menu(branch: bool, backend: &Backend, cx: &App) -> Vec<MenuEntry> {
     let slot = if branch { "git.branch.context" } else { "git.branches.popup" };
     let about = Facts::from([("vcsKind".into(), json!("git")), ("vcsAnyGit".into(), json!(true))]);
-    menu(slot, &facts(backend, cx), &[about], cx)
+    menu(slot, &facts(backend, cx), &[about], &backend.window, cx)
 }
 
 /// The buttons plugins add to the toolbar `menu`; `about` and `arg` say what a click is about.
 pub fn toolbar(slot: &str, about: &Facts, arg: Option<String>, backend: &Backend, cx: &mut App) -> Vec<AnyElement> {
-    if !declares("menus", cx) {
+    if !declares("menus", &backend.window, cx) {
         return Vec::new();
     }
-    let list = menu(slot, &facts(backend, cx), std::slice::from_ref(about), cx);
+    let list = menu(slot, &facts(backend, cx), std::slice::from_ref(about), &backend.window, cx);
     let host = backend.plugins();
     list.into_iter()
         .map(|e| {
@@ -339,12 +409,12 @@ pub fn file_menu(
     backend: &Backend,
     cx: &App,
 ) -> (Vec<MenuEntry>, Vec<MenuEntry>) {
-    if paths.is_empty() || !declares("menus", cx) {
+    if paths.is_empty() || !declares("menus", &backend.window, cx) {
         return Default::default();
     }
     let facts = facts(backend, cx);
     let about = [resource_facts(paths, is_dir)];
-    (menu(kind, &facts, &about, cx), menu("openIn", &facts, &about, cx))
+    (menu(kind, &facts, &about, &backend.window, cx), menu("openIn", &facts, &about, &backend.window, cx))
 }
 
 /// Remembers the plugins' tool windows of `window`, for the lists of tool windows other views show.
@@ -364,8 +434,8 @@ pub struct ProjectPane {
 }
 
 /// The plugins' panes of the Project view, in their order.
-pub fn project_panes(cx: &App) -> Vec<ProjectPane> {
-    let Some(all) = cx.try_global::<Declared>() else { return Vec::new() };
+pub fn project_panes(window: &Arc<str>, cx: &App) -> Vec<ProjectPane> {
+    let Some(all) = scope(window, cx) else { return Vec::new() };
     let mut list: Vec<_> = all
         .ui
         .iter()
@@ -389,7 +459,7 @@ pub fn project_menu(
     backend: &Backend,
     cx: &App,
 ) -> (Vec<MenuEntry>, Vec<MenuEntry>) {
-    if !declares("menus", cx) {
+    if !declares("menus", &backend.window, cx) {
         return Default::default();
     }
     let facts = facts(backend, cx);
@@ -397,12 +467,12 @@ pub fn project_menu(
     of.insert("projectViewId".into(), about["viewId"].clone());
     of.insert("projectViewNodeKind".into(), about["nodes"][0]["kind"].clone());
     let of = [of];
-    let mut list = menu("projectView.context", &facts, &of, cx);
+    let mut list = menu("projectView.context", &facts, &of, &backend.window, cx);
     if paths.is_empty() {
         list.retain(|e| e.project_view);
         return (list, Vec::new());
     }
-    (list, menu("openIn", &facts, &of, cx))
+    (list, menu("openIn", &facts, &of, &backend.window, cx))
 }
 
 /// Runs entry `n` of [`project_menu`].

@@ -92,6 +92,13 @@ impl Workspace {
         .detach();
     }
 
+    /// The plugins of the open project load, and those that run only in some projects start or stop.
+    pub(crate) fn sync_project_plugins(&mut self, cx: &mut Context<Self>) {
+        let (Some(plugins), Some(root)) = (self.backend.plugins(), self.backend.plugin_project()) else { return };
+        self.refresh_plugins(cx);
+        cx.background_spawn(async move { plugins.sync_project(&root) }).detach();
+    }
+
     /// Runs a plugin's command about the active editor for its answer; `chain` names the commands that led here.
     pub(super) fn plugin_call(
         &self,
@@ -158,14 +165,25 @@ impl Workspace {
     }
 
     pub(crate) fn on_plugin_event(&mut self, event: &PluginEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // What a plugin does in another project's window is not for this one, unless it ends something shown here.
+        let ends = matches!(event, PluginEvent::DecorationsChanged { .. } | PluginEvent::TaskEnded { .. });
+        if let (Some(id), Some(plugins), false) = (event.plugin_id(), self.backend.plugins(), ends)
+            && !plugins.is_enabled_for_path(id, self.backend.plugin_project().as_deref())
+        {
+            return;
+        }
         match event {
             PluginEvent::CommandsChanged => self.refresh_plugins(cx),
             PluginEvent::ConsoleRulesChanged { .. } | PluginEvent::ConsoleLinksChanged { .. } => {
                 if let Some(plugins) = self.backend.plugins() {
-                    super::console::refresh(&plugins, cx);
+                    super::console::refresh(&self.backend.window, &plugins, cx);
                 }
             }
-            PluginEvent::DecorationsChanged { plugin_id, sets } => super::decorations::set(plugin_id, sets.clone(), cx),
+            PluginEvent::DecorationsChanged { plugin_id, sets } => {
+                if let Some(plugins) = self.backend.plugins() {
+                    super::decorations::set(&plugins, plugin_id, sets.clone(), cx);
+                }
+            }
             PluginEvent::ThemeChanged { theme } => {
                 crate::plugins::apply_theme(theme.as_ref(), cx);
                 cx.refresh_windows();

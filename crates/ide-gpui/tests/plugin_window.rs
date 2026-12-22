@@ -147,7 +147,7 @@ fn a_menu_entry_shows_where_it_applies_and_runs_about_the_file(cx: &mut TestAppC
         let labels = rig.cx.read(|cx| {
             let backend = ws.read(cx).backend().clone();
             let facts = ide_gpui::plugins::ui::facts(&backend, cx);
-            let entries = ide_gpui::plugins::ui::menu("editor.context", &facts, &[], cx);
+            let entries = ide_gpui::plugins::ui::menu("editor.context", &facts, &[], &backend.window, cx);
             entries.into_iter().map(|e| e.title).collect::<Vec<_>>()
         });
         assert_eq!(labels, wanted, "{file}");

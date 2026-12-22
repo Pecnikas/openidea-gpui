@@ -96,13 +96,13 @@ pub fn page_id(plugin: &str, page: Option<&str>, permissions: bool, cx: &App) ->
 pub fn pages(cx: &App) -> Vec<PageSpec> {
     let mut out = Vec::new();
     let mut secrets: BTreeMap<String, Vec<Secret>> = BTreeMap::new();
-    for c in ui::declarations("secrets", cx) {
+    for c in ui::all_declarations("secrets", cx) {
         if let Ok(secret) = serde_json::from_value(c.decl) {
             secrets.entry(c.plugin_id).or_default().push(secret);
         }
     }
     let mut declared: BTreeMap<String, Declared> = BTreeMap::new();
-    for c in ui::declarations("settings", cx) {
+    for c in ui::all_declarations("settings", cx) {
         match serde_json::from_value(c.decl) {
             Ok(settings) => drop(declared.insert(c.plugin_id, settings)),
             Err(e) => tracing::warn!("settings of plugin {}: {e}", c.plugin_id),

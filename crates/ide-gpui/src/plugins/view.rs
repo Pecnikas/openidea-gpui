@@ -57,8 +57,8 @@ pub struct DeclaredView {
     pub key: String,
 }
 
-fn declared(cx: &App) -> Vec<DeclaredView> {
-    ui::declarations("views", cx)
+fn declared(backend: &Backend, cx: &App) -> Vec<DeclaredView> {
+    ui::declarations("views", &backend.window, cx)
         .into_iter()
         .filter(|c| c.decl["web"].is_null() && c.decl["location"] != "services")
         .filter_map(|c| {
@@ -85,7 +85,7 @@ fn declared(cx: &App) -> Vec<DeclaredView> {
 
 /// The plugins' tool windows this window has now: those with a view whose `when` holds.
 pub fn tools(backend: &Backend, cx: &App) -> Vec<ToolId> {
-    let views = declared(cx);
+    let views = declared(backend, cx);
     if views.is_empty() {
         return Vec::new();
     }
@@ -111,7 +111,7 @@ pub fn tools(backend: &Backend, cx: &App) -> Vec<ToolId> {
 /// The views the tool window `key` has now.
 pub fn views_of(key: &str, backend: &Backend, cx: &App) -> Vec<DeclaredView> {
     let facts = ui::facts(backend, cx);
-    let mut views = declared(cx);
+    let mut views = declared(backend, cx);
     views.retain(|v| v.key == key && super::when::holds(v.when.as_deref(), &facts));
     views
 }
@@ -441,7 +441,7 @@ impl PluginViewPanel {
 
     fn open_menu(&mut self, key: String, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((plugin, view)) = self.shown.clone() else { return };
-        let list = ui::view_item_menu(&plugin, &view, &key, &ui::facts(&self.backend, cx), cx);
+        let list = ui::view_item_menu(&plugin, &view, &key, &self.backend, cx);
         let editable = matches!(&self.content, Some(View { body: ViewBody::Table(t), .. }) if t.editable);
         if !list.is_empty() || editable {
             self.popup = Some((at, Popup::Item(key, list)));

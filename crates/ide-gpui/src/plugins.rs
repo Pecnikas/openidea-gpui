@@ -18,7 +18,8 @@ use crate::backend::{Backend, BackendEvent, EVERY_WINDOW, Tagged};
 use crate::theme::{self, metrics};
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
@@ -26,7 +27,7 @@ use ide_extension::Risk;
 use ide_host::Host;
 use ide_host::plugins::{
     ActiveTheme, CommandDecl, Consent, InstallPreview, MarketPlugin, PackageFile, PluginEvent, PluginHost, PluginInfo,
-    PluginStatus, PluginsSnapshot, ThemeDef, ThemeKind,
+    PluginSource, PluginStatus, PluginsSnapshot, ThemeDef, ThemeKind,
 };
 use ide_plugin::Limits;
 use serde_json::Value;
@@ -129,27 +130,24 @@ impl PluginCommand {
     }
 }
 
-/// The commands of the live plugins, and the one Find Action chose last.
+/// The command Find Action chose last.
 #[derive(Default)]
 struct Commands {
-    list: Vec<PluginCommand>,
     chosen: Option<(String, String)>,
 }
 
 impl Global for Commands {}
 
-/// The commands live plugins contribute now.
+/// The commands live plugins contribute to some window now.
 pub fn commands(cx: &App) -> Vec<PluginCommand> {
-    cx.try_global::<Commands>().map(|c| c.list.clone()).unwrap_or_default()
+    ui::all_commands(cx)
 }
 
-/// Reads the plugins' commands and their selected theme again.
-pub fn refresh(plugins: &PluginHost, cx: &mut App) {
-    let snapshot = plugins.list(None);
-    let list = commands_of(&snapshot);
-    cx.default_global::<Commands>().list = list;
-    ui::set(&snapshot, cx);
-    console::refresh(plugins, cx);
+/// Reads what the plugins enabled in the window's project contribute, and their selected theme, again.
+pub fn refresh(backend: &Backend, plugins: &PluginHost, cx: &mut App) {
+    let snapshot = plugins.list(backend.plugin_project().as_deref());
+    ui::set(&backend.window, &snapshot, cx);
+    console::refresh(&backend.window, plugins, cx);
     decorations::refresh(plugins, cx);
     apply_theme(snapshot.active_theme.as_ref(), cx);
     theme::set_plugin_schemes(themes_of(&snapshot), cx);
@@ -512,6 +510,29 @@ pub enum PageTab {
     Marketplace,
 }
 
+/// Where Enable and Disable apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Global,
+    Project,
+    /// The window's project and no other.
+    OnlyProject,
+}
+
+/// What the scope menu of a plugin offers, by whether it is on everywhere and what the project says; `None` separates.
+fn scope_choices(global: bool, own: Option<bool>) -> Vec<Option<(&'static str, bool, Scope)>> {
+    let everywhere = |on| Some((if on { "Enable Globally" } else { "Disable Globally" }, on, Scope::Global));
+    let here = |on| Some((if on { "Enable for This Project" } else { "Disable for This Project" }, on, Scope::Project));
+    match (global, own) {
+        (true, Some(false)) => vec![here(true), everywhere(false)],
+        (true, _) => {
+            vec![everywhere(false), here(false), None, Some(("Enable Only for This Project", true, Scope::OnlyProject))]
+        }
+        (false, Some(true)) => vec![here(false), everywhere(true)],
+        (false, _) => vec![everywhere(true), here(true)],
+    }
+}
+
 pub enum PluginsEvent {
     /// Ask about installing the package at this path, then install it.
     Install(PathBuf),
@@ -561,7 +582,8 @@ impl PluginsPage {
             self.error = Some("The plugin host is not running.".into());
             return;
         };
-        let task = cx.background_spawn(async move { plugins.list(None) });
+        let project = self.backend.plugin_project();
+        let task = cx.background_spawn(async move { plugins.list(project.as_deref()) });
         cx.spawn(async move |this, cx| {
             let snapshot = task.await;
             this.update(cx, |this, cx| {
@@ -622,10 +644,27 @@ impl PluginsPage {
         .detach();
     }
 
-    /// Enable or Disable: the plugin's commands come and go without a restart.
+    /// Enable or Disable: the plugin's commands come and go without a restart. A plugin the project has its own choice
+    /// for keeps one; otherwise every project follows.
     pub fn set_enabled(&mut self, id: &str, enabled: bool, cx: &mut Context<Self>) {
+        let own = self.snapshot.iter().flat_map(|s| &s.plugins).any(|p| p.id == id && p.project_override.is_some());
+        let scope = if own { Scope::Project } else { Scope::Global };
+        self.set_enabled_in(id, enabled, scope, cx);
+    }
+
+    /// Enables or disables a plugin everywhere, in the window's project, or (enabling) there alone.
+    pub fn set_enabled_in(&mut self, id: &str, enabled: bool, scope: Scope, cx: &mut Context<Self>) {
+        let key = self.backend.plugin_project().map(|root| ide_host::plugins::local_project_key(&root));
         let owned = id.to_owned();
-        self.change(id, move |p| p.set_enabled(&owned, enabled), cx);
+        self.change(
+            id,
+            move |p| match (scope, key) {
+                (Scope::Global, key) => p.set_enabled_in_scope(&owned, enabled, key.as_deref()),
+                (_, Some(key)) => p.set_enabled_for_project(&owned, &key, Some(enabled), scope == Scope::OnlyProject),
+                (_, None) => Err(IdeError::invalid("no project is open")),
+            },
+            cx,
+        );
     }
 
     pub fn uninstall(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -676,12 +715,19 @@ impl PluginsPage {
         let waiting = plugin.enabled && plugin.status == PluginStatus::NeedsConsent;
         let toggle_id = format!("plugin-toggle-{}", plugin.id);
         let remove_id = format!("plugin-uninstall-{}", plugin.id);
+        let installed = plugin.source == PluginSource::Installed;
+        let scopes = (installed && self.backend.plugin_project().is_some())
+            .then(|| scope_choices(plugin.global_enabled, plugin.project_override));
         let status = if let Some(error) = &plugin.error {
             Some((error.clone(), p.danger))
         } else if waiting {
             Some((crate::locale::text("Waiting for your permission").to_string(), p.warning))
+        } else if plugin.project_override == Some(false) {
+            Some((crate::locale::text("Disabled in this project").to_string(), p.fg_muted))
         } else if !plugin.enabled {
-            Some(("Disabled".to_owned(), p.fg_muted))
+            Some((crate::locale::text("Disabled").to_string(), p.fg_muted))
+        } else if plugin.project_override == Some(true) {
+            Some((crate::locale::text("Enabled in this project only").to_string(), p.fg_muted))
         } else {
             None
         };
@@ -774,21 +820,47 @@ impl PluginsPage {
                         Button::new(SharedString::from(toggle_id.clone()))
                             .debug_selector(move || toggle_id)
                             .small()
-                            .label(if enabled { "Disable" } else { "Enable" })
+                            .label(crate::locale::text(if enabled { "Disable" } else { "Enable" }))
                             .disabled(busy)
                             .on_click(cx.listener({
                                 let id = id.clone();
                                 move |this, _, _, cx| this.set_enabled(&id, !enabled, cx)
                             })),
                     )
-                    .child(
-                        Button::new(SharedString::from(remove_id.clone()))
-                            .debug_selector(move || remove_id)
+                    .children(scopes.map(|choices| {
+                        let selector = format!("plugin-scope-{}", plugin.id);
+                        let (me, id) = (cx.entity(), id.clone());
+                        Button::new(SharedString::from(selector.clone()))
+                            .debug_selector(move || selector)
                             .small()
-                            .label("Uninstall")
+                            .icon(IconName::ChevronDown)
+                            .tooltip(crate::locale::text("Where the plugin is enabled"))
                             .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| this.uninstall(&id, cx))),
-                    ),
+                            .dropdown_menu(move |mut menu: PopupMenu, _, _| {
+                                for choice in &choices {
+                                    let Some((label, enabled, scope)) = *choice else {
+                                        menu = menu.separator();
+                                        continue;
+                                    };
+                                    let (me, id) = (me.clone(), id.clone());
+                                    let item = PopupMenuItem::new(crate::locale::text(label));
+                                    menu = menu.item(item.on_click(move |_, _, cx| {
+                                        me.update(cx, |this, cx| this.set_enabled_in(&id, enabled, scope, cx))
+                                    }));
+                                }
+                                menu
+                            })
+                    }))
+                    .when(installed, |d| {
+                        d.child(
+                            Button::new(SharedString::from(remove_id.clone()))
+                                .debug_selector(move || remove_id)
+                                .small()
+                                .label(crate::locale::text("Uninstall"))
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| this.uninstall(&id, cx))),
+                        )
+                    }),
             )
             .into_any_element()
     }
