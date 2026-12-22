@@ -721,10 +721,10 @@ impl NotebookView {
                     events.push(event);
                 }
                 let Ok(task) = this.update(cx, |this, cx| {
-                    this.truncated.extend(take_cut());
                     for event in &events {
                         this.follow(event, cx);
                     }
+                    this.truncated.extend(take_cut());
                     let id = this.id()?;
                     Some(
                         this.backend.call(cx, move |host, w| async move { ops::notebook::notebook_get(&host, &w, id) }),
