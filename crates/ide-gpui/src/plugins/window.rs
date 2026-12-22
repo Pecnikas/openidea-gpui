@@ -270,9 +270,9 @@ impl Workspace {
                 }
             }
             PluginEvent::OpenSettings { plugin_id, page, permissions } => {
-                match super::settings::page_id(plugin_id, page.as_deref(), *permissions, cx) {
-                    Some(page) => crate::settings::open(self.backend.clone(), Some(&page), window, cx),
-                    None => drop(self.open_plugins(window, cx)),
+                let page = page.as_deref();
+                if super::settings::open_page(&self.backend, plugin_id, page, *permissions, window, cx).is_none() {
+                    self.open_plugins(window, cx);
                 }
             }
             PluginEvent::ViewChanged { plugin_id, view } => {
