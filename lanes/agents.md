@@ -1,0 +1,107 @@
+# Lane agents
+
+## New upstream features (after 92a15c15c, newest first)
+- `04ca1ff25` agents: show how a conversation compaction ended (#12153)
+- `b8a601f0a` agents: per-project blocked commands in the Agent Permissions page (#12053)
+- `e360b4cea` agents: hide Codex modes the managed requirements forbid (#12058)
+- `99dbe6226` agents: record what each agent turn changed and show notices in the session view (#12044)
+- `a5c7296c8` agents: scroll to and focus Font settings from Agent font zoom popup (#12029)
+- `7ac9fc431` agents: show recorded edited files after commit or checkpoint expiry (#11939)
+- `cb9da0450` agents: show the Claude Code status line under the composer (#11890)
+- `c9a5a717f` agents: run the Claude Code statusLine command on the project host (#11767)
+- `a6770b98d` composer: auto-create Markdown zone on typing three backticks (#11789)
+- `ce0803e92` mcp: add context-aware tool filtering, IDE-only profile, and code-insight guidance (#11639)
+- `fda825c5a` agents: add read-only attachment staging, remote uploads, and capability hints (#11651)
+- `c4181f1be` agents: normalize oversized images and add native PDF/audio attachment blocks (#11646)
+- `f82e8958b` agents: change "Attach Image…" to "Attach File…" and add ACP resource_link metadata (#11644)
+- `917c20e8a` agents: list and sort agent sessions across all projects (#11722)
+- `897d05305` agents: Send to Agent types references into an agent CLI in a Terminal tab (#11654)
+- `3a7cf3030` agents: roll back or accept all changed files from the session strip (#11611)
+- `a9a0b2b6a` agents: select several fetched provider models at once and list them in OpenCode (#11556)
+- `8568ea724` agents: custom agent icons from the agent file and the ACP Registry (#11551)
+- `456c3482f` agents: type a model ID the agent doesn't list (#11548)
+- `570600d9a` agents: New Task and Archive in an Agents group's context menu (#11529)
+- `f0ad324a2` agents: flash the taskbar or Dock icon when an agent waits for an answer (#11497)
+- `09459de65` mcp: set the Git Log's Branch and Paths filters from a tool (#11342)
+- `9c8354bcd` agents: improve swarm scheduling, in-place model switching, sharding, and UI (#11269)
+- `b65fae982` agents: restore open-file composer context with a setting to disable it (#11331)
+- `860f649c7` agents: allow starting a Swarm mid-conversation (#11340)
+- `1eab68d61` agents: add handoff fork/rollback fallback and ACP v2 session capabilities (#11219)
+- `f4304eb2a` agents: keep a steered message waiting until Claude takes it (#10929)
+- `a118450e9` agents: show font size indicator and honor Agent font settings (#10991)
+- `d549747c3` agents: show agent icons on agent notifications with severity badge (#10874)
+- `0a051362d` agents: add setting to show or hide Optimize Prompt button (#10942)
+- `72f83a2c9` agents: explain provider protocol requirements in settings (#10953)
+- `5324625f6` agents: show the goal above an agent plan's steps (#10901)
+- `0d821e759` agents: make idle release timeout configurable (#10787)
+- `d836a94a4` agents: add a click-to-inspect automation inspector (#10771)
+- `f4b342c36` agents: make inline-code http(s) URLs clickable links (#10761)
+- `2ffbcfb17` agents: add Copy Session ID to the task menu (#10765)
+- `375238590` agents: show subscription limits in Session Info (#10675)
+- `6a521b899` agents: remember New Task settings per project (#10544)
+- `daece3238` mcp: let open_file_in_editor select a range, keep focus and open in preview (#10555)
+- `33dfe1800` agents: edit automation prompts in a Markdown tab (#10551)
+- `830d82c12` agents: tell the agent which file is open in the editor (#10491)
+- `21fbd87f6` mcp: expose the type hierarchy (#10478)
+- `2853fab44` agents: open turn traces in a dedicated session usage tab
+- `b709fb904` agents: expand TurnRail into a scrollable hover-outline popover with quick filter (#10280)
+- `550856a71` agents: preview each edit inline and jump to changed lines (#10353)
+- `85184b065` mcp: find implementations of types and methods (#10278)
+- `2124cc935` agents: add Reveal in File Manager to context menu on session file paths
+- `9a0ffdb1b` agents: add Codex's Auto review mode and use IntelliJ's mode names (#10228)
+- `72221ba94` agents: list a task's changes in Subversion working copies (#9636)
+- `da57a9b22` agents: add end-to-end Agent Observability across tasks, sessions, and turns (#9462)
+- `2e754e0b1` agents: configure shared model providers for coding agents (#10104)
+- `dbb7619e4` agents: optimize the prompt from the composer (#10006)
+- `5336dad7f` mcp: find PHPUnit and Pest tests as run points (#10069)
+- `943d801a1` agents: add Enable agents to turn every agent feature on or off (#9594)
+- `38a552555` agents: expose Claude Code's ultracode switch (#9775)
+- `7c1fe05d8` agents: ask lone-choice ACP forms as the question card (#9819)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `044adbf65` agents: page the session history popup and show when sessions ran [partial on 12 Dec]
+- `1e696c841` agents: choose an agent's executable from the installs found [partial on 12 Dec]
+- `43d822319` agents: fold plan updates into collapsible process rows [missing on 12 Dec]
+- `00ce8ddca` agents: add Open button to Session Skills rows [partial on 12 Dec]
+- `5986bf0ec` agents: keep the turn rail to a scrollable window of 24 turns in long conversations [missing on 12 Dec]
+- `b7b824ce0` agents: rename model comparison sessions [missing on 12 Dec]
+- `24a617549` agents: import the sessions ACP agents list themselves [missing #436 on 12 Dec]
+- `7f679ad57` agents: move Swarm and Compare Models into the composer's Add menu [missing on 12 Dec]
+- `5d3212ba4` agents: choose a thinking effort for swarm members [missing #438 on 12 Dec]
+- `40446dab3` agents: run parallel multi-agent attempts with worktree isolation and model comparison [missing #438 on 12 Dec]
+- `e9b1a8b61` agents: list every session in Import Sessions, not only the 50 newest [missing #435 on 12 Dec]
+- `ee0caf70f` agents: reuse an existing remote repository for swarm workers [missing on 12 Dec]
+- `7b480f361` agents: fold background commands in the composer [missing on 12 Dec]
+- `1cfc19550` agents: rename agent session tabs [partial on 12 Dec]
+- `27b393d46` agents: Swarm mode with members on this and other machines [missing on 12 Dec]
+- `53c744f08` agents: voice settings for dictation and Read Aloud [missing on 12 Dec]
+- `b686cc7e8` agents: read agent replies aloud [missing on 12 Dec]
+- `9a1f31794` agents: start the system's dictation from the prompt [missing on 12 Dec]
+- `3723bd4b5` agents: add CodeBuddy Code as a built-in agent [missing on 12 Dec]
+- `439e035ed` agents: add Jcode as a built-in agent and import its sessions [missing on 12 Dec]
+- `55f6a5655` agents: optionally delete the agent's own session history with a task [missing on 12 Dec]
+- `30d99731b` agents: support version checks and managed updates for non-npm built-in CLIs [partial on 12 Dec]
+- `4fe2afa65` agents: continue a conversation with another coding agent [missing #437 on 12 Dec]
+- `180ecbd74` agents: streamline model picker, quick review, turn rail, and remove Current File chip [partial on 12 Dec]
+- `6aace8676` agents: add rich inline file, PR/Issue, and commit entities with IDE previews [partial on 12 Dec]
+- `f79b974be` agents: streamline session chat layout and two-weight tool calls [partial on 12 Dec]
+- `94a28cbd1` agents: reference changed files dragged from the Commit tool window [missing on 12 Dec]
+- `7d30d23a5` agents: redesign composer controls, branch switching, and worktree reuse [partial on 12 Dec]
+- `9e605ee76` agents: group the task list by project in a workspace [missing on 12 Dec]
+- `4aeeb4d88` agents: duplicate a built-in agent to run it with its own configuration [missing on 12 Dec]
+- `6e5f91f7f` agents: add a New Agent Task button to the main toolbar [missing on 12 Dec]
+- `d8e58296b` agents: redesign Settings &gt; Agents pages [partial on 12 Dec]
+- `f21399933` agents: fork a running agent task up to its finished turns [missing on 12 Dec]
+- `920e32110` agents: display plugin icons when browsing and previewing agent plugins [missing on 12 Dec]
+- `ede0705bd` agents: discover deeply nested workspace skills via ProjectIndex [missing on 12 Dec]
+- `1dc1c6709` agents: add Google Antigravity CLI as a built-in ACP agent [missing on 12 Dec]
+- `637e227ef` agents: browse and install MCP servers from an MCP Registry [missing #440 on 12 Dec]
+- `ac68fbe39` agents: organize automated runs in a dedicated Automations group [partial on 12 Dec]
+- `55274d2dd` agents: install a built-in agent's CLI from Agent Setup, also on remote hosts [missing on 12 Dec]
+- `ba04c3471` automations: configure effort level and context window [missing on 12 Dec]
+- `5432d7f28` automations: sort Schedules tab by soonest upcoming run [missing on 12 Dec]
+- `8fa63acc6` mcp: let the database tools work in any database in a data source's scope [missing on 12 Dec]
+- `de1da057c` mcp: allow non-modal UI presentation from plugin MCP tools and add plugin view tools [partial on 12 Dec]
+- `a13405620` mcp: list the IDE server's tools by area and let each one be turned off [missing #439 on 12 Dec]
+- `98ffcf591` mcp: add read-only database tools [missing on 12 Dec]
+- `391b91539` mcp: built-in MCP tools for project automations [missing on 12 Dec]

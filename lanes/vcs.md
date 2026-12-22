@@ -1,0 +1,79 @@
+# Lane vcs
+
+## New upstream features (after 92a15c15c, newest first)
+- `a3932b4b7` vcs: highlight changed words in the gutter popup and the editor (#12170)
+- `addd47f27` vcs: review branch changes in one tab (#12055)
+- `73d1d80d3` vcs: add font zoom indicator to Diff and Merge viewers (#12035)
+- `8b0229b1f` vcs: open the Log filters' Select… as a popup under the filter (#11912)
+- `a0670762d` svn: show the committed revision and a Revision column in history (#11835)
+- `6093a689c` vcs: name the repository and stop duplicate tooltips in the log details (#10970)
+- `b1c29107a` vcs: colour the Git log graph by the branch a commit sits on (#11200)
+- `87ed315c2` vcs: Get the files under a folder or a selection in branch comparisons (#11203)
+- `327914fbd` vcs: Local History > Show History for Selection (#11199)
+- `80af48ad7` vcs: compare two branches selected in the Branches pane (#11114)
+- `36398d919` vcs: unshelve into a new changelist named in the Unshelve dialog (#11112)
+- `aef496047` vcs: support editor completion and live templates in editable diff panes (#10845)
+- `7d3fe1b68` vcs: highlight the active diff's file in the Compare tree (#10849)
+- `875af21c9` vcs: drag changed files between Staged Changes and Unstaged Changes (#10779)
+- `082fc41e7` vcs: compare archives and set operations on selected rows in Compare Directories (#10631)
+- `5d79811d5` vcs: copy and sort a commit's containing branches (#10641)
+- `e4ee634b4` vcs: land revision hits on the line that still holds their word (#10465)
+- `4c217c31b` vcs: answer a Find Usages on a shared line from the working copy (#10464)
+- `e6e2bd91d` vcs: complete changed file names in the commit message (#10563)
+- `6fc0c781b` vcs: list a commit's containing branches one per line (#10501)
+- `ae634e508` vcs: optionally show sync details beside repository roots (#10364)
+- `03fa8823d` vcs: map IntelliJ's Copy Revision Number action id (#10319)
+- `de8095ed7` vcs: swipe and onion skin comparison modes for image diffs (#10238)
+- `faca19d41` vcs: add Group by Directory toggle in the Git Branches pane
+- `5c7d34d2d` vcs: accept a JSON path array in vcs.commit for plugins
+- `f6bbc44af` vcs: support Find Usages on both sides of a diff (#6771)
+- `8a2d75525` vcs: remember Highlight changed pixels in the image diff (#10216)
+- `958aa06d0` vcs: Perforce as a VCS backend next to Git (#6438)
+- `d30f50f04` vcs: move Compare tool window tabs to the header and unify its toolbar (#9920)
+- `c1422192b` vcs: add Copy Branch Name to Git branch context menus (#9916)
+- `82751ff8a` vcs: show each repository's colour in the multi-repository Push dialog (#9465)
+- `04c5fbd60` vcs: switch diff placement from the diff viewer settings menu (#9857)
+- `b92ba9220` vcs: show each repository root's branch in the Project view (#9771)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `4e0d97c01` diff: compare three files from the command line and Compare Files [missing #417 on 12 Dec]
+- `d333fca8d` diff: group the files popup like the Commit tree, with its own Group By [missing on 12 Dec]
+- `1f4ac3afb` diff: files counter and change list in the diff window [partial on 12 Dec]
+- `7fb339890` git: remember SSH key passphrases [missing on 12 Dec]
+- `c2f984720` github: build the pull request comment and review fields on the editor so Vim works in them [missing on 12 Dec]
+- `0b7485f69` github: align GitHub Issues tool window with Pull Requests [missing #425 on 12 Dec]
+- `71bfc7099` github: browse and work on repository issues [missing #425 on 12 Dec]
+- `ee81f6bcc` svn: make Merge From follow IntelliJ's Quick Merge [missing · check scope on 12 Dec]
+- `f51c019fa` svn: check out from saved repository locations [partial · check scope on 12 Dec]
+- `65545d356` svn: rework the Subversion tool window tabs: Incoming, Update Info and Working Copies [missing · check scope on 12 Dec]
+- `52e81f815` svn: add Incoming and Working Copies tabs, Configure Branches and Compare with Branch [missing · check scope on 12 Dec]
+- `7cca129a8` svn: add a repository browser, Export dialog and checkout depth/revision options [partial · check scope on 12 Dec]
+- `006ab617e` svn: add svn:ignore UI, properties diff and presets, cleanup/unlock/update options and Copy URL [partial · check scope on 12 Dec]
+- `9ab90941e` svn: Update File / Update Directory in the Subversion submenu [partial · check scope on 12 Dec]
+- `5c31ccfe7` svn: add Subversion merge dialog, eligible revisions picker, and reverse merge [partial · check scope on 12 Dec]
+- `63379169a` vcs: add Open in Associated Application to Local Changes menu [missing on 12 Dec]
+- `7028b8a91` vcs: navigate a diff's revision pane by swapping the document text [missing on 12 Dec]
+- `0ae054ef6` vcs: add repository search and keep Paths visible in Git Log [partial on 12 Dec]
+- `3adfa91ad` vcs: copy the full commit message from Git Log [missing on 12 Dec]
+- `621446797` vcs: choose Git or Subversion for a folder that is both in Directory Mappings [partial on 12 Dec]
+- `49b64abea` vcs: Reformat Code in the merge tool's result [missing on 12 Dec]
+- `f3c63bc1e` vcs: add Select None to the Git Log Paths menu [missing on 12 Dec]
+- `a175a616f` vcs: highlight matching braces in diff panes [partial on 12 Dec]
+- `adf077751` vcs: show each repository's colour in the Commit, Stash and Log views [missing on 12 Dec]
+- `36897220d` vcs: support font zoom in diff review [partial on 12 Dec]
+- `2a97069e1` vcs: complete repository authors after commit message trailers [missing on 12 Dec]
+- `65c40462a` vcs: add Reformat Commit Message action and quick-fix [partial on 12 Dec]
+- `35c02a73c` vcs: resolve conflicts in Java import statements in the merge editor [missing on 12 Dec]
+- `a38fc25e4` vcs: highlight speed-search matches in the changes and comparison trees [missing on 12 Dec]
+- `8cb2298b6` vcs: copy the names of the Log's changed files with Ctrl/Cmd+C [missing on 12 Dec]
+- `0ca4c7a21` vcs: show the selected file's diff in the Commit dialog [partial on 12 Dec]
+- `1806c60a7` vcs: get files from the revision in the Compare tool window [missing on 12 Dec]
+- `d1afd0ae9` vcs: build the commit message field on the editor so Vim works in it [missing on 12 Dec]
+- `aa124276b` vcs: nest repositories under their directories in the grouped Branches pane [partial on 12 Dec]
+- `5a44ccb61` vcs: offer an HTTPS clone when the SSH key cannot reach the repository [missing on 12 Dec]
+- `ae9804bc8` vcs: add option to filter Git Log on single click in Branches pane [partial on 12 Dec]
+- `ff9a48eb0` vcs: open branch and revision comparisons as Compare tool window tabs [partial on 12 Dec]
+- `1f8cf7e3a` vcs: one changelist at a time and included counts in the Commit Changes dialog [partial on 12 Dec]
+- `b16d485f3` vcs: get files from the branch comparison window [missing on 12 Dec]
+- `b27ef431a` vcs: show a changed file's whole path when the panel cuts its row off [missing on 12 Dec]
+- `31e7b420a` vcs: close a committed file's local changes diff after the commit [missing on 12 Dec]

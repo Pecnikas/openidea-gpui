@@ -1,0 +1,67 @@
+# Lane dotnet
+
+## New upstream features (after 92a15c15c, newest first)
+- `b894ddcbe` scaffold: add Gleam to New Project (#12193)
+- `5386db146` scaffold: Android app template in New Project (#11808)
+- `7e51e569b` remote: show degraded P2P relay state on project window tabs (#11777)
+- `998cdd382` dotnet: select a decompiled type under its project's Dependencies (#11554)
+- `3e33f0b30` dotnet: open a project reference to select its project (#11555)
+- `2d4db63a6` dotnet: list Scratches and Database Consoles in the Solution pane (#11553)
+- `bee5f06ee` dotnet: sort the Solution pane by kind and name (#11552)
+- `e07c08cb7` remote: browse and transfer files over P2P in Remote Host (#11495)
+- `582a84ff4` php: add composer.json path setting (#11296)
+- `bb9584bdf` dotnet: advanced options in one dialog for EF Core migrations (#11037)
+- `3dd8d34f0` php: Replace quotes intention for string literals (#11091)
+- `0e971341e` dotnet: Manage NuGet Packages on a project's Dependencies node (#11090)
+- `258647052` remote: upgrade openidea-server over P2P with linked SSH fallback (#10817)
+- `7c9c33010` remote: detect outdated P2P servers and surface update guidance (#10810)
+- `fb0b080f5` dotnet: grey out C# types nothing uses (#8635)
+- `054b08197` unity: start the Unity view's project tree at Assets (#10700)
+- `96c44364d` remote: pair mobile devices directly with the connected host (#10652)
+- `286df21ec` unity: highlight Unity YAML and outline its documents (#10556)
+- `e117bf898` unity: add .asmdef and .asmref snippets and file templates (#10550)
+- `e40522c28` unity: add Unity C# snippets (#10549)
+- `aa6d37813` unity: show Unity Editor status and recompile scripts via com.unity.pipeline (#10519)
+- `8c92f2ff9` unity: show assembly names and missing .meta warnings in the project tree (#10509)
+- `df0e3bfe7` unity: show the Unity project model and assembly definition graph (#10505)
+- `c9291d663` unity: add USS and UXML language support (#10260)
+- `adba805e0` unity: add ShaderLab and HLSL completion, hover and include navigation (#10259)
+- `1c20c965a` remote-dev: connect to remote projects over iroh P2P (#9679)
+- `0d04a909f` unity: recognize text-serialized Unity YAML assets (#10231)
+- `7c1a9c59d` unity: recognize .asmdef and .asmref files (#10230)
+- `66af990a9` php: add native highlighting and PHP-specific color settings (#10182)
+- `8d7cca32b` unity: attach Unity 7 CoreCLR Editor debugger with netcoredbg (#9924)
+- `449cb4781` dotnet: highlight T4 templates and run them with t4 (#9013)
+- `895ecf4e6` php: format with Laravel Pint (#10108)
+- `2deca7f6c` unity: offer to add the OpenIDEA package to projects that lack it (#9839)
+- `01820872a` unity: refresh, play, pause and step the running Unity Editor (#9751)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `e8e65caf7` new-project: create an OpenIDEA plugin project [partial on 12 Dec]
+- `bb2d7dfc3` remote: browse SSH hosts directly and drag remote files out on macOS [partial on 12 Dec]
+- `6785a851d` remote: set dev container CPU and memory limits from the IDE [partial on 12 Dec]
+- `6e327e6ff` remote: remember the backend choice when closing a remote window [missing on 12 Dec]
+- `281b50ccd` csharp: open .NET assemblies and browse types, decompiled C# and IL [missing · check scope on 12 Dec]
+- `f8b04f554` csharp: insert the XML documentation stub when /// is typed [missing · check scope on 12 Dec]
+- `a75c33290` csharp: schema completion and validation for launchSettings.json and global.json [missing · check scope on 12 Dec]
+- `14ed7aa64` csharp: format with CSharpier and run dotnet format [missing · check scope on 12 Dec]
+- `6491d717e` dotnet: EF Core migrations and Manage User Secrets [missing · check scope on 12 Dec]
+- `9d047cc44` dotnet: add a Unit Tests tool window that lists a solution's tests before running them [missing · check scope on 12 Dec]
+- `d85939395` dotnet: debug .NET tests with netcoredbg [missing · check scope on 12 Dec]
+- `cff33ee70` dotnet: run .NET tests with coverage [missing · check scope on 12 Dec]
+- `71ded3e4c` dotnet: show the .NET SDK a project uses and pin it in global.json [partial · check scope on 12 Dec]
+- `a223f3e6b` dotnet: run with dotnet watch and publish projects from the IDE [missing · check scope on 12 Dec]
+- `40ea4267b` dotnet: show a project's folders and files under its solution tree node [missing · check scope on 12 Dec]
+- `62bac6ec8` dotnet: run configurations for F# and Visual Basic projects [missing · check scope on 12 Dec]
+- `1d3547a95` fsharp: tree-sitter grammars for outline, folding and symbols [partial · check scope on 12 Dec]
+- `26688a79f` php: colour variables by name without server semantic tokens [missing · check scope on 12 Dec]
+- `0791e7397` php: run PHPStan and PHP-CS-Fixer in the container run target [missing · check scope on 12 Dec]
+- `a8773a196` php: show the version and Xdebug of a container run target's PHP [missing · check scope on 12 Dec]
+- `70f6316a6` php: a run target's PHP interpreter [missing · check scope on 12 Dec]
+- `15b55c66c` php: Blade and Twig languages, and framework files read as PHP [missing · check scope on 12 Dec]
+- `d544785f1` scaffold: list every installed dotnet new template and its options [partial · check scope on 12 Dec]
+- `6d22097e9` scaffold: add Hono and Elysia project generators [missing on 12 Dec]
+- `5cfd5157d` scaffold: add an Odin project to New Project, with Odin icons [missing · check scope on 12 Dec]
+- `194b01d74` scaffold: add CakePHP project generator [missing · check scope on 12 Dec]
+- `6ea187f0d` scaffold: add CodeIgniter project generator [missing · check scope on 12 Dec]
+- `0fe7fa9b4` scaffold: add Fastify project generator [missing · check scope on 12 Dec]

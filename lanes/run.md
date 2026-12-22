@@ -1,0 +1,104 @@
+# Lane run
+
+## New upstream features (after 92a15c15c, newest first)
+- `a6a0f891a` run: name the project of each configuration in the chooser (#12057)
+- `090ba9a81` run: make Clear All of the output consoles an action with a shortcut (#12219)
+- `15f3253b8` deployment: allow no default deployment server (#12144)
+- `3d39db91b` deployment: show server groups as headings in the Remote Host selector (#12126)
+- `c883ad3d5` deployment: show and edit a server's groups from its settings (#12120)
+- `bf13579e3` run: run and test Gleam projects (#12074)
+- `d8a204e2e` debugger: Suspend: All / Thread for Java breakpoints (#11954)
+- `40da99e24` profiler: open Java Flight Recorder recordings as snapshots (#11957)
+- `070d6ecb4` profiler: profile Gradle runs with Java Flight Recorder (#11953)
+- `2570f77a6` python: Install package quick fix for unresolved imports (#11952)
+- `0b265188e` debugger: edit Evaluate expressions in an editor field with Vim mode (#11805)
+- `e29f46303` run: fold a long launch command line, as IDEA does (#11863)
+- `bf44a60d3` run: scan nested .run folders and import JetBrains Docker build/run configurations (#11686)
+- `532c47d24` profiler: write the JFR recording when Stop ends a Windows run (#11755)
+- `2f89e4f72` profiler: profile JVM programs with Java Flight Recorder (#11746)
+- `c320a8431` run: show R figures in the Plots tool window (#11668)
+- `a405cd716` services: list Docker run configurations once their type is added (#11650)
+- `fb360faea` python: warn about a missing interpreter in Python editors (#11584)
+- `475332866` deployment: mark symbolic links in the Remote Host tree (#11560)
+- `b988cb3ea` run: expand file and module macros in external tools (#11325)
+- `b61eb62e9` run: support $ModuleFileDir$ macro in working directory (#11260)
+- `7015c7a40` debugger: add Mark Object labels for JVM object instances (#11230)
+- `a4ee3af4b` coverage: show only modified files in the Coverage tool window (#11229)
+- `e91e5455f` run: Run with Coverage and Profile for tests selected in the test tree (#11233)
+- `bc371c78e` debugger: Jump to Type Source in the Variables view (#11226)
+- `fc78080f2` run: update the Run Destination chooser:  actions, Reboot, Copy UDID and icons (#11083)
+- `4f2a52bb7` services: Debug All for a run configuration group (#11182)
+- `5d7d9ae2c` debugger: Evaluate Expression from a value in the Variables view (#11149)
+- `e26aaeafc` run: Sort Configurations in the Run/Debug Configurations dialog (#11142)
+- `fab7aa940` services: Group Configurations... and Ungroup for run configurations (#11135)
+- `fefe28ccc` python: convert single-quoted strings to double-quoted and back (#11134)
+- `9aaa40f22` python: install, upgrade and uninstall from a package's context menu (#11118)
+- `00337a904` deployment: Compare with Local Version in the Remote Host tool window (#11103)
+- `58b4fadac` ssh: browse the server for an SSH configuration's start directory (#11094)
+- `53da4c8c8` services: Scroll to End toggle in the container log editor tab (#11081)
+- `91adc3d2c` debugger: Move Watch Up / Down in the Variables view (#11079)
+- `fb9fa50a5` plots: move between figures with the arrow keys (#11067)
+- `244c53ecb` python-console: Show Variables toggle on the toolbar (#11062)
+- `521938347` run: Compare with Clipboard in the console context menu (#11058)
+- `1a49d5e83` run: Navigate with Single Click in Test Runner Options (#11046)
+- `1cea8b5eb` profiler: focus the call tree on a subtree (#11041)
+- `d1a2af6ff` coverage: hide fully covered files in the Coverage tool window (#11015)
+- `8f09819d9` ssh: start new SSH sessions in a configured folder (#10770)
+- `8b0cbf61f` run: list only a Flutter app's own run configurations and offer to import JetBrains ones (#10554)
+- `6f4569c38` services: open a container terminal as root (#10672)
+- `840545a3a` tools: check for language server updates daily and download them ahead (#10503)
+- `44c4c761a` run: pin simulators and devices to the top of the Run Destination chooser (#10468)
+- `f20a4c7d8` cpp: add an environment file to toolchains (#10460)
+- `0cfeae5b9` flutter: run one configuration on several devices at once (#10401)
+- `6eff4f76a` run: support .NET Executable launch profiles (#9988)
+- `303e44434` python-console: add a Clear Console action (#10317)
+- `a86bb273c` run: run named Pest architecture tests from the gutter and MCP (#10254)
+- `2be24615a` coverage: run PHPUnit and Pest with coverage (#10267)
+- `dbc773a95` debugger: show PHP exception filters before the first session (#10255)
+- `e67a32072` run: run and debug Android local unit tests with the selected variant's task (#9735)
+- `b616c0fef` run: Android App run configuration that builds, installs and launches on the chosen device (#9042)
+- `aa952d8c4` run: .NET counters and heap snapshots with dotnet-counters and dotnet-gcdump (#9499)
+- `124c72e0a` profiler: profile .NET projects' CPU usage with dotnet-trace (#8995)
+- `9db0c0377` tools: warn and show details when a missing language server is picked (#9918)
+- `3fd4c2190` run: parse ScalaTest, MUnit and junit-interface output from sbt (#9972)
+- `720af1b0e` run: run Makefile targets from the gutter (#9878)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `1b2810cd4` deployment: Sync with Local in the Remote Host tool window [partial on 12 Dec]
+- `8e8a3f397` deployment: start an SSH session in a Remote Host folder [missing on 12 Dec]
+- `ce4b2f965` deployment: compare a file with its deployed version [partial on 12 Dec]
+- `711c768d6` docker: push an image from the Services tool window [missing on 12 Dec]
+- `a69ff2499` services: select or clear every configuration in Add Service [missing on 12 Dec]
+- `72aa411d2` services: add aggregate 2x2 resource charts to Docker Compose Dashboard [missing #428 on 12 Dec]
+- `1eb91d4ce` services: add live 2x2 container resource charts to Docker Dashboard [partial #428 on 12 Dec]
+- `efd6d96ed` cmake: add Build &gt; CMake &gt; Install and a CMake Install configuration [missing #431 on 12 Dec]
+- `76cb012b9` cmake: use a Visual Studio toolchain's environment (vcvarsall) [missing on 12 Dec]
+- `73e1c483a` debug: limit .NET exception breakpoints to chosen exception types [missing · check scope on 12 Dec]
+- `0939ccea6` debugger: Execution point colour and the gutter arrow for CLion and Rider languages [partial on 12 Dec]
+- `5b9f0a19e` debugger: step through decompiled code of .NET assemblies without symbols [missing · check scope on 12 Dec]
+- `0524293da` debugger: step into external .NET code with symbols and Source Link [missing · check scope on 12 Dec]
+- `7dc5bdbc2` debugger: HotSwap in java-analyzer debug sessions [missing on 12 Dec]
+- `92c71837c` debugger: debug PHP in a Docker or Compose run target with Xdebug [missing · check scope on 12 Dec]
+- `d1c07306e` profiler: profile Python runs with yappi (threads, asyncio) [partial on 12 Dec]
+- `59397c484` profiler: profile Python allocations with memray [missing on 12 Dec]
+- `396a490ad` python: navigate and complete template names in Django's render calls [missing · check scope on 12 Dec]
+- `fc60719d4` python: move top-level functions, classes and variables to another module [missing on 12 Dec]
+- `e35ba7d80` python: Change Signature through rope [missing on 12 Dec]
+- `fa0783ab0` python: search in comments and strings when renaming a symbol [missing on 12 Dec]
+- `8d41da84d` run: offer the install item in the editor and editor tab menus [partial on 12 Dec]
+- `4e17de49d` run: import JetBrains run configurations from the IDEA projects inside the opened folder [partial #423 on 12 Dec]
+- `ef20de70d` run: debug Go on SSH, Docker and Compose run targets [partial on 12 Dec]
+- `25892c34e` run: choose how a Java configuration shortens its command line [partial on 12 Dec]
+- `62e796fbd` run: offer to open the Aspire Dashboard when an AppHost runs [missing · check scope on 12 Dec]
+- `57ed005e8` run: browse for Compose files and pick the service of a Compose run target [missing on 12 Dec]
+- `623b4eabf` run: list External Tools in the editor and Project view context menus [missing on 12 Dec]
+- `dee1fb344` run: warn about overlapping Compose host ports [missing on 12 Dec]
+- `3635cf1f6` run: override Compose ports and options per configuration [missing on 12 Dec]
+- `7454bfd03` run: make each configuration group collapsible in the chooser [missing on 12 Dec]
+- `95ac0a0c1` run: install dependencies from a package manifest's context menu [partial on 12 Dec]
+- `579ce3f73` run: choose the run device from plugin device providers [missing on 12 Dec]
+- `63ce54dc1` run: offer the debug adapters of language definitions in run configurations [partial on 12 Dec]
+- `9737adb66` run: open recent projects from Run Anything [missing on 12 Dec]
+- `e0ed6a0a3` run: add Rerun Automatically for test tabs [missing #422 on 12 Dec]
+- `3785b7558` run: Symfony server run configuration [missing · check scope on 12 Dec]
+- `911b7a6e9` rust: run the external linter on the fly [partial on 12 Dec]

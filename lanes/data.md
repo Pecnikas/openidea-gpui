@@ -1,0 +1,63 @@
+# Lane data
+
+## New upstream features (after 92a15c15c, newest first)
+- `c53afc760` database: drop selected tables and views together, views first (#12161)
+- `3e5f97b9c` database: drop multiple selected tables or views at once (#12111)
+- `10a005e83` http-client: syntax highlighting for JSON, XML and HTML responses (#12114)
+- `3b75be02a` http-client: choose environment file for nested scratch and project folders (#11865)
+- `a7ac55842` http-client: list Node.js routes in Endpoints (Express, Fastify, NestJS, Koa, Hono) (#11682)
+- `6947fb47f` database: table color mapping (heatmap) for data grids (#11711)
+- `9b21c8322` database: fill rows and cells with pending changes (#11740)
+- `06cc48215` database: highlight the current row in data grids (#11735)
+- `72812422a` database: Delete Rows button in the table editor toolbar (#11726)
+- `80472a7dd` spring: list RestTemplate, WebClient and RestClient callers in Find Clients (#11676)
+- `19b5f033e` xml: navigate from Java names in Spring and web.xml files (#11678)
+- `5f7efb8d5` http-client: validate JSON request bodies and infer Content-Type (#11532)
+- `71e38d58e` database: alternate row colors for data grids (#11582)
+- `469c642c3` database: choose the JDK home a custom JDBC driver runs on (#11500)
+- `d0a15131d` http-client: use the environment's host variable in generated requests (#11496)
+- `cc30ce1c8` database: start Export Data in the folder of the last export (#11507)
+- `bd7179f5d` database: offer to import a project's .idea/dataSources.xml when it opens (#11462)
+- `3e8c75d11` database: open a table at the column double-clicked in the Database view (#11439)
+- `499d5fdfd` database: run SQL script files directly from backend without loading into editor (#11327)
+- `ac4c463f2` database: SQL in C# string literals (#8636)
+- `30581848f` endpoints: index JAX-RS resources (#10969)
+- `9844748e3` http-client: support {{$random.integer(from, to)}} (#11156)
+- `dd9b46f9e` endpoints: Expand All and Collapse All in the Endpoints tool window (#11086)
+- `20f58632a` database: expand SQL projection stars into column lists (#10682)
+- `a640d4d84` database: table and column completion in Java annotation SQL (#10643)
+- `5a0ca488b` database: drag column names into the editor (#10695)
+- `3bc90f219` web: add setting to hide the editor browser popup (#10679)
+- `8a09945d9` database: resize the Record / Value / Aggregates panel with a drag handle (#10545)
+- `b9be26fea` web: web server sign-in, settings page and desktop start (#8341)
+- `d2d789b31` database: remember per-table WHERE filter and ORDER BY history (#10386)
+- `480ff43eb` database: add actions to focus the WHERE and ORDER BY fields (#10383)
+- `8b973126f` database: show a column's default value next to its type (#10379)
+- `0a74548ce` http-client: add Convert to cURL and Copy to Copy / Paste Special (#10344)
+- `1d17cad59` spring: add Actions for URL on request mapping paths (#10040)
+- `8b1465616` database: sign in to SQL Server with Windows credentials (#9886)
+- `c371f3623` http-client: import and run between .http files (#9871)
+- `53b478c30` http-client: run pre-request scripts before sending (#9869)
+- `30c478b39` database: let Go to Related Rows take a keyboard shortcut (#9984)
+- `5c8b88f76` database: show column mappings in INSERT statements (#8971)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `965083558` csv: drag column headers to reorder a CSV file's columns [missing #426 on 12 Dec]
+- `2c5c784f1` csv: add and delete rows and columns in a CSV file's Data view [missing #426 on 12 Dec]
+- `7002ae96f` csv: edit cells in a CSV file's Data view [missing #426 on 12 Dec]
+- `c8d96f5be` csv: open CSV files in the view last chosen in a CSV editor [missing #426 on 12 Dec]
+- `fcda619a9` database: show table sizes for PostgreSQL and MySQL [missing on 12 Dec]
+- `68d78dad0` database: configure SQL file dialects by path and pattern [missing on 12 Dec]
+- `7bae25484` database: support defaults in JDBC URL templates [missing on 12 Dec]
+- `16ef7ec3e` database: run a SQL script on every selected database [missing on 12 Dec]
+- `04c339dfe` database: go to the related rows of a table row [partial #432 on 12 Dec]
+- `95f904d17` database: move the Record / Value / Aggregates panel below the grid [missing on 12 Dec]
+- `0d3b00119` database: external TCP tunnels for every network database [partial on 12 Dec]
+- `630e56a26` endpoints: add an Endpoints tool window [partial on 12 Dec]
+- `d1925ada2` endpoints: list Spring routes a controller inherits from its interface [missing on 12 Dec]
+- `a26c8a9d2` http-client: turn the Spring request mapping gutter icons on or off [missing on 12 Dec]
+- `3b8e0791a` http-client: run response handlers and persist client.global [missing #427 on 12 Dec]
+- `ae03f79e7` http-client: list ASP.NET Core routes in Endpoints [missing · check scope on 12 Dec]
+- `3078674a8` http-client: Laravel and Symfony endpoints [missing · check scope on 12 Dec]
+- `db0cdccd6` sql: fold subqueries and the SELECT part of a statement [missing on 12 Dec]
+- `68a322eda` web: add built-in HTTP /api/file/&lt;path&gt;:&lt;line&gt; server [missing on 12 Dec]

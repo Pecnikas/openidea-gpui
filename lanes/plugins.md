@@ -1,0 +1,93 @@
+# Lane plugins
+
+## New upstream features (after 92a15c15c, newest first)
+- `c0266a61c` plugins: log where a slow plugin process call spent its time (#12235)
+- `5fac9baef` plugins: let decorations and inline labels set their font (API 1.26) (#11993)
+- `52f5a27fe` plugins: let plugins add script libraries to JS/TS projects without a config (API 1.26) (#12132)
+- `2152e6bf7` plugins: add an extension point for editor caret effects (#11752)
+- `11c28eace` plugins: carry changed paths in problems-changed-paths (API 1.26) (#11987)
+- `ec2300b5b` plugins: log where the time went when a plugin call times out (#12105)
+- `ae000e2af` plugins: expose custom editor outlines in Structure (#12051)
+- `b4b03a8c3` plugins: add git.log.context menu and selected commits context (API 1.26) (#12036)
+- `4b863e41b` plugins: place plugin settings under Languages & Frameworks or Tools (#11968)
+- `7018f09c7` plugins: keep background tasks alive across calls (#11940)
+- `7518254e0` plugins: support paginated remote search in native pickers (#11908)
+- `493d95245` plugins: let plugins provide the merge editor (mergeEditor, vcs.mark-resolved, API 1.26) (#11936)
+- `7ece7ba49` plugins: inline completion lists servers' and plugins' variants; several per plugin (API 1.26) (#11937)
+- `52549c379` plugins: suggest marketplace plugins by file extension (#11947)
+- `d4210e841` plugins: embed native change reviews in web tabs (#11842)
+- `4d96edc1d` plugins: let default wrapped customEditors take priority over built-in previews (#11893)
+- `4a025681d` plugins: support #settingKey focus/scroll in host::open_settings (#11898)
+- `54bec9981` plugins: ui.appearance() reports the window's light/dark appearance (API 1.26) (#11864)
+- `a2dc316f6` plugins: expose the remaining answer and interruption budgets (#10900)
+- `77a023cf9` plugins: send WebSocket text frames (net.websocket.send-text, API 1.26) (#11832)
+- `dbc3dda35` plugins: open a plugin review diff at a line (views.open-review-diff-at) (#11613)
+- `e2c28aefa` plugins: rendered documentation providers and a rendered doc context menu (#11561)
+- `87cf51365` plugins: draw inline labels at any position (API 1.25) (#11484)
+- `1b244cd2d` plugins: expose bidirectional HTTP Client environment API and event (#11336)
+- `3a9f91aa2` plugins: expose OS input-method state events in API 1.25 (#11042)
+- `2ad2ec84a` plugins: support plugin-managed document sessions (#11239)
+- `8b33b39ca` plugins: support optional submenus for Tools commands (#11169)
+- `145c8ad50` plugins: let change reviews reuse the editor preview tab for diffs (#10859)
+- `42eed7906` plugins: contribute language servers to existing languages (#10788)
+- `a94cf08b0` plugins: open a plugin diff at a line (views.open-file-diff-at) (#10773)
+- `27fc0c903` plugins: display plugin icon on info notifications (#10758)
+- `1f18d8476` plugins: support inline discussions in plugin diffs (#10618)
+- `1764050b9` plugins: reveal modeless dialogs from background events (#8475)
+- `26be98bb9` plugins: add the projectGenerators extension point (#9885)
+- `f8e74a247` plugins: let a plugin contribute Project Structure (#9995)
+- `612377101` plugins: let plugins refresh line markers in open editors (#10208)
+- `9ad221ca8` plugins: add native read-only change review views (#9620)
+- `d6f96c44f` plugins: match document indexers by file name (#9998)
+- `6ddd0cf5f` plugins: add run.refresh-configurations() for dynamic run configurations (#10189)
+- `dfc339db8` plugins: append documentation to mouse hovers asynchronously (#10339)
+- `911c07e1e` plugins: support per-project plugin enable/disable overrides (#10262)
+- `9d0b062e2` plugins: add layout = "tabs" bottom tab strip for custom editors (#10146)
+- `be93c6edc` plugins: numbered/text pill badges for web editor tabs (API 1.24) (#10101)
+- `c95a98e16` plugins: expose agent usage limits and change events in API 1.24 (#9928)
+- `4b62b2437` plugins: package SVG and leading raster icons for API 1.23 web tabs (#9950)
+- `945c7dd6d` plugins: add opt-in file drag-and-drop API to web views (#9877)
+- `dba2df08c` plugins: add split-left and beside-* web tab placements (#9694)
+- `0463fd72d` plugins: expose native control colours and sizes to web views and tabs (#9865)
+- `ec357db99` plugins: add byte range reads for large files (#9852)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `6a66e28ee` plugins: expand {{secret:&lt;name&gt;}} placeholders in UTF-8 HTTP request bodies [missing on 12 Dec]
+- `26286735d` plugins: add progress bar skins [missing on 12 Dec]
+- `15550dca9` plugins: fixed-port OAuth loopback and focus on callback [partial on 12 Dec]
+- `48443c2d0` plugins: add message dialogs [missing on 12 Dec]
+- `43ccdb062` plugins: keyed web editor tabs (&#91;&#91;contributes.webTabs&#93;&#93;, API 1.23) [missing on 12 Dec]
+- `05ece8a85` plugins: java-classes-redefined event after a Java HotSwap reload [missing on 12 Dec]
+- `9af52a2b8` plugins: Maven build model, goal runner and build-synced event (API 1.23) [missing on 12 Dec]
+- `fa681ff08` plugins: ui.pick-at shows a pick list anchored at a line (API 1.22) [missing on 12 Dec]
+- `23eef2f97` plugins: hidden plugin commands (API 1.22) [missing on 12 Dec]
+- `2aa242252` plugins: project-tree-expanded event for Project view folders (API 1.21) [missing on 12 Dec]
+- `3f74972f1` plugins: one-shot timers a plugin sets for itself (API 1.21) [missing on 12 Dec]
+- `83a3b1208` plugins: hover-card actions and a plugin agent-task API (1.21) [missing on 12 Dec]
+- `c13cb2bf2` plugins: add customEditor.toolbar menu above split/preview text editors [missing on 12 Dec]
+- `749c34df7` plugins: add views.set-badge API for plugin tool window badges [missing on 12 Dec]
+- `05a88394f` plugins: Project view panes and Git branch menu commands (API 1.21) [missing on 12 Dec]
+- `979d19d06` plugins: add database granular context menus and open-console/table APIs [missing on 12 Dec]
+- `ea3277955` plugins: add completion-resolve-provider for lazy completion details [missing on 12 Dec]
+- `42ba15665` plugins: add run.output events and console link rules [partial on 12 Dec]
+- `65e243f5f` plugins: add code.semantics read-only LSP queries [missing #433 on 12 Dec]
+- `3a956c72b` plugins: add rename-provider for cross-language rename [missing on 12 Dec]
+- `24b00c3db` plugins: expose resource when keys for projectView, editorTab, and openIn [missing on 12 Dec]
+- `bc019ace9` plugins: add database schema discovery and query execution APIs (API 1.21) [missing on 12 Dec]
+- `67c00a986` plugins: add clone sources to the Clone Repository dialog [missing on 12 Dec]
+- `4335cf46a` plugins: popup dialogs that close on a click outside (API 1.21) [missing on 12 Dec]
+- `5dd056545` plugins: tell plugins which editor lines are on screen (API 1.21) [missing on 12 Dec]
+- `34739e181` plugins: download several marketplace plugins at once [partial on 12 Dec]
+- `5bfdaf679` plugins: reload linked plugins when their files change [missing on 12 Dec]
+- `6f68b8659` plugins: make Ctrl+\ bindable in plugin keymaps; filter box for pick lists [missing on 12 Dec]
+- `f49782daa` plugins: add build.sdks and build.artifacts APIs (1.21) [missing on 12 Dec]
+- `69374c886` plugins: support icons and optional text for statusBar items [missing on 12 Dec]
+- `3f7a072fa` plugins: icon theme choices that switch pattern groups, shown as radio buttons [missing on 12 Dec]
+- `c9a2b6200` plugins: let icon theme users show file icons instead of code element icons [missing on 12 Dec]
+- `c1d552e57` plugins: radio, segmented, slider, color and checkbox-list controls for plugin settings [missing on 12 Dec]
+- `02d22fe65` plugins: show icon previews on icon theme settings pages [missing on 12 Dec]
+- `7f9a618ca` plugins: link an icon theme's settings page from the plugin details [missing on 12 Dec]
+- `839da450f` plugins: let icon themes name folders that have a role [missing on 12 Dec]
+- `b83c1a60c` plugins: run lifecycle events, run.stop, configuration upsert, Java debug attach, log tail tabs and console toolbar (API 1.21) [missing on 12 Dec]
+- `5ae211ecd` plugins: add syntax-aware editor decoration providers [missing on 12 Dec]
+- `7bfad25bb` plugins: run configuration types with a plugin-provided form [missing on 12 Dec]

@@ -1,0 +1,103 @@
+# Lane editor
+
+## New upstream features (after 92a15c15c, newest first)
+- `32ebf72c9` language: add CFML language support (.cfc, .cfm) (#12063)
+- `585454d8f` editor: delete files from the navigation bar (#12039)
+- `84b5183ee` markdown: add font zoom indicator with direct jump to Preview font size setting (#12032)
+- `d70cc6f2c` editor: jump directly to Editor > Font Size from Editor font zoom popup (#12031)
+- `4bc3702cc` lsp: semantic highlighting by visible range when a server can't send the whole file (#11963)
+- `28f85a3d8` color-scheme: add a JSON page with IntelliJ's JSON tokens (#11938)
+- `768e7849f` light-edit: trust a file opened on its own, then give it language servers and formatting (#11254)
+- `1494c5df6` languages: add Gleam as a built-in language (#11798)
+- `7982a337a` editor: show selected-text occurrences in the scrollbar overview (#11845)
+- `55f873ae1` editor: reformat a multi-line block on typing its closing brace (#11588)
+- `bc24eeba0` typescript: prefer the project's TypeScript by default in trusted projects (#11559)
+- `846e2316c` lsp: save each language server's stderr to a log file (#11435)
+- `c79491561` editor: show a Svelte component's usages from Code Vision (#11428)
+- `3da0f3128` editor: give Java and Kotlin type parameters their own default colour (#11454)
+- `90561abee` lsp: load typescript-svelte-plugin into vtsls in Svelte projects (#11406)
+- `21e49e83a` editor: fold and indent Svelte blocks (#11405)
+- `be319e2e9` theme: make the conversation width themeable (#11341)
+- `d9415ecbc` theme: make the conversation layout themeable (#11281)
+- `206171071` menu: list recent projects by name and branch, with the path only for a shared name (#11286)
+- `7da41a4a0` markdown: support dragging images to resize in Live Preview (#11270)
+- `10a361b2f` editor: run Reformat with <tool> and the lint fixes on the focused diff pane or preview (#11234)
+- `cad3ac5ab` editor: show CSS color preview as background (#11231)
+- `633392d1d` viewers: add Show Grid to the image viewer (#11207)
+- `6b6b42292` templates: add IDEA's regularExpression and string live template functions (#11186)
+- `92dc36e13` editor: Ctrl+drag duplicates from the press; cursor follows the drop (#11021)
+- `958a3317d` editor: Encode XML/HTML Special Characters action (#11154)
+- `dc4f0a315` editor: Use small font for labels in Editor Tabs settings (#11126)
+- `370e7c5fc` analysis: Show Diff for duplicate fragments in the Duplicates tool window (#11098)
+- `b9946bd42` analysis: Expand All / Collapse All in the Inspection Results toolbar (#11123)
+- `0e851f23e` lsp: update semantic tokens with deltas when the server supports them (#10819)
+- `629183787` lsp: warn when TypeScript server sees ancestor node_modules outside project (#10852)
+- `cf9cea39e` appearance: allow full-width project color in the main toolbar (#10749)
+- `3ce04ff6b` editor: let plugins switch the Windows input method (#10442)
+- `8e1daf8c1` editor: language= comments in Python, Go and Rust (#10720)
+- `01f704b49` editor: C# and Rust colours in the built-in colour schemes (#8634)
+- `b464b32ef` themes: let a theme bring its own background image (#10511)
+- `d37c18d5d` themes: let a theme declare glass surface defaults (#10502)
+- `a0b0c906c` appearance: add glass surfaces over the background image (#10354)
+- `1d7df1e39` templates: add custom postfix templates (#10461)
+- `9f25390db` templates: add C/C++ source and header file templates (#10434)
+- `07f28f168` editor: add a Svelte mode (#10257)
+- `cc2a82079` editor: highlight strings after a language= comment in Java and JS/TS (#10414)
+- `8a9f72d04` appearance: add Apply to scope for background image and support detached tool windows
+- `0d92b4912` editor: add Toggle Inlay Hints Globally action
+- `7c02c55b9` templates: add Vue Component built-in file template
+- `b8ffbd330` markdown: add strictly Markdown-compatible TipTap in-place WYSIWYG editing (#9868)
+- `7af61a6c9` lsp: support gopls enum, lazyEnum and file interactive inputs (#10134)
+- `930f8af5d` editor: grey unresolved Java type references until the import is added (#9978)
+- `aebd293b4` language: highlight Scala with tree-sitter (#9948)
+- `ed8798f43` templates: add Java and Kotlin live template abbreviations (#9860)
+- `a1b06decf` languages: add an optional JSP language server (#9809)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `561f53444` appearance: option to size project tabs to their names [missing on 12 Dec]
+- `a5473e896` color-preview: open a resolved variable's declaration from its gutter swatch [missing on 12 Dec]
+- `277464e93` color-preview: resolve var() usages and detect modern color syntaxes in the gutter [missing on 12 Dec]
+- `e4db75cd4` color-scheme: C# control flow keyword colour [missing · check scope on 12 Dec]
+- `55c978799` color-scheme: C# interface, enum, struct, type parameter and predefined type colours [missing · check scope on 12 Dec]
+- `ee7226fe0` editor: add Copy Path with Line Number to editor menus [partial on 12 Dec]
+- `170178be6` editor: Inheritors Code Vision: clickable implementation, inheritor and override counts [partial on 12 Dec]
+- `56fbd6eb1` editor: order completion by the nearest declaration [missing on 12 Dec]
+- `2e954ecec` editor: an Exported variable colour for JavaScript and TypeScript [missing on 12 Dec]
+- `1e0b3f137` editor: colour a fold's placeholder when a highlighted usage is inside it [missing on 12 Dec]
+- `3cde5efa6` editor: collapse code blocks from the closing-line gutter [missing on 12 Dec]
+- `bc5dba0d6` editor: add IDEA's statement-group step to Extend Selection [missing on 12 Dec]
+- `88aa13d03` editor: select an editor tab by its position [missing on 12 Dec]
+- `8e8d009cc` editor: Color Scheme attributes for Java reassigned locals and parameters [missing on 12 Dec]
+- `0df4bc228` editor: show Tailwind class colors as swatches before the class [missing · check scope on 12 Dec]
+- `a6e9c79c9` editor: fill indent levels under rainbow indent guides (opt-in) [missing on 12 Dec]
+- `3a31ec25a` editor: rearrange code from Reformat File and on save [missing on 12 Dec]
+- `d55f116ad` editor: style Java static, constant and final fields separately [missing on 12 Dec]
+- `7992063ef` editor: make inactive preprocessor dimming optional [missing on 12 Dec]
+- `f1876f126` editor: highlighting level of the current file's editor [missing on 12 Dec]
+- `16def0187` editor: Move Caret to Text Start/End actions [partial on 12 Dec]
+- `41f4e22b2` editor: Rearrange Code for TypeScript and JavaScript classes [missing on 12 Dec]
+- `e030e8fd3` format: reformat only the VCS changed text from Reformat File [missing #416 on 12 Dec]
+- `8a301dad8` markdown: record preview clicks in navigation history for Back/Forward [missing · check scope on 12 Dec]
+- `e670463b8` markdown: add configurable soft line breaks for preview [missing · check scope on 12 Dec]
+- `1ec3ce8a5` menu: run a context menu row by releasing the right button over it [missing on 12 Dec]
+- `32a1cbd6c` themes: offer theme plugins' editor colours as color schemes [missing on 12 Dec]
+- `16e160f5b` themes: let themes set the Git log's current-branch background [missing on 12 Dec]
+- `d7aaa5b74` viewers: add a context menu to the image viewer [missing on 12 Dec]
+- `60e414eed` viewers: open binary files in their associated application from the hex view [missing on 12 Dec]
+- `22e8244e2` viewers: play audio and video files in a media viewer [missing on 12 Dec]
+- `f001586fd` vim: support &lt;C-w&gt; window commands and split Ex commands [missing on 12 Dec]
+- `06acad9dd` vim: add :actionlist command and Action List dialog [missing on 12 Dec]
+- `3a43366bf` vim: map additional Git, split, recent projects, and refactor action IDs [missing on 12 Dec]
+- `a9bea584d` notebook: show how long each cell took to run [missing on 12 Dec]
+- `d61ffa543` notebook: run cells from the keyboard with Ctrl/Cmd+Enter and Shift+Enter [partial on 12 Dec]
+- `8a7219fa4` languages: add ArkTS [missing · check scope on 12 Dec]
+- `755630fa8` languages: highlight Unity ShaderLab and HLSL files [missing · check scope on 12 Dec]
+- `c08aaf8f7` languages: add markdown-oxide as a fallback Markdown language server [missing · check scope on 12 Dec]
+- `3277a2ab6` languages: add Assembly with the asm-lsp language server [missing · check scope on 12 Dec]
+- `587563d6c` languages: add WGSL with the wgsl-analyzer language server [missing · check scope on 12 Dec]
+- `f91dacad8` languages: Protocol Buffers text format [missing · check scope on 12 Dec]
+- `a10227e46` languages: shuck as the fallback language server for Shell Script [missing · check scope on 12 Dec]
+- `c6422f8c2` languages: indentation and quote rules in a language definition's &#91;editing&#93; [missing on 12 Dec]
+- `0ba39f732` languages: add Odin with OLS, its tree-sitter grammar and outline [missing · check scope on 12 Dec]
+- `5338a3400` languages: Jinja2 templates in Flask projects, with template name completion and navigation [partial · check scope on 12 Dec]
+- `65686e246` lsp: send a server the documents it registers a selector for [partial #424 on 12 Dec]

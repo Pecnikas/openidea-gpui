@@ -1,0 +1,77 @@
+# Lane jvm
+
+## New upstream features (after 92a15c15c, newest first)
+- `0ddf5a4b7` libraries: name the JDK by its vendor and show its version and home (#12102)
+- `49e9f0ceb` android-preview: interactive mode and animation preview (#11679)
+- `749fc1e61` android-preview: add resident Kotlin fast-compile daemon for Compose previews (#11887)
+- `3192efc49` android-preview: add ImageVector, drawable, and menu XML previews (#11881)
+- `49d4aa0ff` java: suggest static methods of unimported types in completion (#11884)
+- `ddb3822c8` android-preview: scan @Preview in Rust and cache preview resources (#11874)
+- `5d99be46a` scala: richer syntax and semantic highlighting (#11743)
+- `7aea29e3b` build: show each Gradle build's sync in a Sync tab of the Build window (#11721)
+- `b12771de5` gradle: report each linked build's sync as events (#11716)
+- `558ae1cf8` android-preview: add XML layout and Jetpack Compose static previews (#11402)
+- `7b946d6a4` dependencies: resolve version catalog aliases in the Gradle script scan (#11262)
+- `4f2cb0695` java: open packages from imports and navigate library classes opened from the project tree (#10987)
+- `b4141415d` java: browse external library classes and sources in the IDE (#10577)
+- `665c00892` build: configure the resident javac heap in Compiler settings (#10740)
+- `a59bab058` gradle: import builds linked in IntelliJ IDEA (#10967)
+- `c223dc3dd` maven: go from a <module> entry to the module's POM (#11214)
+- `6a4465b7a` hierarchy: add Scope filter to Hierarchy tool window (#10908)
+- `dcfb0ad44` maven: Open settings.xml action (#11120)
+- `14b8b7d63` maven: Jump to Source on a dependency in the Maven tool window (#11116)
+- `a0fd11fce` build: Show GroupId option in the Dependency Analyzer (#11108)
+- `600e8c989` hierarchy: Sort Alphabetically in the Hierarchy tool window (#11073)
+- `bfd54ade2` maven: Show Basic Phases Only option in the Maven tool window (#11070)
+- `f5a261c81` logcat: Soft-Wrap toggle on the Logcat toolbar (#11050)
+- `b4c73a647` build: Show Warnings toggle in the Build tool window (#11019)
+- `1d63f18f2` sdk: global SDK registry, per-project selection, and opt-in terminal SDKs (#10440)
+- `f649f045c` dependencies: follow Gradle repositories and local caches for catalog updates (#10756)
+- `4dbe887d8` build: additional javac parameters for Project Structure builds (#10760)
+- `f7cd0cfe3` android: attribute completion, color swatches, string hints and ViewBinding navigation (#10625)
+- `5d5e0a469` dependencies: inspect and update Gradle version catalogs (#10714)
+- `615255a5a` java: offer Project and Libraries usages when java-analyzer supports it (#10282)
+- `c450f4f7f` build-tools: show the output of a Maven, Gradle or sbt reload (#10504)
+- `24a8812da` android: navigate, find usages and complete Android resources (#10346)
+- `b81cedaa0` java: lambda gutter icons (#10032)
+- `efc7bf915` code-insight: add Show Bytecode for the Java class at the caret (#10277)
+- `f5eb4e5bc` code-insight: add Method Hierarchy view (#10273)
+- `626e87496` build: link sbt projects and an sbt settings page (#8952)
+- `0e1be77cc` android: show AAPT2, manifest, KSP/KAPT and R8 build errors in Problems (#9759)
+- `4aed3189f` android: debug Java and Kotlin apps on a device over ART JDWP (#9082)
+- `a4630cc73` build: expose sbt test tasks on the public model (#10177)
+- `fe773a70e` android: phones, running emulators and AVDs in the run device chooser (#9014)
+- `8902ab60c` logcat: package:mine filter that follows PID changes, and clickable stack frames (#8996)
+- `c45a70fcf` sdk: script MockHost IPC peers and match host grants (#10056)
+- `91505f8f2` gradle: list the tasks of the whole build under the root project (#10071)
+- `c64f5d807` build: carry sbt test tasks in the build model (#10000)
+- `5832199e0` java: recursive call gutter icons (#9926)
+- `00740904f` build: carry sbt configurations in the build model (#9986)
+- `d7e685469` android: recognise AGP modules and build variants, add a variant chooser and an Android SDK setting (#8974)
+- `2c675348d` maven: edit Spring Boot starters from pom.xml (#9864)
+- `8e245756c` maven: allow disabling automatic project discovery (#9843)
+- `389dee080` java: align JVM and Maven icons and add the Exception class template (#9831)
+- `4cd7e49ed` java: Spring event gutter icons between publishers and listeners (#9758)
+- `b172b67be` build-tools: resolve Gradle version catalogs by Gradle's rules and show coordinates on hover (#9761)
+- `fcdddb1b9` maven: add Add as Maven Project to a folder's context menu (#9802)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `bab4b16be` build: list sbt projects' resolved dependencies in the sbt tool window [missing · check scope on 12 Dec]
+- `361a7fbc2` build: offer Load sbt Changes above changed sbt build files [missing · check scope on 12 Dec]
+- `3785e6d02` build: import sbt-evaluated projects and roots on Reload [missing · check scope on 12 Dec]
+- `c28cdd97e` build: build sbt projects from Build Project [missing · check scope on 12 Dec]
+- `32242eaf5` build: honor Maven project.build.sourceEncoding [missing on 12 Dec]
+- `4237117f2` build: offer Load Maven Changes and Load Gradle Changes above an edited build file [missing on 12 Dec]
+- `5342358f7` java: go to a property key from a string literal or Spring placeholder [missing on 12 Dec]
+- `d89b0d9a8` java: go to a package from its segment in a package or import line [missing on 12 Dec]
+- `b6f063d15` java: highlight SQL in MyBatis &#64;Select, &#64;Insert, &#64;Update and &#64;Delete [missing on 12 Dec]
+- `6c7520f10` java: choose Move destinations in the client [missing on 12 Dec]
+- `c82714c26` java: fetch an advice's advised methods on click [missing on 12 Dec]
+- `2d11fd484` java: Spring AOP advice gutter icons [missing on 12 Dec]
+- `59f3994b6` java: use java-analyzer's move requests [missing on 12 Dec]
+- `c55ee61b7` java: integrate java-analyzer sourceOrigin and attachSources [missing on 12 Dec]
+- `853a0304e` java: use java-analyzer's hierarchy refactor requests [missing on 12 Dec]
+- `4fe11aacb` java: use java-analyzer's change signature requests [missing on 12 Dec]
+- `f75b1c0a0` java: copy string concatenation text to the clipboard [missing on 12 Dec]
+- `0f0e3e73e` java: use java-analyzer's extract interface requests [missing on 12 Dec]
+- `954180beb` java: Spring bean gutter icons between beans and injection points [missing on 12 Dec]

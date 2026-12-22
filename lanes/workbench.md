@@ -1,0 +1,97 @@
+# Lane workbench
+
+## New upstream features (after 92a15c15c, newest first)
+- `683f7986b` app: name a linked worktree's branch in the window title (#12059)
+- `025b5eadf` notifications: mute a notification for this project only (#12198)
+- `38b717118` perf: show host CPU, memory and disk in the System Resources widget (#11640)
+- `8553ad6c6` terminal: add font zoom indicator with direct jump to Terminal font settings (#12033)
+- `6dc44e764` settings: add Quick Lists under Appearance & Behavior and Keymap (#12003)
+- `e131500d8` platform: drag files out of WSL windows on Windows (#12000)
+- `635882459` ui: filter menus as you type (#11982)
+- `08b03f61b` app-icon: apply the custom icon to the Linux launcher entry (#12001)
+- `510739853` welcome: configurable recent projects limit (#11731)
+- `3cf76ffc4` search: list open agent session tabs in Recent Files (#11918)
+- `bfa0a093c` perf: attribute agent processes and expand child process breakdowns (#11681)
+- `c84b92e28` settings: show the custom app icon on the welcome screen and in About (#11838)
+- `3962e97ac` perf: add click-to-sort to process breakdown popovers (#11636)
+- `f02b6621c` cli: open files in a window of their own with --new-window (#11667)
+- `265fa03c5` window: keep Next / Previous Window on the current macOS desktop (#11563)
+- `2423fa115` search: list entries of library archives in Files with non-project items (#11683)
+- `66ca087bc` settings-sync: keep the settings in a folder of the Git repository (#11540)
+- `e156d090d` settings: use your own SVG as the app icon (#11249)
+- `546ca0ba8` workbench: change the icons of main toolbar entries (#11519)
+- `039d99e15` macos: add New Window and recent projects to the Dock menu (#11498)
+- `d5fed251d` macos: list the web processes as OpenIDEA Web Content in Activity Monitor (#11373)
+- `675ccd14d` windows: add manual and opt-in idle hibernation for inactive project tabs (#10593)
+- `a5cc7f648` windows: lazy-restore window group tabs as dormant on startup (#10592)
+- `b9db296cb` settings: apply external edits of .openidea/settings.toml without a reopen (#9991)
+- `bdb5cf882` terminal: name editor terminal tabs like Terminal tabs and let them be renamed (#11181)
+- `6cc280d57` problems: group a file's problems by inspection in the Problems tool window (#11168)
+- `d3b7eb709` bookmarks: Bookmark Open Tabs... saves the open tabs as a bookmark list (#11147)
+- `24cebb88f` usages: add Jump to Source to the Find Usages row context menu (#11138)
+- `2fe0ac737` macros: remove a recorded step in Edit Macros (#11101)
+- `31a922ed4` keymap: map IDEA's Duplicate, Join Lines, Toggle Case, Sort/Reverse Lines and font size action ids (#11093)
+- `99e1f295c` todo: Group By > Directory in the TODO tool window (#11085)
+- `5716a5820` bookmarks: Autoscroll to Source in the Bookmarks tool window (#11065)
+- `5eafa5b4b` usages: Autoscroll to Source in the Find Usages tool window (#11056)
+- `9fa04df3e` branding: restore the original OpenIDEA app icon
+- `651e7f5dc` project: add Show in Explorer and Copy Path to open project menu (#10815)
+- `6f121af09` todo: copy TODO items from a row context menu (#10318)
+- `31897d53b` project-structure: choose several JARs and folders for a library at once (#10768)
+- `d3bb27020` welcome: add Open All Projects in Group to the group menu (#10766)
+- `c1e291d44` toolwindows: add actions to toggle left, right and bottom tool windows (#10752)
+- `182cf3380` project-tree: offer Open In > OpenIDEA on native app folders (#10705)
+- `185eedbc6` search: wrap Find in Files previews with editor soft-wrap (#10674)
+- `a2bd80d7c` desktop: share SSH and P2P display names with paired phones (#10667)
+- `5119dd377` windows: add an optional Open with OpenIDEA entry to the Explorer context menu (#8717)
+- `6c1a64916` search: clear recent search history from the menu (#10404)
+- `0f2bfa9fa` terminal: copy working directory from context menu (#10398)
+- `9da10ff12` settings: note that WebKitGTK 2.54 on Wayland ignores Smooth scrolling (#10384)
+- `ab6bc5373` keymap: inherit Jump to Source shortcuts across views (#10057)
+- `ce2b2caa5` project-tree: pin parent folders while scrolling (#9975)
+- `315c94c81` settings: add bold underscored and dotted line effects to color schemes (#10046)
+- `b6dc7e6ad` terminal: list saved SSH connections in the new session menu (#9982)
+
+## Older features the epics listed as missing or partial on 12 December (many are done since: check first)
+- `7d4d0cb92` cli: print the build id on --version [missing on 12 Dec]
+- `ea22574e4` find: search the previewed file with Find from the Find in Files results [missing on 12 Dec]
+- `703c33a08` find: export results to a text file [missing on 12 Dec]
+- `43979c57d` index: pause and resume project indexing from Background Tasks [missing #419 on 12 Dec]
+- `9913f78b4` keymap: expose Reset Font Size actions to IDEA keymaps [missing on 12 Dec]
+- `007398997` keymap: add the IntelliJ IDEA Classic keymap for macOS [missing on 12 Dec]
+- `cf5493959` keymap: add Visual Studio and ReSharper keymap presets [missing on 12 Dec]
+- `5ec05b3ac` keymap: rebound caret keys also move lists, popups and text fields [missing on 12 Dec]
+- `242523aa8` nav: follow ${pageContext.request.contextPath}/… paths in JSP to the web content folder [missing · check scope on 12 Dec]
+- `1476d4489` navigation: show File Colors in navigation popups [missing on 12 Dec]
+- `23205dc34` navigation: show a folder or file's Project view menu on the navigation bar [missing on 12 Dec]
+- `1bf176841` project: support configurable file nesting in the default Project view [missing #418 on 12 Dec]
+- `c862a018a` project: share one project between every window that opens a folder, with one remote daemon per host [missing on 12 Dec]
+- `9b8661640` project: mark files as excluded from the project view [missing on 12 Dec]
+- `bb2376915` project: create modules and configure framework facets [missing on 12 Dec]
+- `33c05e971` project: show attached projects by the name Rename Project gave them [missing on 12 Dec]
+- `ee6f9f81a` project-tree: reveal kotlin-language-server temp files and C# csharp: assemblies [missing on 12 Dec]
+- `17a32e0c1` project-view: attach folders dropped on the Project view's blank area [missing on 12 Dec]
+- `c4894e8c5` projects: attach another folder of the current remote host from Open Project [missing on 12 Dec]
+- `978bcd6dd` roots: auto-exclude nested linked Git worktrees from indexing and search [missing on 12 Dec]
+- `9ff36eff5` search: quick docs and ⌘/Ctrl-click in the Find in Files preview [missing on 12 Dec]
+- `ee8fd849e` search: toggle breakpoints from the Find in Files preview [missing on 12 Dec]
+- `7668dc44d` search: filter to directories with a trailing slash [missing on 12 Dec]
+- `b32c04569` settings: fold live templates by language group [missing on 12 Dec]
+- `1eb8c51b6` settings: add WebDAV as a Settings Sync backend [missing #441 on 12 Dec]
+- `dc50eab6c` settings: rename the project from Project Structure [missing on 12 Dec]
+- `7c9fa1dc3` settings: show the effective Maven local repository from the Maven home and settings file [missing · check scope on 12 Dec]
+- `5633d76da` settings: Override File Type opens a list that filters as you type [missing on 12 Dec]
+- `07bb1f8e1` startup: log the workbench window's start-up milestones [missing on 12 Dec]
+- `6ce0305b4` terminal: show inline images printed by terminal programs [missing #434 on 12 Dec]
+- `77d2a07fb` toolwindows: optionally open a tool window in a different area from its stripe button [missing on 12 Dec]
+- `f834df84c` ui: show Dart files with the Dart logo, as Android Studio does [missing on 12 Dec]
+- `1877d8c1a` ui: let icon themes tell Spring YAML and properties config files apart [missing on 12 Dec]
+- `9c73f7d78` updates: choose the update channel (Stable / Nightly) [missing on 12 Dec]
+- `7ac05a6a3` usages: limit Find Usages to production or test sources [missing on 12 Dec]
+- `ad311ce0b` usages: Show Import Statements filter and an icon for Open in Find Tool Window [missing on 12 Dec]
+- `23bf839b6` welcome: offer New Workspace and Open Workspace on the Welcome screen [missing on 12 Dec]
+- `9e3077753` window: Select Next / Previous Tab cycle a focused tool window's tabs [missing on 12 Dec]
+- `d13f9b34c` windows: merge every opened project as a tab when Open project in is New tab [partial on 12 Dec]
+- `66dbe5b09` workbench: project window switchers in the tab row and sidebar [missing on 12 Dec]
+- `8899d27d4` workbench: support floating and independent tool windows [missing #420 on 12 Dec]
+- `d50b5c43c` workbench: add a Maximize Active View action for tool windows and split editors [partial on 12 Dec]
