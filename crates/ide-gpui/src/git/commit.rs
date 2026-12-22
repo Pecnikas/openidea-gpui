@@ -2066,7 +2066,7 @@ impl Render for CommitPanel {
     }
 }
 
-pub(super) fn tool(id: &'static str, name: &'static str, tip: &'static str, on: bool, cx: &App) -> Stateful<Div> {
+pub(crate) fn tool(id: &'static str, name: &'static str, tip: &'static str, on: bool, cx: &App) -> Stateful<Div> {
     let p = *theme::palette(cx);
     div()
         .id(id)

@@ -29,7 +29,9 @@ fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) 
     rig.trust();
     let ws = rig.ws.clone();
     // These have no commands.
-    let commands = !["syntax-decorations", "settings-controls", "settings-long"].iter().any(|f| fixture.ends_with(f));
+    let commands = !["syntax-decorations", "settings-controls", "settings-long", "change-review"]
+        .iter()
+        .any(|f| fixture.ends_with(f));
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures").join(fixture);
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.install_plugin(fixture, window, cx)));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
@@ -1351,4 +1353,224 @@ content = "{{name}} {{product}}"
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
     rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("shop"))));
     assert_eq!(std::fs::read_to_string(made.join("blade.txt")).unwrap(), "shop portal");
+}
+
+fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::change_review::ChangeReview> {
+    click(rig, "stripe-plugin.change-review.changes");
+    let panel = view_panel(rig, "plugin.change-review.changes");
+    let p = panel.clone();
+    rig.until("the changed files", |cx| {
+        p.read_with(cx, |p, cx| p.review().is_some_and(|r| r.read(cx).model().is_some()))
+    });
+    panel.read_with(&rig.cx, |p, _| p.review().cloned()).unwrap()
+}
+
+fn diff_sides(tab: &gpui_kit::Entity<ide_gpui::difftab::DiffTab>, cx: &gpui_kit::App) -> Option<(String, String)> {
+    tab.read(cx).sides().cloned()
+}
+
+fn editor_diff(rig: &Rig) -> Option<gpui_kit::Entity<ide_gpui::difftab::DiffTab>> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().filter(|(_, front)| *front).map(|(t, _)| t))
+}
+
+#[gpui_kit::test]
+fn a_plugins_changed_files_have_a_preview_and_open_as_diffs(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "change-review");
+    let review = review(&mut rig);
+    let r = review.clone();
+    let labels = |cx: &gpui_kit::VisualTestContext| r.read_with(cx, |r, _| r.labels());
+    assert_eq!(labels(&rig.cx), ["src", "  config.toml", "  notes.md"]);
+    let previews = |rig: &mut Rig, old: &'static str, new: &'static str| {
+        let r = review.clone();
+        rig.until(new, |cx| {
+            r.read_with(cx, |r, cx| {
+                r.preview().and_then(|t| diff_sides(t, cx)) == Some((old.to_owned(), new.to_owned()))
+            })
+        });
+    };
+    // Selecting shows the diff beneath, with the mouse and the keyboard.
+    click(&mut rig, "change-review-row-config");
+    previews(&mut rig, "timeout = 10\n", "timeout = 20\n");
+    rig.cx.simulate_keystrokes("down");
+    previews(&mut rig, "", "Release notes\n");
+    assert!(editor_diff(&rig).is_none(), "selecting leaves the editor alone");
+
+    // Enter opens it in the editor, a button of the plugin compares something else.
+    rig.cx.simulate_keystrokes("up");
+    previews(&mut rig, "timeout = 10\n", "timeout = 20\n");
+    rig.cx.simulate_keystrokes("enter");
+    let ws = rig.ws.clone();
+    rig.until("the diff in the editor", |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().is_some_and(|(t, _)| t.read(cx).sides().is_some()))
+    });
+    let tab = editor_diff(&rig).unwrap();
+    assert_eq!(tab.read_with(&rig.cx, |t, _| t.title().to_owned()), "config.toml");
+    click(&mut rig, "plugin-view-button-pair");
+    previews(&mut rig, "timeout = 10\n", "timeout = 30\n");
+    click(&mut rig, "plugin-view-button-pair");
+    previews(&mut rig, "timeout = 10\n", "timeout = 20\n");
+
+    // Select Opened File finds the row of the diff in front, also in a folded folder.
+    click(&mut rig, "change-review-row-notes");
+    click(&mut rig, "change-review-collapse-all");
+    rig.until("the folded folder", |cx| labels(cx) == ["src"]);
+    click(&mut rig, "change-review-locate");
+    rig.until("the opened file", |cx| r.read_with(cx, |r, _| r.selected() == Some("config")));
+    assert_eq!(labels(&rig.cx).len(), 3);
+
+    // View Options: without directories, without the preview.
+    click(&mut rig, "change-review-options");
+    click(&mut rig, "change-review-menu-0");
+    rig.until("the flat list", |cx| labels(cx) == ["config.toml", "notes.md"]);
+    click(&mut rig, "change-review-options");
+    click(&mut rig, "change-review-menu-1");
+    assert!(!review.read_with(&rig.cx, |r, _| r.previews() || r.preview().is_some()));
+}
+
+#[gpui_kit::test]
+fn a_review_in_the_editor_opens_the_diff_of_the_selected_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("change-review");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/change-review");
+    std::fs::create_dir_all(copy.join("dist")).unwrap();
+    std::fs::copy(fixture.join("dist/plugin.wasm"), copy.join("dist/plugin.wasm")).unwrap();
+    let manifest = std::fs::read_to_string(fixture.join("plugin.toml")).unwrap();
+    let manifest = manifest.replace("review = true", "review = true\nreviewInEditor = true");
+    std::fs::write(copy.join("plugin.toml"), manifest).unwrap();
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], copy.to_str().unwrap());
+    let review = review(&mut rig);
+    assert!(!review.read_with(&rig.cx, |r, _| r.previews()));
+    let shows = |rig: &mut Rig, new: &'static str| {
+        let ws = rig.ws.clone();
+        rig.until(new, |cx| {
+            ws.read_with(cx, |w, cx| {
+                let tab = w.editors().read(cx).diff_tab();
+                tab.and_then(|(t, _)| diff_sides(&t, cx)).is_some_and(|s| s.1 == new)
+            })
+        });
+    };
+    click(&mut rig, "change-review-row-config");
+    shows(&mut rig, "timeout = 20\n");
+    // The keys stay in the list.
+    rig.cx.simulate_keystrokes("down");
+    shows(&mut rig, "Release notes\n");
+    // With the preview on the editor is left alone.
+    click(&mut rig, "change-review-preview");
+    click(&mut rig, "change-review-row-config");
+    rig.until("the preview", |cx| review.read_with(cx, |r, _| r.preview().is_some()));
+    shows(&mut rig, "Release notes\n");
+}
+
+#[gpui_kit::test]
+fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+    use ide_gpui::difftab::DiffTab;
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "execution");
+    let ws = rig.ws.clone();
+    let open = |rig: &mut Rig, threads: usize| {
+        let run = RunCommand { plugin: "execution".into(), command: "review".into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        let find = |cx: &gpui_kit::VisualTestContext| {
+            ws.read_with(cx, |w, cx| {
+                let area = w.editors().read(cx);
+                area.extra(&area.front_view()?).and_then(|v| v.downcast::<DiffTab>().ok())
+            })
+        };
+        rig.until("the discussion", |cx| {
+            find(cx).is_some_and(|t| {
+                t.read_with(cx, |t, _| t.review().is_some_and(|r| r.threads().len() == threads) && t.has_changes())
+            })
+        });
+        find(&rig.cx).unwrap()
+    };
+    let write = |rig: &mut Rig, tab: &gpui_kit::Entity<DiffTab>, thread: Option<u64>, text: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let input = tab.read_with(&rig.cx, |t, _| t.review_input(thread)).expect("the field");
+        rig.cx.update(|window, cx| input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx)));
+    };
+    let post = |rig: &mut Rig, tab: &gpui_kit::Entity<DiffTab>, thread: Option<u64>| {
+        rig.cx.update(|window, cx| tab.update(cx, |t, cx| t.post_review(thread, window, cx)));
+        let t = tab.clone();
+        rig.until("the answer", |cx| t.read_with(cx, |t, _| !t.review().unwrap().is_posting()));
+        assert_eq!(tab.read_with(&rig.cx, |t, _| t.review().unwrap().error().map(str::to_owned)), None);
+    };
+
+    let tab = open(&mut rig, 0);
+    rig.cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            let at = DiffLinePosition::new(t.name().to_owned(), DiffSide::Modified, 2);
+            t.start_comment_from(1, at, cx)
+        })
+    });
+    write(&mut rig, &tab, None, "Why this?");
+    post(&mut rig, &tab, None);
+    let threads = tab.read_with(&rig.cx, |t, _| t.review().unwrap().threads().to_vec());
+    assert_eq!(
+        (threads.len(), threads[0].start, threads[0].line, threads[0].side),
+        (1, Some(1), Some(2), DiffSide::Modified)
+    );
+    write(&mut rig, &tab, Some(0), "Because.");
+    post(&mut rig, &tab, Some(0));
+    let bodies = |rig: &Rig| {
+        tab.read_with(&rig.cx, |t, _| {
+            t.review().unwrap().threads()[0].comments.iter().map(|c| c.body.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(bodies(&rig), ["Why this?", "Because."]);
+    click(&mut rig, "review-resolve-0");
+    let t = tab.clone();
+    rig.until("the resolved thread", |cx| t.read_with(cx, |t, _| t.review().unwrap().threads()[0].resolved));
+
+    // The same revision again is the same tab, what is being written in it included.
+    write(&mut rig, &tab, Some(0), "Not sent");
+    assert_eq!(open(&mut rig, 1), tab);
+    assert!(tab.read_with(&rig.cx, |t, cx| t.has_unsent_comment(cx)));
+
+    // Closing it asks first; then the plugin forgets the session, and a new tab shows what it stored.
+    let key = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).front_view()).unwrap();
+    let close = |rig: &mut Rig| {
+        let editors = ws.read_with(&rig.cx, |w, _| w.editors().clone());
+        rig.cx.update(|window, cx| editors.update(cx, |a, cx| a.close_extra_asking(&key, window, cx)));
+        rig.cx.run_until_parked();
+    };
+    close(&mut rig);
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    assert_eq!(
+        overlay.read_with(&rig.cx, |o, _| o.title().map(|t| t.to_string())).as_deref(),
+        Some("Discard the comment?")
+    );
+    assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_some()));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Discard", window, cx)));
+    rig.cx.run_until_parked();
+    assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_none()));
+    let weak = tab.downgrade();
+    drop((tab, t));
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(weak.upgrade().is_none());
+    open(&mut rig, 1);
+    let again = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).front_view()).unwrap();
+    assert_ne!(again, key, "the session of the closed tab is over");
+}
+
+#[gpui_kit::test]
+fn a_diff_opens_at_the_line_it_is_asked_for(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::DiffSide;
+    let mut rig = rig_with(cx, &[("a.txt", b"one")]);
+    let old: String = (1..=600).map(|i| format!("line {i}\n")).collect();
+    let new = old.replace("line 3\n", "changed\n");
+    let ws = rig.ws.clone();
+    let tab = rig.cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_texts_diff("a.txt".into(), (old, new), ("Before".into(), "After".into()), cx);
+            let tab = w.editors().read(cx).diff_tab().unwrap().0;
+            tab.update(cx, |t, cx| t.show_line(DiffSide::Modified, 400, cx));
+            tab
+        })
+    });
+    // The line is in a folded part, far below the first change.
+    rig.until("the line", |cx| {
+        let state = tab.read_with(cx, |t, _| t.state().clone());
+        state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == "line 400"))
+    });
 }

@@ -148,6 +148,9 @@ pub fn package_digest(dir: &Path, files: &[PathBuf]) -> IdeResult<String> {
 pub fn forwarded(event: &PluginEvent) -> bool {
     match event {
         PluginEvent::ExecuteCommand { id, .. } => return plugin_command(id),
+        PluginEvent::OpenReviewDiff { plugin_id, session, diff, path, review } => {
+            return valid_id(plugin_id) && super::diff_review::valid_forwarded_review(session, diff, path, review);
+        }
         PluginEvent::RunConfigurationsChanged { plugin_id, root } => {
             let valid_plugin =
                 !plugin_id.trim().is_empty() && plugin_id.len() <= 128 && !plugin_id.chars().any(char::is_control);
@@ -722,6 +725,40 @@ mod tests {
         ] {
             assert!(!forwarded(&execute(id)), "{id}");
         }
+    }
+
+    #[test]
+    fn forwarded_reviews_require_a_valid_session_and_snapshot() {
+        let mut event = PluginEvent::OpenReviewDiff {
+            plugin_id: "tools".into(),
+            session: uuid::Uuid::new_v4().to_string(),
+            diff: ide_plugin::FileDiff { right: Some("line".into()), ..Default::default() },
+            path: "src/main.rs".into(),
+            review: ide_plugin::DiffReview::default(),
+        };
+        assert!(forwarded(&event));
+        if let PluginEvent::OpenReviewDiff { session, .. } = &mut event {
+            *session = "../bad".into();
+        }
+        assert!(!forwarded(&event));
+        if let PluginEvent::OpenReviewDiff { session, review, .. } = &mut event {
+            *session = uuid::Uuid::new_v4().to_string();
+            review.threads.push(ide_plugin::ReviewThread {
+                id: "one".into(),
+                side: ide_plugin::ReviewSide::Left,
+                start: 0,
+                end: 0,
+                resolved: false,
+                can_reply: false,
+                can_resolve: false,
+                comments: vec![ide_plugin::ReviewComment {
+                    author: "Reviewer".into(),
+                    body: "text".into(),
+                    date: "Today".into(),
+                }],
+            });
+        }
+        assert!(!forwarded(&event), "the file has no left side");
     }
 
     #[test]

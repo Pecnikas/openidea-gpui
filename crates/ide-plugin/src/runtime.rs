@@ -403,8 +403,41 @@ pub trait HostApi: Send + Sync {
         cancel: &CancellationToken,
         timeout: Duration,
     ) -> Result<(), HostError>;
-    /// Opens a diff of two texts in the invoking window; a `None` side doesn't exist.
-    fn open_diff(&self, client: &str, diff: crate::FileDiff, file_name: Option<String>) -> Result<(), HostError>;
+    /// Register the session before presenting it as an activation reply or a standalone event.
+    /// A `standalone` review of a key, path and diff already open in `client` gets its session back.
+    fn register_diff_review(
+        &self,
+        client: &str,
+        diff: &crate::FileDiff,
+        key: String,
+        path: &str,
+        review: &crate::DiffReview,
+        standalone: bool,
+    ) -> Result<String, HostError>;
+    fn show_diff_review(
+        &self,
+        client: &str,
+        session: String,
+        diff: crate::FileDiff,
+        path: String,
+        review: crate::DiffReview,
+    );
+    fn close_diff_review(&self, client: &str, session: &str);
+    fn reply_diff_review(
+        &self,
+        client: &str,
+        request: &str,
+        reply: Result<crate::DiffReview, String>,
+    ) -> Result<(), HostError>;
+    /// Opens a diff of two texts in the invoking window; a `None` side doesn't exist. `at`
+    /// scrolls it to a line.
+    fn open_diff(
+        &self,
+        client: &str,
+        diff: crate::FileDiff,
+        file_name: Option<String>,
+        at: Option<crate::DiffPosition>,
+    ) -> Result<(), HostError>;
     /// Opens the native comparison of two commits in the invoking window.
     fn open_revision_comparison(
         &self,
@@ -868,6 +901,7 @@ impl PluginEngine {
         let engine = Engine::new(&config).map_err(|e| format!("wasm engine: {e}"))?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
+        review::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(|e| e.to_string())?;
         bindings::Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(|e| e.to_string())?;
         // Cranelift caches fuel in a JIT local across `new_epoch` yields and only
         // reloads `VMStoreContext::fuel_consumed` across host import calls, so
@@ -1095,6 +1129,7 @@ pub struct StoreData {
     pub(crate) granted: Vec<Capability>,
     pub(crate) subject: ide_extension::ledger::Subject,
     pub(crate) host: Arc<dyn HostApi>,
+    review_activation: Option<review::Activation>,
     pub(crate) invocation: Invocation,
     /// The running call is a command or an event.
     pub(crate) interactive: bool,
@@ -1228,7 +1263,10 @@ pub struct RuntimeSetup {
     pub limits: Limits,
 }
 
+pub mod review;
+
 pub struct Runtime {
+    reviews: review::Mounts,
     store: Store<StoreData>,
     exports: Exports,
     limits: Limits,
@@ -1247,6 +1285,7 @@ struct Exports {
     providers: Option<wit_prov::Guest>,
     indexer: Option<wit_index::Guest>,
     file_actions: Option<wit_fa::Guest>,
+    review: Option<review::provider::Guest>,
     views: Option<wit_view::Guest>,
     project_view: Option<wit_pvp::Guest>,
     semantic: Option<wit_sem::Guest>,
@@ -1303,6 +1342,10 @@ fn event_to_wit(e: WorkbenchEvent) -> wit_events::Event {
         }),
         WorkbenchEvent::ContentTabAction(value) => wit_events::Event::Other(wit_types::Extension {
             kind: "content-tab-action".into(),
+            data: serde_json::to_string(&value).unwrap(),
+        }),
+        WorkbenchEvent::DiffReviewAction(value) => wit_events::Event::Other(wit_types::Extension {
+            kind: "diff-review-action".into(),
             data: serde_json::to_string(&value).unwrap(),
         }),
         WorkbenchEvent::FileClosed(p) => wit_events::Event::Other(wit_types::Extension {
@@ -1400,6 +1443,7 @@ impl Runtime {
             granted: setup.granted,
             subject: setup.subject,
             host: setup.host,
+            review_activation: None,
             invocation: Invocation::default(),
             interactive: false,
             can_present: false,
@@ -1436,6 +1480,7 @@ impl Runtime {
         let index_indices = wit_index::GuestIndices::new(&pre).ok();
         let file_action_indices = wit_fa::GuestIndices::new(&pre).ok();
         let provider_indices = wit_prov::GuestIndices::new(&pre).ok();
+        let review_indices = review::provider::GuestIndices::new(&pre).ok();
         let view_indices = wit_view::GuestIndices::new(&pre).ok();
         let semantic_indices = wit_sem::GuestIndices::new(&pre).ok();
         let detail_indices = wit_detail::GuestIndices::new(&pre).ok();
@@ -1543,9 +1588,12 @@ impl Runtime {
             Some(indices) => Some(indices.load(&mut store, &instance).map_err(api_hint)?),
             None => None,
         };
+        let review = review_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
         Ok(Self {
+            reviews: Default::default(),
             store,
             exports: Exports {
+                review,
                 run_target_validation,
                 run_anything,
                 run_config_completion,

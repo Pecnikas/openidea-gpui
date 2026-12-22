@@ -3770,6 +3770,87 @@ fn conditional_and_grouped_views_need_api_1_3() {
 }
 
 #[test]
+fn change_review_binds_snapshots_and_activation_to_the_live_mount() {
+    use ide_plugin::review::{ReviewReply as Reply, ReviewRequest as Request, ReviewTarget};
+    let f = fixture(Limits::default());
+    let info = f.install(&sample("change-review"));
+    assert!(info.error.is_none(), "{:?}", info.error);
+    let call = |window: &str, id: &str, request| {
+        f.host.review("change-review", "changes", id.into(), request, f.host.review_window(window)?, f.project.clone())
+    };
+    let open = |window| {
+        let Reply::Mounted(id) = call(window, "", Request::Open).unwrap() else { panic!("missing mount") };
+        assert!(matches!(call(window, &id, Request::Render).unwrap(), Reply::Model(_)));
+        id
+    };
+    let a = open("main");
+    let b = open("second");
+    assert_ne!(a, b);
+    assert!(call("second", &a, Request::Render).is_err());
+    let pair = |n| ReviewTarget { row_key: "config".into(), comparison_key: format!("config:1-{n}") };
+    let preview = |window, id, n| {
+        let Reply::Diff(diff) = call(window, id, Request::Preview(pair(n))).unwrap() else { panic!("missing preview") };
+        assert_eq!(diff.right, Some(format!("timeout = {n}0\n")));
+        diff
+    };
+    preview("main", &a, 2);
+    for event in [
+        ide_plugin::ViewEvent::DeleteRows { rows: vec![0] },
+        ide_plugin::ViewEvent::Button { id: "undeclared".into() },
+        ide_plugin::ViewEvent::Activate { key: "config".into() },
+    ] {
+        assert!(call("main", &a, Request::Tree(event)).is_err());
+    }
+    call("main", &a, Request::Tree(ide_plugin::ViewEvent::Button { id: "pair".into() })).unwrap();
+    call("main", &a, Request::Render).unwrap();
+    assert!(call("main", &a, Request::Preview(pair(2))).is_err());
+    assert!(call("main", &a, Request::Activate(pair(2))).is_err());
+    assert!(call("main", &a, Request::Locate(pair(2).comparison_key)).is_err());
+    let current = preview("main", &a, 3);
+    let Reply::Opened { diff, .. } = call("main", &a, Request::Activate(pair(3))).unwrap() else {
+        panic!("missing Diff")
+    };
+    assert_eq!(diff, current);
+    preview("second", &b, 2);
+    call("main", &a, Request::Close).unwrap();
+    assert!(call("main", &a, Request::Activate(pair(3))).is_err());
+    preview("second", &b, 2);
+    f.host.forget_client("second");
+    assert!(call("second", &b, Request::Render).is_err());
+}
+
+#[test]
+fn change_review_rejects_queued_opens_after_teardown_and_rebinds_on_reload() {
+    use ide_plugin::review::{ReviewReply, ReviewRequest};
+    let f = fixture(Limits::default());
+    f.install(&sample("change-review"));
+    let window = || f.host.review_window("main").unwrap();
+    let open =
+        |scope| f.host.review("change-review", "changes", String::new(), ReviewRequest::Open, scope, f.project.clone());
+    let queued = window();
+    f.host.forget_client("main");
+    assert!(f.host.review_window("main").is_err());
+    f.host.reopen_client("main");
+    assert!(open(queued).is_err());
+    let queued = window();
+    f.host.project_closed(&f.project, "main");
+    assert!(open(queued).is_err());
+
+    let generation = || {
+        f.host.list(None).ui.into_iter().find(|c| c.plugin_id == "change-review" && c.key == "changes").unwrap().decl["reviewGeneration"].as_str().unwrap().to_owned()
+    };
+    let before = generation();
+    let ReviewReply::Mounted(old) = open(window()).unwrap() else { panic!("missing mount") };
+    assert_eq!(generation(), before);
+    f.host.reload("change-review").unwrap();
+    assert_ne!(generation(), before);
+    assert!(
+        f.host.review("change-review", "changes", old, ReviewRequest::Render, window(), f.project.clone()).is_err()
+    );
+    assert!(matches!(open(window()).unwrap(), ReviewReply::Mounted(_)));
+}
+
+#[test]
 fn grouped_views_fixture_renders_and_scopes_context_and_reveal() {
     let f = fixture(Limits::default());
     let info = f.install(&sample("grouped-views"));
@@ -8162,6 +8243,153 @@ fn api14_stage3_configurations_test_results_and_content_actions_use_real_exports
 }
 
 #[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_standalone_diff_keeps_the_plugin_alive_until_its_last_session_closes() {
+    let f = execution_fixture();
+    let open = |key| {
+        f.run("execution", "review", Some(key)).unwrap();
+        f.take_events()
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                PluginEvent::OpenReviewDiff { session, .. } => Some(session),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let first = open("revision-1");
+    let second = open("revision-2");
+    f.host.close_diff_review("main", &first);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    f.host.tick();
+    assert_eq!(f.host.instances(), 1);
+    f.host.close_diff_review("main", &second);
+    f.host.tick();
+    assert_eq!(f.host.instances(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_the_same_review_diff_again_reuses_its_session() {
+    use ide_plugin::{DiffReviewAction, ReviewSide};
+
+    let f = execution_fixture();
+    f.take_events();
+    let open = |arg| {
+        f.run("execution", "review", Some(arg)).unwrap();
+        f.take_events()
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                PluginEvent::OpenReviewDiff { session, review, .. } => Some((session, review.threads.len())),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (first, threads) = open("revision-1");
+    assert_eq!(threads, 0);
+    // The same key, path and diff: the same session, so the desktop reuses its tab.
+    assert_eq!(open("revision-1").0, first);
+    // A new revision, or a different diff under the same key, gets its own session.
+    let (other, _) = open("revision-2");
+    assert_ne!(other, first);
+    let (changed, _) = open("revision-1:first\nchanged");
+    assert!(changed != first && changed != other);
+
+    let host = &f.host;
+    let send = |session: String, action| async move {
+        let response = host.diff_review_action("main", &session, action);
+        tokio::pin!(response);
+        loop {
+            tokio::select! {
+                result = &mut response => break result.unwrap(),
+                _ = tokio::time::sleep(Duration::from_millis(10)) => {
+                    host.flush_events_at(Instant::now() + Duration::from_secs(3));
+                }
+            }
+        }
+    };
+    let comment = DiffReviewAction::Comment { side: ReviewSide::Left, start: 0, end: 0, body: "Why?".into() };
+    send(first.clone(), comment).await;
+    // Reopening carries the plugin's new threads, and the session accepts actions on them.
+    assert_eq!(open("revision-1"), (first.clone(), 1));
+    let resolved = send(first.clone(), DiffReviewAction::SetResolved { thread: "0".into(), resolved: true }).await;
+    assert!(resolved.threads[0].resolved);
+
+    // Once its tab is closed, the next open starts a new session.
+    f.host.close_diff_review("main", &first);
+    assert_ne!(open("revision-1").0, first);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_diff_routes_only_valid_actions_to_its_owner() {
+    use ide_plugin::{DiffReviewAction, ReviewSide};
+
+    let f = execution_fixture();
+    f.take_events();
+    f.run("execution", "review", None).unwrap();
+    let session = f
+        .take_events()
+        .into_iter()
+        .find_map(|(client, event)| {
+            let PluginEvent::OpenReviewDiff { plugin_id, session, path, review, .. } = event else { return None };
+            assert_eq!(client.as_deref(), Some("main"));
+            assert_eq!(plugin_id, "execution");
+            assert_eq!(path, "src/review.rs");
+            assert!(review.can_comment);
+            Some(session)
+        })
+        .unwrap();
+    let comment =
+        |end| DiffReviewAction::Comment { side: ReviewSide::Left, start: 0, end, body: "Check both lines".into() };
+    assert!(f.host.diff_review_action("other", &session, comment(1)).await.is_err());
+    assert!(f.host.diff_review_action("main", &session, comment(2)).await.is_err());
+    f.host.close_diff_review("other", &session);
+    let resolve = DiffReviewAction::SetResolved { thread: "0".into(), resolved: true };
+    assert!(f.host.diff_review_action("main", &session, resolve.clone()).await.is_err());
+
+    // Drive the same event queue as the desktop while waiting for the Wasm reply.
+    let send = |action| async {
+        let response = f.host.diff_review_action("main", &session, action);
+        tokio::pin!(response);
+        loop {
+            tokio::select! {
+                result = &mut response => break result.unwrap(),
+                _ = tokio::time::sleep(Duration::from_millis(10)) => {
+                    f.host.flush_events_at(Instant::now() + Duration::from_secs(3));
+                }
+            }
+        }
+    };
+    let created = send(comment(1)).await;
+    let t = &created.threads[0];
+    assert_eq!((t.side, t.start, t.end), (ReviewSide::Left, 0, 1));
+    assert_eq!(t.comments[0].body, "Check both lines");
+    let replied = send(DiffReviewAction::Reply { thread: "0".into(), body: "Done".into() }).await;
+    assert_eq!(replied.threads[0].comments[1].body, "Done");
+    assert!(send(resolve.clone()).await.threads[0].resolved);
+    assert!(f.host.diff_review_action("main", &session, resolve).await.is_err());
+    // Closing the tab cancels queued work before it reaches the plugin's persistent store.
+    let pending = f.host.diff_review_action("main", &session, comment(0));
+    tokio::pin!(pending);
+    tokio::select! {
+        biased;
+        result = &mut pending => panic!("action should be pending: {result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+    assert!(f.host.diff_review_action("main", &session, comment(0)).await.is_err());
+    f.host.close_diff_review("main", &session);
+    assert!(pending.await.is_err());
+    assert!(f.host.diff_review_action("main", &session, comment(0)).await.is_err());
+    assert!(f.host.wait_events(Duration::from_secs(3)));
+    f.run("execution", "review", None).unwrap();
+    assert!(
+        f.take_events()
+            .into_iter()
+            .any(|(_, e)| { matches!(e, PluginEvent::OpenReviewDiff { review, .. } if review.threads.len() == 1) })
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn a_plugin_command_opens_a_diff_in_its_window() {
     let f = execution_fixture();
@@ -8171,7 +8399,7 @@ fn a_plugin_command_opens_a_diff_in_its_window() {
     assert!(eventually(|| {
         f.events.lock().iter().any(|(client, event)| {
             client.as_deref() == Some("main")
-                && matches!(event, PluginEvent::OpenDiff { plugin_id, diff, file_name }
+                && matches!(event, PluginEvent::OpenDiff { plugin_id, diff, file_name, .. }
                     if plugin_id == "execution"
                         && diff.left.as_deref() == Some("before\n")
                         && diff.right.as_deref() == Some("after\n")

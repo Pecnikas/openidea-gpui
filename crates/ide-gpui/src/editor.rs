@@ -5524,6 +5524,20 @@ impl EditorArea {
 
     /// Closes an extra tab; a notebook with unsaved edits asks Save / Don't Save / Cancel first.
     pub fn close_extra_asking(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let diff = self.extra(key).and_then(|v| v.downcast::<DiffTab>().ok());
+        if diff.is_some_and(|d| d.read(cx).has_unsent_comment(cx)) {
+            let (area, key) = (cx.entity(), key.to_owned());
+            let prompt = Prompt {
+                title: crate::locale::text("Discard the comment?").into(),
+                body: "The text you wrote was not posted.".into(),
+                input: None,
+                choices: vec![
+                    Choice::new("Discard", move |_, _, cx| area.update(cx, |a, cx| a.close_extra(&key, cx))).danger(),
+                    Choice::cancel(),
+                ],
+            };
+            return self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
         let notebook = self.extra(key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
         let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
         let (area, area2, key, key2) = (cx.entity(), cx.entity(), key.to_owned(), key.to_owned());

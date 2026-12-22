@@ -298,31 +298,47 @@ impl Workspace {
             let (name, title) = (view.read(cx).file_name.clone(), view.read(cx).title.clone());
             view.update(cx, |v, cx| v.reply(request, reply, window, cx));
             if let Some(diff) = &reply.diff {
-                self.plugin_diff(
-                    name.unwrap_or_else(|| title.clone()),
-                    (Some(diff.left.clone()), Some(diff.right.clone())),
-                    (diff.left_label.clone(), diff.right_label.clone()),
-                    cx,
-                );
+                let shown = ide_plugin::FileDiff {
+                    left: Some(diff.left.clone()),
+                    right: Some(diff.right.clone()),
+                    left_label: diff.left_label.clone(),
+                    right_label: diff.right_label.clone(),
+                    title: None,
+                };
+                self.plugin_diff(&shown, &name.unwrap_or_else(|| title.clone()), None, cx);
             }
             return;
         }
     }
 
-    /// A plugin's two texts in the diff viewer; `name` picks the highlighting and is no file of the disk.
+    /// A plugin's two texts in the diff viewer, scrolled to `at`; `name` picks the highlighting and is no file of the
+    /// disk.
     pub(super) fn plugin_diff(
         &mut self,
-        name: String,
-        (left, right): (Option<String>, Option<String>),
-        (left_label, right_label): (Option<String>, Option<String>),
+        diff: &ide_plugin::FileDiff,
+        name: &str,
+        at: Option<ide_plugin::DiffPosition>,
         cx: &mut Context<Self>,
-    ) {
-        let base = name.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or("diff").to_owned();
-        let names = (
-            left_label.unwrap_or_else(|| crate::locale::text("Before").into()),
-            right_label.unwrap_or_else(|| crate::locale::text("After").into()),
-        );
-        let sides = (left.unwrap_or_default(), right.unwrap_or_default());
-        self.open_texts_diff(PathBuf::from(base), sides, names, cx);
+    ) -> Entity<crate::difftab::DiffTab> {
+        let (base, sides, names) = diff_parts(diff, name);
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::texts(git, weak, PathBuf::from(base), sides, names, cx));
+        self.editors().clone().update(cx, |a, cx| a.open_diff(tab.clone(), cx));
+        if let Some(at) = at {
+            let side = super::change_review::side(at.side);
+            tab.update(cx, |t, cx| t.show_line(side, at.line as usize + 1, cx));
+        }
+        tab
     }
+}
+
+/// The file name, the two texts and the names of the sides the diff viewer shows for a plugin's diff.
+pub(super) fn diff_parts(diff: &ide_plugin::FileDiff, name: &str) -> (String, (String, String), (String, String)) {
+    let base = name.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or("diff").to_owned();
+    let names = (
+        diff.left_label.clone().unwrap_or_else(|| crate::locale::text("Before").into()),
+        diff.right_label.clone().unwrap_or_else(|| crate::locale::text("After").into()),
+    );
+    let sides = (diff.left.clone().unwrap_or_default(), diff.right.clone().unwrap_or_default());
+    (base, sides, names)
 }

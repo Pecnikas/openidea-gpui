@@ -118,7 +118,7 @@ fn the_sdk_mock_grants_every_capability_without_a_value() {
 
 #[test]
 fn the_version_check_runs_compatible_components_and_explains_the_rest() {
-    let host = v("1.24.0");
+    let host = host_api();
     for ok in [
         "1.0.0",
         "1.3.0",

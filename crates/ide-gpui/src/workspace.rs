@@ -491,6 +491,8 @@ pub struct Workspace {
     /// Tools whose stripe button stays; the others are under More Tool Windows until opened.
     pinned: std::collections::HashSet<ToolId>,
     plugin_tools: Vec<ToolId>,
+    /// The ids of the threads of a plugin's review diff, by its session.
+    pub(crate) review_ids: HashMap<String, std::rc::Rc<std::cell::RefCell<Vec<String>>>>,
     pub(crate) plugin_panels: HashMap<String, Entity<crate::plugins::view::PluginViewPanel>>,
     pub(crate) view_badges: HashMap<(String, String), String>,
     /// The plugins' tool windows whose stripe button was hidden, and those of the left, its lower half, the bottom and
@@ -1378,6 +1380,7 @@ impl Workspace {
             bookmarks: bookmarks.clone(),
             pinned: ToolId::PINNED.into_iter().collect(),
             plugin_tools: Vec::new(),
+            review_ids: HashMap::new(),
             plugin_panels: HashMap::new(),
             view_badges: HashMap::new(),
             hidden_tools: Default::default(),

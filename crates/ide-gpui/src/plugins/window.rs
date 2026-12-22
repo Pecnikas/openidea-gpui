@@ -251,11 +251,13 @@ impl Workspace {
             PluginEvent::ContentTabReply { plugin_id, request_id, reply } => {
                 self.plugin_content_reply(plugin_id, request_id, reply, window, cx)
             }
-            PluginEvent::OpenDiff { plugin_id, diff, file_name } => {
+            PluginEvent::OpenDiff { plugin_id, diff, file_name, at } => {
                 let name =
                     file_name.clone().or_else(|| diff.title.clone()).unwrap_or_else(|| ui::plugin_name(plugin_id, cx));
-                let labels = (diff.left_label.clone(), diff.right_label.clone());
-                self.plugin_diff(name, (diff.left.clone(), diff.right.clone()), labels, cx);
+                self.plugin_diff(diff, &name, *at, cx);
+            }
+            PluginEvent::OpenReviewDiff { session, diff, path, review, .. } => {
+                self.plugin_discussion(session, diff, path, review, cx);
             }
             PluginEvent::OpenDatabaseConsole { source_id, sql, .. } => {
                 self.plugin_database(source_id.clone(), DatabaseTarget::Console { sql: sql.clone() }, window, cx)
