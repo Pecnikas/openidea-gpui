@@ -143,7 +143,8 @@ fn console_on(rig: &mut common::Rig, panel: &Entity<DatabasePanel>) -> Entity<Co
     let file = rig.project().join("app.db");
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.add_sqlite(file, cx)));
     let p = panel.clone();
-    rig.until("the connection", |cx| p.read_with(cx, |p, _| !p.connected.is_empty()));
+    // Connected and listed by two answers, in either order.
+    rig.until("the connection", |cx| p.read_with(cx, |p, _| !p.connected.is_empty() && !p.sources.is_empty()));
     let id = panel.read_with(&rig.cx, |p, _| p.sources[0].id.clone());
     click(rig, "db-console", 1);
     rig.ws
@@ -979,7 +980,8 @@ fn sql_folds_statements_and_their_subqueries(cx: &mut TestAppContext) {
         view.map(|v| v.read_with(cx, |v, cx| v.state.read(cx).fold_candidates().iter().map(|f| f.start_line).collect()))
             .unwrap_or_default()
     };
-    rig.until("the folds", |cx| !starts(cx).is_empty());
+    // A parse over its two milliseconds goes on in the background after a timer.
+    rig.until_clocked("the folds", |cx| !starts(cx).is_empty());
     let starts = starts(&mut rig.cx);
     // The parentheses of `IN (`, and the INSERT with its SELECT.
     assert!(starts.contains(&2) && starts.contains(&7), "{starts:?}");

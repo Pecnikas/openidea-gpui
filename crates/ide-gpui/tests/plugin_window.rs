@@ -315,7 +315,11 @@ fn a_plugin_hears_what_happens_in_the_window(cx: &mut TestAppContext) {
     let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selections(&[(5..5, false)], cx)));
-    rig.settle(std::time::Duration::from_millis(900));
+    // By the clock: on a slow machine `settle` moves it by less than its span.
+    for _ in 0..10 {
+        rig.settle(std::time::Duration::from_millis(50));
+        rig.cx.executor().advance_clock(std::time::Duration::from_millis(100));
+    }
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x", window, cx)));
     rig.settle(std::time::Duration::from_millis(300));
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.save(cx)));
@@ -634,6 +638,8 @@ fn a_view_of_a_plugin_is_a_tool_window(cx: &mut TestAppContext) {
     press(&mut rig, "plugin-view-row-group:1", MouseButton::Right);
     assert!(rig.cx.debug_bounds("plugin-view-menu-100").is_none(), "nothing for a group");
     press(&mut rig, "plugin-view-row-leaf:2", MouseButton::Right);
+    // The view tells what is selected on its own: a command run at once can be answered before it.
+    expect(&mut rig, r#"outline Select("leaf:2")"#);
     click(&mut rig, "plugin-view-menu-100");
     expect(&mut rig, "about: leaf:2");
     click(&mut rig, "plugin-view-button-reset");
@@ -1081,10 +1087,15 @@ fn a_plugin_reads_reloads_and_runs_the_maven_build(cx: &mut TestAppContext) {
 
     let runs = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     maven_says(&mut rig, "save", Some("app/pom.xml"), "saved");
-    let saved = runs.read_with(&rig.cx, |r, _| {
-        r.configs().iter().find(|c| !c.detected && c.name == "Validate from the plugin").cloned()
+    // The window hears of the saved configuration on its own.
+    let mut saved = None;
+    rig.until("the configuration", |cx| {
+        saved = runs.read_with(cx, |r, _| {
+            r.configs().iter().find(|c| !c.detected && c.name == "Validate from the plugin").cloned()
+        });
+        saved.is_some()
     });
-    let saved = saved.expect("the configuration");
+    let saved = saved.unwrap();
     assert_eq!((saved.kind.as_str(), saved.args.as_slice()), ("maven", ["validate".to_owned()].as_slice()));
     assert_eq!(saved.cwd.unwrap().0, rig.project().join("app"));
 
