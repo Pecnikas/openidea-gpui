@@ -579,6 +579,7 @@ pub(crate) fn create_with_owner(
 }
 
 /// The `after` steps and the Git repository, in the project's final folder.
+#[allow(clippy::too_many_arguments)]
 fn finish(
     def: &Def,
     owner: Option<&str>,

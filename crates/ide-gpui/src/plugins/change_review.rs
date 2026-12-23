@@ -11,6 +11,7 @@ use crate::git::commit::tool;
 use crate::icons;
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
+use futures::future::Either;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::DiffSide;
@@ -135,7 +136,7 @@ impl Workspace {
             cx.spawn(async move |cx| {
                 let review = task.await?;
                 tab.update(cx, |t, cx| {
-                    let list = threads(&review, &t.name().to_owned(), &mut ids.borrow_mut());
+                    let list = threads(&review, t.name(), &mut ids.borrow_mut());
                     t.set_review_threads(list, cx);
                     t.set_can_comment(review.can_comment, cx);
                 })
@@ -316,14 +317,14 @@ impl ChangeReview {
         let gone = |_| IdeError::cancelled();
         let open = this
             .update(cx, |this, cx| match &this.mount {
-                Mounted::Yes(mount) => Ok(Some(mount.clone())),
-                Mounted::Fallback => Ok(None),
-                Mounted::No => Err(this.call(String::new(), ReviewRequest::Open, cx)),
+                Mounted::Yes(mount) => Either::Left(Some(mount.clone())),
+                Mounted::Fallback => Either::Left(None),
+                Mounted::No => Either::Right(this.call(String::new(), ReviewRequest::Open, cx)),
             })
             .map_err(gone)?;
         let open = match open {
-            Ok(known) => return Ok(known),
-            Err(open) => open,
+            Either::Left(known) => return Ok(known),
+            Either::Right(open) => open,
         };
         let mount = match open.await? {
             ReviewReply::Mounted(mount) => Some(mount),
