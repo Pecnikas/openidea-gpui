@@ -90,7 +90,7 @@ fn a_finished_run_shows_where_the_cpu_went() {
     assert!(!main.starts_with("Process"), "{main}");
 }
 
-/// Runs the program for 4 s, ends it with `stop` and returns the profile. `watch` takes the
+/// Runs the program for 4 s once it is traced, ends it with `stop` and returns the profile. `watch` takes the
 /// just-started tracer (as a run does, for a Windows job); a run still alive a minute later is
 /// killed before the test fails.
 fn stopped_with<W>(
@@ -104,6 +104,18 @@ fn stopped_with<W>(
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().unwrap();
     let watched = watch(&child);
+    let ProfileSpec::Speedscope { file, .. } = &spec else { panic!("{spec:?}") };
+    let trace = PathBuf::from(file.to_string_lossy().replace(".speedscope.json", ".nettrace"));
+    // The tracer and the program can take seconds to start; until then there is nothing to keep.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !std::fs::metadata(&trace).is_ok_and(|m| m.len() > 0) {
+        if std::time::Instant::now() > deadline {
+            kill(child.id());
+            child.wait().unwrap();
+            panic!("no samples in {}", trace.display());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     std::thread::sleep(std::time::Duration::from_secs(4));
     assert!(stop(watched));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
