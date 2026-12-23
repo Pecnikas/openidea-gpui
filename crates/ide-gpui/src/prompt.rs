@@ -65,7 +65,7 @@ const STICKY_MS: u64 = 5 * 60 * 1000;
 const MAX_BALLOONS: usize = 3;
 const MAX_LOG: usize = 200;
 
-type NoticeAction = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type NoticeAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A notification as the log keeps it; the balloon on screen is the same entry until its time runs out.
 pub struct Entry {
@@ -593,7 +593,9 @@ impl Render for Overlay {
         };
         let buttons = prompt.choices.iter().enumerate().map(|(i, c)| {
             let label = c.label;
-            let mut b = Button::new(("choice", i)).label(crate::locale::text(label));
+            let mut b = Button::new(("choice", i))
+                .debug_selector(move || format!("prompt-choice-{i}"))
+                .label(crate::locale::text(label));
             if c.primary {
                 b = b.primary();
             }

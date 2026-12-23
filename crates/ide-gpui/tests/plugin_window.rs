@@ -1582,3 +1582,53 @@ fn a_diff_opens_at_the_line_it_is_asked_for(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.show_line(DiffSide::Original, 9000, cx)));
     shows(&mut rig, "line 600");
 }
+
+/// A plugin's balloon has the buttons it asks for, and each runs its command with its argument.
+#[gpui_kit::test]
+fn the_buttons_of_a_plugins_notification_run_its_commands(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "jobs");
+    let ws = rig.ws.clone();
+    let run = RunCommand { plugin: "jobs".into(), command: "notify-actions".into(), ..RunCommand::default() };
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    let of = |o: &ide_gpui::prompt::Overlay| {
+        let entry = o.log().iter().find(|e| e.text.starts_with("Choose an action"))?;
+        Some((entry.id, entry.actions.iter().map(|a| a.0).collect::<Vec<_>>()))
+    };
+    rig.until("the balloon", |cx| o.read_with(cx, |o, _| of(o).is_some()));
+    let (id, labels) = overlay.read_with(&rig.cx, |o, _| of(o)).unwrap();
+    assert_eq!(labels, ["Action 1", "Action 2", "Action 3"]);
+    let press = rig.cx.update(|_, cx| overlay.update(cx, |o, _| o.take_action(id, 1))).unwrap();
+    rig.cx.update(|window, cx| press(window, cx));
+    rig.until("what the command sets", |cx| {
+        cx.read(|cx| {
+            let facts = ide_gpui::plugins::ui::facts(ws.read(cx).backend(), cx);
+            facts.iter().any(|(k, v)| k.ends_with("notification-action") && v.to_string().contains('2'))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn an_entry_of_the_editor_menu_can_ask_for_a_kind_of_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let menu =
+        "\n[[contributes.menus]]\nmenu = \"editor.context\"\ncommand = \"where\"\nwhen = \"resourceExtname == .txt\"\n";
+    let plugin = extended_window_ui(dir.path(), menu);
+    let mut rig = with_plugin(cx, &[("a.txt", b"one"), ("b.md", b"two")], plugin.to_str().unwrap());
+    let ws = rig.ws.clone();
+    // One entry of the plugin is in every file.
+    for (file, wanted) in [("a.txt", 2), ("b.md", 1)] {
+        let path = rig.project().join(file);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
+        });
+        let mut actions = Vec::new();
+        rig.cx.read(|cx| {
+            let view = ws.read(cx).active_editor(cx).unwrap();
+            ide_gpui::ctxmenu::plugin_rows(view.read(cx), false, &mut actions, cx);
+        });
+        assert_eq!(actions.len(), wanted, "{file}");
+    }
+}

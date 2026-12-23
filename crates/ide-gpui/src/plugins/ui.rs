@@ -10,9 +10,9 @@ use ide_extension::UiContribution;
 use ide_host::plugins::ui_points::KEYMAPS;
 use ide_host::plugins::{PluginInfo, PluginStatus, PluginsSnapshot};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Runs a plugin's command with what a menu says it is about.
 #[derive(Clone, Debug, Default, PartialEq, Action, serde::Serialize, serde::Deserialize, Eq)]
@@ -500,6 +500,19 @@ pub fn icon(
 /// Whether a command is offered in this window: not hidden, and its `when` holds.
 pub fn offered(command: &super::PluginCommand, facts: &Facts) -> bool {
     !command.decl.hidden && when::holds(command.decl.when.as_deref(), facts)
+}
+
+/// The one copy of a label a plugin gives a button of a notification, which are otherwise the app's own. A plugin
+/// has only so many of them.
+pub(super) fn label(text: &str) -> &'static str {
+    static ALL: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut all = ALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = all.get(text) {
+        return known;
+    }
+    let label: &'static str = Box::leak(text.into());
+    all.insert(label);
+    label
 }
 
 /// Adds the plugins' entries of `kind` (`projectView.context`, `editorTab.context`) for `paths` to a context menu, and

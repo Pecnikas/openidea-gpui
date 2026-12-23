@@ -200,10 +200,24 @@ impl Workspace {
                 crate::plugins::apply_theme(theme.as_ref(), cx);
                 cx.refresh_windows();
             }
-            PluginEvent::Notification { level, title, body, .. } => {
+            PluginEvent::Notification { plugin_id, level, title, body, actions } => {
                 let level = super::prompts::level(*level);
                 let text = if body.is_empty() { title.clone() } else { format!("{title}: {body}") };
-                self.notify(level, text, cx);
+                let buttons = actions.iter().map(|a| {
+                    let run = ui::RunCommand {
+                        plugin: plugin_id.clone(),
+                        command: a.command.clone(),
+                        arg: a.argument.clone(),
+                        ..ui::RunCommand::default()
+                    };
+                    let ws = cx.weak_entity();
+                    let press = move |_: &mut Window, cx: &mut App| {
+                        ws.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();
+                    };
+                    (ui::label(&a.label), std::rc::Rc::new(press) as crate::prompt::NoticeAction)
+                });
+                let buttons = buttons.collect();
+                self.overlay().update(cx, |o, cx| o.notify_with(level, text, buttons, cx));
             }
             PluginEvent::CopyToClipboard { text, .. } => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
             PluginEvent::OpenUrl { url, .. } if url.starts_with("https://") || url.starts_with("http://") => {
