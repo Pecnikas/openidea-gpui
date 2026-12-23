@@ -9,6 +9,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// The Maven tests share `~/.m2`: on Windows, Maven can read a POM that another Maven is still downloading.
+static MAVEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -22,6 +25,7 @@ async fn pom_launch_uses_dependency_classpath_without_a_java_project() {
         eprintln!("skipped: needs JAVA_HOME and mvn");
         return;
     }
+    let _maven = MAVEN.lock().await;
     for (jdtls, delegate) in [(false, false), (true, false), (true, true)] {
         let temp = tempfile::tempdir().unwrap();
         let base = dunce::canonicalize(temp.path()).unwrap();
@@ -128,6 +132,7 @@ async fn maven_launch_compiles_with_the_ides_java_build() {
         eprintln!("skipped: needs JAVA_HOME and mvn");
         return;
     }
+    let _maven = MAVEN.lock().await;
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
@@ -223,6 +228,7 @@ async fn maven_launch_runs_process_classes_and_reuses_an_unchanged_build() {
         eprintln!("skipped: needs JAVA_HOME and mvn");
         return;
     }
+    let _maven = MAVEN.lock().await;
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
