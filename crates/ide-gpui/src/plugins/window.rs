@@ -233,6 +233,15 @@ impl Workspace {
             PluginEvent::PromptRequested { prompt_id, prompt, .. } => {
                 self.ask_plugin_prompt(prompt_id.clone(), prompt.clone(), window, cx);
             }
+            PluginEvent::CommitRequested { request_id, request, .. } => {
+                self.answer_plugin_commit(request_id, request, window, cx)
+            }
+            PluginEvent::RevealOutput { plugin_id, channel, text } => {
+                self.reveal_plugin_output(plugin_id, channel, text, window, cx)
+            }
+            PluginEvent::OutputChanged { plugin_id, channel, text: Some(text) } => {
+                self.plugin_output_changed(plugin_id, channel, text, window, cx)
+            }
             PluginEvent::PromptClosed { prompt_id } => self.close_plugin_prompt(prompt_id, window, cx),
             PluginEvent::PromptWaiting { .. } => window.activate_window(),
             PluginEvent::ContextChanged { .. } => {

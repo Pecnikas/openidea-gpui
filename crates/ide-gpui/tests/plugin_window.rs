@@ -1680,3 +1680,34 @@ command = "confirm"
     expect(&mut rig, "yes");
     assert!(open(&mut rig));
 }
+
+/// A channel a plugin writes to opens as a read-only tab and goes on with what is written later.
+#[gpui_kit::test]
+fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "api14");
+    let ws = rig.ws.clone();
+    let mut say = |text: String, wanted: String| {
+        let run =
+            RunCommand { plugin: "api14".into(), command: "output".into(), arg: Some(text), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        rig.until("the output", |cx| {
+            let shown = ws.read_with(cx, |w, cx| {
+                let key = w.editors().read(cx).extra_keys().into_iter().find(|k| k.contains("output/test"))?;
+                w.plugin_content(&key, cx)
+            });
+            shown.is_some_and(|v| v.read_with(cx, |v, cx| v.editor().read(cx).text() == wanted.as_str()))
+        });
+    };
+    let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    say(long.clone(), long.clone());
+    say("the end".into(), long + "the end");
+    refresh(&mut rig);
+    let end = ws.read_with(&rig.cx, |w, cx| {
+        let key = w.editors().read(cx).extra_keys().into_iter().find(|k| k.contains("output/test")).unwrap();
+        let view = w.plugin_content(&key, cx).unwrap();
+        let editor = view.read(cx).editor().read(cx);
+        assert!(!view.read(cx).is_dirty(cx));
+        editor.visible_row_range().unwrap().end
+    });
+    assert!(end >= 200, "the end is on screen, not row {end}");
+}

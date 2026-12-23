@@ -2,6 +2,7 @@
 //! marketplace, Install from Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
 
 pub mod change_review;
+pub mod commit;
 pub mod console;
 pub mod content;
 pub mod decorations;

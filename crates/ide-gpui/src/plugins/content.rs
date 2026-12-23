@@ -17,6 +17,13 @@ pub fn tab_key(plugin: &str, key: &str) -> String {
     format!("plugin-content:{plugin}/{key}")
 }
 
+/// The key of the tab of an output channel, apart from the keys a plugin gives its own tabs.
+fn output_key(channel: &str) -> String {
+    format!("\u{1f}output/{channel}")
+}
+
+const OUTPUT_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
 pub struct ContentView {
     backend: Backend,
     workspace: WeakEntity<Workspace>,
@@ -34,6 +41,8 @@ pub struct ContentView {
     serial: u64,
     status: String,
     error: String,
+    /// The text of an output channel that is not on screen yet.
+    output: Option<String>,
     _changes: Subscription,
 }
 
@@ -82,6 +91,7 @@ impl ContentView {
             serial: 0,
             status: String::new(),
             error: String::new(),
+            output: None,
             _changes: changes,
         }
     }
@@ -109,6 +119,42 @@ impl ContentView {
         }
         (self.title, self.file_name, self.actions) = (tab.title, tab.file_name, tab.actions);
         cx.notify();
+    }
+
+    /// Shows what an output channel holds now, with its end if that was on screen; a burst of writes shows once.
+    fn set_output(&mut self, text: String, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        if self.output.replace(text).is_some() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OUTPUT_PAUSE).await;
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        let Some(text) = this.output.take() else { return };
+                        let end = this.shows_end(cx);
+                        this.clean.clone_from(&text);
+                        this.editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                        if end {
+                            this.scroll_to_end(cx);
+                        }
+                    })
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn shows_end(&self, cx: &App) -> bool {
+        let e = self.editor.read(cx);
+        e.visible_row_range().is_none_or(|rows| rows.end >= e.display_map().display_row_count())
+    }
+
+    fn scroll_to_end(&self, cx: &mut App) {
+        self.editor.update(cx, |e, cx| {
+            let rows = e.display_map().display_row_count() as f64;
+            e.set_scroll_y_f64(-rows * f64::from(crate::viewopts::code_line_height()), cx)
+        });
     }
 
     fn mark(&self, cx: &mut Context<Self>) {
@@ -248,6 +294,44 @@ impl Render for ContentView {
 }
 
 impl Workspace {
+    /// Shows an output channel of a plugin in a tab of its own, at its end.
+    pub(super) fn reveal_plugin_output(
+        &mut self,
+        plugin: &str,
+        channel: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = ContentTab {
+            key: output_key(channel),
+            title: crate::locale::message("Output: {channel}", "channel", channel),
+            file_name: None,
+            language: Some("plaintext".into()),
+            content: text.to_owned(),
+            read_only: true,
+            actions: Vec::new(),
+        };
+        self.open_plugin_content(plugin, tab, window, cx);
+        if let Some(view) = self.plugin_content(&tab_key(plugin, &output_key(channel)), cx) {
+            view.update(cx, |v, cx| v.scroll_to_end(cx));
+        }
+    }
+
+    pub(super) fn plugin_output_changed(
+        &mut self,
+        plugin: &str,
+        channel: &str,
+        text: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let window = window.window_handle();
+        if let Some(view) = self.plugin_content(&tab_key(plugin, &output_key(channel)), cx) {
+            view.update(cx, |v, cx| v.set_output(text.to_owned(), window, cx));
+        }
+    }
+
     pub(super) fn open_plugin_content(
         &mut self,
         plugin: &str,
