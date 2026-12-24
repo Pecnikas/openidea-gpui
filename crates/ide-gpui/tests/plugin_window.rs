@@ -2205,9 +2205,7 @@ fn a_plugin_asks_to_approve_a_program_installed_after_it(cx: &mut TestAppContext
         let run = RunCommand { plugin: "test.checkstyle".into(), command: "check".into(), ..RunCommand::default() };
         rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
         let o = overlay.clone();
-        rig.until("the question", |cx| {
-            o.read_with(cx, |o, _| o.title().as_deref() == Some("Approve plugin executable"))
-        });
+        rig.until("the question", |cx| o.read_with(cx, |o, _| o.title() == Some("Approve plugin executable")));
     };
     check(&mut rig);
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.dismiss(window, cx)));
