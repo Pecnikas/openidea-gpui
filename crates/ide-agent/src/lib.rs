@@ -2884,11 +2884,12 @@ impl AgentManager {
         }
         let drop_turns = (starts.len() - turns as usize) as u32;
         let mut params = json!({ "sessionId": live.session, "turns": drop_turns });
+        task.add_subagent_links(&mut params, cut);
         if live.driver == provider::Driver::Codex {
             let mut s = task.state.lock();
             let (dropped, resumed) = task.cancel_dropped_requests(&mut s, cut);
             if !dropped.is_empty() {
-                params["_meta"] = json!({"openidea": {"droppedSubagents": dropped}});
+                set_openidea_meta(&mut params, "droppedSubagents", json!(dropped));
             }
             if resumed {
                 drop(s);
@@ -7169,6 +7170,9 @@ impl Task {
                 self.replaying.store(true, Ordering::Release);
                 let mut params = opening_params.clone();
                 params["sessionId"] = json!(&id);
+                if shown.is_none() {
+                    self.add_subagent_links(&mut params, usize::MAX);
+                }
                 let loaded = self
                     .load_session_with_recovery(
                         &peer,
@@ -7276,7 +7280,8 @@ impl Task {
         let pending = std::mem::take(&mut self.state.lock().pending_rollback);
         if pending > 0 {
             if resumed && capabilities.rollback {
-                let params = json!({ "sessionId": session_id, "turns": pending });
+                let mut params = json!({ "sessionId": session_id, "turns": pending });
+                self.add_subagent_links(&mut params, usize::MAX);
                 if let Err(e) = peer.request::<_, Value>("_openidea/rollback", params, None).await {
                     tracing::warn!("agent task {}: dropping {pending} forked turns failed: {e}", self.id);
                 }
@@ -7859,6 +7864,13 @@ impl Task {
             let _ = live.peer.notify("session/cancel", json!({ "sessionId": live.session }));
         }
         self.apply(session, kind, update, epoch);
+    }
+
+    fn add_subagent_links(&self, params: &mut Value, len: usize) {
+        let links = self.state.lock().history.conversation.agent_links(len);
+        if !links.is_empty() {
+            set_openidea_meta(params, "subagents", Value::Array(links));
+        }
     }
 
     fn adopts_replay(&self) -> bool {

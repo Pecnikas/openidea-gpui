@@ -578,6 +578,8 @@ impl Shim {
         let skills = params.pointer("/_meta/openidea/skills");
         let memory = params.pointer("/_meta/openidea/memory");
         let cli_settings = build_cli_settings(skills, memory);
+        let mut tr = Translator::new(id, cwd.clone(), self.subagents.load(Ordering::Acquire));
+        tr.seed_subagents(params);
         let session = Arc::new(Session {
             id: id.to_owned(),
             mcp_config,
@@ -598,7 +600,7 @@ impl Shim {
                 pending,
                 settings: Settings::default(),
                 chosen: Vec::new(),
-                tr: Translator::new(id, cwd.clone(), self.subagents.load(Ordering::Acquire)),
+                tr,
                 turn: None,
                 autonomous: false,
                 cancel_at: None,
@@ -835,7 +837,7 @@ impl Shim {
             "_openidea/rollback" => {
                 let session = self.session(&params)?;
                 let turns = params.get("turns").and_then(Value::as_u64).unwrap_or(0) as usize;
-                rt.block_on(session.rollback(turns)).map_err(internal)?;
+                rt.block_on(session.rollback(turns, &params)).map_err(internal)?;
                 Ok(json!({}))
             }
             "session/close" => {
@@ -1343,7 +1345,7 @@ impl Session {
         }
     }
 
-    async fn rollback(self: &Arc<Self>, turns: usize) -> Result<(), String> {
+    async fn rollback(self: &Arc<Self>, turns: usize, params: &Value) -> Result<(), String> {
         let shim = self.shim().ok_or("closed")?;
         let _guard = self.starting.lock().await;
         let (start, pending) = {
@@ -1379,6 +1381,7 @@ impl Session {
             let mut st = self.st.lock();
             st.pending = true;
             st.tr = Translator::new(&self.id, self.cwd.clone(), shim.subagents.load(Ordering::Acquire));
+            st.tr.seed_subagents(params);
         }
         self.launch(next).await.map(|_| ())
     }

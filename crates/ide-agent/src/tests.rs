@@ -164,6 +164,8 @@ struct FakeAgent {
     /// What the client answered to the requests sent with [`FakeAgent::ask_aside`], by label.
     aside: Arc<Mutex<Vec<(String, Value)>>>,
     rollbacks: Mutex<Vec<Value>>,
+    /// Recorded `(method, params)` of every `session/load`.
+    session_open_params: Mutex<Vec<(String, Value)>>,
 }
 
 impl FakeAgent {
@@ -489,6 +491,7 @@ impl Handler for FakeAgent {
             }
             "session/load" if self.load_error.is_some() => Err(self.load_error.clone().unwrap()),
             "session/load" => {
+                self.session_open_params.lock().push((method.to_owned(), params.clone()));
                 for (id, update) in &self.load_updates {
                     self.update(id, update.clone());
                 }
@@ -5205,6 +5208,37 @@ async fn a_rollback_stops_the_subagents_at_work() {
         assert!(state.task.background.is_empty());
         assert!(state.background_tasks.is_empty());
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_rollback_sends_only_the_subagent_links_from_kept_turns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agent = Arc::new(FakeAgent::default());
+    let mgr = manager(tmp.path(), agent.clone());
+    let _down = ShutDown(&mgr);
+    let created = idle_task(&mgr, "Explore").await;
+    let task = mgr.task(&created.id).unwrap();
+    for (id, agent_id) in [("kept", "a1"), ("dropped", "a2")] {
+        mgr.prompt(&created.id, text("silent"), false).await.unwrap();
+        wait_for(&mgr, &created.id, AgentStatus::Ready).await;
+        task.on_update(
+            None,
+            &json!({"sessionUpdate": "subagent_update", "sessionId": id,
+            "state": {"state": "running"}, "_meta": {"openidea": {"agentId": agent_id}}}),
+        );
+    }
+    mgr.rollback(&created.id, 1, false).await.unwrap();
+    let rollbacks = agent.rollbacks.lock();
+    assert_eq!(rollbacks.len(), 1);
+    assert_eq!(
+        rollbacks[0]["_meta"]["openidea"]["subagents"],
+        json!([{"sessionId": "kept", "agentId": "a1", "parent": null}])
+    );
+    let saved: Value = serde_json::from_slice(&std::fs::read(task_file(tmp.path(), &created.id)).unwrap()).unwrap();
+    let subs = saved["subagents"].as_array().unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0]["id"], "kept");
+    assert_eq!(subs[0]["agentId"], "a1");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -11634,4 +11668,174 @@ async fn mark_read_flushes_on_immediate_shutdown() {
     let tasks = reopened.subscribe_as("", Arc::new(|_| {}));
     let restored = tasks.iter().find(|t| t.id == task.id).unwrap();
     assert!(!restored.unread);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_subagents_accept_missing_and_unknown_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, cards) = {
+        let mgr = manager(tmp.path(), Arc::default());
+        let _down = ShutDown(&mgr);
+        let created = idle_task(&mgr, "Explore").await;
+        let task = mgr.task(&created.id).unwrap();
+        task.on_update(
+            None,
+            &json!({"sessionUpdate": "subagent_update", "sessionId": "child", "title": "Explore",
+            "state": {"state": "idle", "stopReason": "end_turn"}}),
+        );
+        task.on_update(Some("child"), &agent_chunk("Found it"));
+        task.persist();
+        (created.id.clone(), mgr.entries(&created.id, None).unwrap())
+    };
+    let path = task_file(tmp.path(), &id);
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(file["subagents"][0].get("agentId").is_none());
+    for unknown in [false, true] {
+        if unknown {
+            file["subagents"][0]["futureField"] = json!(true);
+        }
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let mgr = manager(tmp.path(), Arc::default());
+        let _down = ShutDown(&mgr);
+        assert_eq!(mgr.entries(&id, None).unwrap(), cards);
+        assert_eq!(mgr.entries(&id, Some("child".into())).unwrap(), [AgentEntry::Agent { text: "Found it".into() }]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fork_loads_only_the_subagent_links_from_kept_turns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agent = Arc::new(FakeAgent::default());
+    let mgr = manager(tmp.path(), agent.clone());
+    let _down = ShutDown(&mgr);
+    let created = idle_task(&mgr, "Explore").await;
+    let task = mgr.task(&created.id).unwrap();
+    for (id, agent) in [("first", "a1"), ("second", "a2")] {
+        mgr.prompt(&created.id, text("silent"), false).await.unwrap();
+        wait_for(&mgr, &created.id, AgentStatus::Ready).await;
+        task.on_update(
+            None,
+            &json!({"sessionUpdate": "subagent_update", "sessionId": id,
+            "state": {"state": "idle", "stopReason": "end_turn"}, "_meta": {"openidea": {"agentId": agent}}}),
+        );
+    }
+    let copy = mgr.fork(&created.id, Some(1)).await.unwrap();
+    let copy = mgr.task(&copy.id).unwrap();
+    copy.ensure_session(copy.shared.shutdown_epoch()).await.unwrap();
+    let opens = agent.session_open_params.lock();
+    let (_, params) = opens.iter().find(|(method, p)| method == "session/load" && p["sessionId"] == "s2").unwrap();
+    assert_eq!(
+        params["_meta"]["openidea"]["subagents"],
+        json!([{"sessionId": "first", "agentId": "a1", "parent": null}])
+    );
+    let rollbacks = agent.rollbacks.lock();
+    assert_eq!(rollbacks.len(), 1);
+    assert_eq!(rollbacks[0]["_meta"]["openidea"]["subagents"], params["_meta"]["openidea"]["subagents"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_saves_the_subagent_links_from_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agent = Arc::new(FakeAgent {
+        load_updates: vec![(
+            NATIVE_SOURCE.into(),
+            json!({
+                "sessionUpdate": "subagent_update", "sessionId": "child", "_meta": {"openidea": {"agentId": "a1"}}
+            }),
+        )],
+        ..Default::default()
+    });
+    let mgr = manager(tmp.path(), agent.clone());
+    let _down = ShutDown(&mgr);
+    plant_claude_session(&mgr, tmp.path(), NATIVE_SOURCE);
+    let imported = mgr.import_session("claude", NATIVE_SOURCE).unwrap();
+    let task = mgr.task(&imported.id).unwrap();
+    task.ensure_session(task.shared.shutdown_epoch()).await.unwrap();
+    let opens = agent.session_open_params.lock();
+    let (_, params) = opens.iter().find(|(method, _)| method == "session/load").unwrap();
+    assert!(params.pointer("/_meta/openidea/subagents").is_none());
+    task.persist();
+    let saved: Value = serde_json::from_slice(&std::fs::read(task_file(tmp.path(), &imported.id)).unwrap()).unwrap();
+    assert_eq!(saved["subagents"][0]["id"], "child");
+    assert_eq!(saved["subagents"][0]["agentId"], "a1");
+}
+
+async fn check_saved_subagent_link(sidecar: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = manager(tmp.path(), Arc::default());
+    let shutdown = ShutDown(&mgr);
+    let created = mgr
+        .create(NewAgentTask {
+            prompt: text("silent"),
+            provider: "claude".into(),
+            isolation: Isolation::Local,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    wait_for(&mgr, &created.id, AgentStatus::Ready).await;
+    let task = mgr.task(&created.id).unwrap();
+    let path = task_file(tmp.path(), &created.id);
+    tokio::time::sleep(SAVE_DELAY * 2).await;
+    task.persist();
+    let original = std::fs::read(&path).unwrap();
+    task.on_update(
+        None,
+        &json!({"sessionUpdate": "subagent_update", "sessionId": "child",
+        "state": {"state": "running"}}),
+    );
+    task.on_update(
+        None,
+        &json!({"sessionUpdate": "subagent_update", "sessionId": "child",
+        "_meta": {"openidea": {"agentId": "a1"}}}),
+    );
+    let sidecar_bytes = if sidecar {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !subagent_sidecar_path(&path).exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        Some(std::fs::read(subagent_sidecar_path(&path)).unwrap())
+    } else {
+        task.persist();
+        None
+    };
+    let saved: Value = match &sidecar_bytes {
+        Some(bytes) => serde_json::from_slice(bytes),
+        None => serde_json::from_slice(&std::fs::read(&path).unwrap()),
+    }
+    .unwrap();
+    drop(shutdown);
+    if let Some(bytes) = sidecar_bytes {
+        // Recreate the files a restart would see before shutdown flushed the full task.
+        std::fs::write(&path, original).unwrap();
+        std::fs::write(subagent_sidecar_path(&path), bytes).unwrap();
+    }
+
+    let agent = Arc::new(FakeAgent::default());
+    let mgr = manager(tmp.path(), agent.clone());
+    let _down = ShutDown(&mgr);
+    let task = mgr.task(&created.id).unwrap();
+    task.ensure_session(task.shared.shutdown_epoch()).await.unwrap();
+    let opens = agent.session_open_params.lock();
+    let (_, params) = opens.iter().find(|(method, _)| method == "session/load").unwrap();
+    assert_eq!(
+        params["_meta"]["openidea"]["subagents"],
+        json!([{"sessionId": "child", "agentId": "a1", "parent": null}])
+    );
+    let child = saved["subagents"].as_array().unwrap().iter().find(|s| s["id"] == "child").unwrap();
+    assert_eq!(child["agentId"], "a1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subagent_links_survive_a_restart() {
+    check_saved_subagent_link(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subagent_links_survive_a_restart_from_the_sidecar() {
+    check_saved_subagent_link(true).await;
 }
