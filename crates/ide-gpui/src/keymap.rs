@@ -811,6 +811,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<MoveStatementDown>("Code", "code.moveStatementDown", "Move Statement Down"),
         a::<crate::actions::MoveElementLeft>("Code", "code.moveElementLeft", "Move Element Left"),
         a::<crate::actions::MoveElementRight>("Code", "code.moveElementRight", "Move Element Right"),
+        a::<crate::actions::FillParagraph>("Edit", "code.fillParagraph", "Fill Paragraph"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
         a::<CycleCase>("Code", "code.cycleCase", "Cycle Identifier Case"),

@@ -350,3 +350,11 @@ fn an_element_of_a_list_moves_with_the_caret(cx: &mut TestAppContext) {
     assert_eq!(open.keys(left), "f(|x, new Map<string, number>())");
     assert_eq!(open.keys(right), "f(new Map<string, number>(), |x)");
 }
+
+#[gpui_kit::test]
+fn fill_paragraph_wraps_a_comment_at_the_hard_wrap_column(cx: &mut TestAppContext) {
+    let mut open = Open::new(cx, "a.rs", "// one two\n// three| four\nfn f() {}\n");
+    assert_eq!(open.act_on(ide_gpui::actions::FillParagraph), "// one two three| four\nfn f() {}\n");
+    open.setting("editor.codeStyle.hardWrapAt", 12.into());
+    assert_eq!(open.act_on(ide_gpui::actions::FillParagraph), "// one two\n// three|\n// four\nfn f() {}\n");
+}

@@ -71,6 +71,7 @@ const IDEA: &[(&str, &str)] = &[
     ("ExtractInterface", "refactor.extractInterface"),
     ("ExtractMethod", "refactor.extractMethod"),
     ("FileStructurePopup", "navigate.fileStructure"),
+    ("FillParagraph", "code.fillParagraph"),
     ("Find", "find.inFile"),
     ("FindInPath", "find.inPath"),
     ("FindNext", "find.next"),

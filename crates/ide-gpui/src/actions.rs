@@ -54,6 +54,7 @@ actions!(
         JoinLines,
         ToggleCase,
         CycleCase,
+        FillParagraph,
         MoveElementLeft,
         MoveElementRight,
         StartNewLine,
@@ -1761,6 +1762,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &DeleteLine, w, cx| edit(this, w, cx, |t, s, _| delete_lines(t, s))))
     .on_action(cx.listener(|this, _: &MoveLineUp, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, true))))
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
+    .on_action(cx.listener(|this, _: &FillParagraph, w, cx| {
+        let (width, tab) = (this.margin_column as usize, this.tab_size);
+        edit_parsed(this, w, cx, |t, s, l, root| crate::fillparagraph::fill(t, s, l, width, tab, root))
+    }))
     .on_action(cx.listener(|this, _: &MoveElementLeft, w, cx| move_element(this, false, w, cx)))
     .on_action(cx.listener(|this, _: &MoveElementRight, w, cx| move_element(this, true, w, cx)))
     .on_action(

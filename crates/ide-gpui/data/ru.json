@@ -3521,5 +3521,6 @@
   "Delete to Word End in Different \"CamelHumps\" Mode": "Удалить до конца слова в другом режиме \"CamelHumps\"",
   "Cycle Identifier Case": "Сменить стиль идентификатора",
   "Move Element Left": "Переместить элемент влево",
-  "Move Element Right": "Переместить элемент вправо"
+  "Move Element Right": "Переместить элемент вправо",
+  "Fill Paragraph": "Заполнить абзац"
 }
