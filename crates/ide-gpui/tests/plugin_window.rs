@@ -2176,3 +2176,43 @@ fn a_plugin_starts_a_configuration_through_its_own_executor(cx: &mut TestAppCont
     assert!(launch(&rig, "pluginExecutor.java-agent.run", "gone").unwrap().is_err());
     assert!(launch(&rig, "run.run", "app").is_none());
 }
+
+/// A tool installed after the plugin: the command that needs it asks for that very file.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_plugin_asks_to_approve_a_program_installed_after_it(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("A.java", b"class A {}\n")], "checkstyle");
+    let ws = rig.ws.clone();
+    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    if plugins.program_for("test.checkstyle", "checkstyle").is_ok() {
+        return common::skipped("this machine has its own checkstyle");
+    }
+    let bin = common::temp_dir().join("late-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("checkstyle");
+    std::fs::write(&tool, "#!/bin/sh\necho '<checkstyle></checkstyle>'\n").unwrap();
+    common::make_executable(&tool);
+    plugins.set_program_path(std::sync::Arc::new(move || Some(bin.clone().into_os_string())));
+
+    let path = rig.project().join("A.java");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    let editors = ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.until("the file", |cx| editors.read_with(cx, |e, _| e.active().is_some()));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let check = |rig: &mut Rig| {
+        let run = RunCommand { plugin: "test.checkstyle".into(), command: "check".into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        let o = overlay.clone();
+        rig.until("the question", |cx| {
+            o.read_with(cx, |o, _| o.title().as_deref() == Some("Approve plugin executable"))
+        });
+    };
+    check(&mut rig);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.dismiss(window, cx)));
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(plugins.program_for("test.checkstyle", "checkstyle").is_err(), "closing it approves nothing");
+    check(&mut rig);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Allow", window, cx)));
+    let tool = dunce::canonicalize(tool).unwrap();
+    rig.until("the approval", |_| plugins.program_for("test.checkstyle", "checkstyle").is_ok_and(|p| p == tool));
+}

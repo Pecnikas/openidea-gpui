@@ -236,8 +236,8 @@ impl Workspace {
             PluginEvent::EditorOpen { path, selection, .. } => {
                 self.open_file(path.0.clone(), selection.map(|r| r.start), window, cx);
             }
-            PluginEvent::PromptRequested { prompt_id, prompt, .. } => {
-                self.ask_plugin_prompt(prompt_id.clone(), prompt.clone(), window, cx);
+            PluginEvent::PromptRequested { plugin_id, prompt_id, prompt } => {
+                self.ask_plugin_prompt(plugin_id.clone(), prompt_id.clone(), prompt.clone(), window, cx);
             }
             PluginEvent::CommitRequested { request_id, request, .. } => {
                 self.answer_plugin_commit(request_id, request, window, cx)

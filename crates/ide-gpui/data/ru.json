@@ -3212,5 +3212,8 @@
   "Searching…": "Поиск…",
   "{count} selected": "Выбрано: {count}",
   "Nothing saved yet.": "Пока ничего не сохранено.",
-  "More Actions": "Другие действия"
+  "More Actions": "Другие действия",
+  "Approve plugin executable": "Разрешить программу плагина",
+  "Allow {name} to run {selected}? This is equivalent to running arbitrary code on this machine.": "Разрешить плагину {name} запускать {selected}? Это равносильно выполнению любого кода на этом компьютере.",
+  "Allow {name} to run {selected} on the remote host? This is equivalent to running arbitrary code on that host.": "Разрешить плагину {name} запускать {selected} на удалённом хосте? Это равносильно выполнению любого кода на этом хосте."
 }

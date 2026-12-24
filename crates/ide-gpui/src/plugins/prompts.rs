@@ -3,6 +3,7 @@
 //! unanswered counts as dismissed ([`Reply`]), and a call that gave up takes its question away.
 
 use crate::chooser::{Item, Page, Picked};
+use crate::plugins::ui;
 use crate::prompt::{Choice, Level, Prompt as Question};
 use crate::workspace::Workspace;
 use futures::FutureExt as _;
@@ -71,7 +72,8 @@ impl Drop for Reply {
 /// The plugins' questions of one window: the one on screen and those waiting for it.
 #[derive(Default)]
 pub struct Prompts {
-    queue: VecDeque<(String, Prompt)>,
+    /// The plugin, the question's id and the question.
+    queue: VecDeque<(String, String, Prompt)>,
     /// Packages to ask about installing, after the question on screen.
     installs: VecDeque<(PathBuf, InstallPreview)>,
     asking: Option<(String, Weak<()>)>,
@@ -90,12 +92,13 @@ impl Workspace {
     /// Shows a plugin's question, once no other question is on screen.
     pub(crate) fn ask_plugin_prompt(
         &mut self,
+        plugin: String,
         id: String,
         prompt: Prompt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.plugin_prompts.queue.push_back((id, prompt));
+        self.plugin_prompts.queue.push_back((plugin, id, prompt));
         self.next_plugin_prompt(window, cx);
     }
 
@@ -113,7 +116,7 @@ impl Workspace {
 
     /// The call behind `id` gave up.
     pub(crate) fn close_plugin_prompt(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.plugin_prompts.queue.retain(|(queued, _)| queued != id);
+        self.plugin_prompts.queue.retain(|(_, queued, _)| queued != id);
         if self.plugin_prompts.asking() == Some(id) {
             self.chooser.update(cx, |c, cx| c.close(window, cx));
             self.overlay.update(cx, |o, cx| o.dismiss(window, cx));
@@ -131,7 +134,7 @@ impl Workspace {
             return self.confirm_install(path, preview, window, cx);
         }
         let Some(host) = self.backend.plugins() else { return };
-        let Some((id, prompt)) = self.plugin_prompts.queue.pop_front() else { return };
+        let Some((plugin, id, prompt)) = self.plugin_prompts.queue.pop_front() else { return };
         let alive = Rc::new(());
         self.plugin_prompts.asking = Some((id.clone(), Rc::downgrade(&alive)));
         let session = matches!(prompt, Prompt::SearchPick { .. }).then(|| self.backend.window.clone());
@@ -205,6 +208,23 @@ impl Workspace {
                     buttons.push(("Always Allow", "always"));
                 }
                 self.ask_buttons(format!("Allow a connection to {host}?"), body, buttons, reply, window, cx);
+            }
+            Prompt::ProgramPermission { path } => {
+                let plugin = ui::plugin_name(&plugin, cx);
+                let text = match self.backend.is_remote() {
+                    true => {
+                        "Allow {name} to run {selected} on the remote host? This is equivalent to running arbitrary \
+                         code on that host."
+                    }
+                    false => {
+                        "Allow {name} to run {selected}? This is equivalent to running arbitrary code on this machine."
+                    }
+                };
+                let body = crate::locale::messages(text, &[("name", &plugin), ("selected", &path)]);
+                let allow = self.answering("Allow", reply, |_| "allow".to_owned(), cx).danger();
+                let title = crate::locale::text("Approve plugin executable").to_string();
+                let question = Question { title, body, input: None, choices: vec![allow, Choice::cancel()] };
+                self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
             }
             Prompt::PickDirectory { title, .. } => {
                 let options =
