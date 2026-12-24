@@ -3125,7 +3125,7 @@ impl Run {
                     .flex_none()
                     .px_2()
                     .cursor_pointer()
-                    .text_color(p.accent)
+                    .text_color(p.link)
                     .child("Show all output")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         if let Some(panel) = &panel {
