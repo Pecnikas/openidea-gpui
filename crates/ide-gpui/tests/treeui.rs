@@ -308,6 +308,37 @@ fn a_new_rust_module_is_declared_in_the_parent_the_user_picks(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_resource_bundle_is_made_with_a_file_per_locale_and_keeps_existing_files(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |project| {
+        std::fs::create_dir_all(project.join("res")).unwrap();
+        std::fs::write(project.join("res/messages.properties"), "a=1\n").unwrap();
+    });
+    let dir = rig.project.join("res");
+    let ws = rig.ws.clone();
+    let dialog =
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| ide_gpui::resbundle::open(w, dir.clone(), window, cx)));
+    let fill = |rig: &mut Rig, name: &str, locales: &str| {
+        rig.cx.update(|window, cx| {
+            dialog.update(cx, |d, cx| {
+                d.name.update(cx, |i, cx| i.set_value(name.to_owned(), window, cx));
+                d.locales.update(cx, |i, cx| i.set_value(locales.to_owned(), window, cx));
+                d.submit(window, cx);
+            })
+        });
+        rig.cx.run_until_parked();
+    };
+    fill(&mut rig, "messages", "de, nowhere");
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error.clone()).as_deref(), Some("Not a locale: nowhere"));
+    assert!(!dir.join("messages_de.properties").exists());
+    fill(&mut rig, "messages", "de, pt-br");
+    rig.until("the files", |r| {
+        let dir = r.project.join("res");
+        dir.join("messages_de.properties").is_file() && dir.join("messages_pt_BR.properties").is_file()
+    });
+    assert_eq!(std::fs::read_to_string(dir.join("messages.properties")).unwrap(), "a=1\n");
+}
+
+#[gpui_kit::test]
 fn clicking_a_submenu_row_opens_it_and_kotlin_class_creates_a_file(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let name = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };

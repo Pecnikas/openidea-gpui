@@ -184,6 +184,7 @@ pub mod remote;
 pub mod rename;
 pub mod reqsync;
 pub mod requirements;
+pub mod resbundle;
 pub mod rubies;
 pub mod run;
 pub mod runany;

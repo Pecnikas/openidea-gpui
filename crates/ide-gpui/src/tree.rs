@@ -146,6 +146,7 @@ pub mod cmd {
     pub const NEW_PACKAGE: usize = 100;
     pub const NEW_PY_PACKAGE: usize = 101;
     pub const NEW_CRATE: usize = 102;
+    pub const NEW_BUNDLE: usize = 103;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
@@ -339,6 +340,8 @@ pub enum TreeEvent {
         parents: Vec<PathBuf>,
         dir: PathBuf,
     },
+    /// New › Resource Bundle in this folder.
+    NewResourceBundle(PathBuf),
     /// New › Cargo Crate: in the workspace at `workspace`, from the clicked `folder`.
     NewCrate {
         workspace: PathBuf,
@@ -665,6 +668,9 @@ fn new_rows(kind: Option<PackageKind>, templates: &[usize], test_runner: &str) -
         rows.push(MenuRow::Sep);
     }
     rows.extend(templates.iter().map(|&t| template_row(t, test_runner)));
+    if templates.iter().any(|&t| crate::newfile::TEMPLATES[t].needs == crate::newfile::Needs::Jvm) {
+        rows.push(MenuRow::item(NEW_BUNDLE, "Resource Bundle"));
+    }
     rows.push(MenuRow::Sep);
     rows.push(MenuRow::Sub {
         label: "From Template\u{2026}".into(),
@@ -2051,6 +2057,14 @@ impl Tree {
         }
     }
 
+    /// New Resource Bundle: asks the window for the dialog.
+    pub fn new_bundle(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.target_dir().or_else(|| self.root.clone()) else { return };
+        if !self.deny_write(&folder, cx) {
+            cx.emit(TreeEvent::NewResourceBundle(folder));
+        }
+    }
+
     /// A crate was just made at `folder`: lists it, selected.
     pub fn show_new(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let stale: Vec<PathBuf> =
@@ -3271,6 +3285,7 @@ impl Tree {
             NEW_PACKAGE => self.new_package(PackageKind::Jvm, window, cx),
             NEW_PY_PACKAGE => self.new_package(PackageKind::Python, window, cx),
             NEW_CRATE => self.new_crate(cx),
+            NEW_BUNDLE => self.new_bundle(cx),
             CUT | COPY => {
                 let cut = command == CUT;
                 let paths: Vec<PathBuf> =
