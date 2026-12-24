@@ -4,12 +4,14 @@
 //! runs one on a remote machine and serves it over JSON-RPC ([`rpc`]).
 
 pub mod agent_secrets;
+pub mod android_env;
 pub mod automations;
 pub mod catalogue;
-#[cfg(unix)]
+pub mod coalesce;
 pub mod daemon;
 pub mod data_dirs;
 pub mod devcontainer;
+pub mod devcontainer_built;
 pub mod diagnostics_store;
 mod direnv;
 pub mod environment;
@@ -355,7 +357,9 @@ impl Host {
             heap_windows: Mutex::default(),
             heap_requests: Default::default(),
             rebase_editors: Default::default(),
-            java_build: Default::default(),
+            java_build: Arc::new(ide_build::jbuild::JavaBuildService::new(|| {
+                ide_sdk::java::installed_jdks().iter().map(|jdk| jdk.home.clone()).collect()
+            })),
             java_build_coordinator: Arc::default(),
             metrics_sampler: Default::default(),
             languages,
@@ -552,6 +556,7 @@ impl Host {
             self.environment.project_closed();
             if self.windows_for_root(&project.root).is_empty() {
                 self.environment.direnv_closed(&project.root);
+                crate::android_env::project_closed(&project);
                 crate::github_auth::clear_project_env(&project);
             }
         }

@@ -1690,8 +1690,6 @@ impl Cli for VersionOnlyCli {
 
 #[cfg(unix)]
 fn fake_claude_version_script(dir: &Path, log: Option<&Path>) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let script = dir.join("fake-claude");
     let pid_file = dir.join("version.pid");
     let log_line = log.map(|p| format!("printf 'x\\n' >> '{}'\n", p.display())).unwrap_or_default();
@@ -1703,7 +1701,7 @@ fn fake_claude_version_script(dir: &Path, log: Option<&Path>) -> PathBuf {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     script
 }
 
@@ -2952,7 +2950,6 @@ fn discover_records_a_stdout_diagnostic_once() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn discovery_survives_non_utf8_stdout() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let script = tmp.path().join("fake-claude");
     std::fs::write(
@@ -2974,7 +2971,7 @@ for line in sys.stdin:
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     let spec = crate::provider::ProviderSpec {
         id: "claude".into(),
         name: "Claude Code".into(),
@@ -3060,7 +3057,6 @@ async fn as_root_starts_without_bypass_mode() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn discovery_waits_for_a_slow_initialize() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let script = tmp.path().join("fake-claude");
     std::fs::write(
@@ -3081,7 +3077,7 @@ for line in sys.stdin:
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     let spec = crate::provider::ProviderSpec {
         id: "claude".into(),
         name: "Claude Code".into(),

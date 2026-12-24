@@ -554,10 +554,9 @@ mod tests {
 
         #[cfg(unix)]
         fn npm(&self, script: &str) -> PathBuf {
-            use std::os::unix::fs::PermissionsExt;
             let path = self.root.path().join("npm");
             fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&path);
             path
         }
     }
@@ -658,6 +657,7 @@ esac"#;
     #[test]
     fn permission_failure_never_starts_an_install_and_supports_managed_fallback() {
         use std::os::unix::fs::PermissionsExt;
+
         let f = Fixture::new();
         let managed_root = tempfile::tempdir().unwrap();
         let managed_prefix = managed_root.path().join("claude");
@@ -711,7 +711,7 @@ esac"#,
             assert!(managed_prefix.join(INSTALLED_MARKER).is_file());
             assert!(managed_cli(&managed_prefix, PKG, "claude").is_some());
         }
-        fs::set_permissions(&f.install.folder, fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&f.install.folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!f.root.path().join("installed").exists());
     }
 
@@ -719,7 +719,6 @@ esac"#,
     #[test]
     fn non_npm_binary_checks_version_and_installs_into_managed_prefix() {
         use AgentCliUpdateResult::*;
-        use std::os::unix::fs::PermissionsExt;
         let f = Fixture::new();
         let managed_root = tempfile::tempdir().unwrap();
         let managed_prefix = managed_root.path().join("copilot");
@@ -729,7 +728,7 @@ esac"#,
             "#!/bin/sh\necho 'GitHub Copilot CLI 1.0.110.'\necho \"Run 'copilot update' to check for updates.\"\n",
         )
         .unwrap();
-        fs::set_permissions(&standalone, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&standalone);
         let npm = f.npm(
             r#"case "$1" in
 prefix) pwd -P ;;
@@ -844,7 +843,6 @@ esac"#,
     #[cfg(unix)]
     #[test]
     fn managed_cli_overrides_path_until_removed_and_respects_custom_executable() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let cli_dir = tmp.path().join("cli");
         let agents_dir = tmp.path().join("agents");
@@ -866,7 +864,7 @@ esac"#,
         fs::create_dir_all(install.link.parent().unwrap()).unwrap();
         let entry = install.folder.join("entry.js");
         fs::write(&entry, "#!/bin/sh\necho 1.0.118\n").unwrap();
-        fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&entry);
         std::os::unix::fs::symlink(&entry, &install.link).unwrap();
         fs::write(prefix.join(INSTALLED_MARKER), []).unwrap();
 

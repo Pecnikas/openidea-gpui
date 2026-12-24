@@ -1289,8 +1289,6 @@ async fn ephemeral_task_drops_text_sent_before_the_prompt() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_commands_share_catalog_discovery_and_persist_results() {
-    use std::os::unix::fs::PermissionsExt;
-
     for outcome in ["success", "session_report", "empty", "settings_timeout", "error", "exit", "timeout", "missing"] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -1343,7 +1341,7 @@ for line in sys.stdin:
 "#,
         )
         .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         std::fs::create_dir_all(root.join(".claude/skills/triage")).unwrap();
         std::fs::write(root.join(".claude/skills/triage/SKILL.md"), "---\nname: triage\ndescription: Triage\n---\n")
             .unwrap();
@@ -2270,6 +2268,44 @@ async fn saves_asked_for_in_a_burst_write_the_latest_state_once() {
     let written = saves(&path) - before;
     mgr.shutdown();
     assert!(written <= 2, "50 changes in a burst were saved {written} times");
+}
+
+/// Two threads report a task at the same time: the views get the newer state last, as they keep the last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_state_never_reaches_the_views_after_a_newer_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = manager(tmp.path(), Arc::new(FakeAgent::default()));
+    let task = idle_task(&mgr, "task").await;
+    let handle = mgr.task(&task.id).unwrap();
+    let (seen, first) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(true)));
+    let (reached, in_sink) = std::sync::mpsc::channel();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let sink = seen.clone();
+    mgr.subscribe_as(
+        "view",
+        Arc::new(move |event| {
+            let AgentEvent::Task { task } = event else { return };
+            if first.swap(false, Ordering::AcqRel) {
+                reached.send(()).unwrap();
+                // Until the newer state has arrived, or long enough for it to have done so.
+                let _ = held.lock().recv_timeout(Duration::from_millis(500));
+            }
+            sink.lock().push(task.title);
+        }),
+    );
+    let set = |title: &str| {
+        handle.state.lock().task.title = title.into();
+        let handle = handle.clone();
+        std::thread::spawn(move || handle.emit_task())
+    };
+    let older = set("older");
+    in_sink.recv().unwrap();
+    let newer = set("newer");
+    newer.join().unwrap();
+    let _ = go_on.send(());
+    older.join().unwrap();
+    assert_eq!(*seen.lock(), ["older", "newer"]);
 }
 
 /// Saves of one task from several threads, whether they wait or not, never put an older
@@ -7365,8 +7401,7 @@ async fn reload_providers_updates_registry_install_clears_stale_probes_and_notif
     std::fs::write(&fake_bin, "").unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&fake_bin);
     }
 
     let agent = Arc::new(FakeAgent::default());
@@ -8077,14 +8112,13 @@ async fn deleting_a_comparison_rechecks_changes_after_preview_and_preserves_the_
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn comparing_carries_the_task_settings_and_reuses_a_prepared_first_attempt() {
-    use std::os::unix::fs::PermissionsExt as _;
     let repo = Checkout::new(Eol::Lf);
     repo.write("file.txt", "original\n");
     repo.commit("initial");
     // FakeAgent answers; the configured command only has to be installed.
     let command = repo.dir.join("missing-claude");
     std::fs::write(&command, "").unwrap();
-    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&command);
     let mgr = manager(&repo.dir, Arc::default());
     let request = || NewAgentTask {
         prompt: text("Compare edits"),
@@ -10760,8 +10794,6 @@ async fn copilot_falls_back_to_acp_when_headless_probe_session_or_prompt_fails()
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn copilot_catalog_discovery_falls_back_to_acp_when_headless_exits() {
-    use std::os::unix::fs::PermissionsExt;
-
     let tmp = tempfile::tempdir().unwrap();
     let agents_dir = tmp.path().join("agents");
     std::fs::create_dir_all(&agents_dir).unwrap();
@@ -10785,7 +10817,7 @@ while IFS= read -r line; do
 done
 "#;
     std::fs::write(&fake_copilot, script).unwrap();
-    std::fs::set_permissions(&fake_copilot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&fake_copilot);
     std::fs::write(
         agents_dir.join("copilot.toml"),
         format!("name = \"GitHub Copilot\"\ncommand = {:?}\nargs = [\"--acp\"]\n", fake_copilot.to_string_lossy()),
@@ -10923,8 +10955,6 @@ async fn copilot_transient_errors_and_failed_acp_fallback_do_not_pin_acp_mode() 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn copilot_cold_start_resume_uses_persisted_models_json_when_models_list_fails() {
-    use std::os::unix::fs::PermissionsExt;
-
     let tmp = tempfile::tempdir().unwrap();
     let agents_dir = tmp.path().join("agents");
     std::fs::create_dir_all(&agents_dir).unwrap();
@@ -11025,7 +11055,7 @@ while True:
 "#
     );
     std::fs::write(&fake_copilot, script).unwrap();
-    std::fs::set_permissions(&fake_copilot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&fake_copilot);
     std::fs::write(
         agents_dir.join("copilot.toml"),
         format!(

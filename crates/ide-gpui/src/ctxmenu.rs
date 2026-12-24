@@ -414,6 +414,12 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                 let debug = crate::decor::native_kotlin(view, &target, cx).is_none_or(|n| n.jvm);
                 list = with_run_items(list, &crate::targets::label(&target), debug);
             }
+            if window.is_action_available(&crate::debug::AddInlineWatch, cx) {
+                list.extend([
+                    Entry::Sep,
+                    Entry::Item("Add Inline Watch".into(), Box::new(crate::debug::AddInlineWatch), false),
+                ]);
+            }
             let root = view.root.clone();
             if let Some(manifest) = crate::installdeps::Manifest::of(&view.path, root.as_deref()) {
                 let install = Box::new(crate::installdeps::InstallDependencies);

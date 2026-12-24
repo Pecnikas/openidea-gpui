@@ -11,7 +11,7 @@ pub struct Intentions {
 }
 
 /// Where `caret` is once `edits` (in order, not overlapping) are made.
-fn moved(caret: usize, edits: &[(usize, usize, String)]) -> usize {
+pub(crate) fn moved(caret: usize, edits: &[(usize, usize, String)]) -> usize {
     let mut at = caret;
     for (from, to, insert) in edits.iter().take_while(|e| e.0 < caret) {
         // Inside a replaced escape: before it.

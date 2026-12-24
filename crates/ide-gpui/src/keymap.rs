@@ -8,6 +8,7 @@ use crate::debug::{
     AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, ShowExecutionPoint,
     StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
+use crate::fileusages::FindUsagesInFile;
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
     ApplyQuickFix, ConvertJavaToKotlin, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
@@ -34,6 +35,7 @@ use gpui_kit::*;
 /// The editor text field, without the single-line fields of dialogs and search boxes.
 pub const EDITOR: &str = "Input && mode == editor";
 const WS: &str = "Workspace";
+const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
 
 /// The Windows and Linux shortcuts for actions whose macOS shortcut uses Command (Super there), as
 /// listed in docs/en/reference/shortcuts.mdx. Keys another action already has are left out.
@@ -52,6 +54,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-u", GotoSuperMethod, ws),
         KeyBinding::new("ctrl-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("ctrl-alt-f7", ShowUsages, ws),
+        KeyBinding::new("ctrl-f7", FindUsagesInFile, ed),
         KeyBinding::new("ctrl-f12", FileStructure, ws),
         KeyBinding::new("f11", crate::bookmarks::ToggleBookmark, ws),
         KeyBinding::new("shift-f11", crate::bookmarks::ShowBookmarks, ws),
@@ -100,8 +103,15 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("alt-delete", RefactorSafeDelete, ed),
         KeyBinding::new("ctrl-alt-shift-k", ConvertJavaToKotlin, ed),
         KeyBinding::new("ctrl-shift-f10", RunContext, ed),
+        KeyBinding::new("ctrl-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
+        KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
+        KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
+        KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitTree")),
+        KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
+        KeyBinding::new("ctrl-alt-enter", crate::git::CommitAndPush, Some("CommitTree")),
+        KeyBinding::new("ctrl-alt-enter", crate::git::CommitAndPush, Some("CommitMessage > Input")),
         KeyBinding::new("ctrl-l", crate::agent::FocusComposer, Some("AgentPanel")),
         KeyBinding::new("ctrl-f", crate::agent::FindInConversation, Some("AgentTimeline")),
         KeyBinding::new("ctrl-f5", RerunDebug, Some("DebugPanel")),
@@ -232,6 +242,11 @@ pub fn bind(cx: &mut App) {
             crate::evcxr::ExecuteSelectionInRustConsole,
             Some("RustEditor > Input && mode == editor"),
         ),
+        // markdown.toggleBold, toggleItalic, toggleStrikethrough, toggleCodeSpan
+        KeyBinding::new("cmd-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
+        KeyBinding::new("cmd-i", crate::mdstyle::ToggleItalic, Some(MARKDOWN)),
+        KeyBinding::new("cmd-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
+        KeyBinding::new("cmd-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),
@@ -281,6 +296,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("FindPopup")),
         KeyBinding::new("alt-f7", FindReferences, ws),
         KeyBinding::new("cmd-alt-f7", ShowUsages, ws),
+        KeyBinding::new("cmd-f7", FindUsagesInFile, ed),
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
@@ -344,6 +360,8 @@ pub fn bind(cx: &mut App) {
         // code.overrideMethods, code.implementMethods
         KeyBinding::new("ctrl-o", crate::memberchooser::OverrideMethods, ed),
         KeyBinding::new("ctrl-i", crate::memberchooser::ImplementMethods, ed),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-i", crate::mdstyle::ToggleItalic, Some(MARKDOWN)),
         // refactor.changeSignature, safeDelete
         KeyBinding::new("cmd-f6", RefactorSignature, ed),
         // localHistory.recentChanges
@@ -452,6 +470,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-k", GitCommitAndPush, ws),
         KeyBinding::new("ctrl-alt-shift-down", crate::difftab::NextChange, Some("DiffTab")),
         KeyBinding::new("ctrl-alt-shift-up", crate::difftab::PreviousChange, Some("DiffTab")),
+        KeyBinding::new("cmd-enter", crate::git::CommitChanges, Some("CommitTree")),
+        KeyBinding::new("cmd-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
+        KeyBinding::new("cmd-alt-enter", crate::git::CommitAndPush, Some("CommitTree")),
+        KeyBinding::new("cmd-alt-enter", crate::git::CommitAndPush, Some("CommitMessage > Input")),
         KeyBinding::new("ctrl-alt-m", crate::git::ToggleAmend, Some("CommitPanel")),
         KeyBinding::new("ctrl-m", crate::git::ShowHistory, Some("CommitPanel")),
         KeyBinding::new("cmd-alt-l", crate::git::ReformatMessage, Some("CommitPanel")),
@@ -716,6 +738,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::structural::DataFlowFrom>("Code", "analysis.dataFlowFrom", "Data Flow from Here\u{2026}"),
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
+        a::<FindUsagesInFile>("Find", "find.usagesInFile", "Find Usages in File"),
         a::<crate::lsp::ChooseLookupItemReplace>(
             "Code",
             "editor.chooseLookupItemReplace",
@@ -784,6 +807,10 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<MoveStatementDown>("Code", "code.moveStatementDown", "Move Statement Down"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
+        a::<crate::mdstyle::ToggleBold>("Markdown", "markdown.toggleBold", "Bold"),
+        a::<crate::mdstyle::ToggleItalic>("Markdown", "markdown.toggleItalic", "Italic"),
+        a::<crate::mdstyle::ToggleStrikethrough>("Markdown", "markdown.toggleStrikethrough", "Strikethrough"),
+        a::<crate::mdstyle::ToggleCodeSpan>("Markdown", "markdown.toggleCodeSpan", "Code"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
@@ -916,6 +943,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ViewBreakpoints>("Debugger", "debug.viewBreakpoints", "View Breakpoints\u{2026}"),
         a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
+        a::<crate::debug::AddInlineWatch>("Debugger", "debug.addInlineWatch", "Add Inline Watch"),
         a::<crate::debug::MarkObject>("Debugger", "debug.markObject", "Mark Object"),
         a::<MoveWatchUp>("Debugger", "debug.moveWatchUp", "Move Watch Up"),
         a::<MoveWatchDown>("Debugger", "debug.moveWatchDown", "Move Watch Down"),

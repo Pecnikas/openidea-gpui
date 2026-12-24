@@ -7,9 +7,7 @@ use crate::git::{Git, Staging, renamed_from};
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{
-    Diff, DiffFile, DiffGutterMarker, DiffInlineUnit, DiffLinePosition, DiffMode, DiffSide, DiffState,
-};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffGutterMarker, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,6 +18,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod imagediff;
+mod options;
 mod panes;
 pub mod review;
 mod three;
@@ -28,6 +27,7 @@ pub(crate) use three::ThreeWay;
 pub use words::changed_words;
 
 pub use imagediff::{ImageDiff, ImageMode, Picture, decode_data_url, is_image};
+pub use options::{Highlight, Ignore, Options};
 use panes::Panes;
 pub use review::{Poster, Review, ReviewComment, ReviewPost, ReviewThread, threads_of};
 
@@ -35,19 +35,14 @@ actions!(difftab, [NextChange, PreviousChange]);
 
 const CONTEXT: usize = 3;
 
-fn key(line: &str, ignore_whitespace: bool) -> String {
-    let line = line.trim_end_matches(['\n', '\r']);
-    if ignore_whitespace { line.split_whitespace().collect::<Vec<_>>().join(" ") } else { line.to_owned() }
-}
-
 /// A unified patch of `rel` that holds the whole file as context: the viewer folds the unchanged
-/// parts itself. With `ignore_whitespace` lines that differ only in whitespace count as equal.
+/// parts itself. Lines that differ only in what `ignore` names count as equal.
 /// `old_rel` is the earlier name of a renamed file; a rename without a change is a patch of headers only.
-pub fn patch(rel: &str, old_rel: Option<&str>, old: &str, new: &str, ignore_whitespace: bool) -> String {
+pub fn patch(rel: &str, old_rel: Option<&str>, old: &str, new: &str, ignore: Ignore) -> String {
     let from = old_rel.filter(|o| *o != rel).unwrap_or(rel);
     let rename = if from != rel { format!("rename from {from}\nrename to {rel}\n") } else { String::new() };
     let (a, b): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
-    let keys = |lines: &[&str]| lines.iter().map(|l| key(l, ignore_whitespace)).collect::<Vec<_>>();
+    let keys = |lines: &[&str]| lines.iter().map(|l| ignore.key(l)).collect::<Vec<_>>();
     let ops = capture_diff_slices(Algorithm::Myers, &keys(&a), &keys(&b));
     if ops.iter().all(|op| matches!(op, DiffOp::Equal { .. })) {
         return if rename.is_empty() {
@@ -100,7 +95,7 @@ pub fn patch(rel: &str, old_rel: Option<&str>, old: &str, new: &str, ignore_whit
 /// `base` with the changes `keep` accepts (counted as the marks of [`lane_marks`] are) taken from `to`.
 pub fn pick(base: &str, to: &str, keep: impl Fn(usize) -> bool) -> String {
     let (a, b): (Vec<&str>, Vec<&str>) = (base.split_inclusive('\n').collect(), to.split_inclusive('\n').collect());
-    let keys = |lines: &[&str]| lines.iter().map(|l| key(l, false)).collect::<Vec<_>>();
+    let keys = |lines: &[&str]| lines.iter().map(|l| Ignore::None.key(l)).collect::<Vec<_>>();
     let (mut out, mut n) = (String::new(), 0);
     for op in capture_diff_slices(Algorithm::Myers, &keys(&a), &keys(&b)) {
         let (old, new) = (op.old_range(), op.new_range());
@@ -139,9 +134,9 @@ pub struct Hunk {
 }
 
 /// The changes in the order [`pick`] and [`lane_marks`] count them.
-pub fn hunk_ranges(old: &str, new: &str, ignore_whitespace: bool) -> Vec<Hunk> {
+pub fn hunk_ranges(old: &str, new: &str, ignore: Ignore) -> Vec<Hunk> {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
-    let keys = |lines: &[&str]| lines.iter().map(|l| key(l, ignore_whitespace)).collect::<Vec<_>>();
+    let keys = |lines: &[&str]| lines.iter().map(|l| ignore.key(l)).collect::<Vec<_>>();
     capture_diff_slices(Algorithm::Myers, &keys(&a), &keys(&b))
         .into_iter()
         .filter(|op| !matches!(op, DiffOp::Equal { .. }))
@@ -167,9 +162,9 @@ pub fn level(hunks: &[Hunk], line: usize, to_old: bool) -> usize {
 }
 
 /// The changes of the file as marks for the 12 px lane next to the viewer.
-pub fn lane_marks(old: &str, new: &str, ignore_whitespace: bool) -> Vec<Mark> {
+pub fn lane_marks(old: &str, new: &str, ignore: Ignore) -> Vec<Mark> {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
-    let keys = |lines: &[&str]| lines.iter().map(|l| key(l, ignore_whitespace)).collect::<Vec<_>>();
+    let keys = |lines: &[&str]| lines.iter().map(|l| ignore.key(l)).collect::<Vec<_>>();
     let total = b.len().max(1);
     capture_diff_slices(Algorithm::Myers, &keys(&a), &keys(&b))
         .into_iter()
@@ -230,7 +225,7 @@ fn block_of(text: &str, (from, to): (usize, usize)) -> String {
 /// Where lines `from..=to` of the newer text were in the older one: a changed line at either end takes the whole
 /// change with it. `None` when they were all added since.
 pub fn lines_before(older: &str, newer: &str, (from, to): (usize, usize)) -> Option<(usize, usize)> {
-    let hunks = hunk_ranges(older, newer, false);
+    let hunks = hunk_ranges(older, newer, Ignore::None);
     let map = |line: usize, end: bool| {
         let mut shift = 0isize;
         for h in &hunks {
@@ -385,8 +380,13 @@ pub struct DiffTab {
     old_rel: Option<String>,
     state: Entity<DiffState>,
     mode: DiffMode,
-    ignore_whitespace: bool,
-    words: bool,
+    options: Options,
+    /// The last press found no more changes that way: the next one opens the neighbouring file.
+    next_file_on: Option<bool>,
+    /// Where the Diff Options menu is open.
+    options_at: Option<Point<Pixels>>,
+    /// Opened from the Commit window, which the tab names.
+    from_commit: bool,
     folded: bool,
     sides: Option<(String, String)>,
     loaded: u64,
@@ -540,11 +540,12 @@ impl DiffTab {
         cx: &mut Context<Self>,
     ) -> Self {
         let mode = git.read(cx).mode;
+        let options = Options::load(&git.read(cx).backend().dirs.data);
         let state = cx.new(|cx| {
             DiffState::new(Vec::new(), cx)
                 .with_mode(mode)
                 .with_context_lines(Some(CONTEXT))
-                .with_inline_unit(Some(DiffInlineUnit::Word))
+                .with_inline_unit(options.highlight.unit())
         });
         let subscriptions = vec![cx.observe(&git, |this, git, cx| {
             if this.revs.is_none() && this.history.is_none() && git.read(cx).revision != this.loaded {
@@ -569,8 +570,10 @@ impl DiffTab {
             old_rel: None,
             state,
             mode,
-            ignore_whitespace: false,
-            words: true,
+            options,
+            options_at: None,
+            next_file_on: None,
+            from_commit: false,
             folded: true,
             sides: None,
             loaded: u64::MAX,
@@ -666,6 +669,7 @@ impl DiffTab {
     pub fn show_file(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some(file) = self.chain.get(at) else { return };
         (self.at, self.path, self.staging) = (at, file.path.clone(), Staging::All);
+        self.next_file_on = None;
         self.stop_editing(cx);
         self.load(cx);
     }
@@ -700,7 +704,7 @@ impl DiffTab {
 
     /// What a hunk button does here: `Some(false)` stages the change, `Some(true)` unstages it.
     fn index_change(&self, cx: &App) -> Option<bool> {
-        if self.revs.is_some() || self.ignore_whitespace {
+        if self.revs.is_some() || self.options.ignore != Ignore::None {
             return None;
         }
         let c = self.git.read(cx).changes.iter().find(|c| c.path.0 == self.path)?;
@@ -760,6 +764,19 @@ impl DiffTab {
         self.revs.is_none() && self.history.is_none() && self.three.is_none()
     }
 
+    /// What the tab is called: a diff opened from the Commit window says so.
+    pub fn tab_name(&self) -> String {
+        match self.from_commit {
+            true => crate::locale::message("Commit: {name}", "name", self.title()),
+            false => format!("{} (diff)", self.title()),
+        }
+    }
+
+    pub fn set_from_commit(&mut self, cx: &mut Context<Self>) {
+        self.from_commit = true;
+        cx.notify();
+    }
+
     pub fn title(&self) -> &str {
         self.path.file_name().and_then(|n| n.to_str()).unwrap_or(&self.rel)
     }
@@ -777,7 +794,7 @@ impl DiffTab {
     }
 
     pub fn ignores_whitespace(&self) -> bool {
-        self.ignore_whitespace
+        self.options.ignore != Ignore::None
     }
 
     pub fn marks(&self) -> &[Mark] {
@@ -1197,8 +1214,8 @@ impl DiffTab {
         let edit_only = typed.is_some() && self.panes.is_some() && self.pending.is_none();
         let new = typed.unwrap_or(current);
         self.built += 1;
-        let (built, rel, old_rel, ignore) =
-            (self.built, self.rel.clone(), self.old_rel.clone(), self.ignore_whitespace);
+        let Options { ignore, highlight, .. } = self.options;
+        let (built, rel, old_rel) = (self.built, self.rel.clone(), self.old_rel.clone());
         let shown_for = (self.path.clone(), self.staging);
         self.loading = true;
         let work = cx.background_spawn(async move {
@@ -1206,7 +1223,7 @@ impl DiffTab {
             let files =
                 if text.is_empty() { Ok(Vec::new()) } else { DiffFile::parse(&text).map_err(|e| e.to_string()) };
             let hunks = hunk_ranges(&old, &new, ignore);
-            let words = words::of_hunks(&old, &new, &hunks, ignore);
+            let words = words::of_hunks(&old, &new, &hunks, ignore, highlight);
             (files, lane_marks(&old, &new, ignore), hunks, words, (old, new))
         });
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -1258,18 +1275,6 @@ impl DiffTab {
         cx.notify();
     }
 
-    pub fn set_ignore_whitespace(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.ignore_whitespace = on;
-        self.rebuild(cx);
-    }
-
-    pub fn set_words(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.words = on;
-        self.state.update(cx, |s, cx| s.set_inline_unit(on.then_some(DiffInlineUnit::Word), cx));
-        self.decorate(cx);
-        cx.notify();
-    }
-
     pub fn set_folded(&mut self, on: bool, cx: &mut Context<Self>) {
         self.folded = on;
         self.state.update(cx, |s, cx| s.set_context_lines(on.then_some(CONTEXT), cx));
@@ -1286,35 +1291,37 @@ impl DiffTab {
     }
 
     pub fn next_change(&mut self, cx: &mut Context<Self>) {
-        self.jumps += 1;
-        if !self.jump_three(true, cx) && !self.jump(true, cx) {
-            self.state.update(cx, |s, cx| s.next_change(cx));
-        }
+        self.step(true, cx);
     }
 
     pub fn previous_change(&mut self, cx: &mut Context<Self>) {
-        self.jumps += 1;
-        if !self.jump_three(false, cx) && !self.jump(false, cx) {
-            self.state.update(cx, |s, cx| s.previous_change(cx));
-        }
+        self.step(false, cx);
     }
 
-    fn toggle(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        on: bool,
-        cx: &mut Context<Self>,
-        run: fn(&mut Self, bool, &mut Context<Self>),
-    ) -> impl IntoElement {
-        div().debug_selector(move || id.to_owned()).child(
-            Button::new(id)
-                .ghost()
-                .small()
-                .selected(on)
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| run(this, !on, cx))),
-        )
+    /// Past the last change of a file the first press says so, and the second one goes on to the next file.
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.jumps += 1;
+        let pending = self.next_file_on.take();
+        let neighbour = if forward { self.at + 1 < self.chain.len() } else { self.at > 0 };
+        if self.jump_three(forward, cx) {
+            return;
+        }
+        if neighbour && !self.loading && self.shown().is_none() && !self.state.read(cx).has_change(forward) {
+            if pending == Some(forward) {
+                return if forward { self.next_file(cx) } else { self.previous_file(cx) };
+            }
+            self.next_file_on = Some(forward);
+            return self.notice(
+                match forward {
+                    true => "Press again to go to the next file",
+                    false => "Press again to go to the previous file",
+                },
+                cx,
+            );
+        }
+        if !self.jump(forward, cx) {
+            self.state.update(cx, |s, cx| if forward { s.next_change(cx) } else { s.previous_change(cx) });
+        }
     }
 
     fn action(
@@ -1555,22 +1562,6 @@ impl Render for DiffTab {
                             cx,
                         ))
                     })
-                    .when(text && !self.embedded, |d| {
-                        d.child(self.toggle(
-                            "diff-ignore-whitespace",
-                            "Ignore whitespace",
-                            self.ignore_whitespace,
-                            cx,
-                            Self::set_ignore_whitespace,
-                        ))
-                        .child(self.toggle(
-                            "diff-words",
-                            "Highlight words",
-                            self.words,
-                            cx,
-                            Self::set_words,
-                        ))
-                    })
                     .when(partly_staged, |d| {
                         d.children(
                             [("All", Staging::All), ("Staged", Staging::Staged), ("Unstaged", Staging::Unstaged)].map(
@@ -1606,6 +1597,22 @@ impl Render for DiffTab {
                             )
                             .debug_selector(|| "diff-fold".to_owned())
                             .on_click(cx.listener(|this, _, _, cx| this.set_folded(!this.folded, cx))),
+                        )
+                    })
+                    .when(text && !self.embedded, |d| {
+                        d.child(
+                            crate::find::icon_button(
+                                "diff-options",
+                                "settings",
+                                "Diff Options".into(),
+                                self.options_at.is_some(),
+                                cx,
+                            )
+                            .debug_selector(|| "diff-options".to_owned())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.options_at = Some(window.mouse_position());
+                                cx.notify();
+                            })),
                         )
                     })
                     .child(
@@ -1655,6 +1662,7 @@ impl Render for DiffTab {
                         ))
                     }),
             )
+            .children(self.options_menu(cx))
             .children(banner.map(|e| div().flex_none().px_2().py_1().text_color(p.danger).child(e)))
             .child(match message {
                 Some(text) => div().p_2().text_color(p.fg_muted).child(text).into_any_element(),
@@ -1684,6 +1692,7 @@ impl Render for DiffTab {
                                     .when(note.is_none() && images.is_none(), |d| {
                                         d.child(
                                             Diff::new(&self.state)
+                                                .soft_wrap(self.options.soft_wrap)
                                                 .bg(crate::theme::code_background(cx))
                                                 .code_size(crate::viewopts::code_size())
                                                 .when_some(annotations, |d, (list, render)| {
@@ -1731,7 +1740,7 @@ mod tests {
 
     #[test]
     fn a_line_has_a_level_line_on_the_other_side_in_and_out_of_a_change() {
-        let hunks = hunk_ranges("a\nb\nc\nd\ne\nf\n", "a\nB1\nB2\nB3\nc\nd\nf\n", false);
+        let hunks = hunk_ranges("a\nb\nc\nd\ne\nf\n", "a\nB1\nB2\nB3\nc\nd\nf\n", Ignore::None);
         assert_eq!(hunks.len(), 2);
         assert_eq!((hunks[0].old.clone(), hunks[0].new.clone()), (1..2, 1..4));
         assert_eq!((hunks[1].old.clone(), hunks[1].new.clone()), (4..5, 6..6));
@@ -1783,21 +1792,23 @@ mod tests {
 
     #[test]
     fn a_patch_holds_the_whole_file_and_marks_the_changed_lines() {
-        let p = patch("f", None, "a\nb\nc\n", "a\nB\nc\nd\n", false);
+        let p = patch("f", None, "a\nb\nc\n", "a\nB\nc\nd\n", Ignore::None);
         assert!(p.starts_with("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n"), "{p}");
     }
 
     #[test]
     fn whitespace_only_changes_vanish_when_ignored() {
-        assert!(patch("f", None, "a  b\n", "a b\n", true).is_empty());
-        assert!(!patch("f", None, "a  b\n", "a b\n", false).is_empty());
-        let p = patch("f", None, "a  b\nc\n", "a b\nc\nd\n", true);
+        assert!(patch("f", None, "a  b\n", "a b\n", Ignore::Whitespace).is_empty());
+        assert!(!patch("f", None, "a  b\n", "a b\n", Ignore::None).is_empty());
+        assert!(patch("f", None, "  ab \n", "ab\n", Ignore::Trim).is_empty());
+        assert!(!patch("f", None, "a  b\n", "a b\n", Ignore::Trim).is_empty(), "blanks inside a line count");
+        let p = patch("f", None, "a  b\nc\n", "a b\nc\nd\n", Ignore::Whitespace);
         assert!(p.contains("+d\n") && !p.contains("-a"), "{p}");
     }
 
     #[test]
     fn the_lane_marks_each_change_where_it_is_in_the_new_text() {
-        let m = lane_marks("a\nb\nc\nd\n", "a\nB\nc\nd\ne\n", false);
+        let m = lane_marks("a\nb\nc\nd\n", "a\nB\nc\nd\ne\n", Ignore::None);
         assert_eq!(
             m,
             [
@@ -1805,30 +1816,30 @@ mod tests {
                 Mark { kind: MarkKind::Added, new_line: 5, old_line: 5, len: 1, total: 5 },
             ]
         );
-        let gone = lane_marks("a\nb\n", "a\n", false);
+        let gone = lane_marks("a\nb\n", "a\n", Ignore::None);
         assert_eq!(gone, [Mark { kind: MarkKind::Removed, new_line: 2, old_line: 2, len: 1, total: 1 }]);
-        assert!(lane_marks("a  b\n", "a b\n", true).is_empty());
+        assert!(lane_marks("a  b\n", "a b\n", Ignore::Whitespace).is_empty());
     }
 
     #[test]
     fn a_new_file_comes_from_nothing() {
-        let p = patch("n", None, "", "x\n", false);
+        let p = patch("n", None, "", "x\n", Ignore::None);
         assert!(p.contains("--- /dev/null\n+++ b/n\n@@ -0,0 +1,1 @@\n+x\n"), "{p}");
     }
 
     #[test]
     fn a_rename_names_both_files_and_a_pure_one_has_no_hunks() {
-        let p = patch("new.txt", Some("old.txt"), "a\n", "a\nb\n", false);
+        let p = patch("new.txt", Some("old.txt"), "a\n", "a\nb\n", Ignore::None);
         assert!(
             p.starts_with(
                 "diff --git a/old.txt b/new.txt\nrename from old.txt\nrename to new.txt\n--- a/old.txt\n+++ b/new.txt\n"
             ),
             "{p}"
         );
-        let pure = patch("new.txt", Some("old.txt"), "a\n", "a\n", false);
+        let pure = patch("new.txt", Some("old.txt"), "a\n", "a\n", Ignore::None);
         let files = DiffFile::parse(&pure).unwrap();
         assert_eq!(files.len(), 1, "{pure}");
-        assert!(patch("same.txt", Some("same.txt"), "a\n", "a\n", false).is_empty());
+        assert!(patch("same.txt", Some("same.txt"), "a\n", "a\n", Ignore::None).is_empty());
     }
 
     #[test]

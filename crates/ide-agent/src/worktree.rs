@@ -2214,7 +2214,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn attributed_changes_only_diff_the_owning_checkout() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
         for n in 0..15 {
@@ -2234,7 +2233,7 @@ mod tests {
             "#!/bin/sh\nfor arg do\nif [ \"$arg\" = diff ]; then pwd >> \"$0.log\"; break; fi\ndone\nexec git \"$@\"\n",
         )
         .unwrap();
-        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ide_core::script::make_executable(&git);
         let at = TaskBase::Local { cwd: root, start: None };
         let before = BTreeMap::new();
         let one = BTreeSet::from(["repo07/a.txt".to_owned()]);

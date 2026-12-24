@@ -10,6 +10,7 @@ use crate::icons;
 use crate::jsrecords;
 use crate::links::FileTarget;
 use crate::targets::JsTestRunner;
+use crate::testcompare::{self, Comparison};
 use crate::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -35,11 +36,33 @@ pub enum Status {
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    Result { path: Vec<String>, status: Status, ms: Option<f64> },
-    SnapshotFailure { path: Vec<String> },
-    Location { path: Vec<String>, target: FileTarget },
-    Output { path: Vec<String>, line: String },
-    Summary { passed: u32, failed: u32, skipped: u32, ms: Option<f64> },
+    Result {
+        path: Vec<String>,
+        status: Status,
+        ms: Option<f64>,
+    },
+    SnapshotFailure {
+        path: Vec<String>,
+    },
+    Location {
+        path: Vec<String>,
+        target: FileTarget,
+    },
+    Output {
+        path: Vec<String>,
+        line: String,
+    },
+    /// The values a failed assertion compared, as the runner reported them.
+    Comparison {
+        path: Vec<String>,
+        comparison: Comparison,
+    },
+    Summary {
+        passed: u32,
+        failed: u32,
+        skipped: u32,
+        ms: Option<f64>,
+    },
 }
 
 #[derive(Default)]
@@ -51,6 +74,7 @@ pub struct Node {
     pub ms: Option<f64>,
     pub location: Option<FileTarget>,
     pub output: Vec<String>,
+    pub comparison: Option<Comparison>,
 }
 
 #[derive(Default)]
@@ -138,6 +162,11 @@ impl Results {
                     if out.len() < MAX_OUTPUT_LINES {
                         out.push(line);
                     }
+                }
+                // A test may go on after a failure: the first one's values are kept.
+                Event::Comparison { path, comparison } => {
+                    let n = self.node(&path);
+                    self.nodes[n].comparison.get_or_insert(comparison);
                 }
                 Event::Summary { passed, failed, skipped, ms } => self.summary = Some((passed, failed, skipped, ms)),
             }
@@ -284,7 +313,8 @@ impl Results {
             if n.children.is_empty() {
                 (sp || n.own != Some(Status::Passed)) && (si || n.own != Some(Status::Skipped))
             } else {
-                n.children.iter().any(|&c| keep(r, c, sp, si))
+                // A suite whose set-up or tear-down failed shows even when all its tests are hidden.
+                n.own == Some(Status::Failed) || n.children.iter().any(|&c| keep(r, c, sp, si))
             }
         }
         fn walk(
@@ -340,6 +370,9 @@ static DOCTESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Doc-tests (
 static TEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^test (.+?) \.\.\. (ok|FAILED|ignored|bench)(?:,.*?|(:.*?))?(?:\s+<([\d.]+s)>)?$").unwrap()
 });
+/// What libtest appends to the name of a test that isn't run plainly; `cargo bench` pads the names to one width before.
+static TEST_MODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*(?: - (?:should panic|compile fail|compile))?$").unwrap());
 /// A doctest's name: `src/lib.rs - Inv::new (line 15) - compile`.
 static DOCTEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) - (.* \(line (\d+)\).*)$").unwrap());
 /// criterion: `Benchmarking fib 10: Analyzing`, and the result line, whose name is on a line of its own when long.
@@ -387,6 +420,7 @@ impl CargoParser {
         {
             return self.suite.iter().cloned().chain([m[1].to_owned(), m[2].to_owned()]).collect();
         }
+        let name = TEST_MODE.replace(name, "");
         self.suite.iter().cloned().chain(name.split("::").map(str::to_owned)).collect()
     }
 
@@ -926,13 +960,37 @@ impl LineParser for GoParser {
 const OUTCOME: &str = r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)";
 /// A node id: the file (whose path may hold spaces) up to the first `::`, then the names.
 const NODE_ID: &str = r"(?:[A-Za-z]:)?[^\s:][^:]*?\.py::.+?";
+/// `-vv` adds the file an inherited test is declared in.
+const INHERITED: &str = r"(?: <- \S+\.py)?";
+/// What tells a test's subtests apart: `[msg]`, `(i=1)`, `[msg] (i=1)` or `(<subtest>)`.
+const SUBTEST: &str = r"([\[(].*?[\])])";
 static PY_VERBOSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^({NODE_ID})\s+{OUTCOME}(?:\s|$)")).unwrap());
-static PY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+({NODE_ID})(?:\s+-\s+.*)?$")).unwrap()
+    LazyLock::new(|| Regex::new(&format!(r"^({NODE_ID}){INHERITED}\s+{OUTCOME}(?:\s|$)")).unwrap());
+/// `test_x.py::test_y SUBFAILED[msg] (i=1)   [ 50%]`; the pytest-subtests plugin (pytest < 9): `… [msg] (i=1) SUBFAIL`.
+/// With `-s`, what the test printed may come before the word: that line isn't read.
+static PY_VERBOSE_SUBTEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"^(\S+\.py::[^\[\s]+(?:\[.*?\])?){INHERITED}\s+(?:SUBFAILED{SUBTEST}(?:\s+(?:\[[\s\d/]+%?\]|[\d.]+[a-z]+))?\s*$|SUB(?:PASSED|SKIPPED|XFAIL)[\[(]|{SUBTEST} SUB(PASS|FAIL|SKIP|XFAIL|XPASS)(?:\s|$))"
+    ))
+    .unwrap()
 });
+/// xdist and the short summary put the id last: `SUBFAILED[msg] (i=1) test_x.py::test_y - msg`.
+static PY_FAILED_SUBTEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"^(\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?(?:SUBFAILED{SUBTEST}|{SUBTEST} SUBFAIL) (\S+\.py::.+?){INHERITED}(?:\s+-\s+.*)?\s*$"
+    ))
+    .unwrap()
+});
+/// The title of a subtest's section: its test's, then what tells the subtest apart.
+static PY_SUBTEST_TITLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"^([^\s\[(]+(?:\[.*?\])?) {SUBTEST}$")).unwrap());
+static PY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+({NODE_ID}){INHERITED}(?:\s+-\s+.*)?\s*$"))
+        .unwrap()
+});
+/// `R` is a rerun; `u`, `,`, `-`, `y` and `Y` are subtests.
 static PY_PROGRESS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxX]+)\s*(?:\[\s*\d+%\])?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxXRu,yY-]+)\s*(?:\[\s*\d+%\])?$").unwrap());
 static PY_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_{3,} (.+?) _{3,}$").unwrap());
 static PY_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\S+\.py):(\d+): ").unwrap());
 static PY_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
@@ -978,9 +1036,24 @@ pub struct PytestParser {
     failure: Option<Vec<String>>,
     located: bool,
     /// Failure sections that came before their node id (non-verbose runs name tests in the summary at the end).
-    unresolved: Vec<(usize, Vec<String>, Vec<Event>)>,
+    unresolved: Vec<PySection>,
     pending: Option<usize>,
     ids: usize,
+    /// In the `PASSES` part of `-rA`: the output of tests that passed.
+    passes: bool,
+    /// Each test's own outcome, without its subtests.
+    own: HashMap<Vec<String>, Status>,
+    /// The test of each failed subtest, as the run went and in the short summary.
+    subtests: [Vec<Vec<String>>; 2],
+}
+
+/// A test's section whose test isn't known yet.
+struct PySection {
+    id: usize,
+    /// The end of the test's path, from the section's title.
+    parts: Vec<String>,
+    subtest: Option<String>,
+    events: Vec<Event>,
 }
 
 fn ends_with(path: &[String], parts: &[String]) -> bool {
@@ -988,55 +1061,106 @@ fn ends_with(path: &[String], parts: &[String]) -> bool {
 }
 
 impl PytestParser {
-    fn remember(&mut self, path: &[String]) -> Vec<Event> {
+    /// Gives the test at `path` its section when that came first: the short summary has a line for each section, in
+    /// their order.
+    fn remember(&mut self, path: &[String], subtest: Option<&str>) -> Vec<Event> {
         if !self.known.iter().any(|k| k == path) {
             self.known.push(path.to_vec());
         }
-        let mut out = Vec::new();
-        for i in (0..self.unresolved.len()).rev() {
-            if !ends_with(path, &self.unresolved[i].1) {
-                continue;
-            }
-            for mut e in self.unresolved.remove(i).2 {
-                if let Event::Output { path: p, .. } | Event::Location { path: p, .. } = &mut e {
-                    *p = path.to_vec();
-                }
-                out.push(e);
-            }
-        }
-        out
+        let section = self.unresolved.iter().position(|s| ends_with(path, &s.parts) && s.subtest.as_deref() == subtest);
+        section.map(|i| Self::at(path, self.unresolved.remove(i).events)).unwrap_or_default()
     }
 
-    fn title_parts(title: &str) -> Vec<String> {
+    fn at(path: &[String], mut events: Vec<Event>) -> Vec<Event> {
+        for e in &mut events {
+            if let Event::Output { path: p, .. } | Event::Location { path: p, .. } = e {
+                *p = path.to_vec();
+            }
+        }
+        events
+    }
+
+    /// A test's own outcome. A failed subtest fails its test: pytest itself reports a `TestCase` method as passed.
+    fn outcome(&mut self, path: &[String], status: Status) -> Vec<Event> {
+        self.own.insert(path.to_vec(), status);
+        let failed = self.subtests.iter().flatten().any(|p| p == path);
+        let mut events = vec![result(path.to_vec(), if failed { Status::Failed } else { status }, None)];
+        events.extend(self.remember(path, None));
+        events
+    }
+
+    fn failed_subtest(&mut self, path: &[String], subtest: &str, in_summary: bool) -> Vec<Event> {
+        self.subtests[usize::from(in_summary)].push(path.to_vec());
+        let mut events = vec![result(path.to_vec(), Status::Failed, None)];
+        events.extend(self.remember(path, Some(subtest)));
+        events
+    }
+
+    /// The end of the path of the test a section is about, and its subtest.
+    fn title_parts(title: &str) -> (Vec<String>, Option<String>) {
         static PREFIX: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^(ERROR at \w+ of |ERROR collecting )").unwrap());
         let name = PREFIX.replace(title, "");
+        let subtest = PY_SUBTEST_TITLE.captures(&name);
+        let subtest = subtest.map(|m| (m.get(1).map_or(0, |t| t.end()), m[2].to_owned()));
+        let name = subtest.as_ref().map_or(&*name, |(end, _)| &name[..*end]);
         let open = name.find('[');
-        let mut parts: Vec<String> = open.map_or(&*name, |o| &name[..o]).split('.').map(str::to_owned).collect();
+        let mut parts: Vec<String> = open.map_or(name, |o| &name[..o]).split('.').map(str::to_owned).collect();
         if let Some(o) = open.filter(|o| *o > 0) {
             parts.push(name[o..].to_owned());
         }
-        parts
+        (parts, subtest.map(|s| s.1))
+    }
+
+    /// pytest counts a failed subtest as a failed test, and its test by the test's own outcome.
+    fn count_tests(&self, passed: &mut u32, failed: &mut u32, skipped: &mut u32) {
+        let subtests = self.subtests.iter().rev().find(|s| !s.is_empty()).map_or(&[][..], |s| s);
+        *failed = failed.saturating_sub(subtests.len() as u32);
+        let tests: std::collections::HashSet<&Vec<String>> = subtests.iter().collect();
+        for test in tests {
+            match self.own.get(test) {
+                Some(Status::Failed) => continue,
+                Some(Status::Skipped) => *skipped = skipped.saturating_sub(1),
+                _ => *passed = passed.saturating_sub(1),
+            }
+            *failed += 1;
+        }
     }
 }
 
 impl LineParser for PytestParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         let mut events = Vec::new();
-        if let Some(m) = PY_VERBOSE.captures(line) {
-            let path = py_split(&m[1]);
-            events.push(result(path.clone(), py_status(&m[2]), None));
-            events.extend(self.remember(&path));
-        } else if let Some(m) = PY_PREFIX.captures(line) {
-            let path = py_split(&m[2]);
-            events.push(result(path.clone(), py_status(&m[1]), None));
-            events.extend(self.remember(&path));
+        // `run.py -x` is a command.
+        let progress = || {
+            let m = PY_PROGRESS.captures(line).filter(|_| self.failure.is_none())?;
+            let option = m[2].strip_prefix('-').is_some_and(|o| o.starts_with(|c: char| c.is_ascii_alphanumeric()));
+            (!option).then_some(m)
+        };
+        if let Some(m) = PY_VERBOSE_SUBTEST.captures(line) {
+            let plugin = m.get(3).filter(|_| m.get(4).is_some_and(|word| word.as_str() == "FAIL"));
+            if let Some(subtest) = m.get(2).or(plugin) {
+                events = self.failed_subtest(&py_split(&m[1]), subtest.as_str(), false);
+            }
+        } else if let Some(m) = PY_FAILED_SUBTEST.captures(line) {
+            let subtest = m.get(2).or(m.get(3)).map_or("", |s| s.as_str());
+            events = self.failed_subtest(&py_split(&m[4]), subtest, m.get(1).is_none());
             self.failure = None;
             self.pending = None;
-        } else if let Some(m) = PY_PROGRESS.captures(line) {
-            let status = if m[2].contains(['F', 'E']) {
+        } else if let Some(m) = PY_VERBOSE.captures(line) {
+            events = self.outcome(&py_split(&m[1]), py_status(&m[2]));
+        } else if let Some(m) = PY_PREFIX.captures(line) {
+            events = self.outcome(&py_split(&m[2]), py_status(&m[1]));
+            self.failure = None;
+            self.pending = None;
+        } else if let Some(m) = progress() {
+            let tests = m[2].replace(['R', 'u', ',', 'y', 'Y', '-'], "");
+            let status = if tests.contains(['F', 'E']) {
                 Status::Failed
-            } else if m[2].chars().all(|c| c == 's' || c == 'x') {
+            } else if tests.is_empty() || m[2].contains('u') {
+                // `u` is a failed subtest, or with `verbosity_subtests` a passed one too: the short summary tells.
+                return events;
+            } else if tests.chars().all(|c| c == 's' || c == 'x') {
                 Status::Skipped
             } else {
                 Status::Passed
@@ -1053,32 +1177,46 @@ impl LineParser for PytestParser {
                     _ => failed += n,
                 }
             }
+            self.count_tests(&mut passed, &mut failed, &mut skipped);
             let ms = PY_IN.captures(&m[1]).and_then(|d| duration_ms(&d[1]));
             events.push(Event::Summary { passed, failed, skipped, ms });
         } else if let Some(m) = PY_SECTION.captures(line) {
-            let parts = Self::title_parts(&m[1]);
+            let (parts, subtest) = Self::title_parts(&m[1]);
+            // The test's output says which of its subtests failed.
+            let title = subtest.as_ref().map(|_| m[1].to_owned());
             let hit = self.known.iter().find(|k| ends_with(k, &parts)).cloned();
             self.pending = None;
             if hit.is_none() {
                 self.ids += 1;
                 self.pending = Some(self.ids);
-                self.unresolved.push((self.ids, parts.clone(), Vec::new()));
+                self.unresolved.push(PySection { id: self.ids, parts: parts.clone(), subtest, events: Vec::new() });
             }
-            self.failure = Some(hit.unwrap_or(parts));
+            let path = hit.unwrap_or(parts);
+            if let Some(line) = title {
+                let output = Event::Output { path: path.clone(), line };
+                match self.unresolved.last_mut().filter(|_| self.pending.is_some()) {
+                    Some(section) => section.events.push(output),
+                    None => events.push(output),
+                }
+            }
+            self.failure = Some(path);
             self.located = false;
         } else if PY_BANNER.is_match(line) {
             self.failure = None;
             self.pending = None;
+            self.passes = line.contains("= PASSES =");
         } else if let Some(path) = self.failure.clone() {
             let mut found = vec![Event::Output { path: path.clone(), line: line.to_owned() }];
+            // A line in what a passing test printed isn't where it failed.
             if !self.located
+                && !self.passes
                 && let Some(l) = PY_LOCATION.captures(line)
             {
                 self.located = true;
                 found.push(Event::Location { path, target: target(&l[1], &l[2], None, false) });
             }
-            match self.pending.and_then(|id| self.unresolved.iter_mut().find(|u| u.0 == id)) {
-                Some(u) => u.2.extend(found),
+            match self.pending.and_then(|id| self.unresolved.iter_mut().find(|u| u.id == id)) {
+                Some(u) => u.events.extend(found),
                 None => events.extend(found),
             }
         }
@@ -1087,9 +1225,14 @@ impl LineParser for PytestParser {
 
     fn end(&mut self) -> Vec<Event> {
         let mut out = Vec::new();
-        for (_, parts, events) in std::mem::take(&mut self.unresolved) {
-            out.push(result(parts, Status::Failed, None));
-            out.extend(events);
+        for PySection { parts, events, .. } in std::mem::take(&mut self.unresolved) {
+            match self.known.iter().find(|k| ends_with(k, &parts)) {
+                Some(path) => out.extend(Self::at(path, events)),
+                None => {
+                    out.push(result(parts, Status::Failed, None));
+                    out.extend(events);
+                }
+            }
         }
         out
     }
@@ -1252,6 +1395,10 @@ static TRAILING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\(?(\d+(?:\.
 static FILE_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\((\d+) tests?(?:\s*\|[^)]*)?\)").unwrap());
 static FILE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^({TEST_FILE})(\s|$)")).unwrap());
 static JS_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|skipped|todo|pending)").unwrap());
+/// Vitest 3+ adds to a duration: `5ms (retry x1) (repeat x2) 12 MB heap used`, `0ms [why it was skipped]`.
+static VITEST_NOTES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"( \d+ms)(?: \(retry x\d+\))?(?: \(repeat x\d+\))?(?: \d+ MB heap used)?$").unwrap());
+static VITEST_SKIP_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.* \d+ms) \[.*\]$").unwrap());
 static SPLIT_GT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+(?:>|\u{203a})\s+").unwrap());
 
 fn skip_chars(s: &str, n: usize) -> &str {
@@ -1376,7 +1523,7 @@ impl LineParser for JsParser {
         });
         let trailing = |body: &str| TRAILING.captures(body).and_then(|m| duration_ms(&m[1]));
         if matches!(mark, Some('\u{276f}' | '\u{2192}')) {
-            let body = skip_chars(trimmed, 2);
+            let body = &*VITEST_NOTES.replace(skip_chars(trimmed, 2), "$1");
             if let Some(loc) = JS_LOCATION.captures(body).filter(|_| self.failure.is_some() && !self.located) {
                 self.located = true;
                 events.push(Event::Location { path: self.failure.clone().unwrap(), target: self.at(&loc) });
@@ -1399,7 +1546,8 @@ impl LineParser for JsParser {
             return events;
         }
         if let Some(status) = status {
-            let mut body = skip_chars(trimmed, 2).to_owned();
+            let notes = if status == Status::Skipped { &VITEST_SKIP_NOTE } else { &VITEST_NOTES };
+            let mut body = notes.replace(skip_chars(trimmed, 2), "$1").into_owned();
             let ms = trailing(&body);
             body = TRAILING.replace(&body, "").into_owned();
             if let Some(f) = FILE_START.captures(&body) {
@@ -1872,7 +2020,7 @@ fn rerun_failed_once(
         Framework::Xcode => crate::run::xcresult::rerun_args(&config.args, &failed)?,
         Framework::Swift => crate::swifttest::rerun_args(&config.args, &failed)?,
         Framework::Cpp(f) => crate::cpptests::rerun_args(f, &config.args, &failed)?,
-        Framework::Php => crate::phptests::rerun_args(&config.args, &failed)?,
+        Framework::Php => crate::phptests::rerun_args(&config.command, &config.args, &failed)?,
         Framework::Dotnet => crate::dotnettests::rerun_args(&config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
@@ -2383,6 +2531,14 @@ pub const MAX_LINE: usize = crate::swifttest::MAX_RECORD;
 
 pub type Feed = Arc<Mutex<Shared>>;
 
+/// The kind of the configuration an imported report shows in place of a run's.
+pub(crate) const IMPORTED: &str = "imported-tests";
+
+/// Whether the results come from a file: nothing ran, so nothing can be rerun.
+pub(crate) fn imported(config: &RunConfig) -> bool {
+    config.kind == IMPORTED
+}
+
 impl Shared {
     pub fn new(config: &RunConfig) -> (Feed, futures::channel::mpsc::UnboundedReceiver<()>) {
         Self::in_dir(config, config.cwd.as_deref())
@@ -2560,6 +2716,11 @@ pub enum TestEvt {
     },
     /// Launches the run's configuration narrowed to the tests at these paths.
     Launch(Launch, Vec<Vec<String>>),
+    /// Opens a failed assertion's values side by side; the name is the test's path.
+    ShowDiff {
+        name: String,
+        comparison: Comparison,
+    },
     RerunFailed,
     UpdateSnapshots,
     Selected,
@@ -2762,6 +2923,7 @@ impl TestPanel {
     fn row_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::ctxpop::Row;
         const JUMP: usize = 4;
+        const DIFF: usize = 5;
         const LAUNCHES: [Launch; 4] = [Launch::Run, Launch::Debug, Launch::Coverage, Launch::Profile];
         let (i, at) = self.row_menu?;
         let (name, running) = {
@@ -2780,7 +2942,11 @@ impl TestPanel {
         if crate::profiler::supports(&self.config) {
             rows.push(Row::item(3, format!("Profile '{name}'")).when(single));
         }
-        rows.extend([Row::Sep, Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some())]);
+        rows.push(Row::Sep);
+        if self.comparison_of(i).is_some() {
+            rows.push(Row::item(DIFF, "Show Diff"));
+        }
+        rows.extend([Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some())]);
         let (pick, close) = (cx.entity(), cx.entity());
         let menu = crate::ctxpop::menu(
             "tests-row-menu",
@@ -2794,6 +2960,7 @@ impl TestPanel {
                         cx.notify();
                         match LAUNCHES.get(id) {
                             Some(how) => cx.emit(TestEvt::Launch(*how, tests.clone())),
+                            None if id == DIFF => p.show_diff(i, cx),
                             None => p.jump(i, true, cx),
                         }
                     })
@@ -2808,6 +2975,19 @@ impl TestPanel {
             cx,
         );
         Some(menu.into_any_element())
+    }
+
+    /// The values of the failed assertion at the row `i`, and the test's path.
+    fn comparison_of(&self, i: usize) -> Option<(String, Comparison)> {
+        let r = &self.feed.lock().unwrap().results;
+        let node = r.get(i).filter(|n| n.own == Some(Status::Failed))?;
+        Some((node.path.join("/"), testcompare::of(node)?))
+    }
+
+    pub fn show_diff(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some((name, comparison)) = self.comparison_of(i) {
+            cx.emit(TestEvt::ShowDiff { name, comparison });
+        }
     }
 
     fn source_of(&self, i: usize) -> Option<FileTarget> {
@@ -2841,6 +3021,7 @@ impl Render for TestPanel {
             let rows = r.rows(self.show_passed, self.show_ignored, &self.collapsed);
             (r.counts(), r.total_ms(), rows, !r.failed_paths().is_empty(), !r.snapshot_failures.is_empty(), !r.finished)
         };
+        let failed_any = failed_any && !imported(&self.config);
         let outcome = if counts.failed > 0 {
             Some(Status::Failed)
         } else if counts.passed > 0 {
@@ -3111,6 +3292,21 @@ mod tests {
         let math = r.index[&vec!["src/lib.rs".to_owned(), "math".into()]];
         assert_eq!(r.status(math), Some(Status::Failed));
         assert_eq!(r.failed_paths(), [["src/lib.rs", "math", "fails"]]);
+    }
+
+    #[test]
+    fn the_names_of_benchmarks_and_should_panic_tests_have_no_padding_or_mode() {
+        let r = run(&[
+            "     Running unittests src/lib.rs (target/release/deps/a-300010c2bc30a84b)",
+            "test tests::plain ... ignored",
+            "test tests::boom    ... FAILED",
+            "test tests::bytes   ... bench:         290.56 ns/iter (+/- 565.60) = 3448 MB/s",
+            "test tests::panics - should panic ... ok",
+        ]);
+        let mut names: Vec<_> = r.index.keys().filter(|p| p.len() == 3).map(|p| p[2].as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["boom", "bytes", "panics", "plain"]);
+        assert_eq!(r.failed_paths(), [["src/lib.rs", "tests", "boom"]]);
     }
 
     /// `cargo nextest run --no-fail-fast` 0.9.152 on `fixtures/rust-app` with `--features failing-tests`, an excerpt.
@@ -3785,6 +3981,194 @@ mod tests {
         assert_eq!(rerun_args(&c, &r), ["-v", "tests/test_math.py::test_sub"]);
     }
 
+    /// `test_a.py`, run by pytest 9.2 (traceback bodies shortened): `test_u` and `test_msg` are `TestCase` methods.
+    const SUBTEST_SECTIONS: &str = r#"
+=================================== FAILURES ===================================
+___________________________ T.test_msg [a - b] (i=1) ___________________________
+
+E           AssertionError: boom - x
+
+test_a.py:11: AssertionError
+__________________________________ T.test_msg __________________________________
+
+E       AssertionError: own
+
+test_a.py:12: AssertionError
+----------------------------- Captured stdout call -----------------------------
+SUBFAILED[a - b] (i=1)                            [ 16%]
+________________________________ T.test_u (i=1) ________________________________
+
+E               AssertionError: 1 == 1
+
+test_a.py:7: AssertionError
+____________________________ test_sub [even] (i=1) _____________________________
+
+E               assert 1 != 1
+
+test_a.py:22: AssertionError
+___________________________________ test_sub ___________________________________
+contains 1 failed subtest
+___________________________ test_par[a b] (p='a b') ____________________________
+
+E           AssertionError: assert 'a b' == 'c'
+
+test_a.py:35: AssertionError
+________________________________ test_par[a b] _________________________________
+contains 1 failed subtest
+=========================== short test summary info ============================
+SUBFAILED[a - b] (i=1) test_a.py::T::test_msg - AssertionError: boom - x
+FAILED test_a.py::T::test_msg - AssertionError: own
+SUBFAILED(i=1) test_a.py::T::test_u - AssertionError: 1 == 1
+SUBFAILED[even] (i=1) test_a.py::test_sub - assert 1 != 1
+FAILED test_a.py::test_sub - contains 1 failed subtest
+SUBFAILED(p='a b') test_a.py::test_par[a b] - AssertionError: assert 'a b' ==...
+FAILED test_a.py::test_par[a b] - contains 1 failed subtest
+"#;
+    const SUBTEST_TOTAL: &str = "============== 7 failed, 4 passed, 4 subtests passed in 0.05s ==============\n";
+
+    #[test]
+    fn a_failed_pytest_subtest_fails_its_test() {
+        let sections = format!("{SUBTEST_SECTIONS}{SUBTEST_TOTAL}");
+        let verbose = r#"test_a.py::T::test_clean PASSED                                          [ 14%]
+test_a.py::T::test_msg FAILED                                            [ 28%]
+test_a.py::T::test_u PASSED                                              [ 42%]
+test_a.py::test_sub SUBPASSED[even] (i=0)                                [ 57%]
+test_a.py::test_sub SUBFAILED[even] (i=1)                                [ 57%]
+test_a.py::test_sub FAILED                                               [ 57%]
+test_a.py::test_par[a b] SUBFAILED(p='a b')                              [ 71%]
+test_a.py::test_par[a b] FAILED                                          [ 71%]
+test_a.py::test_par[c] SUBPASSED(p='c PASSED d')                         [ 85%]
+test_a.py::test_par[c] PASSED                                            [ 85%]
+test_a.py::test_skip SUBSKIPPED[s] (no)                                  [100%]
+test_a.py::test_skip PASSED                                              [100%]
+"#;
+        let xdist = r#"[gw1] [ 14%] SUBPASSED(i='0') test_a.py::T::test_clean 
+[gw1] [ 14%] PASSED test_a.py::T::test_clean 
+[gw0] [ 28%] SUBFAILED[a - b] (i=1) test_a.py::T::test_msg 
+[gw0] [ 28%] FAILED test_a.py::T::test_msg 
+[gw1] [ 42%] SUBFAILED(i=1) test_a.py::T::test_u 
+[gw1] [ 42%] PASSED test_a.py::T::test_u 
+[gw0] [ 57%] SUBFAILED[even] (i=1) test_a.py::test_sub 
+[gw0] [ 57%] FAILED test_a.py::test_sub 
+[gw0] [ 71%] SUBFAILED(p='a b') test_a.py::test_par[a b] 
+[gw0] [ 71%] FAILED test_a.py::test_par[a b] 
+[gw0] [ 85%] PASSED test_a.py::test_par[c] 
+[gw0] [100%] PASSED test_a.py::test_skip 
+"#;
+        let progress = "test_a.py .F.uFuF..                                                      [100%]\n";
+        let plugin = r#"test_a.py::T::test_clean PASSED                                          [ 14%]
+test_a.py::T::test_msg FAILED                                            [ 28%]
+test_a.py::T::test_u PASSED                                              [ 42%]
+test_a.py::test_sub [even] (i=0) SUBPASS                                 [ 57%]
+test_a.py::test_sub [even] (i=1) SUBFAIL                                 [ 57%]
+test_a.py::test_sub PASSED                                               [ 57%]
+test_a.py::test_par[a b] (p='a b') SUBFAIL                               [ 71%]
+test_a.py::test_par[a b] PASSED                                          [ 71%]
+test_a.py::test_par[c] (p='c PASSED d') SUBPASS                          [ 85%]
+test_a.py::test_par[c] PASSED                                            [ 85%]
+test_a.py::test_skip [s] SUBSKIP (no)                                    [100%]
+test_a.py::test_skip PASSED                                              [100%]
+"#;
+        // The plugin (pytest < 9) lets a test with failed subtests pass, and puts the words last.
+        let plugin_sections = Regex::new(r"(?m)^SUBFAILED(\S.*?[\])]) (test_a)").unwrap();
+        let plugin_sections = plugin_sections.replace_all(SUBTEST_SECTIONS, "$1 SUBFAIL $2");
+        let plugin_sections =
+            Regex::new(r"(?m)^FAILED test_a.py::test_.*\n").unwrap().replace_all(&plugin_sections, "");
+        let plugin_sections = Regex::new(r"(?m)^_+ test_\S+(?: b\])? _+\ncontains 1 failed subtest\n")
+            .unwrap()
+            .replace_all(&plugin_sections, "");
+        let total = "============== 5 failed, 6 passed, 4 subtests passed in 0.06s ==============\n";
+        let runs = [
+            format!("{verbose}{sections}"),
+            format!("{xdist}{sections}"),
+            format!("{progress}{sections}"),
+            format!("{plugin}{plugin_sections}{total}"),
+        ];
+        for run in runs {
+            let r = parse(&cfg("pytest", "pytest", &[]), &run);
+            let mut failed: Vec<String> = r.failed_paths().iter().map(|p| pytest_node_id(p)).collect();
+            failed.sort();
+            let want =
+                ["test_a.py::T::test_msg", "test_a.py::T::test_u", "test_a.py::test_par[a b]", "test_a.py::test_sub"];
+            assert_eq!(failed, want, "{run}");
+            let output = |p: &[&str]| r.output(at(&r, p).unwrap()).join("\n");
+            let line = |p: &[&str]| r.get(at(&r, p).unwrap()).unwrap().location.as_ref().and_then(|l| l.line);
+            let u = output(&["test_a.py", "T", "test_u"]);
+            assert!(u.starts_with("T.test_u (i=1)") && u.contains("1 == 1"), "{u}");
+            assert_eq!(line(&["test_a.py", "T", "test_u"]), Some(7));
+            let msg = output(&["test_a.py", "T", "test_msg"]);
+            for part in ["T.test_msg [a - b] (i=1)", "boom - x", "AssertionError: own"] {
+                assert!(msg.contains(part), "{part} in {msg}");
+            }
+            assert!(output(&["test_a.py", "test_sub"]).contains("assert 1 != 1"));
+            assert!(output(&["test_a.py", "test_par", "[a b]"]).contains("'a b' == 'c'"));
+            assert_eq!(line(&["test_a.py", "test_par", "[a b]"]), Some(35));
+            // Subtests aren't tests of their own: 7 tests ran.
+            assert_eq!(r.counts(), Counts { passed: 3, failed: 4, skipped: 0, running: 0 }, "{run}");
+        }
+    }
+
+    #[test]
+    fn pytest_subtests_that_did_not_fail_leave_their_test_alone() {
+        let c = cfg("pytest", "pytest", &[]);
+        let r = parse(
+            &c,
+            "test_a.py::test_ok SUBPASSED[a PASSED b]   [ 50%]\ntest_a.py::test_ok SUBSKIPPED[s] (no)   [ 50%]\ntest_a.py::test_ok SUBXFAIL(i=1) (known)   [ 50%]\ntest_a.py::test_ok SKIPPED (later)   [ 50%]\ntest_a.py::test_case[x SUBFAILED(i=1)] PASSED   [100%]\n",
+        );
+        assert_eq!(own(&r, &["test_a.py", "test_ok"]), Some(Status::Skipped));
+        assert_eq!(own(&r, &["test_a.py", "test_case", "[x SUBFAILED(i=1)]"]), Some(Status::Passed));
+        assert_eq!(r.nodes.len(), 4);
+        // Skipped after a failed subtest: one failed test.
+        let r = parse(
+            &c,
+            "test_a.py::test_x SUBFAILED(i=1)   [ 50%]\ntest_a.py::test_x SKIPPED (later)   [ 50%]\ntest_a.py::test_y PASSED   [100%]\n=== 1 failed, 1 passed, 1 skipped in 0.01s ===\n",
+        );
+        assert_eq!(r.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 });
+        // Printed text (`-s`) and commands name no test or file.
+        let r = parse(
+            &c,
+            "test_a.py::test_x working... SUBFAILED(i=1)\ntest_a.py::test_x working... (i=1) SUBFAIL\nrun.py -F\nmanage.py -x\ntest_a.py::test_x FAILED\n",
+        );
+        assert_eq!(r.nodes.len(), 2);
+    }
+
+    #[test]
+    fn pytest_subtests_of_one_name_in_two_files_go_to_their_own_test() {
+        let section = |f: &str| format!("____ test_sub (i=1) ____\nE   from {f}\n\n{f}:3: AssertionError\n");
+        let run = format!(
+            "a.py u.   [ 50%]\nb.py u.   [100%]\n=== FAILURES ===\n{}{}=== short test summary info ===\nSUBFAILED(i=1) a.py::test_sub - from a.py\nSUBFAILED(i=1) b.py::test_sub - from b.py\n=== 2 failed, 2 passed in 0.01s ===\n",
+            section("a.py"),
+            section("b.py")
+        );
+        let r = parse(&cfg("pytest", "pytest", &[]), &run);
+        for f in ["a.py", "b.py"] {
+            let output = r.output(at(&r, &[f, "test_sub"]).unwrap()).join("\n");
+            assert!(output.contains(&format!("from {f}")), "{output}");
+        }
+        assert_eq!(r.counts(), Counts { passed: 0, failed: 2, skipped: 0, running: 0 });
+    }
+
+    #[test]
+    fn pytest_progress_letters_of_reruns_and_unnamed_subtests() {
+        let c = cfg("pytest", "pytest", &[]);
+        let r = parse(&c, "a.py R..   [ 50%]\nb.py RRF   [ 75%]\nc.py Rs   [ 90%]\nd.py u.   [100%]\n");
+        let state = |f: &str| at(&r, &[f]).and_then(|i| r.get(i).unwrap().own);
+        assert_eq!(["a.py", "b.py", "c.py"].map(state), [Status::Passed, Status::Failed, Status::Skipped].map(Some));
+        assert!(at(&r, &["d.py"]).is_none());
+        let r = parse(
+            &c,
+            "a.py::test_x FAILED   [100%]\n=== FAILURES ===\n____ test_x ____\n--- Captured stdout call ---\nsetup.py -\n",
+        );
+        assert!(r.output(at(&r, &["a.py", "test_x"]).unwrap()).iter().any(|l| l == "setup.py -"));
+        // `-rA`: what a passing test printed isn't its place.
+        let r = parse(
+            &c,
+            "a.py::test_ok PASSED   [100%]\n=== PASSES ===\n____ test_ok ____\nlib/foo.py:10: Warning: x\n=== short test summary info ===\nPASSED a.py::test_ok\n=== 1 passed in 0.01s ===\n",
+        );
+        let i = at(&r, &["a.py", "test_ok"]).unwrap();
+        assert!(r.output(i).iter().any(|l| l.contains("lib/foo.py:10")) && r.get(i).unwrap().location.is_none());
+    }
+
     #[test]
     fn a_run_without_a_folder_works_in_the_project() {
         let root = Path::new("/p");
@@ -3884,6 +4268,34 @@ mod tests {
         let i = at(&r, &["src/b.test.ts", "Cart", "removes item"]).unwrap();
         assert_eq!(r.get(i).unwrap().location.as_ref().and_then(|l| l.line), Some(5));
         assert_eq!(r.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 });
+    }
+
+    #[test]
+    fn vitests_notes_after_a_duration_are_not_part_of_the_name() {
+        let c = cfg("npm", "npx", &["vitest", "run"]);
+        let r = parse(
+            &c,
+            " RUN  v3.2.4 /p\n\n \u{276f} src/a.test.ts (4 tests | 1 failed) 816ms 13 MB heap used\n   \u{2713} Cart > flaky 3ms (retry x1)\n   \u{2713} Cart > both 2ms (retry x4) (repeat x1)\n   \u{2713} Cart > waits (retry x2) 0ms\n   \u{d7} Cart > always fails 1ms (retry x2)\n     \u{2192} expected 1 to be 2\n\n FAIL  src/a.test.ts > Cart > always fails\nAssertionError: expected 1 to be 2\n",
+        );
+        for name in ["flaky", "both", "waits (retry x2)"] {
+            assert_eq!(own(&r, &["src/a.test.ts", "Cart", name]), Some(Status::Passed), "{name}");
+        }
+        assert_eq!(r.failed_paths(), [["src/a.test.ts", "Cart", "always fails"]]);
+        assert_eq!(r.counts(), Counts { passed: 3, failed: 1, skipped: 0, running: 0 });
+
+        // Titles that look like those notes stay.
+        let r = parse(
+            &c,
+            " RUN  v5.0.5 /p\n\n \u{2713} src/a.test.ts > waits 5ms [fast] 1ms\n \u{2713} src/a.test.ts > caps at 12 MB heap used 1ms 11 MB heap used\n \u{2193} src/a.test.ts > waits 5ms [slow] 0ms [not today]\n \u{2193} src/a.test.ts > parses [1, 2]\n",
+        );
+        for (name, status) in [
+            ("waits 5ms [fast]", Status::Passed),
+            ("caps at 12 MB heap used", Status::Passed),
+            ("waits 5ms [slow]", Status::Skipped),
+            ("parses [1, 2]", Status::Skipped),
+        ] {
+            assert_eq!(own(&r, &["src/a.test.ts", name]), Some(status), "{name}");
+        }
     }
 
     #[test]

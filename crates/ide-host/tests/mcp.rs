@@ -1439,7 +1439,6 @@ async fn reformat_uses_the_formatter_chain_and_preserves_a_dirty_buffer() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn reformat_runs_laravel_pint_with_the_configured_file() {
-    use std::os::unix::fs::PermissionsExt;
     let h = Harness::new();
     h.trust().await;
     std::fs::create_dir_all(h.root.join("vendor/bin")).unwrap();
@@ -1454,7 +1453,7 @@ async fn reformat_runs_laravel_pint_with_the_configured_file() {
         "#!/bin/sh\nfor last; do :; done\nsed \"s/  echo/    echo/; s|CONFIG|${2#--config=}|\" \"$last\" > \"$last.new\" && mv \"$last.new\" \"$last\"\n",
     )
     .unwrap();
-    std::fs::set_permissions(&php, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&php);
     let p = h.host.project("main").unwrap();
     let set = |key: &str, value: Value| p.settings.set(ide_workspace::SettingsScope::Project, key, value).unwrap();
     set("languages.php.interpreter", json!(php));

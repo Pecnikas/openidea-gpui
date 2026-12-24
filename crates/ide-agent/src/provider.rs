@@ -1426,7 +1426,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn node_agent_login_reports_an_unsatisfied_engine_before_starting() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
 
         let temp = tempfile::tempdir().unwrap();
         let bin = temp.path().join("bin");
@@ -1443,7 +1443,7 @@ mod tests {
         symlink(&entry, bin.join("qodercli")).unwrap();
         std::fs::write(bin.join("node"), "#!/bin/sh\necho v16.20.2\n").unwrap();
         for executable in [entry, bin.join("node")] {
-            std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&executable);
         }
         std::fs::write(
             temp.path().join("qoder.toml"),
@@ -1485,8 +1485,7 @@ mod tests {
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&bin);
         }
         CustomAgent {
             name: Some("Google Antigravity".into()),
@@ -1683,8 +1682,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn codex_auto_launch_compares_daemon_and_path_installations() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let cli = dir.path().join("cli/codex");
         let home = "codex:home";
@@ -1692,7 +1689,7 @@ mod tests {
         for (program, version) in [(&cli, "1000.0.0"), (&daemon, "1000.1.0")] {
             std::fs::create_dir_all(program.parent().unwrap()).unwrap();
             std::fs::write(program, format!("#!/bin/sh\necho codex-cli {version}\n")).unwrap();
-            std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(program);
         }
         let mut spec = builtin_spec("codex").unwrap();
         spec.env = vec![("CODEX_HOME".into(), home.into()), ("PATH".into(), "cli".into())];
@@ -1789,8 +1786,7 @@ mod tests {
         std::fs::write(&exe, "").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&exe);
         }
         assert!(!installed("fake-agent"));
         let env = vec![("PATH".to_owned(), dir.path().to_string_lossy().into_owned())];
@@ -2287,8 +2283,7 @@ github.com
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&bin);
         }
         let mut spec = builtin_spec("copilot").unwrap();
         spec.command = bin.to_string_lossy().into_owned();
@@ -2304,13 +2299,11 @@ github.com
     #[cfg(unix)]
     #[test]
     fn executables_offer_the_managed_install_and_each_one_on_path() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let write = |path: &Path, version: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, format!("#!/bin/sh\necho {version}\n")).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(path);
         };
         let managed = dir.path().join("managed/bin/claude");
         let (old, new) = (dir.path().join("old/claude"), dir.path().join("new/claude"));
@@ -2481,11 +2474,10 @@ github.com
     #[cfg(unix)]
     #[test]
     fn instances_sign_in_with_their_own_environment() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("claude");
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&bin);
         write_agent(dir.path(), "claude", &format!("driver = \"claude\"\ncommand = {:?}\n", bin.to_string_lossy()));
         write_agent(dir.path(), "work", "base = \"claude\"\n[env]\nCLAUDE_CONFIG_DIR = \"/home/me/.claude-work\"\n");
         let spec = spec_of(dir.path(), "work").unwrap();
@@ -2545,12 +2537,10 @@ github.com
     #[cfg(unix)]
     #[test]
     fn describe_with_login_uses_terminal_auth_arguments() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("mine");
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&bin);
         let mut input = custom_input("mine");
         input.command = bin.to_string_lossy().into_owned();
         input.args = Vec::new();
