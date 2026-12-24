@@ -3062,7 +3062,14 @@ impl DocView {
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
         let before = lsp::text_before(&text, pop.range.start);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code: true, unit: &unit };
+        let site = t::Site {
+            before: &before,
+            language: &self.language,
+            path: &path,
+            in_code: true,
+            context: None,
+            unit: &unit,
+        };
         let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
         provider.extras.expect(pop.range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
@@ -3093,7 +3100,8 @@ impl DocView {
         let unit = self.indent.unit();
         let path = self.path.to_string_lossy().into_owned();
         let user = t::User::load(&self.backend.dirs.config);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit };
+        let context = lsp::template_context(&self.language, &text, range.start);
+        let site = t::Site { before: &before, language: &self.language, path: &path, in_code, context, unit: &unit };
         let Some(row) = t::tab_row(&site, &user) else { return false };
         if !row.postfix {
             self.apply_row(&row, range.start, window, cx);
@@ -3127,7 +3135,14 @@ impl DocView {
                 .collect();
             let path = this.path.to_string_lossy().into_owned();
             let user = t::User::load(&this.backend.dirs.config);
-            let site = t::Site { before: &before, language: &language, path: &path, in_code: true, unit: &unit };
+            let site = t::Site {
+                before: &before,
+                language: &language,
+                path: &path,
+                in_code: true,
+                context: None,
+                unit: &unit,
+            };
             let mut rows = t::tab_postfix(&site, &user, &spans);
             match rows.len() {
                 0 => this.plain_tab(window, cx),

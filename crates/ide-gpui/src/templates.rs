@@ -293,14 +293,16 @@ fn unity_context(language: &str, path: &Path) -> Option<&'static str> {
     path.ancestors().skip(1).any(ide_workspace::unity::is_project).then_some(context)
 }
 
-/// The web's `applicableTemplates`.
-pub fn applicable(user: &User, language: &str, path: &Path, in_code: bool) -> Vec<Live> {
+/// The web's `applicableTemplates`; `context` is what the caret's place adds to the language.
+pub fn applicable(user: &User, language: &str, path: &Path, in_code: bool, context: Option<&'static str>) -> Vec<Live> {
     let unity = unity_context(language, path);
     user.live()
         .into_iter()
         .filter(|t| {
             t.enabled != Some(false)
-                && t.contexts.iter().any(|c| c == "any" || c == language || Some(c.as_str()) == unity)
+                && t.contexts
+                    .iter()
+                    .any(|c| c == "any" || c == language || [unity, context].contains(&Some(c.as_str())))
                 && (in_code || t.scope.as_deref() == Some("any"))
         })
         .collect()
@@ -1071,6 +1073,8 @@ pub struct Site<'a> {
     pub language: &'a str,
     pub path: &'a str,
     pub in_code: bool,
+    /// What the caret's place adds to the language ([`crate::httpedit::REQUEST`]).
+    pub context: Option<&'static str>,
     pub unit: &'a str,
 }
 
@@ -1095,7 +1099,7 @@ pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
     let (typed, from) = word.map_or(("", 0), |w| (w, w.len()));
     let env = env_of(site);
     let base: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
-    applicable(user, site.language, Path::new(site.path), site.in_code)
+    applicable(user, site.language, Path::new(site.path), site.in_code, site.context)
         .into_iter()
         .filter(|t| !uses_selection(&t.body) && (!only_exact || t.abbrev == typed))
         .map(|t| {
@@ -1546,7 +1550,7 @@ pub fn surround_entries(user: &User, language: &str, lines: bool, inline: bool, 
             template: false,
         });
     }
-    for t in applicable(user, language, Path::new(""), true).into_iter().filter(|t| uses_selection(&t.body)) {
+    for t in applicable(user, language, Path::new(""), true, None).into_iter().filter(|t| uses_selection(&t.body)) {
         let at = t.abbrev.chars().position(|c| used.insert(c.to_ascii_uppercase()));
         let mnemonic = at.and_then(|i| t.abbrev.chars().nth(i).map(|c| (c, Some(i))));
         out.push(Entry {
@@ -1605,7 +1609,7 @@ mod tests {
     }
 
     fn site<'a>(before: &'a str, language: &'a str) -> Site<'a> {
-        Site { before, language, path: "src/main.rs", in_code: true, unit: "    " }
+        Site { before, language, path: "src/main.rs", in_code: true, context: None, unit: "    " }
     }
 
     #[test]

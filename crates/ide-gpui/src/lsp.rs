@@ -581,6 +581,12 @@ impl Provider {
     }
 }
 
+/// What the place `offset` adds to `language` for the live templates.
+pub fn template_context(language: &str, text: &Rope, offset: usize) -> Option<&'static str> {
+    let request = language == "http" && crate::httpedit::starts_request(&text.to_string(), offset);
+    request.then_some(crate::httpedit::REQUEST)
+}
+
 /// What the templates add to the list at `offset`: live templates by the word before it, postfix templates after a dot.
 fn template_rows(
     view: &WeakEntity<DocView>,
@@ -598,7 +604,8 @@ fn template_rows(
     };
     let user = t::User::load(config);
     let before = text_before(text, offset);
-    let site = t::Site { before: &before, language: &language, path: &path, in_code, unit: &unit };
+    let context = template_context(&language, text, offset);
+    let site = t::Site { before: &before, language: &language, path: &path, in_code, context, unit: &unit };
     let after_dot = t::word_before(before.rsplit('\n').next().unwrap_or(""))
         .map_or(before.ends_with('.'), |w| before[..before.len() - w.len()].ends_with('.'));
     if only_templates || (!after_dot && user.live.show_in_completion) {
@@ -730,6 +737,23 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
         kind: Some(ide_lsp::types::CompletionKind::Reference),
         replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
         ..named_item(&item.label, item.detail, text, range.end)
+    }
+}
+
+/// A method that starts a request, or a name of the script API.
+fn http_item(item: &crate::httpedit::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+    use ide_lsp::types::CompletionKind as K;
+    CompletionItem {
+        insert_text: item.insert.clone(),
+        is_snippet: true,
+        label_detail: item.params.clone(),
+        kind: Some(match &item.params {
+            _ if item.keyword => K::Keyword,
+            Some(_) => K::Method,
+            None => K::Property,
+        }),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(item.label, "", text, range.end)
     }
 }
 
@@ -1083,6 +1107,14 @@ impl CompletionProvider for Provider {
                 let whole = text.to_string();
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        // Requests and their scripts have no server.
+        let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
+        let http = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .filter(|v| v.read(cx).language == "http")
+            .and_then(|_| crate::httpedit::complete(&text.to_string(), offset, explicit));
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some(whole) = coordinates {
@@ -1141,7 +1173,7 @@ impl CompletionProvider for Provider {
             };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && http.is_none() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1168,6 +1200,16 @@ impl CompletionProvider for Provider {
             if let Some((range, found)) = &compose {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
+            }
+            if let Some((range, found)) = &http {
+                // The methods in the order they are used.
+                let typed = text.slice(range.start..offset).to_string();
+                let item = |(n, i): (usize, &crate::httpedit::Item)| {
+                    let row =
+                        CompletionItem { sort_text: Some(format!("{n:02}")), ..http_item(i, &text, range.clone()) };
+                    (60, typed.clone(), row)
+                };
+                all.extend(found.iter().enumerate().map(item));
             }
             list.items = rank(all);
             let extras: Vec<Extra> = list
