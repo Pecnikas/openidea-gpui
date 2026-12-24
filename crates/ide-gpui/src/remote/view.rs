@@ -163,6 +163,14 @@ impl Render for ConnectWindow {
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| this.trust_project(true, window, cx))),
             ]
+        } else if self.pending_rebuild.is_some() {
+            vec![
+                button("remote-open-existing", "Open Existing Container", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.rebuild(false, window, cx))),
+                button("remote-rebuild", "Rebuild", false)
+                    .primary()
+                    .on_click(cx.listener(|this, _, window, cx| this.rebuild(true, window, cx))),
+            ]
         } else if let Some(target) = self.failed.clone() {
             vec![button("remote-retry", "Try Again", self.busy).primary().on_click(
                 cx.listener(move |this, _, window, cx| this.attempt(target.clone(), Action::Connect, window, cx)),

@@ -10,6 +10,7 @@ pub mod coalesce;
 pub mod daemon;
 pub mod data_dirs;
 pub mod devcontainer;
+pub mod devcontainer_built;
 pub mod diagnostics_store;
 mod direnv;
 pub mod environment;

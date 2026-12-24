@@ -22,6 +22,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 use ide_core::IdeResult;
+use ide_host::devcontainer_built::DevContainerConfigChange;
 pub use ports::PortsPanel;
 pub use session::{Opened, PortRow, RemoteSession, SessionEvent, State};
 use std::collections::BTreeSet;
@@ -82,6 +83,8 @@ enum Action {
 
 /// Remote Development: picks a host and folder, asks for the trust they need, then opens the project in an IDE
 /// window of its own and closes.
+const BUILDING: &str = "Building the container and starting its server\u{2026}";
+
 struct ConnectWindow {
     local: Backend,
     host: Entity<InputState>,
@@ -96,6 +99,10 @@ struct ConnectWindow {
     wsl: bool,
     pending_key: Option<(Target, Action)>,
     pending_trust: Option<(Target, Prepared)>,
+    /// The dev container to open was built from files that changed since.
+    pending_rebuild: Option<(Target, Prepared, DevContainerConfigChange)>,
+    /// Open Existing Container was chosen: Try Again does not ask again.
+    as_is: bool,
     /// The failed container start Try Again repeats.
     failed: Option<Target>,
     /// Opened for a dev container: there is no host to enter.
@@ -148,6 +155,8 @@ impl ConnectWindow {
             wsl: false,
             pending_key: None,
             pending_trust: None,
+            pending_rebuild: None,
+            as_is: false,
             failed: None,
             container: false,
             busy: false,
@@ -335,10 +344,63 @@ impl ConnectWindow {
         cx.notify();
     }
 
+    /// An existing dev container starts as it is: asks whether to build a new one when its configuration changed.
     fn connect(&mut self, target: Target, prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = prepared.container_folder().filter(|_| !self.as_is).map(ToOwned::to_owned) else {
+            return self.start(target, prepared, window, cx);
+        };
+        self.status = locale::text(BUILDING).to_string();
+        let task = self.local.call(cx, move |host, _| async move {
+            let changed = tokio::task::spawn_blocking(move || container::changed(&host, &folder));
+            Ok(changed.await.ok().flatten())
+        });
+        self.wait(
+            task,
+            move |this, change, window, cx| match change {
+                Ok(Some(change)) => this.offer_rebuild(target, prepared, change),
+                _ => this.start(target, prepared, window, cx),
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn offer_rebuild(&mut self, target: Target, prepared: Prepared, change: DevContainerConfigChange) {
+        let files = change.files.iter().map(|file| format!("\u{2022} {file}")).collect::<Vec<_>>().join("\n");
+        self.status = locale::message(
+            "These files changed since the dev container was built:\n\n{files}\n\nRebuild the container to apply the changes? Files in the container outside the project folder and volumes will be lost.",
+            "files",
+            &files,
+        );
+        self.pending_rebuild = Some((target, prepared, change));
+    }
+
+    fn rebuild(&mut self, rebuild: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((target, prepared, change)) = self.pending_rebuild.take() else { return };
+        let Some(folder) = prepared.container_folder().filter(|_| rebuild).map(ToOwned::to_owned) else {
+            self.as_is = true;
+            return self.start(target, prepared, window, cx);
+        };
+        self.status = locale::text(BUILDING).to_string();
+        let task = self.local.call(cx, move |host, _| async move {
+            let removed = tokio::task::spawn_blocking(move || container::remove(&host, &folder, &change.container));
+            removed.await.map_err(|e| ide_core::IdeError::internal(e.to_string()))?
+        });
+        self.wait(
+            task,
+            move |this, removed, window, cx| match removed {
+                Ok(()) => this.start(target, prepared, window, cx),
+                Err(_) => this.failed = Some(target),
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn start(&mut self, target: Target, prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) {
         self.status = locale::text(match &target {
             Target::Ssh(_) | Target::Wsl(_) => "Starting the remote server\u{2026}",
-            Target::Container(_) => "Building the container and starting its server\u{2026}",
+            Target::Container(_) => BUILDING,
         })
         .to_string();
         let location = prepared.location.clone();
@@ -403,6 +465,65 @@ mod tests {
             })
             .unwrap();
         });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_dev_container_with_a_changed_configuration_is_rebuilt_only_when_asked(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("app");
+        std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+        std::fs::write(folder.join(".devcontainer/devcontainer.json"), r#"{"image":"debian"}"#).unwrap();
+        let (dialog, window) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            Backend::init(cx, crate::backend::Dirs::under(tmp.path())).unwrap();
+            crate::theme::init(cx);
+            let (handle, dialog) = open_window(None, cx).unwrap();
+            dialog.update(cx, |this, _| this.container = true);
+            (dialog, handle)
+        });
+        let host = dialog.read_with(cx, |this, _| this.local.host.clone());
+        host.trust.inherit(&folder).unwrap();
+        let cx = &mut gpui_kit::VisualTestContext::from_window(window, cx);
+        let offer = |cx: &mut gpui_kit::VisualTestContext, files: &[&str]| {
+            let target = Target::Container(folder.clone());
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let prepared = runtime.block_on(target.prepare(&host)).unwrap();
+            let files = files.iter().map(|f| (*f).to_owned()).collect();
+            let change = DevContainerConfigChange { container: "built-before".into(), files };
+            dialog.update(cx, |this, cx| {
+                this.offer_rebuild(target, prepared, change);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let click = |cx: &mut gpui_kit::VisualTestContext, button: &'static str| {
+            let at = cx.debug_bounds(button).unwrap_or_else(|| panic!("no {button}")).center();
+            cx.simulate_click(at, Default::default());
+        };
+
+        offer(cx, &["docker/Dockerfile", "compose.yaml"]);
+        let status = dialog.read_with(cx, |this, _| this.status.clone());
+        assert!(status.contains("\u{2022} docker/Dockerfile\n\u{2022} compose.yaml"), "{status}");
+        // The container is another window's: it is not removed under it.
+        let held = host.dev_containers_attached.hold("built-before");
+        click(cx, "remote-rebuild");
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if dialog.read_with(cx, |this, _| !this.busy) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (status, failed) = dialog.read_with(cx, |this, _| (this.status.clone(), this.failed.is_some()));
+        assert!(failed && status.contains("open in a window"), "{status}");
+        drop(held);
+
+        offer(cx, &["compose.yaml"]);
+        dialog.read_with(cx, |this, _| assert!(!this.as_is));
+        click(cx, "remote-open-existing");
+        dialog.read_with(cx, |this, _| assert!(this.as_is && this.pending_rebuild.is_none()));
     }
 
     #[cfg(unix)]

@@ -5,6 +5,7 @@ use super::client;
 use super::ssh;
 use super::transport::{Connected, Port, Transport, Tunnel};
 use ide_core::{IdeError, IdeResult};
+use ide_host::devcontainer_built::{DevContainerConfigChange, config_change, remember_built, remove_container};
 use ide_host::{Host, ops::devcontainer as checks};
 use ide_jsonrpc::Peer;
 use ide_remote::container_tunnel::{self, Exec};
@@ -48,6 +49,23 @@ impl Container {
         checks::inspect_container_oom(&self.local_data, &endpoint, &self.folder, "", self.exec.container())
             .map(|report| report.message)
     }
+}
+
+/// The files of `folder`'s dev container that changed since it was built: opening the folder starts the old one as it is.
+/// `None` also when Docker can't tell: connecting reports what is wrong with it.
+pub fn changed(host: &Host, folder: &Path) -> Option<DevContainerConfigChange> {
+    config_change(&host.local_data_dir, &ide_docker::DockerEndpoint::Default, folder, "").ok().flatten()
+}
+
+/// Removes `container` of `folder`, so that connecting builds a new one. Refused while a window is open in it.
+pub fn remove(host: &Host, folder: &Path, container: &str) -> IdeResult<()> {
+    if !host.trust.trusted(folder)? {
+        return Err(IdeError::unavailable(format!("Trust {} before rebuilding its container.", folder.display())));
+    }
+    if host.dev_containers_attached.contains(container) {
+        return Err(IdeError::unavailable("The dev container is open in a window. Close that window to rebuild it."));
+    }
+    remove_container(&host.local_data_dir, &ide_docker::DockerEndpoint::Default, folder, "", container)
 }
 
 fn server_args(up: &Up, bin: &str) -> Vec<String> {
@@ -169,7 +187,9 @@ pub async fn connect(
         server_before_build(&docker, &server_data, &Default::default(), &cancel)?;
         let cli = ide_host::devcontainer::cli(&tools)?;
         let target = devcontainer::Target::new(local, None);
-        let up = devcontainer::up(&cli, &docker, &target, &[], Duration::from_secs(1200), &mut |_| {}, &cancel)?;
+        let up = remember_built(&tools, &endpoint, target.folder(), "", || {
+            devcontainer::up(&cli, &docker, &target, &[], Duration::from_secs(1200), &mut |_| {}, &cancel)
+        })?;
         if let Err(e) = checks::apply_saved_override(&tools, &endpoint, target.folder(), "", &up.container) {
             tracing::warn!("Cannot apply the saved limits of the dev container: {}", e.message);
         }
