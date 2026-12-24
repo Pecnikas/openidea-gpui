@@ -558,6 +558,11 @@ mod tests {
     /// Names, samples and units that read the same in Russian.
     #[rustfmt::skip]
     const SAME_IN_RUSSIAN: &[&str] = &[
+        "PascalCase",
+        "SCREAMING_SNAKE_CASE",
+        "camelCase",
+        "kebab-case",
+        "snake_case",
         ".NET", "Android", "Android SDK", "Composer", "Docker", "Docker Compose", "JRE", "Laravel Pint", "Maven", "PHP", "PHP-CS-Fixer",
         "composer.json", "yappi", "Cargo Check", "C/C++", "CMake", "Classic Mac OS (\\r)", "Clippy", "Detekt", "English", "Epytext",
         "GOEXPERIMENT", "GOPATH", "GOROOT", "Git", "Go", "Go SDK", "Google", "Gradle", "Gradle JVM", "HTTP",
