@@ -198,15 +198,25 @@ fn last_segment(resource: &str) -> &str {
     resource.rsplit('/').next().unwrap_or(resource)
 }
 
-/// The models `resource` is named after. Rails derives the plural from the model; the way back is ambiguous.
+/// The namespaces around `name`, innermost first: `shop/admin/user` → `shop/admin/`, `shop/` and the top level.
+fn namespaces(name: &str) -> Vec<&str> {
+    let mut all: Vec<&str> = name.match_indices('/').map(|(i, _)| &name[..=i]).rev().collect();
+    all.push("");
+    all
+}
+
+/// The models `resource` is named after, in its namespace and the ones around it (`Admin::UsersController` may manage
+/// `Admin::User` or `User`). Rails derives the plural from the model; the way back is ambiguous.
 fn models(root: &str, resource: &str) -> Vec<Target> {
-    let dir = format!("{root}/app/models");
     let plural = last_segment(resource);
-    list(&dir)
-        .unwrap_or_default()
+    let named = |n: &String| n.strip_suffix(".rb").is_some_and(|m| m == plural || plurals(m).iter().any(|p| p == plural));
+    namespaces(resource)
         .into_iter()
-        .filter(|n| n.strip_suffix(".rb").is_some_and(|m| m == plural || plurals(m).iter().any(|p| p == plural)))
-        .map(|n| target(format!("{dir}/{n}"), Group::Model))
+        .flat_map(|namespace| {
+            let dir = format!("{root}/app/models/{namespace}");
+            let names = list(&dir).unwrap_or_default();
+            names.into_iter().filter(named).map(move |n| target(format!("{dir}{n}"), Group::Model))
+        })
         .collect()
 }
 
@@ -237,8 +247,13 @@ pub fn targets(path: &Path, text: &str, offset: usize) -> Vec<Target> {
             [controller(&root, &resource, None), views(&root, &resource, None)].concat()
         }
         RailsFile::Model { root, model } => {
-            let resources = plurals(last_segment(&model));
-            let tables: Vec<String> = resources.iter().map(|t| regex::escape(t)).collect();
+            let names = plurals(last_segment(&model));
+            let resources: Vec<String> = namespaces(&model)
+                .into_iter()
+                .flat_map(|namespace| names.iter().map(move |name| format!("{namespace}{name}")))
+                .collect();
+            // A module may prefix its tables with its name: `Admin::User` is in `admin_users` or `users`.
+            let tables: Vec<String> = resources.iter().map(|t| regex::escape(&t.replace('/', "_"))).collect();
             let migration = Regex::new(&format!(r"^\d+_\w*(?:create|to)_(?:{})\.rb$", tables.join("|"))).unwrap();
             let migrations = list(&format!("{root}/db/migrate"))
                 .unwrap_or_default()
@@ -532,6 +547,32 @@ end
             "db/migrate/4_create_indexes_old.rb",
         ];
         assert_eq!(related("app/models/index.rb", &migrations), migrations[..2]);
+    }
+
+    #[test]
+    fn related_files_are_looked_up_in_the_namespace_and_the_ones_around_it() {
+        let path = "app/controllers/shop/admin/users_controller.rb";
+        let (own, outer, top) = ("app/models/shop/admin/user.rb", "app/models/shop/user.rb", "app/models/user.rb");
+        assert_eq!(related(path, &[top, outer, own]), [own, outer, top], "the closest first");
+        assert_eq!(related(path, &[top]), [top]);
+        let elsewhere = ["app/models/admin/user.rb", "app/models/shop/admin/post.rb"];
+        assert_eq!(related(path, &elsewhere), Vec::<String>::new());
+        assert_eq!(related("app/controllers/users_controller.rb", &[outer]), Vec::<String>::new());
+
+        let controllers =
+            [path, "app/controllers/shop/users_controller.rb", "app/controllers/users_controller.rb"];
+        assert_eq!(related(own, &controllers), controllers);
+        assert_eq!(related(own, &["app/controllers/admin/users_controller.rb"]), Vec::<String>::new());
+
+        let migrations = [
+            "db/migrate/1_create_shop_admin_users.rb",
+            "db/migrate/2_add_a_to_shop_admin_users.rb",
+            "db/migrate/3_create_shop_users.rb",
+            "db/migrate/4_create_users.rb",
+        ];
+        assert_eq!(related(own, &migrations), migrations);
+        assert_eq!(related(own, &["db/migrate/5_create_admin_users.rb"]), Vec::<String>::new());
+        assert_eq!(related(top, &migrations[..3]), Vec::<String>::new());
     }
 
     #[test]
