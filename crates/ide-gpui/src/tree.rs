@@ -347,7 +347,7 @@ pub enum FileCommand {
 }
 
 /// Files whose language has a Rearrange Code arrangement.
-fn rearrangeable(path: &Path) -> bool {
+pub(crate) fn rearrangeable(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str());
     matches!(ext, Some("py" | "pyi" | "pyw" | "ts" | "mts" | "cts" | "tsx" | "js" | "mjs" | "cjs" | "jsx"))
 }

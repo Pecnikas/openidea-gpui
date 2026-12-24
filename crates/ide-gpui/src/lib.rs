@@ -178,6 +178,7 @@ pub mod rails;
 pub mod rainbow;
 pub mod recorder;
 pub mod recovery;
+pub mod reformat;
 pub mod remote;
 pub mod rename;
 pub mod reqsync;

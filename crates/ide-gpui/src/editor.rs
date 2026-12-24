@@ -1883,9 +1883,12 @@ impl DocView {
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
-        if !changed_only && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
+        let changed_text = crate::reformat::changed_text_only(&self.backend);
+        if !changed_only && !changed_text && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
             return self.ktlint_format(window, cx);
         }
+        // Reformat Code follows the Only VCS changed text of Reformat File….
+        let remembered = !changed_only && range.is_none() && tool.is_none() && changed_text;
         let path = self.path.clone();
         let format = self.format_indent;
         self.ask(
@@ -1898,6 +1901,8 @@ impl DocView {
                     tool,
                 };
                 let version = ops::doc::doc_snapshot(&host, &w, doc).await?.version;
+                let changed_only =
+                    changed_only || remembered && crate::reformat::tracked(&host, &w, doc, &path).await.0;
                 let edits = if changed_only {
                     ops::lsp::lsp_format_changed(&host, &w, doc, options).await?
                 } else {
@@ -4071,6 +4076,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::reformat::ReformatFile, w, cx| this.reformat_file(w, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::ReformatChangedText, window, cx| {
                 this.format_scope(None, true, window, cx)
             }))
@@ -4418,7 +4424,7 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
 
 /// An action on save (Tools › Actions on Save; Reformat Code on save is `editor.formatOnSave`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SaveStep {
+pub(crate) enum SaveStep {
     OptimizeImports,
     Rearrange,
     /// The first source action of this kind (or below it) of the n-th server that offers one.
@@ -4493,7 +4499,7 @@ struct TypedFormat {
 }
 
 /// The edits `step` makes to `doc` as the host has it.
-async fn save_step(
+pub(crate) async fn save_step(
     host: &ide_host::Host,
     window: &str,
     doc: DocId,
