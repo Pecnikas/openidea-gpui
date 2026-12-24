@@ -177,8 +177,25 @@ impl Workspace {
         .detach();
     }
 
-    /// Sets (`Some`) or removes the background image in every window and stores it.
+    /// Sets (`Some`) or removes the background image and stores it: the one of the project when it has its own, else the
+    /// one every window shows.
     pub fn set_background_image(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(own) = self.own_background.as_mut() {
+            own.path = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let json = serde_json::Value::String(own.path.clone()).to_string();
+            let task = self.backend().call(cx, move |host, w| async move {
+                use ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(&host, &w, Project, "appearance.backgroundImage.path".into(), json)
+                    .map(drop)
+            });
+            cx.spawn(async move |this, cx| {
+                if let Err(e) = task.await {
+                    this.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, e.message, cx)).ok();
+                }
+            })
+            .detach();
+            return cx.notify();
+        }
         let mut setting = cx.global::<Setting>().clone();
         setting.background = BackgroundImageSettings {
             path: path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),

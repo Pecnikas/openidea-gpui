@@ -374,6 +374,83 @@ fn a_file_type_pattern_changes_the_language_of_an_open_editor(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn this_project_only_gives_the_project_its_own_background_image(cx: &mut TestAppContext) {
+    const PATH: &str = "appearance.backgroundImage.path";
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    apply(&mut rig, &[(PATH, json!("/all.png")), ("appearance.backgroundImage.opacity", json!(30))]);
+    let shown = |rig: &mut common::Rig| rig.cx.update(|_, cx| rig.ws.read(cx).background_image(cx).path);
+    assert_eq!(shown(&mut rig), "/all.png");
+    let draft = draft(&mut rig);
+    rig.cx.update(|_, cx| draft.update(cx, |d, cx| d.set_background_here(true, cx)));
+    apply_draft(&mut rig, &draft);
+    let file = rig.project().join(".openidea/settings.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("/all.png") && text.contains("opacity = 30"), "starts as the user's: {text}");
+
+    rig.cx.update(|_, cx| draft.update(cx, |d, cx| d.set(PATH, json!("/own.png"), PageScope::Global, cx)));
+    apply_draft(&mut rig, &draft);
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&mut rig), "/own.png");
+    let user = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    assert_eq!(user.appearance.background_image.path, "/all.png", "other projects keep the user's");
+
+    rig.cx.update(|_, cx| {
+        draft.update(cx, |d, cx| {
+            d.set_background_here(false, cx);
+            assert_eq!(d.get(PATH, PageScope::Global), json!("/all.png"));
+        })
+    });
+    apply_draft(&mut rig, &draft);
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&mut rig), "/all.png");
+    assert!(!std::fs::read_to_string(&file).unwrap_or_default().contains("backgroundImage"));
+}
+
+#[gpui_kit::test]
+fn a_file_type_of_ones_own_colours_its_open_files(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::files::{CUSTOM_TYPE_COLUMNS, CUSTOM_TYPES};
+    use ide_gpui::settings::rows::RowsView;
+    let mut rig = common::rig_with(cx, &[("a.acme", b"rule x ;; note\n(* a *) 12\n")]);
+    let view = open(&mut rig, "a.acme");
+    let draft = draft(&mut rig);
+    let types = rig.cx.update(|window, cx| {
+        let (draft, key) = (draft.clone(), "files.customFileTypes");
+        let types =
+            cx.new(|cx| RowsView::new(draft, key, CUSTOM_TYPE_COLUMNS, CUSTOM_TYPES, PageScope::Global, window, cx));
+        types.update(cx, |v, cx| {
+            for name in ["Acme", "Gone", "Acme"] {
+                v.fill(&[name, ";;", "(* *)", "rule, end rule | on", "yes"], window, cx);
+                v.add(window, cx);
+            }
+        });
+        types
+    });
+    let ids = |rig: &mut common::Rig| {
+        rig.cx.update(|_, cx| types.read(cx).items(cx).into_iter().map(|r| r[5].clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(ids(&mut rig), ["custom-acme", "custom-acme-2", "custom-gone"]);
+    rig.cx.update(|_, cx| types.update(cx, |v, cx| v.remove(2, cx)));
+    assert_eq!(ids(&mut rig), ["custom-acme", "custom-acme-2"]);
+    apply_draft(&mut rig, &draft);
+    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    let acme = &settings.files.custom_file_types["custom-acme"];
+    assert_eq!(acme.keywords, [vec!["rule", "end rule"], vec!["on"]]);
+    assert!(acme.ignore_case);
+
+    apply(&mut rig, &[("files.fileTypes", json!({ "custom-acme": { "patterns": ["*.acme"] } }))]);
+    rig.until("the type", |cx| view.read_with(cx, |v, _| v.language == "custom-acme"));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let coloured = |cx: &gpui_kit::VisualTestContext| -> Vec<(u32, u32, u32)> {
+        state.read_with(cx, |s, _| {
+            let tokens = s.lsp().semantic_tokens_cache().iter();
+            tokens.map(|(r, _)| (r.start.line, r.start.character, r.end.character)).collect()
+        })
+    };
+    rig.until_clocked("its colours", |cx| coloured(cx).len() == 4);
+    assert_eq!(coloured(&rig.cx), [(0, 0, 4), (0, 7, 14), (1, 0, 7), (1, 8, 10)]);
+}
+
+#[gpui_kit::test]
 fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.rs", b"// TODO: one\n// NOTE: two\n")]);
     let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));

@@ -427,6 +427,8 @@ pub struct Workspace {
     intel: Entity<Intel>,
     tool_prompts: Entity<crate::toolprompt::ToolPrompts>,
     breakpoints: Entity<Breakpoints>,
+    /// The background image of the project's own settings.
+    pub(crate) own_background: Option<ide_core::settings::BackgroundImageSettings>,
     debugger: Entity<Debugger>,
     recovery: Recovery,
     pub(crate) project: Option<ProjectState>,
@@ -1324,6 +1326,7 @@ impl Workspace {
             backend,
             intel,
             tool_prompts,
+            own_background: None,
             breakpoints,
             debugger,
             recovery,
@@ -4283,8 +4286,26 @@ impl Workspace {
         self.tool_prompts.update(cx, |t, cx| t.notify(level, text, cx));
     }
 
+    /// Reads whether the project has a background image of its own; the window then shows it instead of the user's.
+    fn read_own_background(&mut self, cx: &mut Context<Self>) {
+        let project = self.backend.host.project(&self.backend.window).ok();
+        let own = project
+            .filter(|p| p.settings.project_has("appearance.backgroundImage").unwrap_or(false))
+            .map(|p| p.settings.effective().appearance.background_image);
+        if self.own_background != own {
+            self.own_background = own;
+            cx.notify();
+        }
+    }
+
+    /// The background image of the window: the project's own, else the user's or the theme's.
+    pub fn background_image(&self, cx: &App) -> ide_core::settings::BackgroundImageSettings {
+        self.own_background.clone().unwrap_or_else(|| theme::background_image(cx))
+    }
+
     /// Applies the re-read settings; while an appearance write runs, again once it has ended.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_own_background(cx);
         let Some(all) = Backend::settings(cx) else { return };
         crate::filelinks::apply(cx);
         if crate::locale::set(&all.appearance.locale) {
@@ -5280,6 +5301,7 @@ impl Workspace {
                         }
                         crate::wintabs::update_dock(&this.backend.recent, cx);
                         crate::filecolor::invalidate(&this.backend.window, cx);
+                        this.read_own_background(cx);
                         let unity = info.unity.as_ref().map(|u| (root.clone(), info.trusted, u.package));
                         this.unity.update(cx, |u, cx| u.set_project(unity, cx));
                         this.project = Some(ProjectState {
@@ -6947,7 +6969,7 @@ impl Render for Workspace {
                                 .children(crate::look::island_outline(&p)),
                         ),
                 )
-                .children(crate::look::background(&theme::background_image(cx), window.viewport_size()))
+                .children(crate::look::background(&self.background_image(cx), window.viewport_size()))
                 .children(self.quick_list_popup(window, cx))
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
@@ -7001,7 +7023,7 @@ impl Render for Workspace {
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
-            .children(crate::look::background(&theme::background_image(cx), window.viewport_size()))
+            .children(crate::look::background(&self.background_image(cx), window.viewport_size()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)
