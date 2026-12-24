@@ -877,7 +877,7 @@ impl Workspace {
                 }
                 TreeEvent::Git(crate::tree::GitCommand::LocalHistory, paths) => {
                     if let Some(path) = paths.first() {
-                        this.open_local_history(path.clone(), cx);
+                        this.open_local_history(path.clone(), window, cx);
                     }
                 }
                 TreeEvent::Git(crate::tree::GitCommand::Compare, paths) => {
@@ -3146,21 +3146,28 @@ impl Workspace {
     }
 
     /// Opens the Local History of `path`: its revisions and the diff of the chosen one against the text on disk.
-    pub fn open_local_history(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub fn open_local_history(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let tab = cx.new(|cx| crate::difftab::DiffTab::local_history(git, weak, path, cx));
+        self.show_revisions(tab, window, cx);
+    }
+
+    /// The keyboard goes to the revisions once the menu or popup that asked for them has closed.
+    fn show_revisions(&self, tab: Entity<crate::difftab::DiffTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = tab.focus_handle(cx);
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
     }
 
     /// Opens the Local History of the lines selected in the active editor, or of the caret line.
-    pub fn open_local_selection_history(&mut self, cx: &mut Context<Self>) {
+    pub fn open_local_selection_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.active_editor(cx) else { return };
         let (path, (from, to)) = view.read(cx).selected_lines(cx);
         let text = view.read(cx).text(cx);
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let lines = (from as usize, to as usize);
         let tab = cx.new(|cx| crate::difftab::DiffTab::local_selection_history(git, weak, path, text, lines, cx));
-        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+        self.show_revisions(tab, window, cx);
     }
 
     /// Revert asks first, then writes the snapshot back and reads the history again.
@@ -6793,11 +6800,11 @@ impl Render for Workspace {
                 &rows,
                 move |id| {
                     let (ws, target) = (pick.clone(), targets.get(id).cloned());
-                    Box::new(move |_, _, cx| {
+                    Box::new(move |_, window, cx| {
                         ws.update(cx, |w, cx| {
                             w.recent = None;
                             if let Some(path) = target.clone() {
-                                w.open_local_history(path, cx);
+                                w.open_local_history(path, window, cx);
                             }
                             cx.notify();
                         })
