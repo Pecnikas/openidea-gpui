@@ -527,6 +527,11 @@ impl CommitPanel {
         &self.git
     }
 
+    /// Whether the list of completions is open at the cursor of the message.
+    pub fn completing(&self) -> bool {
+        self.completion.is_some()
+    }
+
     pub fn message(&self) -> &Entity<TextareaState> {
         &self.message
     }
@@ -1996,7 +2001,8 @@ impl Focusable for CommitPanel {
 }
 
 impl Render for CommitPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::vim::tick_message(&self.message, window, cx);
         self.git.update(cx, |g, cx| g.sync(cx));
         let (repo, busy) = {
             let g = self.git.read(cx);
