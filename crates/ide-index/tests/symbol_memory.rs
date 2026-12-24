@@ -46,7 +46,7 @@ const SYMBOLS: usize = FILES * CLASSES * (METHODS + 1);
 /// a copy of the container for every member adds 10.9.
 const TEXT_PER_SYMBOL: f64 = 18.0;
 /// The fixed columns (42 bytes), that text, and an entry for the one symbol in twenty with a base.
-/// A base and a flavor slot on every symbol add 9.
+/// A base slot on every symbol adds 8.
 const LIVE_PER_SYMBOL: f64 = 62.0;
 
 /// The bytes `build` leaves allocated, and the index.

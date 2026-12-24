@@ -503,11 +503,6 @@ impl SymTable {
     }
 
     #[inline]
-    pub(crate) fn mask(&self, i: u32) -> u64 {
-        self.head[i as usize].mask
-    }
-
-    #[inline]
     pub(crate) fn container(&self, i: u32) -> Option<&str> {
         let span = self.container[i as usize];
         (span.start != u32::MAX).then(|| span.get(&self.text))
