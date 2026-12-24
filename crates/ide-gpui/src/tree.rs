@@ -146,6 +146,7 @@ pub mod cmd {
     pub const NEW_PACKAGE: usize = 100;
     pub const NEW_PY_PACKAGE: usize = 101;
     pub const NEW_CRATE: usize = 102;
+    pub const GO_PLAYGROUND: usize = 103;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
@@ -2821,6 +2822,7 @@ impl Tree {
         let folders = dirs + sel.iter().filter(|p| ide_vfs::is_archive_file(p) && p.is_file()).count();
         let inside = self.root.is_some();
         let native = single && dirs == 1 && self.is_native_project(&sel[0]);
+        let playground = single && file && crate::goplayground::applies(&sel[0]);
         let convert = match sel.as_slice() {
             [one] => self.python_conversion(one),
             _ => None,
@@ -2906,6 +2908,7 @@ impl Tree {
                     MenuRow::item(TERMINAL, "Terminal").when(single),
                 ]
                 .into_iter()
+                .chain(playground.then(|| MenuRow::data(GO_PLAYGROUND, "Go Playground")))
                 .chain(native.then(|| MenuRow::data(OPEN_PROJECT, "OpenIDEA")))
                 .collect(),
             },
@@ -3285,6 +3288,11 @@ impl Tree {
                         _ => FileCommand::OptimizeImports,
                     };
                     cx.emit(TreeEvent::InFile(path, which));
+                }
+            }
+            GO_PLAYGROUND => {
+                if let [path] = paths.as_slice() {
+                    crate::goplayground::share_file(&self.backend, path.clone(), self.overlay.clone(), window, cx);
                 }
             }
             ASSOCIATED_APP => {

@@ -217,6 +217,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
                 crate::jsonstructs::open(this, view, Box::new(lang), window, cx);
             }
         });
+        let go = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "go");
+        on!(go, crate::goplayground::OpenInGoPlayground, |this, window, cx| {
+            if let Some(view) = this.active_editor(cx) {
+                let snippet = crate::goplayground::snippet_of(view.read(cx), cx);
+                crate::goplayground::share(&this.backend().clone(), snippet, &this.overlay().clone(), window, cx);
+            }
+        });
     }
     let markup = ws.active_editor(cx).is_some_and(|v| {
         let v = v.read(cx);
@@ -1330,6 +1337,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Fill Missing Arguments", crate::kotlinfill::FillMissingArguments),
                 MenuItem::action("Fill All Arguments", crate::kotlinfill::FillAllArguments),
                 MenuItem::action("JSON to Go Struct\u{2026}", crate::gojson::JsonToGoStruct),
+                MenuItem::action("Open in Go Playground\u{2026}", crate::goplayground::OpenInGoPlayground),
                 MenuItem::separator(),
                 MenuItem::action("Convert Java File to Kotlin File", crate::lsp::ConvertJavaToKotlin),
                 MenuItem::action("Generate TypeScript Client\u{2026}", crate::tsclient::GenerateTypeScriptClient),
