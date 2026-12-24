@@ -147,6 +147,37 @@ fn the_window_lists_the_devices_and_shows_the_log_of_the_first_online_one(cx: &m
 }
 
 #[gpui_kit::test]
+fn age_counts_from_when_the_filter_was_applied_and_enter_counts_anew(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));
+    let shown = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.shown().into_iter().map(|l| l.message).collect::<Vec<_>>());
+    let written = jiff::Zoned::now().datetime().saturating_add(jiff::SignedDuration::from_secs(1));
+    let fresh = LogcatLine { time: written.strftime("%m-%d %H:%M:%S%.3f").to_string(), ..line(1) };
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.append(vec![fresh], cx);
+            p.set_filter("age:1s", window, cx);
+        })
+    });
+    assert_eq!(shown(&rig), ["line 1"]);
+
+    let aged = written.saturating_add(jiff::SignedDuration::from_millis(1100));
+    while jiff::Zoned::now().datetime() < aged {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Another filter runs over the lines again: what was being read stays.
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_level(LogcatLevel::Info, cx)));
+    assert_eq!(shown(&rig), ["line 1"]);
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.focus_filter(window, cx)));
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&rig), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
 fn another_device_or_closing_the_window_stops_adb_logcat(cx: &mut TestAppContext) {
     let _guard = lock();
     let mut rig = rig(cx);
