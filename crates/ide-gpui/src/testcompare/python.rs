@@ -228,6 +228,39 @@ fn diff_sides(lines: &[&str]) -> (String, String) {
     (first.join("\n"), second.join("\n"))
 }
 
+/// The values of a failed `assert actual == expected` that pytest shortened with `...`, read from the diff it prints
+/// below: `-` marks the expected side. `None` when nothing was shortened, or the diff isn't the one of these values.
+pub fn pytest_diff(lines: &[&str], actual: &str, expected: &str) -> Option<Comparison> {
+    static ASSERT: Pattern = pattern(|| re(r"^(E\s+)(?:AssertionError:\s*)?assert\s"));
+    if !actual.contains("...") && !expected.contains("...") {
+        return None;
+    }
+    let (at, prefix) = lines.iter().enumerate().find_map(|(i, l)| Some((i, captures(&ASSERT, l)?[1].len() + 2)))?;
+    let rest: Vec<&str> = lines[at + 1..]
+        .iter()
+        .take_while(|l| l.starts_with('E'))
+        .map(|l| l.get(prefix..).unwrap_or_default())
+        .collect();
+    // Containers have a summary of the first difference before their diff.
+    let start = match rest.iter().position(|l| *l == "Full diff:") {
+        Some(at) => at + 1,
+        None => rest.iter().position(|l| !l.is_empty())?,
+    };
+    let (minus, plus) = diff_sides(&rest[start..]);
+    if is_string(actual) && is_string(expected) {
+        let whole = |text: String, shown: &str| {
+            let (start, end) = shown.split_once("...").unwrap_or((shown, shown));
+            [text.clone(), format!("{text}\n")].into_iter().find(|t| {
+                let repr = quote(t);
+                repr.starts_with(start) && repr.ends_with(end)
+            })
+        };
+        return Some(Comparison::new(whole(minus, expected)?, whole(plus, actual)?));
+    }
+    let (expected, actual) = (container_of(&minus)?, container_of(&plus)?);
+    (expected != actual).then(|| Comparison::new(expected, actual))
+}
+
 pub fn comparison(output: &[&str]) -> Option<Comparison> {
     let captured = output.iter().position(|l| is(&CAPTURED, l)).unwrap_or(output.len());
     let lines = &output[..captured];
