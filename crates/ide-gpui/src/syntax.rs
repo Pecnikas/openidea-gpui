@@ -217,6 +217,47 @@ mod tests {
                 "# c\nresource \"a\" \"b\" {\n  size = 2\n}\n",
                 &[("# c", "comment"), ("size", "property"), ("2", "number")],
             ),
+            (
+                "dockerfile",
+                "# c\nFROM rust:1 AS build\nENV KEY=\"b\"\n",
+                &[("# c\n", "comment"), ("FROM", "keyword"), ("KEY", "property"), ("\"b\"", "string")],
+            ),
+            (
+                "powershell",
+                "# c\nfunction Get-It($x) { Write-Host \"a\"; return 1 }\n",
+                &[
+                    ("# c", "comment"),
+                    ("function", "keyword"),
+                    ("Get-It", "function"),
+                    ("$x", "variable"),
+                    ("\"a\"", "string"),
+                    ("1", "number"),
+                ],
+            ),
+            (
+                "r",
+                "# c\ngo <- function(x) { if (x) 1 else \"a\" }\n",
+                &[
+                    ("# c", "comment"),
+                    ("go", "function"),
+                    ("function", "keyword"),
+                    ("if", "keyword"),
+                    ("1", "number"),
+                    ("\"a\"", "string"),
+                ],
+            ),
+            (
+                "perl",
+                "package A;\n# c\nsub go { my $q = 2; return 1 }\n",
+                &[
+                    ("package", "keyword"),
+                    ("A", "type"),
+                    ("# c", "comment"),
+                    ("go", "function"),
+                    ("$q", "variable"),
+                    ("1", "number"),
+                ],
+            ),
             ("nix", "{ a = 1; } # c\n", &[("a", "property"), ("1", "number"), ("# c", "comment")]),
             ("objc", "@interface Foo\n- (int)size;\n@end\nint x = 3;\n", &[("@interface", "keyword"), ("3", "number")]),
             ("ocaml", "let add x = x + 1 (* c *)\n", &[("let", "keyword"), ("add", "function"), ("1", "number")]),
@@ -260,6 +301,25 @@ mod tests {
             for (word, expected) in *words {
                 assert_eq!(name_of(lang, text, word).as_deref(), Some(*expected), "{word} in {lang}");
             }
+        }
+    }
+
+    /// The commands of a Dockerfile are Bash; the label of a Perl here-document names its language, in capitals.
+    #[test]
+    fn languages_inside_a_dockerfile_and_perl_are_coloured() {
+        let theme = HighlightTheme::default_light();
+        for (lang, text, word) in [
+            ("dockerfile", "FROM a\nRUN if true; then echo 1; fi\n", "then"),
+            ("dockerfile", "FROM a\nRUN <<EOF\nexport X=2\nEOF\n", "export"),
+            ("perl", "my $q = <<SQL;\nSELECT id\nSQL\n", "SELECT"),
+            ("markdown", "```SQL\nSELECT id\n```\n", "SELECT"),
+        ] {
+            let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+            let row = lines.iter().position(|l| l.contains(word)).unwrap();
+            let at = lines[row].find(word).unwrap();
+            let styles = line_styles_in(lang, &lines, &theme);
+            let style = styles[row].iter().find(|(r, _)| *r == (at..at + word.len())).map(|(_, s)| *s);
+            assert_eq!(style.and_then(|s| s.color), theme.style("keyword").and_then(|s| s.color), "{text}");
         }
     }
 

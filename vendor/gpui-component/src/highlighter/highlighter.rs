@@ -898,7 +898,9 @@ impl SyntaxHighlighter {
             let resolved_language = if let Some(resolved) = resolved_languages.get(&raw_language_name) {
                 resolved.clone()
             } else {
-                let resolved = resolve_language(&raw_language_name, &mut highlight_queries);
+                // OpenIDEA: the label of a here-document (`<<SQL`) is in capitals.
+                let resolved = resolve_language(&raw_language_name, &mut highlight_queries)
+                    .or_else(|| resolve_language(&raw_language_name.to_lowercase(), &mut highlight_queries));
                 resolved_languages.insert(raw_language_name, resolved.clone());
                 resolved
             };
