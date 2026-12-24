@@ -7252,7 +7252,7 @@ impl EditorArea {
                 });
             }
             REOPEN => self.reopen_closed(window, cx),
-            REVEAL => cx.reveal_path(&path),
+            REVEAL => cx.reveal_path(&ide_vfs::file_manager_path(&path)),
             SWIFT_RESOLVE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Resolve, path)),
             SWIFT_UPDATE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Update, path)),
             SYNC_REQUIREMENTS => cx.emit(AreaEvent::SyncRequirements(path)),

@@ -3427,7 +3427,7 @@ impl Tree {
             }
             FINDER => {
                 if let Some(path) = paths.first() {
-                    cx.reveal_path(path);
+                    cx.reveal_path(&ide_vfs::file_manager_path(path));
                 }
             }
             TERMINAL => {
