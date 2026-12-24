@@ -273,6 +273,8 @@ pub struct Decor {
     /// The colours of a style sheet painted behind their text, and the text colour that reads on each.
     swatches: RangeDecorationCollection,
     swatch_text: TextDecorationCollection,
+    /// The colours of the parts of documentation comments.
+    doc_text: TextDecorationCollection,
     occurrences: RangeDecorationCollection,
     /// Whether each of `occurrences` is a write.
     writes: Vec<bool>,
@@ -298,7 +300,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 16],
+    tasks: [Option<Task<()>>; 17],
 }
 
 #[derive(Clone, Copy)]
@@ -315,6 +317,7 @@ pub(crate) enum Slot {
     Recursive,
     Colors,
     ServerColors,
+    DocTags,
     Plugins,
     Actions,
     Indexed,
@@ -346,6 +349,7 @@ impl Decor {
             run_menu: None,
             swatches: state.create_range_decorations_collection(Vec::new(), cx),
             swatch_text: state.create_decorations_collection(Vec::new(), cx),
+            doc_text: state.create_decorations_collection(Vec::new(), cx),
             writes: Vec::new(),
             fold_tints: FoldTints::default(),
             occurrences: state.create_range_decorations_collection(Vec::new(), cx),
@@ -386,6 +390,10 @@ impl Decor {
 
     pub fn swatch_ranges(&self, cx: &App) -> Vec<Range<usize>> {
         self.swatches.get_ranges(cx)
+    }
+
+    pub fn doc_ranges(&self, cx: &App) -> Vec<Range<usize>> {
+        self.doc_text.get_ranges(cx)
     }
 
     pub fn occurrence_ranges(&self, cx: &App) -> Vec<Range<usize>> {
@@ -487,6 +495,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     stubs_later(view, Duration::ZERO, cx);
     endpoints_later(view, Duration::ZERO, cx);
     colors_later(view, Duration::ZERO, cx);
+    doc_tags_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
@@ -558,6 +567,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     outline_later(view, OUTLINE_AFTER_EDIT, cx);
     paired_later(view, cx);
     colors_later(view, RUN_AFTER_EDIT, cx);
+    doc_tags_later(view, RUN_AFTER_EDIT, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::edited(view, cx);
@@ -1149,6 +1159,30 @@ fn server_colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<Doc
 }
 
 /// Finds the colours of a style sheet; `var()` usages resolve through the project's custom properties.
+fn doc_tags_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    if !crate::doctags::supported(&view.language) {
+        return;
+    }
+    let language = view.language.clone();
+    let task = fetch(
+        cx,
+        delay,
+        false,
+        move |v, cx| (v.state.read(cx).text().clone(), language),
+        |_, _, _, (text, language)| async move { Ok(crate::doctags::find(&text.to_string(), &language)) },
+        |v, found, cx| {
+            let Some(found) = found else { return };
+            let theme = theme::highlight(cx);
+            let marks = found.into_iter().filter_map(|(range, kind)| {
+                Some(TextDecoration::new(range, theme.style.syntax.style_in(&v.language, kind.style())?))
+            });
+            v.decor.doc_text.set(marks.collect(), cx);
+            v.state.update(cx, |_, cx| cx.notify());
+        },
+    );
+    view.decor.put(Slot::DocTags, task);
+}
+
 fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     server_colors_later(view, delay, cx);
     if !crate::colors::supported(&view.language) && !crate::colors::android(&view.language) {
@@ -1593,6 +1627,7 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
         let hunks = std::mem::take(&mut view.decor.hunks);
         apply_hunks(view, hunks, cx);
         stripe(view, cx);
+        doc_tags_later(view, Duration::ZERO, cx);
     }
 }
 

@@ -620,6 +620,24 @@ fn a_style_sheet_shows_its_colours_and_paints_them_behind_the_text_on_request(cx
 }
 
 #[gpui_kit::test]
+fn android_colours_and_documentation_tags_of_java(cx: &mut TestAppContext) {
+    let java = "/** @param c {@link Color} */\nclass A { int c = Color.parseColor(\"#80FF0000\"); }\n";
+    let mut rig = common::rig_with(cx, &[("A.java", java.as_bytes())]);
+    let file = rig.project().join("A.java");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let v = view.clone();
+    rig.until_clocked("the swatch and the tags", |cx| {
+        v.read_with(cx, |v, cx| v.decor.marks.nth(1, 0).is_some() && !v.decor.doc_ranges(cx).is_empty())
+    });
+    let tags = view.read_with(&rig.cx, |v, cx| v.decor.doc_ranges(cx));
+    let tags: Vec<_> = tags.into_iter().map(|r| &java[r]).collect();
+    assert_eq!(tags, ["/** ", "@param", " ", "c", " {", "@link", " Color} */"]);
+}
+
+#[gpui_kit::test]
 fn a_fold_that_hides_a_usage_takes_the_usage_colour(cx: &mut TestAppContext) {
     let text = "let abc = 1;\nfn f() {\n    abc;\n}\nfn g() {\n    other;\n}\n";
     let (mut rig, _) = common::rig_fake(cx, &[("a.fk", text.as_bytes())]);
