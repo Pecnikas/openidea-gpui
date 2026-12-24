@@ -272,9 +272,9 @@ fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx
     let view = open_at(&mut rig, "pom.xml", "<version>2");
     let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
     let messages = |cx: &gpui_kit::VisualTestContext| {
-        view.read_with(cx, |v, cx| {
-            let intel = v.intel.read(cx);
-            intel.diagnostics_for(&v.path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+        ws.read_with(cx, |w, cx| {
+            let intel = w.intel().read(cx);
+            intel.diagnostics_for(&path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
         })
     };
     rig.until("the warnings", |cx| {
