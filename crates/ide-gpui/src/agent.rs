@@ -303,6 +303,8 @@ pub struct AgentPanel {
     marking: Option<String>,
     pub completion: Option<compose::Completion>,
     completion_seq: u64,
+    /// The `@` search with no file so far, by its `completion_seq`: the index may still be filling.
+    files_unfound: Option<u64>,
     /// Lets a UI test hold a file search response while it edits the composer.
     #[cfg(feature = "test-support")]
     pub file_completion_gate: Option<(futures::channel::oneshot::Sender<()>, futures::channel::oneshot::Receiver<()>)>,
@@ -488,6 +490,9 @@ impl AgentPanel {
                 if let BackendEvent::Ide(ide_core::event::IdeEvent::SettingsChanged { .. }) = event {
                     this.load_display(cx);
                 }
+                if let BackendEvent::Ide(ide_core::event::IdeEvent::IndexState { indexing: false, .. }) = event {
+                    this.files_indexed(cx);
+                }
             });
         let (links, mut clicked) = unbounded::<String>();
         let mut this = Self {
@@ -536,6 +541,7 @@ impl AgentPanel {
             marking: None,
             completion: None,
             completion_seq: 0,
+            files_unfound: None,
             #[cfg(feature = "test-support")]
             file_completion_gate: None,
             commands: None,

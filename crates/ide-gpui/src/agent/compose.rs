@@ -106,6 +106,7 @@ impl AgentPanel {
     }
 
     fn complete_files(&mut self, start: usize, query: String, seq: u64, cx: &mut Context<Self>) {
+        self.files_unfound = Some(seq);
         let call = self
             .backend
             .call(cx, move |host, w| async move { ops::nav::find_files(&host, &w, query, FILE_LIMIT).await });
@@ -126,7 +127,7 @@ impl AgentPanel {
                     return;
                 }
                 let cwd = this.cwd();
-                let items = found
+                let items: Vec<_> = found
                     .into_iter()
                     .filter_map(|f| {
                         let name = f.path.0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -142,10 +143,20 @@ impl AgentPanel {
                         })
                     })
                     .collect();
+                if !items.is_empty() {
+                    this.files_unfound = None;
+                }
                 this.show_completion('@', start, items, cx);
             },
             cx,
         );
+    }
+
+    /// The index is complete: a file search that found nothing is made again, unless the list was closed since.
+    pub(super) fn files_indexed(&mut self, cx: &mut Context<Self>) {
+        if self.files_unfound.take() == Some(self.completion_seq) {
+            self.composer_changed(cx);
+        }
     }
 
     fn show_completion(&mut self, sigil: char, start: usize, items: Vec<CompletionItem>, cx: &mut Context<Self>) {

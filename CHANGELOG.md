@@ -77,6 +77,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Fields, buttons and dialogs have their proper colours in the light themes. Tooltips and menus show the shortcuts of your platform.
 - Git Log keeps commit messages readable in a small window. The debugger's toolbar and Logcat's buttons stay in reach there too.
 - Coverage and the profiler use the project's Python interpreter.
+- A file or test you open, or `@` you type to an agent, while the project is still being scanned waits for the file.
+- Java to Kotlin always says what it could not convert.
 - The gutter Run menu works from the keyboard, and Show Diff compares the full values of a failed pytest assertion.
 - The refactoring cards and Local History work from the keyboard, and a refactoring that does nothing says why.
 - C# solutions with many projects no longer flood the language server with requests.

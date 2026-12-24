@@ -499,6 +499,38 @@ fn a_late_file_search_does_not_reopen_completion_after_deleting_the_token(cx: &m
     assert!(a.read(|p, _| p.completion.is_none()));
 }
 
+/// `@` typed while the project is still being scanned lists the file once the scan is over, unless it was closed.
+#[gpui_kit::test]
+fn a_file_found_by_a_later_scan_appears_in_the_open_completion(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let index = backend.host.project(&backend.window).unwrap().index.clone();
+    let scan = |hidden: bool| {
+        index.set_scope(Vec::new(), if hidden { vec!["**/README.md".into()] } else { Vec::new() });
+        assert!(index.wait_idle(std::time::Duration::from_secs(20)));
+        assert_eq!(index.files_named("README.md").is_empty(), hidden);
+    };
+    for closed in [false, true] {
+        scan(true);
+        a.rig.settle(std::time::Duration::from_millis(300));
+        a.type_keys("@REA");
+        a.rig.settle(std::time::Duration::from_millis(300));
+        assert!(a.read(|p, _| p.completion.is_none()), "the file is not known yet");
+        if closed {
+            a.update(|p, _, cx| p.cancel_completion(cx));
+        }
+        scan(false);
+        if closed {
+            a.rig.settle(std::time::Duration::from_millis(300));
+            assert!(a.read(|p, _| p.completion.is_none()), "a closed list stays closed");
+        } else {
+            a.wait("the file", |p| p.completion.as_ref().is_some_and(|c| c.items[0].label == "README.md"));
+            a.cx().simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace" } else { "ctrl-a backspace" });
+        }
+    }
+}
+
 /// #247: `/` and `@` complete in the composer; the session's model and effort change through the agent; `!` runs a
 /// command in the task; a message sent during a turn is queued, and Remove / Send Now act on it; Up recalls.
 #[gpui_kit::test]
