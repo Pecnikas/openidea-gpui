@@ -2387,21 +2387,23 @@ impl LspManager {
         pred: impl Fn(&ServerCaps) -> bool,
     ) -> Vec<Target> {
         let ready = join_all(servers.iter().map(|s| s.wait_ready(START_WAIT))).await;
-        servers
-            .iter()
-            .zip(ready)
-            .filter_map(|(s, run)| {
-                let run = run?;
-                let doc_caps = doc
-                    .and_then(|(language, path)| run.caps.read().for_document(language.as_str(), path))
-                    .map(Arc::new);
-                let ok = match &doc_caps {
-                    Some(caps) => pred(caps),
-                    None => pred(&run.caps.read()),
-                };
-                ok.then(|| Target { server: s.clone(), run, doc_caps })
-            })
-            .collect()
+        servers.iter().zip(ready).filter_map(|(s, run)| Self::matching_target(s, run?, doc, &pred)).collect()
+    }
+
+    /// `server`'s instance `run` when its capabilities (those for `doc`, if it registered some) match `pred`.
+    fn matching_target(
+        server: &Arc<Server>,
+        run: Running,
+        doc: Option<(&LanguageId, &Path)>,
+        pred: impl Fn(&ServerCaps) -> bool,
+    ) -> Option<Target> {
+        let doc_caps =
+            doc.and_then(|(language, path)| run.caps.read().for_document(language.as_str(), path)).map(Arc::new);
+        let ok = match &doc_caps {
+            Some(caps) => pred(caps),
+            None => pred(&run.caps.read()),
+        };
+        ok.then(|| Target { server: server.clone(), run, doc_caps })
     }
 
     /// Usages of the Java declaration at `pos` in Kotlin sources, which jdtls sees only as class files: the Kotlin

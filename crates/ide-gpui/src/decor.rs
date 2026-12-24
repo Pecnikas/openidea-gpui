@@ -654,6 +654,7 @@ pub fn native_kotlin(view: &DocView, target: &Target, cx: &App) -> Option<crate:
 /// The last result of each test icon; a Python test's results are those of its own file.
 fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let marks = &view.decor.marks;
+    let ruby = view.path.extension().is_some_and(|e| e == "rb");
     let python = python_file(view);
     let python = python.as_deref();
     let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
@@ -666,12 +667,6 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     } else {
         Default::default()
     };
-    // Rails' `test "…"` has another name with the minitest-spec-rails gem, and an interpolated one several.
-    let ruby = view.path.extension().is_some_and(|e| e == "rb").then(|| view.state.read(cx).text().to_string());
-    let rails = |t: &Target| {
-        let (class, text) = (t.path.first()?, ruby.as_deref()?);
-        regex::Regex::new(&crate::railstests::pattern_at(text, t.row, class)?).ok()
-    };
     let states = marks
         .run
         .borrow()
@@ -680,14 +675,14 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
             MarkKind::Run(t) if !t.path.is_empty() => {
                 let state = match &swift {
                     Some((_, module, true)) => run.swift_test_state(module, t, cx),
+                    _ if ruby && let Some(names) = crate::minitest::pattern(&t.path) => {
+                        run.minitest_state(&crate::minitest::regex(names)?, &view.path, cx)
+                    }
                     _ => match registered.get(&t.row) {
                         Some((tests, depth)) => {
                             run.test_state_of(|p| crate::cpptests::is_instance(p, tests, *depth), cx)
                         }
-                        None => match rails(t) {
-                            Some(names) => run.test_state_of(|p| crate::railstests::is_result(p, &names), cx),
-                            None => run.test_state_in(&t.path, python, cx),
-                        },
+                        None => run.test_state_in(&t.path, python, cx),
                     },
                 };
                 Some((m.row, state?))

@@ -236,9 +236,9 @@ mod tests {
 
     fn info() -> JavaLaunchInfo {
         serde_json::from_value(serde_json::json!({
-            "build": null, "projectRoot": null, "classPaths": ["/m/target/classes", "/m/lib/a.jar"], "modulePaths": [], "outputDirs": [],
+            "build": null, "projectRoot": null, "classPaths": ["/m/target/classes", "/m/lib/a.jar"], "modulePaths": [], "outputDirs": [], "writtenClasses": [],
             "pathListSeparator": ":", "javaHome": null, "javaExec": "/jdk/bin/java", "shortenCommandLine": null,
-            "errors": [], "errorCount": 0, "hints": []
+            "errors": [], "errorCount": 0, "hints": [], "writtenClasses": []
         }))
         .unwrap()
     }

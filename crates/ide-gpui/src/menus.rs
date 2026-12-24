@@ -267,6 +267,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
     });
+    on!(ws.agent_panel().read(cx).selected_task().is_some(), crate::agent::ExportConversation, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| {
+            if let Some(task) = a.selected_task().map(|t| t.id.clone()) {
+                a.export_markdown(&task, cx)
+            }
+        })
+    });
     on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
     on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
         this.upload_to_default_server(window, cx)
@@ -370,6 +377,11 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::recorder::NameLastMacro, |this, window, cx| this.name_macro(window, cx));
     root = root
         .on_action(cx.listener(|this, a: &crate::recorder::NamedMacro, window, cx| this.named_macro(a, window, cx)))
+        .on_action(
+            cx.listener(|this, image: &crate::services::image::PullImage, window, cx| {
+                this.pull_image(image, window, cx)
+            }),
+        )
         .on_action(cx.listener(|this, a: &crate::quicklists::ShowQuickList, window, cx| {
             this.show_quick_list(&a.id, window, cx)
         }));
@@ -1008,8 +1020,8 @@ fn tools() -> Vec<MenuItem> {
 /// Items of the Debug menu; the debugger fills it.
 pub fn debug_items() -> Vec<MenuItem> {
     use crate::debug::{
-        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut,
-        StepOver, StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ToggleMethodBreakpoint, ViewBreakpoints,
+        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, SetNextStatement, StartDebug, StepInto,
+        StepOut, StepOver, StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ToggleMethodBreakpoint, ViewBreakpoints,
     };
     vec![
         MenuItem::action("Debug", StartDebug),
@@ -1021,6 +1033,7 @@ pub fn debug_items() -> Vec<MenuItem> {
         MenuItem::action("Step Into", StepInto),
         MenuItem::action("Step Out", StepOut),
         MenuItem::action("Run to Cursor", RunToCursor),
+        MenuItem::action("Set Next Statement", SetNextStatement),
         MenuItem::action("Stop Debugging", StopDebug),
         MenuItem::action("Reload Changed Classes", ReloadChangedClasses),
         MenuItem::separator(),
