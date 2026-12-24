@@ -238,7 +238,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "build": null, "projectRoot": null, "classPaths": ["/m/target/classes", "/m/lib/a.jar"], "modulePaths": [], "outputDirs": [],
             "pathListSeparator": ":", "javaHome": null, "javaExec": "/jdk/bin/java", "shortenCommandLine": null,
-            "errors": [], "errorCount": 0, "hints": []
+            "errors": [], "errorCount": 0, "hints": [], "writtenClasses": []
         }))
         .unwrap()
     }
