@@ -76,7 +76,7 @@ static GTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[(?:-{10}|=
 static GTEST_VERDICT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[(?: {7}OK| {2}FAILED | {2}SKIPPED) \] ").unwrap());
 static GTEST_DONE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[\s*(OK|FAILED|SKIPPED)\s*\] (.+?)(?:, where .*?)?(?: \((\d+) ms\))?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\[ +(OK|FAILED|SKIPPED) +\] (.+?)(?:, where .*?)?(?: \((\d+) ms\))?$").unwrap());
 static GTEST_PROBLEM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^:\s*(error: )?(Failure|Skipped|error)\b").unwrap());
 /// What the summary calls a suite that failed outside its tests, and its leaf in the tree.
@@ -252,8 +252,7 @@ impl LineParser for GtestParser {
                 lines.into_iter().map(move |line| Event::Output { path: vec![name.clone()], line })
             })
             .collect();
-        let settled = self.settle();
-        events.extend(settled);
+        self.pending = None;
         events.extend(self.current.take().map(|c| result(c.path, Status::Failed, None)));
         self.suite = None;
         events
@@ -1102,6 +1101,142 @@ Fail:              1
         let fails = node(&r, &["hello", "fails"]);
         assert_eq!(fails.ms, Some(10.));
         assert_eq!(fails.output, ["stderr:", "check.c:1: expected 2, got 3"]);
+    }
+
+    fn statuses(text: &str) -> Vec<(String, Option<Status>)> {
+        let r = parse(CppFramework::Gtest, text);
+        r.nodes.iter().filter(|n| n.children.is_empty()).map(|n| (n.path.join(" > "), n.own)).collect()
+    }
+
+    fn own_all(expected: &[(&str, Status)]) -> Vec<(String, Option<Status>)> {
+        expected.iter().map(|(name, status)| ((*name).to_owned(), Some(*status))).collect()
+    }
+
+    #[test]
+    fn googletest_verdicts_are_read_after_output_without_a_newline() {
+        use Status::*;
+        // From GoogleTest 1.15.2, shortened.
+        let text = r#"[----------] 2 tests from Suite
+[ RUN      ] Suite.First
+hello[       OK ] Suite.First (0 ms)
+[ RUN      ] Suite.Second
+a
+b[       OK ] Suite.Second (3 ms)
+[----------] 2 tests from Suite (0 ms total)
+
+[----------] 3 tests from Out
+[ RUN      ] Out.Fails
+t.cpp:7: Failure
+Expected equality of these values:
+  1
+  2
+
+[OK] step[  FAILED  ] Out.Fails (0 ms)
+[ RUN      ] Out.Skips
+[  SKIPPED ] Out.Skips (0 ms)
+[----------] 1 test from Nums/P
+[ RUN      ] Nums/P.Named/0
+bye[  FAILED  ] Nums/P.Named/0, where GetParam() = "[       OK ] x" (0 ms)
+[ RUN      ] Out.Last
+done[       OK ] Out.Last (0 ms)
+[==========] 6 tests from 3 test suites ran. (0 ms total)
+[  FAILED  ] Out.Fails"#;
+        let expected = own_all(&[
+            ("Suite > First", Passed),
+            ("Suite > Second", Passed),
+            ("Out > Fails", Failed),
+            ("Out > Skips", Skipped),
+            ("Out > Last", Passed),
+            ("Nums/P > Named/0", Failed),
+        ]);
+        let (mut found, mut expected) = (statuses(text), expected);
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(found, expected);
+        let r = parse(CppFramework::Gtest, text);
+        assert_eq!(node(&r, &["Suite", "First"]).output, ["hello"]);
+        assert_eq!((node(&r, &["Suite", "Second"]).output.len(), node(&r, &["Suite", "Second"]).ms), (2, Some(3.)));
+        assert_eq!(node(&r, &["Out", "Fails"]).output.last().unwrap(), "[OK] step");
+    }
+
+    #[test]
+    fn a_googletest_tests_own_verdict_counts_over_one_it_printed() {
+        use Status::*;
+        let inner = "[ RUN      ] A.Outer\nchild: [ RUN      ] B.Inner\nchild: [  FAILED  ] B.Inner (1 ms)\nchild: [       OK ] A.OuterToo (1 ms)\n[       OK ] A.Outer (2 ms)";
+        assert_eq!(statuses(inner), own_all(&[("A > Outer", Passed)]));
+        let text = [
+            "[ RUN      ] A.Outer",
+            "child: [ RUN      ] A.Outer",
+            "child: [       OK ] A.Outer (1 ms)",
+            "child: [----------] 1 test from A (1 ms total)",
+            "t.cpp:9: Failure",
+            "[  FAILED  ] A.Outer (5 ms)",
+            "[ RUN      ] A.Next",
+            "[       OK ] A.Next (0 ms)",
+        ];
+        assert_eq!(statuses(&text.join("\n")), own_all(&[("A > Outer", Failed), ("A > Next", Passed)]));
+        // Crashed after printing it.
+        assert_eq!(statuses(&text[..3].join("\n")), own_all(&[("A > Outer", Failed)]));
+        // Only the summary names the failed test.
+        let printed = "[ RUN      ] A.Outer\n[ RUN      ] A.Outer\nhi[       OK ] A.Outer (0 ms)\n[----------] 1 test from A (0 ms total)";
+        let summary = "[ RUN      ] A.Next\n[       OK ] A.Next (0 ms)\n[==========] 2 tests\n[  FAILED  ] A.Outer";
+        assert_eq!(statuses(&format!("{printed}\n{summary}")), own_all(&[("A > Outer", Failed), ("A > Next", Passed)]));
+    }
+
+    fn found(source: &str) -> Vec<String> {
+        declarations(source).iter().map(|d| format!("{}:{}", d.line, d.path.join("."))).collect()
+    }
+
+    #[test]
+    fn declarations_with_wrapped_arguments_are_found() {
+        let source = "TEST_F(ConnectionPoolFixture,\n       ReusesConnections) {\n}\n\nTEST(\n    Math, Adds) {}\nTEST_CASE(\n    \"first line\", \"[tag]\") {}\nTEST_CASE_METHOD(Fixture,\n                 \"uses fixture\") {}\nTEST_CASE(\"a long name that is \"\n          \"wrapped\") {}\nTEST(After, Wrapped) {}";
+        let expected = [
+            "0:ConnectionPoolFixture.ReusesConnections",
+            "4:Math.Adds",
+            "6:first line",
+            "8:uses fixture",
+            "10:a long name that is wrapped",
+            "12:After.Wrapped",
+        ];
+        assert_eq!(found(source), expected);
+        assert_eq!(found(&source.replace('\n', "\r\n")), expected);
+        let others = "FRIEND_TEST(Math, Adds);\n  // TEST(Not, Code)\nTESTING(Math, Adds) {}\nTEST(Math, Adds, Extra) {}\nTEST_CASE(kName, \"[tag]\") {}\nTEST_CASE_METHOD(\"no fixture\") {}\nTEST_CASE_METHOD(Fix,\n                 kName) {}\nconst char* s = \"text\";";
+        assert!(found(others).is_empty(), "{:?}", found(others));
+    }
+
+    #[test]
+    fn fixture_and_template_macros_run_every_instance() {
+        let filters = |framework: CppFramework, source: &str| -> Vec<String> {
+            declarations(source).iter().flat_map(|d| filter(framework, d)).collect()
+        };
+        // Names as doctest 2.4.12 and Catch2 3.8.1 list them: `typed<int>`, `typed - int`, `list - Types - 0`.
+        let doctest = r#"TEST_CASE_FIXTURE(Fix, "fixture") {}
+TEST_CASE_FIXTURE(ns::Fix<int>, "generic") {}
+DOCTEST_TEST_CASE_FIXTURE(Fix, "prefixed") {}
+TEST_CASE_TEMPLATE("typed", T, int, float) {}
+TEST_CASE_TEMPLATE_DEFINE("defined", T, id) {}
+TEST_CASE_TEMPLATE_INVOKE(id, int, char);"#;
+        let names = ["fixture", "generic", "prefixed", "typed<*", "defined<*"].map(|n| format!("--test-case={n}"));
+        assert_eq!(filters(CppFramework::Doctest, doctest), names);
+        let catch2 = r#"TEST_CASE_METHOD(Fix<int>, "generic") {}
+TEST_CASE_METHOD((Fix<int, char>), "parenthesized") {}
+TEST_CASE_PERSISTENT_FIXTURE(Fix, "persistent") {}
+SCENARIO_METHOD(Fix, "grows") {}
+TEMPLATE_TEST_CASE_SIG("sig", "[t]", ((int V), V), 1, 2) {}
+TEMPLATE_PRODUCT_TEST_CASE("product", "[t]", (std::vector), (int)) {}
+TEMPLATE_LIST_TEST_CASE("list", "[t]", Types) {}
+TEMPLATE_TEST_CASE_METHOD(Fix, "typed", "[t]", int) {}"#;
+        let names = [
+            "generic",
+            "parenthesized",
+            "persistent",
+            "Scenario: grows",
+            "sig - *",
+            "product - *",
+            "list - *",
+            "typed - *",
+        ];
+        assert_eq!(filters(CppFramework::Catch2, catch2), names);
     }
 
     const HOOKS: &str = super::GTEST_SUITE_HOOKS;

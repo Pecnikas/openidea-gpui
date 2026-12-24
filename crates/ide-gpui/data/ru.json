@@ -3712,5 +3712,13 @@
   "Submit": "Применить",
   "Copy as SQL INSERT": "Копировать как SQL INSERT",
   "Stop Query": "Остановить запрос",
-  "The copied INSERT doesn’t fit this table": "Скопированный INSERT не подходит к этой таблице"
+  "The copied INSERT doesn’t fit this table": "Скопированный INSERT не подходит к этой таблице",
+  "Set Next Statement": "Задать следующую инструкцию",
+  "The debugger of this program cannot set the next statement.": "Отладчик этой программы не умеет задавать следующую инструкцию.",
+  "Select the thread that stopped and its top frame, and put the caret in the function shown there.": "Выберите остановившийся поток и его верхний кадр и поставьте курсор в функцию, которая там показана.",
+  "Pin to Top": "Закрепить вверху",
+  "Filter threads": "Фильтр потоков",
+  "Merge identical stack traces": "Объединять одинаковые стеки",
+  "and {similar} similar": "и похожих: {similar}",
+  "Threads with this stack trace:": "Потоки с таким стеком:"
 }

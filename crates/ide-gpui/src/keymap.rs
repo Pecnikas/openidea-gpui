@@ -5,8 +5,8 @@
 
 use crate::actions::*;
 use crate::debug::{
-    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, ShowExecutionPoint,
-    StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
+    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, SetNextStatement,
+    ShowExecutionPoint, StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
 use crate::fileusages::FindUsagesInFile;
 use crate::find::{FindInFile, ReplaceInFile};
@@ -961,11 +961,13 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<StepOut>("Debugger", "debug.stepOut", "Step Out"),
         a::<Resume>("Debugger", "debug.resume", "Resume Program"),
         a::<RunToCursor>("Debugger", "debug.runToCursor", "Run to Cursor"),
+        a::<SetNextStatement>("Debugger", "debug.setNextStatement", "Set Next Statement"),
         a::<ViewBreakpoints>("Debugger", "debug.viewBreakpoints", "View Breakpoints\u{2026}"),
         a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
         a::<crate::debug::AddInlineWatch>("Debugger", "debug.addInlineWatch", "Add Inline Watch"),
         a::<crate::debug::MarkObject>("Debugger", "debug.markObject", "Mark Object"),
+        a::<crate::debug::PinToTop>("Debugger", "debug.pinToTop", "Pin to Top"),
         a::<MoveWatchUp>("Debugger", "debug.moveWatchUp", "Move Watch Up"),
         a::<MoveWatchDown>("Debugger", "debug.moveWatchDown", "Move Watch Down"),
         a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),
