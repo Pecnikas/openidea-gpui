@@ -37,15 +37,19 @@ pub use syntax::{
     merge_impl_traits, merge_kinds, merge_visibility, set_external_syntax, shift_pos, shift_range,
 };
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
+pub use syntax::{
+    DocstringStyle, PythonImport, cargo_specification, python_doc_url, python_docstring, python_import_of,
+};
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{
+    FieldOrder, FieldOrderUse, GoFunction, Intention, IntentionStyle, MethodBody, PhpAlignment, PhpClass, PhpGenerator,
+    PhpProperty, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
+    PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression, StructLayout,
+    UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
+};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
-};
-pub use syntax::{
-    MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,
-    PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
-    UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
 };
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,

@@ -6423,6 +6423,7 @@ dependencies = [
  "ide-text",
  "memchr",
  "parking_lot 0.12.5",
+ "regex",
  "regex-lite",
  "serde",
  "serde_json",
