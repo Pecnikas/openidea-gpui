@@ -3220,5 +3220,10 @@
   "Previous Screenshot": "Предыдущий снимок",
   "Next Screenshot": "Следующий снимок",
   "No screenshots": "Нет снимков",
-  "{index} of {count}": "{index} из {count}"
+  "{index} of {count}": "{index} из {count}",
+  "Sort By": "Сортировать по",
+  "Relevance": "По умолчанию",
+  "Downloads": "Загрузки",
+  "Updated": "Обновлено",
+  "Newly Published": "Недавно опубликовано"
 }

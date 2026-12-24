@@ -539,6 +539,55 @@ pub enum PageTab {
     Marketplace,
 }
 
+/// The order of the marketplace list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarketSort {
+    /// As the marketplace lists them, with what suits the project first.
+    #[default]
+    Relevance,
+    Downloads,
+    Name,
+    Updated,
+    Published,
+}
+
+impl MarketSort {
+    const ALL: [Self; 5] = [Self::Relevance, Self::Downloads, Self::Name, Self::Updated, Self::Published];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Relevance => "Relevance",
+            Self::Downloads => "Downloads",
+            Self::Name => "Name",
+            Self::Updated => "Updated",
+            Self::Published => "Newly Published",
+        }
+    }
+
+    /// What the plugin is ordered by, the largest first; plugins without it come last.
+    fn key(self, plugin: &MarketPlugin) -> Option<u64> {
+        match self {
+            Self::Downloads => plugin.entry.downloads,
+            Self::Updated => plugin.entry.updated_at,
+            Self::Published => plugin.entry.published_at,
+            Self::Relevance | Self::Name => None,
+        }
+    }
+
+    /// Whether the index says what this order needs.
+    fn available(self, market: &[MarketPlugin]) -> bool {
+        matches!(self, Self::Relevance | Self::Name) || market.iter().any(|p| self.key(p).is_some())
+    }
+
+    fn sort(self, list: &mut [MarketPlugin]) {
+        match self {
+            Self::Relevance => {}
+            Self::Name => list.sort_by_cached_key(|p| (p.entry.name.to_lowercase(), p.entry.id.clone())),
+            _ => list.sort_by_key(|p| std::cmp::Reverse(self.key(p))),
+        }
+    }
+}
+
 /// Where Enable and Disable apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -595,6 +644,7 @@ pub struct PluginsPage {
     pub snapshot: Option<PluginsSnapshot>,
     /// The marketplace listing, or why it could not be read.
     pub market: Option<Result<Vec<MarketPlugin>, String>>,
+    pub sort: MarketSort,
     pub error: Option<String>,
     /// The plugins the open project has a use for, and the file of it that says so.
     pub suggested: BTreeMap<String, String>,
@@ -611,6 +661,7 @@ impl PluginsPage {
             tab: PageTab::Installed,
             snapshot: None,
             market: None,
+            sort: MarketSort::default(),
             error: None,
             suggested: BTreeMap::new(),
             busy: BTreeSet::new(),
@@ -649,6 +700,41 @@ impl PluginsPage {
             self.load_market(false, cx);
         }
         cx.notify();
+    }
+
+    pub fn sort_market(&mut self, sort: MarketSort, cx: &mut Context<Self>) {
+        self.sort = sort;
+        self.scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
+    /// The marketplace's plugins in the chosen order.
+    pub fn market_list(&self) -> Vec<MarketPlugin> {
+        let mut list = self.market.as_ref().and_then(|m| m.as_ref().ok()).cloned().unwrap_or_default();
+        self.sort.sort(&mut list);
+        list
+    }
+
+    fn sort_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let list = self.market.as_ref()?.as_ref().ok()?;
+        let (me, current) = (cx.entity(), self.sort);
+        let choices = MarketSort::ALL.map(|sort| (sort, sort.available(list)));
+        let button = Button::new("market-sort")
+            .debug_selector(|| "market-sort".into())
+            .ghost()
+            .small()
+            .icon(crate::icons::IconChild("sort"))
+            .tooltip(crate::locale::text("Sort By"))
+            .selected(current != MarketSort::Relevance);
+        Some(button.dropdown_menu(move |mut menu: PopupMenu, _, _| {
+            for (sort, available) in choices {
+                let me = me.clone();
+                let item = PopupMenuItem::new(crate::locale::text(sort.label()));
+                let item = item.checked(sort == current).disabled(!available);
+                menu = menu.item(item.on_click(move |_, _, cx| me.update(cx, |this, cx| this.sort_market(sort, cx))));
+            }
+            menu
+        }))
     }
 
     fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -1061,6 +1147,7 @@ impl Render for PluginsPage {
                     .on_click(cx.listener(|this, _, _, cx| this.show(PageTab::Marketplace, cx))),
             )
             .child(div().flex_1())
+            .children((self.tab == PageTab::Marketplace).then(|| self.sort_button(cx)).flatten())
             .child(
                 Button::new("plugins-install-disk")
                     .debug_selector(|| "plugins-install-disk".into())
@@ -1086,9 +1173,12 @@ impl Render for PluginsPage {
                 None => vec![empty("Loading the marketplace\u{2026}")],
                 Some(Err(e)) => vec![empty(&format!("Could not read the marketplace: {e}"))],
                 Some(Ok(list)) if list.is_empty() => vec![empty("The marketplace lists no plugins")],
-                Some(Ok(list)) => {
-                    let (first, rest): (Vec<_>, Vec<_>) =
-                        list.clone().into_iter().partition(|pl| self.suggested.contains_key(&pl.entry.id));
+                Some(Ok(_)) => {
+                    // An order the user chose holds for the whole list.
+                    let (first, rest): (Vec<_>, Vec<_>) = self
+                        .market_list()
+                        .into_iter()
+                        .partition(|pl| self.sort == MarketSort::Relevance && self.suggested.contains_key(&pl.entry.id));
                     let heading = |text: &'static str| {
                         let text = crate::locale::text(text);
                         let line = div().px_3().pt_3().pb_1().text_size(metrics::fs_small()).text_color(p.fg_muted);

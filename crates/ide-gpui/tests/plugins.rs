@@ -349,7 +349,8 @@ fn market(dir: &std::path::Path, host: &ide_host::plugins::PluginHost) -> String
         package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, "1.0.0", &digest))).unwrap();
         let entry = serde_json::json!({
             "id": id, "name": name, "version": "1.0.0", "publisher": "acme", "download": file, "digest": digest,
-            "engine": "^1.0", "suggest": suggest,
+            "engine": "^1.0", "suggest": suggest, "downloads": name.len(),
+            "updatedAt": if name == "Two" { 200 } else { 100 },
         });
         serde_json::from_value::<IndexEntry>(entry).unwrap()
     };
@@ -396,6 +397,18 @@ fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mu
     rig.cx.run_until_parked();
     let mut top = |selector| rig.cx.debug_bounds(selector).expect("the row is on screen").top();
     assert!(top("market-install-acme.one") < top("market-install-acme.two"));
+    // An order the user picks leaves the suggestions out of it.
+    let listed = |rig: &mut Rig, sort| {
+        rig.cx.update(|_, cx| page.update(cx, |p, cx| p.sort_market(sort, cx)));
+        page.read_with(&rig.cx, |p, _| p.market_list().iter().map(|p| p.entry.name.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(listed(&mut rig, plugins::MarketSort::Name), ["One", "Two"]);
+    assert_eq!(listed(&mut rig, plugins::MarketSort::Updated), ["Two", "One"]);
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let mut top = |selector| rig.cx.debug_bounds(selector).expect("the row is on screen").top();
+    assert!(top("market-install-acme.two") < top("market-install-acme.one"));
+    listed(&mut rig, plugins::MarketSort::Relevance);
 
     rig.cx.update(|_, cx| {
         page.update(cx, |p, cx| {
