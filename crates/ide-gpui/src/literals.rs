@@ -4,6 +4,7 @@ use ide_language::Syntax;
 use std::ops::Range;
 use std::sync::LazyLock;
 
+/// The grammars, for a parse of a buffer outside the document cache; loaded once for the whole app.
 pub static SYNTAX: LazyLock<Syntax> = LazyLock::new(Syntax::new);
 
 /// A bigger text is parsed too slowly for a keystroke; the commands then treat it as having no literals.
