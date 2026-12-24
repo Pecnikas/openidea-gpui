@@ -249,6 +249,10 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             extra.insert("sourceMap".into(), json!([[from, to]]));
         }
     }
+    // The host refuses a target built in a container: nothing debugs there yet.
+    if let Some(toolchain) = rc.extras.params.get("cmakeToolchain") {
+        extra.insert(ide_host::ops::debug::CMAKE_TOOLCHAIN.into(), json!(toolchain));
+    }
     if let Some(spm) = swiftpm {
         extra.insert("swiftpm".into(), spm);
     }
@@ -1323,6 +1327,9 @@ mod tests {
             extra(&launch(&config)),
             json!({ "env": [], "__adapterCommand": "/opt/gcc/bin/gdb", "sourceMap": [["/home/me/link", "/data/src"]] })
         );
+        config.extras.params.insert("cmakeToolchain".into(), "Ubuntu".into());
+        assert_eq!(extra(&launch(&config))["__cmakeToolchain"], "Ubuntu");
+        config.extras.params.remove("cmakeToolchain");
         // The same root, or no profile debugger: nothing is added.
         let params = &mut config.extras.params;
         params.insert("cmakeCanonicalSourceRoot".into(), "/home/me/link".into());

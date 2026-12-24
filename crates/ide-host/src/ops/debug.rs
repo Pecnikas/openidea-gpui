@@ -93,6 +93,15 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
         Err(_) => host.global_settings.effective(),
     };
     config = match_java_debug_encoding(config, cfg!(windows), &settings.console.encoding);
+    // A Docker toolchain builds binaries this machine has no debugger for: the program runs in
+    // the container, where nothing is attached to it yet.
+    if let Some(name) = take_cmake_toolchain(&mut config)?
+        && super::build::cmake_container(&settings, Some(&name))?.is_some()
+    {
+        return Err(ide_core::IdeError::unavailable(
+            "Debugging a CMake configuration built by a Docker toolchain is not supported yet: run it, or choose a toolchain on this machine",
+        ));
+    }
     if config.adapter == "delve" && config.request == "launch" {
         let root = host.project(window).map(|p| p.root.clone()).unwrap_or_default();
         let settings = settings.clone();
@@ -598,6 +607,19 @@ fn echo_with(extra: &mut serde_json::Map<String, serde_json::Value>, options: &s
 /// java-analyzer reads its debuggee as UTF-8 and adds the matching options itself; only the
 /// echoed command line learns of them (a program in a Windows pseudo-console is switched to
 /// UTF-8 when it starts, see `ide_dap`'s `runInTerminal`).
+/// The launch entry that names the toolchain of a CMake profile's target; no adapter gets it.
+pub const CMAKE_TOOLCHAIN: &str = "__cmakeToolchain";
+
+/// Takes [`CMAKE_TOOLCHAIN`] out of the launch.
+fn take_cmake_toolchain(config: &mut LaunchConfig) -> IdeResult<Option<String>> {
+    let Some(raw) = config.extra_json.as_deref().filter(|raw| raw.contains(CMAKE_TOOLCHAIN)) else { return Ok(None) };
+    let mut extra: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(raw).map_err(|e| ide_core::IdeError::invalid(e.to_string()))?;
+    let name = extra.remove(CMAKE_TOOLCHAIN);
+    config.extra_json = Some(serde_json::Value::Object(extra).to_string());
+    Ok(name.and_then(|n| n.as_str().map(str::to_owned)))
+}
+
 fn match_java_debug_encoding(mut config: LaunchConfig, windows: bool, console: &str) -> LaunchConfig {
     if config.request != "launch" || !matches!(config.adapter.as_str(), "java-debug" | "java-analyzer") {
         return config;

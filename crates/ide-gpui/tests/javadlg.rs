@@ -347,6 +347,42 @@ fn pasting_a_one_line_java_method_into_kotlin_offers_conversion(cx: &mut TestApp
     assert_eq!(kotlin, "class Box {\n    fun twice(x: Int): Int {\n        return x * 2\n    }\n}\n");
 }
 
+/// gopls only reorders and removes parameters: the card offers nothing else, and works from the keyboard.
+#[gpui_kit::test]
+fn go_parameters_move_and_go_but_are_not_typed(cx: &mut TestAppContext) {
+    let (mut rig, view) = view(cx);
+    let row = |name: &str, ty: &str, index| SignatureParameter {
+        type_name: ty.into(),
+        name: name.into(),
+        default_value: String::new(),
+        original_index: index,
+    };
+    let info = MethodSignature {
+        method_identifier: "go".into(),
+        modifier: String::new(),
+        return_type: "(string, error)".into(),
+        method_name: "Load".into(),
+        parameters: vec![row("path", "string", 0), row("mode", "string", 1), row("limit", "int", 2)],
+        exceptions: Vec::new(),
+    };
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sig = Some(SignatureCard::new(info, 0, window, cx));
+            cx.notify();
+        })
+    });
+    let preview = |rig: &Rig| view.read_with(&rig.cx, |v, cx| v.sig.as_ref().unwrap().preview(cx));
+    assert_eq!(preview(&rig), "func Load(path string, mode string, limit int) (string, error)");
+    click(&mut rig, "sig-remove-1");
+    click(&mut rig, "sig-up-1");
+    assert_eq!(preview(&rig), "func Load(limit int, path string) (string, error)");
+    assert!(rig.cx.debug_bounds("sig-add").is_none(), "gopls adds no parameters");
+    let sent = view.read_with(&rig.cx, |v, cx| v.sig.as_ref().unwrap().signature(cx).unwrap());
+    assert_eq!(sent.parameters.iter().map(|p| p.original_index).collect::<Vec<_>>(), [2, 0]);
+    rig.cx.simulate_keystrokes("escape");
+    assert!(view.read_with(&rig.cx, |v, _| v.sig.is_none()));
+}
+
 fn python_info() -> MethodSignature {
     let row = |name: &str, default: &str, annotation: &str, index| SignatureParameter {
         type_name: annotation.into(),

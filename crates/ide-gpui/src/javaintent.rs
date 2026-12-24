@@ -33,7 +33,7 @@ fn action(title: &str, data: Option<serde_json::Value>) -> lsp_types::CodeAction
 fn rewrite(title: &str, text: &str, caret: usize, edits: Vec<(Range<usize>, String)>) -> lsp_types::CodeAction {
     let edits: Vec<_> = edits.into_iter().map(|(r, t)| (r.start, r.end, t)).collect();
     let at = crate::phpintent::moved(caret, &edits);
-    action(title, serde_json::to_value(Carried { stamp: stamp(text), edits, select: (at, at) }).ok())
+    action(title, serde_json::to_value(Carried { stamp: stamp(text), edits, select: (at, at), also: None }).ok())
 }
 
 impl CodeActionProvider for Strings {

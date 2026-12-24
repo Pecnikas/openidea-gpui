@@ -579,6 +579,8 @@ pub enum Framework {
     /// PHPUnit and Pest.
     Php,
     Dotnet,
+    /// The Unity Test Runner: its results come as events of the Editor (`run::unity`), not from the output.
+    Unity,
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -601,6 +603,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         .join(" ");
     if config.kind == "xcode-test" {
         return Some(Framework::Xcode);
+    }
+    if config.kind == crate::run::unity::TEST {
+        return Some(Framework::Unity);
     }
     if crate::swifttest::is_test_run(config) {
         return Some(Framework::Swift);
@@ -838,6 +843,15 @@ pub trait LineParser: Send {
     }
 }
 
+/// For results that do not come from the output.
+struct NoParser;
+
+impl LineParser for NoParser {
+    fn feed(&mut self, _: &str) -> Vec<Event> {
+        Vec::new()
+    }
+}
+
 impl LineParser for CargoParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         CargoParser::feed(self, line)
@@ -870,6 +884,7 @@ pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser
         Some(Framework::Cpp(f)) => crate::cpptests::parser(f),
         Some(Framework::Php) => Box::<crate::phptests::PhpParser>::default(),
         Some(Framework::Dotnet) => Box::<crate::dotnettests::TrxParser>::default(),
+        Some(Framework::Unity) => Box::new(NoParser),
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -2090,6 +2105,7 @@ fn rerun_failed_once(
     let failed: Vec<&Vec<String>> = failed.iter().filter(|p| !p.is_empty()).collect();
     let args = match framework_of(config)? {
         Framework::Cargo => return rerun_cargo(config, failed),
+        Framework::Unity => return crate::run::unity::with_tests(config, &failed),
         Framework::Go => go_args(&config.args, &failed)?,
         Framework::Pytest => {
             let ids = unique(failed.iter().map(|p| pytest_node_id(p)));
@@ -2675,6 +2691,12 @@ impl Shared {
     pub fn set_cwd(&mut self, cwd: String) {
         self.parser.set_cwd(&cwd);
         self.cwd = cwd;
+    }
+
+    /// Results that do not come from the output.
+    pub(crate) fn apply(&mut self, events: Vec<Event>) {
+        self.results.apply(events);
+        self.wake.unbounded_send(()).ok();
     }
 
     /// Output of the run's stdout.

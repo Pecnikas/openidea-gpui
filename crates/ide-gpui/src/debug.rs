@@ -3679,6 +3679,10 @@ impl LineDecorationProvider for Gutter {
                 return put(&mut out, m.row as usize, icon, color);
             }
             let (icon, color) = match m.kind {
+                crate::decor::MarkKind::Feature { on: true, .. } => {
+                    (crate::icons::GUTTER_CHECKBOX_ON, theme::palette(cx).fg_icon)
+                }
+                crate::decor::MarkKind::Feature { .. } => (crate::icons::GUTTER_CHECKBOX, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Color(color, _) => (crate::icons::GUTTER_COLOR, color),
                 crate::decor::MarkKind::Run(_) => self.marks.run_look(m.row, cx),
                 crate::decor::MarkKind::Implemented(_) => {

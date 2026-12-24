@@ -85,6 +85,14 @@ Right-click a solution (`.sln`, `.slnx`) or a project (`.csproj`, `.fsproj`, `.v
 
 Project evaluation uses MSBuild, so the target frameworks, output paths and packages come from what MSBuild computes, including imported properties. Builds use the `Debug` configuration.
 
+The **Solution** pane of the Project tool window (its view selector, shown when the project has a `.sln`, `.slnx` or a project file) shows each solution with its solution folders and solution items, the files of each project, and its **Dependencies**: frameworks, project references and packages. It reads the files without the SDK: transitive packages and analyzers are not listed, and MSBuild conditions are not evaluated.
+
+**Add New Project…** in the pane's context menu of a solution or a solution folder creates a project from an installed `dotnet new` template and adds it there. The form is the one of **File › New Project › .NET** without the solution options; **Location** starts at the solution's folder. In a solution with central package management (`Directory.Packages.props`), move the package versions a template writes into the new project to that file, or its restore fails with NU1008.
+
+## Unused types
+
+A class, record, struct, interface or enum that nothing uses is greyed out with "Class '…' is never used". The IDE asks the language server for its references and searches the project's markup and configuration (`.razor`, `.xaml`, `.json` and others) and the strings of its C# code for its name; when one of these did not finish, nothing is reported. The public types of a library count as used. Turn the check off or change its level under **Settings › Editor › Inspections › C# › Type is never used**.
+
 ## Assemblies
 
 Opening a `.dll` or `.exe` that is a .NET assembly (from the Project view or **File › Open**) shows its types instead of the hex view: namespaces, then types with their nested types, then each type's fields, constructors, methods, properties and events. A framework facade such as `System.Runtime.dll` lists the types it forwards, with the assembly they live in; opening one opens that assembly when it is in the same folder. Native libraries still open in the hex view.
