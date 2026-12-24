@@ -7,6 +7,7 @@ pub(crate) mod configs;
 mod output;
 mod process;
 mod targets;
+pub use targets::phpunit_tests;
 
 use crate::mcp::tool::{Call, Tool};
 use ide_core::IdeResult;

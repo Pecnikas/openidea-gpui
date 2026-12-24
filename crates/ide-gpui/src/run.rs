@@ -732,6 +732,11 @@ impl Run {
         })
     }
 
+    /// The last result of the Minitest tests of `file` that `names` matches.
+    pub fn minitest_state(&self, names: &regex::Regex, file: &Path, cx: &App) -> Option<testtree::Status> {
+        self.result_state(cx, |_, panel| panel.minitest_state(names, file))
+    }
+
     pub fn swift_test_state(
         &self,
         module: &str,

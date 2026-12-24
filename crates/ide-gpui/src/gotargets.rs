@@ -142,7 +142,29 @@ struct Scan {
     tokens: Vec<Token>,
     pairs: std::collections::HashMap<usize, usize>,
     aliases: Vec<String>,
+    /// The names testify's suite package is imported under.
+    suite_packages: Vec<String>,
+    suites: Vec<Suite>,
+    /// The top-level function being scanned.
+    scope: usize,
     out: Vec<Target>,
+}
+
+/// A testify suite type with the test paths that run it, in run order: `suite.Run(t, new(S))` in `TestS`.
+struct Suite {
+    name: String,
+    paths: Vec<Vec<String>>,
+    /// That is the only run, so a method is one test.
+    once: bool,
+}
+
+/// What the code between two tokens calls `Run` on: the test's parameter, or a testify suite.
+#[derive(Clone, Copy)]
+struct Runner<'a> {
+    receiver: &'a str,
+    ty: &'a str,
+    /// The callback of a suite's `Run` has no parameter.
+    in_suite: bool,
 }
 
 impl Scan {
@@ -169,7 +191,102 @@ impl Scan {
         }
     }
 
-    fn subtests(&mut self, start: usize, end: usize, path: &[String], receiver: &str, ty: &str) {
+    /// The type in `new(S)`, `&S{…}` or `S{…}` at `i`, or the name of a variable there.
+    fn operand(&self, i: usize) -> &str {
+        match self.text(i) {
+            "&" => self.text(i + 1),
+            "new" if self.text(i + 1) == "(" => self.text(i + 2),
+            name => name,
+        }
+    }
+
+    /// The type of the suite passed at `i`, looking a variable up in the function being scanned.
+    fn suite_type(&self, i: usize) -> String {
+        let name = self.operand(i);
+        for n in (self.scope + 1..i).rev().filter(|&n| self.text(n) == name) {
+            if self.text(n + 1) == ":=" {
+                // `a, b := …`: which value is the variable's is not looked for.
+                return if self.text(n - 1) == "," { "" } else { self.operand(n + 2) }.to_owned();
+            }
+            if self.text(n - 1) == "var" {
+                return self.operand(if self.text(n + 1) == "=" { n + 2 } else { n + 1 }).to_owned();
+            }
+        }
+        name.to_owned()
+    }
+
+    /// Whether a `for` between `start` and `i` has `i` in its body.
+    fn in_loop(&self, start: usize, i: usize) -> bool {
+        (start..i).filter(|&n| self.text(n) == "for").any(|n| {
+            let Some(mut brace) = (n + 1..i).find(|&b| self.text(b) == "{") else { return false };
+            // `range []T{…} {`: the literal's braces come before the body's.
+            while let Some(&end) = self.pairs.get(&brace)
+                && self.text(end + 1) == "{"
+            {
+                brace = end + 1;
+            }
+            brace < i && self.pairs.get(&brace).is_some_and(|&end| end > i)
+        })
+    }
+
+    /// Records a `suite.Run(` at `i` inside a test; without a `path`, the subtest it runs in has no known name.
+    fn suite_run(&mut self, i: usize, start: usize, path: Option<&[String]>) {
+        if !self.suite_packages.iter().any(|p| p == self.text(i))
+            || self.text(i + 1) != "."
+            || self.text(i + 2) != "Run"
+            || self.text(i + 5) != ","
+        {
+            return;
+        }
+        let name = self.suite_type(i + 6);
+        let once = path.is_some() && !self.in_loop(start, i);
+        let paths = path.map(<[String]>::to_vec);
+        match self.suites.iter_mut().find(|s| s.name == name) {
+            Some(suite) => {
+                suite.paths.extend(paths);
+                suite.once = false;
+            }
+            None => self.suites.push(Suite { name, paths: paths.into_iter().collect(), once }),
+        }
+    }
+
+    /// Adds the `Test` methods of the testify suites, which are subtests of the function that runs the suite.
+    fn suite_methods(&mut self) {
+        // Go adds `#01` to a name an earlier suite of the same function took.
+        let mut taken: std::collections::HashSet<Vec<String>> = self.out.iter().map(|t| t.path.clone()).collect();
+        for Suite { name: suite, paths, once } in std::mem::take(&mut self.suites) {
+            for i in 0..self.tokens.len() {
+                if self.text(i) != "func" || self.text(i + 1) != "(" {
+                    continue;
+                }
+                let Some(&close) = self.pairs.get(&(i + 1)) else { continue };
+                let name = self.text(close + 1).to_owned();
+                if !name.starts_with("Test") || [2, 3, 4].map(|n| self.text(close + n)) != ["(", ")", "{"] {
+                    continue;
+                }
+                // `(s *S[T])`: the type is the last word before its parameters.
+                let words: Vec<&str> = (i + 2..close).map(|n| self.text(n)).take_while(|t| *t != "[").collect();
+                let Some(&end) = self.pairs.get(&(close + 4)) else { continue };
+                if words.last() != Some(&suite.as_str()) {
+                    continue;
+                }
+                let receiver = if words[0] == "*" || words[0] == suite { "" } else { words[0] }.to_owned();
+                let method = |runner: &[String]| [runner, &[name.clone()]].concat();
+                let path = method(paths.first().map_or(&[], Vec::as_slice));
+                let free = !taken.contains(&path);
+                taken.extend(paths.iter().map(|runner| method(runner)));
+                // A suite run several times has several tests per method, which one target can't stand for.
+                if !once || !free {
+                    continue;
+                }
+                self.add(self.tokens[i].line, path.clone());
+                self.subtests(close + 5, end, &path, Runner { receiver: &receiver, ty: "T", in_suite: true });
+            }
+        }
+    }
+
+    fn subtests(&mut self, start: usize, end: usize, path: &[String], runner: Runner) {
+        let Runner { receiver, ty, in_suite } = runner;
         if receiver.is_empty() {
             return;
         }
@@ -177,6 +294,8 @@ impl Scan {
         let mut seen = std::collections::HashMap::new();
         let mut i = start;
         while i < end {
+            let known = self.text(i + 4) == receiver;
+            self.suite_run(i, start, known.then_some(path));
             if self.text(i) != receiver
                 || self.text(i + 1) != "."
                 || self.text(i + 2) != "Run"
@@ -240,10 +359,21 @@ impl Scan {
             if let Some(callback) = callback
                 && let Some(&params_end) = self.pairs.get(&(callback + 1))
                 && let Some(&body_end) = self.pairs.get(&(params_end + 1))
-                && let Some(child) = self.parameter(callback + 1, params_end, ty)
             {
-                for p in &paths {
-                    self.subtests(params_end + 2, body_end, p, &child, ty);
+                let child = if in_suite && params_end == callback + 2 {
+                    Some(receiver.to_owned())
+                } else {
+                    self.parameter(callback + 1, params_end, ty)
+                };
+                if let Some(child) = child {
+                    for p in &paths {
+                        self.subtests(params_end + 2, body_end, p, Runner { receiver: &child, ty, in_suite });
+                    }
+                }
+                if paths.is_empty() {
+                    for n in params_end + 2..body_end {
+                        self.suite_run(n, params_end + 2, None);
+                    }
                 }
             }
             i = close + 1;
@@ -391,16 +521,21 @@ pub fn targets(text: &str) -> Vec<Target> {
         }
     }
     let mut aliases = vec!["testing".to_owned()];
+    let mut suite_packages = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
-        if t.literal.as_deref() == Some("testing")
-            && let Some(prev) = i.checked_sub(1).map(|p| tokens[p].text.as_str())
-            && !matches!(prev, "import" | "(")
-        {
-            aliases.push(prev.to_owned());
+        // The token before may also be the import above.
+        let alias = i
+            .checked_sub(1)
+            .map(|p| tokens[p].text.as_str())
+            .filter(|t| *t != "import" && t.starts_with(|c| c == '.' || is_ident_start(c)));
+        match t.literal.as_deref() {
+            Some("testing") => aliases.extend(alias.map(str::to_owned)),
+            Some("github.com/stretchr/testify/suite") => suite_packages.push(alias.unwrap_or("suite").to_owned()),
+            _ => {}
         }
     }
     let main = tokens.windows(2).any(|w| w[0].text == "package" && w[1].text == "main");
-    let mut scan = Scan { tokens, pairs, aliases, out: Vec::new() };
+    let mut scan = Scan { tokens, pairs, aliases, suite_packages, suites: Vec::new(), scope: 0, out: Vec::new() };
     let mut i = 0;
     while i < scan.tokens.len() {
         if scan.text(i) != "func" || scan.text(i + 2) != "(" {
@@ -436,7 +571,9 @@ pub fn targets(text: &str) -> Vec<Target> {
                     scan.add(row, vec![name.clone()]);
                     if matches!(prefix, "Test" | "Benchmark") {
                         let receiver = receiver.unwrap_or_default();
-                        scan.subtests(params_end + 2, end, &[name], &receiver, ty);
+                        scan.scope = i;
+                        let runner = Runner { receiver: &receiver, ty, in_suite: false };
+                        scan.subtests(params_end + 2, end, &[name], runner);
                     }
                 }
             }
@@ -447,6 +584,7 @@ pub fn targets(text: &str) -> Vec<Target> {
         }
         i = end + 1;
     }
+    scan.suite_methods();
     let mut out = scan.out;
     out.extend(directives);
     out.sort_by_key(|t| t.row);
@@ -685,5 +823,118 @@ func TestParse(t *testing.T) {
         assert_eq!(string_value("\"café"), "café");
         assert_eq!(string_value("`日本"), "日本");
         assert_eq!(string_value("\""), "");
+    }
+
+    fn suite_names(lines: &[&str]) -> Vec<(u32, String)> {
+        let text = [&["package cart"], lines].concat().join("\n");
+        targets(&text).into_iter().map(|t| (t.row, t.name)).collect()
+    }
+
+    fn rows(expected: &[(u32, &str)]) -> Vec<(u32, String)> {
+        expected.iter().map(|(row, name)| (*row, (*name).to_owned())).collect()
+    }
+
+    const SUITE: &str = r#"import ("testing"; "github.com/stretchr/testify/suite")"#;
+
+    #[test]
+    fn the_methods_of_a_testify_suite_run_under_the_function_that_runs_it() {
+        let lines = [
+            "import (",
+            "\t\"testing\"",
+            "\t\"github.com/stretchr/testify/suite\"",
+            ")",
+            "type CartSuite struct{ suite.Suite }",
+            "func (s *CartSuite) SetupTest() {}",
+            "func (s *CartSuite) TestAdd() {",
+            "\ts.Run(\"two items\", func() {",
+            "\t\ts.Run(\"same\", func() {})",
+            "\t})",
+            "}",
+            "func (s *CartSuite) TestTable() {",
+            "\tfor _, tt := range []struct{ name string }{{name: \"empty cart\"}} {",
+            "\t\ts.Run(tt.name, func() {})",
+            "\t}",
+            "}",
+            "func TestCart(t *testing.T) { suite.Run(t, new(CartSuite)) }",
+        ];
+        let expected = [
+            (7, "TestCart/TestAdd"),
+            (8, "TestCart/TestAdd/two_items"),
+            (9, "TestCart/TestAdd/two_items/same"),
+            (12, "TestCart/TestTable"),
+            (13, "TestCart/TestTable/empty_cart"),
+            (17, "TestCart"),
+        ];
+        assert_eq!(suite_names(&lines), rows(&expected));
+    }
+
+    #[test]
+    fn a_testify_suite_is_found_however_it_is_passed_and_imported() {
+        for run in [
+            "suite.Run(t, &S{n: 1})",
+            "s := &S{}; s.n = 2; suite.Run(t, s)",
+            "s := S{n: 1}; suite.Run(t, &s)",
+            "var s S; suite.Run(t, &s)",
+            "var s = new(S); suite.Run(t, s)",
+            "suite.Run(t, new(S[int]))",
+            "for _, n := range []int{1, 2} { use(n) }; if ok { suite.Run(t, new(S)) }",
+        ] {
+            let test = format!("func TestS(t *testing.T) {{ {run} }}");
+            let lines = [SUITE, "func (s *S) TestA() {}", &test];
+            assert_eq!(suite_names(&lines), rows(&[(2, "TestS/TestA"), (3, "TestS")]), "{run}");
+        }
+        let run = "func TestS(t *testing.T) { suite.Run(t, new(S)) }";
+        let lines = [SUITE, "func (*S) TestA() {}", "func (S) TestB() {}", "func (suite *S[T]) TestC() {}", run];
+        let expected = [(2, "TestS/TestA"), (3, "TestS/TestB"), (4, "TestS/TestC"), (5, "TestS")];
+        assert_eq!(suite_names(&lines), rows(&expected));
+        let lines = [
+            r#"import (tst "testing"; ts "github.com/stretchr/testify/suite")"#,
+            "func (s *S) TestA() {}",
+            r#"func TestS(t *tst.T) { s := new(S); t.Run("in memory", func(t *tst.T) { ts.Run(t, s) }) }"#,
+        ];
+        let expected = [(2, "TestS/in_memory/TestA"), (3, "TestS"), (3, "TestS/in_memory")];
+        assert_eq!(suite_names(&lines), rows(&expected));
+    }
+
+    #[test]
+    fn a_testify_method_that_is_several_tests_has_no_target() {
+        let method = "func (s *S) TestA() {}";
+        for body in [
+            "for _, db := range dbs { suite.Run(t, &S{db: db}) }",
+            "for _, n := range []int{1, 2} { suite.Run(t, &S{n: n}) }",
+            "suite.Run(t, new(S)); t.Run(name(), func(t *testing.T) { suite.Run(t, new(S)) })",
+            "a, b := new(S), new(B); _ = a; suite.Run(t, b)",
+            "suite.Run(t, newS())",
+        ] {
+            let test = format!("func TestS(t *testing.T) {{ {body} }}");
+            assert_eq!(suite_names(&[SUITE, method, &test]), rows(&[(3, "TestS")]), "{body}");
+        }
+        let get = ["func (a *A) TestGet() {}", "func (b *B) TestGet() {}"];
+        let all = "func TestAll(t *testing.T) { suite.Run(t, new(A)); suite.Run(t, new(B)) }";
+        let other = "func TestOther(t *testing.T) { suite.Run(t, new(A)) }";
+        assert_eq!(suite_names(&[SUITE, get[0], get[1], all, other]), rows(&[(4, "TestAll"), (5, "TestOther")]));
+        // The suite that runs first has the name.
+        let lines = [SUITE, get[1], "func (b *B) TestPut() {}", get[0], all];
+        let expected = [(3, "TestAll/TestPut"), (4, "TestAll/TestGet"), (5, "TestAll")];
+        assert_eq!(suite_names(&lines), rows(&expected));
+    }
+
+    #[test]
+    fn methods_that_are_not_testify_tests_have_no_target() {
+        let run = "func TestS(t *testing.T) { suite.Run(t, new(S)) }";
+        for method in [
+            "func (o *Other) TestA() {}",
+            "func (s *S) TestA(n int) {}",
+            "func (s *S) TestB() error {}",
+            "func (s *S) helper() {}",
+            "// func (s *S) TestOld() {}",
+        ] {
+            assert_eq!(suite_names(&[SUITE, method, run]), rows(&[(3, "TestS")]), "{method}");
+        }
+        let foreign = r#"import ("testing"; "example.com/suite")"#;
+        assert_eq!(suite_names(&[foreign, "func (s *S) TestA() {}", run]), rows(&[(3, "TestS")]));
+        let wrapped =
+            r#"func TestX(t *testing.T) { t.Run("group", with(func() { t.Run("a", func(t *testing.T) {}) })) }"#;
+        assert_eq!(suite_names(&[SUITE, wrapped]), rows(&[(2, "TestX"), (2, "TestX/group")]));
     }
 }
