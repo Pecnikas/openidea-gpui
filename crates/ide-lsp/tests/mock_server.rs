@@ -4407,7 +4407,7 @@ async fn closed_java_files_with_diagnostics_are_refreshed_on_service_ready_and_p
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_update_refreshes_java_tokens_and_inheritance() {
+async fn a_project_update_refreshes_java_libraries_tokens_and_inheritance() {
     let h = harness_for("java", "java", &[("jdtls", incremental_caps())], &[]);
     let _ = h.open("A.java", "class A { private String name; }");
     h.wait_status("jdtls", ServerStatus::Ready).await;
@@ -4431,7 +4431,10 @@ async fn a_project_update_refreshes_java_tokens_and_inheritance() {
 
     // A later import may add tokens and implementation targets to open editors.
     state.peer().notify("language/status", json!({ "type": "ProjectStatus", "message": "OK" })).unwrap();
-    eventually(|| refreshes() == [LspRefreshKind::SemanticTokens, LspRefreshKind::Inheritance]).await;
+    eventually(|| {
+        refreshes() == [LspRefreshKind::JavaClasspath, LspRefreshKind::SemanticTokens, LspRefreshKind::Inheritance]
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -12689,6 +12692,39 @@ async fn lsp_console_trace_goes_with_the_project() {
     let Harness { mgr: owned, .. } = h;
     drop(owned);
     eventually(|| mgr.upgrade().is_none()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn imported_java_libraries_follow_running_servers_only() {
+    for (name, method) in [("java-analyzer", "java-analyzer/projectClasspath"), ("jdtls", "workspace/executeCommand")] {
+        let h = harness_configured("java", "java", &[(name, incremental_caps())], |_| {});
+        let cancel = CancellationToken::new();
+        let modules = vec![h.root.clone()];
+        assert!(h.mgr.imported_java_libraries(modules.clone(), &cancel).await.is_empty());
+        assert!(h.mgr.servers().is_empty());
+        h.open("Main.java", "class Main {}");
+        h.wait_status(name, ServerStatus::Ready).await;
+        let server = h.launcher.state(name);
+        let revision = h.mgr.java_classpath_revision();
+        if name == "jdtls" {
+            server.respond(method, json!({"classpaths": ["/main.jar"], "modulepaths": ["/test.jar"]}));
+            server.peer().notify("language/status", json!({"type":"ServiceReady"})).unwrap();
+        } else {
+            server.respond(method, json!({"classPaths": ["/main.jar"], "modulePaths": ["/test.jar"]}));
+            server.peer().notify("$/progress", json!({"token":"java-analyzer/load", "value":{"kind":"end"}})).unwrap();
+        }
+        eventually(|| h.mgr.java_classpath_revision() > revision).await;
+        let paths = h.mgr.imported_java_libraries(modules, &cancel).await;
+        assert_eq!(paths[&h.root], [PathBuf::from("/main.jar"), PathBuf::from("/test.jar")]);
+        let requests = server.requested(method);
+        if name == "jdtls" {
+            let req = requests.iter().find(|r| r["command"] == "java.project.getClasspaths").unwrap();
+            assert_eq!(req["arguments"][1], r#"{"scope":"test"}"#);
+        } else {
+            assert_eq!(requests[0]["scope"], "test");
+        }
+        h.mgr.shutdown_all().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -130,3 +130,34 @@ fn select_opened_file_shows_a_library_class_in_its_jar(cx: &mut TestAppContext) 
     rig.cx.run_until_parked();
     assert_ne!(tree.read_with(&rig.cx, |t, _| t.selected().map(Path::to_path_buf)), Some(missing));
 }
+
+/// The build file names no version: the BOM sets it, and the Java server knows it after its import.
+#[gpui_kit::test]
+fn a_gradle_dependency_without_a_version_is_listed_once_the_java_server_imported_the_build(cx: &mut TestAppContext) {
+    let gradle = tempfile::tempdir().unwrap();
+    let cache = gradle.path().join("caches/modules-2/files-2.1/org.demo");
+    let resolved = cache.join("managed/2.0/cd/managed-2.0.jar");
+    jar(&resolved, "notes.txt", "");
+    jar(&cache.join("lib/1.0/ab/lib-1.0.jar"), "notes.txt", "");
+    let build = b"dependencies {\n  implementation 'org.demo:lib:1.0'\n  implementation 'org.demo:managed'\n}\n";
+    let files: [(&str, &[u8]); 2] = [("build.gradle", build), ("A.java", b"class A {}")];
+    let classpath = format!("FAKE_LS_CLASSPATH = '{}', FAKE_LS_LOG", resolved.display());
+    let (mut rig, _) = common::rig_fake_with(cx, &files, |project| {
+        let languages = project.parent().unwrap().join("config/languages");
+        let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
+        let java = fake.replace("id = \"fake\"", "id = \"java\"").replace("[\"fk\"]", "[\"java\"]");
+        let java = java.replace("name = \"fake-ls\"", "name = \"java-analyzer\"").replace("FAKE_LS_LOG", &classpath);
+        std::fs::write(languages.join("java.toml"), java).unwrap();
+    });
+    let gradle_home = Some(gradle.path().to_path_buf());
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    wait_for(&mut rig, "build.gradle");
+    open_libraries(&mut rig);
+    wait_for(&mut rig, "lib-1.0.jar");
+    assert!(!names(&rig).iter().any(|n| n == "managed-2.0.jar"), "no server runs yet");
+    let file = rig.project().join("A.java");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    wait_for(&mut rig, "managed-2.0.jar");
+    assert_eq!(names(&rig).iter().filter(|n| *n == "lib-1.0.jar").count(), 1);
+}

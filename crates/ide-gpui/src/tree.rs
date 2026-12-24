@@ -11,6 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::IdeEvent;
+use ide_core::event::LspRefreshKind;
 use ide_core::ignored::{DEFAULT_IGNORED_NAMES, IgnoredNames};
 use ide_host::ops;
 use ide_sdk::libraries::LibraryGroup;
@@ -774,6 +775,8 @@ pub struct Tree {
     sdks_request: usize,
     swift_packages: Vec<PathBuf>,
     libs_request: usize,
+    /// Stops the last [`Self::load_classpaths`].
+    classpaths_cancel: ide_core::CancellationToken,
     /// Counts the files looked for with [`Self::select_opened`], so a late answer for an earlier one is dropped.
     locate_request: usize,
     caches: crate::modules::Caches,
@@ -837,6 +840,10 @@ impl Tree {
             ) && (this.sdks.is_some() || this.expanded.contains(libraries_node()))
             {
                 this.load_sdks(cx);
+            }
+            // The Java server resolved the build: versions a BOM sets are known now.
+            if matches!(event, BackendEvent::Ide(IdeEvent::LspRefresh { kind: LspRefreshKind::JavaClasspath, .. })) {
+                this.load_classpaths(cx);
             }
             // The build model, which names the jars, is read in a trusted project only.
             if matches!(event, BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. })) {
@@ -938,6 +945,7 @@ impl Tree {
             sdks_request: 0,
             swift_packages: Vec::new(),
             libs_request: 0,
+            classpaths_cancel: Default::default(),
             locate_request: 0,
             caches: crate::modules::Caches::from_env(),
             focus: cx.focus_handle(),
@@ -973,6 +981,8 @@ impl Tree {
         self.sdks = None;
         self.sdks_request += 1;
         self.swift_packages.clear();
+        self.classpaths_cancel.cancel();
+        self.caches.classpaths.clear();
         self.locate_request += 1;
         self.libs_request += 1;
         if let Some(root) = root {
@@ -1634,6 +1644,36 @@ impl Tree {
         if self.libs.is_some() || self.expanded.contains(libraries_node()) {
             self.load_libs(cx);
         }
+    }
+
+    /// Asks the running Java server for the jars of the Gradle modules. The jars the build files and
+    /// reports name are listed meanwhile; the resolved ones replace them when the server answers.
+    fn load_classpaths(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else { return };
+        let started = root.clone();
+        // A newer request cancels this one, and so does closing the project.
+        let cancel = ide_core::CancellationToken::new();
+        std::mem::replace(&mut self.classpaths_cancel, cancel.clone()).cancel();
+        let token = cancel.clone();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let build = ops::build::build_model(&host, &w).await?;
+            let modules = build.gradle.iter().flat_map(|g| &g.projects).map(|p| root.join(&p.dir)).collect();
+            Ok(host.project(&w)?.lsp.imported_java_libraries(modules, &token).await)
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(classpaths) = task.await else { return };
+            this.update(cx, |this, cx| {
+                if cancel.is_cancelled() || this.root.as_ref() != Some(&started) || classpaths.is_empty() {
+                    return;
+                }
+                if this.caches.classpaths != classpaths {
+                    this.caches.classpaths = classpaths;
+                    this.load_libs(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The library roots of the project, read off the UI thread. The project's documents learn them
