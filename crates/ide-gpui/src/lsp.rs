@@ -923,6 +923,16 @@ fn insertion(item: &CompletionItem, text: &Rope, offset: usize, parens: bool) ->
     (range, snippet)
 }
 
+/// `snippet` with the `}` of the replacement field it completes; the caret ends up behind it.
+fn with_brace(mut snippet: Snippet) -> Snippet {
+    let end = snippet.text.len();
+    snippet.text.push('}');
+    if let Some(last) = snippet.stops.last_mut().filter(|last| last.iter().all(|r| *r == (end..end))) {
+        *last = vec![end + 1..end + 1];
+    }
+    snippet
+}
+
 /// A row the server sent without a kind still gets an icon: a function when its detail has a signature, else a variable.
 fn fallback_kind(item: &CompletionItem) -> lsp_types::CompletionItemKind {
     let call = item.label_detail.as_deref().into_iter().chain(item.detail.as_deref()).any(|d| d.contains('('));
@@ -1106,8 +1116,20 @@ impl CompletionProvider for Provider {
                 let whole = text.to_string();
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        // A name typed after `{` in a plain Python string: accepting it makes the literal an f-string.
+        let fstring = (self.python && !only_templates && text_before(&text, offset).contains('{'))
+            .then(|| crate::fstring::request(&text.to_string(), offset))
+            .flatten();
+        let close = fstring.as_ref().and_then(|f| f.close).map(|at| offset_of(&text, at));
+        let path = self.view.upgrade().filter(|_| fstring.is_some()).map(|v| v.read(cx).path.clone());
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
+                if let Some((request, path)) = fstring.zip(path) {
+                    let (copy, at) = (request.text.clone(), request.pos);
+                    let found = ide_host::ops::lsp::lsp_snapshot_completion(&host, &w, path, copy, at, id).await?;
+                    let items = found.into_iter().filter_map(|i| request.item(i)).collect();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
                 if let Some(whole) = coordinates {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
                     let found =
@@ -1224,6 +1246,7 @@ impl CompletionProvider for Provider {
                 .enumerate()
                 .map(|(index, i)| {
                     let (range, snippet) = insertion(i, &text, offset, parens);
+                    let snippet = if close.is_some() { with_brace(snippet) } else { snippet };
                     Extra { index, start: range.start, snippet, edits: i.additional_edits.clone(), resolved: false }
                 })
                 .collect();
@@ -1232,7 +1255,13 @@ impl CompletionProvider for Provider {
                 .iter()
                 .enumerate()
                 .map(|(n, i)| {
-                    let item = lsp_item(i, &text, offset, n, parens);
+                    let mut item = lsp_item(i, &text, offset, n, parens);
+                    if let Some(close) = close
+                        && let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &mut item.text_edit
+                    {
+                        edit.new_text = with_brace(insertion(i, &text, offset, parens).1).text;
+                        edit.range.end = edit.range.end.max(text.offset_to_position(close));
+                    }
                     // Docs the server sent inline have nothing to resolve; they wait for the setting.
                     if docs_on && i.data.is_none() {
                         item

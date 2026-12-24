@@ -2583,6 +2583,11 @@ impl DocView {
                 }
                 if !taken.edits.is_empty() {
                     self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                    self.state.update(cx, |s, _| {
+                        if s.text() != after {
+                            s.join_history_steps();
+                        }
+                    });
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }

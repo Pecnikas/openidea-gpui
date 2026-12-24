@@ -31,6 +31,8 @@ Parameter info opens automatically after `(` and `,`; `⇥` / `⇧⇥` move betw
 
 Completion behaviour (case matching, auto-insert of a single suggestion, sorting, parentheses, when documentation shows) is in **Settings › Editor › General › Code Completion**. **Settings › Editor › General › Auto Import** controls imports on paste and adding unambiguous imports on the fly.
 
+Inside an ordinary Python string literal, typing a name after `{`, or invoking completion there, completes in-scope names as if the literal were an f-string. Accepting converts the literal to an f-string in one undo step, adding the `f` prefix (or `fr` / `fR` for raw strings) and the missing closing `}`; bytes literals (`b"..."`) and strings with a `.format()` call are left as they are.
+
 ### Inline completion
 
 Language servers that support LSP inline completion show a grey suggestion at the caret as you type. Turn it off, delay it until typing pauses, or limit it to some languages in **Settings › Editor › General › Inline Completion**.

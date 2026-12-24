@@ -66,6 +66,7 @@ pub mod find_popup;
 pub mod findbar;
 pub mod flutter;
 pub mod forge;
+pub mod fstring;
 pub mod fuzzy;
 pub mod gfx;
 pub mod git;
