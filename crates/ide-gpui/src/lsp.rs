@@ -578,6 +578,16 @@ impl Provider {
     }
 }
 
+/// `Site::go_return` at `offset`, when a Go postfix key is typed there.
+pub fn go_return(backend: &Backend, language: &str, text: &Rope, offset: usize, cx: &App) -> Task<Option<String>> {
+    if language != "go" || crate::templates::postfix_target(&text_before(text, offset), language).is_none() {
+        return Task::ready(None);
+    }
+    let text = text.to_string();
+    let task = backend.call(cx, move |host, _| async move { Ok(host.syntax().go_error_return(&text, offset)) });
+    cx.spawn(async move |_| task.await.ok().flatten())
+}
+
 /// What the templates add to the list at `offset`: live templates by the word before it, postfix templates after a dot.
 fn template_rows(
     view: &WeakEntity<DocView>,
@@ -585,6 +595,7 @@ fn template_rows(
     text: &Rope,
     offset: usize,
     only_templates: bool,
+    go_return: Option<&str>,
     cx: &mut AsyncApp,
 ) -> Vec<crate::templates::Row> {
     use crate::templates as t;
@@ -595,15 +606,15 @@ fn template_rows(
     };
     let user = t::User::load(config);
     let before = text_before(text, offset);
-    let site = t::Site { before: &before, language: &language, path: &path, in_code, unit: &unit };
+    let site = t::Site { before: &before, language: &language, path: &path, in_code, unit: &unit, go_return };
     let after_dot = t::word_before(before.rsplit('\n').next().unwrap_or(""))
         .map_or(before.ends_with('.'), |w| before[..before.len() - w.len()].ends_with('.'));
-    if only_templates || (!after_dot && user.live.show_in_completion) {
+    // After a dot, Insert Live Template lists the postfix templates that fit the expression.
+    let postfix = if after_dot { t::postfix_rows(&site, &user, only_templates) } else { Vec::new() };
+    if postfix.is_empty() && (only_templates || (!after_dot && user.live.show_in_completion)) {
         t::live_rows(&site, &user, false)
-    } else if after_dot {
-        t::postfix_rows(&site, &user)
     } else {
-        Vec::new()
+        postfix
     }
 }
 
@@ -1124,6 +1135,7 @@ impl CompletionProvider for Provider {
         let extras_cell = self.extras.clone();
         let listed_cell = self.listed.clone();
         let (view, config) = (self.view.clone(), self.backend.dirs.config.clone());
+        let backend = self.backend.clone();
         cx.spawn(async move |cx| {
             let asked = match ask {
                 Some(task) => task.await,
@@ -1131,7 +1143,11 @@ impl CompletionProvider for Provider {
             };
             let own_order = asked.as_ref().is_ok_and(|(_, own)| *own);
             let asked = asked.map(|(list, _)| list);
-            let rows = template_rows(&view, &config, &text, offset, only_templates, cx);
+            let go_return = match view.read_with(cx, |v, cx| go_return(&backend, &v.language, &text, offset, cx)) {
+                Ok(task) => task.await,
+                Err(_) => None,
+            };
+            let rows = template_rows(&view, &config, &text, offset, only_templates, go_return.as_deref(), cx);
             let fixtures = match fixtures {
                 Some(task) => task.await.unwrap_or_default(),
                 None => Vec::new(),

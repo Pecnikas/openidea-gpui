@@ -7,6 +7,7 @@ mod configuration;
 mod editor;
 mod external;
 mod folding;
+mod go_errors;
 mod grammars;
 mod highlight;
 mod inheritance;
@@ -420,6 +421,12 @@ impl Syntax {
         self.analyze(lang, text, |g, tree, text| Some(highlight::highlights(g.highlight_query()?, tree, text)))
             .or_else(|| self.builtin_highlights(lang, text))
             .map(SyntaxHighlights::new)
+    }
+
+    /// The `return` that hands on an error from the Go function around the byte `at`, `\0` where the error goes:
+    /// `return 0, \0`. `None` outside every function.
+    pub fn go_error_return(&self, text: &str, at: usize) -> Option<String> {
+        self.analyze(&LanguageId::new("go"), text, |_, tree, text| go_errors::error_return(tree, text, at))
     }
 
     /// The edits that swap the quotes of the PHP string literal at `caret` and keep its value; `None` when there is
