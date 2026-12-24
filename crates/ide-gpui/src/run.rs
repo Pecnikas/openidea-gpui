@@ -2201,9 +2201,9 @@ impl Run {
             });
             (feed, panel, sub)
         });
-        let run_dir = config.cwd.clone().map(|p| match (&root, p.0.is_absolute()) {
-            (Some(root), false) => root.join(&p.0),
-            _ => p.0,
+        let run_dir = config.cwd.clone().map(|p| match &root {
+            Some(root) => ide_core::host_path::join(root, &p.0),
+            None => p.0,
         });
         let (san_feed, wake, woken) = sanitizers::feed(root, run_dir.clone());
         let san_panel = cx.new(|cx| SanitizerPanel::new(san_feed.clone(), woken, cx));
@@ -3061,7 +3061,10 @@ fn open_link_with(
         }
     };
     let root = workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
-    let base = cwd.map(|c| if c.is_absolute() { c } else { root.clone().unwrap_or_default().join(c) }).or(root);
+    let base = match (cwd, root) {
+        (Some(cwd), Some(root)) => Some(ide_core::host_path::join(&root, cwd)),
+        (cwd, root) => cwd.or(root),
+    };
     let pos = target.line.map(|l| Pos::new(l.saturating_sub(1), target.col.unwrap_or(1).saturating_sub(1)));
     let direct = links::join_path(&base.unwrap_or_default(), &target.path);
     if !target.by_name && backend.exists(&direct) {

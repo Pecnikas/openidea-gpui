@@ -166,7 +166,7 @@ pub fn run_configs<'a>(
     configs: &'a [RunConfig],
     root: &Path,
 ) -> Vec<&'a RunConfig> {
-    let absolute = |dir: &str| if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { root.join(dir) };
+    let absolute = |dir: &str| ide_core::host_path::join(root, dir);
     configs
         .iter()
         .filter(|c| c.kind == "gradle")

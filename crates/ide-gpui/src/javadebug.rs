@@ -387,7 +387,7 @@ fn attach_project_dir(dir: &Path, config: &RunConfig) -> Option<PathBuf> {
 
 /// The module of a build tool run, relative to the project root: its working directory.
 pub fn run_module(root: &Path, config: &RunConfig) -> String {
-    let cwd = config.cwd.as_ref().map(|c| root.join(&c.0)).unwrap_or_else(|| root.to_owned());
+    let cwd = config.cwd.as_ref().map(|c| ide_core::host_path::join(root, &c.0)).unwrap_or_else(|| root.to_owned());
     cwd.strip_prefix(root)
         .map(|m| m.to_string_lossy().into_owned())
         .unwrap_or_else(|_| cwd.to_string_lossy().into_owned())

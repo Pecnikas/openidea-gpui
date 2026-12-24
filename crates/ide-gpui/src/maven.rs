@@ -309,7 +309,7 @@ impl Tree<'_> {
 /// just a folder uses the default POM.
 fn run_configs<'a>(project: &MavenProject, configs: &'a [RunConfig], root: &Path) -> Vec<&'a RunConfig> {
     let dir = root.join(&project.dir);
-    let cwd = |c: &RunConfig| c.cwd.as_ref().map_or(root.to_path_buf(), |p| root.join(&p.0));
+    let cwd = |c: &RunConfig| c.cwd.as_ref().map_or(root.to_path_buf(), |p| ide_core::host_path::join(root, &p.0));
     let same = |a: &Path, b: &Path| a.components().eq(b.components());
     let own = |c: &RunConfig| match c.id.strip_prefix("maven:goal:") {
         Some(goal) => goal.strip_prefix(&project.pom).is_some_and(|rest| rest.starts_with(':')),

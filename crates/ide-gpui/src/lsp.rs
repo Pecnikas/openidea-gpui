@@ -159,7 +159,13 @@ pub fn uri_of(path: &Path) -> Option<lsp_types::Uri> {
 
 /// The path of a `file:` URI, with its drive or share on Windows; another URI stands for itself (a virtual document).
 pub fn path_of(uri: &lsp_types::Uri) -> PathBuf {
-    ide_lsp::uri_target(uri.as_str()).0
+    let path = ide_lsp::uri_target(uri.as_str()).0;
+    // `file:///C:/x` of a Windows host, seen from here.
+    let drive = path.to_str().and_then(|p| p.strip_prefix('/')).map(Path::new);
+    match drive.filter(|p| !cfg!(windows) && ide_core::host_path::is_windows(p)) {
+        Some(p) => p.to_path_buf(),
+        None => path,
+    }
 }
 
 /// Where `range` ends up after the text `start..old_end` was replaced by `start..new_end`.
@@ -2624,6 +2630,16 @@ mod tests {
         let path = PathBuf::from("/tmp/my dir/\u{43F}\u{440}#1.rs");
         let uri = uri_of(&path).unwrap();
         assert_eq!(uri.as_str(), "file:///tmp/my%20dir/%D0%BF%D1%80%231.rs");
+        assert_eq!(path_of(&uri), path);
+    }
+
+    /// The files of a Windows host, seen from another system: Go to Definition opens them.
+    #[cfg(not(windows))]
+    #[test]
+    fn paths_of_a_windows_host_round_trip() {
+        let path = Path::new("C:/src/my app/a.rs");
+        let uri = uri_of(path).unwrap();
+        assert_eq!(uri.as_str(), "file:///C:/src/my%20app/a.rs");
         assert_eq!(path_of(&uri), path);
     }
 

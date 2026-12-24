@@ -408,7 +408,10 @@ pub fn find_links(text: &str) -> Vec<Link> {
 /// `path` joined onto `base`, `.` and `..` resolved; an absolute path (or `file://`) stays. `\` in `path` is a
 /// separator too, as tools on Windows print it; there a drive (`C:`) or a share (`\\host\share`) starts a path.
 pub fn join_path(base: &Path, path: &str) -> PathBuf {
-    PathBuf::from(join(&base.to_string_lossy(), path, cfg!(windows)))
+    // The project may be on a Windows host: its paths are written with `/`.
+    let remote_windows = !cfg!(windows) && ide_core::host_path::is_windows(base);
+    let joined = join(&base.to_string_lossy(), path, cfg!(windows) || remote_windows);
+    PathBuf::from(if remote_windows { joined.replace('\\', "/") } else { joined })
 }
 
 fn join(base: &str, path: &str, windows: bool) -> String {
@@ -709,6 +712,20 @@ mod tests {
         assert_eq!(join(r"C:\", "..", true), r"C:\");
         assert_eq!(join(r"\\host\share\p", r"..\..\a.rs", true), r"\\host\share\a.rs");
         assert_eq!(join(r"\\host\share\p", r"\\HOST\share\a.rs", true), r"\\HOST\share\a.rs");
+    }
+
+    #[test]
+    fn a_path_of_a_windows_host_is_joined_onto_its_drive() {
+        let base = Path::new("C:/proj/web");
+        for (path, joined) in [
+            ("src/a.ts", "C:/proj/web/src/a.ts"),
+            (r"src\a.ts", "C:/proj/web/src/a.ts"),
+            (r"..\b.ts", "C:/proj/b.ts"),
+            (r"C:\other\c.ts", "C:/other/c.ts"),
+            ("file:///D:/x/y.rs", "D:/x/y.rs"),
+        ] {
+            assert_eq!(join_path(base, path), Path::new(joined), "{path}");
+        }
     }
 
     #[test]

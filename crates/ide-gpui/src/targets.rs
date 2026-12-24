@@ -611,7 +611,7 @@ fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str,
     // The nearest folder with a Gemfile, Rakefile or `.ruby-version` (a Rails app inside a monorepo), within the
     // project for a project file; else the project root, or the file's folder.
     let marked = |d: &&Path| ["Gemfile", "Rakefile", "gems.rb", ".ruby-version"].iter().any(|m| d.join(m).is_file());
-    let root = if Path::new(rel).is_absolute() {
+    let root = if ide_core::host_path::is_absolute(rel, file) {
         file.parent()?.ancestors().find(marked).or(file.parent())?
     } else {
         let project = file.ancestors().nth(Path::new(rel).components().count())?;
@@ -1723,7 +1723,7 @@ pub fn js_test_package(file: &Path, rel: &str) -> Option<(PathBuf, JsTestRunner)
         return Some((script_dir(file, rel)?.to_path_buf(), JsTestRunner::NodeTest));
     }
     let depth = Path::new(rel).components().count();
-    let above: Vec<&Path> = if Path::new(rel).is_absolute() {
+    let above: Vec<&Path> = if ide_core::host_path::is_absolute(rel, file) {
         file.ancestors().skip(1).collect()
     } else {
         file.ancestors().skip(1).take(depth).collect()
@@ -1821,7 +1821,7 @@ fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> 
 fn npm_script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let dir = file.parent()?;
     let depth = Path::new(rel).components().count();
-    let root = if Path::new(rel).is_absolute() { dir } else { file.ancestors().nth(depth)? };
+    let root = if ide_core::host_path::is_absolute(rel, file) { dir } else { file.ancestors().nth(depth)? };
     let folder = dir.strip_prefix(root).ok()?;
     let pm = ide_core::project_roots::package_manager(dir);
     let prefix = if folder.as_os_str().is_empty() {
@@ -2361,7 +2361,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     Kind::Test if !spec => format!("{class}#{}", target.path[1]),
                     _ => class.clone(),
                 };
-                let project = if Path::new(rel).is_absolute() {
+                let project = if ide_core::host_path::is_absolute(rel, file) {
                     // The caller knows no project folder: the top of the build is the best guess.
                     let top = |d: &&Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
                     file.ancestors().filter(top).last().unwrap_or(root)
