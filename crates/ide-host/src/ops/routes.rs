@@ -1,5 +1,5 @@
-//! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring and JAX-RS, Flask and
-//! FastAPI, Laravel and Symfony, ASP.NET Core, Node.js) and their list, which Search Everywhere, the Endpoints tool
+//! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring and JAX-RS, Flask,
+//! FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js) and their list, which Search Everywhere, the Endpoints tool
 //! window and the editor's endpoint icons show. Each framework has its parser in a module of its own.
 
 use crate::Host;
@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod aspnet;
+mod django;
 mod jvm;
 mod node;
 mod php;
@@ -84,11 +85,14 @@ pub(crate) const SPRING: RouteFiles = RouteFiles {
     skipped: PACKAGES,
     generated: &["target/generated-sources", "build/generated"],
 };
-/// Flask and FastAPI routes: Python sources that import either (blueprints, routers and the
-/// modules registering them all do).
+/// Flask, FastAPI and Django routes: Python sources that import either of the first two (blueprints, routers and
+/// the modules registering them all do), Django's URLconfs and the settings that name the root one.
 pub(crate) const PYTHON: RouteFiles = RouteFiles {
     extensions: &["py"],
-    rules: &[RouteRule { words: &["flask", "fastapi"], owners: &[] }],
+    rules: &[RouteRule {
+        words: &["flask", "fastapi", "urlpatterns", "django.urls", "django.conf.urls", "ROOT_URLCONF"],
+        owners: &[],
+    }],
     skipped: PACKAGES,
     generated: &[],
 };
@@ -290,10 +294,13 @@ async fn route_sources(host: &Host, window: &str, kinds: &'static [RouteFiles]) 
     let project = host.project(window)?;
     host.blocking(move || {
         let mut out = Vec::new();
-        for root in scan_roots(&project.root, project.content_roots()) {
-            let excludes = project.search_excludes_in(&root);
-            kinds.iter().for_each(|kind| out.extend(sources_in(&root, &excludes, *kind)));
+        let roots = scan_roots(&project.root, project.content_roots());
+        for root in &roots {
+            let excludes = project.search_excludes_in(root);
+            kinds.iter().for_each(|kind| out.extend(sources_in(root, &excludes, *kind)));
         }
+        let named = python::named_modules(&out, &roots);
+        out.extend(named);
         out.sort_by(|a, b| a.path.cmp(&b.path));
         out.dedup_by(|a, b| a.path == b.path);
         tracing::debug!("routes: {} route sources under {:?}", out.len(), project.root);
@@ -577,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn python_sources_that_import_flask_or_fastapi_are_read_outside_installed_packages() {
+    fn python_route_sources_are_read_outside_installed_packages() {
         let tmp = tempfile::tempdir().unwrap();
         let write = |rel: &str, text: &str| {
             let path = tmp.path().join(rel);
@@ -586,12 +593,17 @@ mod tests {
         };
         write("app.py", "from flask import Flask\n");
         write("api/routers/items.py", "from fastapi import APIRouter\n");
+        write("shop/models.py", "from django.db import models\n");
+        write("shop/settings.py", "ROOT_URLCONF = \"shop.urls\"\n");
+        write("shop/urls.py", "from django.urls import path\nurlpatterns = []\n");
         write("util.py", "import os\n");
         write("venv/lib/python3.12/site-packages/flask/app.py", "import flask\n");
         let files = sources_in(tmp.path(), &[], PYTHON);
-        assert_eq!(files.len(), 2, "{:?}", files.iter().map(|f| &f.path).collect::<Vec<_>>());
-        assert!(files[0].path.ends_with("api/routers/items.py"), "{:?}", files[0].path);
-        assert!(files[1].path.ends_with("app.py"), "{:?}", files[1].path);
+        let names: Vec<_> = files
+            .iter()
+            .map(|f| f.path.0.strip_prefix(tmp.path()).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert_eq!(names, ["api/routers/items.py", "app.py", "shop/settings.py", "shop/urls.py"]);
     }
 
     #[test]
