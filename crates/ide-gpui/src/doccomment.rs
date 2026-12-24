@@ -156,7 +156,9 @@ fn split_top_level(params: &str, angles: bool) -> Vec<&str> {
 /// (default values and arrays dropped, `void` and `...` skipped) and `@return` unless it returns `void` or
 /// is a constructor / destructor. A type, a call or a statement gets none.
 pub fn c_doc_tags(text: &str) -> Vec<String> {
-    let mut s = text.trim_start();
+    // Brackets and commas in a default value's string or in a comment are no part of the signature.
+    let masked = crate::cppgen::mask_code(text);
+    let mut s = masked.trim_start();
     if s.starts_with("template") && s["template".len()..].trim_start().starts_with('<') {
         let Some(end) = closing(s, s.find('<').unwrap_or(0)) else { return vec![] };
         s = s[end..].trim_start();
@@ -345,6 +347,10 @@ mod tests {
         assert_eq!(c_doc_tags("Widget(int w) {}"), ["@param w"]);
         assert_eq!(c_doc_tags("~Widget();"), Vec::<String>::new());
         assert_eq!(c_doc_tags("int add(int a, int b = 2);"), ["@param a", "@param b", "@return"]);
+        assert_eq!(
+            c_doc_tags("int f(char open = '(', const char *sep = \"),(\", /* a (note, */ int n = 0) {"),
+            ["@param open", "@param sep", "@param n", "@return"]
+        );
         assert!(c_doc_tags("struct S { int a; };").is_empty());
         assert!(c_doc_tags("return add(a, b);").is_empty());
         assert!(c_doc_tags("printf(\"%d\", x);").is_empty());
