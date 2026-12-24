@@ -185,6 +185,11 @@ impl Plugin for WindowUi {
                 let subjects: Vec<_> = call.git_action_commits().into_iter().map(|c| c.subject).collect();
                 show(subjects.join("+"))
             }
+            "paths" => {
+                let paths = invocation.selected_paths();
+                show(paths.iter().map(|p| p.rsplit(['/', '\\']).next().unwrap_or_default()).collect::<Vec<_>>().join("+"))
+            }
+            "node" => show(arg.unwrap_or_default().to_owned()),
             "git" => {
                 let git = invocation.git_action_context().ok_or(Error::NotFound("the Git context".into()))?;
                 show(format!("{} {}", git.repositories.len(), git.branch.map_or("none".into(), |b| b.full_ref)))

@@ -581,6 +581,26 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
     tell(&mut rig);
     expect(&mut rig, "second+first");
 
+    // The menus of changed files, of a commit and of the working tree.
+    rig.until("its files", |cx| g.read_with(cx, |g, _| !g.commit_files.is_empty()));
+    press(&mut rig, "git-details-file-0", MouseButton::Right);
+    click(&mut rig, "git-files-menu-0");
+    expect(&mut rig, "a.txt");
+    std::fs::write(dir.join("b.txt"), "b").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    let g = git.clone();
+    rig.until("the new file", |cx| g.read_with(cx, |g, _| g.busy.is_none() && !g.changes.is_empty()));
+    let commit = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx));
+        let key = commit.read(cx).visible().into_iter().find(|(k, ..)| k.ends_with("b.txt")).unwrap().0;
+        commit.update(cx, |p, cx| {
+            p.open_menu(&key, window.mouse_position(), cx);
+            p.run_command(1_000_000, window, cx)
+        });
+    });
+    expect(&mut rig, "b.txt");
+
     run(&mut rig, "compare", Some(&format!("{}|{old}|{new}", dir.display())));
     expect(&mut rig, "compared");
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());

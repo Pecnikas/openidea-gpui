@@ -196,6 +196,19 @@ menu = "git.log.context"
 command = "commits"
 
 [[contributes.commands]]
+id = "paths"
+title = "Tell Files"
+
+[[contributes.menus]]
+menu = "changes.context"
+command = "paths"
+
+[[contributes.menus]]
+menu = "git.log.changes.context"
+command = "paths"
+submenu = "Files"
+
+[[contributes.commands]]
 id = "save-passwords"
 title = "Save Passwords"
 

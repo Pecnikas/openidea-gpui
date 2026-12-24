@@ -538,6 +538,10 @@ pub(super) fn label(text: &str) -> &'static str {
     label
 }
 
+/// Menus of changed files: of the working tree, and of a commit in Git Log.
+pub const CHANGES: &str = "changes.context";
+pub const LOG_CHANGES: &str = "git.log.changes.context";
+
 /// Adds the plugins' entries of `kind` (`projectView.context`, `editorTab.context`) for `paths` to a context menu, and
 /// their Open In entries to its Open In submenu (one of their own when it has none). The rows are numbered from `first`,
 /// and [`file_menu`] names them by the same order.
@@ -576,6 +580,11 @@ pub fn file_menu(
     let facts = facts(backend, cx);
     let about = [resource_facts(paths, is_dir)];
     (menu(kind, &facts, &about, &backend.window, cx), menu("openIn", &facts, &about, &backend.window, cx))
+}
+
+/// The plugins' entries for changed `files` (those that still exist) in the menu `slot`.
+pub fn changes_menu(slot: &str, files: &[PathBuf], backend: &Backend, cx: &App) -> Vec<MenuEntry> {
+    file_menu(slot, files, false, backend, cx).0
 }
 
 /// Remembers the plugins' tool windows of `window`, for the lists of tool windows other views show.

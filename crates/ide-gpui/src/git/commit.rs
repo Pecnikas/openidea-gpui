@@ -258,6 +258,8 @@ mod cmd {
     pub const CREATE_PATCH: usize = 13;
     pub const ASSOCIATED_APP: usize = 14;
     pub const MOVE: usize = 100;
+    /// The entries of plugins start here.
+    pub const PLUGIN: usize = 1_000_000;
 }
 
 struct Menu {
@@ -1172,6 +1174,11 @@ impl CommitPanel {
         rows.push(MenuRow::Sep);
         rows.push(MenuRow::item(cmd::COPY_PATH, "Copy Path"));
         rows.push(MenuRow::item(cmd::COPY_NAME, "Copy File Name"));
+        let plugins = self.plugin_entries(menu, cx);
+        if !plugins.is_empty() {
+            rows.push(MenuRow::Sep);
+            rows.extend(crate::plugins::ui::rows(&plugins, cmd::PLUGIN));
+        }
         if menu.staging != Staging::All {
             return rows;
         }
@@ -1181,6 +1188,17 @@ impl CommitPanel {
         moves.push(MenuRow::item(cmd::NEW_LIST, "New Changelist\u{2026}"));
         rows.push(MenuRow::Sub { label: "Move to Another Changelist".into(), rows: moves });
         rows
+    }
+
+    /// The files of `menu` that were not deleted.
+    fn remaining(&self, menu: &Menu, cx: &App) -> Vec<PathBuf> {
+        let changes = self.git.read(cx).changes.iter().filter(|c| menu.files.contains(&c.path.0));
+        changes.filter(|c| c.unstaged.or(c.staged) != Some(ChangeKind::Deleted)).map(|c| c.path.0.clone()).collect()
+    }
+
+    fn plugin_entries(&self, menu: &Menu, cx: &App) -> Vec<crate::plugins::ui::MenuEntry> {
+        use crate::plugins::ui;
+        ui::changes_menu(ui::CHANGES, &self.remaining(menu, cx), &self.git.read(cx).backend, cx)
     }
 
     /// The files of the selected file rows that are on disk.
@@ -1277,6 +1295,11 @@ impl CommitPanel {
                         cx,
                     )
                 });
+            }
+            n if n >= cmd::PLUGIN => {
+                if let Some(entry) = self.plugin_entries(&menu, cx).get(n - cmd::PLUGIN) {
+                    window.dispatch_action(Box::new(entry.action(None, &self.remaining(&menu, cx))), cx);
+                }
             }
             n if n >= cmd::MOVE => {
                 let id = git.read(cx).lists.lists.get(n - cmd::MOVE).map(|l| l.id.clone());
