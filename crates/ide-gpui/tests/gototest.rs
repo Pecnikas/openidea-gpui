@@ -225,6 +225,50 @@ fn python_goes_to_its_test_and_back_and_create_test_extends_the_test_file(cx: &m
     assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>().is_none()));
 }
 
+/// The dialog's fields choose where the test goes and how it is written; a class of that name that is no TestCase stays
+/// as it is.
+#[gpui_kit::test]
+fn create_test_writes_the_chosen_file_and_unittest_class(cx: &mut TestAppContext) {
+    use ide_gpui::testcreate::{CreateTestDialog, PyRunner};
+    let mut rig = rig_with(cx, &[("pyproject.toml", b"[project]\n"), ("models.py", MODELS)]);
+    rig.trust();
+    wait_indexed(&mut rig, "models.py");
+    let create = |rig: &mut Rig, class: &str| {
+        open(rig, "models.py");
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+        let ws = rig.ws.clone();
+        rig.until("the dialog", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<CreateTestDialog>().is_some()));
+        let dialog = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<CreateTestDialog>()).unwrap();
+        let directory = rig.project().join("checks").display().to_string();
+        rig.cx.update(|window, cx| {
+            dialog.update(cx, |d, cx| {
+                d.set_runner(PyRunner::Unittest, cx);
+                d.toggle(0, cx);
+                d.file.update(cx, |s, cx| s.set_value("test_shop", window, cx));
+                assert_eq!(d.problem(cx), Some("The test file name must end with .py"));
+                d.file.update(cx, |s, cx| s.set_value("test_shop.py", window, cx));
+                d.directory.update(cx, |s, cx| s.set_value(directory, window, cx));
+                d.class.update(cx, |s, cx| s.set_value(class.to_owned(), window, cx));
+                assert_eq!(d.problem(cx), None);
+                d.submit(cx);
+            })
+        });
+    };
+    create(&mut rig, "ShopTest");
+    let test = rig.project().join("checks/test_shop.py");
+    wait_active(&mut rig, &test);
+    let text = std::fs::read_to_string(&test).unwrap();
+    assert!(text.contains("class ShopTest(unittest.TestCase):\n    def test_add(self):\n"), "{text}");
+
+    std::fs::write(&test, "class Plain:\n    pass\n").unwrap();
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    create(&mut rig, "Plain");
+    rig.until("the refusal", |cx| {
+        overlay.read_with(cx, |o, _| o.log().last().is_some_and(|n| n.text.contains("Plain already exists")))
+    });
+    assert_eq!(std::fs::read_to_string(&test).unwrap(), "class Plain:\n    pass\n");
+}
+
 /// Ruby: a class goes to its spec and a Minitest test back to its class under `lib/`; Create Test writes the test
 /// the project's framework expects.
 #[gpui_kit::test]

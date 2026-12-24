@@ -567,14 +567,14 @@ fn create_python(
     };
     let project = testcreate::project_of(&root, &subject, testcreate::PYTHON_MARKERS);
     let runner = testcreate::PyRunner::of(&crate::python::test_runner(ws.backend()), &project);
-    let target = rel(&root, &test).unwrap_or_else(|| test.display().to_string());
     let members = testcreate::python_members(&text);
-    let dialog = cx.new(|cx| testcreate::CreateTestDialog::new(target, runner, members, cx));
     let module = testcreate::python_module(&subject);
+    let class = testcreate::module_class(&module);
+    let dialog = cx.new(|cx| testcreate::CreateTestDialog::new(&test, class, runner, members, window, cx));
     cx.subscribe_in(&dialog, window, move |ws, _, event: &testcreate::CreateTestEvent, window, cx| {
         ws.close_dialog(window, cx);
-        if let testcreate::CreateTestEvent::Create(chosen) = event {
-            write_python_test(ws, runner, &module, chosen, test.clone(), window, cx);
+        if let testcreate::CreateTestEvent::Create(new) = event {
+            write_python_test(ws, &module, new.clone(), window, cx);
         }
     })
     .detach();
@@ -597,18 +597,17 @@ pub fn change(old: &str, new: &str) -> (std::ops::Range<usize>, String) {
 
 fn write_python_test(
     ws: &mut Workspace,
-    runner: testcreate::PyRunner,
     module: &str,
-    chosen: &[testcreate::Member],
-    test: PathBuf,
+    new: testcreate::NewTest,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    let testcreate::NewTest { file: test, runner, class, members: chosen } = new;
     if !test.is_file() {
-        let text = testcreate::python_test_text(runner, module, chosen, None);
+        let text = testcreate::python_test_text((runner, &class), module, &chosen, None);
         return apply(ws, Choice::Create(test, text), window, cx);
     }
-    let (module, chosen) = (module.to_owned(), chosen.to_vec());
+    let module = module.to_owned();
     ws.open_file(test.clone(), None, window, cx);
     cx.spawn_in(window, async move |ws, cx| {
         // The tab may still be reading the file.
@@ -620,7 +619,12 @@ fn write_python_test(
                     if old.is_empty() && std::fs::metadata(&test).is_ok_and(|m| m.len() > 0) {
                         return None;
                     }
-                    let new = testcreate::python_test_text(runner, &module, &chosen, Some(&old));
+                    if runner == testcreate::PyRunner::Unittest && testcreate::python_class_conflict(&old, &class) {
+                        let source = "A class named {name} already exists and is not a unittest.TestCase";
+                        ws.notify(Level::Warning, crate::locale::message(source, "name", &class), cx);
+                        return Some(());
+                    }
+                    let new = testcreate::python_test_text((runner, &class), &module, &chosen, Some(&old));
                     let (range, text) = change(&old, &new);
                     if !range.is_empty() || !text.is_empty() {
                         view.update(cx, |v, cx| v.replace_text(range, text, window, cx));
