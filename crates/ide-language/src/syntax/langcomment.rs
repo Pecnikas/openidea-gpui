@@ -515,7 +515,7 @@ fn minus(ranges: Vec<Range<usize>>, holes: &[Range<usize>]) -> Vec<Range<usize>>
 /// The lines of `text`, which starts at the byte `base`, without the indentation `indent` or what they have of it.
 fn dedented(text: &str, base: usize, indent: &str) -> Vec<Range<usize>> {
     if indent.is_empty() {
-        return if text.is_empty() { Vec::new() } else { vec![base..base + text.len()] };
+        return (!text.is_empty()).then(|| base..base + text.len()).into_iter().collect();
     }
     let mut at = base;
     let lines = text.split_inclusive('\n').map(|line| {
