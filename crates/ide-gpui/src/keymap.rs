@@ -102,7 +102,6 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-f10", RunContext, ed),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
-        KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentQuestion > Input")),
         KeyBinding::new("ctrl-l", crate::agent::FocusComposer, Some("AgentPanel")),
         KeyBinding::new("ctrl-f", crate::agent::FindInConversation, Some("AgentTimeline")),
         KeyBinding::new("ctrl-f5", RerunDebug, Some("DebugPanel")),
@@ -167,7 +166,6 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-backspace", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("alt-enter", crate::db::ExpandColumnList, Some("DbConsole")),
         KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
-        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentQuestion > Input")),
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),

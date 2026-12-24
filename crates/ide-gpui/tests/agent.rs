@@ -122,6 +122,7 @@ fn the_scripted_agent_echoes_edits_and_fails(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tab_accepts_the_suggested_next_message(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
     a.turn("suggest echo the tests");
     rig::refresh(a.cx());
     let hint = |a: &AgentRig| a.read(|p, _| p.suggested.clone());
@@ -932,6 +933,7 @@ fn wait_ask(a: &mut AgentRig, what: &str) -> usize {
 #[gpui_kit::test]
 fn questions_and_forms_are_answered_in_the_conversation(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
 
     // AskUserQuestion: Blue is clicked, then 1 picks Red instead and Enter submits; the agent names the answer.
     a.send("ask");
