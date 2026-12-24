@@ -2883,9 +2883,21 @@ impl AgentManager {
             return Err(IdeError::invalid("this agent can't undo turns"));
         }
         let drop_turns = (starts.len() - turns as usize) as u32;
+        let mut params = json!({ "sessionId": live.session, "turns": drop_turns });
+        if live.driver == provider::Driver::Codex {
+            let mut s = task.state.lock();
+            let (dropped, resumed) = task.cancel_dropped_requests(&mut s, cut);
+            if !dropped.is_empty() {
+                params["_meta"] = json!({"openidea": {"droppedSubagents": dropped}});
+            }
+            if resumed {
+                drop(s);
+                task.emit_task();
+            }
+        }
         let _: Value = live
             .peer
-            .request("_openidea/rollback", json!({ "sessionId": live.session, "turns": drop_turns }), None)
+            .request("_openidea/rollback", params, None)
             .await
             .map_err(|e| IdeError::internal(task.describe(e)))?;
         let restamped = self.write_rewind(&task, planned).await?;
@@ -2900,6 +2912,10 @@ impl AgentManager {
                 Some(AgentEntry::User { text, .. }) => Some(AgentPrompt { text: text.clone(), ..Default::default() }),
                 _ => None,
             };
+            if live.driver == provider::Driver::Codex {
+                // A request can arrive while the driver waits for the interrupted turns.
+                task.cancel_dropped_requests(&mut s, cut);
+            }
             s.history.conversation.truncate(cut);
             let dirty = if stopped_work { s.settle_stopped_work() } else { Vec::new() };
             s.task.updated_ms = now_ms();
@@ -7662,6 +7678,9 @@ impl Task {
         let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default();
         let (provider, is_child) = {
             let s = self.state.lock();
+            if s.history.conversation.drops_update(session, kind, update) {
+                return;
+            }
             (s.task.provider.clone(), s.history.conversation.owner(session).is_some())
         };
         if provider == "cursor" {
@@ -7882,7 +7901,13 @@ impl Task {
     fn apply(self: &Arc<Self>, session: Option<&str>, kind: &str, update: &Value, epoch: u64) {
         // Output again: the retried request went through.
         self.set_retry(None);
-        let applied = self.state.lock().history.conversation.apply(session, update, now_ms());
+        let applied = {
+            let mut s = self.state.lock();
+            if s.history.conversation.drops_update(session, kind, update) {
+                return;
+            }
+            s.history.conversation.apply(session, update, now_ms())
+        };
         let asked = kind == "user_question" && !applied.is_empty() && !self.replaying.load(Ordering::Acquire);
         self.mark_dirty(applied);
         // A subagent that stopped working no longer waits for what it asked.
@@ -7911,7 +7936,10 @@ impl Task {
     /// Blocks the calling (blocking-pool) thread until the user answers. `rpc_id` is the
     /// request's JSON-RPC id.
     fn ask_permission(self: &Arc<Self>, params: &Value, rpc_id: Option<Value>, epoch: u64) -> Value {
-        if self.shared.shut_down_since(epoch) {
+        // Reject before consulting command policies or the session's automatic approvals.
+        if self.shared.shut_down_since(epoch)
+            || self.state.lock().history.conversation.is_dropped(params["sessionId"].as_str())
+        {
             return json!({ "outcome": { "outcome": "cancelled" } });
         }
         let id = self.next_permission.fetch_add(1, Ordering::Relaxed);
@@ -8092,7 +8120,9 @@ impl Task {
         if let Some(raw) = raw {
             elicitation::in_schema_order(&mut form, raw);
         }
-        if self.shared.shut_down_since(epoch) {
+        if self.shared.shut_down_since(epoch)
+            || self.state.lock().history.conversation.is_dropped(params["sessionId"].as_str())
+        {
             return Ok(elicitation::answer(&form, None).0);
         }
         let id = self.next_permission.fetch_add(1, Ordering::Relaxed);
@@ -8201,6 +8231,21 @@ impl Task {
         for (_, request) in self.permissions.lock().extract_if(|_, r| &r.session == session) {
             let _ = request.reply.send(None);
         }
+    }
+
+    /// Set Ready here because a cancelled request would otherwise set Running while rollback holds the task busy.
+    fn cancel_dropped_requests(&self, s: &mut TaskState, cut: usize) -> (HashSet<String>, bool) {
+        let dropped = s.history.conversation.subagents_after(cut);
+        let mut pending = self.permissions.lock();
+        let before = pending.len();
+        for (_, request) in pending.extract_if(|_, r| r.session.as_ref().is_some_and(|id| dropped.contains(id))) {
+            let _ = request.reply.send(None);
+        }
+        let resumed = before != 0 && pending.is_empty() && s.task.status == AgentStatus::NeedsInput;
+        if resumed {
+            s.change_status(AgentStatus::Ready, None);
+        }
+        (dropped, resumed)
     }
 
     /// Answers the open request the agent sent with JSON-RPC id `rpc_id` as cancelled: the agent withdrew it.
