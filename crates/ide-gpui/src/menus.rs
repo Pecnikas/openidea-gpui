@@ -157,6 +157,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             FindInFile,
             ReplaceInFile,
             FormatDocument,
+            crate::reformat::ReformatFile,
             ReformatChangedText,
             RenameSymbol,
             FindReferences,
@@ -835,12 +836,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         crate::git::svnview::open_working_copies(this.git(cx), window, cx);
     });
     on!(true, SvnBrowse, |this, window, cx| this.browse_subversion(window, cx));
-    on!(true, LocalHistoryShow, |this, _, cx| {
+    on!(true, LocalHistoryShow, |this, window, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
-            this.open_local_history(path, cx);
+            this.open_local_history(path, window, cx);
         }
     });
-    on!(true, LocalHistoryShowForSelection, |this, _, cx| this.open_local_selection_history(cx));
+    on!(true, LocalHistoryShowForSelection, |this, window, cx| this.open_local_selection_history(window, cx));
     on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
         this.go_generate(crate::golang::Scope::File, cx)
     });
@@ -1387,6 +1388,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Extract Interface\u{2026}", crate::lsp::RefactorInterface),
                 MenuItem::action("Extract Superclass\u{2026}", crate::lsp::RefactorSuperclass),
                 MenuItem::action("Reformat Code", FormatDocument),
+                MenuItem::action("Reformat File\u{2026}", crate::reformat::ReformatFile),
                 MenuItem::action("Reformat Changed Text", ReformatChangedText),
                 MenuItem::action("Reformat with Prettier", crate::actions::ReformatWithPrettier),
                 MenuItem::action("Optimize Imports", OptimizeImports),

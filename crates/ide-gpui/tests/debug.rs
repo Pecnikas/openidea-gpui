@@ -2874,10 +2874,10 @@ fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContex
 
     menu(&mut rig, 4);
     at(&mut rig, "dbg-menu-12");
-    assert!(rig.cx.debug_bounds("dbg-menu-33").is_none(), "an element is no field");
+    assert!(rig.cx.debug_bounds("dbg-menu-36").is_none(), "an element is no field");
     dbg.update(&mut rig.cx, |d, cx| d.close_menu(cx));
     menu(&mut rig, 3);
-    let pin = at(&mut rig, "dbg-menu-33").center();
+    let pin = at(&mut rig, "dbg-menu-36").center();
     rig.cx.simulate_click(pin, Modifiers::none());
     rig.cx.run_until_parked();
     assert_eq!(names(&rig), ["Local", "a", "*total", "id", "[0]", "b", "*total", "id", "[0]", "n"]);
@@ -2885,7 +2885,7 @@ fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContex
 
     // The moved row still answers for its own field.
     menu(&mut rig, 6);
-    let unpin = at(&mut rig, "dbg-menu-33").center();
+    let unpin = at(&mut rig, "dbg-menu-36").center();
     rig.cx.simulate_click(unpin, Modifiers::none());
     rig.cx.run_until_parked();
     assert_eq!(names(&rig), ["Local", "a", "id", "total", "[0]", "b", "id", "total", "[0]", "n"]);

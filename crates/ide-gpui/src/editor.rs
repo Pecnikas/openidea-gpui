@@ -360,7 +360,8 @@ pub struct DocView {
     idle_task: Option<Task<()>>,
     /// The next edit event is the editor's own (restored text): it does not start the pause.
     idle_skip: bool,
-    /// The host refused an idle save (the file changed on disk): no more until an explicit save or a reload.
+    /// The file changed on disk, and the host refused an idle save or the user kept this text: no more until an explicit
+    /// save or a reload.
     idle_refused: bool,
     saving: bool,
     typed: Option<TypedFormat>,
@@ -434,6 +435,7 @@ impl DocView {
         let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements, load_changes } =
             services;
         let plain = info.too_large || info.large;
+        bookmarks.update(cx, |b, cx| b.settle_text(&info.path, || info.text.to_string(), cx));
         let language = info.language.0.clone();
         let language_id = language.clone();
         let settings = backend.effective();
@@ -2031,9 +2033,12 @@ impl DocView {
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
-        if !changed_only && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
+        let changed_text = crate::reformat::changed_text_only(&self.backend);
+        if !changed_only && !changed_text && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
             return self.ktlint_format(window, cx);
         }
+        // Reformat Code follows the Only VCS changed text of Reformat File….
+        let remembered = !changed_only && range.is_none() && tool.is_none() && changed_text;
         let path = self.path.clone();
         let format = self.format_indent;
         self.ask(
@@ -2046,6 +2051,8 @@ impl DocView {
                     tool,
                 };
                 let version = ops::doc::doc_snapshot(&host, &w, doc).await?.version;
+                let changed_only =
+                    changed_only || remembered && crate::reformat::tracked(&host, &w, doc, &path).await.0;
                 let edits = if changed_only {
                     ops::lsp::lsp_format_changed(&host, &w, doc, options).await?
                 } else {
@@ -2655,8 +2662,14 @@ impl DocView {
         }
     }
 
+    /// Keeps the text over what is on disk. Automatic saves would still be refused, and ask again: they wait for an
+    /// explicit save or a reload.
     pub fn keep_mine(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
+        match self.owner.as_ref().and_then(|o| o.upgrade()) {
+            Some(owner) => owner.update(cx, |v, _| v.idle_refused = true),
+            None => self.idle_refused = true,
+        }
         cx.notify();
     }
 
@@ -3618,7 +3631,7 @@ impl DocView {
             });
             self.margin_column = Backend::hard_wrap_of(&settings, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
-            if lsp::is_c_family(&self.path) {
+            if lsp::is_c_family(&self.path) || self.language.starts_with(crate::customtype::ID_PREFIX) {
                 self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
             }
             if let Some(provider) = self.provider.clone() {
@@ -3646,7 +3659,7 @@ impl DocView {
 
     /// The host detected another language for the document (File Types, Override File Type): the open
     /// view takes its highlighting, indentation and margin, and keeps its text, caret and selection.
-    fn change_language(&mut self, language: String, cx: &mut Context<Self>) {
+    fn change_language(&mut self, language: String, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.backend.effective();
         // A large file opened without highlighting stays without it.
         if !self.state.read(cx).language_name().is_empty() && self.highlighting != Highlighting::None {
@@ -3664,7 +3677,12 @@ impl DocView {
         });
         self.tab_size = indent.tab_size;
         self.margin_column = Backend::hard_wrap_of(&settings, &language);
+        let custom = |l: &str| l.starts_with(crate::customtype::ID_PREFIX);
+        let recolour = custom(&self.language) || custom(&language);
         self.language = language;
+        if recolour {
+            self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+        }
         cx.notify();
     }
 
@@ -3819,7 +3837,7 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::DocLanguage { doc, language, .. })
                 if *doc == self.doc && language.0 != self.language =>
             {
-                self.change_language(language.0.clone(), cx);
+                self.change_language(language.0.clone(), window, cx);
             }
             BackendEvent::Ide(IdeEvent::DocEncoding { doc, encoding, line_ending, has_bom }) if *doc == self.doc => {
                 self.has_bom = *has_bom;
@@ -4353,6 +4371,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::reformat::ReformatFile, w, cx| this.reformat_file(w, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::ReformatChangedText, window, cx| {
                 this.format_scope(None, true, window, cx)
             }))
@@ -4434,7 +4453,7 @@ impl Render for DocView {
                 }
             }))
             .on_action(cx.listener(|this, _: &RefactorSignature, w, cx| {
-                if matches!(this.language.as_str(), "java" | "kotlin" | "python") {
+                if matches!(this.language.as_str(), "java" | "kotlin" | "python" | "go") {
                     this.start_signature(w, cx)
                 } else {
                     this.actions_only(Only::Signature, w, cx)
@@ -4728,7 +4747,7 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
 
 /// An action on save (Tools › Actions on Save; Reformat Code on save is `editor.formatOnSave`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SaveStep {
+pub(crate) enum SaveStep {
     OptimizeImports,
     Rearrange,
     /// The first source action of this kind (or below it) of the n-th server that offers one.
@@ -4803,7 +4822,7 @@ struct TypedFormat {
 }
 
 /// The edits `step` makes to `doc` as the host has it.
-async fn save_step(
+pub(crate) async fn save_step(
     host: &ide_host::Host,
     window: &str,
     doc: DocId,

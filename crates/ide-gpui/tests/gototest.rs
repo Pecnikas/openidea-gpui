@@ -261,6 +261,10 @@ fn create_test_writes_the_chosen_file_and_unittest_class(cx: &mut TestAppContext
     assert!(text.contains("class ShopTest(unittest.TestCase):\n    def test_add(self):\n"), "{text}");
 
     std::fs::write(&test, "class Plain:\n    pass\n").unwrap();
+    let ws = rig.ws.clone();
+    rig.until("the open tab to read the changed file", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).text(cx).starts_with("class Plain")))
+    });
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     create(&mut rig, "Plain");
     rig.until("the refusal", |cx| {

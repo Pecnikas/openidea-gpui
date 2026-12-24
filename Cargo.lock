@@ -6193,6 +6193,7 @@ dependencies = [
  "jiff 0.2.38",
  "libc",
  "lsp-types",
+ "num",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-quartz-core 0.3.2",
@@ -6401,6 +6402,7 @@ dependencies = [
 name = "ide-jsonrpc"
 version = "0.1.56"
 dependencies = [
+ "criterion 0.5.1",
  "encoding_rs",
  "ide-core",
  "parking_lot 0.12.5",
@@ -6725,6 +6727,7 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ide-core",
+ "ide-text",
  "ide-vfs",
  "ignore",
  "insta",
@@ -6901,6 +6904,7 @@ name = "ide-vfs"
 version = "0.1.56"
 dependencies = [
  "chardetng",
+ "criterion 0.5.1",
  "dunce",
  "encoding_rs",
  "flate2",

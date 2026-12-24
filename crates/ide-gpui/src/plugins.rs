@@ -329,6 +329,7 @@ const UI_KEYS: &[(&str, &[&str])] = &[
     ("--border", &["Borders.color"]),
     ("--border-popup", &["Popup.borderColor", "Popup.Border.color"]),
     ("--border-strong", &["Component.borderColor", "Borders.ContrastBorderColor"]),
+    ("--border-island", &["Island.borderColor"]),
     ("--border-window", &["Borders.ContrastBorderColor", "Component.borderColor"]),
     ("--fg", &["Label.foreground"]),
     ("--fg-emphasis", &["Label.foreground"]),
