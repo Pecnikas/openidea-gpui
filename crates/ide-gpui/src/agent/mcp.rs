@@ -10,7 +10,7 @@ use crate::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{
@@ -973,8 +973,8 @@ impl AgentPanel {
             Button::new(id)
                 .debug_selector(move || id.into())
                 .small()
-                .when(tab == this, |b| b.primary())
-                .when(tab != this, |b| b.ghost())
+                .ghost()
+                .selected(tab == this)
                 .label(label)
                 .on_click(cx.listener(move |panel, _, window, cx| panel.open_settings(this, window, cx)))
         };
@@ -1366,7 +1366,8 @@ impl AgentPanel {
                         div()
                             .px_1()
                             .rounded(metrics::control_radius())
-                            .bg(p.counter_bg)
+                            .border_1()
+                            .border_color(p.border)
                             .text_size(metrics::fs_tiny())
                             .text_color(p.fg_secondary)
                             .child(pill)

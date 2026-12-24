@@ -163,6 +163,11 @@ pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -
     out
 }
 
+/// Whether files of `language` are checked against JSON schemas, which the schema widget shows.
+fn has_schemas(language: &str) -> bool {
+    matches!(language, "yaml" | "json" | "jsonc")
+}
+
 /// The JSON Schema widget of a YAML or JSON document: the schemas its server validates it with.
 struct SchemaInfo {
     doc: DocId,
@@ -839,7 +844,7 @@ impl StatusBar {
             }
             Item::Schema => {
                 let v = v?;
-                let info = self.schema.as_ref().filter(|s| s.doc == v.doc && v.language == "yaml")?;
+                let info = self.schema.as_ref().filter(|s| s.doc == v.doc && has_schemas(&v.language))?;
                 info.label.clone()
             }
             Item::ReadOnly => v.map(|_| String::new()),
@@ -980,7 +985,7 @@ impl StatusBar {
         let Some(view) = self.view(cx) else { return };
         let (doc, checked) = {
             let v = view.read(cx);
-            (v.doc, matches!(v.language.as_str(), "yaml" | "json" | "jsonc"))
+            (v.doc, has_schemas(&v.language))
         };
         if !checked {
             if let Some(info) = self.schema.as_mut() {

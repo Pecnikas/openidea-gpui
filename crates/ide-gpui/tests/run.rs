@@ -2132,7 +2132,9 @@ fn a_makefile_rule_runs_from_its_gutter_icon(cx: &mut TestAppContext) {
         ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!((config.command.as_str(), config.args.join(" ")), ("make", "-f tasks.mk clean".to_owned()));
-    rig.cx.simulate_click(lint, gpui_kit::Modifiers::none());
+    // From the keyboard: the second goal is the first row.
+    assert!(lint.y < rig.cx.debug_bounds("run-item").unwrap().center().y);
+    rig.cx.simulate_keystrokes("down enter");
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     rig.until("the rule's output", |cx| {
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().contains("made lint")))

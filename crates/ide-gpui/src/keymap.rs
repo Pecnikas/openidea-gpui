@@ -60,6 +60,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f11", crate::bookmarks::ShowBookmarks, ws),
         KeyBinding::new("ctrl-\\", SplitRight, ws),
         KeyBinding::new("ctrl-alt-l", FormatDocument, ws),
+        KeyBinding::new("ctrl-alt-shift-l", crate::reformat::ReformatFile, ws),
         KeyBinding::new("ctrl-alt-shift-p", ReformatWithPrettier, ws),
         KeyBinding::new("ctrl-alt-shift-i", crate::agent::NewTask, ws),
         KeyBinding::new("shift-f10", RunSelected, ws),
@@ -329,6 +330,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f10", crate::lsp::SwitchHeaderSource, ed),
         // code.reformat, code.reformatWithPrettier, code.optimizeImports
         KeyBinding::new("cmd-alt-l", FormatDocument, ws),
+        KeyBinding::new("cmd-alt-shift-l", crate::reformat::ReformatFile, ws),
         KeyBinding::new("cmd-alt-shift-p", ReformatWithPrettier, ws),
         KeyBinding::new("ctrl-alt-o", OptimizeImports, ws),
         // code.commentLine / commentBlock
@@ -783,6 +785,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
         a::<ApplyQuickFix>("Code", "code.applyQuickFix", "Apply Quick Fix"),
         a::<FormatDocument>("Code", "code.reformat", "Reformat Code"),
+        a::<crate::reformat::ReformatFile>("Code", "code.reformatDialog", "Reformat File\u{2026}"),
         a::<ReformatChangedText>("Code", "code.reformatChangedText", "Reformat Changed Text"),
         a::<crate::detekt::RunDetekt>("Code", "code.runDetekt", "Run Detekt"),
         a::<crate::detekt::AddToDetektBaseline>("Code", "code.addToDetektBaseline", "Add to Detekt Baseline\u{2026}"),
@@ -948,6 +951,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::wintabs::MaximizeToolWindow>("Window", "toolwindow.maximize", "Maximize Tool Window"),
         a::<crate::wintabs::MaximizeActiveView>("Window", "window.maximizeActiveView", "Maximize Active View"),
         a::<RunSelected>("Run", "run.run", "Run"),
+        a::<crate::xmldtd::GenerateDtd>("Tools", "xml.generateDtd", "Generate DTD from XML File"),
         a::<crate::cargo::ShowPublishOrder>("Run", "cargo.showPublishOrder", "Show Publish Order"),
         a::<InstallCMake>("Run", "run.cmakeInstall", "CMake Install…"),
         a::<ImportIdeaRuns>("Run", "run.importJetBrains", "Import JetBrains Run Configurations…"),

@@ -77,6 +77,8 @@ pub enum DocEvent {
     Command(crate::mdcommands::Launch),
     /// The gutter icon of a request mapping was clicked.
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
+    /// Generate Request in HTTP Client on this URL.
+    UrlRequest(String),
     /// Find Usages of the file itself: Show component usages.
     FileUsages,
     Saved,
@@ -362,7 +364,8 @@ pub struct DocView {
     idle_task: Option<Task<()>>,
     /// The next edit event is the editor's own (restored text): it does not start the pause.
     idle_skip: bool,
-    /// The host refused an idle save (the file changed on disk): no more until an explicit save or a reload.
+    /// The file changed on disk, and the host refused an idle save or the user kept this text: no more until an explicit
+    /// save or a reload.
     idle_refused: bool,
     saving: bool,
     typed: Option<TypedFormat>,
@@ -436,6 +439,7 @@ impl DocView {
         let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements, load_changes } =
             services;
         let plain = info.too_large || info.large;
+        bookmarks.update(cx, |b, cx| b.settle_text(&info.path, || info.text.to_string(), cx));
         let language = info.language.0.clone();
         let language_id = language.clone();
         let settings = backend.effective();
@@ -532,6 +536,18 @@ impl DocView {
                 view: cx.weak_entity(),
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+        }
+        if provider.is_some() && !info.read_only && language == "http" {
+            let separate = crate::httpintent::Separate { indent: indent.unit() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(separate)));
+        }
+        if provider.is_some() && crate::httpintent::has_urls(&language) {
+            let request = crate::httpintent::UrlRequest {
+                backend: backend.clone(),
+                view: cx.weak_entity(),
+                language: language.clone(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(request)));
         }
         if provider.is_some() && crate::jsintent::applies(&language) {
             let intentions = crate::jsintent::Intentions { backend: backend.clone(), view: cx.weak_entity() };
@@ -2037,9 +2053,12 @@ impl DocView {
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
-        if !changed_only && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
+        let changed_text = crate::reformat::changed_text_only(&self.backend);
+        if !changed_only && !changed_text && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
             return self.ktlint_format(window, cx);
         }
+        // Reformat Code follows the Only VCS changed text of Reformat File….
+        let remembered = !changed_only && range.is_none() && tool.is_none() && changed_text;
         let path = self.path.clone();
         let format = self.format_indent;
         self.ask(
@@ -2052,6 +2071,8 @@ impl DocView {
                     tool,
                 };
                 let version = ops::doc::doc_snapshot(&host, &w, doc).await?.version;
+                let changed_only =
+                    changed_only || remembered && crate::reformat::tracked(&host, &w, doc, &path).await.0;
                 let edits = if changed_only {
                     ops::lsp::lsp_format_changed(&host, &w, doc, options).await?
                 } else {
@@ -2661,8 +2682,14 @@ impl DocView {
         }
     }
 
+    /// Keeps the text over what is on disk. Automatic saves would still be refused, and ask again: they wait for an
+    /// explicit save or a reload.
     pub fn keep_mine(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
+        match self.owner.as_ref().and_then(|o| o.upgrade()) {
+            Some(owner) => owner.update(cx, |v, _| v.idle_refused = true),
+            None => self.idle_refused = true,
+        }
         cx.notify();
     }
 
@@ -3321,6 +3348,7 @@ impl DocView {
             language: &self.language,
             path: &path,
             in_code: true,
+            context: None,
             unit: &unit,
             go_return: None,
         };
@@ -3354,8 +3382,16 @@ impl DocView {
         let unit = self.indent.unit();
         let path = self.path.to_string_lossy().into_owned();
         let user = t::User::load(&self.backend.dirs.config);
-        let site =
-            t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit, go_return: None };
+        let context = lsp::template_context(&self.language, &text, range.start);
+        let site = t::Site {
+            before: &before,
+            language: &self.language,
+            path: &path,
+            in_code,
+            context,
+            unit: &unit,
+            go_return: None,
+        };
         let Some(row) = t::tab_row(&site, &user) else { return false };
         if !row.postfix {
             self.apply_row(&row, range.start, window, cx);
@@ -3399,6 +3435,7 @@ impl DocView {
                 language: &language,
                 path: &path,
                 in_code: true,
+                context: None,
                 unit: &unit,
                 go_return: go_return.as_deref(),
             };
@@ -3624,7 +3661,7 @@ impl DocView {
             });
             self.margin_column = Backend::hard_wrap_of(&settings, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
-            if lsp::is_c_family(&self.path) {
+            if lsp::is_c_family(&self.path) || self.language.starts_with(crate::customtype::ID_PREFIX) {
                 self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
             }
             if let Some(provider) = self.provider.clone() {
@@ -3652,7 +3689,7 @@ impl DocView {
 
     /// The host detected another language for the document (File Types, Override File Type): the open
     /// view takes its highlighting, indentation and margin, and keeps its text, caret and selection.
-    fn change_language(&mut self, language: String, cx: &mut Context<Self>) {
+    fn change_language(&mut self, language: String, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.backend.effective();
         // A large file opened without highlighting stays without it.
         if !self.state.read(cx).language_name().is_empty() && self.highlighting != Highlighting::None {
@@ -3670,7 +3707,12 @@ impl DocView {
         });
         self.tab_size = indent.tab_size;
         self.margin_column = Backend::hard_wrap_of(&settings, &language);
+        let custom = |l: &str| l.starts_with(crate::customtype::ID_PREFIX);
+        let recolour = custom(&self.language) || custom(&language);
         self.language = language;
+        if recolour {
+            self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+        }
         cx.notify();
     }
 
@@ -3825,7 +3867,7 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::DocLanguage { doc, language, .. })
                 if *doc == self.doc && language.0 != self.language =>
             {
-                self.change_language(language.0.clone(), cx);
+                self.change_language(language.0.clone(), window, cx);
             }
             BackendEvent::Ide(IdeEvent::DocEncoding { doc, encoding, line_ending, has_bom }) if *doc == self.doc => {
                 self.has_bom = *has_bom;
@@ -4359,6 +4401,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
             .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::reformat::ReformatFile, w, cx| this.reformat_file(w, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::ReformatChangedText, window, cx| {
                 this.format_scope(None, true, window, cx)
             }))
@@ -4417,6 +4460,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &RefactorMove, w, cx| {
                 if this.language == "python" {
                     this.start_python_move(w, cx)
+                } else if this.language == "http" {
+                    this.start_request_move(w, cx)
                 } else {
                     this.actions_only(Only::Move, w, cx)
                 }
@@ -4742,7 +4787,7 @@ pub fn formatted_lines(edits: &[ide_core::TextEdit]) -> usize {
 
 /// An action on save (Tools › Actions on Save; Reformat Code on save is `editor.formatOnSave`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SaveStep {
+pub(crate) enum SaveStep {
     OptimizeImports,
     Rearrange,
     /// The first source action of this kind (or below it) of the n-th server that offers one.
@@ -4817,7 +4862,7 @@ struct TypedFormat {
 }
 
 /// The edits `step` makes to `doc` as the host has it.
-async fn save_step(
+pub(crate) async fn save_step(
     host: &ide_host::Host,
     window: &str,
     doc: DocId,
@@ -5082,6 +5127,7 @@ pub enum AreaEvent {
     Coverage(Box<ide_run::RunConfig>),
     Profile(Box<ide_run::RunConfig>),
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
+    UrlRequest(String),
     /// Send request `index` of `text`, the buffer of the `.http` file `path`.
     Http {
         path: PathBuf,
@@ -5160,6 +5206,16 @@ struct Group {
 }
 
 impl Group {
+    /// The place of the shown tab in the strip: the documents, the diff, then the views of their own.
+    fn front_slot(&self) -> usize {
+        let diff = self.tabs.len();
+        match self.extra_front {
+            Some(i) => diff + usize::from(self.diff.is_some()) + i,
+            None if self.diff_front => diff,
+            None => self.active,
+        }
+    }
+
     fn new(id: usize) -> Self {
         Self {
             id,
@@ -5337,6 +5393,8 @@ pub struct EditorArea {
     /// Opens and closes of documents run in the order they were asked: a reopen must see the close before it.
     docs: Serial<DocOp>,
     reveal: bool,
+    /// The group and the place in its strip that `reveal` was last set for.
+    revealed: (usize, usize),
     close_when_clean: Vec<Entity<DocView>>,
     when_clean: Option<Then>,
     /// Recovered text waiting for its tab to open.
@@ -5445,6 +5503,7 @@ impl EditorArea {
             services,
             status: std::collections::HashMap::new(),
             reveal: true,
+            revealed: (0, 0),
             close_when_clean: Vec::new(),
             when_clean: None,
             recovered: HashMap::new(),
@@ -5627,7 +5686,7 @@ impl EditorArea {
     pub fn active_tab_visible(&self) -> bool {
         let g = self.cur();
         let (strip, shift) = (g.scroll.bounds(), g.scroll.offset().x);
-        let tab = g.scroll.bounds_for_item(g.active);
+        let tab = g.scroll.bounds_for_item(g.front_slot());
         tab.is_some_and(|tab| tab.left() + shift >= strip.left() && tab.right() + shift <= strip.right() + px(1.))
     }
 
@@ -5789,6 +5848,10 @@ impl EditorArea {
     fn changed(&mut self, cx: &mut Context<Self>) {
         if self.visited.0 != self.focus {
             self.visited = (self.focus, Some(self.visited.0));
+        }
+        let front = (self.focus, self.cur().front_slot());
+        if self.revealed != front {
+            (self.revealed, self.reveal) = (front, true);
         }
         // What is shown or open changed: a model's file may be one of them.
         for view in self.shown() {
@@ -6644,6 +6707,7 @@ impl EditorArea {
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Command(launch) => cx.emit(AreaEvent::Command(launch.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
+            DocEvent::UrlRequest(url) => cx.emit(AreaEvent::UrlRequest(url.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),
             DocEvent::HttpRequest(row) => {
                 let text = view.read(cx).text(cx);
@@ -7339,7 +7403,7 @@ impl EditorArea {
         let relative =
             self.root.as_ref().and_then(|r| view.read(cx).path.strip_prefix(r).ok()).map(|p| p.display().to_string());
         let mut rows = vec![
-            Row::item(CLOSE, "Close").hint("\u{2318}W"),
+            hinted(Row::item(CLOSE, "Close"), &crate::workspace::CloseTab, cx),
             Row::item(OTHERS, "Close Other Tabs").when(g.tabs.len() > 1),
             Row::item(ALL, "Close All Tabs"),
             Row::item(UNMODIFIED, "Close Unmodified Tabs"),
@@ -7385,7 +7449,7 @@ impl EditorArea {
                 .collect(),
             },
             Row::Sep,
-            Row::item(SPLIT_RIGHT, "Split Right").hint("\u{2318}\\"),
+            hinted(Row::item(SPLIT_RIGHT, "Split Right"), &crate::workspace::SplitRight, cx),
             Row::item(MOVE_RIGHT, "Split and Move Right"),
             Row::item(SPLIT_DOWN, "Split Down"),
             Row::item(MOVE_DOWN, "Split and Move Down"),
@@ -7423,7 +7487,8 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{2325}\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
+            hinted(Row::item(REOPEN, "Reopen Closed Tab"), &crate::workspace::ReopenClosedTab, cx)
+                .when(!self.closed.is_empty()),
             Row::Sep,
             Row::item(REVEAL, "Reveal in Finder").when(!self.services.backend.is_remote()),
             Row::Sep,
@@ -7609,7 +7674,7 @@ impl EditorArea {
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
         const RENAME: usize = 1;
-        let mut rows = vec![Row::item(cmd::CLOSE, "Close").hint("\u{2318}W")];
+        let mut rows = vec![hinted(Row::item(cmd::CLOSE, "Close"), &crate::workspace::CloseTab, cx)];
         if crate::agent::tab::tab_task(&key).is_some() {
             rows.extend([Row::Sep, Row::item(RENAME, "Rename\u{2026}")]);
         }
@@ -7920,7 +7985,7 @@ impl EditorArea {
                 self.reveal = false;
             } else {
                 let g = &self.groups[gi];
-                g.scroll.scroll_to_item(g.active);
+                g.scroll.scroll_to_item(g.front_slot());
             }
         }
         let views = self.groups[gi].tabs.clone();
@@ -8236,6 +8301,14 @@ const EMPTY_HINTS: [(&str, Option<HintAction>); 6] = [
     ("Navigation Bar", Some(|| Box::new(crate::quick::NavigationBar))),
     ("Drop files here to open them", None),
 ];
+
+/// The row with the keys of its action.
+fn hinted(row: Row, action: &dyn Action, cx: &App) -> Row {
+    match crate::ctxmenu::keys(action, cx) {
+        Some(keys) => row.hint(&keys),
+        None => row,
+    }
+}
 
 #[cfg(not(target_os = "macos"))]
 const HINT_FALLBACKS: [Option<&str>; 5] = [Some("Double Shift"), None, None, None, None];

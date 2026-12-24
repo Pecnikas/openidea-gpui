@@ -53,10 +53,11 @@ ide-lsp.workspace = true
 ide-search.workspace = true
 ide-syntax.workspace = true
 ide-text.workspace = true
+num = "0.4"
 regex.workspace = true
 # The project's own Cucumber patterns: JavaScript, Java and Python ones look around.
 fancy-regex = "0.16"
-rquickjs = "0.14"
+rquickjs = "0.15"
 libc = "0.2"
 jiff.workspace = true
 ide-tools = { path = "../ide-tools" }
