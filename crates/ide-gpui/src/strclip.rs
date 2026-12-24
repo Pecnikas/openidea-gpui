@@ -3,9 +3,7 @@
 //! and what is copied from a string loses its escapes. JSX attributes have no escapes and stay as they are.
 
 use crate::actions::{Out, Sel};
-use ide_language::Syntax;
 use std::ops::Range;
-use std::sync::LazyLock;
 use tree_sitter::Node;
 
 const MAX: usize = 1_000_000;
@@ -22,7 +20,6 @@ struct Literal {
 
 /// The string literals that hold `sels` whole, without cutting an escape in two; `None` unless each is in one.
 fn literals(language: &str, text: &str, sels: &[Sel], unit: &str) -> Option<Vec<Literal>> {
-    static SYNTAX: LazyLock<Syntax> = LazyLock::new(Syntax::new);
     if !applies(language) || text.len() > MAX || sels.is_empty() {
         return None;
     }
@@ -34,7 +31,9 @@ fn literals(language: &str, text: &str, sels: &[Sel], unit: &str) -> Option<Vec<
         return None;
     }
     let find = |root: Node| sels.iter().map(|s| literal(root, text, s.range(), unit)).collect::<Option<Vec<_>>>();
-    SYNTAX.with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| find(p.tree.root_node())).ok()?
+    crate::literals::SYNTAX
+        .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| find(p.tree.root_node()))
+        .ok()?
 }
 
 fn literal(root: Node, text: &str, range: Range<usize>, unit: &str) -> Option<Literal> {

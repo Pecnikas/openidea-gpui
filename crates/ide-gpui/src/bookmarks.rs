@@ -450,6 +450,25 @@ impl Bookmarks {
         self.save(cx);
     }
 
+    /// Bookmarks follow their lines through a reload of the file.
+    pub fn replaced(&mut self, path: &Path, old: &str, new: &str, cx: &mut Context<Self>) {
+        if old == new || !self.items.iter().any(|b| b.path == path) {
+            return;
+        }
+        let rows = crate::breakpoints::carried_rows(old, new);
+        let mut taken = std::collections::HashSet::new();
+        self.items.retain_mut(|b| {
+            if b.path != path {
+                return true;
+            }
+            let row = rows.get(b.line as usize).copied().flatten();
+            b.line = row.unwrap_or(b.line);
+            row.is_some_and(|r| taken.insert(r))
+        });
+        self.items = sorted(std::mem::take(&mut self.items));
+        self.save(cx);
+    }
+
     /// Bookmarks follow their lines through an edit.
     pub fn shift(&mut self, path: &Path, edit: crate::breakpoints::RowEdit, cx: &mut Context<Self>) {
         if !self.items.iter().any(|b| b.path == path) {

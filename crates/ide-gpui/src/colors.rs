@@ -121,6 +121,11 @@ pub fn find(text: &str, language: &str, variable: &dyn Fn(&str) -> Option<String
                     let Some(close) = closing(&code[..value.end], end) else { break };
                     end = close + 1;
                 }
+                // `url(red.png)` names a file.
+                if call && word.eq_ignore_ascii_case(b"url") {
+                    i = closing(&code[..value.end], end).map_or(value.end, |close| close + 1);
+                    continue;
+                }
                 let span = sheet.start + i..sheet.start + end;
                 let source = &text[span.clone()];
                 if (!call || is_function(word))
