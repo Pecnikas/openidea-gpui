@@ -161,6 +161,7 @@ pub mod manifest;
 pub mod marktags;
 pub mod maven;
 pub mod mcp;
+pub mod mdexport;
 pub mod mdlink;
 pub mod mdstyle;
 pub mod memberchooser;

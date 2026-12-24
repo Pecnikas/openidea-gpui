@@ -5284,6 +5284,46 @@ impl Workspace {
         self.export_html = Some(dialog.downgrade());
     }
 
+    /// Tools › Export Markdown File to HTML…: the rendered text as it is in the editor, saved where asked.
+    pub fn export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else { return };
+        let (file, text) = (view.read(cx).path.clone(), view.read(cx).text(cx));
+        let look = crate::mdexport::Look::now(cx);
+        let name = file.with_extension("html").file_name().map(|n| n.to_string_lossy().into_owned());
+        let dir = file.parent().filter(|d| d.is_dir()).map_or_else(std::env::temp_dir, Path::to_path_buf);
+        let asked = cx.prompt_for_new_path(&dir, name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(target))) = asked.await else { return };
+            let page = target.clone();
+            let written = cx.background_spawn(async move {
+                let made = crate::mdexport::export(&text, &file, &page, &look);
+                std::fs::write(&page, made.html).map(|()| made.missing)
+            });
+            let written = written.await;
+            this.update(cx, |this, cx| {
+                let path = target.display().to_string();
+                match written {
+                    Ok(missing) => {
+                        let mut text = crate::locale::message("Exported to HTML: {path}", "path", &path);
+                        let level = if missing.is_empty() { Level::Info } else { Level::Warning };
+                        if !missing.is_empty() {
+                            let images = missing.join(", ");
+                            text.push('\n');
+                            text += &crate::locale::message("Images not found: {images}", "images", &images);
+                        }
+                        this.notify(level, text, cx);
+                    }
+                    Err(e) => {
+                        let text = crate::locale::message("Cannot export to HTML: {e}", "e", &e.to_string());
+                        this.notify(Level::Error, text, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn export_html_dialog(&self) -> Option<Entity<crate::exporthtml::ExportHtmlDialog>> {
         self.export_html.as_ref()?.upgrade()
     }

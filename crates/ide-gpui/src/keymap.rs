@@ -816,6 +816,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::mdstyle::ToggleStrikethrough>("Markdown", "markdown.toggleStrikethrough", "Strikethrough"),
         a::<crate::mdstyle::ToggleCodeSpan>("Markdown", "markdown.toggleCodeSpan", "Code"),
         a::<crate::mdstyle::CreateLink>("Markdown", "markdown.createLink", "Create Link"),
+        a::<crate::mdexport::ExportMarkdown>("Markdown", "markdown.exportHtml", "Export Markdown File to HTML\u{2026}"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),

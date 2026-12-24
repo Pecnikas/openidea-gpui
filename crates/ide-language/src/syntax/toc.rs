@@ -115,7 +115,7 @@ fn tag_len(source: &str) -> Option<usize> {
 }
 
 /// The anchor of a heading as GitHub names it; `slugs` holds those of the headings before it.
-fn anchor(slugs: &mut HashMap<String, usize>, shown: &str) -> String {
+pub fn heading_anchor(slugs: &mut HashMap<String, usize>, shown: &str) -> String {
     let mark = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{900}'..='\u{dff}' | '\u{fe0f}');
     let base: String = shown
         .to_lowercase()
@@ -270,7 +270,7 @@ impl Syntax {
                 "atx_heading" | "setext_heading" => {
                     let Some((level, source)) = heading(text, node) else { continue };
                     let (shown, label) = inline(&source);
-                    let anchor = anchor(&mut slugs, &shown);
+                    let anchor = heading_anchor(&mut slugs, &shown);
                     let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
                     if let Some(from) = omit {
                         left_out.push((from, last));

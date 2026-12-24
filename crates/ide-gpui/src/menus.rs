@@ -424,6 +424,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::exporthtml::ExportToHtml, |this, window, cx| {
         this.export_to_html(window, cx)
     });
+    let markdown = ws.active_editor(cx).is_some_and(|v| crate::mdexport::applies(&v.read(cx).path));
+    on!(markdown, crate::mdexport::ExportMarkdown, |this, window, cx| this.export_markdown(window, cx));
     on!(ws.project().is_some(), SaveContext, |this, window, cx| this.save_context(window, cx));
     on!(ws.project().is_some(), RestoreContext, |this, window, cx| this.pick_context(false, window, cx));
     on!(ws.project().is_some(), DeleteContext, |this, window, cx| this.pick_context(true, window, cx));
@@ -1062,6 +1064,8 @@ fn tools_actions() -> Vec<MenuItem> {
         MenuItem::action("Start SSH Session\u{2026}", crate::deploy::StartSshSession),
         MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
         MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
+        MenuItem::separator(),
+        MenuItem::action("Export Markdown File to HTML\u{2026}", crate::mdexport::ExportMarkdown),
         MenuItem::separator(),
         MenuItem::action("Generate Javadoc\u{2026}", crate::javadoc::GenerateJavadoc),
         MenuItem::action("JShell Console", crate::jshell::ShowJshellConsole),

@@ -2,7 +2,7 @@
 //! conflict dialog).
 
 use crate::theme;
-use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry, SyntaxHighlighter};
+use gpui_kit::component::highlighter::{GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter};
 use gpui_kit::component::input::Rope;
 use gpui_kit::{App, HighlightStyle};
 use std::ops::Range;
@@ -80,11 +80,16 @@ const PHP_ROLES: &str = r##"
 
 /// The colours of every line, as byte ranges inside that line; `lang` is a language id or a file extension.
 pub fn line_styles(lang: &str, lines: &[String], cx: &App) -> Vec<LineStyles> {
+    line_styles_in(lang, lines, &theme::highlight(cx))
+}
+
+/// [`line_styles`] in the colours of `theme`, off the UI thread too.
+pub(crate) fn line_styles_in(lang: &str, lines: &[String], theme: &HighlightTheme) -> Vec<LineStyles> {
     register_grammars();
     let text = lines.join("\n");
     let mut highlighter = SyntaxHighlighter::new(lang);
     highlighter.update(None, &Rope::from_str(&text), None);
-    let styles = highlighter.styles(&(0..text.len()), &*theme::highlight(cx));
+    let styles = highlighter.styles(&(0..text.len()), theme);
     let mut start = 0;
     lines
         .iter()

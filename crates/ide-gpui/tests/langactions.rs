@@ -385,3 +385,20 @@ fn create_link_uses_the_url_in_the_clipboard(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes(keys);
     assert_eq!(text(&rig, &state), "see docs\n\n```\nCODE\n```\n");
 }
+
+/// Tools › Export Markdown File to HTML… saves the text of the editor, not that of the disk.
+#[gpui_kit::test]
+fn a_markdown_file_is_exported_as_a_page(cx: &mut TestAppContext) {
+    let (mut rig, state) = editor(cx, "guide.md", "|# Guide\n\n![](gone.png)\n");
+    rig.cx.simulate_input("unsaved\n\n");
+    rig.cx.simulate_keystrokes("escape");
+    assert!(text(&rig, &state).starts_with("unsaved"));
+    rig.cx.dispatch_action(ide_gpui::mdexport::ExportMarkdown);
+    rig.cx.run_until_parked();
+    assert!(rig.cx.did_prompt_for_new_path());
+    let target = rig.project().join("guide.html");
+    rig.cx.simulate_new_path_selection(|_| Some(target.clone()));
+    rig.until("the page", |_| std::fs::read_to_string(&target).is_ok_and(|t| t.ends_with("</html>\n")));
+    let html = std::fs::read_to_string(&target).unwrap();
+    assert!(html.contains("<p>unsaved</p>") && html.contains("<h1 id=\"guide\">Guide</h1>"), "{html}");
+}

@@ -6202,6 +6202,7 @@ dependencies = [
  "jiff 0.2.38",
  "libc",
  "lsp-types",
+ "markdown",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-quartz-core 0.3.2",
