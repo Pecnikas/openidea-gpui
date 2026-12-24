@@ -191,6 +191,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             crate::actions::ReformatWithPrettier,
             JoinLines,
             ToggleCase,
+            CycleCase,
             StartNewLine,
             PasteFromHistory,
             CopyReference,
@@ -199,7 +200,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             TextStart,
             TextEnd,
             TextStartWithSelection,
-            TextEndWithSelection
+            TextEndWithSelection,
+            crate::actions::NextWordInDifferentHumpsMode,
+            crate::actions::PreviousWordInDifferentHumpsMode,
+            crate::actions::NextWordInDifferentHumpsModeWithSelection,
+            crate::actions::PreviousWordInDifferentHumpsModeWithSelection,
+            crate::actions::DeleteToWordStartInDifferentHumpsMode,
+            crate::actions::DeleteToWordEndInDifferentHumpsMode
         );
         let rust = ws.active_editor(cx).is_some_and(|v| {
             let v = v.read(cx);
@@ -1270,6 +1277,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Join Lines", JoinLines),
                 MenuItem::action("Toggle Case", ToggleCase),
+                MenuItem::action("Cycle Identifier Case", CycleCase),
                 MenuItem::action("Start New Line", StartNewLine),
                 MenuItem::action("Encode XML/HTML Special Characters", EscapeEntities),
                 MenuItem::Submenu(Menu {

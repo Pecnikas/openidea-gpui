@@ -3511,5 +3511,13 @@
   "Tasks": "Задачи",
   "sbt": "sbt",
   "Open build.sbt": "Открыть build.sbt",
-  "Run sbt Task": "Запустить задачу sbt"
+  "Run sbt Task": "Запустить задачу sbt",
+  "Use \"CamelHumps\" words": "Использовать слова в стиле \"CamelHumps\"",
+  "Move Caret to Next Word in Different \"CamelHumps\" Mode": "Переместить курсор к следующему слову в другом режиме \"CamelHumps\"",
+  "Move Caret to Previous Word in Different \"CamelHumps\" Mode": "Переместить курсор к предыдущему слову в другом режиме \"CamelHumps\"",
+  "Move Caret to Next Word in Different \"CamelHumps\" Mode with Selection": "Переместить курсор к следующему слову в другом режиме \"CamelHumps\" с выделением",
+  "Move Caret to Previous Word in Different \"CamelHumps\" Mode with Selection": "Переместить курсор к предыдущему слову в другом режиме \"CamelHumps\" с выделением",
+  "Delete to Word Start in Different \"CamelHumps\" Mode": "Удалить до начала слова в другом режиме \"CamelHumps\"",
+  "Delete to Word End in Different \"CamelHumps\" Mode": "Удалить до конца слова в другом режиме \"CamelHumps\"",
+  "Cycle Identifier Case": "Сменить стиль идентификатора"
 }

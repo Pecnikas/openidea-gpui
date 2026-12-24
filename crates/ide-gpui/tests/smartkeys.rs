@@ -241,6 +241,39 @@ fn end_on_a_blank_line_and_word_moves_follow_their_settings(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn humps_are_words_when_the_setting_or_the_action_says_so(cx: &mut TestAppContext) {
+    use gpui_kit::base::input::{DeleteToNextWordEnd, DeleteToPreviousWordStart};
+    use gpui_kit::component::input::MoveToNextWord;
+    use ide_gpui::actions::{
+        CycleCase, DeleteToWordEndInDifferentHumpsMode, NextWordInDifferentHumpsMode,
+        PreviousWordInDifferentHumpsModeWithSelection,
+    };
+    let mut open = Open::new(cx, "a.txt", "|fooBar baz\n");
+    assert_eq!(open.act_on(NextWordInDifferentHumpsMode), "foo|Bar baz\n");
+    assert_eq!(open.act_on(MoveToNextWord), "fooBar| baz\n", "whole words by default");
+    open.act_on(PreviousWordInDifferentHumpsModeWithSelection);
+    assert_eq!(open.selected(), (3, "Bar".into()));
+    open.set("|fooBar baz\n");
+    assert_eq!(open.act_on(DeleteToNextWordEnd), "| baz\n");
+    open.setting("editor.smartKeys.camelHumps", true.into());
+    open.set("|fooBar baz\n");
+    assert_eq!(open.act_on(MoveToNextWord), "foo|Bar baz\n");
+    assert_eq!(open.act_on(DeleteToNextWordEnd), "foo| baz\n");
+    open.set("fooBar| baz\n");
+    assert_eq!(open.act_on(DeleteToPreviousWordStart), "foo| baz\n");
+    open.set("|fooBar baz\n");
+    assert_eq!(open.act_on(NextWordInDifferentHumpsMode), "fooBar| baz\n");
+    open.set("|fooBar baz\n");
+    assert_eq!(open.act_on(DeleteToWordEndInDifferentHumpsMode), "| baz\n");
+    open.set("foo|Bar baz\n");
+    open.keys("alt-shift-u");
+    assert_eq!(open.selected(), (0, "FooBar".into()));
+    open.setting("editor.smartKeys.cycleCase.snake", false.into());
+    open.act_on(CycleCase);
+    assert_eq!(open.selected(), (0, "FOO_BAR".into()));
+}
+
+#[gpui_kit::test]
 fn markdown_styles_go_on_and_off(cx: &mut TestAppContext) {
     let mut open = Open::new(cx, "a.md", "one tw|o\n");
     let state = open.state.clone();

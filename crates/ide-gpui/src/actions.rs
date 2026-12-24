@@ -11,8 +11,8 @@ use crate::workspace::Workspace;
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::input::Enter;
 use gpui_kit::base::input::{
-    AddCursorAbove, AddCursorBelow, MoveEnd, MoveHome, MoveToNextWord, MoveToPreviousWord, SelectToNextWordEnd,
-    SelectToPreviousWordStart, SelectToStartOfLine,
+    AddCursorAbove, AddCursorBelow, DeleteToNextWordEnd, DeleteToPreviousWordStart, MoveEnd, MoveHome, MoveToNextWord,
+    MoveToPreviousWord, SelectToNextWordEnd, SelectToPreviousWordStart, SelectToStartOfLine,
 };
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
@@ -53,6 +53,7 @@ actions!(
         ReformatWithPrettier,
         JoinLines,
         ToggleCase,
+        CycleCase,
         StartNewLine,
         PasteFromHistory,
         CopyReference,
@@ -64,6 +65,12 @@ actions!(
         TextEnd,
         TextStartWithSelection,
         TextEndWithSelection,
+        NextWordInDifferentHumpsMode,
+        PreviousWordInDifferentHumpsMode,
+        NextWordInDifferentHumpsModeWithSelection,
+        PreviousWordInDifferentHumpsModeWithSelection,
+        DeleteToWordStartInDifferentHumpsMode,
+        DeleteToWordEndInDifferentHumpsMode,
     ]
 );
 
@@ -1161,7 +1168,13 @@ fn style(view: &mut DocView, style: Style, window: &mut Window, cx: &mut Context
 }
 
 fn by_word(view: &mut DocView, forward: bool, select: bool, window: &mut Window, cx: &mut Context<DocView>) {
-    if view.focused(window, cx) && crate::caretmove::by_word(view, forward, select, cx) {
+    if view.focused(window, cx) && crate::caretmove::by_word(view, forward, select, false, cx) {
+        cx.stop_propagation();
+    }
+}
+
+fn delete_word(view: &mut DocView, forward: bool, window: &mut Window, cx: &mut Context<DocView>) {
+    if view.focused(window, cx) && crate::caretmove::delete_word(view, forward, false, window, cx) {
         cx.stop_propagation();
     }
 }
@@ -1641,6 +1654,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     }))
     .on_action(cx.listener(|this, _: &JoinLines, w, cx| edit(this, w, cx, join_lines)))
     .on_action(cx.listener(|this, _: &ToggleCase, w, cx| edit(this, w, cx, |t, s, _| toggle_case(t, s))))
+    .on_action(cx.listener(|this, _: &CycleCase, w, cx| {
+        let on = smart(this, |s| s.editor.smart_keys.cycle_case.clone());
+        edit(this, w, cx, |t, s, _| crate::identcase::cycle(t, s, &on))
+    }))
     .on_action(cx.listener(|this, _: &StartNewLine, w, cx| {
         if this.state.read(cx).is_context_menu_open(cx) {
             w.dispatch_action(Enter { secondary: false, shift: true }.boxed_clone(), cx);
@@ -1690,6 +1707,24 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &TextEnd, _, cx| text_boundary(this, true, false, cx)))
     .on_action(cx.listener(|this, _: &TextStartWithSelection, _, cx| text_boundary(this, false, true, cx)))
     .on_action(cx.listener(|this, _: &TextEndWithSelection, _, cx| text_boundary(this, true, true, cx)))
+    .on_action(cx.listener(|this, _: &NextWordInDifferentHumpsMode, _, cx| {
+        crate::caretmove::by_word(this, true, false, true, cx);
+    }))
+    .on_action(cx.listener(|this, _: &PreviousWordInDifferentHumpsMode, _, cx| {
+        crate::caretmove::by_word(this, false, false, true, cx);
+    }))
+    .on_action(cx.listener(|this, _: &NextWordInDifferentHumpsModeWithSelection, _, cx| {
+        crate::caretmove::by_word(this, true, true, true, cx);
+    }))
+    .on_action(cx.listener(|this, _: &PreviousWordInDifferentHumpsModeWithSelection, _, cx| {
+        crate::caretmove::by_word(this, false, true, true, cx);
+    }))
+    .on_action(cx.listener(|this, _: &DeleteToWordStartInDifferentHumpsMode, w, cx| {
+        crate::caretmove::delete_word(this, false, true, w, cx);
+    }))
+    .on_action(cx.listener(|this, _: &DeleteToWordEndInDifferentHumpsMode, w, cx| {
+        crate::caretmove::delete_word(this, true, true, w, cx);
+    }))
     .on_action(cx.listener(|this, _: &PasteFromHistory, _, cx| {
         if this.read_only {
             return;
@@ -1775,6 +1810,8 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .capture_action(cx.listener(|this, _: &MoveToPreviousWord, w, cx| by_word(this, false, false, w, cx)))
     .capture_action(cx.listener(|this, _: &SelectToNextWordEnd, w, cx| by_word(this, true, true, w, cx)))
     .capture_action(cx.listener(|this, _: &SelectToPreviousWordStart, w, cx| by_word(this, false, true, w, cx)))
+    .capture_action(cx.listener(|this, _: &DeleteToNextWordEnd, w, cx| delete_word(this, true, w, cx)))
+    .capture_action(cx.listener(|this, _: &DeleteToPreviousWordStart, w, cx| delete_word(this, false, w, cx)))
     .capture_action(cx.listener(|this, _: &SelectToStartOfLine, w, cx| {
         if home(this, true, w, cx) {
             cx.stop_propagation();

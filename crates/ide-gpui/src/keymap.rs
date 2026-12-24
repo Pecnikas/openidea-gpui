@@ -327,6 +327,7 @@ pub fn bind(cx: &mut App) {
         // code.joinLines, toggleCase, startNewLine; editor.pasteHistory
         KeyBinding::new("ctrl-shift-j", JoinLines, ed),
         KeyBinding::new("cmd-shift-u", ToggleCase, ed),
+        KeyBinding::new("alt-shift-u", CycleCase, ed),
         KeyBinding::new("shift-enter", StartNewLine, ed),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook")),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook > Input")),
@@ -806,6 +807,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<MoveStatementDown>("Code", "code.moveStatementDown", "Move Statement Down"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
+        a::<CycleCase>("Code", "code.cycleCase", "Cycle Identifier Case"),
         a::<crate::mdstyle::ToggleBold>("Markdown", "markdown.toggleBold", "Bold"),
         a::<crate::mdstyle::ToggleItalic>("Markdown", "markdown.toggleItalic", "Italic"),
         a::<crate::mdstyle::ToggleStrikethrough>("Markdown", "markdown.toggleStrikethrough", "Strikethrough"),
@@ -815,6 +817,36 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
         a::<TextStartWithSelection>("Edit", "editor.textStartWithSelection", "Move Caret to Text Start with Selection"),
         a::<TextEndWithSelection>("Edit", "editor.textEndWithSelection", "Move Caret to Text End with Selection"),
+        a::<NextWordInDifferentHumpsMode>(
+            "Edit",
+            "editor.nextWordInDifferentHumpsMode",
+            "Move Caret to Next Word in Different \"CamelHumps\" Mode",
+        ),
+        a::<PreviousWordInDifferentHumpsMode>(
+            "Edit",
+            "editor.previousWordInDifferentHumpsMode",
+            "Move Caret to Previous Word in Different \"CamelHumps\" Mode",
+        ),
+        a::<NextWordInDifferentHumpsModeWithSelection>(
+            "Edit",
+            "editor.nextWordInDifferentHumpsModeWithSelection",
+            "Move Caret to Next Word in Different \"CamelHumps\" Mode with Selection",
+        ),
+        a::<PreviousWordInDifferentHumpsModeWithSelection>(
+            "Edit",
+            "editor.previousWordInDifferentHumpsModeWithSelection",
+            "Move Caret to Previous Word in Different \"CamelHumps\" Mode with Selection",
+        ),
+        a::<DeleteToWordStartInDifferentHumpsMode>(
+            "Edit",
+            "code.deleteToWordStartInDifferentHumpsMode",
+            "Delete to Word Start in Different \"CamelHumps\" Mode",
+        ),
+        a::<DeleteToWordEndInDifferentHumpsMode>(
+            "Edit",
+            "code.deleteToWordEndInDifferentHumpsMode",
+            "Delete to Word End in Different \"CamelHumps\" Mode",
+        ),
         a::<crate::actions::CopyJsonPointer>("Edit", "editor.copyJsonPointer", "Copy JSON Pointer"),
         a::<CopyPathWithLineNumber>("Edit", "editor.copyPathWithLineNumber", "Copy Path with Line Number"),
         a::<CopyAbsolutePathWithLineNumber>(
