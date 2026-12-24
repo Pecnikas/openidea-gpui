@@ -74,15 +74,15 @@ async fn find_in_files_decodes_closed_files_with_the_editorconfig_charset() {
 }
 
 /// The editor ends a line at a lone `\r`: a result in a file that is not open is where the
-/// editor shows it, and Replace changes that one.
+/// editor shows it, and Replace changes that one and leaves the line endings alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_result_after_a_lone_carriage_return_is_the_one_replaced() {
     let long = "x".repeat(600);
-    let (long_text, long_expected) = (format!("head\r{long}price(2)\nend\n"), format!("head\n{long}it(2)\nend\n"));
+    let (long_text, long_expected) = (format!("head\r{long}price(2)\nend\n"), format!("head\r{long}it(2)\nend\n"));
     let cases = [
         (long_text.as_str(), 0, (1, 600), long_expected.as_str()),
-        ("head\rnone\nprice(2)\n", 0, (2, 0), "head\nnone\nit(2)\n"),
-        ("head\rprice(1)\nprice(2)\n", 1, (2, 0), "head\nprice(1)\nit(2)\n"),
+        ("head\rnone\nprice(2)\n", 0, (2, 0), "head\rnone\nit(2)\n"),
+        ("head\rprice(1)\nprice(2)\n", 1, (2, 0), "head\rprice(1)\nit(2)\n"),
         ("price(1)\rprice(2)\rprice(3)\r", 1, (1, 0), "price(1)\rit(2)\rprice(3)\r"),
         ("price(1)\r\nprice(2)\r\n", 1, (1, 0), "price(1)\r\nit(2)\r\n"),
     ];

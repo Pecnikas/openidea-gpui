@@ -2848,7 +2848,7 @@ pub(crate) fn workspace_member_roots(root: &Path) -> Vec<PathBuf> {
 /// Workspace members in manifest order, or the attached projects outside the project and
 /// those inside it that its walk skips as ignored (a git worktree under an ignored folder),
 /// when `trusted`, the folders outside it that its settings and builds name: extra Project
-/// Structure directories, Gradle and sbt projects, linked Maven POMs and the Maven reactor's modules
+/// Structure directories, Gradle projects, linked Maven POMs and the Maven reactor's modules
 /// (`build_cache` holds the Gradle and Maven sync results).
 fn content_roots(
     settings: &ide_core::settings::Settings,

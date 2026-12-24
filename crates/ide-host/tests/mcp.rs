@@ -414,7 +414,6 @@ async fn a_restricted_project_does_not_reach_the_folders_its_settings_name() {
         (".env", "outside_marker_symbol\n"),
         ("pom.xml", "<project/>"),
         ("settings.gradle", ""),
-        ("build.sbt", ""),
     ] {
         std::fs::write(outside.join(file), text).unwrap();
     }
@@ -424,7 +423,6 @@ async fn a_restricted_project_does_not_reach_the_folders_its_settings_name() {
         format!("[projectStructure]\ndependencies = ['{}']\n", folder("")),
         format!("[languages.java.maven]\nlinkedProjects = ['{}']\n", folder("pom.xml")),
         "[languages.java.gradle]\nlinkedProjects = ['../outside']\n".to_owned(),
-        format!("[languages.sbt]\nlinkedProjects = ['{}']\n", folder("").trim_end_matches('/')),
     ]
     .into_iter()
     .enumerate()
