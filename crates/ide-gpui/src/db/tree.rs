@@ -621,6 +621,7 @@ impl Render for DatabasePanel {
             )
             .when(self.selected_source().is_some_and(|id| self.connected.contains(&id)), |d| {
                 d.child(
+                    .debug_selector(|| "db-network".into())
                     tool("db-disconnect", "db-disconnect", "Disconnect", cx)
                         .on_click(cx.listener(|this, _, _, cx| this.disconnect_selected(cx))),
                 )
