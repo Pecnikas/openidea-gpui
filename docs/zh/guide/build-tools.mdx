@@ -140,4 +140,4 @@ Maven 和 Gradle 使用设置里配置的 wrapper 或本地安装（见下文）
 - **Make** 和 **just**：每个目标或 recipe 一个运行配置。
 - **Composer**：`vendor/` 不存在或与 `composer.lock` 不一致时，会出现横幅提示，可以直接运行 `composer install`。
 
-这些项目的依赖（crate、Go 模块、`node_modules` 中的包、Maven 和 Gradle 的 jar、JDK、Python 解释器的库）会显示在项目视图的 **外部库** 下，以只读方式打开。
+这些项目的依赖（crate、Go 模块、`node_modules` 中的包、Maven 和 Gradle 的 jar、JDK、Python 解释器的库）会显示在项目视图的 **外部库** 下，以只读方式打开。jar 和其他归档可以就地展开，其中的文件为只读。

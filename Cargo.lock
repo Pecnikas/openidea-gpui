@@ -6201,6 +6201,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter",
  "unicode-width",
+ "zip",
 ]
 
 [[package]]
