@@ -56,6 +56,10 @@ pub fn pages(cx: &mut App) -> Vec<PageSpec> {
     pages::ensure_builtins(cx);
     let mut pages = cx.default_global::<Registry>().pages.clone();
     pages.extend(crate::plugins::settings::pages(cx));
+    // Its choices follow the plugins, unlike the built-in pages, which are made once.
+    if let Some(section) = pages.iter_mut().find(|p| p.id == "vcs.confirmation").and_then(|p| p.sections.first_mut()) {
+        section.options.push(crate::plugins::merge::setting(cx));
+    }
     pages.sort_by(|a, b| {
         (spec::group_rank(&a.group), a.order, &a.title).cmp(&(spec::group_rank(&b.group), b.order, &b.title))
     });

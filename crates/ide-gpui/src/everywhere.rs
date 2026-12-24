@@ -302,6 +302,17 @@ pub fn action_titles() -> Vec<(String, &'static str)> {
     out
 }
 
+/// The actions of the keymap that no menu has and that do something where the focus is (the editor's refactorings).
+fn focused_titles(window: &Window, cx: &App) -> Vec<(String, &'static str)> {
+    let listed: HashSet<_> = action_titles().into_iter().map(|(_, name)| name).collect();
+    crate::keymap::keymap_actions()
+        .into_iter()
+        .filter(|a| !listed.contains(a.action.name()) && window.is_action_available(a.action.as_ref(), cx))
+        .filter(|a| cx.build_action(a.action.name(), None).is_ok())
+        .map(|a| (crate::locale::text(a.label.trim_end_matches('\u{2026}')).to_string(), a.action.name()))
+        .collect()
+}
+
 /// [`match_text`] for an action's title in the interface language, or else by its English name, with nothing to mark then.
 fn match_title(title: &str, query: &str) -> Option<(i32, Vec<usize>)> {
     match_text(title, query).or_else(|| {
@@ -413,6 +424,8 @@ pub struct Everywhere {
     rows: Vec<Row>,
     selected: usize,
     recent_actions: Vec<&'static str>,
+    /// [`focused_titles`] of the place the popup was opened from.
+    here: Vec<(String, &'static str)>,
     tasks: [Option<Task<()>>; 9],
     scroll: UniformListScrollHandle,
     restore: Option<FocusHandle>,
@@ -466,6 +479,7 @@ impl Everywhere {
             rows: Vec::new(),
             selected: 0,
             recent_actions: Vec::new(),
+            here: Vec::new(),
             tasks: Default::default(),
             scroll: UniformListScrollHandle::new(),
             restore: None,
@@ -634,6 +648,9 @@ impl Everywhere {
 
     pub fn show(&mut self, tab: Tab, active: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.restore = window.focused(cx).filter(|_| !self.open);
+        if !self.open {
+            self.here = focused_titles(window, cx);
+        }
         self.tab = tab;
         self.active = active;
         self.open = true;
@@ -739,7 +756,7 @@ impl Everywhere {
         match sec {
             Sec::Commands => {}
             Sec::RecentActions => {
-                let titles = action_titles();
+                let titles: Vec<_> = action_titles().into_iter().chain(self.here.clone()).collect();
                 let entries = self
                     .recent_actions
                     .iter()
@@ -751,6 +768,7 @@ impl Everywhere {
             Sec::Actions => {
                 let mut hits: Vec<_> = action_titles()
                     .into_iter()
+                    .chain(self.here.clone())
                     .filter_map(|(title, name)| {
                         match_title(&title, &query).map(|(score, at)| {
                             (

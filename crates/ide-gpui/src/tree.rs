@@ -154,6 +154,7 @@ pub mod cmd {
     pub const NEW_PY_PACKAGE: usize = 101;
     pub const NEW_CRATE: usize = 102;
     pub const GO_PLAYGROUND: usize = 103;
+    pub const NEW_BUNDLE: usize = 107;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
@@ -344,6 +345,15 @@ pub enum TreeEvent {
         path: PathBuf,
         delete_derived_data: bool,
     },
+    /// New › Rust File › Module where several files can declare it: the user picks one.
+    ChooseRustParent {
+        module: crate::rustmodule::Module,
+        body: String,
+        parents: Vec<PathBuf>,
+        dir: PathBuf,
+    },
+    /// New › Resource Bundle in this folder.
+    NewResourceBundle(PathBuf),
     /// New › Cargo Crate: in the workspace at `workspace`, from the clicked `folder`.
     NewCrate {
         workspace: PathBuf,
@@ -675,6 +685,9 @@ fn new_rows(kind: Option<PackageKind>, templates: &[usize], test_runner: &str) -
         rows.push(MenuRow::Sep);
     }
     rows.extend(templates.iter().map(|&t| template_row(t, test_runner)));
+    if templates.iter().any(|&t| crate::newfile::TEMPLATES[t].needs == crate::newfile::Needs::Jvm) {
+        rows.push(MenuRow::item(NEW_BUNDLE, "Resource Bundle"));
+    }
     rows.push(MenuRow::Sep);
     rows.push(MenuRow::Sub {
         label: "From Template\u{2026}".into(),
@@ -2185,6 +2198,14 @@ impl Tree {
         }
     }
 
+    /// New Resource Bundle: asks the window for the dialog.
+    pub fn new_bundle(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.target_dir().or_else(|| self.root.clone()) else { return };
+        if !self.deny_write(&folder, cx) {
+            cx.emit(TreeEvent::NewResourceBundle(folder));
+        }
+    }
+
     /// A crate was just made at `folder`: lists it, selected.
     pub fn show_new(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let stale: Vec<PathBuf> =
@@ -2341,7 +2362,7 @@ impl Tree {
             .unwrap_or_default();
         let package = match t.needs {
             nf::Needs::Jvm => nf::jvm_package(&rel, &self.roots),
-            nf::Needs::Go => nf::go_package(&target_dir, self.root.as_deref().unwrap_or(&dir)),
+            nf::Needs::Go => crate::gopackage::of_folder(&target_dir, self.root.as_deref().unwrap_or(&dir)),
             nf::Needs::Node => nf::ts_test_module(&target_dir, self.root.as_deref().unwrap_or(&dir)).to_owned(),
             _ => String::new(),
         };
@@ -2357,6 +2378,19 @@ impl Tree {
         };
         let text = nf::render_with(body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
         let path = target_dir.join(&file);
+        if t.needs == nf::Needs::Cargo && matches!(k.label, "Module" | nf::RUST_MOD_FOLDER) {
+            let own_folder = k.label == nf::RUST_MOD_FOLDER;
+            let around = if own_folder { target_dir.parent().unwrap_or(&dir) } else { &target_dir };
+            let module = crate::rustmodule::Module::new(around.to_path_buf(), name.clone(), own_folder);
+            match module.parents(self.root.as_deref().unwrap_or(&dir)) {
+                Err(message) => return self.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx)),
+                Ok(parents) if parents.is_empty() => {}
+                Ok(mut parents) if parents.len() == 1 => {
+                    return self.create_rust_module(module, text, parents.remove(0), dir, window, cx);
+                }
+                Ok(parents) => return cx.emit(TreeEvent::ChooseRustParent { module, body: text, parents, dir }),
+            }
+        }
         let guard =
             t.needs == nf::Needs::Cpp && nf::uses_include_guards(&target_dir, self.root.as_deref().unwrap_or(&dir));
         let files = nf::with_companion(k, &name, &file, text, guard);
@@ -2387,6 +2421,26 @@ impl Tree {
             this.open_chain(&dir);
             this.load(dir, window, cx);
             cx.emit(TreeEvent::Created(created));
+            cx.emit(TreeEvent::Open(path));
+        });
+    }
+
+    /// Makes the module and declares it in `parent`; the tree shows it from `dir`.
+    pub fn create_rust_module(
+        &mut self,
+        module: crate::rustmodule::Module,
+        body: String,
+        parent: PathBuf,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = module.path.clone();
+        let task = self.backend.call(cx, move |host, w| async move { module.create(&host, &w, body, parent).await });
+        self.after(task, dir.clone(), window, cx, move |this, window, cx| {
+            this.open_chain(&dir);
+            this.load(dir, window, cx);
+            cx.emit(TreeEvent::Created(vec![path.clone()]));
             cx.emit(TreeEvent::Open(path));
         });
     }
@@ -3412,6 +3466,7 @@ impl Tree {
             NEW_PACKAGE => self.new_package(PackageKind::Jvm, window, cx),
             NEW_PY_PACKAGE => self.new_package(PackageKind::Python, window, cx),
             NEW_CRATE => self.new_crate(cx),
+            NEW_BUNDLE => self.new_bundle(cx),
             CUT | COPY => {
                 let cut = command == CUT;
                 let paths: Vec<PathBuf> = paths
@@ -3515,7 +3570,7 @@ impl Tree {
             }
             FINDER => {
                 if let Some(path) = paths.first() {
-                    cx.reveal_path(path);
+                    cx.reveal_path(&ide_vfs::file_manager_path(path));
                 }
             }
             TERMINAL => {

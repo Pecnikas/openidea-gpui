@@ -743,6 +743,11 @@ impl Run {
         })
     }
 
+    /// The last result of the Minitest tests of `file` that `names` matches.
+    pub fn minitest_state(&self, names: &regex::Regex, file: &Path, cx: &App) -> Option<testtree::Status> {
+        self.result_state(cx, |_, panel| panel.minitest_state(names, file))
+    }
+
     /// The last result of the tests `covers` accepts, over every test run.
     pub fn test_state_of(&self, covers: impl Fn(&[String]) -> bool, cx: &App) -> Option<testtree::Status> {
         self.result_state(cx, |_, panel| panel.state_where(&covers))
@@ -2196,9 +2201,9 @@ impl Run {
             });
             (feed, panel, sub)
         });
-        let run_dir = config.cwd.clone().map(|p| match (&root, p.0.is_absolute()) {
-            (Some(root), false) => root.join(&p.0),
-            _ => p.0,
+        let run_dir = config.cwd.clone().map(|p| match &root {
+            Some(root) => ide_core::host_path::join(root, &p.0),
+            None => p.0,
         });
         let (san_feed, wake, woken) = sanitizers::feed(root, run_dir.clone());
         let san_panel = cx.new(|cx| SanitizerPanel::new(san_feed.clone(), woken, cx));
@@ -3047,7 +3052,7 @@ fn open_link_with(
     cx: &mut App,
 ) {
     let target = match link {
-        Link::Url { url, .. } => return cx.open_url(&url),
+        Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
         Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
         Link::Plugin { run, .. } => {
@@ -3056,7 +3061,10 @@ fn open_link_with(
         }
     };
     let root = workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
-    let base = cwd.map(|c| if c.is_absolute() { c } else { root.clone().unwrap_or_default().join(c) }).or(root);
+    let base = match (cwd, root) {
+        (Some(cwd), Some(root)) => Some(ide_core::host_path::join(&root, cwd)),
+        (cwd, root) => cwd.or(root),
+    };
     let pos = target.line.map(|l| Pos::new(l.saturating_sub(1), target.col.unwrap_or(1).saturating_sub(1)));
     let direct = links::join_path(&base.unwrap_or_default(), &target.path);
     if !target.by_name && backend.exists(&direct) {

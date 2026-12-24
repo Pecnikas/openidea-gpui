@@ -159,7 +159,13 @@ pub fn uri_of(path: &Path) -> Option<lsp_types::Uri> {
 
 /// The path of a `file:` URI, with its drive or share on Windows; another URI stands for itself (a virtual document).
 pub fn path_of(uri: &lsp_types::Uri) -> PathBuf {
-    ide_lsp::uri_target(uri.as_str()).0
+    let path = ide_lsp::uri_target(uri.as_str()).0;
+    // `file:///C:/x` of a Windows host, seen from here.
+    let drive = path.to_str().and_then(|p| p.strip_prefix('/')).map(Path::new);
+    match drive.filter(|p| !cfg!(windows) && ide_core::host_path::is_windows(p)) {
+        Some(p) => p.to_path_buf(),
+        None => path,
+    }
 }
 
 /// Where `range` ends up after the text `start..old_end` was replaced by `start..new_end`.
@@ -339,6 +345,8 @@ pub struct Provider {
     pub only: Cell<Option<crate::hints::Only>>,
     /// What the list being filled was limited to, for the providers asked after the first one.
     pub limited: Cell<Option<crate::hints::Only>>,
+    /// Why the server refused what the limited list was for (a disabled action's reason).
+    pub refusal: std::cell::RefCell<Option<String>>,
     /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
@@ -507,6 +515,7 @@ impl Provider {
             templates_only: Cell::new(false),
             only: Cell::new(None),
             limited: Cell::new(None),
+            refusal: Default::default(),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
             pom: Cell::new(false),
@@ -621,6 +630,16 @@ impl Provider {
     }
 }
 
+/// `Site::go_return` at `offset`, when a Go postfix key is typed there.
+pub fn go_return(backend: &Backend, language: &str, text: &Rope, offset: usize, cx: &App) -> Task<Option<String>> {
+    if language != "go" || crate::templates::postfix_target(&text_before(text, offset), language).is_none() {
+        return Task::ready(None);
+    }
+    let text = text.to_string();
+    let task = backend.call(cx, move |host, _| async move { Ok(host.syntax().go_error_return(&text, offset)) });
+    cx.spawn(async move |_| task.await.ok().flatten())
+}
+
 /// What the templates add to the list at `offset`: live templates by the word before it, postfix templates after a dot.
 fn template_rows(
     view: &WeakEntity<DocView>,
@@ -628,6 +647,7 @@ fn template_rows(
     text: &Rope,
     offset: usize,
     only_templates: bool,
+    go_return: Option<&str>,
     cx: &mut AsyncApp,
 ) -> Vec<crate::templates::Row> {
     use crate::templates as t;
@@ -638,15 +658,15 @@ fn template_rows(
     };
     let user = t::User::load(config);
     let before = text_before(text, offset);
-    let site = t::Site { before: &before, language: &language, path: &path, in_code, unit: &unit };
+    let site = t::Site { before: &before, language: &language, path: &path, in_code, unit: &unit, go_return };
     let after_dot = t::word_before(before.rsplit('\n').next().unwrap_or(""))
         .map_or(before.ends_with('.'), |w| before[..before.len() - w.len()].ends_with('.'));
-    if only_templates || (!after_dot && user.live.show_in_completion) {
+    // After a dot, Insert Live Template lists the postfix templates that fit the expression.
+    let postfix = if after_dot { t::postfix_rows(&site, &user, only_templates) } else { Vec::new() };
+    if postfix.is_empty() && (only_templates || (!after_dot && user.live.show_in_completion)) {
         t::live_rows(&site, &user, false)
-    } else if after_dot {
-        t::postfix_rows(&site, &user)
     } else {
-        Vec::new()
+        postfix
     }
 }
 
@@ -776,6 +796,21 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
         kind: Some(ide_lsp::types::CompletionKind::Reference),
         replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
         ..named_item(&item.label, item.detail, text, range.end)
+    }
+}
+
+/// A Sass member of another file, replacing the text from byte `from` to the caret.
+fn sass_item(item: &crate::sassmembers::Item, text: &Rope, from: usize, offset: usize) -> CompletionItem {
+    CompletionItem {
+        label_detail: item.detail.clone(),
+        kind: Some(match item.kind {
+            ide_workspace::sass_members::SassMemberKind::Variable => ide_lsp::types::CompletionKind::Variable,
+            _ => ide_lsp::types::CompletionKind::Function,
+        }),
+        insert_text: item.snippet.clone(),
+        is_snippet: true,
+        replace_range: Some(ide_core::Range { start: pos_at(text, from), end: pos_at(text, offset) }),
+        ..named_item(&item.label, &item.value, text, offset)
     }
 }
 
@@ -965,6 +1000,17 @@ fn insertion(item: &CompletionItem, text: &Rope, offset: usize, parens: bool) ->
         Snippet { text: text_in, stops }
     };
     (range, snippet)
+}
+
+/// `snippet` with the `}` of the replacement field it completes; the caret ends up behind it.
+fn with_brace(mut snippet: Snippet) -> Snippet {
+    let end = snippet.text.len();
+    snippet.text.push('}');
+    if let Some(last) = snippet.stops.last_mut().filter(|last| last.iter().all(|r| *r == (end..end))) {
+        last.clear();
+        last.push(end + 1..end + 1);
+    }
+    snippet
 }
 
 /// A row the server sent without a kind still gets an icon: a function when its detail has a signature, else a variable.
@@ -1178,6 +1224,12 @@ impl CompletionProvider for Provider {
                 }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        // A name typed after `{` in a plain Python string: accepting it makes the literal an f-string.
+        let fstring = (self.python && !only_templates && text_before(&text, offset).contains('{'))
+            .then(|| crate::fstring::request(&text.to_string(), offset))
+            .flatten();
+        let close = fstring.as_ref().and_then(|f| f.close).map(|at| offset_of(&text, at));
+        let path = self.view.upgrade().filter(|_| fstring.is_some()).map(|v| v.read(cx).path.clone());
         let makefile = self
             .view
             .upgrade()
@@ -1239,6 +1291,12 @@ impl CompletionProvider for Provider {
                         return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                     }
                 }
+                if let Some((request, path)) = fstring.zip(path) {
+                    let (copy, at) = (request.text.clone(), request.pos);
+                    let found = ide_host::ops::lsp::lsp_snapshot_completion(&host, &w, path, copy, at, id).await?;
+                    let items = found.into_iter().filter_map(|i| request.item(i)).collect();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
                 if let Some(whole) = coordinates {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
                     let found =
@@ -1278,11 +1336,26 @@ impl CompletionProvider for Provider {
                 Ok(crate::python::fixture_completions(&host, &w, doc, pos, pydantic).await)
             })
         });
+        let sass = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let language = &v.read(cx).language;
+            matches!(language.as_str(), "scss" | "vue" | "svelte")
+                .then(|| crate::sassmembers::prefix(language, &text.to_string(), offset))
+                .flatten()
+        });
+        let sass = sass.map(|at| {
+            let from = at.from;
+            let task = self.ask(&Slot::default(), text.len(), cx, move |host, w, _, doc| async move {
+                let members = ide_host::ops::nav::web_sass_members(&host, &w, doc).await?;
+                Ok(crate::sassmembers::items(&members, &at))
+            });
+            (from, task)
+        });
         let parens = self.parens();
         let docs_on = self.backend.effective().editor.completion.show_documentation;
         let extras_cell = self.extras.clone();
         let listed_cell = self.listed.clone();
         let (view, config) = (self.view.clone(), self.backend.dirs.config.clone());
+        let backend = self.backend.clone();
         let (remainder, window) = (self.remainder.clone(), window.window_handle());
         cx.spawn(async move |cx| {
             let asked = match ask {
@@ -1319,16 +1392,25 @@ impl CompletionProvider for Provider {
             };
             let own_order = asked.as_ref().is_ok_and(|(_, own)| *own);
             let asked = asked.map(|(list, _)| list);
-            let rows = template_rows(&view, &config, &text, offset, only_templates, cx);
+            let go_return = match view.read_with(cx, |v, cx| go_return(&backend, &v.language, &text, offset, cx)) {
+                Ok(task) => task.await,
+                Err(_) => None,
+            };
+            let rows = template_rows(&view, &config, &text, offset, only_templates, go_return.as_deref(), cx);
             let fixtures = match fixtures {
                 Some(task) => task.await.unwrap_or_default(),
                 None => Vec::new(),
+            };
+            let (sass_from, sass) = match sass {
+                Some((from, task)) => (from, task.await.unwrap_or_default()),
+                None => (offset, Vec::new()),
             };
             let mut list = match asked {
                 Ok(list) => list,
                 Err(e)
                     if rows.is_empty()
                         && fixtures.is_empty()
+                        && sass.is_empty()
                         && own_rows.is_none()
                         && aliases.is_none()
                         && elements.is_none() =>
@@ -1362,6 +1444,8 @@ impl CompletionProvider for Provider {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
             }
+            let typed_name = text.slice(sass_from..offset).to_string();
+            all.extend(sass.iter().map(|i| (0, typed_name.clone(), sass_item(i, &text, sass_from, offset))));
             if let Some((range, found)) = &elements {
                 let typed = text.slice(range.start + 1..offset).to_string();
                 let replaced = ide_core::Range { start: pos_at(&text, range.start), end: pos_at(&text, range.end) };
@@ -1394,6 +1478,7 @@ impl CompletionProvider for Provider {
                 .enumerate()
                 .map(|(index, i)| {
                     let (range, snippet) = insertion(i, &text, offset, parens);
+                    let snippet = if close.is_some() { with_brace(snippet) } else { snippet };
                     let edits = i.additional_edits.clone();
                     let behind = edits
                         .iter()
@@ -1409,7 +1494,13 @@ impl CompletionProvider for Provider {
                 .iter()
                 .enumerate()
                 .map(|(n, i)| {
-                    let item = lsp_item(i, &text, offset, n, parens);
+                    let mut item = lsp_item(i, &text, offset, n, parens);
+                    if let Some(close) = close
+                        && let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &mut item.text_edit
+                    {
+                        edit.new_text = with_brace(insertion(i, &text, offset, parens).1).text;
+                        edit.range.end = edit.range.end.max(text.offset_to_position(close));
+                    }
                     // Docs the server sent inline have nothing to resolve; they wait for the setting.
                     if docs_on && i.data.is_none() {
                         item
@@ -1919,7 +2010,13 @@ impl Provider {
             .is_some_and(|e| e == "xml")
             .then(|| crate::xmljava::segment_at(&text.to_string(), offset))
             .flatten();
-        let segment = java.as_ref().map(|s| s.range.clone());
+        let sass = self.view.upgrade().and_then(|v| {
+            let language = &v.read(cx).language;
+            matches!(language.as_str(), "scss" | "vue" | "svelte")
+                .then(|| crate::sassmembers::reference(language, &text.to_string(), offset))
+                .flatten()
+        });
+        let segment = java.as_ref().map(|s| s.range.clone()).or_else(|| sass.as_ref().map(|s| s.range.clone()));
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
         let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
@@ -1957,6 +2054,12 @@ impl Provider {
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
             }
+            if let Some(at) = sass {
+                let members = ide_host::ops::nav::web_sass_members(&host, &w, doc).await.unwrap_or_default();
+                if let Some(member) = crate::sassmembers::find(&members, &at) {
+                    return Ok(vec![member.location.clone()]);
+                }
+            }
             // A pytest fixture's name leads to the fixture pytest uses; the server sees a parameter.
             if python && let Some((_, fixture)) = crate::python::fixture_definition(&host, &w, doc, pos, pydantic).await
             {
@@ -1992,7 +2095,10 @@ impl Provider {
                         .downcast_ref::<ide_core::IdeError>()
                         .is_some_and(|e| e.kind == ide_core::error::ErrorKind::Unavailable);
                     if unavailable {
-                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, e.to_string(), cx)).ok();
+                        view.update(cx, |v, cx| {
+                            v.say(crate::prompt::Level::Error, crate::hints::failure(e.as_ref()).message, cx)
+                        })
+                        .ok();
                     }
                     return Err(e);
                 }
@@ -2628,6 +2734,16 @@ mod tests {
         let path = PathBuf::from("/tmp/my dir/\u{43F}\u{440}#1.rs");
         let uri = uri_of(&path).unwrap();
         assert_eq!(uri.as_str(), "file:///tmp/my%20dir/%D0%BF%D1%80%231.rs");
+        assert_eq!(path_of(&uri), path);
+    }
+
+    /// The files of a Windows host, seen from another system: Go to Definition opens them.
+    #[cfg(not(windows))]
+    #[test]
+    fn paths_of_a_windows_host_round_trip() {
+        let path = Path::new("C:/src/my app/a.rs");
+        let uri = uri_of(path).unwrap();
+        assert_eq!(uri.as_str(), "file:///C:/src/my%20app/a.rs");
         assert_eq!(path_of(&uri), path);
     }
 

@@ -298,7 +298,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 15],
+    tasks: [Option<Task<()>>; 16],
 }
 
 #[derive(Clone, Copy)]
@@ -316,6 +316,7 @@ pub(crate) enum Slot {
     Colors,
     ServerColors,
     Plugins,
+    Actions,
     Indexed,
     Indexing,
 }
@@ -489,6 +490,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
+    crate::plugins::tabtitles::refresh(view, cx);
     crate::cppcode::open(view, cx);
     crate::cargofeatures::refresh(view, cx);
 }
@@ -497,6 +499,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
     use crate::backend::BackendEvent;
     use ide_core::IdeEvent;
     crate::plugins::markers::on_event(view, event, cx);
+    crate::plugins::tabtitles::on_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
@@ -654,6 +657,7 @@ pub fn native_kotlin(view: &DocView, target: &Target, cx: &App) -> Option<crate:
 /// The last result of each test icon; a Python test's results are those of its own file.
 fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let marks = &view.decor.marks;
+    let ruby = view.path.extension().is_some_and(|e| e == "rb");
     let python = python_file(view);
     let python = python.as_deref();
     let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
@@ -666,12 +670,6 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     } else {
         Default::default()
     };
-    // Rails' `test "…"` has another name with the minitest-spec-rails gem, and an interpolated one several.
-    let ruby = view.path.extension().is_some_and(|e| e == "rb").then(|| view.state.read(cx).text().to_string());
-    let rails = |t: &Target| {
-        let (class, text) = (t.path.first()?, ruby.as_deref()?);
-        regex::Regex::new(&crate::railstests::pattern_at(text, t.row, class)?).ok()
-    };
     let states = marks
         .run
         .borrow()
@@ -680,14 +678,14 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
             MarkKind::Run(t) if !t.path.is_empty() => {
                 let state = match &swift {
                     Some((_, module, true)) => run.swift_test_state(module, t, cx),
+                    _ if ruby && let Some(names) = crate::minitest::pattern(&t.path) => {
+                        run.minitest_state(&crate::minitest::regex(names)?, &view.path, cx)
+                    }
                     _ => match registered.get(&t.row) {
                         Some((tests, depth)) => {
                             run.test_state_of(|p| crate::cpptests::is_instance(p, tests, *depth), cx)
                         }
-                        None => match rails(t) {
-                            Some(names) => run.test_state_of(|p| crate::railstests::is_result(p, &names), cx),
-                            None => run.test_state_in(&t.path, python, cx),
-                        },
+                        None => run.test_state_in(&t.path, python, cx),
                     },
                 };
                 Some((m.row, state?))
@@ -1610,6 +1608,10 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
         MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
         MarkKind::Recursive => {}
         MarkKind::Plugin(mark) => {
+            if let Some(action) = mark.action() {
+                crate::plugins::markers::run(view, action, cx);
+                return true;
+            }
             let mut places = mark.places();
             match places.len() {
                 // It says something and leads nowhere.

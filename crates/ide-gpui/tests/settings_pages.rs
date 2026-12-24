@@ -537,6 +537,39 @@ fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_built_in_postfix_template_is_edited_copied_and_restored(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::postfix::{PostfixView, builtin};
+    use ide_gpui::templates::CustomPostfix;
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let draft = draft(&mut rig);
+    let view = rig.cx.update(|window, cx| cx.new(|cx| PostfixView::new(draft.clone(), window, cx)));
+    let original = builtin("go.rr").unwrap();
+    let edited = CustomPostfix { key: "chk".into(), expression_types: vec!["call".into()], ..original.clone() };
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_group("go", window, cx);
+            v.fill(&edited, window, cx);
+            v.store(false, cx);
+            let options = v.options(cx);
+            let kept = &options.overrides["go.rr"];
+            assert_eq!((kept.key.as_str(), kept.expression_types.as_slice()), ("chk", &["call".to_owned()][..]));
+            assert!(options.custom.is_empty());
+
+            v.store(true, cx);
+            let [copy] = v.options(cx).custom.try_into().unwrap();
+            assert_eq!((copy.source_id.as_str(), copy.key.as_str()), ("go.rr", "chk"));
+            assert!(copy.id.starts_with("custom.go."));
+
+            v.fill(&edited, window, cx);
+            v.delete(window, cx);
+            assert!(v.options(cx).overrides.is_empty() && v.options(cx).custom.len() == 1);
+            v.store(false, cx);
+            assert_eq!(v.options(cx).overrides["go.rr"].key, original.key, "the fields show the built-in again");
+        })
+    });
+}
+
+#[gpui_kit::test]
 fn a_folded_live_template_group_hides_its_rows_until_a_template_is_saved_into_it(cx: &mut TestAppContext) {
     use ide_gpui::settings::pages::templates::LiveTemplatesView;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);

@@ -406,7 +406,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
 }
 
 /// The host's error behind the one the editor's providers return.
-fn failure(e: &(dyn std::error::Error + Send + Sync + 'static)) -> ide_core::IdeError {
+pub(crate) fn failure(e: &(dyn std::error::Error + Send + Sync + 'static)) -> ide_core::IdeError {
     e.downcast_ref::<ide_core::IdeError>().cloned().unwrap_or_else(|| ide_core::IdeError::internal(e.to_string()))
 }
 
@@ -482,6 +482,16 @@ static GENERATE_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 });
 
 impl Only {
+    /// Why the list is empty when no server says so.
+    pub(crate) fn missing(self) -> String {
+        crate::locale::text(match self {
+            Only::Generate => "Nothing to generate here",
+            Only::Refactor => "No refactoring applies here",
+            _ => "The language server does not offer it here",
+        })
+        .to_string()
+    }
+
     /// The kinds to ask for: the servers answer `refactor` itself with all refactorings; generate actions are found by title.
     fn kinds(self) -> Vec<String> {
         if self == Only::Generate { Vec::new() } else { vec!["refactor".into()] }
@@ -515,7 +525,10 @@ impl Only {
                     && (kind.ends_with(".field") || named(r"^(introduce|extract)( to)? (field|property)\b"))
             }
             Only::TypeAlias => under("refactor") && named(r"^extract to (type alias|typedef)$"),
-            Only::Inline => under("refactor.inline") || (generic && title.starts_with("inline")),
+            // jdtls files Make Static under `refactor.inline` too, before Inline Method.
+            Only::Inline => {
+                (under("refactor.inline") && title != "make static") || (generic && title.starts_with("inline"))
+            }
             Only::Variable | Only::Constant | Only::Method => {
                 let extract = under("refactor.extract") || (generic && named(r"^(extract|introduce)\b"));
                 let what = format!("{} {title}", kind.strip_prefix("refactor.extract").unwrap_or(""));
@@ -646,6 +659,8 @@ impl CodeActionProvider for Fixes {
             }
         });
         let (cache, updates_cache, derives_cache) = (self.cache.clone(), self.updates.clone(), self.derives.clone());
+        let provider = self.provider.clone();
+        provider.refusal.take();
         cx.spawn(async move |_| {
             let cpp: Vec<lsp_types::CodeAction> = cpp
                 .into_iter()
@@ -667,6 +682,10 @@ impl CodeActionProvider for Fixes {
             };
             if let Some(only) = only {
                 actions.retain(|a| only.keeps(a) && !(native && crate::memberchooser::replaced(&a.title)));
+            }
+            if only.is_some() {
+                *provider.refusal.borrow_mut() = actions.iter().find_map(|a| a.disabled_reason.clone());
+                actions.retain(|a| a.disabled_reason.is_none());
             }
             *cache.borrow_mut() = actions.clone();
             let local = updates.iter().map(|u| lsp_types::CodeAction {
@@ -763,6 +782,13 @@ impl CodeActionProvider for Fixes {
             window.defer(cx, move |_, cx| failed(None, cx));
             return Task::ready(Ok(()));
         };
+        if let Some(args) = crate::javamove::left_to_the_editor(wanted.command.as_ref()) {
+            // The kit calls this inside `state.update`: the pick list opens once that is over.
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| v.start_java_refactoring(args, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
         // A slot of its own: the list, asked again as the caret moves, must not cancel what was chosen from it.
         let (provider, slot) = (self.provider.clone(), Slot::default());
         if let Some(command) = crate::tsmove::needs_target(wanted.command.as_ref()) {
@@ -787,7 +813,8 @@ impl CodeActionProvider for Fixes {
                         .downcast_ref::<ide_core::IdeError>()
                         .is_some_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled);
                     if !cancelled {
-                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, e.to_string(), cx)).ok();
+                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, failure(e.as_ref()).message, cx))
+                            .ok();
                     }
                     return Ok(());
                 }
@@ -796,6 +823,14 @@ impl CodeActionProvider for Fixes {
                 let text = state.read(cx).text();
                 let (len, before) = (text.len(), naming.then(|| text.to_string()));
                 let ask = provider.ask(&slot, len, cx, move |host, w, _, doc| async move {
+                    let mut wanted = wanted;
+                    if wanted.kind.as_deref().is_some_and(|k| k.starts_with("refactor")) && does_nothing(&wanted) {
+                        wanted = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, wanted).await?;
+                        // jdtls answers a refactoring it refuses with no edit and no reason.
+                        if does_nothing(&wanted) && wanted.disabled_reason.is_none() {
+                            return Err(ide_core::IdeError::invalid(crate::locale::text("nothing to change")));
+                        }
+                    }
                     ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
                 });
                 (ask, before)
@@ -826,6 +861,11 @@ impl CodeActionProvider for Fixes {
             Ok(())
         })
     }
+}
+
+/// The action has nothing to run, or not yet: a server may compute the edit once the action is chosen.
+fn does_nothing(action: &ide_lsp::types::CodeAction) -> bool {
+    action.command.is_none() && action.edit.as_ref().is_none_or(|e| e.files.is_empty())
 }
 
 /// The signature popup that is open: the answer and the text it was asked on.
@@ -1432,6 +1472,9 @@ mod tests {
         assert!(Field.keeps(&action("Introduce property", "refactor")));
         assert!(!Field.keeps(&action("Extract to local variable", "refactor.extract.variable")));
         assert!(!Parameter.keeps(&action("Change signature", "refactor.rewrite")));
+        let make_static = action("Make Static", "refactor.inline");
+        assert!(!Inline.keeps(&make_static) && Refactor.keeps(&make_static));
+        assert!(Inline.keeps(&action("Inline Method", "refactor.inline")));
     }
 
     #[test]

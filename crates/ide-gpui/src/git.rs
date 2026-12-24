@@ -1872,9 +1872,7 @@ impl Git {
         self.filter = filter;
         if let Some(root) = &self.key {
             for path in self.filter.path.iter_mut().chain(&mut self.filter.more_paths) {
-                if Path::new(path.as_str()).is_relative() {
-                    *path = root.join(&*path).to_string_lossy().into_owned();
-                }
+                *path = ide_core::host_path::join(root, path.as_str()).to_string_lossy().into_owned();
             }
         }
         self.load_log(true, cx);

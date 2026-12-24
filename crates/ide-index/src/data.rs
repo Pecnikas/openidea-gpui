@@ -707,7 +707,7 @@ impl SymTable {
                         text.push_str(b);
                         span
                     };
-                    extras.push(SymExtra { sym: live, bases, ..extra });
+                    extras.push(SymExtra { sym: live, bases });
                 }
                 live += 1;
             }

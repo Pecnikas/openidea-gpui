@@ -5,8 +5,8 @@
 
 use crate::actions::*;
 use crate::debug::{
-    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, ShowExecutionPoint,
-    StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
+    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, SetNextStatement,
+    ShowExecutionPoint, StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
 use crate::fileusages::FindUsagesInFile;
 use crate::find::{FindInFile, ReplaceInFile};
@@ -869,6 +869,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<RefactorSignature>("Refactor", "refactor.changeSignature", "Change Signature\u{2026}"),
         a::<crate::lsp::RefactorInterface>("Refactor", "refactor.extractInterface", "Extract Interface\u{2026}"),
         a::<crate::lsp::RefactorSuperclass>("Refactor", "refactor.extractSuperclass", "Extract Superclass\u{2026}"),
+        a::<crate::lsp::RefactorTypeAlias>("Refactor", "refactor.extractTypeAlias", "Extract Type Alias\u{2026}"),
+        a::<crate::lsp::RefactorPullUp>("Refactor", "refactor.pullMembersUp", "Pull Members Up\u{2026}"),
+        a::<crate::lsp::RefactorPushDown>("Refactor", "refactor.pushMembersDown", "Push Members Down\u{2026}"),
         a::<RefactorSafeDelete>("Refactor", "refactor.safeDelete", "Safe Delete\u{2026}"),
         a::<crate::kotlin_replace::ReplaceDeprecatedUsages>(
             "Refactor",
@@ -964,11 +967,13 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<StepOut>("Debugger", "debug.stepOut", "Step Out"),
         a::<Resume>("Debugger", "debug.resume", "Resume Program"),
         a::<RunToCursor>("Debugger", "debug.runToCursor", "Run to Cursor"),
+        a::<SetNextStatement>("Debugger", "debug.setNextStatement", "Set Next Statement"),
         a::<ViewBreakpoints>("Debugger", "debug.viewBreakpoints", "View Breakpoints\u{2026}"),
         a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
         a::<crate::debug::AddInlineWatch>("Debugger", "debug.addInlineWatch", "Add Inline Watch"),
         a::<crate::debug::MarkObject>("Debugger", "debug.markObject", "Mark Object"),
+        a::<crate::debug::PinToTop>("Debugger", "debug.pinToTop", "Pin to Top"),
         a::<MoveWatchUp>("Debugger", "debug.moveWatchUp", "Move Watch Up"),
         a::<MoveWatchDown>("Debugger", "debug.moveWatchDown", "Move Watch Down"),
         a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),

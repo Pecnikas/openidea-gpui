@@ -12,6 +12,7 @@ pub(crate) mod run;
 mod vcs;
 pub use background::{BackgroundProjects, McpBackgroundHold, McpBackgroundProject};
 pub use requests::Requests;
+pub use run::phpunit_tests;
 mod files;
 mod http;
 mod language;
@@ -514,6 +515,7 @@ impl Registry {
             let invocation = ide_plugin::Invocation {
                 client: (!BackgroundProjects::is_key(&window)).then_some(window),
                 workspace_root: Some(root.to_path_buf()),
+                confirmed_tool_call: metadata.destructive && !metadata.read_only,
                 ..Default::default()
             };
             plugins.call_mcp_tool(&plugin, &tool, arguments, invocation, &cancel)
