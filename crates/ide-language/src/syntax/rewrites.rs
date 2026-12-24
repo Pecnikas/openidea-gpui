@@ -1,7 +1,8 @@
-//! Rewrites at the caret that no language server offers, by language, and what their files share.
+//! The rewrites of PHP, Go and Ruby as finders of the context actions (`intentions/`), and what their files, those of
+//! Python and Cargo.toml share.
 
+use super::intentions::Ask;
 use super::python_intentions::PythonIntention;
-use crate::{LanguageId, Syntax};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
@@ -10,26 +11,16 @@ pub type Intention = PythonIntention;
 
 pub type Edit = (Range<usize>, String);
 
-/// The settings that decide what is offered and how it is written.
-#[derive(Clone, Debug, Default)]
-pub struct IntentionStyle {
-    /// The text of one indent level.
-    pub unit: String,
-    /// The project's PHP version (`8.1`), when it is set.
-    pub php_level: Option<String>,
-}
-
-impl Syntax {
-    /// The rewrites at `caret` (an empty selection) of `text`, for the languages with a file of their own here.
-    pub fn intentions(&self, lang: &LanguageId, text: &str, caret: usize, style: &IntentionStyle) -> Vec<Intention> {
-        self.analyze(lang, text, |g, tree, text| match g.spec.name {
-            "php" => Some(super::php_rewrites::rewrites(tree, text, caret, style)),
-            "go" => Some(super::go_tags::rewrites(tree, text, caret)),
-            "ruby" => Some(super::ruby_conditions::rewrite_at(tree, text, caret).into_iter().collect()),
-            _ => None,
-        })
-        .unwrap_or_default()
-    }
+/// The finder of the languages with a file of their own next to this one.
+pub(crate) fn find(ask: &Ask, out: &mut Vec<super::Intention>) {
+    let (Some(at), Some(tree), text) = (ask.caret(), ask.tree, ask.text) else { return };
+    let found = match ask.lang {
+        "php" => super::php_rewrites::rewrites(tree, text, at, ask.style),
+        "go" => super::go_tags::rewrites(tree, text, at),
+        "ruby" => super::ruby_conditions::rewrite_at(tree, text, at).into_iter().collect(),
+        _ => Vec::new(),
+    };
+    out.extend(found.into_iter().map(Into::into));
 }
 
 /// The innermost node of the character after (`forward`) or before `at`.

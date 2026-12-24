@@ -41,7 +41,7 @@ pub(crate) struct Carried {
     pub also: Option<(usize, usize)>,
 }
 
-pub(crate) fn action(intention: PythonIntention, stamp: u64) -> lsp_types::CodeAction {
+fn action(intention: PythonIntention, stamp: u64) -> lsp_types::CodeAction {
     let kind = if intention.title.starts_with("Create ") {
         lsp_types::CodeActionKind::QUICKFIX
     } else {
@@ -123,7 +123,7 @@ impl CodeActionProvider for Intentions {
                 })
             });
             let mut found: Vec<lsp_types::CodeAction> = task.await.unwrap_or_default();
-            cx.update(|_| found.iter_mut().for_each(|a| a.title = crate::intentions::title(&a.title)));
+            cx.update(|_| found.iter_mut().for_each(|a| a.title = crate::langactions::title(&a.title)));
             Ok(found)
         })
     }

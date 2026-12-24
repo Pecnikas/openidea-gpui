@@ -1,29 +1,21 @@
-//! The rewrites at the caret that no language server offers, in Show Context Actions (Alt+Enter) next to the servers'
-//! actions. The analysis is `ide_language`'s, one file per language; this applies it to the editor.
+//! The context actions that do more than edit the text: Explain Shell and Go's struct layout; and the titles of those
+//! that quote the code. `intentions.rs` lists them with the others.
 
-use crate::backend::Backend;
 use crate::editor::DocView;
 use crate::prompt::{Choice, Level, Prompt};
-use crate::pyintent::{action, perform, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use crate::pyintent::stamp;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult, LanguageId, Pos, RequestId};
-use ide_language::{FieldOrder, FieldOrderUse, IntentionStyle};
+use ide_language::{FieldOrder, FieldOrderUse};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 
-/// The languages with rewrites of their own; Python has its own provider.
-pub fn applies(language: &str) -> bool {
-    matches!(language, "go" | "php" | "ruby" | "shellscript")
-}
-
-/// Asks for the rewrites of a Cargo.toml instead of a language's.
+/// The "language" of the actions in a Cargo.toml.
 pub const CARGO: &str = "cargo";
 
-pub struct Intentions {
-    pub backend: Backend,
-    pub language: LanguageId,
-    pub view: WeakEntity<DocView>,
+pub fn supported(language: &str) -> bool {
+    matches!(language, "go" | "shellscript")
 }
 
 /// `title` in the interface language; the catalog has `'{0}'` and `'{1}'` for what a title quotes of the code.
@@ -47,122 +39,62 @@ pub fn title(title: &str) -> String {
     crate::locale::messages(&source, &named)
 }
 
-/// What an action that does more than edit the text carries to `perform_code_action`.
+/// What an action that does more than edit the text carries to [`perform`].
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Special {
+pub enum Special {
     /// Opens explainshell.com with this command.
     ExplainShell(String),
     /// Reorders the fields of the Go struct at this offset once no usage depends on their order.
     StructLayout { at: usize, stamp: u64, name: String, before: u64, after: u64 },
 }
 
-fn special(title: String, what: Special) -> lsp_types::CodeAction {
+pub fn find(host: &ide_host::Host, language: &LanguageId, text: &str, range: Range<usize>) -> Option<Special> {
+    match language.as_str() {
+        "shellscript" => host.syntax().shell_command(language, text, range).map(Special::ExplainShell),
+        "go" if range.is_empty() => {
+            let fix = host.syntax().go_struct_layout(text, range.start)?;
+            let ide_language::StructLayout { name, before, after, .. } = fix;
+            Some(Special::StructLayout { at: range.start, stamp: stamp(text), name, before, after })
+        }
+        _ => None,
+    }
+}
+
+/// The entry of the menu; call it on the UI thread, which knows the interface language.
+pub fn action(what: Special) -> lsp_types::CodeAction {
     lsp_types::CodeAction {
-        title,
+        title: match &what {
+            Special::ExplainShell(_) => crate::locale::text("Explain shell").to_string(),
+            Special::StructLayout { name, before, after, .. } => crate::locale::messages(
+                "Update struct '{name}' layout ({before} \u{2192} {after} bytes)",
+                &[("name", name), ("before", &before.to_string()), ("after", &after.to_string())],
+            ),
+        },
         kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
         data: serde_json::to_value(what).ok(),
         ..Default::default()
     }
 }
 
-fn special_of(action: &lsp_types::CodeAction) -> Option<Special> {
-    serde_json::from_value(action.data.clone()?).ok()
-}
-
-impl CodeActionProvider for Intentions {
-    fn id(&self) -> SharedString {
-        "language-intentions".into()
-    }
-
-    fn code_actions(
-        &self,
-        state: Entity<EditorState>,
-        range: std::ops::Range<usize>,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
-        let shell = self.language.0 == "shellscript";
-        if !range.is_empty() && !shell {
-            return Task::ready(Ok(Vec::new()));
-        }
-        let text = state.read(cx).text().to_string();
-        let (view, backend, language) = (self.view.clone(), self.backend.clone(), self.language.clone());
-        cx.spawn(async move |cx| {
-            // Show Quick Fixes asks from inside the view's own update: its indent is read once that is over.
-            let unit = cx.update(|cx| view.upgrade().map(|v| v.read(cx).indent.unit()));
-            let Some(unit) = unit else { return Ok(Vec::new()) };
-            let task = cx.update(|cx| {
-                backend.call(cx, move |host, w| async move {
-                    if shell {
-                        let command = host.syntax().shell_command(&language, &text, range);
-                        return Ok(command
-                            .map(|c| special("Explain shell".into(), Special::ExplainShell(c)))
-                            .into_iter()
-                            .collect());
-                    }
-                    if language.0 == CARGO {
-                        let found = ide_language::cargo_specification(&text, range.start);
-                        return Ok(found.into_iter().map(|i| action(i, stamp(&text))).collect());
-                    }
-                    let level = host.project(&w)?.settings.effective().languages.php.language_level;
-                    let style = IntentionStyle { unit, php_level: Some(level).filter(|l| !l.is_empty()) };
-                    let stamp = stamp(&text);
-                    let found = host.syntax().intentions(&language, &text, range.start, &style);
-                    let mut actions: Vec<_> = found.into_iter().map(|i| action(i, stamp)).collect();
-                    if language.0 == "go"
-                        && let Some(fix) = host.syntax().go_struct_layout(&text, range.start)
-                    {
-                        let ide_language::StructLayout { name, before, after, .. } = fix;
-                        let what = Special::StructLayout { at: range.start, stamp, name, before, after };
-                        actions.push(special(String::new(), what));
-                    }
-                    Ok(actions)
-                })
-            });
-            let mut found: Vec<lsp_types::CodeAction> = task.await.unwrap_or_default();
-            cx.update(|_| {
-                for action in &mut found {
-                    action.title = match special_of(action) {
-                        Some(Special::StructLayout { name, before, after, .. }) => crate::locale::messages(
-                            "Update struct '{name}' layout ({before} \u{2192} {after} bytes)",
-                            &[("name", &name), ("before", &before.to_string()), ("after", &after.to_string())],
-                        ),
-                        _ => title(&action.title),
-                    };
+/// Runs `action` when it is one of these; `false` for an edit.
+pub fn perform(view: &WeakEntity<DocView>, action: &lsp_types::CodeAction, window: &mut Window, cx: &mut App) -> bool {
+    let what = action.data.clone().and_then(|data| serde_json::from_value(data).ok());
+    let Some(what) = what else { return false };
+    let view = view.clone();
+    // The kit calls this inside the editor state's update.
+    window.defer(cx, move |window, cx| {
+        view.update(cx, |view, cx| match what {
+            Special::ExplainShell(command) => explain_shell(view, command, window, cx),
+            Special::StructLayout { at, stamp: asked, .. } => {
+                if stamp(&view.text(cx)) == asked {
+                    update_layout(view, at, window, cx);
                 }
-            });
-            Ok(found)
+            }
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        let Some(what) = special_of(&action) else {
-            perform(state, action, window, cx);
-            return Task::ready(Ok(()));
-        };
-        let view = self.view.clone();
-        // The kit calls this inside the editor state's update.
-        window.defer(cx, move |window, cx| {
-            view.update(cx, |view, cx| match what {
-                Special::ExplainShell(command) => explain_shell(view, command, window, cx),
-                Special::StructLayout { at, stamp: asked, .. } => {
-                    if stamp(&view.text(cx)) == asked {
-                        update_layout(view, at, window, cx);
-                    }
-                }
-            })
-            .ok();
-        });
-        Task::ready(Ok(()))
-    }
+        .ok();
+    });
+    true
 }
 
 /// Asks before the command leaves the IDE, then opens its explanation in the browser.

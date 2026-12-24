@@ -2,11 +2,12 @@
 //! invertIf}.ts`: `array()` as `[]`, a closure as an arrow function and back, a property as a promoted constructor
 //! parameter, and inverting an `if`.
 
-use super::rewrites::{
-    Edit, Intention, IntentionStyle, all_children, ancestors, child_of_kind, children, ends_in_word, operands, rewrite,
-    sides, starts_with_word,
-};
+use super::IntentionStyle;
 use super::python_intentions::{each, indent_at, line_end, line_start, slice};
+use super::rewrites::{
+    Edit, Intention, all_children, ancestors, child_of_kind, children, ends_in_word, operands, rewrite, sides,
+    starts_with_word,
+};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 

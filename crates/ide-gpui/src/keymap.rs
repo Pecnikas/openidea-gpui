@@ -210,6 +210,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-b", GotoTypeDeclaration, ws),
         // code.parameterInfo, code.quickDocumentation, code.showIntentions
         KeyBinding::new("cmd-p", ParameterInfo, ed),
+        // editor.chooseLookupItemReplace; without an open list Tab goes on to the editor
+        KeyBinding::new("tab", crate::lsp::ChooseLookupItemReplace, ed),
         KeyBinding::new("f1", QuickDocumentation, ed),
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("shift-f1", crate::lsp::ExternalDocumentation, ed),
@@ -622,6 +624,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
     vec![
         a::<crate::settings::OpenSettings>("File", "file.settings", "Settings\u{2026}"),
         a::<SaveAll>("File", "file.save", "Save All"),
+        a::<crate::exporthtml::ExportToHtml>("File", "file.exportToHtml", "Export to HTML\u{2026}"),
         a::<ImportJetBrainsSettings>("File", "file.importJetBrainsSettings", "Import JetBrains Settings…"),
         a::<RenameProject>("File", "file.renameProject", "Rename Project\u{2026}"),
         a::<SaveContext>("File", "context.save", "Save Context…"),
@@ -713,6 +716,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::structural::DataFlowFrom>("Code", "analysis.dataFlowFrom", "Data Flow from Here\u{2026}"),
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
+        a::<crate::lsp::ChooseLookupItemReplace>(
+            "Code",
+            "editor.chooseLookupItemReplace",
+            "Choose Lookup Item Replace",
+        ),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
         a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
@@ -782,6 +790,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
         a::<TextStartWithSelection>("Edit", "editor.textStartWithSelection", "Move Caret to Text Start with Selection"),
         a::<TextEndWithSelection>("Edit", "editor.textEndWithSelection", "Move Caret to Text End with Selection"),
+        a::<crate::actions::CopyJsonPointer>("Edit", "editor.copyJsonPointer", "Copy JSON Pointer"),
         a::<CopyPathWithLineNumber>("Edit", "editor.copyPathWithLineNumber", "Copy Path with Line Number"),
         a::<CopyAbsolutePathWithLineNumber>(
             "Edit",

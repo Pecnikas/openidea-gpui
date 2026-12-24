@@ -15,7 +15,7 @@ fn at_caret(marked: &str, level: Option<&str>) -> (String, Vec<Intention>) {
     let at = marked.find('‸').expect("a caret");
     let text = marked.replacen('‸', "", 1);
     let style = IntentionStyle { unit: "    ".into(), php_level: level.map(str::to_owned) };
-    let found = Syntax::new().intentions(&LanguageId::new("php"), &text, at, &style);
+    let found = Syntax::new().intentions(&LanguageId::new("php"), &text, at..at, &style);
     (text, found)
 }
 
@@ -728,8 +728,9 @@ fn an_if_inverts() {
 
 #[test]
 fn a_project_on_an_older_php_is_not_offered_newer_syntax() {
-    let titles =
-        |marked: &str, level| -> Vec<String> { at_caret(marked, Some(level)).1.into_iter().map(|i| i.title).collect() };
+    let titles = |marked: &str, level| -> Vec<String> {
+        at_caret(marked, Some(level)).1.into_iter().map(|i| i.title.into_owned()).collect()
+    };
     let closure = "<?php $f = ‸function ($x) { return $x; };";
     assert_eq!(titles(closure, "7.4"), ["Convert closure to arrow function"]);
     assert!(titles(closure, "7.3").is_empty());

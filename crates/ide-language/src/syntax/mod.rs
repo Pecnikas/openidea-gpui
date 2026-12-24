@@ -14,7 +14,7 @@ mod go_tags;
 mod grammars;
 mod highlight;
 mod inheritance;
-mod rewrites;
+mod intentions;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
@@ -44,6 +44,7 @@ mod python_rewrites;
 mod python_rewrites_tests;
 mod python_top_imports;
 mod rearrange;
+mod rewrites;
 mod rst;
 mod ruby_conditions;
 #[cfg(test)]
@@ -53,6 +54,7 @@ mod script_tests;
 mod selection;
 mod sfc;
 mod shell_command;
+mod toc;
 mod unity_yaml;
 mod variable_roles;
 mod vue;
@@ -73,7 +75,7 @@ use grammars::{SPECS, Spec};
 pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
-pub use rewrites::IntentionStyle;
+pub use intentions::{Intention, IntentionStyle, moved};
 pub use java_recursion::JavaRecursion;
 pub use java_strings::JavaString;
 pub use java_to_kotlin::JavaToKotlin;
@@ -423,6 +425,11 @@ impl Syntax {
     /// Inline TS/JS `<script>` regions of a Vue SFC / HTML document, in
     /// document order. Empty for other languages or non-JavaScript blocks.
     pub fn script_regions(&self, lang: &LanguageId, text: &str) -> Vec<ScriptRegion> {
+        if lang.as_str() == "cfml" {
+            return self
+                .analyze(lang, text, |_, tree, text| Some(cfml::script_regions(tree, text)))
+                .unwrap_or_default();
+        }
         self.with_web_tree(lang, text, |_g, _css, tree| sfc::script_regions(tree, text)).unwrap_or_default()
     }
 

@@ -1,6 +1,6 @@
 //! The cases of the web version's `semantic/python/*.test.ts` for [`super::python_rewrites`]. `¦` is the caret.
 
-use crate::{LanguageId, PythonIntention, Syntax};
+use crate::{Intention, IntentionStyle, LanguageId, Syntax};
 
 /// What the caret position in a case gives.
 enum Is {
@@ -13,14 +13,17 @@ enum Is {
 }
 use Is::{Absent, Offered, Text, Titles};
 
-fn at_caret(marked: &str) -> (String, Vec<PythonIntention>) {
+fn at_caret(marked: &str) -> (String, Vec<Intention>) {
     let at = marked.find('¦').expect("a caret");
     let text = marked.replacen('¦', "", 1);
     let found = Syntax::new().python_intentions(&LanguageId::new("python"), &text, at, &[], "rest", "    ");
+    let mut found: Vec<Intention> = found.into_iter().map(Into::into).collect();
+    let style = IntentionStyle { unit: "    ".into(), php_level: None };
+    found.extend(Syntax::new().intentions(&LanguageId::new("python"), &text, at..at, &style));
     (text, found)
 }
 
-fn apply(text: &str, intention: &PythonIntention) -> String {
+fn apply(text: &str, intention: &Intention) -> String {
     let mut out = text.to_owned();
     for (range, insert) in intention.edits.iter().rev() {
         out.replace_range(range.clone(), insert);
@@ -46,7 +49,7 @@ fn check(cases: &[(&str, Is)]) {
             }
             Titles(prefix, expected) => {
                 let titles: Vec<&str> =
-                    found.iter().map(|i| i.title.as_str()).filter(|t| t.starts_with(prefix)).collect();
+                    found.iter().map(|i| i.title.as_ref()).filter(|t| t.starts_with(prefix)).collect();
                 // "Convert " asks for the kinds of literals.
                 let titles: Vec<&str> = titles
                     .into_iter()
@@ -1044,7 +1047,7 @@ fn an_if_inverts() {
         ),
         (
             "¦if (a and\n        b):\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if not a or not b:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if (not a or\n        not b):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if a:  # why\n    x()\nelse:\n    y()\n",
@@ -1070,7 +1073,7 @@ fn an_if_inverts() {
         ),
         (
             "¦if a and not (b\n        or c):\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if (not a or b\n        or c):\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if not a or (b\n        or c):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if (a\n        .b()):\n    x()\nelse:\n    y()\n",
@@ -1086,11 +1089,11 @@ fn an_if_inverts() {
         ),
         (
             "¦if (f(\n    a,\n)):\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if not f(\n    a,\n):\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if (not f(\n    a,\n)):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if (a == \"\"\"\n\"\"\"):\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if a != \"\"\"\n\"\"\":\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if (a != \"\"\"\n\"\"\"):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if a \\\n        == b:\n    x()\nelse:\n    y()\n",
@@ -1098,31 +1101,31 @@ fn an_if_inverts() {
         ),
         (
             "¦if a \\\n        and b == c:\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if not a or b != c:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if not a \\\n        or b != c:\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if a and \\\n        b == c:\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if not a or b != c:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if not a or \\\n        b != c:\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if (a == b \\\n):\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if a != b:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if (a != b \\\n):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if (a == b \\\n) and c:\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if a != b or not c:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if (a != b \\\n) or not c:\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if not (a \\\n):\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if a:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if (a \\\n):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if a is \\\n    not b:\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if a is b:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if not (a is \\\n    not b):\n    y()\nelse:\n    x()\n"),
         ),
         (
             "¦if a not \\\n    in b:\n    x()\nelse:\n    y()\n",
-            Text("Invert if statement", "if a in b:\n    y()\nelse:\n    x()\n"),
+            Text("Invert if statement", "if not (a not \\\n    in b):\n    y()\nelse:\n    x()\n"),
         ),
         ("¦if noté == b:\n    a()\n", Text("Invert if statement", "if noté != b:\n    pass\nelse:\n    a()\n")),
         (

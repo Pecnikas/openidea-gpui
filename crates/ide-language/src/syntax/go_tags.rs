@@ -199,7 +199,7 @@ mod tests {
     fn changed(source: &str, style: &str) -> Option<String> {
         let at = source.find('|').unwrap();
         let text = source.replacen('|', "", 1);
-        let found = Syntax::new().intentions(&LanguageId::new("go"), &text, at, &IntentionStyle::default());
+        let found = Syntax::new().intentions(&LanguageId::new("go"), &text, at..at, &IntentionStyle::default());
         let title = format!("Change field name style in tags to '{style}'");
         let found = found.into_iter().find(|i| i.title == title)?;
         let mut out = text;

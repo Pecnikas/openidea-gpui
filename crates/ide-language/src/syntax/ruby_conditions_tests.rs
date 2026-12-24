@@ -11,7 +11,7 @@ fn rewrite(src: &str) -> Option<(String, String)> {
 
 fn rewrite_at(text: &str, caret: usize) -> Option<(String, String)> {
     let found: Vec<Intention> =
-        Syntax::new().intentions(&LanguageId::new("ruby"), text, caret, &IntentionStyle::default());
+        Syntax::new().intentions(&LanguageId::new("ruby"), text, caret..caret, &IntentionStyle::default());
     let found = found.into_iter().next()?;
     let mut edits = found.edits;
     edits.sort_by_key(|(range, _)| range.start);
@@ -242,6 +242,6 @@ fn deep_code_does_not_overflow_the_stack() {
     let src = format!("unless a\n  x = {sum}\nelse\n  c\nend\n");
     let found = std::thread::Builder::new()
         .stack_size(512 * 1024)
-        .spawn(move || Syntax::new().intentions(&LanguageId::new("ruby"), &src, 0, &IntentionStyle::default()));
+        .spawn(move || Syntax::new().intentions(&LanguageId::new("ruby"), &src, 0..0, &IntentionStyle::default()));
     assert_eq!(found.unwrap().join().unwrap()[0].title, "Replace 'unless' with 'if'");
 }

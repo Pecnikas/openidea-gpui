@@ -1,13 +1,13 @@
 //! PyCharm's Python rewrites at the caret, as the web version's `semantic/python/{collections,deMorgan,conditional,
-//! splitIf,invertIf,dictForm,lambdaToFunction,flipComparison}.ts`: converting a literal between list, tuple and set,
-//! De Morgan's laws, a conditional expression as if/else, splitting, joining and inverting an `if`, a dict literal
+//! splitIf,dictForm,lambdaToFunction,flipComparison}.ts`: converting a literal between list, tuple and set,
+//! De Morgan's laws, a conditional expression as if/else, splitting and joining an `if`, a dict literal
 //! as `dict()` and back, a lambda as a function, and flipping a comparison.
 
+use super::python_intentions::{PythonIntention, each, first_statement, indent_at, line_end, line_start, slice};
 use super::rewrites::{
     Edit, ancestors, child_of_kind, children, ends_in_word, is_blank, is_word, operands, rewrite, sides,
     starts_with_word,
 };
-use super::python_intentions::{PythonIntention, each, first_statement, indent_at, line_end, line_start, slice};
 use std::collections::HashSet;
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
@@ -19,7 +19,6 @@ pub(super) fn rewrites(tree: &Tree, text: &str, at: usize, unit: &str) -> Vec<Py
     out.extend(de_morgan(&sides, text, at));
     out.extend(conditional(&sides, text, at, unit));
     out.extend(split_and_join(&sides, text, at, unit));
-    out.extend(invert_if(&sides, text, at));
     out.extend(dict_form(tree, &sides, text, at));
     out.extend(lambda_to_function(&sides, text, unit));
     out.extend(flip_comparison(&sides, text, at));
@@ -679,209 +678,6 @@ fn join_if(text: &str, outer: &Branch, statement: Node, at: usize) -> Option<Pyt
         }
     }
     Some(rewrite("Join two 'if' statements", edits, at))
-}
-
-// Invert if statement.
-
-const OR: u8 = 1;
-const AND: u8 = 2;
-const NOT: u8 = 3;
-const COMPARE: u8 = 4;
-const ATOM: u8 = 5;
-
-/// The parentheses around `node` taken off, but not those of a `:=`, a conditional or a lambda.
-fn bare(mut node: Node) -> Node {
-    while node.kind() == "parenthesized_expression" {
-        match operands(node).first() {
-            Some(inner) if !matches!(inner.kind(), "named_expression" | "lambda" | "yield") => node = *inner,
-            _ => break,
-        }
-    }
-    node
-}
-
-/// `node` with its truth value inverted, and how tightly the result binds.
-fn inverted(text: &str, node: Node) -> (String, u8) {
-    let node = bare(node);
-    let own = slice(text, node);
-    match node.kind() {
-        "boolean_operator" => {
-            let operator = operator_of(node).unwrap_or_default();
-            let precedence = if operator == "or" { AND } else { OR };
-            let parts: Vec<String> = chain_of(node)
-                .0
-                .into_iter()
-                .map(|part| match inverted(text, part) {
-                    (code, own) if own < precedence => format!("({code})"),
-                    (code, _) => code,
-                })
-                .collect();
-            (parts.join(&format!(" {} ", opposite(operator))), precedence)
-        }
-        "not_operator" => {
-            let Some(rest) = node.child_by_field_name("argument").map(bare) else { return (own.to_owned(), NOT) };
-            let own = slice(text, rest);
-            match rest.kind() {
-                "conditional_expression" => (format!("({own})"), ATOM),
-                "boolean_operator" if operator_of(rest) == Some("or") => (own.to_owned(), OR),
-                "boolean_operator" => (own.to_owned(), AND),
-                "not_operator" => (own.to_owned(), NOT),
-                "comparison_operator" => (own.to_owned(), COMPARE),
-                _ => (own.to_owned(), ATOM),
-            }
-        }
-        "comparison_operator" => {
-            let flipped = comparison(node).and_then(|o| {
-                let to = match o.kind() {
-                    "<" => ">=",
-                    "<=" => ">",
-                    ">" => "<=",
-                    ">=" => "<",
-                    kind => negated_comparison(kind)?,
-                };
-                Some(format!(
-                    "{}{to}{}",
-                    &text[node.start_byte()..o.start_byte()],
-                    &text[o.end_byte()..node.end_byte()]
-                ))
-            });
-            flipped.map_or_else(|| (format!("not ({own})"), NOT), |code| (code, COMPARE))
-        }
-        "identifier"
-        | "attribute"
-        | "call"
-        | "subscript"
-        | "string"
-        | "integer"
-        | "float"
-        | "true"
-        | "false"
-        | "none"
-        | "parenthesized_expression"
-        | "tuple"
-        | "generator_expression" => (format!("not {own}"), NOT),
-        _ => (format!("not ({own})"), NOT),
-    }
-}
-
-/// Whether a line of `code` ends outside brackets and strings, without a `\`.
-fn breaks_line(code: &str) -> bool {
-    let bytes = code.as_bytes();
-    let (mut i, mut depth) = (0, 0);
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 1,
-            quote @ (b'\'' | b'"') => {
-                let triple = [quote; 3];
-                let close: &[u8] = if bytes[i..].starts_with(&triple) { &triple } else { &triple[..1] };
-                i += close.len();
-                while i < bytes.len() && !bytes[i..].starts_with(close) {
-                    i += if bytes[i] == b'\\' { 2 } else { 1 };
-                }
-                i += close.len() - 1;
-            }
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            b'\n' if depth == 0 => return true,
-            _ => {}
-        }
-        i += 1;
-    }
-    false
-}
-
-/// The inverted condition as it follows `if`: in parentheses, laid out as the original ones, when it spans lines.
-fn inverted_condition(text: &str, condition: Node) -> String {
-    let (code, _) = inverted(text, condition);
-    if !breaks_line(&code) {
-        return code;
-    }
-    let mut wrapped = condition;
-    while let Some(argument) = wrapped.child_by_field_name("argument").filter(|_| wrapped.kind() == "not_operator") {
-        wrapped = argument;
-    }
-    if wrapped.kind() != "parenthesized_expression" {
-        return format!("({code})");
-    }
-    let inner = &text[wrapped.start_byte() + 1..wrapped.end_byte() - 1];
-    let open = &inner[..inner.len() - inner.trim_start().len()];
-    let close = &inner[inner.trim_end().len()..];
-    format!("({open}{code}{close})")
-}
-
-fn invert_if(sides: &[Node], text: &str, at: usize) -> Option<PythonIntention> {
-    let statement = sides.iter().flat_map(|s| ancestors(*s)).find(|n| n.kind() == "if_statement")?;
-    if statement.has_error() {
-        return None;
-    }
-    let mut cursor = statement.walk();
-    let alternatives: Vec<Node> = statement.children_by_field_name("alternative", &mut cursor).collect();
-    let otherwise = match alternatives[..] {
-        [] => None,
-        [only] if only.kind() == "else_clause" => Some(only),
-        _ => return None,
-    };
-    let branch = branches(statement).into_iter().next()?;
-    let line = |at: usize| line_start(text, at);
-    let base = indent_at(text, branch.keyword.start_byte());
-    // Not for an inline body.
-    let below = |colon: usize, body: Node| {
-        let rest = text[colon + 1..line_end(text, colon)].trim();
-        (first_statement(body).is_some() && (rest.is_empty() || rest.starts_with('#'))).then_some(())
-    };
-    below(branch.colon, branch.body)?;
-    let then_end = match otherwise {
-        Some(clause) => line(clause.start_byte()).checked_sub(1)?,
-        None => body_end(text, branch.body, base),
-    };
-    if at < line(branch.keyword.start_byte()) || at > then_end {
-        return None;
-    }
-    if has_comment(statement, branch.condition.byte_range()) {
-        return None;
-    }
-    let condition = inverted_condition(text, branch.condition);
-    // `if(a):` needs a space once its parentheses are gone.
-    let space = if branch.condition.start_byte() == branch.keyword.end_byte() && !condition.starts_with('(') {
-        " "
-    } else {
-        ""
-    };
-    let mut edits = vec![(branch.condition.byte_range(), format!("{space}{condition}"))];
-    // The lines of a block without the blank ones around it, and its text with `from` replaced by `to` as indentation.
-    let block = |colon: usize, end: usize| {
-        let lines = body_lines(text, statement, colon, end);
-        let range = lines.first()?.start..lines.last()?.end.max(end - text[..end].len() + text[..end].trim_end().len());
-        Some((range, lines))
-    };
-    let moved_to = |range: &Range<usize>, lines: &[Range<usize>], from: &str, to: &str| {
-        let mut out = String::new();
-        let mut at = range.start;
-        for line in lines.iter().filter(|l| text[(*l).clone()].starts_with(from)) {
-            out += &text[at..line.start];
-            out += to;
-            at = line.start + from.len();
-        }
-        out + &text[at..range.end]
-    };
-    let then_indent = indent_at(text, first_statement(branch.body)?.start_byte());
-    let (then_range, then_lines) = block(branch.colon, then_end)?;
-    match otherwise {
-        None => {
-            let own = &text[then_range.clone()];
-            edits.push((then_range.clone(), format!("{then_indent}pass\n{base}else:\n{own}")));
-        }
-        Some(clause) => {
-            let body = clause.child_by_field_name("body")?;
-            let colon = child_of_kind(clause, ":")?.start_byte();
-            below(colon, body)?;
-            let indent = indent_at(text, first_statement(body)?.start_byte());
-            let (range, lines) = block(colon, body_end(text, body, base))?;
-            edits.push((then_range.clone(), moved_to(&range, &lines, indent, then_indent)));
-            edits.push((range, moved_to(&then_range, &then_lines, then_indent, indent)));
-        }
-    }
-    Some(rewrite("Invert if statement", edits, at))
 }
 
 // Convert dict literal to dict constructor and back.
