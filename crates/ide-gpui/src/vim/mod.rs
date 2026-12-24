@@ -309,9 +309,14 @@ pub fn is_on(cx: &App) -> bool {
     cx.try_global::<State>().is_some_and(|s| s.on)
 }
 
-/// Draws the block caret of Normal mode over the character at the caret; nothing in other modes or while off.
-pub fn tick(view: &mut crate::editor::DocView, cx: &mut Context<crate::editor::DocView>) {
-    let block = (mode(cx) == Some(Mode::Normal))
+/// Draws the block caret of Normal mode over the character at the caret; nothing in other modes, without the
+/// focus or while off. Outside Insert mode the keys are commands, so the input method gets none of them.
+pub fn tick(view: &mut crate::editor::DocView, window: &Window, cx: &mut Context<crate::editor::DocView>) {
+    let mode = mode(cx);
+    let commands = !matches!(mode, None | Some(Mode::Insert));
+    view.state.update(cx, |s, _| s.set_keys_only(commands));
+    let focused = view.state.read(cx).focus_handle(cx).is_focused(window) && window.is_window_active();
+    let block = (focused && mode == Some(Mode::Normal))
         .then(|| {
             let s = view.state.read(cx);
             let at = s.selected_range().start;

@@ -1,4 +1,4 @@
-//! IDEA's context actions on tags: Split current tag, Collapse empty tag / Expand tag, Convert text to CDATA and
+//! IDEA's context actions on tags: Split current tag, Expand tag, Convert text to CDATA and
 //! back, Replace attribute with tag and back. Pure functions over the text and the caret; `intentions` lists what
 //! applies.
 
@@ -27,7 +27,6 @@ pub fn intentions(language: &str, text: &str, caret: usize, xaml: bool, unit: &s
         add("Split current tag", split(&doc, caret, language));
     }
     if matches!(language, "xml" | "axaml" | "uxml" | "html" | "vue" | "svelte" | "astro") {
-        add("Collapse empty tag", around(&doc, caret, |e| collapse(&doc, e, language)));
         add("Expand tag", around(&doc, caret, |e| expand(&doc, e, caret, dialect)));
     }
     if dialect == Dialect::Xml {
@@ -118,37 +117,6 @@ fn split(doc: &Doc<'_>, caret: usize, language: &str) -> Option<Change> {
     let opening = std::iter::once(name).chain(copied).collect::<Vec<_>>().join(" ");
     let insert = format!("</{name}><{opening}>");
     Some(Change { caret: caret + insert.len(), edits: vec![(caret..caret, insert)] })
-}
-
-/// Whether `name` is a component rather than an HTML element.
-fn is_component(language: &str, name: &str) -> bool {
-    let upper = name.starts_with(|c: char| c.is_ascii_uppercase());
-    match language {
-        "vue" => upper || name.contains(['.', '-']),
-        "svelte" | "astro" => upper || name.contains('.'),
-        _ => false,
-    }
-}
-
-fn collapse(doc: &Doc<'_>, element: usize, language: &str) -> Option<Change> {
-    let (open, close) = (doc.open(element), doc.close(element)?);
-    let name = doc.name(element);
-    if open.kind != Kind::Open || !open.complete || !close.complete || name != &doc.text[close.name.clone()] {
-        return None;
-    }
-    let xml = Dialect::of(language) == Some(Dialect::Xml);
-    if !xml && !is_component(language, name) {
-        return None;
-    }
-    // XML keeps all whitespace; component templates drop it when it has a line break.
-    let body = &doc.text[open.range.end..close.range.start];
-    if !body.is_empty() && (xml || !blank(body) || !body.contains('\n')) {
-        return None;
-    }
-    let from = open.range.end - 1;
-    let spaced = doc.text[..from].ends_with(char::is_whitespace);
-    let insert = if xml || spaced { "/>" } else { " />" };
-    Some(Change { edits: vec![(from..close.range.end, insert.into())], caret: 0 })
 }
 
 fn expand(doc: &Doc<'_>, element: usize, caret: usize, dialect: Dialect) -> Option<Change> {
@@ -475,14 +443,8 @@ mod tests {
     }
 
     #[test]
-    fn collapses_and_expands_empty_tags() {
-        let collapse = |l, t| on(l, "Collapse empty tag", t);
+    fn expands_empty_tags() {
         let expand = |l, t| on(l, "Expand tag", t);
-        assert_eq!(collapse("xml", "<r><a b='1'>|</a></r>").as_deref(), Some("<r><a b='1'|/></r>"));
-        assert_eq!(collapse("xml", "<r><a> |</a></r>"), None);
-        assert_eq!(collapse("html", "<div>|</div>"), None);
-        assert_eq!(collapse("vue", "<My|Tag>\n</MyTag>").as_deref(), Some("<My|Tag />"));
-        assert_eq!(collapse("vue", "<My|Tag> </MyTag>"), None);
         assert_eq!(expand("xml", "<r><a| b='1' /></r>").as_deref(), Some("<r><a| b='1'></a></r>"));
         assert_eq!(expand("html", "<di|v/>").as_deref(), Some("<di|v></div>"));
         assert_eq!(expand("html", "<di|v/>text</div>"), None);

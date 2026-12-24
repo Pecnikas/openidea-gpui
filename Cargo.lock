@@ -6187,6 +6187,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
+ "rquickjs",
  "rust-embed",
  "semver",
  "serde",
@@ -6476,6 +6477,7 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tree-sitter-zig",
+ "unicode-width",
 ]
 
 [[package]]
@@ -6660,6 +6662,7 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "url",
 ]
 
 [[package]]

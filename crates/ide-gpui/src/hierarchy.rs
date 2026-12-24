@@ -99,6 +99,40 @@ mod method {
         Some((owner?, found?))
     }
 
+    /// Whether `at` is on the name `method` is declared with.
+    pub(super) fn names(method: &OutlineItem, at: Pos) -> bool {
+        let r = method.selection_range;
+        (r.start.line, r.start.col) <= (at.line, at.col) && (at.line, at.col) <= (r.end.line, r.end.col)
+    }
+
+    /// The hierarchy of the method called at `at`, with its signature: the class that declares it may be in another
+    /// file. `None` when the caret is on no call or no server knows.
+    pub(super) async fn called(
+        host: &Host,
+        w: &str,
+        doc: DocId,
+        at: Pos,
+        direction: HierarchyDirection,
+    ) -> Option<((Option<HierarchyItem>, Vec<HierarchyItem>), Option<String>)> {
+        let found = lsp::lsp_goto(host, w, doc, at, ide_lsp::types::GotoKind::Definition).await.ok()?;
+        let target = found.into_iter().next().filter(|t| t.uri.is_none())?;
+        let path = target.path.to_path_buf();
+        let opened = docs::doc_open(host, w, path.clone()).await.ok()?;
+        let found = async {
+            let outline = docs::doc_outline(host, w, opened.id).await.ok()?;
+            let (owner, method) = self::at(&outline, target.range.start)?;
+            if !names(method, target.range.start) {
+                return None;
+            }
+            let at = owner.selection_range.start;
+            let related = query(host, w, opened.id, &path, at, Mode::Method, direction).await.ok()?;
+            Some((related, Some(signature(method))))
+        }
+        .await;
+        docs::doc_close(host, w, opened.id).await.ok();
+        found
+    }
+
     /// `beta(int)` (jdtls) and `beta` name the same method.
     pub(super) fn base_name(name: &str) -> &str {
         name.split(['(', '<']).next().unwrap_or(name).split(" :").next().unwrap_or(name).trim()
@@ -638,7 +672,13 @@ impl HierarchyPanel {
                         return Ok((query(&host, &w, doc, &path, at, mode, direction).await?, None));
                     }
                     let outline = docs::doc_outline(&host, &w, doc).await?;
-                    let Some((owner, found)) = method::at(&outline, at) else { return Ok(((None, Vec::new()), None)) };
+                    let around = method::at(&outline, at);
+                    if !around.is_some_and(|(_, found)| method::names(found, at))
+                        && let Some(called) = method::called(&host, &w, doc, at, direction).await
+                    {
+                        return Ok(called);
+                    }
+                    let Some((owner, found)) = around else { return Ok(((None, Vec::new()), None)) };
                     let at = owner.selection_range.start;
                     Ok((query(&host, &w, doc, &path, at, mode, direction).await?, Some(method::signature(found))))
                 },

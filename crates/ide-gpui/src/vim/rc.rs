@@ -22,33 +22,58 @@ pub fn read(home: &Path) -> Option<(PathBuf, String)> {
     RC_FILES.iter().map(|n| home.join(n)).find_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)))
 }
 
+/// Name and the shortest abbreviation Vim accepts: `nn`, `nno`… all mean `nnoremap`.
+const MAP_COMMANDS: [(&str, &str); 10] = [
+    ("map", "map"),
+    ("nmap", "nm"),
+    ("vmap", "vm"),
+    ("xmap", "xm"),
+    ("imap", "im"),
+    ("noremap", "no"),
+    ("nnoremap", "nn"),
+    ("vnoremap", "vn"),
+    ("xnoremap", "xn"),
+    ("inoremap", "ino"),
+];
+
 fn modes(cmd: &str) -> Option<(Vec<MapMode>, bool)> {
-    let (prefix, noremap) =
-        if let Some(p) = cmd.strip_suffix("noremap") { (p, true) } else { (cmd.strip_suffix("map")?, false) };
-    let modes = match prefix {
-        "" => vec![MapMode::Normal, MapMode::Visual],
-        "n" => vec![MapMode::Normal],
-        "v" | "x" => vec![MapMode::Visual],
-        "i" => vec![MapMode::Insert],
-        _ => return None,
+    let (name, _) = MAP_COMMANDS.iter().find(|(name, short)| name.starts_with(cmd) && cmd.starts_with(short))?;
+    let modes = match name.as_bytes()[0] {
+        b'v' | b'x' => vec![MapMode::Visual],
+        b'i' => vec![MapMode::Insert],
+        b'n' if !name.starts_with("no") => vec![MapMode::Normal],
+        _ => vec![MapMode::Normal, MapMode::Visual],
     };
-    Some((modes, noremap))
+    Some((modes, name.ends_with("noremap")))
 }
 
+/// The quoted value of `= ","`, `= "\<Space>"` or `= ' '`, with or without a comment behind it.
 fn leader_value(rest: &str) -> Option<String> {
     let v = rest.trim().strip_prefix('=')?.trim_start();
-    let quote = v.chars().next().filter(|q| matches!(q, '"' | '\''))?;
-    let mut end = v[1..].find(quote)? + 1;
-    while quote == '"' && (v[..end].len() - v[..end].trim_end_matches('\\').len()) % 2 == 1 {
-        end += v[end + 1..].find('"')? + 1;
+    let quote = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let body = &v[1..];
+    let (mut value, mut chars) = (String::new(), body.char_indices());
+    while let Some((at, c)) = chars.next() {
+        if c == quote {
+            let rest = body[at + 1..].trim_start();
+            let value = if value.eq_ignore_ascii_case("<space>") { " ".into() } else { value };
+            return (!value.is_empty() && (rest.is_empty() || rest.starts_with('"'))).then_some(value);
+        }
+        if c != '\\' || quote == '\'' {
+            value.push(c);
+            continue;
+        }
+        // `"\"`: a lone backslash, which Vim itself would write as `"\\"`.
+        if body[at + 1..].trim_end() == "\"" {
+            value.push(c);
+            continue;
+        }
+        match chars.next()?.1 {
+            next @ ('<' | '"' | '\\') => value.push(next),
+            next => value.extend(['\\', next]),
+        }
     }
-    // Only a comment may follow.
-    if !matches!(v[end + 1..].trim_start().chars().next(), None | Some('"')) {
-        return None;
-    }
-    let inner = &v[1..end];
-    let value = if quote == '"' { inner.replace("\\<", "<").replace("\\\\", "\\") } else { inner.to_owned() };
-    (!value.is_empty()).then(|| if value.eq_ignore_ascii_case("<space>") { " ".into() } else { value })
+    None
 }
 
 /// The rhs as an IDE action: `<Action>(Id)` or `:action Id<CR>`.
@@ -196,6 +221,33 @@ mod tests {
         assert_eq!(maps[0].lhs, parse_keys("\\a"));
         assert_eq!(maps[1], Mapping { lhs: parse_keys(" b"), rhs: Rhs::Keys(parse_keys(",")), noremap: false });
         assert_eq!(maps[2].rhs, Rhs::Keys(Vec::new()));
+    }
+
+    #[test]
+    fn map_commands_can_be_abbreviated_as_in_vim() {
+        let p = parse("nn a b\nnno c d\nino jk <Esc>\nvm e f\nno g h\nn x y\nin x y\n");
+        let keys = |mode| p.maps[&mode].iter().map(|m| (m.lhs.concat(), m.noremap)).collect::<Vec<_>>();
+        assert_eq!(keys(MapMode::Normal), [("a".into(), true), ("c".into(), true), ("g".into(), true)]);
+        assert_eq!(keys(MapMode::Visual), [("e".into(), false), ("g".into(), true)]);
+        assert_eq!(keys(MapMode::Insert), [("jk".into(), true)]);
+        assert_eq!(p.ignored.iter().map(|i| i.0).collect::<Vec<_>>(), [6, 7]);
+    }
+
+    #[test]
+    fn a_comment_may_follow_the_leader() {
+        for (line, leader) in [
+            (r#"let mapleader = "," " the "leader" key"#, ","),
+            (r#"let mapleader=' ' " space"#, " "),
+            (r#"let mapleader = "\<Space>" " space"#, " "),
+            (r#"let mapleader = "\\""#, "\\"),
+            (r#"let mapleader = "\""#, "\\"),
+            (r#"let mapleader = "\"""#, "\""),
+        ] {
+            let p = parse(&format!("{line}\nnmap <leader>w x"));
+            assert_eq!(p.ignored, [], "{line}");
+            assert_eq!(p.maps[&MapMode::Normal][0].lhs, parse_keys(&format!("{leader}w")), "{line}");
+        }
+        assert_eq!(parse("let mapleader = \",\" x").ignored.len(), 1);
     }
 
     #[test]

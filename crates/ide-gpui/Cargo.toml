@@ -52,6 +52,7 @@ ide-search.workspace = true
 ide-syntax.workspace = true
 ide-text.workspace = true
 regex.workspace = true
+rquickjs = "0.14"
 libc = "0.2"
 jiff.workspace = true
 ide-tools = { path = "../ide-tools" }

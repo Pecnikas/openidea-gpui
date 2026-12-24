@@ -156,7 +156,9 @@ fn split_top_level(params: &str, angles: bool) -> Vec<&str> {
 /// (default values and arrays dropped, `void` and `...` skipped) and `@return` unless it returns `void` or
 /// is a constructor / destructor. A type, a call or a statement gets none.
 pub fn c_doc_tags(text: &str) -> Vec<String> {
-    let mut s = text.trim_start();
+    // Brackets and commas in a default value's string or in a comment are no part of the signature.
+    let masked = crate::cppgen::mask_code(text);
+    let mut s = masked.trim_start();
     if s.starts_with("template") && s["template".len()..].trim_start().starts_with('<') {
         let Some(end) = closing(s, s.find('<').unwrap_or(0)) else { return vec![] };
         s = s[end..].trim_start();
@@ -250,10 +252,13 @@ pub fn in_xml_doc(text: &str, caret: usize) -> Option<Enter> {
 }
 
 /// Enter in the editor: the stub after `/**` (Smart Keys › Insert documentation comment stub), else the
-/// asterisks of a block comment. False when neither applies and Enter breaks the line as usual.
+/// asterisks of a block comment; in YAML and JavaScript, the indent the editor's rules do not know. False when neither
+/// applies and Enter breaks the line as usual.
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let (csharp, java) = (view.language == "csharp", view.language == "java");
-    if view.read_only || !(csharp || java || crate::lsp::is_c_family(&view.path)) {
+    let yaml = view.language == "yaml";
+    let script = crate::jschain::has_scripts(&view.language);
+    if view.read_only || !(csharp || java || yaml || script || crate::lsp::is_c_family(&view.path)) {
         return false;
     }
     let (text, caret) = {
@@ -269,6 +274,10 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
         in_xml_doc(&text, caret)
     } else if java {
         in_xml_doc(&text, caret).filter(|_| in_java_comment(&text, caret))
+    } else if yaml {
+        crate::yamlenter::enter(&text, caret, &view.indent.unit())
+    } else if script {
+        crate::jschain::enter(&view.language, &text, caret, &view.indent.unit())
     } else {
         stubs_on(view).then(|| after_opener(&text, caret, |code| tags_for(&path, code))).flatten().or_else(|| {
             let is_code = |open: usize| crate::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
@@ -360,6 +369,10 @@ mod tests {
         assert_eq!(c_doc_tags("Widget(int w) {}"), ["@param w"]);
         assert_eq!(c_doc_tags("~Widget();"), Vec::<String>::new());
         assert_eq!(c_doc_tags("int add(int a, int b = 2);"), ["@param a", "@param b", "@return"]);
+        assert_eq!(
+            c_doc_tags("int f(char open = '(', const char *sep = \"),(\", /* a (note, */ int n = 0) {"),
+            ["@param open", "@param sep", "@param n", "@return"]
+        );
         assert!(c_doc_tags("struct S { int a; };").is_empty());
         assert!(c_doc_tags("return add(a, b);").is_empty());
         assert!(c_doc_tags("printf(\"%d\", x);").is_empty());

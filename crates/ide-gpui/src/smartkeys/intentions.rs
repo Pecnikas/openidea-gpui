@@ -52,11 +52,14 @@ fn found(language: &str, text: &str, caret: usize, xaml: bool, unit: &str) -> Ve
         return copy("Copy property key to the clipboard", key).into_iter().chain(value).collect();
     }
     let changes = if is_markdown(language) {
-        mdtable::intentions(text, caret)
+        // The registry of `ide-language` has Reformat table for Markdown.
+        let mut found = mdtable::intentions(text, caret);
+        found.retain(|(title, _)| language != "markdown" || *title != "Reformat table");
+        found
     } else if crate::jsxtags::is_jsx(language) {
-        crate::jsxtags::empty_tag(language, text, caret)
+        crate::jsxtags::expand_tag(language, text, caret)
             .into_iter()
-            .map(|(title, range, insert)| (title, Change { edits: vec![(range, insert)], caret: 0 }.around(caret)))
+            .map(|(range, insert)| ("Expand tag", Change { edits: vec![(range, insert)], caret: 0 }.around(caret)))
             .collect()
     } else {
         tags::intentions(language, text, caret, xaml, unit)
