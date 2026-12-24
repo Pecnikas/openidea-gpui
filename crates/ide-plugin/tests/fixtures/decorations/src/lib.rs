@@ -77,7 +77,8 @@ impl Plugin for Decorations {
                 )?;
                 Ok(None)
             }
-            // Publishes an actionable set the host must refuse: `<mode> <path>`.
+            // Publishes an actionable set the host must refuse: `<mode> <path>`. A number as the
+            // mode publishes that many actions, which API 1.26 allows up to 8.
             "actionable-bad" => {
                 let arg = arg.ok_or_else(|| Error::Invalid("expected <mode> <path>".into()))?;
                 let (mode, path) =
@@ -91,7 +92,9 @@ impl Plugin for Decorations {
                 };
                 let actions = match mode {
                     "undeclared" => vec![action("no-such-command", "Go", None)],
-                    "five" => (0..5).map(|i| action("continue", &format!("A{i}"), None)).collect(),
+                    count if count.parse::<usize>().is_ok() => {
+                        (0..count.parse().unwrap()).map(|i| action("continue", &format!("A{i}"), None)).collect()
+                    }
                     "empty-label" => vec![action("continue", "", None)],
                     "big-label" => vec![action("continue", &"x".repeat(65), None)],
                     "control-label" => vec![action("continue", "Go\u{85}", None)],
@@ -117,7 +120,7 @@ impl Plugin for Decorations {
                 Ok(None)
             }
             // A conversation about a line: a card with a reply button, and the reply noted in the project tree.
-            "thread" | "reply" => {
+            "thread" | "long-thread" | "reply" => {
                 let path = arg.ok_or_else(|| Error::Invalid("a project file path is required".into()))?;
                 let replied = id == "reply";
                 host::set_actionable_decorations(
@@ -130,13 +133,22 @@ impl Plugin for Decorations {
                         after: Some(if replied { "2 comments" } else { "1 comment" }.into()),
                         markdown_hover: Some(if replied { "**Fixed**" } else { "**Rename this**" }.into()),
                         colors: None,
-                        actions: vec![CardAction {
-                            icon: None,
-                            label: "Reply".into(),
-                            tooltip: Some("Answer the comment".into()),
-                            command: "reply".into(),
-                            argument: Some(path.into()),
-                        }],
+                        actions: (0..if id == "long-thread" { 5 } else { 0 })
+                            .map(|i| CardAction {
+                                icon: None,
+                                label: format!("Step {i}"),
+                                tooltip: None,
+                                command: "continue".into(),
+                                argument: None,
+                            })
+                            .chain([CardAction {
+                                icon: None,
+                                label: "Reply".into(),
+                                tooltip: Some("Answer the comment".into()),
+                                command: "reply".into(),
+                                argument: Some(path.into()),
+                            }])
+                            .collect(),
                     }],
                 )?;
                 if replied {

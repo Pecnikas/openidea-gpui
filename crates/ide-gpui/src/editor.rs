@@ -4387,6 +4387,7 @@ impl Render for DocView {
                                 .children(crate::cppcode::chooser_view(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
+                                .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),

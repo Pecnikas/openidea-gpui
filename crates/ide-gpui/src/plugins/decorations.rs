@@ -3,6 +3,7 @@
 
 use super::ui::{self, RunCommand};
 use crate::backend::Backend;
+use crate::ctxpop::{self, Row};
 use crate::editor::DocView;
 use crate::lsp::Slot;
 use crate::theme::{self, Palette, metrics};
@@ -193,6 +194,17 @@ struct Card {
     actions: Vec<CardAction>,
 }
 
+/// The buttons a card shows; one fewer and a More Actions menu when it has more actions.
+const CARD_BUTTONS: usize = 4;
+
+/// The menu of the actions a card has no button for. It outlives the card, which closes as the editor loses the focus.
+#[derive(Clone)]
+struct More {
+    at: Point<Pixels>,
+    plugin: String,
+    actions: Vec<CardAction>,
+}
+
 /// The character at `at` with what is joined to it (an emoji sequence, a letter with its accents); empty at a line end.
 fn character_at(text: &Rope, at: usize) -> Range<usize> {
     let start = text.line_start_offset(text.offset_to_point(at).row);
@@ -218,6 +230,7 @@ pub struct Marks {
     marks: Vec<Mark>,
     text: TextDecorationCollection,
     card: Rc<RefCell<Option<Card>>>,
+    more: Rc<RefCell<Option<More>>>,
     labels: Rc<RefCell<Vec<DrawnLabel>>>,
     syntax: Syntax,
 }
@@ -225,11 +238,12 @@ pub struct Marks {
 impl Marks {
     pub fn new(state: &mut EditorState, cx: &mut Context<EditorState>) -> Self {
         let card: Rc<RefCell<Option<Card>>> = Rc::default();
-        let (shown, weak) = (card.clone(), cx.weak_entity());
+        let more: Rc<RefCell<Option<More>>> = Rc::default();
+        let (shown, opened, weak) = (card.clone(), more.clone(), cx.weak_entity());
         state.lsp_mut().hover_card = Some(Rc::new(move |hover: &lsp_types::Hover, _: &mut Window, _: &mut App| {
             let card = shown.borrow().clone()?;
             let lsp_types::HoverContents::Markup(m) = &hover.contents else { return None };
-            (m.value == card.markdown).then(|| action_row(&card, &weak))
+            (m.value == card.markdown).then(|| action_row(&card, &opened, &weak))
         }));
         let syntax = Syntax {
             text: state.create_decorations_collection(Vec::new(), cx),
@@ -238,7 +252,29 @@ impl Marks {
             task: None,
         };
         let text = state.create_decorations_collection(Vec::new(), cx);
-        Self { marks: Vec::new(), text, card, labels: Rc::default(), syntax }
+        Self { marks: Vec::new(), text, card, more, labels: Rc::default(), syntax }
+    }
+
+    /// The More Actions menu of a card, while it is open.
+    pub fn more_menu(&self, cx: &App) -> Option<AnyElement> {
+        let More { at, plugin, actions } = self.more.borrow().clone()?;
+        let rows: Vec<Row> = actions.iter().enumerate().map(|(i, a)| Row::data(i, a.label.clone())).collect();
+        let (picked, closed) = (self.more.clone(), self.more.clone());
+        let pick = move |id: usize| -> ctxpop::Pick {
+            let (more, run) = (picked.clone(), actions.get(id).map(|a| command_of(&plugin, a)));
+            Box::new(move |_, window, cx| {
+                more.take();
+                window.refresh();
+                if let Some(run) = &run {
+                    window.dispatch_action(run.boxed_clone(), cx);
+                }
+            })
+        };
+        let close = move |window: &mut Window, _: &mut App| {
+            closed.take();
+            window.refresh();
+        };
+        Some(ctxpop::menu("plugin-card-menu", at, &rows, pick, close, cx).into_any_element())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -602,14 +638,11 @@ fn escape(text: &str) -> String {
 }
 
 /// The buttons over a card; each runs a command of the plugin and closes the card.
-fn action_row(card: &Card, state: &WeakEntity<EditorState>) -> AnyElement {
-    let buttons = card.actions.iter().enumerate().map(|(i, action)| {
-        let run = RunCommand {
-            plugin: card.plugin.clone(),
-            command: action.command.clone(),
-            arg: action.argument.clone(),
-            ..Default::default()
-        };
+fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<EditorState>) -> AnyElement {
+    let shown = if card.actions.len() > CARD_BUTTONS { CARD_BUTTONS - 1 } else { card.actions.len() };
+    let (shown, rest) = card.actions.split_at(shown);
+    let buttons = shown.iter().enumerate().map(|(i, action)| {
+        let run = command_of(&card.plugin, action);
         let state = state.clone();
         let icon = action.icon.as_deref().filter(|name| crate::icons::known(name)).map(str::to_owned);
         let tip = action.tooltip.clone().unwrap_or_else(|| action.label.clone());
@@ -627,7 +660,34 @@ fn action_row(card: &Card, state: &WeakEntity<EditorState>) -> AnyElement {
         };
         div().id(("plugin-card-tip", i)).tooltip(theme::tooltip_raw(tip)).child(button)
     });
-    div().flex().flex_row().justify_end().gap(px(2.)).children(buttons).into_any_element()
+    let overflow = (!rest.is_empty()).then(|| {
+        let (more, state) = (more.clone(), state.clone());
+        let (plugin, actions) = (card.plugin.clone(), rest.to_vec());
+        let name = crate::locale::text("More Actions");
+        let button = Button::new("plugin-card-more")
+            .ghost()
+            .xsmall()
+            .debug_selector(|| "plugin-card-more".into())
+            .aria_label(name.clone())
+            .child(IconChild("more".into()))
+            .on_click(move |e: &ClickEvent, window, cx| {
+                let (plugin, actions) = (plugin.clone(), actions.clone());
+                more.replace(Some(More { at: e.position(), plugin, actions }));
+                state.update(cx, |s, cx| s.replace_hover(None, cx)).ok();
+                window.refresh();
+            });
+        div().id("plugin-card-more-tip").tooltip(theme::tooltip(name.to_string())).child(button)
+    });
+    div().flex().flex_row().justify_end().gap(px(2.)).children(buttons).children(overflow).into_any_element()
+}
+
+fn command_of(plugin: &str, action: &CardAction) -> RunCommand {
+    RunCommand {
+        plugin: plugin.to_owned(),
+        command: action.command.clone(),
+        arg: action.argument.clone(),
+        ..Default::default()
+    }
 }
 
 /// An icon of the app's set, looked up when it is drawn.

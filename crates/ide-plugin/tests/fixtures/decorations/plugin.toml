@@ -41,6 +41,10 @@ id = "thread"
 title = "Decorations: Comment"
 
 [[contributes.commands]]
+id = "long-thread"
+title = "Decorations: Comment with Many Actions"
+
+[[contributes.commands]]
 id = "reply"
 title = "Decorations: Reply"
 

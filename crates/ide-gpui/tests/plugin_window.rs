@@ -870,6 +870,27 @@ fn a_plugin_marks_text_and_its_card_has_buttons(cx: &mut TestAppContext) {
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("tree-badge-0").is_some(), "the file has the plugin's badge");
+
+    // A card with more than four actions keeps three buttons; the others are in a menu, which Escape closes.
+    command(&mut rig, "long-thread");
+    rig.until("the comment", |cx| messages(cx).iter().any(|m| m.1 == "1 comment"));
+    let open_more = |rig: &mut Rig| {
+        point_at(rig, gpui_kit::point(word.x, word.y + px(60.)));
+        point_at(rig, word);
+        assert!(rig.cx.debug_bounds("plugin-card-action-2").is_some());
+        assert!(rig.cx.debug_bounds("plugin-card-action-3").is_none());
+        click(rig, "plugin-card-more");
+        refresh(rig);
+        assert!(rig.cx.debug_bounds("plugin-card-menu-2").is_some());
+        assert!(rig.cx.debug_bounds("plugin-card-menu-3").is_none());
+    };
+    open_more(&mut rig);
+    rig.cx.simulate_keystrokes("escape");
+    refresh(&mut rig);
+    assert!(rig.cx.debug_bounds("plugin-card-menu-0").is_none());
+    open_more(&mut rig);
+    click(&mut rig, "plugin-card-menu-2");
+    rig.until("the reply from the menu", |cx| messages(cx).iter().any(|m| m.1 == "2 comments"));
 }
 
 #[gpui_kit::test]
