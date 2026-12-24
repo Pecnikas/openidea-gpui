@@ -105,6 +105,7 @@ pub mod javadlg;
 pub mod javaintent;
 pub mod javanav;
 pub mod javarun;
+pub mod jsintent;
 pub mod jsonrust;
 pub mod jsonstructs;
 pub mod jsontypes;

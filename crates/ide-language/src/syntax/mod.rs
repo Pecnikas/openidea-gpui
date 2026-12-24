@@ -14,6 +14,7 @@ mod inheritance;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
+mod javascript_intentions;
 mod kotlin_actual;
 mod kotlin_refactor;
 mod kotlin_replace;
@@ -55,6 +56,7 @@ pub use inheritance::ClassBases;
 pub use java_recursion::JavaRecursion;
 pub use java_strings::JavaString;
 pub use java_to_kotlin::JavaToKotlin;
+pub use javascript_intentions::JavaScriptIntention;
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,

@@ -49,6 +49,10 @@ The Vue, Astro and Angular servers use the selected version too. TypeScript 7 (t
 
 The native TypeScript 7 server and the tsserver-based servers use the same **JavaScript and TypeScript** colour-scheme entries. Module-level functions use **Global function**; local calls use **Function call**. **Predefined function** applies when the server marks a symbol as a standard-library member. TypeScript 7.0.2 can omit that marker on case-insensitive filesystems ([TypeScript fix](https://github.com/microsoft/typescript-go/pull/4654)).
 
+### Intentions
+
+With the caret on the `if` keyword or the condition of an `if` statement that has an `else`, `⌥⏎` / `Alt+Enter` offers **Flip 'if-else'**: it swaps the branches and negates the condition (`a === 1 && !b` becomes `a !== 1 || b`). Comparisons such as `a < b` become `!(a < b)`, because `a >= b` is not the opposite when a value is `NaN` or `undefined`. On a condition joined with `&&` or `||` it offers **Split into 2 'if' statements**, and on a binary operator **Flip** swaps its operands.
+
 ## Setup
 
 ### Installing the servers
