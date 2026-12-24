@@ -1944,12 +1944,15 @@ pub async fn lsp_signature_info(
 ) -> IdeResult<MethodSignature> {
     // The signature of the method at `pos`, for Change Signature.
     let project = host.project(window)?;
-    let python = project.documents.language(doc)?.as_str() == "python";
+    let language = project.documents.language(doc)?;
     let cancel = host.begin_request(request);
-    let result = if python {
-        crate::python_signature::signature_info(host, window, doc, pos, cancel).await
-    } else {
-        project.lsp.change_signature_info(doc, pos, cancel).await
+    let result = match language.as_str() {
+        "python" => crate::python_signature::signature_info(host, window, doc, pos, cancel).await,
+        crate::go_signature::LANGUAGE => tokio::select! {
+            _ = cancel.cancelled() => Err(ide_core::IdeError::cancelled()),
+            info = crate::go_signature::signature_info(host, window, doc, pos) => info,
+        },
+        _ => project.lsp.change_signature_info(doc, pos, cancel).await,
     };
     host.end_request(request);
     result
@@ -1971,12 +1974,14 @@ pub async fn lsp_change_signature(
     let project = host.project(window)?;
     let documents = project.documents.clone();
     let version = blocking(move || documents.version(doc)).await?;
-    let python = project.documents.language(doc)?.as_str() == "python";
+    let language = project.documents.language(doc)?;
     let cancel = host.begin_request(request);
-    let result = if python {
-        crate::python_signature::change_signature(host, window, doc, pos, signature, cancel).await
-    } else {
-        project.lsp.change_signature(doc, pos, signature, delegate, confirmation, cancel).await
+    let result = match language.as_str() {
+        "python" => crate::python_signature::change_signature(host, window, doc, pos, signature, cancel).await,
+        crate::go_signature::LANGUAGE => {
+            crate::go_signature::change_signature(host, window, doc, pos, signature, cancel).await
+        }
+        _ => project.lsp.change_signature(doc, pos, signature, delegate, confirmation, cancel).await,
     };
     host.end_request(request);
     let mut changed = result?;

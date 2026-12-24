@@ -563,7 +563,7 @@ impl CodeActionProvider for Intentions {
         cx.background_spawn(async move {
             let Some((edits, caret)) = introduced(&text, range, &language) else { return Ok(Vec::new()) };
             let edits = edits.into_iter().map(|(r, t)| (r.start, r.end, t)).collect();
-            let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret) };
+            let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret), also: None };
             Ok(vec![lsp_types::CodeAction {
                 title,
                 kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),

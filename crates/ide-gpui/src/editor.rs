@@ -244,6 +244,7 @@ pub struct DocView {
     pub intro: Option<crate::javadlg::IntroduceCard>,
     pub chooser: Option<crate::memberchooser::Chooser>,
     pub(crate) cpp: crate::cppcode::State,
+    pub(crate) fields: Option<crate::fieldchooser::FieldChooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -258,6 +259,7 @@ pub struct DocView {
     pub updates: crate::depupdates::Updates,
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
+    pub csharp_unused: crate::csharpunused::Check,
     pub httpjson: Option<Task<()>>,
     pub workflow_needs: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
@@ -534,6 +536,10 @@ impl DocView {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
+        if provider.is_some() && crate::services::image::PullIntention::applies(&info.path) {
+            let pull = crate::services::image::PullIntention { path: info.path.to_path_buf() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(pull)));
+        }
         if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
             let intentions = crate::intentions::Intentions {
                 backend: backend.clone(),
@@ -545,6 +551,20 @@ impl DocView {
         }
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
+            if !info.read_only {
+                let toggle = crate::cargofeatures::Toggle { view: cx.weak_entity() };
+                let specification = crate::intentions::Intentions {
+                    backend: backend.clone(),
+                    language: crate::langactions::CARGO.to_owned(),
+                    provider: provider.clone(),
+                    view: cx.weak_entity(),
+                };
+                state.update(cx, |state, _| {
+                    let providers = &mut state.lsp_mut().code_action_providers;
+                    providers.push(Rc::new(toggle));
+                    providers.push(Rc::new(specification));
+                });
+            }
         }
         if let Some(provider) = provider.as_ref().filter(|_| crate::pomcomplete::is_pom(&info.path)) {
             provider.pom.set(!info.read_only);
@@ -558,6 +578,9 @@ impl DocView {
         });
         if provider.is_some() && crate::pydantic::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::pydantic::PRODUCER, intel.clone(), cx);
+        }
+        if provider.is_some() && crate::csharpunused::applies(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::csharpunused::PRODUCER, intel.clone(), cx);
         }
         if crate::editorconfig::applies(&info.path) {
             for producer in crate::editorconfig::PRODUCERS {
@@ -647,6 +670,9 @@ impl DocView {
                 if matches!(event, InputEvent::Typed(text) if text.as_str() == "/") {
                     this.document_typed(window, cx);
                 }
+                if matches!(event, InputEvent::Typed(text) if text.as_str() == "#") {
+                    this.hash_typed(window, cx);
+                }
                 if let (InputEvent::CompletionAccepted(data), Some(p)) = (event, &this.provider) {
                     let calls = p.accepted(data.as_ref().and_then(|d| d.as_u64()).map(|n| n as usize), cx);
                     this.call_inside = calls.then(|| this.state.read(cx).cursor());
@@ -687,6 +713,7 @@ impl DocView {
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
+            fields: None,
             blame,
             plugin_marks,
             marker_tip: None,
@@ -737,6 +764,7 @@ impl DocView {
             provider,
             updates: Default::default(),
             pydantic: Default::default(),
+            csharp_unused: Default::default(),
             httpjson: None,
             workflow_needs: None,
             editorconfig: None,
@@ -828,6 +856,7 @@ impl DocView {
         decor::open(&mut this, cx);
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
+        crate::csharpunused::schedule(&mut this, cx);
         crate::httpjson::schedule(&mut this, true, cx);
         crate::workflowneeds::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
@@ -907,6 +936,11 @@ impl DocView {
     /// The quick documentation window: whether it is pinned, and its text.
     pub fn quick_doc(&self) -> Option<(bool, String)> {
         self.quick.text()
+    }
+
+    /// The import statement Quick Documentation offers to copy.
+    pub fn quick_doc_import(&self) -> Option<&str> {
+        self.quick.extra().0
     }
 
     pub fn quick_doc_coloured(&self) -> usize {
@@ -1177,6 +1211,17 @@ impl DocView {
 
     pub(crate) fn say(&self, level: Level, text: String, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+    }
+
+    /// The Python name at the caret, for what is looked up about it.
+    pub(crate) fn asked_python(&self, cx: &App) -> crate::pydoc::Asked {
+        let state = self.state.read(cx);
+        crate::pydoc::Asked {
+            doc: self.doc,
+            path: self.path.clone(),
+            text: state.text().clone(),
+            caret: state.cursor(),
+        }
     }
 
     pub(crate) fn has_provider(&self) -> bool {
@@ -2948,6 +2993,33 @@ impl DocView {
         self.typed = Some(TypedFormat { text, caret, saves, _task: task });
     }
 
+    /// `#` typed in a Ruby string that interpolates starts `#{}` (Smart Keys › Ruby). The braces are a step of their
+    /// own, so one undo leaves the bare `#`.
+    fn hash_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.snippet.is_some() || self.rename_active() || self.language != "ruby" {
+            return;
+        }
+        let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.ruby_interpolation_on_hash;
+        let on = match self.backend.host.project(&self.backend.window) {
+            Ok(project) => project.settings.read_effective(read),
+            Err(_) => self.backend.host.global_settings.read_effective(read),
+        };
+        if !on {
+            return;
+        }
+        let (text, carets) = {
+            let s = self.state.read(cx);
+            let sels = crate::actions::selections(s);
+            if sels.iter().any(|s| s.anchor != s.head) {
+                return;
+            }
+            (s.text().to_string(), sels.iter().map(|s| s.head).collect::<Vec<_>>())
+        };
+        if self.backend.host.syntax().ruby_starts_interpolation(&text, &carets) {
+            self.state.update(cx, |s, cx| s.insert_pair("{", "}", window, cx));
+        }
+    }
+
     fn apply_typed(&mut self, edits: Vec<ide_core::TextEdit>, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_stale_typed(cx);
         let Some(_asked) = self.typed.take() else { return };
@@ -3462,6 +3534,7 @@ impl DocView {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
+        crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
@@ -4377,6 +4450,9 @@ impl Render for DocView {
                     window.defer(cx, move |_, cx| crate::quickdoc::QuickDoc::open_type(view, &provider, &state, cx));
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::lsp::ExternalDocumentation, _, cx| {
+                crate::pydoc::open_external(this, cx);
+            }))
             .on_action(cx.listener(|this, _: &QuickDocumentation, window, cx| {
                 if this.quick.pin_open() {
                     cx.notify();
@@ -4476,7 +4552,7 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.sig.as_ref().is_some_and(|c| c.python) {
+                    if this.sig.as_ref().is_some_and(|c| c.python || c.go) {
                         this.close_python_card(window, cx);
                         cx.stop_propagation();
                     }
@@ -4559,7 +4635,7 @@ impl Render for DocView {
                                 .children(self.java_card_view(cx))
                                 .children(self.move_card_view(cx))
                                 .children(self.chooser_view(cx))
-                                .children(crate::cppcode::chooser_view(self, cx))
+                                .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
@@ -4915,6 +4991,8 @@ pub enum AreaEvent {
     Command(crate::mdcommands::Launch),
     /// A .NET assembly: it opens as its types.
     Assembly(PathBuf),
+    /// A CSV or TSV file too large to edit: it opens as a read-only table.
+    LargeTable(PathBuf),
     /// The host accepted an edit of the document.
     Edited {
         path: PathBuf,
@@ -6284,6 +6362,13 @@ impl EditorArea {
                 self.restored_one(&path, None, cx);
             }
             cx.emit(AreaEvent::Assembly(path));
+            return;
+        }
+        if (activate || restore) && crate::csvpreview::opens(&path) {
+            if restore {
+                self.restored_one(&path, None, cx);
+            }
+            cx.emit(AreaEvent::LargeTable(path));
             return;
         }
         if activate {

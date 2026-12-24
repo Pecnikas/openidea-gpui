@@ -249,6 +249,10 @@ fn native_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             extra.insert("sourceMap".into(), json!([[from, to]]));
         }
     }
+    // The host refuses a target built in a container: nothing debugs there yet.
+    if let Some(toolchain) = rc.extras.params.get("cmakeToolchain") {
+        extra.insert(ide_host::ops::debug::CMAKE_TOOLCHAIN.into(), json!(toolchain));
+    }
     if let Some(spm) = swiftpm {
         extra.insert("swiftpm".into(), spm);
     }
@@ -533,7 +537,11 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
         (Vec::new(), Vec::new(), Vec::<String>::new(), Vec::new());
     let mut i = 0;
     while i < rest.len() {
-        let a = &rest[i];
+        // Go takes a flag with one dash or two.
+        let a = &match rest[i].strip_prefix("--") {
+            Some(name) if !name.is_empty() => format!("-{name}"),
+            _ => rest[i].clone(),
+        };
         i += 1;
         if a == "--" || (test && a == "-args") {
             program_args = rest[i..].to_vec();
@@ -1319,6 +1327,9 @@ mod tests {
             extra(&launch(&config)),
             json!({ "env": [], "__adapterCommand": "/opt/gcc/bin/gdb", "sourceMap": [["/home/me/link", "/data/src"]] })
         );
+        config.extras.params.insert("cmakeToolchain".into(), "Ubuntu".into());
+        assert_eq!(extra(&launch(&config))["__cmakeToolchain"], "Ubuntu");
+        config.extras.params.remove("cmakeToolchain");
         // The same root, or no profile debugger: nothing is added.
         let params = &mut config.extras.params;
         params.insert("cmakeCanonicalSourceRoot".into(), "/home/me/link".into());
@@ -1548,6 +1559,12 @@ mod tests {
         let f = launch_config(&file, "/p").unwrap();
         assert_eq!((&extra(&f)["mode"], &extra(&f)["__goTargets"]), (&json!("test"), &json!(["calc/calc_test.go"])));
         assert_eq!(f.args, ["-test.run", "^TestA$"]);
+
+        let dashes =
+            rc("go", "go", &["test", "--race", "--run", "^TestA$", "./calc", "--args", "--port"], Some("delve"));
+        let d = launch(&dashes);
+        assert_eq!((&extra(&d)["__goToolArgs"], &extra(&d)["__goTargets"]), (&json!(["-race"]), &json!(["./calc"])));
+        assert_eq!(d.args, ["-test.run", "^TestA$", "--port"]);
     }
 
     #[test]

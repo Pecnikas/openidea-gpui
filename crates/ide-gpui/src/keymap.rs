@@ -5,8 +5,8 @@
 
 use crate::actions::*;
 use crate::debug::{
-    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, ShowExecutionPoint,
-    StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
+    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, SetNextStatement,
+    ShowExecutionPoint, StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
 use crate::fileusages::FindUsagesInFile;
 use crate::find::{FindInFile, ReplaceInFile};
@@ -113,7 +113,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
-        KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer")),
+        KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitTree")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
         KeyBinding::new("ctrl-alt-enter", crate::git::CommitAndPush, Some("CommitTree")),
@@ -175,13 +175,26 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbConsole")),
+        KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbConsole")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("alt-insert", crate::db::AddRow, Some("DbGrid")),
+        KeyBinding::new("cmd-n", crate::db::AddRow, Some("DbGrid")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-d", crate::db::DuplicateRows, Some("DbGrid")),
+        KeyBinding::new("cmd-d", crate::db::DuplicateRows, Some("DbGrid")),
+        KeyBinding::new("ctrl-enter", crate::db::SubmitChanges, Some("DbTable")),
+        KeyBinding::new("cmd-enter", crate::db::SubmitChanges, Some("DbTable")),
+        KeyBinding::new("ctrl-alt-shift-c", CopyReference, Some("DbGrid")),
+        KeyBinding::new("cmd-alt-shift-c", CopyReference, Some("DbGrid")),
+        #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-y", crate::db::DeleteRows, Some("DbGrid")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-delete", crate::db::DeleteRows, Some("DbGrid")),
         KeyBinding::new("delete", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("cmd-backspace", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("alt-enter", crate::db::ExpandColumnList, Some("DbConsole")),
-        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer")),
+        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
@@ -198,6 +211,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
         KeyBinding::new("tab", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
         KeyBinding::new("escape", crate::agent::CompletionCancel, Some("AgentCompletion > Input")),
+        KeyBinding::new("tab", crate::agent::AcceptSuggestion, Some("AgentComposer && suggesting > Input")),
         KeyBinding::new("up", crate::agent::RecallPrevious, Some("AgentComposer && recalling > Input")),
         KeyBinding::new("down", crate::agent::RecallNext, Some("AgentComposer && recalling > Input")),
         // agents.cycleEffort, agents.focusInput
@@ -231,6 +245,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f1", QuickDocumentation, ed),
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("ctrl-shift-p", crate::lsp::ExpressionTypeInfo, ed),
+        KeyBinding::new("shift-f1", crate::lsp::ExternalDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // python.console.executeSelection
@@ -762,6 +777,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
         a::<crate::lsp::ExpressionTypeInfo>("View", "code.expressionTypeInfo", "Expression Type Info"),
+        a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<crate::tokeninfo::InspectSemanticToken>("View", "view.inspectSemanticToken", "Inspect Semantic Token"),
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
@@ -789,6 +805,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "notebook.runCellAndSelectBelow",
             "Run Cell and Select Below",
         ),
+        a::<crate::notebook::RunAboveCells>("Code", "notebook.runAboveCells", "Run Above Cells"),
+        a::<crate::notebook::RunCellAndBelow>("Code", "notebook.runCellAndBelow", "Run Cell and Below"),
+        a::<crate::notebook::SplitCell>("Code", "notebook.splitCell", "Split Cell"),
+        a::<crate::notebook::MergeCellAbove>("Code", "notebook.mergeCellAbove", "Merge Cell Above"),
+        a::<crate::notebook::MergeCellBelow>("Code", "notebook.mergeCellBelow", "Merge Cell Below"),
         a::<GenerateCode>("Code", "code.generate", "Generate\u{2026}"),
         a::<crate::kmpactuals::GenerateMissingActuals>(
             "Code",
@@ -882,6 +903,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<PasteFromHistory>("Code", "code.pasteFromHistory", "Paste from History\u{2026}"),
         a::<crate::jsonstructs::PasteJsonAsStructs>("Code", "rust.pasteJsonAsStructs", "Paste JSON as Structs"),
         a::<crate::gojson::JsonToGoStruct>("Code", "go.jsonToStruct", "JSON to Go Struct\u{2026}"),
+        a::<crate::goplayground::OpenInGoPlayground>("Code", "go.openInPlayground", "Open in Go Playground\u{2026}"),
         a::<AddNextOccurrence>("Code", "code.addCaretNextOccurrence", "Add Selection for Next Occurrence"),
         a::<SelectAllOccurrences>("Code", "code.selectAllOccurrences", "Select All Occurrences"),
         a::<UnselectOccurrence>("Code", "code.unselectOccurrence", "Unselect Occurrence"),
@@ -994,11 +1016,13 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<StepOut>("Debugger", "debug.stepOut", "Step Out"),
         a::<Resume>("Debugger", "debug.resume", "Resume Program"),
         a::<RunToCursor>("Debugger", "debug.runToCursor", "Run to Cursor"),
+        a::<SetNextStatement>("Debugger", "debug.setNextStatement", "Set Next Statement"),
         a::<ViewBreakpoints>("Debugger", "debug.viewBreakpoints", "View Breakpoints\u{2026}"),
         a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
         a::<crate::debug::AddInlineWatch>("Debugger", "debug.addInlineWatch", "Add Inline Watch"),
         a::<crate::debug::MarkObject>("Debugger", "debug.markObject", "Mark Object"),
+        a::<crate::debug::PinToTop>("Debugger", "debug.pinToTop", "Pin to Top"),
         a::<MoveWatchUp>("Debugger", "debug.moveWatchUp", "Move Watch Up"),
         a::<MoveWatchDown>("Debugger", "debug.moveWatchDown", "Move Watch Down"),
         a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),
@@ -1012,8 +1036,17 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<GitPull>("Version Control", "vcs.update", "Update Project\u{2026}"),
         a::<GitPush>("Version Control", "vcs.push", "Push\u{2026}"),
         a::<RecentChanges>("Version Control", "localHistory.recentChanges", "Recent Changes"),
+        a::<crate::agent::ExportConversation>(
+            "Tools",
+            "agents.exportMarkdown",
+            "Export Conversation as Markdown\u{2026}",
+        ),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
+        a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Stop Query"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),
+        a::<crate::db::AddRow>("Tools", "db.addRow", "Add Row"),
+        a::<crate::db::DuplicateRows>("Tools", "db.duplicateRows", "Duplicate Row"),
+        a::<crate::db::SubmitChanges>("Tools", "db.submitChanges", "Submit"),
         a::<crate::db::DeleteRows>("Tools", "db.deleteRows", "Delete Rows"),
         a::<crate::db::GoToRelatedRows>("Tools", "db.goToRelatedRows", "Go to Related Rows"),
         a::<crate::db::EditFilterCriteria>("Tools", "db.editFilterCriteria", "Edit Filter Criteria"),

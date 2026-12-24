@@ -47,6 +47,7 @@ mod inline;
 mod jvm;
 mod marks;
 mod memory;
+mod pins;
 mod snapshot;
 mod streams;
 mod typesource;
@@ -92,6 +93,7 @@ actions!(
         PauseDebug,
         StopDebug,
         RunToCursor,
+        SetNextStatement,
         RerunDebug,
         ViewBreakpoints,
         ShowExecutionPoint,
@@ -100,6 +102,7 @@ actions!(
         MoveWatchUp,
         MoveWatchDown,
         MarkObject,
+        PinToTop,
         ReloadChangedClasses
     ]
 );
@@ -241,10 +244,21 @@ fn node_in<'a>(nodes: &'a [Node], path: &[usize]) -> Option<&'a Node> {
     if rest.is_empty() { Some(node) } else { node_in(node.children.as_deref()?, rest) }
 }
 
-/// The visible rows of a lazy tree: path, depth and node.
-pub fn flatten(nodes: &[Node]) -> Vec<(Vec<usize>, usize, &Node)> {
-    fn walk<'a>(nodes: &'a [Node], path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, usize, &'a Node)>) {
-        for (i, node) in nodes.iter().enumerate() {
+/// The visible rows of a lazy tree: path, depth and node. The fields in `pins` come first in their object.
+pub fn flatten<'a>(nodes: &'a [Node], pins: &pins::Pins) -> Vec<(Vec<usize>, usize, &'a Node)> {
+    type Names = std::collections::BTreeSet<String>;
+    fn walk<'a>(
+        nodes: &'a [Node],
+        first: Option<&Names>,
+        pins: &pins::Pins,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, usize, &'a Node)>,
+    ) {
+        let mut order: Vec<(usize, &Node)> = nodes.iter().enumerate().collect();
+        if let Some(first) = first {
+            order.sort_by_key(|(_, n)| !first.contains(&n.name));
+        }
+        for (i, node) in order {
             if out.len() >= MAX_ROWS {
                 return;
             }
@@ -253,13 +267,14 @@ pub fn flatten(nodes: &[Node]) -> Vec<(Vec<usize>, usize, &Node)> {
             if node.open
                 && let Some(children) = &node.children
             {
-                walk(children, path, out);
+                let first = if path.len() > 1 { pins::pinned(pins, node) } else { None };
+                walk(children, first, pins, path, out);
             }
             path.pop();
         }
     }
     let mut out = Vec::new();
-    walk(nodes, &mut Vec::new(), &mut out);
+    walk(nodes, None, pins, &mut Vec::new(), &mut out);
     out
 }
 
@@ -508,6 +523,8 @@ pub struct Debugger {
     attach_history: Vec<String>,
     /// The Goroutines tab's filter text and Show user code only.
     goroutine_filter: (String, bool),
+    /// The Thread Dump tab's filter text and Merge identical stack traces.
+    dump_filter: (String, bool),
     /// The values of the inline watches at the current stop.
     inline: inline::Values,
     _events: [Subscription; 2],
@@ -569,6 +586,8 @@ const MARK_OBJECT: usize = 31;
 const ADD_INLINE: usize = 32;
 const EDIT_INLINE: usize = 33;
 const REMOVE_INLINE: usize = 34;
+const SET_NEXT: usize = 35;
+const PIN: usize = 36;
 const TARGET: usize = 100;
 
 /// How many of the first scopes hold the frame's own variables, opened at a stop and shown at the line ends: the
@@ -597,6 +616,7 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
             Row::Sep,
             step(RUN_TO, "Run to Cursor"),
             step(FORCE_RUN_TO, "Force Run to Cursor"),
+            on(SET_NEXT, "Set Next Statement").when(movable && caps.goto_targets),
             Row::Sep,
             on(EXEC_POINT, "Show Execution Point"),
             Row::Sep,
@@ -733,6 +753,7 @@ impl Debugger {
             shown_tab: DebugTab::Threads,
             attach_history: Vec::new(),
             goroutine_filter: (String::new(), false),
+            dump_filter: (String::new(), false),
             _events: [events, inline_events],
         }
     }
@@ -929,7 +950,7 @@ impl Debugger {
     /// The variables tree as `(depth, name, value)` rows.
     pub fn variable_rows(&self) -> Vec<(usize, String, String)> {
         self.current().map_or_else(Vec::new, |s| {
-            flatten(&s.scopes).into_iter().map(|(_, d, n)| (d, n.name.clone(), s.labelled(n))).collect()
+            flatten(&s.scopes, self.pins()).into_iter().map(|(_, d, n)| (d, n.name.clone(), s.labelled(n))).collect()
         })
     }
 
@@ -1457,7 +1478,7 @@ impl Debugger {
 
     pub fn eval_rows(&self) -> Vec<(Vec<usize>, usize, String, String, bool, bool)> {
         self.eval.as_ref().map_or_else(Vec::new, |n| {
-            flatten(std::slice::from_ref(n))
+            flatten(std::slice::from_ref(n), &Default::default())
                 .into_iter()
                 .map(|(p, d, n)| {
                     let value = self.current().map_or_else(|| n.value.clone(), |s| s.labelled(n));
@@ -1896,6 +1917,32 @@ impl Debugger {
         );
     }
 
+    /// Set Next Statement: the program continues from the caret's line, without running the code in between.
+    pub fn set_next_statement(&mut self, cx: &mut Context<Self>) {
+        let (Some((id, thread)), Some((path, line))) = (self.stopped(), self.cursor_line(cx)) else { return };
+        if !self.caps().goto_targets {
+            let text = crate::locale::text("The debugger of this program cannot set the next statement.");
+            return self.tell(Level::Info, text.to_string(), cx);
+        }
+        // The adapter moves the thread's top frame and doesn't compare its file with the caret's. A thread that didn't
+        // report the stop may be blocked in native code: it would take the jump later.
+        let here = self.current().is_some_and(|s| {
+            let reported = s.stopped.as_ref().is_some_and(|(t, ..)| *t == thread);
+            let top = s.frames.first().and_then(|f| f.path.as_ref());
+            reported && s.frame == 0 && top.is_some_and(|p| p.0 == path)
+        });
+        if !here {
+            let text = crate::locale::text(
+                "Select the thread that stopped and its top frame, and put the caret in the function shown there.",
+            );
+            return self.tell(Level::Info, text.to_string(), cx);
+        }
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_set_next_statement(&host, id, thread, path, line).await
+        });
+        self.report(task, cx);
+    }
+
     /// What the active session can do in place of what the host says, for tests of sessions without an adapter.
     #[doc(hidden)]
     pub fn set_test_caps(&mut self, caps: DebugCapabilities) {
@@ -2303,6 +2350,7 @@ impl Debugger {
             SMART_INTO => self.smart_step_into(cx),
             RUN_TO => self.run_to(false, cx),
             FORCE_RUN_TO => self.run_to(true, cx),
+            SET_NEXT => self.set_next_statement(cx),
             EXEC_POINT => self.show_execution_point(cx),
             RESET_FRAME => self.reset_frame(cx),
             THREAD_DUMP => self.thread_dump(cx),
@@ -2349,6 +2397,11 @@ impl Debugger {
                 }
             }
             JUMP_SOURCE => self.show_execution_point(cx),
+            PIN => {
+                if let Some((_, DbgMenu::Variable(path))) = menu {
+                    self.toggle_pin(&path, cx);
+                }
+            }
             STEP_OVER_INSTRUCTION => self.step_instruction(StepKind::Over, cx),
             STEP_INTO_INSTRUCTION => self.step_instruction(StepKind::Into, cx),
             SHOW_MEMORY => {
@@ -3397,6 +3450,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(live && !stopped, PauseDebug, |d, cx| d.pause(cx));
     on!(can_stop, StopDebug, |d, cx| d.stop(cx));
     on!(movable && editor, RunToCursor, |d, cx| d.run_to_cursor(cx));
+    on!(movable && editor, SetNextStatement, |d, cx| d.set_next_statement(cx));
     on!(live, ReloadChangedClasses, |d, cx| d.reload_changed_classes(cx));
     on!(rerunnable, RerunDebug, |d, cx| d.rerun(cx));
     root = root.on_action(cx.listener({
@@ -3625,6 +3679,10 @@ impl LineDecorationProvider for Gutter {
                 return put(&mut out, m.row as usize, icon, color);
             }
             let (icon, color) = match m.kind {
+                crate::decor::MarkKind::Feature { on: true, .. } => {
+                    (crate::icons::GUTTER_CHECKBOX_ON, theme::palette(cx).fg_icon)
+                }
+                crate::decor::MarkKind::Feature { .. } => (crate::icons::GUTTER_CHECKBOX, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Color(color, _) => (crate::icons::GUTTER_COLOR, color),
                 crate::decor::MarkKind::Run(_) => self.marks.run_look(m.row, cx),
                 crate::decor::MarkKind::Implemented(_) => {
@@ -3695,7 +3753,7 @@ pub fn install_gutter(
     state.create_line_decorations_collection(provider, cx);
 }
 
-/// The popup of a gutter right click: condition, hit count, log message, enable and remove.
+/// The popup of a gutter right click: condition, hit count, log message, description, enable and remove.
 pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u32, window: &mut Window, cx: &mut App) {
     if !breakpoints.read(cx).in_file(&path).iter().any(|b| b.line == line) {
         breakpoints.update(cx, |b, cx| b.toggle(&path, line, cx));
@@ -3708,9 +3766,10 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
     let condition = field(&bp.condition, "Condition, e.g. i == 3", window, cx);
     let hits = field(&bp.hit_condition, "Hit count, e.g. 5", window, cx);
     let log = field(&bp.log_message, "Log message instead of stopping", window, cx);
+    let note = field(&bp.description, "Shown in the Breakpoints dialog", window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let (save, toggle, remove) = (
-            (breakpoints.clone(), path.clone(), [condition.clone(), hits.clone(), log.clone()]),
+            (breakpoints.clone(), path.clone(), [condition.clone(), hits.clone(), log.clone(), note.clone()]),
             (breakpoints.clone(), path.clone()),
             (breakpoints.clone(), path.clone()),
         );
@@ -3732,7 +3791,8 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
                     .gap_2()
                     .child(row("Condition", &condition))
                     .child(row("Hit count", &hits))
-                    .child(row("Log message", &log)),
+                    .child(row("Log message", &log))
+                    .child(row("Description", &note)),
             )
             .footer(
                 DialogFooter::new()
@@ -3747,7 +3807,7 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
                         },
                     ))
                     .child(Button::new("bp-save").primary().label("Save").on_click(move |_, window, cx| {
-                        let [c, h, l] = save.2.each_ref().map(|s| {
+                        let [c, h, l, d] = save.2.each_ref().map(|s| {
                             Some(s.read(cx).value().to_string()).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
                         });
                         save.0.update(cx, |b, cx| {
@@ -3758,6 +3818,7 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
                                     bp.condition = c;
                                     bp.hit_condition = h;
                                     bp.log_message = l;
+                                    bp.description = d;
                                 },
                                 cx,
                             )
@@ -3796,6 +3857,7 @@ pub struct DebugPanel {
     /// The console line under the pointer and its logger classes that the project has.
     classes: (String, Vec<Link>),
     goroutine_query: Entity<InputState>,
+    dump_query: Entity<InputState>,
     show_all: bool,
     threads_open: bool,
     editing: Option<(usize, Entity<InputState>)>,
@@ -3852,6 +3914,7 @@ impl DebugPanel {
         let memory_field =
             cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
         let goroutine_query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter goroutines"));
+        let dump_query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Filter threads")));
         let memory_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter classes"));
         let snapshot_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter snapshot classes"));
         let subscriptions = vec![
@@ -3863,6 +3926,12 @@ impl DebugPanel {
             cx.subscribe(&memory_filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
+                }
+            }),
+            cx.subscribe(&dump_query, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.debugger.update(cx, |d, cx| d.set_dump_filter(text, cx));
                 }
             }),
             cx.subscribe(&goroutine_query, |this, input, event: &InputEvent, cx| {
@@ -3912,6 +3981,7 @@ impl DebugPanel {
             memory_field,
             classes: Default::default(),
             goroutine_query,
+            dump_query,
             show_all: false,
             threads_open: false,
             editing: None,
@@ -4386,6 +4456,11 @@ impl Render for DebugPanel {
                     .collect();
             }
             rows.extend(d.mark_rows(&which).into_iter().flatten());
+            if let DbgMenu::Variable(path) = &which
+                && let Some(pinned) = d.is_pinned(path)
+            {
+                rows.extend([Row::Sep, Row::item(PIN, if pinned { "Unpin" } else { "Pin to Top" })]);
+            }
             if matches!(which, DbgMenu::More | DbgMenu::Frame(_)) && caps.stream_trace {
                 rows.push(Row::item(TRACE_CHAIN, "Trace Current Stream Chain…").when(d.can_trace()));
             }
@@ -4771,7 +4846,7 @@ impl Render for DebugPanel {
         let selected_var = self.debugger.read(cx).selected_var().map(<[usize]>::to_vec);
         let var_rows = variables.into_iter().enumerate().map(|(i, row)| {
             let debugger = self.debugger.clone();
-            let VarRow { path, depth, name, value, mark, type_name, expandable, open } = row;
+            let VarRow { path, depth, name, value, mark, type_name, expandable, open, pinned } = row;
             let selected = selected_var.as_ref() == Some(&path);
             div()
                 .id(("dbg-var", i))
@@ -4790,6 +4865,13 @@ impl Render for DebugPanel {
                 } else {
                     "\u{25b8}"
                 }))
+                .when(pinned, |d| {
+                    d.child(div().debug_selector(move || format!("dbg-var-pin-{i}")).flex_none().child(icons::icon(
+                        "pin",
+                        px(14.),
+                        cx,
+                    )))
+                })
                 .child(div().child(name))
                 .children(mark.map(|mark| {
                     div()
@@ -5165,6 +5247,9 @@ impl Render for DebugPanel {
                 this.debugger.update(cx, |d, cx| d.move_selected_watch(-1, cx))
             }))
             .on_action(cx.listener(|this, _: &MarkObject, _, cx| this.debugger.update(cx, |d, cx| d.mark_selected(cx))))
+            .on_action(
+                cx.listener(|this, _: &PinToTop, _, cx| this.debugger.update(cx, |d, cx| d.toggle_selected_pin(cx))),
+            )
             .on_action(cx.listener(|this, _: &MoveWatchDown, _, cx| {
                 this.debugger.update(cx, |d, cx| d.move_selected_watch(1, cx))
             }))
@@ -5192,15 +5277,18 @@ pub struct VarRow {
     pub type_name: Option<String>,
     pub expandable: bool,
     pub open: bool,
+    /// Pin to Top put it first in its object.
+    pub pinned: bool,
 }
 
 impl Debugger {
     /// The variables tree rows with what the panel needs to expand them.
     pub fn current_rows(&self) -> Vec<VarRow> {
         self.current().map_or_else(Vec::new, |s| {
-            flatten(&s.scopes)
+            flatten(&s.scopes, self.pins())
                 .into_iter()
                 .map(|(path, depth, n)| VarRow {
+                    pinned: self.is_pinned(&path) == Some(true),
                     path,
                     depth,
                     name: n.name.clone(),
@@ -5427,7 +5515,7 @@ mod tests {
     #[test]
     fn more_menu_disables_what_the_adapter_or_the_state_cannot_do() {
         let none = DebugCapabilities::default();
-        let all = DebugCapabilities { restart_frame: true, jvm_memory: true, ..Default::default() };
+        let all = DebugCapabilities { restart_frame: true, jvm_memory: true, goto_targets: true, ..Default::default() };
         let get = |rows: &[Row], l: &str| enabled(rows).into_iter().find(|(n, _)| n == l).map(|(_, e)| e);
         let running = menu_rows(&DbgMenu::More, false, false, &all);
         assert_eq!(get(&running, "Force Step Over"), Some(false));
@@ -5435,6 +5523,8 @@ mod tests {
         let paused = menu_rows(&DbgMenu::More, true, false, &none);
         assert_eq!(get(&paused, "Smart Step Into"), Some(true));
         assert_eq!(get(&paused, "Reset Frame"), Some(false));
+        assert_eq!(get(&paused, "Set Next Statement"), Some(false));
+        assert_eq!(get(&menu_rows(&DbgMenu::More, true, false, &all), "Set Next Statement"), Some(true));
         assert_eq!(get(&paused, "Dump Threads"), Some(false));
         let core = DebugCapabilities { core_dump: true, instruction_stepping: true, ..Default::default() };
         let core = menu_rows(&DbgMenu::More, true, false, &core);
@@ -5516,7 +5606,9 @@ mod tests {
         let mut root = leaf("a");
         root.children = Some(vec![leaf("b"), leaf("c")]);
         let mut tree = vec![root, leaf("d")];
-        let names = |t: &[Node]| flatten(t).into_iter().map(|(p, d, n)| (p, d, n.name.clone())).collect::<Vec<_>>();
+        let names = |t: &[Node]| {
+            flatten(t, &Default::default()).into_iter().map(|(p, d, n)| (p, d, n.name.clone())).collect::<Vec<_>>()
+        };
         assert_eq!(names(&tree), [(vec![0], 0, "a".into()), (vec![1], 0, "d".into())]);
         node_at(&mut tree, &[0]).unwrap().open = true;
         assert_eq!(names(&tree)[2], (vec![0, 1], 1, "c".into()));

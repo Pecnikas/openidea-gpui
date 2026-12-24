@@ -235,6 +235,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
                 crate::jsonstructs::open(this, view, Box::new(lang), window, cx);
             }
         });
+        let go = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "go");
+        on!(go, crate::goplayground::OpenInGoPlayground, |this, window, cx| {
+            if let Some(view) = this.active_editor(cx) {
+                let snippet = crate::goplayground::snippet_of(view.read(cx), cx);
+                crate::goplayground::share(&this.backend().clone(), snippet, &this.overlay().clone(), window, cx);
+            }
+        });
     }
     let markup = ws.active_editor(cx).is_some_and(|v| {
         let v = v.read(cx);
@@ -273,6 +280,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::agent::AgentSettings, |this, window, cx| {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
+    });
+    on!(ws.agent_panel().read(cx).selected_task().is_some(), crate::agent::ExportConversation, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| {
+            if let Some(task) = a.selected_task().map(|t| t.id.clone()) {
+                a.export_markdown(&task, cx)
+            }
+        })
     });
     on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
     on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
@@ -377,6 +391,11 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::recorder::NameLastMacro, |this, window, cx| this.name_macro(window, cx));
     root = root
         .on_action(cx.listener(|this, a: &crate::recorder::NamedMacro, window, cx| this.named_macro(a, window, cx)))
+        .on_action(
+            cx.listener(|this, image: &crate::services::image::PullImage, window, cx| {
+                this.pull_image(image, window, cx)
+            }),
+        )
         .on_action(cx.listener(|this, a: &crate::quicklists::ShowQuickList, window, cx| {
             this.show_quick_list(&a.id, window, cx)
         }));
@@ -561,7 +580,20 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         on!(bar.can_recompile(), crate::unity::RecompileUnityScripts, |this, _, cx| {
             this.unity().clone().update(cx, |u, cx| u.recompile(cx))
         });
-        on!(bar.is_unity(), crate::unitymodel::ShowUnityProjectModel, |this, _, cx| {
+        let (tests, filtered, console) = (bar.can_test(), !bar.test_filter().is_empty(), bar.trusted());
+        let unity = bar.is_unity();
+        on!(tests, crate::unity::RunUnityEditModeTests, |this, _, cx| {
+            crate::unity::run_tests(this, ide_core::event::UnityTestMode::EditMode, cx)
+        });
+        on!(tests, crate::unity::RunUnityPlayModeTests, |this, _, cx| {
+            crate::unity::run_tests(this, ide_core::event::UnityTestMode::PlayMode, cx)
+        });
+        on!(unity, crate::unity::FilterUnityTests, |this, window, cx| crate::unity::filter_tests(this, window, cx));
+        on!(filtered, crate::unity::ClearUnityTestFilter, |this, _, cx| {
+            this.unity().clone().update(cx, |u, cx| u.set_test_filter("", cx))
+        });
+        on!(console, crate::unity::ShowUnityConsole, |this, _, cx| crate::unity::show_console(this, cx));
+        on!(unity, crate::unitymodel::ShowUnityProjectModel, |this, _, cx| {
             crate::unitymodel::show(this, cx);
         });
         on!(package, AddUnityPackage, |this, _, cx| this.unity().clone().update(cx, |u, cx| u.add_package(cx)));
@@ -985,6 +1017,7 @@ fn tools() -> Vec<MenuItem> {
             .checked(crate::rainbow::look().guides),
         MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
             .checked(crate::rainbow::look().separators),
+        MenuItem::action("External Documentation", crate::lsp::ExternalDocumentation),
         MenuItem::action("Show Macro Expansion", crate::lsp::ShowMacroExpansion),
         MenuItem::action("Expression Type Info", crate::lsp::ExpressionTypeInfo),
         MenuItem::action("Inspect Semantic Token", crate::tokeninfo::InspectSemanticToken),
@@ -1002,8 +1035,8 @@ fn tools() -> Vec<MenuItem> {
 /// Items of the Debug menu; the debugger fills it.
 pub fn debug_items() -> Vec<MenuItem> {
     use crate::debug::{
-        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, StartDebug, StepInto, StepOut,
-        StepOver, StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ToggleMethodBreakpoint, ViewBreakpoints,
+        AttachToProcess, PauseDebug, ReloadChangedClasses, Resume, RunToCursor, SetNextStatement, StartDebug, StepInto,
+        StepOut, StepOver, StopDebug, ToggleBreakpoint, ToggleFieldWatchpoint, ToggleMethodBreakpoint, ViewBreakpoints,
     };
     vec![
         MenuItem::action("Debug", StartDebug),
@@ -1015,6 +1048,7 @@ pub fn debug_items() -> Vec<MenuItem> {
         MenuItem::action("Step Into", StepInto),
         MenuItem::action("Step Out", StepOut),
         MenuItem::action("Run to Cursor", RunToCursor),
+        MenuItem::action("Set Next Statement", SetNextStatement),
         MenuItem::action("Stop Debugging", StopDebug),
         MenuItem::action("Reload Changed Classes", ReloadChangedClasses),
         MenuItem::separator(),
@@ -1162,6 +1196,12 @@ pub fn menus() -> Vec<Menu> {
                     MenuItem::action("Step One Frame in Unity", StepInUnity),
                     MenuItem::action("Refresh Unity Assets", RefreshUnityAssets),
                     MenuItem::action("Recompile Scripts", crate::unity::RecompileUnityScripts),
+                    MenuItem::separator(),
+                    MenuItem::action("Run Unity EditMode Tests", crate::unity::RunUnityEditModeTests),
+                    MenuItem::action("Run Unity PlayMode Tests", crate::unity::RunUnityPlayModeTests),
+                    MenuItem::action("Filter Unity Tests\u{2026}", crate::unity::FilterUnityTests),
+                    MenuItem::action("Clear Unity Test Filter", crate::unity::ClearUnityTestFilter),
+                    MenuItem::action("Unity Console", crate::unity::ShowUnityConsole),
                     MenuItem::separator(),
                     MenuItem::action("Show Unity Project Model", crate::unitymodel::ShowUnityProjectModel),
                     MenuItem::action("Add or Update OpenIDEA Package", AddUnityPackage),
@@ -1391,6 +1431,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Fill Missing Arguments", crate::kotlinfill::FillMissingArguments),
                 MenuItem::action("Fill All Arguments", crate::kotlinfill::FillAllArguments),
                 MenuItem::action("JSON to Go Struct\u{2026}", crate::gojson::JsonToGoStruct),
+                MenuItem::action("Open in Go Playground\u{2026}", crate::goplayground::OpenInGoPlayground),
                 MenuItem::separator(),
                 MenuItem::action("Convert Java File to Kotlin File", crate::lsp::ConvertJavaToKotlin),
                 MenuItem::action("Generate TypeScript Client\u{2026}", crate::tsclient::GenerateTypeScriptClient),

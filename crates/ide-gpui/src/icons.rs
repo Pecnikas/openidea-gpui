@@ -79,6 +79,9 @@ pub const GUTTER_STUB: &str = "ui-icons/expui/general/autoscrollToSource.svg";
 pub const GUTTER_ENDPOINT: &str = "ui-icons/openidea/gutter/endpoint.svg";
 /// A colour of a style sheet, in that colour.
 pub const GUTTER_COLOR: &str = "ui-icons/openidea/color.svg";
+/// The checkbox of a Cargo feature.
+pub const GUTTER_CHECKBOX: &str = "ui-icons/expui/diff/gutterCheckBox.svg";
+pub const GUTTER_CHECKBOX_ON: &str = "ui-icons/expui/diff/gutterCheckBoxSelected.svg";
 pub const GUTTER_BREAKPOINT: &str = "ui-icons/expui/breakpoints/breakpoint.svg";
 pub const GUTTER_BULB: &str = "ui-icons/expui/codeInsight/intentionBulb.svg";
 /// The execution point of the languages CLion, RustRover and Rider debug.

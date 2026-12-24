@@ -263,6 +263,18 @@ impl Results {
         passed.then_some(Status::Passed)
     }
 
+    /// The last result of the Minitest tests whose `Class#method` name `names` matches. Other files have groups of
+    /// the same name, so a result located in another file than `file` is not theirs.
+    pub fn minitest_state(&self, names: &Regex, file: &Path) -> Option<Status> {
+        self.state_where(|path| {
+            crate::minitest::covers(names, path)
+                && self
+                    .find(path)
+                    .and_then(|i| self.nodes[i].location.as_ref())
+                    .is_none_or(|at| file.ends_with(&at.path) || Path::new(&at.path).ends_with(file))
+        })
+    }
+
     pub fn failed_paths(&self) -> Vec<Vec<String>> {
         self.nodes
             .iter()
@@ -388,16 +400,31 @@ static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// Status, duration, stress iteration, counter, binary id, test name. The status of a last attempt that failed is
+/// worded as that of one about to be retried; only its counter has digits (`(3/8)`, not `(───)`).
 static NEXTEST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^\s*(PASS|FAIL|SKIP|SIGSEGV|SIGABRT|SIGBUS|SIGILL|TIMEOUT|LEAK)\s+\[\s*([\d.]+s)\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(.+)$",
-    )
+    Regex::new(concat!(
+        r"^\s*(TRY \d+ [A-Z+]+(?: \d+)?|SKIP|PASS|LEAK|TIMEOUT-PASS|SLOW(?: \+ LEAK|\+TMPASS)?|FLAKY \d+/\d+",
+        r"|FAIL(?: \+ LEAK)?|LEAK-FAIL|XFAIL|TIMEOUT|SIG[A-Z\d]+|ABORT(?: SIG \d+)?|FLKY-FL \d+/\d+)",
+        r"\s+\[\s*([\d.]+s)?\]\s+(?:\[\s*\d+(?:/\d+)?\]\s+)?(?:\(([^)]*)\)\s+)?(\S+)\s+(.+)$"
+    ))
     .unwrap()
 });
-/// nextest's last line: `Summary [   0.032s] 9 tests run: 8 passed, 1 failed, 1 skipped`.
+static NEXTEST_PASSED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:(?:TRY \d+ )?PASS|LEAK|TIMEOUT-PASS|SLOW.*|FLAKY.*)$").unwrap());
+/// Follows the `TRY 2 PASS` of a test with `flaky-result = "fail"`.
+static NEXTEST_FLAKY_FAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*- test configured to fail if flaky$").unwrap());
+/// Lines about a test still running, or a setup script: no result, and no output of a failure either.
+static NEXTEST_NOTICE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:TRY \d+ SLOW|SLOW|TERMINATING|SETUP [A-Z]+)\s+\[").unwrap());
+/// nextest's last line: `Summary [   0.032s] 9 tests run: 8 passed, 1 failed, 1 skipped`, `3/8 tests run` after a
+/// failure that stopped the run; a stress run counts iterations instead.
 static NEXTEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+ tests? run: (\d+) passed(?:.*?(\d+) failed)?").unwrap()
+    Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+(?:/\d+)? (?:tests? run: (.+)|stress run .+)$").unwrap()
 });
+static NEXTEST_COUNT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|exec failed|timed out)\b").unwrap());
 pub(crate) static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
 
 /// `cargo test` (libtest) and `cargo nextest` output, line by line.
@@ -410,6 +437,8 @@ pub struct CargoParser {
     totals: (u32, u32, u32, f64),
     /// nextest printed its summary: the failures it repeats after it have no output of their own.
     summarised: bool,
+    /// The test of nextest's last result line.
+    reported: Option<Vec<String>>,
 }
 
 impl CargoParser {
@@ -479,26 +508,35 @@ impl CargoParser {
             self.bench = Some(m[1].to_owned());
         } else if let Some(m) = NEXTEST.captures(line) {
             let status = match &m[1] {
-                "PASS" => Status::Passed,
                 "SKIP" => Status::Skipped,
+                passed if NEXTEST_PASSED.is_match(passed) => Status::Passed,
                 _ => Status::Failed,
             };
+            let counted = m.get(3).is_some_and(|c| c.as_str().contains(|c: char| c.is_ascii_digit()));
+            let will_retry = m[1].starts_with("TRY") && status == Status::Failed && !self.summarised && !counted;
             let path: Vec<String> =
-                std::iter::once(m[3].to_owned()).chain(m[4].split("::").map(str::to_owned)).collect();
+                std::iter::once(m[4].to_owned()).chain(m[5].split("::").map(str::to_owned)).collect();
             // The captured output nextest prints for a failure follows its FAIL line.
             self.failure = (status == Status::Failed && !self.summarised).then(|| path.clone());
-            out.push(Event::Result { path, status, ms: seconds(&m[2]) });
+            self.reported = Some(path.clone());
+            if !will_retry {
+                out.push(Event::Result { path, status, ms: m.get(2).and_then(|d| seconds(d.as_str())) });
+            }
+        } else if NEXTEST_NOTICE.is_match(line) {
+            self.failure = None;
+        } else if let Some(path) = self.reported.clone().filter(|_| NEXTEST_FLAKY_FAIL.is_match(line)) {
+            out.push(Event::Result { path, status: Status::Failed, ms: None });
         } else if let Some(m) = NEXTEST_SUMMARY.captures(line) {
             self.failure = None;
             self.summarised = true;
-            let n = |i: usize| m.get(i).and_then(|d| d.as_str().parse::<u32>().ok()).unwrap_or(0);
+            let (mut passed, mut failed) = (0u32, 0u32);
+            for c in m.get(2).iter().flat_map(|counts| NEXTEST_COUNT.captures_iter(counts.as_str())) {
+                let count = if &c[2] == "passed" { &mut passed } else { &mut failed };
+                *count = count.saturating_add(c[1].parse().unwrap_or(0));
+            }
             // nextest's skipped also counts the tests a name filter left out: only SKIP lines count.
-            out.push(Event::Summary {
-                passed: n(2),
-                failed: n(3),
-                skipped: 0,
-                ms: m[1].parse::<f64>().ok().map(|s| s * 1000.),
-            });
+            let ms = m[1].parse::<f64>().ok().map(|s| s * 1000.);
+            out.push(Event::Summary { passed, failed, skipped: 0, ms });
         } else if let Some(path) = self.failure.clone() {
             if line.starts_with("failures:") {
                 self.failure = None;
@@ -541,6 +579,8 @@ pub enum Framework {
     /// PHPUnit and Pest.
     Php,
     Dotnet,
+    /// The Unity Test Runner: its results come as events of the Editor (`run::unity`), not from the output.
+    Unity,
 }
 
 static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
@@ -563,6 +603,9 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         .join(" ");
     if config.kind == "xcode-test" {
         return Some(Framework::Xcode);
+    }
+    if config.kind == crate::run::unity::TEST {
+        return Some(Framework::Unity);
     }
     if crate::swifttest::is_test_run(config) {
         return Some(Framework::Swift);
@@ -647,8 +690,12 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
         jsrecords::with_reporting(runner, &mut config.env);
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
-    let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
-    if go_test && !tool_args.clone().any(|a| a == "-v" || a == "-json" || a.starts_with("-v=")) {
+    let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--args" | "--"));
+    let verbose = |a: &String| {
+        let a = a.strip_prefix('-').filter(|a| a.starts_with('-')).unwrap_or(a);
+        a == "-v" || a == "-json" || a.starts_with("-v=")
+    };
+    if go_test && !tool_args.clone().any(verbose) {
         config.args.insert(1, "-v".into());
     }
     // Gradle skips an up-to-date test task, and the Kotest filters are environment, no task input:
@@ -796,6 +843,15 @@ pub trait LineParser: Send {
     }
 }
 
+/// For results that do not come from the output.
+struct NoParser;
+
+impl LineParser for NoParser {
+    fn feed(&mut self, _: &str) -> Vec<Event> {
+        Vec::new()
+    }
+}
+
 impl LineParser for CargoParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         CargoParser::feed(self, line)
@@ -828,6 +884,7 @@ pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser
         Some(Framework::Cpp(f)) => crate::cpptests::parser(f),
         Some(Framework::Php) => Box::<crate::phptests::PhpParser>::default(),
         Some(Framework::Dotnet) => Box::<crate::dotnettests::TrxParser>::default(),
+        Some(Framework::Unity) => Box::new(NoParser),
         _ => Box::<CargoParser>::default(),
     }
 }
@@ -867,6 +924,9 @@ static GO_PKG: LazyLock<Regex> =
 static GO_BENCH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+(?:\s+[-+]?[\d.]+(?:[eE][-+]?\d+)?\s+\S+)+\s*$").unwrap()
 });
+/// The test whose output follows, when it changes without a RUN or CONT line.
+static GO_SWITCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^=== (?:NAME {2}(\S+)$|ATTR {2}(\S+) \S|ARTIFACTS (\S+) \S)").unwrap());
 static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
@@ -902,6 +962,9 @@ impl LineParser for GoParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         if let Some(m) = GO_RUN.captures(line) {
             self.current = Some(m[1].split('/').map(str::to_owned).collect());
+        } else if let Some(m) = GO_SWITCH.captures(line) {
+            self.current =
+                m.iter().skip(1).flatten().next().map(|t| t.as_str().split('/').map(str::to_owned).collect());
         } else if let Some(m) = GO_RESULT.captures(line) {
             let status = match &m[1] {
                 "PASS" => Status::Passed,
@@ -1616,12 +1679,18 @@ impl LineParser for JsParser {
 /// Starts a record of the host's Minitest reporter (`ide-run/src/ruby_reporter`); a JSON object follows on the line.
 pub const RECORD_MARK: &str = "@@OPENIDEA@@";
 
-static RB_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+) = ([\d.]+ s) = ([.FES])$").unwrap());
+// Spec descriptions keep their spaces and punctuation in both the class and the test name
+// (`Stack::#push#test_0001_adds an item`).
+static RB_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+) = ([\d.]+ s) = ([.FES])$").unwrap());
 static RB_STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+) = (.*)$").unwrap());
-static RB_LATE_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\d.]+ s) = ([.FES])$").unwrap());
+static RB_SPEC_STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(test_\d{4,}_.*?) = (.*)$").unwrap());
+static RB_SPEC_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(test_\d{4,}_.*)$").unwrap());
+static RB_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+)$").unwrap());
+/// The result of a test that printed output first, right after that output when it had no newline (`abc0.00 s = .`).
+static RB_LATE_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*?)(\d{1,6}\.\d\d s) = ([.FES])$").unwrap());
 static RB_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\d+\) (Failure|Error|Skipped):$").unwrap());
-static RB_SECTION_TEST: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(.+?)#(\S+?)(?: \[(.+?):(\d+)\])?:$").unwrap());
+/// Where a failure is, after the test's name in the header of its section.
+static RB_SECTION_PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \[(.+):(\d+)\]$").unwrap());
 static RB_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+(\S+?):(\d+):in ").unwrap());
 static RB_SUMMARY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\d+) runs, \d+ assertions, (\d+) failures, (\d+) errors, (\d+) skips").unwrap());
@@ -1629,6 +1698,39 @@ static RB_FINISHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Finished in
 static RB_TEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(test|\w*_\d+)").unwrap());
 /// Gems and the standard library never locate a failure.
 static RB_LIBRARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[/\\](?:gems|rubygems|lib[/\\]ruby)[/\\]").unwrap());
+
+/// How `Class#test_name` splits, most certain first: either side may have a `#` of its own. Only a numbered spec has
+/// ` = ` in its name; after another test it starts what the test printed.
+fn rb_test_path(id: &str) -> Option<Vec<String>> {
+    let named = |m: regex::Captures| vec![m[1].to_owned(), m[2].to_owned()];
+    if let Some(m) = RB_SPEC_ID.captures(id) {
+        return Some(named(m));
+    }
+    let plain = id.match_indices("#test_").find(|(at, mark)| {
+        let name = &id[at + mark.len()..];
+        *at > 0 && !name.is_empty() && !name.contains(" = ")
+    });
+    if let Some((at, _)) = plain {
+        return Some(vec![id[..at].to_owned(), id[at + 1..].to_owned()]);
+    }
+    RB_ID.captures(id).map(named)
+}
+
+/// The test a failure section is about and where it failed: `Class#test_name [file:line]:`, without the place for an
+/// error. Names and paths may have brackets too, and a name ends early at ` = ` once its test has printed something:
+/// the longest reported test the header starts with wins, then the text before the last bracket.
+fn rb_section_test(line: &str, reported: &HashSet<Vec<String>>) -> Option<(Vec<String>, Option<FileTarget>)> {
+    let header = line.strip_suffix(':')?;
+    let split = |end: usize| {
+        let place = RB_SECTION_PLACE.captures(&header[end..]).map(|m| target(&m[1], &m[2], None, false));
+        rb_test_path(&header[..end]).map(|path| (path, place))
+    };
+    let mut ends: Vec<usize> = header.match_indices(" [").chain(header.match_indices(" = ")).map(|(i, _)| i).collect();
+    ends.sort_unstable();
+    let found = std::iter::once(header.len()).chain(ends.into_iter().rev()).filter_map(split);
+    let last = header.rfind(" [").filter(|_| RB_SECTION_PLACE.is_match(header)).unwrap_or(header.len());
+    found.into_iter().find(|(path, _)| reported.contains(path)).or_else(|| split(last))
+}
 
 fn rb_status(mark: &str) -> Status {
     match mark {
@@ -1807,6 +1909,9 @@ pub struct RubyParser {
     records: bool,
     /// A test whose result line has not been printed yet: its own output came first.
     pending: Option<Vec<String>>,
+    /// `pending` has a result, but text before it: the test may have printed that line, with its real one to come.
+    unsure: bool,
+    seen: HashSet<Vec<String>>,
     section: Option<RbSection>,
     finished: Option<f64>,
 }
@@ -1846,15 +1951,11 @@ impl LineParser for RubyParser {
         if let Some(section) = &mut self.section {
             if section.expect_test {
                 section.expect_test = false;
-                if let Some(t) = RB_SECTION_TEST.captures(line) {
-                    let path = vec![t[1].to_owned(), t[2].to_owned()];
+                if let Some((path, place)) = rb_section_test(line, &self.seen) {
                     events.push(Event::Output { path: path.clone(), line: line.to_owned() });
-                    if let (Some(f), Some(l)) = (t.get(3), t.get(4)) {
+                    if let Some(target) = place {
                         section.located = true;
-                        events.push(Event::Location {
-                            path: path.clone(),
-                            target: target(f.as_str(), l.as_str(), None, false),
-                        });
+                        events.push(Event::Location { path: path.clone(), target });
                     }
                     section.path = Some(path);
                     return events;
@@ -1871,30 +1972,38 @@ impl LineParser for RubyParser {
             }
             return events;
         }
-        if let Some(m) = RB_RESULT.captures(line) {
-            let ms = duration_ms(&m[3]);
-            events.push(result(vec![m[1].to_owned(), m[2].to_owned()], rb_status(&m[4]), ms));
+        if let Some(m) = RB_RESULT.captures(line)
+            && let Some(path) = rb_test_path(&m[1])
+        {
+            self.seen.insert(path.clone());
+            events.push(result(path, rb_status(&m[3]), duration_ms(&m[2])));
             self.pending = None;
             return events;
         }
-        if let Some(path) = self.pending.take() {
-            if let Some(m) = RB_LATE_RESULT.captures(line) {
-                events.push(result(path, rb_status(&m[2]), duration_ms(&m[1])));
+        let mut printed = line;
+        let started = RB_SPEC_STARTED.captures(line).filter(|m| !m[1].contains(" = "));
+        if let Some(m) = started.or_else(|| RB_STARTED.captures(line)).filter(|m| RB_TEST_NAME.is_match(&m[2])) {
+            let path = vec![m[1].to_owned(), m[2].to_owned()];
+            self.seen.insert(path.clone());
+            events.push(result(path.clone(), Status::Running, None));
+            (self.pending, self.unsure) = (Some(path), false);
+            printed = m.get(3).map_or("", |t| t.as_str());
+            if printed.is_empty() {
                 return events;
             }
-            self.pending = Some(path);
         }
-        if let Some(m) = RB_STARTED.captures(line).filter(|m| RB_TEST_NAME.is_match(&m[2])) {
-            let path = vec![m[1].to_owned(), m[2].to_owned()];
-            events.push(result(path.clone(), Status::Running, None));
-            if !m[3].is_empty() {
-                events.push(Event::Output { path: path.clone(), line: m[3].to_owned() });
+        let Some(path) = self.pending.clone() else { return events };
+        if let Some(m) = RB_LATE_RESULT.captures(printed) {
+            self.unsure = !m[1].is_empty();
+            if self.unsure {
+                events.push(Event::Output { path: path.clone(), line: m[1].to_owned() });
+            } else {
+                self.pending = None;
             }
-            self.pending = Some(path);
-            return events;
-        }
-        if let Some(path) = &self.pending {
-            events.push(Event::Output { path: path.clone(), line: line.to_owned() });
+            events.push(result(path, rb_status(&m[3]), duration_ms(&m[2])));
+        } else if !printed.is_empty() || !self.unsure {
+            // The blank line before the summary is not the last test's.
+            events.push(Event::Output { path, line: printed.to_owned() });
         }
         events
     }
@@ -1996,6 +2105,7 @@ fn rerun_failed_once(
     let failed: Vec<&Vec<String>> = failed.iter().filter(|p| !p.is_empty()).collect();
     let args = match framework_of(config)? {
         Framework::Cargo => return rerun_cargo(config, failed),
+        Framework::Unity => return crate::run::unity::with_tests(config, &failed),
         Framework::Go => go_args(&config.args, &failed)?,
         Framework::Pytest => {
             let ids = unique(failed.iter().map(|p| pytest_node_id(p)));
@@ -2153,7 +2263,7 @@ fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
         failed.iter().map(|p| p[1..].iter().map(|n| format!("^{}$", escape_regex(n))).collect::<Vec<_>>().join("/")),
     )
     .join("|");
-    let rest = drop_flag(base.get(1..).unwrap_or(&[]), &["-run", "-test.run"]);
+    let rest = drop_flag(base.get(1..).unwrap_or(&[]), &["-run", "-test.run", "--run", "--test.run"]);
     Some(["test".to_owned(), "-run".to_owned(), pattern].into_iter().chain(rest).collect())
 }
 
@@ -2242,7 +2352,7 @@ fn js_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
     };
     extra.retain(|file| !args.contains(file));
     if !names.is_empty() {
-        extra.extend(["-t".to_owned(), format!("^(?:{})$", any_of(&names))]);
+        extra.extend(["-t".to_owned(), js_names_pattern(config, failed)]);
     }
     Some(append_script_args(&config.command, &args, extra))
 }
@@ -2336,9 +2446,22 @@ fn js_file_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<Strin
     let kept: Vec<String> = args[..start].iter().cloned().chain(options).collect();
     let mut extra: Vec<String> = jest.then(|| "--runTestsByPath".to_owned()).into_iter().chain(files).collect();
     if !names.is_empty() {
-        extra.extend(["-t".to_owned(), format!("^(?:{})$", any_of(&names))]);
+        extra.extend(["-t".to_owned(), js_names_pattern(config, failed)]);
     }
     Some(append_script_args(&config.command, &kept, extra))
+}
+
+/// The `-t` pattern of the failed tests' full names. Vitest 5 joins the names of the describe blocks by " > ",
+/// earlier versions and Jest by a space.
+fn js_names_pattern(config: &RunConfig, failed: &[&Vec<String>]) -> String {
+    let vitest = match js_report(config) {
+        Some(report) => report != jsrecords::JEST_REPORT,
+        None => std::iter::once(&config.command).chain(&config.args).any(|a| a.contains("vitest")),
+    };
+    let separator = if vitest { " (?:> )?" } else { " " };
+    let names = failed.iter().filter(|p| p.len() > 1);
+    let names = names.map(|p| p[1..].iter().map(|n| escape_regex(n)).collect::<Vec<_>>().join(separator));
+    format!("^(?:{})$", unique(names).join("|"))
 }
 
 /// The files of `failed` (records start with the file) and the full names of its tests (describe chain and name).
@@ -2570,6 +2693,12 @@ impl Shared {
         self.cwd = cwd;
     }
 
+    /// Results that do not come from the output.
+    pub(crate) fn apply(&mut self, events: Vec<Event>) {
+        self.results.apply(events);
+        self.wake.unbounded_send(()).ok();
+    }
+
     /// Output of the run's stdout.
     pub fn push(&mut self, text: &str) {
         self.push_from(false, text)
@@ -2786,6 +2915,10 @@ impl TestPanel {
 
     pub fn state_where(&self, covers: impl Fn(&[String]) -> bool) -> Option<Status> {
         self.feed.lock().unwrap().results.state_where(covers)
+    }
+
+    pub fn minitest_state(&self, names: &Regex, file: &Path) -> Option<Status> {
+        self.feed.lock().unwrap().results.minitest_state(names, file)
     }
 
     pub fn failed(&self) -> Vec<Vec<String>> {
@@ -3955,6 +4088,17 @@ mod tests {
             with_reporting(cfg("go", "go", &["test", "./...", "-args", "-v"])).args,
             ["test", "-v", "./...", "-args", "-v"]
         );
+        assert_eq!(
+            with_reporting(cfg("go", "go", &["test", "./...", "--args", "-v"])).args,
+            ["test", "-v", "./...", "--args", "-v"]
+        );
+        assert_eq!(with_reporting(cfg("go", "go", &["test", "--v", "./..."])).args, ["test", "--v", "./..."]);
+        let failed = [vec!["p".to_owned(), "TestA".to_owned()]];
+        let args: Vec<String> = ["test", "--run", "Old", "--race", "./..."].map(str::to_owned).to_vec();
+        assert_eq!(
+            go_args(&args, &failed.iter().collect::<Vec<_>>()).unwrap(),
+            ["test", "-run", "^TestA$", "--race", "./..."]
+        );
         let r = parse(
             &c,
             "=== RUN   TestSum\n=== RUN   TestSum/empty\n=== RUN   TestSum/one\n--- PASS: TestSum (0.00s)\n    --- PASS: TestSum/empty (0.00s)\n    --- PASS: TestSum/one (0.01s)\nPASS\nok  \texample.com/shop/pkg/money\t0.004s\n",
@@ -4718,5 +4862,308 @@ Finished in 0.00801 seconds (files took 0.05938 seconds to load)
         let it = vec!["Shelf::Book".to_owned(), "it's done".to_owned()];
         assert_eq!(rerun_failed(&rake, &[it]).unwrap().args, ["spec", "SPEC_OPTS=-e 'Shelf::Book it'\\''s done'"]);
         assert_eq!(with_reporting(rake).args, ["spec"]);
+    }
+
+    #[test]
+    fn the_output_of_parallel_go_tests_goes_to_the_test_named_last() {
+        let c = cfg("go", "go", &["test", "-v", "./..."]);
+        let r = parse(
+            &c,
+            "=== RUN   TestA\n=== PAUSE TestA\n=== RUN   TestB\n=== PAUSE TestB\n=== CONT  TestA\n    par_test.go:10: a starts\n=== CONT  TestB\n    par_test.go:18: b is fine\n=== NAME  TestA\n    par_test.go:12: a is wrong\n--- FAIL: TestA (0.20s)\n--- PASS: TestB (0.30s)\nFAIL\nFAIL\texample.com/par\t0.464s\n",
+        );
+        let output = |r: &Results, path: &[&str]| r.get(at(r, path).unwrap()).unwrap().output.clone();
+        assert_eq!(
+            output(&r, &["example.com/par", "TestA"]),
+            ["    par_test.go:10: a starts", "    par_test.go:12: a is wrong"]
+        );
+        assert_eq!(output(&r, &["example.com/par", "TestB"]), ["    par_test.go:18: b is fine"]);
+        for marker in ["=== ATTR  TestA/one owner me", "=== ARTIFACTS TestA/one /tmp/artifacts", "=== NAME  TestA/one"]
+        {
+            let r = parse(
+                &c,
+                &format!(
+                    "=== RUN   TestA\n=== RUN   TestA/one\n=== RUN   TestA/two\n    a_test.go:16: two logs\n{marker}\n    a_test.go:12: one failed\n--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/one (0.00s)\n    --- PASS: TestA/two (0.00s)\nFAIL\nFAIL\texample.com/par\t0.2s\n"
+                ),
+            );
+            assert_eq!(output(&r, &["example.com/par", "TestA", "one"]), ["    a_test.go:12: one failed"], "{marker}");
+            assert_eq!(output(&r, &["example.com/par", "TestA", "two"]), ["    a_test.go:16: two logs"], "{marker}");
+        }
+        for banner in ["=== ARTIFACTS ===", "=== NAME of the build ==="] {
+            let r = parse(
+                &c,
+                &format!(
+                    "=== RUN   TestA\n{banner}\n    dist/app.js\n--- PASS: TestA (0.00s)\nPASS\nok  \texample.com/par\t0.2s\n"
+                ),
+            );
+            assert_eq!(output(&r, &["example.com/par", "TestA"]), ["    dist/app.js"], "{banner}");
+        }
+    }
+
+    /// cargo-nextest 0.9.154, `--status-level all`, without the tests' output.
+    const NEXTEST_OUTCOMES: &str = r#"        SKIP [         ] (─────) app tests::ignored
+  TRY 1 FAIL [   0.019s] (─────) app tests::flaky
+  TRY 1 FAIL [   0.029s] (─────) app tests::retry_fails
+     SIGABRT [   0.030s] ( 1/13) app tests::aborts
+     SIGKILL [   0.039s] ( 2/13) app tests::killed
+  TRY 1 FAIL [   0.040s] (─────) app tests::flaky_strict
+  TRY 1 KILL [   0.039s] (─────) app tests::retry_killed
+        PASS [   0.040s] ( 3/13) app tests::passes
+        FAIL [   0.048s] ( 4/13) app tests::fails
+  TRY 2 PASS [   0.029s] ( 5/13) app tests::flaky
+  TRY 2 FAIL [   0.023s] (─────) app tests::retry_fails
+  TRY 2 PASS [   0.015s] ( 6/13) app tests::flaky_strict
+           - test configured to fail if flaky
+  TRY 2 KILL [   0.018s] (─────) app tests::retry_killed
+  TRY 3 FAIL [   0.009s] ( 7/13) app tests::retry_fails
+  TRY 3 KILL [   0.014s] ( 8/13) app tests::retry_killed
+   LEAK-FAIL [   0.149s] ( 9/13) app tests::leak_fail
+ FAIL + LEAK [   0.237s] (10/13) app tests::fails_leaking
+        LEAK [   0.256s] (11/13) app tests::leaks
+ TERMINATING [>  1.000s] (─────) app tests::times_out
+ TERMINATING [>  1.000s] (─────) app tests::time_pass
+TIMEOUT-PASS [   1.017s] (12/13) app tests::time_pass
+     TIMEOUT [   1.016s] (13/13) app tests::times_out
+────────────
+"#;
+    const NEXTEST_OUTCOMES_SUMMARY: &str = r#"     Summary [   1.021s] 13 tests run: 4 passed (1 flaky, 1 leaky), 8 failed (1 due to being leaky), 1 timed out, 1 skipped
+ SLOW+TMPASS [   1.017s] (12/13) app tests::time_pass
+   FLAKY 2/3 [   0.029s] ( 5/13) app tests::flaky
+ FLKY-FL 2/3 [   0.015s] ( 6/13) app tests::flaky_strict
+"#;
+
+    fn nextest_tests(text: &str) -> (Results, Vec<(String, Option<Status>)>) {
+        let r = parse(&cfg("cargo", "cargo", &["nextest", "run"]), text);
+        let own = at(&r, &["app", "tests"]).map(|i| r.get(i).unwrap().children.clone()).unwrap_or_default();
+        let mut own: Vec<_> = own.iter().map(|&c| r.get(c).unwrap()).map(|n| (n.name.clone(), n.own)).collect();
+        own.sort_by(|a, b| a.0.cmp(&b.0));
+        (r, own)
+    }
+
+    #[test]
+    fn every_nextest_status_tells_whether_the_test_passed() {
+        let passed = ["flaky", "leaks", "passes", "time_pass"];
+        for text in [NEXTEST_OUTCOMES.to_owned(), format!("{NEXTEST_OUTCOMES}{NEXTEST_OUTCOMES_SUMMARY}")] {
+            let (r, own) = nextest_tests(&text);
+            assert_eq!(own.len(), 14);
+            for (name, status) in own {
+                let expected = match &*name {
+                    "ignored" => Status::Skipped,
+                    name if passed.contains(&name) => Status::Passed,
+                    _ => Status::Failed,
+                };
+                assert_eq!(status, Some(expected), "{name}");
+            }
+            let c = r.counts();
+            assert_eq!((c.passed, c.failed, c.skipped), (4, 9, 1));
+        }
+        for status in ["XFAIL", "ABORT", "ABORT SIG 64"] {
+            let (_, own) = nextest_tests(&format!("{status:>12} [   0.010s] (1/1) app tests::a"));
+            assert_eq!(own, [("a".to_owned(), Some(Status::Failed))], "{status}");
+        }
+    }
+
+    #[test]
+    fn a_nextest_attempt_without_a_counter_waits_for_the_last_one() {
+        let attempts = r#"  TRY 1 FAIL [   0.012s] app tests::flaky
+  TRY 1 FAIL [   0.012s] app tests::fails
+  TRY 2 START [         ] app tests::flaky
+  TRY 2 PASS [   0.010s] app tests::flaky
+  TRY 2 SIG 64 [   0.011s] app tests::fails
+"#;
+        let flaky = ("flaky".to_owned(), Some(Status::Passed));
+        assert_eq!(nextest_tests(attempts).1, std::slice::from_ref(&flaky));
+        let summary = "     Summary [   0.060s] 2 tests run: 1 passed (1 flaky), 1 failed, 10 skipped\n   FLAKY 2/2 [   0.010s] app tests::flaky\n  TRY 2 SIG 64 [   0.011s] app tests::fails";
+        let failed = ("fails".to_owned(), Some(Status::Failed));
+        assert_eq!(nextest_tests(&format!("{attempts}{summary}")).1, [failed, flaky]);
+        let stress = "        PASS [   0.015s] [ 1/10] (1/1) app tests::a\n        FAIL [   0.015s] [10/10] (1/1) app tests::a\n        PASS [   0.015s] [3] (1/1) app tests::b";
+        let expected = [("a".to_owned(), Some(Status::Failed)), ("b".to_owned(), Some(Status::Passed))];
+        assert_eq!(nextest_tests(stress).1, expected);
+        let (r, own) =
+            nextest_tests("     Summary [   0.022s] 3/13 tests run: 1 passed, 1 failed, 1 exec failed, 2 skipped");
+        assert!(own.is_empty());
+        assert_eq!((r.counts().passed, r.counts().failed, r.total_ms()), (1, 2, Some(22.)));
+        let notices = "  SETUP PASS [   0.015s] (1/1) db: ./start-db\n        SLOW [> 60.000s] (───) app tests::a\n  TRY 2 SLOW [> 60.000s] (───) app tests::a";
+        assert!(nextest_tests(notices).0.nodes.is_empty());
+    }
+
+    /// `ruby spec_test.rb -v --seed 1` (Minitest 5.25.5), trimmed: a run without the IDE's reporter.
+    const MINITEST_SPECS: &str = r#"Run options: -v --seed 1
+
+# Running:
+
+Thing#test_0003_raises on: x = 0.00 s = E
+Thing#test_0004_is skipped = 0.00 s = S
+Thing#test_0005_prints first = hello = there
+0.00 s = .
+Thing#test_0010_calls #test_x = 0.00 s = .
+Thing#test_0002_fails [a] = b = 0.00 s = F
+Thing#test_0001_does a thing = 0.00 s = .
+Thing#test_0008_a = b = 0.00 s = .
+Thing#test_0011_спека ok = 0.00 s = .
+Thing#test_0006_logs a call = 
+calling Foo#test_connection with x = 5
+Foo#test_a b = 1
+0.00 s = .
+Thing::#test_connection#test_0001_opens it = 0.00 s = .
+Thing::#save#test_0001_keeps the order = 0.00 s = .
+Thing::#save#test_0002_fails = 0.00 s = F
+PlainTest#test_two words = 0.00 s = .
+PlainTest#test_: Stack should be empty.  = 0.00 s = .
+PlainTest#test_plain = 0.00 s = .
+
+Finished in 0.000843s, 21352.3128 runs/s, 3558.7188 assertions/s.
+
+  1) Error:
+Thing#test_0003_raises on: x:
+RuntimeError: boom
+    spec_test.rb:5:in `block (2 levels) in <main>'
+
+  2) Skipped:
+Thing#test_0004_is skipped [spec_test.rb:6]:
+later
+
+  3) Failure:
+Thing#test_0002_fails [a] = b [spec_test.rb:4]:
+Expected: 2
+  Actual: 1
+
+  4) Failure:
+Thing::#save#test_0002_fails [spec_test.rb:16]:
+msg
+
+15 runs, 3 assertions, 2 failures, 1 errors, 1 skips"#;
+    /// `ruby print_test.rb -v --seed 1` (Minitest 5.25.4; 5.11.3 prints the same).
+    const MINITEST_PRINTS: &str = r#"Spec#test_0001_prints a = b = abc0.00 s = .
+Spec#test_0002_prints a word = abc0.00 s = .
+PrintTest#test_a_plain = 0.00 s = .
+PrintTest#test_b_print = abc0.00 s = .
+PrintTest#test_d_lines = one
+two0.00 s = .
+PrintTest#test_e_fail = bad 0.00 s = F
+PrintTest#test_f_error = x = 0.00 s = E
+PrintTest#test_g_skip = s0.00 s = S
+PrintTest#test_i_version = v1.0.00 s = .
+PrintTest#test_k_puts_nl = a
+
+0.00 s = .
+
+Finished in 0.000677s, 20679.4672 runs/s, 17725.2576 assertions/s.
+
+  1) Failure:
+PrintTest#test_e_fail [print_test.rb:8]:
+Expected: 1
+  Actual: 2"#;
+
+    /// Every test of a Minitest run: its class, name, status and output.
+    fn minitest_tests(text: &str) -> Vec<(String, String, Status, Vec<String>)> {
+        let r = parse(&cfg("ruby", "ruby", &["a_test.rb", "-v"]), text);
+        let leaves = r.nodes.iter().filter(|n| n.path.len() == 2);
+        leaves.map(|n| (n.path[0].clone(), n.name.clone(), n.own.unwrap(), n.output.clone())).collect()
+    }
+
+    #[test]
+    fn minitest_names_keep_their_spaces_and_punctuation() {
+        use Status::*;
+        let found: Vec<_> = minitest_tests(MINITEST_SPECS).into_iter().map(|t| (t.0, t.1, t.2)).collect();
+        let expected = [
+            ("Thing", "test_0003_raises on: x", Failed),
+            ("Thing", "test_0004_is skipped", Skipped),
+            ("Thing", "test_0005_prints first", Passed),
+            ("Thing", "test_0010_calls #test_x", Passed),
+            ("Thing", "test_0002_fails [a] = b", Failed),
+            ("Thing", "test_0001_does a thing", Passed),
+            ("Thing", "test_0008_a = b", Passed),
+            ("Thing", "test_0011_спека ok", Passed),
+            ("Thing", "test_0006_logs a call", Passed),
+            ("Thing::#test_connection", "test_0001_opens it", Passed),
+            ("Thing::#save", "test_0001_keeps the order", Passed),
+            ("Thing::#save", "test_0002_fails", Failed),
+            ("PlainTest", "test_two words", Passed),
+            ("PlainTest", "test_: Stack should be empty. ", Passed),
+            ("PlainTest", "test_plain", Passed),
+        ];
+        assert_eq!(found, expected.map(|(class, name, status)| (class.to_owned(), name.to_owned(), status)));
+        let r = parse(&cfg("ruby", "ruby", &["spec_test.rb", "-v"]), MINITEST_SPECS);
+        let output = |path: &[&str]| r.get(at(&r, path).unwrap()).unwrap().output.clone();
+        // What a test prints stays with it, even when it looks like a test.
+        assert_eq!(output(&["Thing", "test_0005_prints first"]), ["hello = there"]);
+        let logs = ["calling Foo#test_connection with x = 5", "Foo#test_a b = 1"];
+        assert_eq!(output(&["Thing", "test_0006_logs a call"]), logs);
+        assert!(output(&["Thing", "test_0002_fails [a] = b"]).contains(&"  Actual: 1".to_owned()));
+        let line = |path: &[&str]| location(&r, path).and_then(|l| l.1);
+        assert_eq!(line(&["Thing", "test_0002_fails [a] = b"]), Some(4));
+        assert_eq!(line(&["Thing", "test_0003_raises on: x"]), Some(5));
+        assert_eq!(line(&["Thing::#save", "test_0002_fails"]), Some(16));
+    }
+
+    #[test]
+    fn a_minitest_failure_section_goes_to_the_test_its_header_starts_with() {
+        let failed = |result: &str, header: &str| {
+            minitest_tests(&format!("{result}\n\nFinished in 0.1s\n\n  1) Failure:\n{header}\nmsg")).remove(0)
+        };
+        let test = |name: &str, output: &[&str]| {
+            (
+                "T".to_owned(),
+                name.to_owned(),
+                Status::Failed,
+                output.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(),
+            )
+        };
+        let header = "T#test_x [test/cases [old]/a_test.rb:5]:";
+        assert_eq!(failed("T#test_x = 0.00 s = F", header), test("test_x", &[header, "msg"]));
+        // An error has no place in its header.
+        let header = "T#test_0001_parses [10:30]:";
+        assert_eq!(
+            failed("T#test_0001_parses [10:30] = 0.00 s = E", header),
+            test("test_0001_parses [10:30]", &[header, "msg"])
+        );
+        let header = "T#test_0008_a = b [a_test.rb:4]:";
+        assert_eq!(
+            failed("T#test_0008_a = b = out\n0.00 s = F", header),
+            test("test_0008_a", &["b = out", header, "msg"])
+        );
+        // A failure without a backtrace.
+        let header = "T#test_x [unknown:-1]:";
+        assert_eq!(failed("T#test_x = 0.00 s = F", header), test("test_x", &[header, "msg"]));
+        for line in ["total = 0.10 s = .", "a # b = 0.10 s = .", "#test_x = 0.10 s = ."] {
+            assert!(minitest_tests(line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_minitest_result_is_read_after_output_without_a_newline() {
+        use Status::*;
+        let run = |text: &str| -> Vec<(String, Status, Vec<String>)> {
+            minitest_tests(text).into_iter().map(|t| (t.1, t.2, t.3)).collect()
+        };
+        let tests = |expected: &[(&str, Status, &[&str])]| -> Vec<(String, Status, Vec<String>)> {
+            let owned = |lines: &[&str]| lines.iter().map(|l| (*l).to_owned()).collect();
+            expected.iter().map(|(name, status, output)| ((*name).to_owned(), *status, owned(output))).collect()
+        };
+        let expected = tests(&[
+            ("test_0001_prints a", Passed, &["b = abc"]),
+            ("test_0002_prints a word", Passed, &["abc"]),
+            ("test_a_plain", Passed, &[]),
+            ("test_b_print", Passed, &["abc"]),
+            ("test_d_lines", Passed, &["one", "two"]),
+            (
+                "test_e_fail",
+                Failed,
+                &["bad ", "PrintTest#test_e_fail [print_test.rb:8]:", "Expected: 1", "  Actual: 2"],
+            ),
+            ("test_f_error", Failed, &["x = "]),
+            ("test_g_skip", Skipped, &["s"]),
+            ("test_i_version", Passed, &["v1."]),
+            ("test_k_puts_nl", Passed, &["a", ""]),
+        ]);
+        assert_eq!(run(MINITEST_PRINTS), expected);
+        let ends_early = tests(&[("test_a", Passed, &["calling Bar#test_0001_x = 5"])]);
+        assert_eq!(run("A#test_a = calling Bar#test_0001_x = 5\n0.00 s = ."), ends_early);
+        // The last result counts when the test prints a line that ends like one.
+        let last = tests(&[("test_a", Failed, &["took ", "more"]), ("test_b", Passed, &[])]);
+        assert_eq!(run("A#test_a = took 0.10 s = .\nmore\n0.00 s = F\nA#test_b = 0.00 s = ."), last);
+        let config = cfg("ruby", "ruby", &["a_test.rb", "-v"]);
+        let ms = |text: &str| parse(&config, text).nodes[0].ms.or(parse(&config, text).nodes[1].ms);
+        assert_eq!((ms("A#test_a = v1.0.25 s = ."), ms("A#test_a = ...12.34 s = .")), (Some(250.), Some(12340.)));
     }
 }

@@ -781,6 +781,8 @@ pub struct Crumb {
     pub label: String,
     pub icon: &'static str,
     pub at: Option<Pos>,
+    /// The node of the Database tree a table's path leads to.
+    pub node: Option<crate::db::Node>,
 }
 
 /// The navigation path of the status bar: project, folders, file, then the symbols around the caret.
@@ -792,6 +794,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
             label: root.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
             icon: "folder",
             at: None,
+            node: None,
         });
     }
     let parts: Vec<String> =
@@ -799,7 +802,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
     let last = parts.len().saturating_sub(1);
     for (i, label) in parts.into_iter().enumerate() {
         let icon = if i == last { icons::file_icon_name(&label) } else { "folder" };
-        out.push(Crumb { label, icon, at: None });
+        out.push(Crumb { label, icon, at: None, node: None });
     }
     let row = view.cursor(cx).line;
     for i in view.decor.outline.chain(row) {
@@ -808,6 +811,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
             label: node.name.clone(),
             icon: symbol_icon(node.kind),
             at: Some(Pos::new(node.at.0, node.at.1)),
+            node: None,
         });
     }
     out

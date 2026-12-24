@@ -392,6 +392,7 @@ pub fn comment_tokens(language: &str) -> (Option<&'static str>, Option<(&'static
         "sql" | "lua" | "haskell" => (Some("--"), if language == "sql" { C } else { None }),
         "css" | "scss" | "less" => (None, C),
         "html" | "xml" | "markdown" | "vue" | "svelte" => (None, Some(("<!--", "-->"))),
+        "gotmpl" | "gohtml" | "helm-template" => (None, Some(("{{/*", "*/}}"))),
         // `//` in the markup of a page is text that prints.
         "cfml" => (None, Some(("<!---", "--->"))),
         "ini" => (Some(";"), None),

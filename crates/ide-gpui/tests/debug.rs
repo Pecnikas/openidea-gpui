@@ -1180,6 +1180,19 @@ fn the_breakpoints_dialog_lists_line_breakpoints_above_the_exception_filters(cx:
             b.update(&file, LOOP_LINE, |bp| bp.condition = Some("i == 3".into()), cx);
         })
     });
+    let given = std::rc::Rc::new(std::cell::Cell::new(false));
+    let done = given.clone();
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.when_flushed(move |_, _| done.set(true), cx)));
+    rig.until("the breakpoints to reach the host", |_| given.get());
+    given.set(false);
+    let done = given.clone();
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            b.update(&file, LOOP_LINE, |bp| bp.description = Some("the third turn".into()), cx);
+            b.when_flushed(move |_, _| done.set(true), cx);
+        })
+    });
+    assert!(given.get(), "a note is not sent to the debugger");
     let dbg = debugger(&mut rig);
     rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
@@ -2315,6 +2328,7 @@ fn a_flush_whose_breakpoints_did_not_reach_the_host_reports_why(cx: &mut TestApp
                 condition: None,
                 hit_condition: None,
                 log_message: None,
+                description: None,
                 state: None,
             };
             b.put(&file, bp, cx);
@@ -2823,6 +2837,116 @@ fn value(name: &str, value: &str, type_name: &str) -> ide_gpui::debug::Node {
         evaluate_name: None,
         read_only: true,
     }
+}
+
+#[gpui_kit::test]
+fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContext) {
+    use ide_gpui::debug::Node;
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    open(&mut rig, &file);
+    let dbg = debugger(&mut rig);
+    show_debug(&mut rig);
+    let order = |name: &str, id: &str| Node {
+        reference: 2,
+        children: Some(vec![value("id", id, "int"), value("total", "9", "int"), value("[0]", "1", "int")]),
+        open: true,
+        ..value(name, "Order@31", "shop.Order")
+    };
+    let locals = vec![order("a", "1"), order("b", "2"), value("n", "3", "int")];
+    let scope = Node { reference: 1, children: Some(locals), open: true, ..value("Local", "", "") };
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_in_jvm(file.clone(), 0, vec![scope], cx)));
+    let names = |rig: &Rig| {
+        let rows = dbg.read_with(&rig.cx, |d, _| d.current_rows());
+        rows.into_iter().map(|r| if r.pinned { format!("*{}", r.name) } else { r.name }).collect::<Vec<_>>()
+    };
+    let menu = |rig: &mut Rig, row: usize| {
+        dbg.update(&mut rig.cx, |d, cx| {
+            let path = d.current_rows()[row].path.clone();
+            d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+        });
+        rig.cx.run_until_parked();
+    };
+    assert_eq!(names(&rig), ["Local", "a", "id", "total", "[0]", "b", "id", "total", "[0]", "n"]);
+
+    menu(&mut rig, 4);
+    at(&mut rig, "dbg-menu-12");
+    assert!(rig.cx.debug_bounds("dbg-menu-33").is_none(), "an element is no field");
+    dbg.update(&mut rig.cx, |d, cx| d.close_menu(cx));
+    menu(&mut rig, 3);
+    let pin = at(&mut rig, "dbg-menu-33").center();
+    rig.cx.simulate_click(pin, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert_eq!(names(&rig), ["Local", "a", "*total", "id", "[0]", "b", "*total", "id", "[0]", "n"]);
+    at(&mut rig, "dbg-var-pin-2");
+
+    // The moved row still answers for its own field.
+    menu(&mut rig, 6);
+    let unpin = at(&mut rig, "dbg-menu-33").center();
+    rig.cx.simulate_click(unpin, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert_eq!(names(&rig), ["Local", "a", "id", "total", "[0]", "b", "id", "total", "[0]", "n"]);
+}
+
+static GOTO_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn goto_adapter(command: &str, args: &serde_json::Value) -> serde_json::Value {
+    match command {
+        "stackTrace" => serde_json::json!({"totalFrames": 1, "stackFrames": [
+            {"id": 12, "name": "main", "line": 1, "column": 1, "source": {"path": GOTO_FILE.get()}}]}),
+        "initialize" => {
+            serde_json::json!({"supportsConfigurationDoneRequest": true, "supportsGotoTargetsRequest": true})
+        }
+        "gotoTargets" => serde_json::json!({"targets": [{"id": 7, "label": "here", "line": args["line"]}]}),
+        _ => order_frame(command, args),
+    }
+}
+
+#[gpui_kit::test]
+fn set_next_statement_moves_the_program_to_the_caret_only_in_the_file_it_stands_in(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let here = write_project(&rig);
+    let other = here.with_file_name("other.rs");
+    std::fs::write(
+        &other,
+        "fn other() {}
+",
+    )
+    .unwrap();
+    GOTO_FILE.set(here.clone()).unwrap();
+    let dbg = debugger(&mut rig);
+    let asked = common::dap::scripted(&mut rig, goto_adapter);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    let goto = |asked: &std::sync::mpsc::Receiver<(String, serde_json::Value)>| {
+        asked.try_iter().filter(|(c, _)| c.starts_with("goto")).collect::<Vec<_>>()
+    };
+    goto(&asked);
+
+    let ws = rig.ws.clone();
+    let show = |rig: &mut Rig, file: &Path| {
+        let (to, file) = (file.to_path_buf(), file.to_path_buf());
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(to, None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file))
+        });
+    };
+    show(&mut rig, &here);
+    show(&mut rig, &other);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.set_next_statement(cx)));
+    rig.settle(std::time::Duration::from_millis(200));
+    assert_eq!(goto(&asked), [], "the caret is in another file");
+
+    show(&mut rig, &here);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.goto(ide_core::Pos::new(2, 0), window, cx)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.set_next_statement(cx)));
+    rig.settle(std::time::Duration::from_millis(300));
+    let sent = goto(&asked);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!((&sent[0].0, &sent[0].1["line"]), (&"gotoTargets".to_owned(), &serde_json::json!(3)));
+    assert_eq!(sent[1].1, serde_json::json!({"threadId": 1, "targetId": 7}));
 }
 
 #[gpui_kit::test]
