@@ -3466,6 +3466,12 @@ impl DocView {
             Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: true, touched: true });
     }
 
+    /// Refactoring `id` moved this file here, or its undo moved it back: the host takes that back or repeats it.
+    fn remember_refactoring(&mut self, id: u32, undone: bool, cx: &mut Context<Self>) {
+        self.refactor =
+            Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone, file_move: false, touched: false });
+    }
+
     /// The text is still what a refactoring left, so the next undo goes to the host.
     pub fn refactoring(&self) -> bool {
         self.refactor.is_some_and(|r| !r.undone)
@@ -4992,6 +4998,15 @@ enum OpenMode {
     Restore,
 }
 
+/// A tab whose file a refactoring moves.
+struct MovedTab {
+    from: PathBuf,
+    to: PathBuf,
+    pos: Pos,
+    group: usize,
+    mode: OpenMode,
+}
+
 pub struct EditorArea {
     menu: Option<Pop>,
     menu_focus: FocusHandle,
@@ -5047,6 +5062,12 @@ pub struct EditorArea {
     want_preview: Option<PathBuf>,
     /// A file move of the Project tree and where it put a file whose tab opens again there.
     file_move: Option<(u32, PathBuf)>,
+    /// The files the last refactoring that moved any moved: its undo and redo take their tabs along.
+    moves: (u32, Vec<ide_core::FileMove>),
+    /// The tabs an undo or redo on its way moves, asked before the watcher closes them.
+    moving: Vec<MovedTab>,
+    /// The files whose tab opens again after refactoring `id` moved them, and whether it was undone.
+    moved: HashMap<PathBuf, (u32, bool)>,
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
 }
@@ -5137,6 +5158,9 @@ impl EditorArea {
             preview: None,
             want_preview: None,
             file_move: None,
+            moves: Default::default(),
+            moving: Vec::new(),
+            moved: HashMap::new(),
             closed: Vec::new(),
         }
     }
@@ -6162,6 +6186,9 @@ impl EditorArea {
                                 if let Some((id, _)) = this.file_move.take_if(|(_, p)| *p == path) {
                                     view.update(cx, |v, cx| v.remember_file_move(id, cx));
                                 }
+                                if let Some((id, undone)) = this.moved.remove(&path) {
+                                    view.update(cx, |v, cx| v.remember_refactoring(id, undone, cx));
+                                }
                                 view.update(cx, |v, _| {
                                     v.root = this.root.clone();
                                     if mode == OpenMode::Behind {
@@ -6319,6 +6346,7 @@ impl EditorArea {
             DocEvent::Refactoring { id, redo, file_move: false } => {
                 let (id, redo) = (*id, *redo);
                 self.pause_for(id, false, cx);
+                self.moving = if self.moves.0 == id { self.moved_tabs(!redo, window, cx) } else { Vec::new() };
                 view.read(cx).backend.call_ordered(move |host, w| async move {
                     let result = if redo {
                         ops::lsp::redo_workspace_edit(&host, &w, id).await
@@ -6571,6 +6599,75 @@ impl EditorArea {
             }
         }
         self.file_move = reopened.map(|path| (id, path));
+    }
+
+    /// The tabs of files a refactoring moved, or its undo or redo, open again where the files are now.
+    pub fn refactoring_event(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, moves, .. }) if !moves.is_empty() => {
+                self.moves = (*id, moves.clone());
+                let tabs = self.moved_tabs(false, window, cx);
+                self.follow_moves(*id, false, tabs, window, cx);
+            }
+            BackendEvent::Refactored { id, redo, file_move: false, result } => {
+                let tabs = std::mem::take(&mut self.moving);
+                if result.is_ok() {
+                    self.follow_moves(*id, !*redo, tabs, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The tabs of the files in `moves`, or with `back` of the files where they were moved to.
+    fn moved_tabs(&self, back: bool, window: &Window, cx: &App) -> Vec<MovedTab> {
+        let active = self.active().cloned();
+        let mut tabs = Vec::new();
+        for view in &self.tabs {
+            let v = view.read(cx);
+            let to = self.moves.1.iter().find_map(|m| {
+                let (from, to) = if back { (&m.to, &m.from) } else { (&m.from, &m.to) };
+                let rest = v.path.strip_prefix(&**from).ok()?;
+                Some(if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) })
+            });
+            let Some(to) = to else { continue };
+            let state = v.state.read(cx);
+            let elsewhere =
+                window.focused(cx).is_some_and(|f| !gpui_kit::Focusable::focus_handle(state, cx).contains(&f, window));
+            tabs.push(MovedTab {
+                from: v.path.clone(),
+                to,
+                pos: lsp::pos_at(state.text(), state.cursor()),
+                group: self.groups.iter().find(|g| g.tabs.contains(view)).map_or(self.focus, |g| g.id),
+                mode: match active.as_ref() == Some(view) {
+                    true if elsewhere => OpenMode::KeepTreeFocus,
+                    true => OpenMode::Focus,
+                    false => OpenMode::Behind,
+                },
+            });
+        }
+        tabs
+    }
+
+    fn follow_moves(
+        &mut self,
+        id: u32,
+        undone: bool,
+        tabs: Vec<MovedTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for tab in tabs {
+            self.forget_under(&tab.from, window, cx);
+            // One typed in since stays as it is.
+            let kept = self.tabs.iter().any(|t| t.read(cx).path == tab.from);
+            if kept || !self.services.backend.is_file(&tab.to) {
+                continue;
+            }
+            self.moved.insert(tab.to.clone(), (id, undone));
+            let group = if self.at(tab.group).is_some() { tab.group } else { self.focus };
+            self.open_in(tab.to, Some(tab.pos), group, tab.mode, window, cx);
+        }
     }
 
     /// Edits the host makes while refactoring `id` is undone stay out of the tabs' histories.

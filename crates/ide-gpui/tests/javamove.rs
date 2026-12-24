@@ -105,6 +105,49 @@ fn a_move_confirms_its_problems_and_applies_its_edit(cx: &mut TestAppContext) {
     rig.until("the edit", |cx| view.read_with(cx, |v, cx| v.text(cx)) == "package shop;\nclass A\n");
 }
 
+/// The tab follows the file, and undo and redo there take the file and the tab along.
+#[gpui_kit::test]
+fn the_tab_follows_a_moved_file_through_undo_and_redo(cx: &mut TestAppContext) {
+    let (mut rig, view) = open(cx);
+    let (from, to) = (rig.project().join("moved.fk"), rig.project().join("shop/moved.fk"));
+    let start = Range { start: Pos::new(0, 0), end: Pos::new(0, 0) };
+    let edit = WorkspaceEdit {
+        files: vec![
+            FileEdit::Edit {
+                path: IpcPath(from.clone()),
+                edits: vec![TextEdit { range: start, new_text: "package shop;\n".into() }],
+                version: None,
+            },
+            FileEdit::Rename { from: IpcPath(from.clone()), to: IpcPath(to.clone()) },
+        ],
+        ..Default::default()
+    };
+    let answer = ServerRefactored { problems: Vec::new(), edit: Some(edit), confirmation: None };
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.java_move_answer(Move::new("moveResource", &Value::Null), answer, window, cx))
+    });
+    let (ws, executor) = (rig.ws.clone(), rig.cx.executor());
+    let shown = |rig: &mut Rig, path: &std::path::Path, text: &str| {
+        rig.until("the tab of the file", |cx| {
+            executor.advance_clock(Duration::from_millis(50));
+            ws.read_with(cx, |w, cx| {
+                let tabs = w.editors().read(cx).tabs();
+                let active = w.active_editor(cx);
+                tabs.len() == 1 && active.is_some_and(|v| v.read(cx).path == path && v.read(cx).text(cx) == text)
+            })
+        });
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        rig.cx.run_until_parked();
+    };
+    shown(&mut rig, &to, "package shop;\nclass A\n");
+    rig.cx.dispatch_action(gpui_kit::component::input::Undo);
+    shown(&mut rig, &from, "class A\n");
+    assert!(!to.exists());
+    rig.cx.dispatch_action(gpui_kit::component::input::Redo);
+    shown(&mut rig, &to, "package shop;\nclass A\n");
+    assert!(!from.exists());
+}
+
 #[gpui_kit::test]
 fn a_refactoring_the_server_refuses_says_so(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
