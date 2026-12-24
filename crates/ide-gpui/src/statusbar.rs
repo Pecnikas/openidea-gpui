@@ -163,7 +163,7 @@ pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -
     out
 }
 
-/// The JSON Schema widget of a YAML document: the schemas yaml-language-server validates it with.
+/// The JSON Schema widget of a YAML or JSON document: the schemas its server validates it with.
 struct SchemaInfo {
     doc: DocId,
     /// `None` until the server answers.
@@ -173,7 +173,7 @@ struct SchemaInfo {
     all: Vec<YamlSchema>,
     chosen: Option<String>,
     tries: u32,
-    /// Another, non-YAML tab became active: the mapping may have changed meanwhile.
+    /// Another tab without schemas became active: the mapping may have changed meanwhile.
     away: bool,
     /// The row of the popup Enter picks.
     selected: usize,
@@ -189,9 +189,10 @@ struct SchemaRow {
 }
 
 /// The schema popup's rows for the filter `query`: Automatic when the file has its own choice,
-/// No JSON Schema, then the schemas matching `query`; how many more match beyond those shown.
+/// No JSON Schema, then the schemas matching `query` and the address `query` is; how many more match beyond those shown.
 fn schema_rows(info: &SchemaInfo, query: &str) -> (Vec<SchemaRow>, usize) {
-    let query = query.trim().to_lowercase();
+    let address = query.trim();
+    let query = address.to_lowercase();
     let none = info.chosen.as_deref() == Some(NO_SCHEMA_URL);
     let mut rows = Vec::new();
     if info.chosen.is_some() {
@@ -205,6 +206,13 @@ fn schema_rows(info: &SchemaInfo, query: &str) -> (Vec<SchemaRow>, usize) {
         .iter()
         .filter(|s| s.label().to_lowercase().contains(&query) || s.uri.to_lowercase().contains(&query))
         .collect();
+    let web = query.starts_with("https://") || query.starts_with("http://");
+    if web && !address.contains(char::is_whitespace) && !matching.iter().any(|s| s.uri == address) {
+        let schema = YamlSchema { uri: address.to_owned(), ..YamlSchema::default() };
+        let (id, label) = ("schema-address".to_owned(), address.to_owned());
+        let choice = SchemaChoice::Schema { name: schema.label(), uri: schema.uri };
+        rows.push(SchemaRow { id, label, checked: false, choice });
+    }
     let more = matching.len().saturating_sub(SCHEMA_ROWS);
     rows.extend(matching.into_iter().take(SCHEMA_ROWS).enumerate().map(|(i, s)| SchemaRow {
         id: format!("schema-{i}"),
@@ -961,14 +969,14 @@ impl StatusBar {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
-    /// Asks the YAML server for the schemas of the active document when it is a new one.
+    /// Asks the YAML or JSON server for the schemas of the active document when it is a new one.
     fn follow_schema(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.view(cx) else { return };
-        let (doc, yaml) = {
+        let (doc, checked) = {
             let v = view.read(cx);
-            (v.doc, v.language == "yaml")
+            (v.doc, matches!(v.language.as_str(), "yaml" | "json" | "jsonc"))
         };
-        if !yaml {
+        if !checked {
             if let Some(info) = self.schema.as_mut() {
                 info.away = true;
             }
@@ -1992,6 +2000,11 @@ mod tests {
             [("No JSON Schema".into(), false), ("Compose".into(), false), ("Kubernetes".into(), true)]
         );
         assert_eq!(labels(&info, "kube"), [("No JSON Schema".into(), false), ("Kubernetes".into(), true)]);
+        let address = "https://example.com/My.schema.json";
+        assert_eq!(labels(&info, address), [("No JSON Schema".into(), false), (address.into(), false)]);
+        let SchemaChoice::Schema { uri, .. } = &schema_rows(&info, address).0[1].choice else { panic!("a schema") };
+        assert_eq!(uri, address, "an address no server knows can be typed");
+        assert_eq!(labels(&info, "https://example.com/kubernetes.json").len(), 2);
         info.chosen = Some(NO_SCHEMA_URL.into());
         let rows = schema_rows(&info, "kube").0;
         assert_eq!(rows[0].choice, SchemaChoice::Automatic);
