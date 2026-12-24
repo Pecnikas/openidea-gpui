@@ -908,6 +908,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
         a::<crate::debug::MarkObject>("Debugger", "debug.markObject", "Mark Object"),
+        a::<crate::debug::PinToTop>("Debugger", "debug.pinToTop", "Pin to Top"),
         a::<MoveWatchUp>("Debugger", "debug.moveWatchUp", "Move Watch Up"),
         a::<MoveWatchDown>("Debugger", "debug.moveWatchDown", "Move Watch Down"),
         a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),

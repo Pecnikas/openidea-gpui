@@ -44,6 +44,7 @@ mod gotarget;
 mod jvm;
 mod marks;
 mod memory;
+mod pins;
 mod snapshot;
 mod streams;
 mod typesource;
@@ -97,6 +98,7 @@ actions!(
         MoveWatchUp,
         MoveWatchDown,
         MarkObject,
+        PinToTop,
         ReloadChangedClasses
     ]
 );
@@ -238,10 +240,21 @@ fn node_in<'a>(nodes: &'a [Node], path: &[usize]) -> Option<&'a Node> {
     if rest.is_empty() { Some(node) } else { node_in(node.children.as_deref()?, rest) }
 }
 
-/// The visible rows of a lazy tree: path, depth and node.
-pub fn flatten(nodes: &[Node]) -> Vec<(Vec<usize>, usize, &Node)> {
-    fn walk<'a>(nodes: &'a [Node], path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, usize, &'a Node)>) {
-        for (i, node) in nodes.iter().enumerate() {
+/// The visible rows of a lazy tree: path, depth and node. The fields in `pins` come first in their object.
+pub fn flatten<'a>(nodes: &'a [Node], pins: &pins::Pins) -> Vec<(Vec<usize>, usize, &'a Node)> {
+    type Names = std::collections::BTreeSet<String>;
+    fn walk<'a>(
+        nodes: &'a [Node],
+        first: Option<&Names>,
+        pins: &pins::Pins,
+        path: &mut Vec<usize>,
+        out: &mut Vec<(Vec<usize>, usize, &'a Node)>,
+    ) {
+        let mut order: Vec<(usize, &Node)> = nodes.iter().enumerate().collect();
+        if let Some(first) = first {
+            order.sort_by_key(|(_, n)| !first.contains(&n.name));
+        }
+        for (i, node) in order {
             if out.len() >= MAX_ROWS {
                 return;
             }
@@ -250,13 +263,14 @@ pub fn flatten(nodes: &[Node]) -> Vec<(Vec<usize>, usize, &Node)> {
             if node.open
                 && let Some(children) = &node.children
             {
-                walk(children, path, out);
+                let first = if path.len() > 1 { pins::pinned(pins, node) } else { None };
+                walk(children, first, pins, path, out);
             }
             path.pop();
         }
     }
     let mut out = Vec::new();
-    walk(nodes, &mut Vec::new(), &mut out);
+    walk(nodes, None, pins, &mut Vec::new(), &mut out);
     out
 }
 
@@ -511,6 +525,7 @@ const DOTNET_COUNTERS: usize = 29;
 const DOTNET_HEAP: usize = 30;
 const MARK_OBJECT: usize = 31;
 const SET_NEXT: usize = 32;
+const PIN: usize = 33;
 const TARGET: usize = 100;
 
 /// How many of the first scopes hold the frame's own variables, opened at a stop and shown at the line ends: the
@@ -838,7 +853,7 @@ impl Debugger {
     /// The variables tree as `(depth, name, value)` rows.
     pub fn variable_rows(&self) -> Vec<(usize, String, String)> {
         self.current().map_or_else(Vec::new, |s| {
-            flatten(&s.scopes).into_iter().map(|(_, d, n)| (d, n.name.clone(), s.labelled(n))).collect()
+            flatten(&s.scopes, self.pins()).into_iter().map(|(_, d, n)| (d, n.name.clone(), s.labelled(n))).collect()
         })
     }
 
@@ -1361,7 +1376,7 @@ impl Debugger {
 
     pub fn eval_rows(&self) -> Vec<(Vec<usize>, usize, String, String, bool, bool)> {
         self.eval.as_ref().map_or_else(Vec::new, |n| {
-            flatten(std::slice::from_ref(n))
+            flatten(std::slice::from_ref(n), &Default::default())
                 .into_iter()
                 .map(|(p, d, n)| {
                     let value = self.current().map_or_else(|| n.value.clone(), |s| s.labelled(n));
@@ -2243,6 +2258,11 @@ impl Debugger {
                 }
             }
             JUMP_SOURCE => self.show_execution_point(cx),
+            PIN => {
+                if let Some((_, DbgMenu::Variable(path))) = menu {
+                    self.toggle_pin(&path, cx);
+                }
+            }
             STEP_OVER_INSTRUCTION => self.step_instruction(StepKind::Over, cx),
             STEP_INTO_INSTRUCTION => self.step_instruction(StepKind::Into, cx),
             SHOW_MEMORY => {
@@ -4217,6 +4237,11 @@ impl Render for DebugPanel {
                     .collect();
             }
             rows.extend(d.mark_rows(&which).into_iter().flatten());
+            if let DbgMenu::Variable(path) = &which
+                && let Some(pinned) = d.is_pinned(path)
+            {
+                rows.extend([Row::Sep, Row::item(PIN, if pinned { "Unpin" } else { "Pin to Top" })]);
+            }
             if matches!(which, DbgMenu::More | DbgMenu::Frame(_)) && caps.stream_trace {
                 rows.push(Row::item(TRACE_CHAIN, "Trace Current Stream Chain…").when(d.can_trace()));
             }
@@ -4570,7 +4595,7 @@ impl Render for DebugPanel {
         let selected_var = self.debugger.read(cx).selected_var().map(<[usize]>::to_vec);
         let var_rows = variables.into_iter().enumerate().map(|(i, row)| {
             let debugger = self.debugger.clone();
-            let VarRow { path, depth, name, value, mark, type_name, expandable, open } = row;
+            let VarRow { path, depth, name, value, mark, type_name, expandable, open, pinned } = row;
             let selected = selected_var.as_ref() == Some(&path);
             div()
                 .id(("dbg-var", i))
@@ -4589,6 +4614,13 @@ impl Render for DebugPanel {
                 } else {
                     "\u{25b8}"
                 }))
+                .when(pinned, |d| {
+                    d.child(div().debug_selector(move || format!("dbg-var-pin-{i}")).flex_none().child(icons::icon(
+                        "pin",
+                        px(14.),
+                        cx,
+                    )))
+                })
                 .child(div().child(name))
                 .children(mark.map(|mark| {
                     div()
@@ -4913,6 +4945,9 @@ impl Render for DebugPanel {
                 this.debugger.update(cx, |d, cx| d.move_selected_watch(-1, cx))
             }))
             .on_action(cx.listener(|this, _: &MarkObject, _, cx| this.debugger.update(cx, |d, cx| d.mark_selected(cx))))
+            .on_action(
+                cx.listener(|this, _: &PinToTop, _, cx| this.debugger.update(cx, |d, cx| d.toggle_selected_pin(cx))),
+            )
             .on_action(cx.listener(|this, _: &MoveWatchDown, _, cx| {
                 this.debugger.update(cx, |d, cx| d.move_selected_watch(1, cx))
             }))
@@ -4940,15 +4975,18 @@ pub struct VarRow {
     pub type_name: Option<String>,
     pub expandable: bool,
     pub open: bool,
+    /// Pin to Top put it first in its object.
+    pub pinned: bool,
 }
 
 impl Debugger {
     /// The variables tree rows with what the panel needs to expand them.
     pub fn current_rows(&self) -> Vec<VarRow> {
         self.current().map_or_else(Vec::new, |s| {
-            flatten(&s.scopes)
+            flatten(&s.scopes, self.pins())
                 .into_iter()
                 .map(|(path, depth, n)| VarRow {
+                    pinned: self.is_pinned(&path) == Some(true),
                     path,
                     depth,
                     name: n.name.clone(),
@@ -5235,7 +5273,9 @@ mod tests {
         let mut root = leaf("a");
         root.children = Some(vec![leaf("b"), leaf("c")]);
         let mut tree = vec![root, leaf("d")];
-        let names = |t: &[Node]| flatten(t).into_iter().map(|(p, d, n)| (p, d, n.name.clone())).collect::<Vec<_>>();
+        let names = |t: &[Node]| {
+            flatten(t, &Default::default()).into_iter().map(|(p, d, n)| (p, d, n.name.clone())).collect::<Vec<_>>()
+        };
         assert_eq!(names(&tree), [(vec![0], 0, "a".into()), (vec![1], 0, "d".into())]);
         node_at(&mut tree, &[0]).unwrap().open = true;
         assert_eq!(names(&tree)[2], (vec![0, 1], 1, "c".into()));
