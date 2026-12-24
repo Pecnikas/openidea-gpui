@@ -337,3 +337,16 @@ fn the_caret_keeps_the_vertical_scroll_offset(cx: &mut TestAppContext) {
     let kept = top(&mut open);
     assert!(near_the_end - kept > gpui_kit::px(80.), "{near_the_end:?} {kept:?}");
 }
+
+#[gpui_kit::test]
+fn an_element_of_a_list_moves_with_the_caret(cx: &mut TestAppContext) {
+    let mut open = Open::new(cx, "a.ts", "f(new Map<string, number>(), |x)");
+    let (left, right) = if cfg!(target_os = "macos") {
+        ("cmd-alt-shift-left", "cmd-alt-shift-right")
+    } else {
+        ("ctrl-alt-shift-left", "ctrl-alt-shift-right")
+    };
+    assert_eq!(open.keys(left), "f(|x, new Map<string, number>())");
+    assert_eq!(open.keys(left), "f(|x, new Map<string, number>())");
+    assert_eq!(open.keys(right), "f(new Map<string, number>(), |x)");
+}

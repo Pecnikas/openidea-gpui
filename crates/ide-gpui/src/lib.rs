@@ -165,6 +165,7 @@ pub mod memview;
 pub mod menus;
 pub mod modes;
 pub mod modules;
+pub mod moveelement;
 pub mod mutes;
 pub mod nav;
 pub mod newcrate;

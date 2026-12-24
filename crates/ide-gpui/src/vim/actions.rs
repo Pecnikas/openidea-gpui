@@ -109,6 +109,8 @@ const IDEA: &[(&str, &str)] = &[
     ("MembersPullUp", "lsp::RefactorPullUp"),
     ("MethodHierarchy", "hierarchy::CallHierarchy"),
     ("Move", "refactor.move"),
+    ("MoveElementLeft", "code.moveElementLeft"),
+    ("MoveElementRight", "code.moveElementRight"),
     ("MoveLineDown", "code.moveLineDown"),
     ("MoveLineUp", "code.moveLineUp"),
     ("MoveStatementDown", "code.moveStatementDown"),

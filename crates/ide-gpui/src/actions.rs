@@ -54,6 +54,8 @@ actions!(
         JoinLines,
         ToggleCase,
         CycleCase,
+        MoveElementLeft,
+        MoveElementRight,
         StartNewLine,
         PasteFromHistory,
         CopyReference,
@@ -106,11 +108,11 @@ pub struct Out {
     pub sels: Vec<Sel>,
 }
 
-fn line_start(t: &str, at: usize) -> usize {
+pub(crate) fn line_start(t: &str, at: usize) -> usize {
     t[..at].rfind('\n').map_or(0, |i| i + 1)
 }
 
-fn line_end(t: &str, at: usize) -> usize {
+pub(crate) fn line_end(t: &str, at: usize) -> usize {
     t[at..].find('\n').map_or(t.len(), |i| at + i)
 }
 
@@ -1208,6 +1210,23 @@ fn edit(
     }
 }
 
+/// As [`edit`], with the syntax tree of the text; `None` for a language without a grammar.
+fn edit_parsed(
+    view: &mut DocView,
+    window: &mut Window,
+    cx: &mut Context<DocView>,
+    f: impl Fn(&str, &[Sel], &str, Option<tree_sitter::Node<'_>>) -> Option<Out>,
+) {
+    edit(view, window, cx, |t, s, l| match crate::smartkeys::parsed(l, t, |root| Some(f(t, s, l, Some(root)))) {
+        Some(out) => out,
+        None => f(t, s, l, None),
+    })
+}
+
+fn move_element(view: &mut DocView, right: bool, window: &mut Window, cx: &mut Context<DocView>) {
+    edit_parsed(view, window, cx, |t, s, _, root| crate::moveelement::swap(t, s, right, root))
+}
+
 /// Whether every selection is in the script part of a CFML file: a `<cfscript>` block or a script component.
 fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
     if text.len() > 1 << 20 || language != "cfml" {
@@ -1742,6 +1761,8 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &DeleteLine, w, cx| edit(this, w, cx, |t, s, _| delete_lines(t, s))))
     .on_action(cx.listener(|this, _: &MoveLineUp, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, true))))
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
+    .on_action(cx.listener(|this, _: &MoveElementLeft, w, cx| move_element(this, false, w, cx)))
+    .on_action(cx.listener(|this, _: &MoveElementRight, w, cx| move_element(this, true, w, cx)))
     .on_action(
         cx.listener(|this, _: &MoveStatementUp, w, cx| edit(this, w, cx, |t, s, l| move_statement_in(l, t, s, true))),
     )

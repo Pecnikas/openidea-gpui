@@ -3519,5 +3519,7 @@
   "Move Caret to Previous Word in Different \"CamelHumps\" Mode with Selection": "Переместить курсор к предыдущему слову в другом режиме \"CamelHumps\" с выделением",
   "Delete to Word Start in Different \"CamelHumps\" Mode": "Удалить до начала слова в другом режиме \"CamelHumps\"",
   "Delete to Word End in Different \"CamelHumps\" Mode": "Удалить до конца слова в другом режиме \"CamelHumps\"",
-  "Cycle Identifier Case": "Сменить стиль идентификатора"
+  "Cycle Identifier Case": "Сменить стиль идентификатора",
+  "Move Element Left": "Переместить элемент влево",
+  "Move Element Right": "Переместить элемент вправо"
 }
