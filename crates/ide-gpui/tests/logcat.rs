@@ -130,6 +130,10 @@ fn the_window_lists_the_devices_and_shows_the_log_of_the_first_online_one(cx: &m
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Some("emulator-5554".into()), cx)));
     let p = panel.clone();
     rig.until("the emulator's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 14));
+    rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(600.)));
+    rig.cx.run_until_parked();
+    let last = rig.cx.debug_bounds("logcat-refresh").expect("the last button");
+    assert!(last.right() <= gpui_kit::px(900.), "a long device name leaves room for the buttons: {last:?}");
     let lines = panel.read_with(&rig.cx, |p, _| p.shown());
     assert!(lines.iter().all(|l| !l.message.contains("hello from the phone")), "another device's lines are cleared");
     assert_eq!(lines[0].level, LogcatLevel::Unknown);
