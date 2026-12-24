@@ -490,6 +490,7 @@ fn the_registered_page_takes_typing_and_stages_each_edit(cx: &mut TestAppContext
     assert_eq!(staged, "typed-bin2", "typing in the field stages the edit");
 }
 
+#[cfg(unix)]
 fn open_file(rig: &mut common::Rig, name: &str) {
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
