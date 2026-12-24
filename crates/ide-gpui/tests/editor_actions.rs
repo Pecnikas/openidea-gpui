@@ -116,3 +116,30 @@ fn the_highlighting_level_takes_problems_then_colours_out_of_the_editor(cx: &mut
     pick(&mut rig, "All");
     assert!(problems(&view, &rig.cx) > 0);
 }
+
+/// Opens `name`, types `keys` at the end of its text and returns the text with `|` at the caret.
+fn typed(rig: &mut Rig, name: &str, range: std::ops::Range<usize>, keys: &str) -> String {
+    let view = open(rig, name);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    select(rig, &view, range);
+    rig.cx.run_until_parked();
+    for key in keys.chars() {
+        match key {
+            '\n' => rig.cx.simulate_keystrokes("enter"),
+            _ => rig.cx.simulate_input(&key.to_string()),
+        }
+        rig.cx.run_until_parked();
+    }
+    view.read_with(&rig.cx, |v, cx| {
+        let mut text = v.text(cx);
+        text.insert(v.state.read(cx).selected_range().end, '|');
+        text
+    })
+}
+
+#[gpui_kit::test]
+fn a_quote_typed_over_a_quote_changes_the_string(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.ts", b"let a = 'it';\n")]);
+    assert_eq!(typed(&mut rig, "a.ts", 8..9, "\""), "let a = \"|it\";\n");
+}

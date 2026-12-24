@@ -1330,6 +1330,7 @@ fn column_step(view: &mut DocView, d_line: isize, d_col: isize, cx: &mut Context
 }
 
 mod join;
+mod quotes;
 mod rust_imports;
 
 pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
@@ -1743,7 +1744,8 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             return;
         }
         let text = state.read(cx).text().to_string();
-        if let Some(out) = surround(&text, &sels, ch) {
+        let out = quotes::change_quotes(&text, &sels, ch, &this.language).or_else(|| surround(&text, &sels, ch));
+        if let Some(out) = out {
             state.update(cx, |s, cx| apply(s, out, w, cx));
             cx.stop_propagation();
         }
