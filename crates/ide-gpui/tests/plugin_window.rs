@@ -1567,6 +1567,33 @@ fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_plugin_opens_its_review_diff_at_a_line(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::DiffSide;
+    use ide_gpui::difftab::DiffTab;
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "execution");
+    let ws = rig.ws.clone();
+    // The second one is for the tab that is open already.
+    for (line, text) in [(399, "line 400"), (199, "line 200")] {
+        let run = RunCommand {
+            plugin: "execution".into(),
+            command: "review-at".into(),
+            arg: Some(line.to_string()),
+            ..RunCommand::default()
+        };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        let ws = ws.clone();
+        rig.until(text, |cx| {
+            let tab = ws.read_with(cx, |w, cx| {
+                let area = w.editors().read(cx);
+                area.extra(&area.front_view()?).and_then(|v| v.downcast::<DiffTab>().ok())
+            });
+            let Some(state) = tab.map(|t| t.read_with(cx, |t, _| t.state().clone())) else { return false };
+            state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == text))
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_diff_opens_at_the_line_it_is_asked_for(cx: &mut TestAppContext) {
     use gpui_kit::component::diff::DiffSide;
     let mut rig = rig_with(cx, &[("a.txt", b"one")]);

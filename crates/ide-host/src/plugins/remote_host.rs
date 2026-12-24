@@ -148,7 +148,7 @@ pub fn package_digest(dir: &Path, files: &[PathBuf]) -> IdeResult<String> {
 pub fn forwarded(event: &PluginEvent) -> bool {
     match event {
         PluginEvent::ExecuteCommand { id, .. } => return plugin_command(id),
-        PluginEvent::OpenReviewDiff { plugin_id, session, diff, path, review } => {
+        PluginEvent::OpenReviewDiff { plugin_id, session, diff, path, review, .. } => {
             return valid_id(plugin_id) && super::diff_review::valid_forwarded_review(session, diff, path, review);
         }
         PluginEvent::RunConfigurationsChanged { plugin_id, root } => {
@@ -752,6 +752,7 @@ mod tests {
             diff: ide_plugin::FileDiff { right: Some("line".into()), ..Default::default() },
             path: "src/main.rs".into(),
             review: ide_plugin::DiffReview::default(),
+            at: Some(ide_plugin::DiffPosition { line: 42, side: ide_plugin::ReviewSide::Right }),
         };
         assert!(forwarded(&event));
         if let PluginEvent::OpenReviewDiff { session, .. } = &mut event {

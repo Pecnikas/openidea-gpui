@@ -280,8 +280,8 @@ impl Workspace {
                     file_name.clone().or_else(|| diff.title.clone()).unwrap_or_else(|| ui::plugin_name(plugin_id, cx));
                 self.plugin_diff(diff, &name, *at, cx);
             }
-            PluginEvent::OpenReviewDiff { session, diff, path, review, .. } => {
-                self.plugin_discussion(session, diff, path, review, cx);
+            PluginEvent::OpenReviewDiff { session, diff, path, review, at, .. } => {
+                self.plugin_discussion(session, diff, path, review, *at, cx);
             }
             PluginEvent::OpenDatabaseConsole { source_id, sql, .. } => {
                 self.plugin_database(source_id.clone(), DatabaseTarget::Console { sql: sql.clone() }, window, cx)
