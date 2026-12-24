@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::Pos;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -62,6 +62,14 @@ pub struct Bookmark {
     /// Id of its list; empty until the store puts it in the default list.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub list: String,
+    /// Its line went away in a reload: the hash of the text that had it. It is back at `line` when the file
+    /// has that text again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<String>,
+}
+
+fn text_hash(text: &str) -> String {
+    blake3::hash(text.as_bytes()).to_hex()[..16].to_owned()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,6 +117,10 @@ struct Stored {
 }
 
 impl Bookmark {
+    fn is_at(&self, path: &Path, line: u32) -> bool {
+        self.gone.is_none() && self.path == path && self.line == line
+    }
+
     pub fn label(&self) -> String {
         let text = self.description.as_deref().unwrap_or(&self.text).trim();
         if text.is_empty() { "(empty line)".into() } else { text.to_owned() }
@@ -126,7 +138,7 @@ fn clip(text: &str) -> String {
 
 /// F3: removes the line's bookmark or adds one.
 pub fn toggle(mut list: Vec<Bookmark>, path: &Path, line: u32, text: &str) -> Vec<Bookmark> {
-    match list.iter().position(|b| b.path == path && b.line == line) {
+    match list.iter().position(|b| b.is_at(path, line)) {
         Some(i) => {
             list.remove(i);
             list
@@ -139,6 +151,7 @@ pub fn toggle(mut list: Vec<Bookmark>, path: &Path, line: u32, text: &str) -> Ve
                 mnemonic: None,
                 description: None,
                 list: String::new(),
+                gone: None,
             });
             sorted(list)
         }
@@ -147,14 +160,14 @@ pub fn toggle(mut list: Vec<Bookmark>, path: &Path, line: u32, text: &str) -> Ve
 
 /// Ctrl+Shift+digit: a line that has `mnemonic` loses its bookmark; otherwise the line gets it, taking it from any other.
 pub fn toggle_mnemonic(mut list: Vec<Bookmark>, path: &Path, line: u32, text: &str, mnemonic: char) -> Vec<Bookmark> {
-    if list.iter().any(|b| b.path == path && b.line == line && b.mnemonic == Some(mnemonic)) {
-        list.retain(|b| !(b.path == path && b.line == line));
+    if list.iter().any(|b| b.is_at(path, line) && b.mnemonic == Some(mnemonic)) {
+        list.retain(|b| !b.is_at(path, line));
         return list;
     }
     for b in list.iter_mut().filter(|b| b.mnemonic == Some(mnemonic)) {
         b.mnemonic = None;
     }
-    match list.iter_mut().find(|b| b.path == path && b.line == line) {
+    match list.iter_mut().find(|b| b.is_at(path, line)) {
         Some(b) => b.mnemonic = Some(mnemonic),
         None => list.push(Bookmark {
             path: path.to_owned(),
@@ -163,6 +176,7 @@ pub fn toggle_mnemonic(mut list: Vec<Bookmark>, path: &Path, line: u32, text: &s
             mnemonic: Some(mnemonic),
             description: None,
             list: String::new(),
+            gone: None,
         }),
     }
     sorted(list)
@@ -193,6 +207,8 @@ pub struct Bookmarks {
     lists: Vec<BookmarkList>,
     default_list: String,
     path_lists: BTreeMap<PathBuf, String>,
+    /// Bookmarked files (`false`) and folders (`true`) that are not on disk now.
+    missing: HashSet<(PathBuf, bool)>,
     dirty: bool,
     pending: Option<Task<()>>,
 }
@@ -217,6 +233,7 @@ impl Bookmarks {
             lists: Vec::new(),
             default_list: String::new(),
             path_lists: BTreeMap::new(),
+            missing: HashSet::new(),
             dirty: false,
             pending: None,
         };
@@ -252,6 +269,7 @@ impl Bookmarks {
             .unwrap_or_default();
         (self.items, self.paths) = (stored.items, stored.paths);
         (self.lists, self.default_list, self.path_lists) = (stored.lists, stored.default_list, stored.path_lists);
+        self.missing.clear();
         self.root = root;
         self.settle();
         cx.notify();
@@ -351,7 +369,7 @@ impl Bookmarks {
     }
     /// The 0-based rows of `path` that carry a bookmark.
     pub fn lines_in(&self, path: &Path) -> Vec<u32> {
-        self.items.iter().filter(|b| b.path == path).map(|b| b.line).collect()
+        self.items.iter().filter(|b| b.path == path && b.gone.is_none()).map(|b| b.line).collect()
     }
 
     pub fn has_path(&self, path: &Path) -> bool {
@@ -422,7 +440,7 @@ impl Bookmarks {
     }
 
     pub fn describe(&mut self, path: &Path, line: u32, description: &str, cx: &mut Context<Self>) {
-        if let Some(b) = self.items.iter_mut().find(|b| b.path == path && b.line == line) {
+        if let Some(b) = self.items.iter_mut().find(|b| b.is_at(path, line)) {
             b.description = Some(clip(description)).filter(|d| !d.is_empty());
             self.save(cx);
         }
@@ -450,18 +468,83 @@ impl Bookmarks {
         self.save(cx);
     }
 
-    /// Bookmarks follow their lines through an edit.
-    pub fn shift(&mut self, path: &Path, edit: crate::breakpoints::RowEdit, cx: &mut Context<Self>) {
-        if !self.items.iter().any(|b| b.path == path) {
+    /// Bookmarks follow their lines through an edit. One whose line is removed goes away with it, unless the text
+    /// came from disk: `before` is then the whole text before that change and the bookmark waits for it.
+    pub fn shift(
+        &mut self,
+        path: &Path,
+        edit: crate::breakpoints::RowEdit,
+        before: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.items.iter().any(|b| b.path == path && b.gone.is_none()) {
             return;
         }
-        let before: Vec<(PathBuf, u32)> = self.items.iter().map(|b| (b.path.clone(), b.line)).collect();
-        let (mut mine, others): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.items).into_iter().partition(|b| b.path == path);
-        crate::breakpoints::shift_by(&mut mine, edit, |b| &mut b.line);
-        self.items = sorted(others.into_iter().chain(mine).collect());
-        if self.items.iter().map(|b| (b.path.clone(), b.line)).ne(before) {
+        let old: Vec<(PathBuf, u32)> = self.items.iter().map(|b| (b.path.clone(), b.line)).collect();
+        let (mine, mut items): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.items).into_iter().partition(|b| b.path == path && b.gone.is_none());
+        let mut rows: Vec<(usize, u32)> = mine.iter().map(|b| b.line).enumerate().collect();
+        crate::breakpoints::shift_by(&mut rows, edit, |(_, line)| line);
+        let rows: BTreeMap<usize, u32> = rows.into_iter().collect();
+        let hash = before.filter(|_| rows.len() < mine.len()).map(text_hash);
+        for (i, mut b) in mine.into_iter().enumerate() {
+            match rows.get(&i) {
+                Some(line) => b.line = *line,
+                None if hash.is_some() => b.gone = hash.clone(),
+                None => continue,
+            }
+            items.push(b);
+        }
+        self.items = sorted(items);
+        if hash.is_some() || self.items.iter().map(|b| (b.path.clone(), b.line)).ne(old) {
             self.save(cx);
+        }
+    }
+
+    pub fn has_lines(&self, path: &Path) -> bool {
+        self.items.iter().any(|b| b.path == path)
+    }
+
+    /// `path` has the text `text` now: the bookmarks that waited for it are back on their lines.
+    pub fn settle_text(&mut self, path: &Path, text: impl FnOnce() -> String, cx: &mut Context<Self>) {
+        if !self.items.iter().any(|b| b.path == path && b.gone.is_some()) {
+            return;
+        }
+        let hash = text_hash(&text());
+        let back = |b: &Bookmark| b.path == path && b.gone.as_ref() == Some(&hash);
+        if !self.items.iter().any(back) {
+            return;
+        }
+        let taken = self.lines_in(path);
+        // A bookmark put on the line meanwhile stays there alone.
+        self.items.retain(|b| !(back(b) && taken.contains(&b.line)));
+        self.items.iter_mut().filter(|b| back(b)).for_each(|b| b.gone = None);
+        self.save(cx);
+    }
+
+    /// What is bookmarked: files (`false`) and folders (`true`).
+    pub fn targets(&self) -> HashSet<(PathBuf, bool)> {
+        let lines = self.items.iter().map(|b| (b.path.clone(), false));
+        lines.chain(self.paths.iter().map(|b| (b.path.clone(), b.dir))).collect()
+    }
+
+    pub fn set_missing(&mut self, missing: HashSet<(PathBuf, bool)>, cx: &mut Context<Self>) {
+        if self.missing != missing {
+            self.missing = missing;
+            cx.notify();
+        }
+    }
+
+    /// Why the bookmark leads nowhere now; it stays in the list until the file or the line is back.
+    pub fn away(&self, mark: Mark) -> Option<&'static str> {
+        let (path, dir, gone) = match mark {
+            Mark::Path(i) => (&self.paths[i].path, self.paths[i].dir, false),
+            Mark::Line(i) => (&self.items[i].path, false, self.items[i].gone.is_some()),
+        };
+        if self.missing.contains(&(path.clone(), dir)) {
+            Some(if dir { "This folder is not on disk now" } else { "This file is not on disk now" })
+        } else {
+            gone.then_some("The file does not have this line now")
         }
     }
 }
@@ -605,6 +688,12 @@ impl BookmarksPanel {
 
     /// Opens row `i`: paths first, then lines.
     pub fn open(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.store.read(cx).paths.len() + self.store.read(cx).items.len() {
+            return;
+        }
+        if let Some(why) = self.away(i, cx) {
+            return self.overlay.update(cx, |o, cx| o.notify(Level::Info, why, cx));
+        }
         let s = self.store.read(cx);
         let n = s.paths.len();
         let (path, at) = match i.checked_sub(n) {
@@ -618,6 +707,15 @@ impl BookmarksPanel {
             return;
         }
         self.editors.update(cx, |e, cx| e.open(path, at, window, cx));
+    }
+
+    /// Why row `i` leads nowhere. A file that is not on disk can still be open in a tab.
+    fn away(&self, i: usize, cx: &App) -> Option<&'static str> {
+        let (s, mark) = (self.store.read(cx), self.mark_of(i, cx));
+        let why = s.away(mark)?;
+        let open = matches!(mark, Mark::Line(k) if s.items[k].gone.is_none()
+            && self.editors.read(cx).tabs().iter().any(|t| t.read(cx).path == s.items[k].path));
+        (!open).then_some(why)
     }
 
     pub fn autoscroll(&self) -> bool {
@@ -640,7 +738,7 @@ impl BookmarksPanel {
             Mark::Path(i) => (s.paths[i].path.clone(), 0),
             Mark::Line(k) => (s.items[k].path.clone(), s.items[k].line),
         };
-        if self.autoscroll && !again && !path.is_dir() {
+        if self.autoscroll && !again && !path.is_dir() && self.away(i, cx).is_none() {
             self.editors.update(cx, |e, cx| e.reveal_source(path, Pos::new(line, 0), window, cx));
         }
     }
@@ -789,10 +887,13 @@ impl BookmarksPanel {
         let s = self.store.read(cx);
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let files =
-            s.paths.iter().enumerate().map(|(i, b)| ctxpop::Row::item(i, format!("\u{2022}  {}", name(&b.path))));
+            s.paths.iter().enumerate().map(|(i, b)| ctxpop::Row::item(i, format!("\u{2022}  {}", name(&b.path)))
+                .when(self.away(i, cx).is_none()));
         let lines = s.items.iter().enumerate().map(|(k, b)| {
             let mark = b.mnemonic.map_or("\u{2022}".to_owned(), |m| m.to_string());
-            ctxpop::Row::item(s.paths.len() + k, format!("{mark}  {}:{}  {}", name(&b.path), b.line + 1, b.label()))
+            let i = s.paths.len() + k;
+            ctxpop::Row::item(i, format!("{mark}  {}:{}  {}", name(&b.path), b.line + 1, b.label()))
+                .when(self.away(i, cx).is_none())
         });
         files.chain(lines).collect()
     }
@@ -827,6 +928,7 @@ impl Render for BookmarksPanel {
             .map(|(i, (mnemonic, icon, label, note))| {
                 let selected = self.selected == Some(i);
                 let is_path = !icon.is_empty();
+                let away = self.away(i, cx);
                 let lead = match (mnemonic, is_path) {
                     (Some(m), _) => div().w(px(16.)).flex_none().text_color(p.accent).child(m.to_string()),
                     (None, true) => div().w(px(16.)).flex_none().child(icons::icon(
@@ -853,6 +955,7 @@ impl Render for BookmarksPanel {
                     .cursor_pointer()
                     .when(selected, |d| d.bg(p.selected))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
+                    .when_some(away, |d, why| d.text_color(p.fg_muted).tooltip(theme::tooltip(crate::locale::text(why))))
                     .child(lead)
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(div().flex_none().text_color(p.fg_muted).text_size(metrics::fs_small()).child(note))
@@ -956,7 +1059,7 @@ impl Render for BookmarksPanel {
         let menu = self.menu.map(|(i, at)| {
             let (pick, close) = (cx.entity(), cx.entity());
             let line = i >= self.store.read(cx).paths.len();
-            let mut rows = vec![ctxpop::Row::item(0, "Jump to Source")];
+            let mut rows = vec![ctxpop::Row::item(0, "Jump to Source").when(self.away(i, cx).is_none())];
             if line {
                 rows.push(ctxpop::Row::item(2, "Rename\u{2026}").hint("F2"));
             }

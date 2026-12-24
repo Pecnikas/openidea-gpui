@@ -493,6 +493,7 @@ pub struct Workspace {
     left_low: Option<ToolId>,
     right: Option<ToolId>,
     bottom: Option<ToolId>,
+    bookmark_check: Option<Task<()>>,
     bookmarks_popup: Option<Point<Pixels>>,
     bookmarks: Entity<crate::bookmarks::Bookmarks>,
     /// Tools whose stripe button stays; the others are under More Tool Windows until opened.
@@ -1047,6 +1048,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
+                    if !created.is_empty() || !removed.is_empty() {
+                        this.check_bookmarks(cx);
+                    }
                     // The web closes the unmodified tabs of removed files; a path that is back (an atomic save) keeps its tab.
                     let back: Vec<PathBuf> = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
                     // Java conversion removes the source before its callback can report warnings and open
@@ -1377,6 +1381,7 @@ impl Workspace {
             left: Some(ToolId::Project),
             left_low: None,
             right: None,
+            bookmark_check: None,
             bookmarks_popup: None,
             bookmarks: bookmarks.clone(),
             pinned: ToolId::PINNED.into_iter().collect(),
@@ -2895,6 +2900,37 @@ impl Workspace {
 
     pub fn bookmarks_panel(&self) -> Entity<crate::bookmarks::BookmarksPanel> {
         self.panel(ToolId::Bookmarks).downcast().expect("the bookmarks panel")
+    }
+
+    /// Looks which bookmarked files and folders are on disk; the others stay in the list, greyed out.
+    fn check_bookmarks(&mut self, cx: &mut Context<Self>) {
+        let targets = self.bookmarks.read(cx).targets();
+        if targets.is_empty() {
+            return;
+        }
+        let call = self.backend.call(cx, move |host, _| async move {
+            let mut missing = HashSet::new();
+            for (path, dir) in targets {
+                let away = match ide_host::ops::fs::fs_entry_kind(&host, path.clone()).await {
+                    Ok(kind) => dir != (kind == ide_vfs::EntryKind::Dir),
+                    // Anything else, such as a lost connection, says nothing about the file.
+                    Err(e) => matches!(
+                        e.kind,
+                        ide_core::error::ErrorKind::NotFound | ide_core::error::ErrorKind::InvalidInput
+                    ),
+                };
+                if away {
+                    missing.insert((path, dir));
+                }
+            }
+            Ok(missing)
+        });
+        let bookmarks = self.bookmarks.clone();
+        self.bookmark_check = Some(cx.spawn(async move |_, cx| {
+            if let Ok(missing) = call.await {
+                bookmarks.update(cx, |b, cx| b.set_missing(missing, cx));
+            }
+        }));
     }
 
     pub fn bookmarks(&self) -> Entity<crate::bookmarks::Bookmarks> {
@@ -5263,6 +5299,7 @@ impl Workspace {
                             t.set_root(Some(root.clone()), window, cx)
                         });
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
+                        this.check_bookmarks(cx);
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.lsp_console().update(cx, |p, cx| p.reset(cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));

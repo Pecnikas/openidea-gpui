@@ -405,6 +405,7 @@ impl DocView {
         let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements, load_changes } =
             services;
         let plain = info.too_large || info.large;
+        bookmarks.update(cx, |b, cx| b.settle_text(&info.path, || info.text.to_string(), cx));
         let language = info.language.0.clone();
         let language_id = language.clone();
         let settings = backend.effective();
@@ -2531,6 +2532,7 @@ impl DocView {
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
         let mut late = None;
         let mut typed = None;
+        let from_disk = (self.sync.has_echoes() && bookmarks.read(cx).has_lines(&self.path)).then(|| self.sync.text());
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -2553,7 +2555,7 @@ impl DocView {
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
             breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
-            bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+            bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, from_disk.as_deref(), cx));
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
             for source in self.intel.read(cx).producers(&self.path) {
                 let parts = match self.touched.get_mut(source) {
@@ -2619,6 +2621,9 @@ impl DocView {
                 dedent = Some((span, indent));
             }
             last = Some(after);
+        }
+        if from_disk.is_some() && let Some(after) = last {
+            bookmarks.update(cx, |b, cx| b.settle_text(&self.path, || after.to_string(), cx));
         }
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
