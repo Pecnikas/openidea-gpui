@@ -378,8 +378,7 @@ fn accept_conflict_side_preserves_binary_blob_mode_and_deletion() {
     // Keep the checkout's mode in step with the index so `core.fileMode` sees no local change.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&binary);
     }
     fx.git(&["rm", "gone.txt"]);
     fx.git(&["--literal-pathspecs", "add", "--chmod=+x", "--", "asset [1].bin"]);
@@ -1272,8 +1271,7 @@ fn selected_stash_branch_rechecks_the_list_after_checkout() {
     fx.write(hook, &format!("#!/bin/sh\ngit stash store -m 'created during checkout' {payload}\n"));
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(fx.path(hook), std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&fx.path(hook));
     }
 
     let result = repo.unstash_selected(&selected, false, false, Some("from-selected")).unwrap();
@@ -1467,8 +1465,7 @@ fn commit_with_author_and_without_hooks() {
     std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&hook);
     }
     let repo = fx.repo();
     fx.write("a", "2\n");
@@ -2141,8 +2138,7 @@ fn partial_commit_of_chosen_hunks_leaves_worktree_and_index_alone() {
     std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&hook);
     }
     let head = fx.git(&["rev-parse", "HEAD"]);
     let hunks = diff_hunks(edited, &fx.read("f.txt"));
@@ -2873,8 +2869,7 @@ fn smart_checkout_restores_its_own_stash() {
     fx.write(hook, &format!("#!/bin/sh\ngit stash store -m 'created during checkout' {payload}\n"));
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(fx.path(hook), std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&fx.path(hook));
     }
 
     fx.write("f.txt", "1\n2\n3\n4\nlocal\n");
@@ -3314,8 +3309,7 @@ fn amend_earlier_commit_can_keep_the_prepared_conflict_without_overwriting_stage
     fx.write(".git/hooks/pre-commit", "#!/bin/sh\nprintf x >> .git/hooks-ran\n");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&hook);
     }
     assert!(hook.is_file());
     let date = "2019-04-01T02:34:56+02:00";

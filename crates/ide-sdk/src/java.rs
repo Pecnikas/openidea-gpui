@@ -865,9 +865,8 @@ pub(crate) fn write_test_java(home: &Path) {
     let java = java_executable(home);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         std::fs::write(&java, "#!/bin/sh\necho 'openjdk version 25'\n").unwrap();
-        std::fs::set_permissions(java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&java);
     }
     #[cfg(windows)]
     {
@@ -1153,12 +1152,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn issue_1668_unrunnable_jdk_does_not_hide_valid_runtimes() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let broken = test_jdk(tmp.path(), 8, "jdk1.8.0_202.jdk/Contents/Home");
         std::fs::write(broken.home.join("release"), "JAVA_VERSION=\"1.8.0_202\"\n").unwrap();
         std::fs::write(java_executable(&broken.home), "#!/bin/sh\nexit 126\n").unwrap();
-        std::fs::set_permissions(java_executable(&broken.home), std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&java_executable(&broken.home));
         let working = test_jdk(tmp.path(), 8, "working8");
         std::fs::write(working.home.join("release"), "JAVA_VERSION=\"1.8.0_372\"\n").unwrap();
         let server = test_jdk(tmp.path(), 25, "jdk25");

@@ -1913,7 +1913,7 @@ mod tests {
         assert_eq!(plain.program, PathBuf::from("/bin/sh"));
         assert_eq!(plain.args, [script.to_string_lossy().as_ref(), "build"]);
         assert_eq!(plain.display, "./gradlew build");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let mut executable = inv();
         sh_for_unexecutable(&mut executable);
         assert_eq!(executable.program, script);

@@ -416,15 +416,8 @@ fn launcher() -> &'static Path {
     })
 }
 
-/// Marks a script executable; Windows has no such bit.
 pub fn make_executable(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    #[cfg(not(unix))]
-    let _ = path;
+    ide_core::script::make_executable(path);
 }
 
 /// Set where a test must not pass without running: the CI job that runs the tests excluded on Linux.

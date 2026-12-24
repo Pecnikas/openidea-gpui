@@ -332,8 +332,7 @@ async fn gradle_launch_compiles_with_the_ides_java_build() {
     write(&root, "lib/build.gradle", "");
     write(&root, "app/build.gradle", "dependencies { implementation project(':lib') }\n");
     write(&root, "gradlew", &format!("#!/bin/sh\nexec '{}' \"$@\"\n", Path::new(&gradle).display()));
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(root.join("gradlew"), fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&root.join("gradlew"));
     write(
         &root,
         "lib/src/main/java/l/L.java",

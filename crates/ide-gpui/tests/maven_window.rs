@@ -170,12 +170,11 @@ fn a_reload_reads_the_build_and_an_edit_makes_it_stale(cx: &mut TestAppContext) 
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_reload_shows_what_maven_printed(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let (mut rig, panel) = rig_maven(cx);
     let wrapper = rig.project().join("mvnw");
     let script = "#!/bin/sh\necho '[INFO] Scanning for projects...'\necho '[ERROR] no such parent'\nexit 1\n";
     std::fs::write(&wrapper, script).unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&wrapper);
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
     rig.until("the reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
     let output = panel.read_with(&rig.cx, |p, _| p.output().clone());

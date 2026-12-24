@@ -1154,8 +1154,7 @@ fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut T
         let python = project.join("broken/bin/python");
         std::fs::create_dir_all(python.parent().unwrap()).unwrap();
         std::fs::write(&python, "#!/bin/sh\necho 'Error: No module named venv' >&2\nexit 3\n").unwrap();
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&python);
         bad = Some(python);
     });
     rig.trust();

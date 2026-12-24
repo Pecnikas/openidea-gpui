@@ -18,4 +18,5 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+ide-core = { workspace = true, features = ["testing"] }
 insta.workspace = true

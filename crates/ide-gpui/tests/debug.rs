@@ -2160,7 +2160,7 @@ fn a_rerun_runs_the_before_launch_steps_again(cx: &mut TestAppContext) {
     };
     std::fs::write(&script, body).unwrap();
     #[cfg(unix)]
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     let mut config = config(&["run", "--target-dir", "target"]);
     config.extras.before_launch.push(ide_run::BeforeLaunchTask {
         kind: "command".into(),

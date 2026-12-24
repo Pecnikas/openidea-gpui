@@ -90,7 +90,6 @@ async fn repeated_or_invalid_model_cursors_and_malformed_pages_are_failures() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn native_discovery_only_initializes_and_pages_models_then_stops_the_process() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let script = tmp.path().join("fake-codex");
     std::fs::write(
@@ -124,7 +123,7 @@ for line in sys.stdin:
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     let spec = ProviderSpec {
         id: "codex".into(),
         name: "Codex".into(),

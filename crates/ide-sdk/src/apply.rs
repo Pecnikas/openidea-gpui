@@ -4159,7 +4159,6 @@ mod maven_linkage_tests {
 #[cfg(all(test, unix))]
 mod ruby_lsp_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn ruby_lsp_is_found_in_the_rubys_gem_bindir_when_that_is_off_path() {
@@ -4170,7 +4169,7 @@ mod ruby_lsp_tests {
         let ruby = tmp.path().join("ruby");
         std::fs::write(&ruby, format!("#!/bin/sh\necho '{}'\necho '/nonexistent/user/bin'\n", bindir.display()))
             .unwrap();
-        std::fs::set_permissions(&ruby, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&ruby);
         let mut s = Settings::default();
         s.languages.ruby.interpreter = ruby.to_string_lossy().into_owned();
         let mut cfg = custom_server("ruby-lsp", &LanguageServerSettings::default());
@@ -4276,7 +4275,7 @@ mod biome_tests {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(&bin, "").unwrap();
         #[cfg(unix)]
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&bin);
         bin
     }
 
