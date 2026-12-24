@@ -9,6 +9,7 @@ pub mod bdd;
 pub mod build;
 pub mod bytes;
 pub mod coverage;
+pub mod csharp_unused;
 pub mod db;
 pub mod debug;
 pub mod dependencies;
@@ -21,6 +22,7 @@ pub mod flutter;
 pub mod fs;
 pub mod github;
 pub mod go_modules;
+pub mod go_playground;
 pub mod heap;
 pub mod history;
 pub mod host_metrics;
@@ -115,6 +117,7 @@ ide_command::domains!(
     fs: crate::ops::fs,
     github: crate::ops::github,
     go_modules: crate::ops::go_modules,
+    go_playground: crate::ops::go_playground,
     heap: crate::ops::heap,
     history: crate::ops::history,
     host_metrics: crate::ops::host_metrics,

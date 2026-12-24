@@ -2623,6 +2623,11 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             "cs" => {
                 let class = target.path.first()?;
+                let root = file.ancestors().nth(Path::new(rel).components().count());
+                if let Some(config) = root.and_then(|r| crate::run::unity::test_config(r, file, &target.path)) {
+                    let (id, name) = (format!("gutter:{rel}:{}", target.name), format!("Test {}", target.name));
+                    return Some(RunConfig { id, name, ..config });
+                }
                 let filter = match target.kind {
                     Kind::Test => format!("FullyQualifiedName={class}.{}", target.path[1]),
                     _ => format!("FullyQualifiedName~{class}"),

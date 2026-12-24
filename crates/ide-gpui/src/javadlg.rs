@@ -40,6 +40,8 @@ pub struct SignatureCard {
     pub kotlin: bool,
     /// A Python function: rows are name and default value, the annotation is shown but not edited.
     pub python: bool,
+    /// A Go function: gopls only reorders and removes parameters, so nothing is typed.
+    pub go: bool,
     /// The project-wide changes of a Python signature, shown before they are applied.
     pub preview: Option<Preview>,
     /// The Python preview takes the keyboard: Enter applies, Escape closes.
@@ -131,15 +133,21 @@ impl SignatureCard {
             })
             .collect();
         let name = input(&info.method_name, window, cx);
-        name.update(cx, |s, cx| s.focus(window, cx));
+        let (go, focus) = (info.method_identifier == "go", cx.focus_handle());
+        if go {
+            window.focus(&focus, cx);
+        } else {
+            name.update(cx, |s, cx| s.focus(window, cx));
+        }
         Self {
             name,
             returns: input(&info.return_type, window, cx),
             params,
             kotlin: info.method_identifier == "kotlin",
             python: info.method_identifier == "python",
+            go,
             preview: None,
-            focus: cx.focus_handle(),
+            focus,
             info,
             delegate: false,
             error: None,
@@ -157,6 +165,10 @@ impl SignatureCard {
         }
         if self.python {
             return self.python_signature(name, cx);
+        }
+        if self.go {
+            let kept = self.params.iter().filter_map(|p| self.info.parameters.get(usize::try_from(p.original).ok()?));
+            return Ok(MethodSignature { parameters: kept.cloned().collect(), ..self.info.clone() });
         }
         if returns.is_empty() {
             return Err("Return type is not specified".into());
@@ -220,6 +232,7 @@ impl SignatureCard {
                 match (self.kotlin, default.is_empty()) {
                     (true, true) => format!("{name}: {kind}"),
                     (true, false) => format!("{name}: {kind} = {default}"),
+                    (false, _) if self.go => format!("{name} {kind}"),
                     (false, _) => format!("{kind} {name}"),
                 }
             })
@@ -244,6 +257,9 @@ impl SignatureCard {
                 returns => format!(" -> {returns}"),
             };
             return format!("def {name}({}){arrow}:", params.join(", "));
+        }
+        if self.go {
+            return format!("func {name}({}) {returns}", params.join(", ")).trim_end().to_owned();
         }
         if self.kotlin {
             let returns = if returns.is_empty() || returns == "Unit" { String::new() } else { format!(": {returns}") };
@@ -881,12 +897,126 @@ impl DocView {
         )
     }
 
+    /// The Go Change Signature card: its parameters move and go, nothing else can change.
+    fn go_card(&self, p: theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let c = self.sig.as_ref()?;
+        let count = c.params.len();
+        let rows = c.params.iter().enumerate().filter_map(|(i, r)| {
+            let original = c.info.parameters.get(usize::try_from(r.original).ok()?)?;
+            let up = cx.listener(move |this, e: &ClickEvent, window, cx| {
+                this.move_param(i, true, e.is_keyboard(), window, cx)
+            });
+            let down = cx.listener(move |this, e: &ClickEvent, window, cx| {
+                this.move_param(i, false, e.is_keyboard(), window, cx)
+            });
+            let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(c) = this.sig.as_mut().filter(|c| i < c.params.len()) {
+                    c.params.remove(i);
+                }
+                cx.notify();
+            });
+            Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme::CODE_FONT)
+                            .child(format!("{} {}", original.name, original.type_name)),
+                    )
+                    .child(row_button(
+                        ("sig-up", i),
+                        format!("sig-up-{i}"),
+                        "arrow-up",
+                        "Move Up",
+                        i > 0,
+                        &r.up,
+                        up,
+                        cx,
+                    ))
+                    .child(row_button(
+                        ("sig-down", i),
+                        format!("sig-down-{i}"),
+                        "arrow-down",
+                        "Move Down",
+                        i + 1 < count,
+                        &r.down,
+                        down,
+                        cx,
+                    ))
+                    .child(div().debug_selector(move || format!("sig-remove-{i}")).child(
+                        Button::new(("sig-remove", i)).small().tooltip("Remove").label("\u{d7}").on_click(remove),
+                    )),
+            )
+        });
+        Some(
+            card_shell("sig-card", &p)
+                .track_focus(&c.focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let own = this.sig.as_ref().is_some_and(|c| c.focus.is_focused(window));
+                    if own && event.keystroke.key == "enter" {
+                        this.signature_submit(None, window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Change Signature of '{}'", c.info.method_name)),
+                )
+                .child(div().id("sig-params").flex().flex_col().gap_1().overflow_y_scroll().children(rows))
+                .child(
+                    div()
+                        .debug_selector(|| "sig-preview".to_owned())
+                        .text_color(p.fg_secondary)
+                        .font_family(theme::CODE_FONT)
+                        .truncate()
+                        .child(c.preview(cx)),
+                )
+                .child(
+                    div()
+                        .text_color(p.fg_secondary)
+                        .child(crate::locale::text("Go supports reordering and removing parameters only")),
+                )
+                .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            div().debug_selector(|| "sig-ok".to_owned()).child(
+                                Button::new("sig-ok").small().primary().label("Refactor").disabled(c.busy).on_click(
+                                    cx.listener(|this, _, window, cx| this.signature_submit(None, window, cx)),
+                                ),
+                            ),
+                        )
+                        .child(
+                            div().debug_selector(|| "sig-cancel".to_owned()).child(
+                                Button::new("sig-cancel")
+                                    .small()
+                                    .label("Cancel")
+                                    .on_click(cx.listener(|this, _, window, cx| this.close_python_card(window, cx))),
+                            ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn card_apply(&mut self, edit: ide_core::WorkspaceEdit, window: &mut Window, cx: &mut Context<Self>) {
         self.ask(
             move |host, w, _, _, _| async move { Ok(ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await) },
             |this, applied, window, cx| match applied {
                 Ok(()) => {
                     (this.sig, this.iface, this.intro) = (None, None, None);
+                    this.state.update(cx, |s, cx| s.focus(window, cx));
                     cx.notify();
                 }
                 Err(e) => {
@@ -944,12 +1074,12 @@ impl DocView {
     /// The name field of the signature card has the keyboard, so Enter cannot reach the source file.
     fn focus_signature_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(card) = self.sig.as_ref() {
-            let handle = card.name.read(cx).focus_handle(cx);
+            let handle = if card.go { card.focus.clone() } else { card.name.read(cx).focus_handle(cx) };
             window.focus(&handle, cx);
         }
     }
 
-    /// Closes the Python card, cancelling what it asked the host, and gives the keyboard back to the editor.
+    /// Closes the Python or Go card, cancelling what it asked the host, and gives the keyboard back to the editor.
     pub(crate) fn close_python_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sig.as_ref().is_none_or(|c| c.busy && c.preview.is_some()) {
             return;
@@ -1032,6 +1162,9 @@ impl DocView {
         }
         if self.sig.as_ref().is_some_and(|c| c.python) {
             return self.python_card(p, cx);
+        }
+        if self.sig.as_ref().is_some_and(|c| c.go) {
+            return self.go_card(p, cx);
         }
         if let Some(c) = self.sig.as_ref() {
             let count = c.params.len();

@@ -602,6 +602,17 @@ async fn start_inner(
     }
     let mut config = config;
     let (root, settings, fallback) = settings_for(host, &project, &mut config)?;
+    // What a Docker toolchain built runs in its container.
+    if let Some(name) = super::build::cmake_toolchain_of(&config).map(str::to_owned) {
+        let mut wrapped = config.clone();
+        let (tool_settings, docker_dir, project_root) = (settings.clone(), host.data_dir.clone(), root.clone());
+        config = host
+            .blocking(move || {
+                super::build::wrap_cmake_container(&mut wrapped, &project_root, &tool_settings, &name, &docker_dir)?;
+                Ok(wrapped)
+            })
+            .await?;
+    }
     let root = &root;
     // Configurations made in the UI name bare tools (`godot`) that may live outside PATH.
     // Maven re-applies too: a config listed before a settings change (daemon toggle,

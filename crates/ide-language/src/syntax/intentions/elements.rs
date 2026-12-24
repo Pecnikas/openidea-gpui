@@ -22,7 +22,7 @@ const XAML: &str = "http://schemas.microsoft.com/winfx/";
 pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
     let Some(caret) = ask.caret() else { return };
     let xaml = ask.text.contains(XAML);
-    out.extend(intentions(ask.lang, ask.text, caret, xaml, ask.unit).into_iter().map(Intention::from));
+    out.extend(intentions(ask.lang, ask.text, caret, xaml, &ask.style.unit).into_iter().map(Intention::from));
 }
 
 /// The titles and edits of the actions at `caret`. `xaml` files keep their attributes: `<Button.Content>` is a

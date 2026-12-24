@@ -613,6 +613,12 @@ impl CodeActionProvider for Fixes {
         // The IDE's own C / C++ rows come first: the generators of Generate, the fixes of its own problems.
         let cpp =
             self.provider.cpp.borrow_mut().rows(&text, range.clone(), only == Some(Only::Generate), only.is_none());
+        let php = self.provider.view().upgrade().filter(|_| only == Some(Only::Generate)).and_then(|v| {
+            let v = v.read(cx);
+            let syntax = (v.language == "php").then(|| v.backend.host.syntax())?;
+            Some(crate::phpgenerate::entries(&syntax.php_class(&text.to_string(), range.start)?))
+        });
+        let php = php.unwrap_or_default();
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         // Java's Generate entries open the member chooser instead of jdtls' generate-everything actions.
@@ -646,7 +652,9 @@ impl CodeActionProvider for Fixes {
                 .collect();
             let mut actions = match ask.await {
                 Ok(actions) => Self::order(actions),
-                Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() => Vec::new(),
+                Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() || !php.is_empty() => {
+                    Vec::new()
+                }
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
@@ -679,7 +687,7 @@ impl CodeActionProvider for Fixes {
                 ..Default::default()
             });
             let first = if native { crate::memberchooser::generate_entries() } else { Vec::new() };
-            Ok(first.into_iter().chain(cpp).chain(local).chain(listed).chain(derived).collect())
+            Ok(first.into_iter().chain(cpp).chain(php).chain(local).chain(listed).chain(derived).collect())
         })
     }
 
@@ -704,6 +712,13 @@ impl CodeActionProvider for Fixes {
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
                 view.update(cx, |v, cx| v.start_generate(what, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
+        if let Some(what) = crate::phpgenerate::entry(&action) {
+            let view = self.provider.view();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| crate::phpgenerate::run(v, what, window, cx)).ok();
             });
             return Task::ready(Ok(()));
         }

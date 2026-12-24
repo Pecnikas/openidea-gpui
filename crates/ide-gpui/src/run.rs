@@ -11,6 +11,7 @@ mod flutter;
 mod imports;
 mod importtests;
 mod target;
+pub mod unity;
 pub(crate) mod xcode;
 mod xcode_debug;
 pub(crate) mod xcresult;
@@ -175,6 +176,8 @@ struct RunTab {
     /// The Sanitizers view is shown instead of the console.
     show_sanitizers: bool,
     console: Console,
+    /// The Unity Editor does the work of this tab: there is no process.
+    unity: Option<unity::Tab>,
 }
 
 impl RunTab {
@@ -1066,29 +1069,29 @@ impl Run {
         self.cmake_settings = self.cmake_settings();
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
-        // The host leaves out the detected configurations the user deleted; Android ones are detected here, so here.
+        // The host leaves out the detected configurations the user deleted; Android and Unity ones are detected here.
         let synced = self.backend.call(cx, |host, w| async move { ops::build::android_modules(&host, &w).await });
-        let android = cx.background_spawn(async move {
+        let more = cx.background_spawn(async move {
             let synced = synced.await.unwrap_or_default();
             root.map(|r| {
                 let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
-                (crate::android::run_configs(&r, &synced), hidden)
+                ([crate::android::run_configs(&r, &synced), unity::run_configs(&r)].concat(), hidden)
             })
             .unwrap_or_default()
         });
         let asked = self.key.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let android = android.await;
+            let more = more.await;
             this.update(cx, |this, cx| {
                 if this.key != asked || this.reload_request != request {
                     return;
                 }
                 match result {
                     Ok(mut configs) => {
-                        let (android, hidden) = android;
+                        let (more, hidden) = more;
                         configs.retain(xcode::visible);
-                        add_detected(&mut configs, android, &hidden);
+                        add_detected(&mut configs, more, &hidden);
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
                         this.selected = keep.or_else(|| configs.first().map(|c| c.id.clone()));
                         let database = cmake::Database::of(&configs);
@@ -2231,6 +2234,7 @@ impl Run {
             sanitizers: (san_feed, san_panel, san_sub),
             show_sanitizers: false,
             console: Console::default(),
+            unity: None,
         };
         // A finished run of the same configuration is replaced; a running one is left alone.
         let mut config = launch;
@@ -2261,6 +2265,9 @@ impl Run {
             (console.queue, console.paste) = (std::mem::take(&mut pending.queue), pending.paste);
             drop(pending);
             self.wait_for_console(index, cx);
+        }
+        if unity::is_unity(&config) {
+            return self.start_unity(index, &config, sink, cx);
         }
         crate::flutter::prepare(&mut config, self.flutter_device());
         self.ios.apply(&mut config);
@@ -2718,6 +2725,10 @@ impl Run {
         // evcxr answers the interrupt by ending only its evaluation process, which loses the values: its first Stop kills.
         let kills = first && t.config.id == crate::evcxr::CONFIG_ID;
         t.stopping = true;
+        if self.stop_unity(tab, cx) {
+            return cx.notify();
+        }
+        let t = &mut self.tabs[tab];
         match t.id.get() {
             Some(id) => match t.flutter.as_ref().filter(|_| first).and_then(|m| m.lock().unwrap().stop()) {
                 Some(request) => self.stop_flutter(id, request, cx),
@@ -3531,6 +3542,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
     }
     match kind {
         "compound" => "gutter-run-all",
+        unity::CONSOLE => "unity-connected",
         "program" | "jar-application" => "file-binary",
         "spring-boot" => "spring-boot",
         "tomcat" => "tomcat",

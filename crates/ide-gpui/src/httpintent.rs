@@ -374,7 +374,7 @@ impl CodeActionProvider for Separate {
             let stamp = stamp(&text);
             let action = |(title, edits): (&str, Edits)| {
                 let caret = crate::phpintent::moved(range.start, &edits);
-                let carried = Carried { stamp, edits, select: (caret, caret) };
+                let carried = Carried { stamp, edits, select: (caret, caret), also: None };
                 lsp_types::CodeAction {
                     title: crate::locale::text(title).to_string(),
                     kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),

@@ -5870,6 +5870,7 @@ dependencies = [
  "blake3",
  "dunce",
  "encoding_rs",
+ "ide-ai",
  "ide-core",
  "ide-jsonrpc",
  "ide-mcp",
@@ -5891,6 +5892,21 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ide-ai"
+version = "0.1.56"
+dependencies = [
+ "ide-core",
+ "ide-http",
+ "parking_lot 0.12.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "specta",
+ "tokio",
  "uuid",
 ]
 
@@ -6153,6 +6169,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "ide-agent",
+ "ide-ai",
  "ide-analysis",
  "ide-android",
  "ide-build",
@@ -6217,6 +6234,7 @@ dependencies = [
  "tree-sitter",
  "unicode-segmentation",
  "unicode-width",
+ "uuid",
  "zip",
 ]
 
@@ -6260,6 +6278,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "ide-agent",
+ "ide-ai",
  "ide-analysis",
  "ide-android",
  "ide-build",
@@ -6448,6 +6467,7 @@ dependencies = [
  "ide-text",
  "memchr",
  "parking_lot 0.12.5",
+ "regex",
  "regex-lite",
  "serde",
  "serde_json",

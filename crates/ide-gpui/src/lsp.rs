@@ -40,6 +40,7 @@ actions!(
         ChooseLookupItemReplace,
         ParameterInfo,
         QuickDocumentation,
+        ExternalDocumentation,
         NavBack,
         NavForward,
         RecentLocations,
@@ -1561,6 +1562,8 @@ impl Provider {
             }
         });
         let this = self.view.upgrade().and_then(|v| v.read(cx).provider());
+        let python = self.language(cx).is_some_and(|l| l.0 == "python");
+        let backend = self.backend.clone();
         // A stopped debug session answers first with the value of the word; any failure falls back to the server.
         let word = text.word_range(offset).filter(|r| !r.is_empty());
         // The pointer over a squiggle already opens the kit's diagnostic popover: do not show the message twice.
@@ -1586,11 +1589,14 @@ impl Provider {
                     range: Some(range),
                 }));
             }
-            let (answer, source) = match ask.await {
+            let (mut answer, source) = match ask.await {
                 Ok(answer) => answer,
                 Err(e) if diags.is_empty() => return Err(e),
                 Err(_) => (None, None),
             };
+            if let Some(hover) = answer.as_mut().filter(|h| python && h.contents.kind == "markdown") {
+                hover.contents.value = cx.update(|cx| crate::pydoc::docstring(&hover.contents.value, &backend, cx));
+            }
             let shown = with_diagnostics(answer.map(|h| lsp_hover(h, &text)), &diags);
             if let (Some(this), Some(source), Some(shown)) = (this, source, shown.clone()) {
                 cx.update(|cx| this.append_hover(source, shown, cx));
@@ -2156,6 +2162,11 @@ impl Intel {
         let mut this = Self { backend: Some(backend.clone()), ..Self::default() };
         this.profile = this.read_profile();
         this
+    }
+
+    /// Whether the inspection of `producer` is on.
+    pub fn reports_from(&self, producer: &str) -> bool {
+        crate::inspections::is_on(&self.profile, producer)
     }
 
     pub fn backend(&self) -> Option<Backend> {
