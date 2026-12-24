@@ -469,41 +469,38 @@ impl Bookmarks {
         self.save(cx);
     }
 
-    /// Bookmarks follow their lines through an edit. One whose line is removed goes away with it, unless the text
-    /// came from disk: `before` is then the whole text before that change and the bookmark waits for it.
-    pub fn shift(
-        &mut self,
-        path: &Path,
-        edit: crate::breakpoints::RowEdit,
-        before: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
+    /// Bookmarks follow their lines through a reload of the file. One whose line is gone waits for the text `old`.
+    pub fn replaced(&mut self, path: &Path, old: &str, new: &str, cx: &mut Context<Self>) {
+        if old == new || !self.items.iter().any(|b| b.path == path) {
+            return;
+        }
+        let rows = crate::breakpoints::carried_rows(old, new);
+        let mut taken = HashSet::new();
+        let mut hash = None;
+        for b in self.items.iter_mut().filter(|b| b.path == path && b.gone.is_none()) {
+            match rows.get(b.line as usize).copied().flatten().filter(|row| taken.insert(*row)) {
+                Some(row) => b.line = row,
+                None => b.gone = Some(hash.get_or_insert_with(|| text_hash(old)).clone()),
+            }
+        }
+        self.items = sorted(std::mem::take(&mut self.items));
+        self.save(cx);
+        self.settle_text(path, || new.to_owned(), cx);
+    }
+
+    /// Bookmarks follow their lines through an edit; one whose line is removed goes away with it.
+    pub fn shift(&mut self, path: &Path, edit: crate::breakpoints::RowEdit, cx: &mut Context<Self>) {
         if !self.items.iter().any(|b| b.path == path && b.gone.is_none()) {
             return;
         }
-        let old: Vec<(PathBuf, u32)> = self.items.iter().map(|b| (b.path.clone(), b.line)).collect();
-        let (mine, mut items): (Vec<_>, Vec<_>) =
+        let before: Vec<(PathBuf, u32)> = self.items.iter().map(|b| (b.path.clone(), b.line)).collect();
+        let (mut mine, others): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.items).into_iter().partition(|b| b.path == path && b.gone.is_none());
-        let mut rows: Vec<(usize, u32)> = mine.iter().map(|b| b.line).enumerate().collect();
-        crate::breakpoints::shift_by(&mut rows, edit, |(_, line)| line);
-        let rows: BTreeMap<usize, u32> = rows.into_iter().collect();
-        let hash = before.filter(|_| rows.len() < mine.len()).map(text_hash);
-        for (i, mut b) in mine.into_iter().enumerate() {
-            match rows.get(&i) {
-                Some(line) => b.line = *line,
-                None if hash.is_some() => b.gone = hash.clone(),
-                None => continue,
-            }
-            items.push(b);
-        }
-        self.items = sorted(items);
-        if hash.is_some() || self.items.iter().map(|b| (b.path.clone(), b.line)).ne(old) {
+        crate::breakpoints::shift_by(&mut mine, edit, |b| &mut b.line);
+        self.items = sorted(others.into_iter().chain(mine).collect());
+        if self.items.iter().map(|b| (b.path.clone(), b.line)).ne(before) {
             self.save(cx);
         }
-    }
-
-    pub fn has_lines(&self, path: &Path) -> bool {
-        self.items.iter().any(|b| b.path == path)
     }
 
     /// `path` has the text `text` now: the bookmarks that waited for it are back on their lines.

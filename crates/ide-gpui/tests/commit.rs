@@ -315,8 +315,12 @@ fn the_diff_tab_shows_words_modes_whitespace_folds_and_jumps(cx: &mut TestAppCon
         "unchanged parts start folded"
     );
 
-    let at = bounds(&mut rig, "diff-ignore-whitespace").center();
-    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let options = ide_gpui::difftab::Options { ignore: ide_gpui::difftab::Ignore::Whitespace, ..t.options() };
+            t.set_options(options, window, cx);
+        })
+    });
     rig.until("the whitespace to be ignored", |cx| tab.read_with(cx, |t, _| !t.is_loading() && t.ignores_whitespace()));
     assert_eq!(counts(&rig), (1, 1));
 
@@ -1665,6 +1669,89 @@ fn the_user_filter_lists_a_person_once_and_finds_all_their_commits(cx: &mut Test
     wait(&mut rig, &git, "both of Ann's commits", |g| {
         g.log.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>() == ["new address", "old address"]
     });
+}
+
+#[gpui_kit::test]
+fn the_draft_amend_replaced_is_in_the_message_history_after_the_commit(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, _, panel) = changed(&mut rig);
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| p.message().update(cx, |m, cx| m.set_value("my draft", window, cx)))
+    });
+    let at = bounds(&mut rig, "git-amend").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    let probe = panel.clone();
+    rig.until("the last message", |cx| probe.read_with(cx, |p, cx| p.message().read(cx).value() == "first"));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    wait(&mut rig, &git, "the amended commit", |g| g.changes.len() == 1);
+    let history = git.read_with(&rig.cx, |g, _| g.history.clone());
+    assert_eq!(history, ["my draft", "first"]);
+}
+
+#[gpui_kit::test]
+fn the_commit_shortcuts_work_in_the_message_and_in_the_tree(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let (git, dir, panel) = changed(&mut rig);
+    let subject = |dir: &Path| git_cli(dir, &["log", "-1", "--format=%s"]).trim().to_owned();
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_checked(&p.checked(), false, cx);
+            p.set_checked(&[dir.join("a.txt")], true, cx);
+            p.message().update(cx, |m, cx| m.set_value("from the message", window, cx));
+            p.focus_message(window, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-enter");
+    wait(&mut rig, &git, "the first commit", |g| g.changes.len() == 2);
+    assert_eq!(subject(&dir), "from the message");
+
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_checked(&[dir.join("b.txt")], true, cx);
+            p.message().update(cx, |m, cx| m.set_value("from the tree", window, cx));
+        })
+    });
+    let at = bounds(&mut rig, "commit-file-b.txt").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-alt-enter");
+    rig.until("the second commit", |_| subject(&dir) == "from the tree");
+    // There is no remote: Commit and Push goes on to a push, which says so.
+    wait(&mut rig, &git, "the push", |g| !g.output.is_empty());
+}
+
+#[gpui_kit::test]
+fn the_files_of_a_stash_are_grouped_by_directory(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    for file in ["src/one/x.txt", "src/one/y.txt", "a.txt"] {
+        let file = dir.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "changed\n").unwrap();
+    }
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["stash"]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the stash", |g| g.stashes.len() == 1);
+    let panel = panel(&mut rig);
+    let at = bounds(&mut rig, "commit-tab-stash").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    let stash = panel.read_with(&rig.cx, |p, _| p.stash().clone());
+    rig.until("the stash's files", |cx| stash.read_with(cx, |s, _| s.files().len() == 3));
+    bounds(&mut rig, "stash-file-2");
+    assert!(rig.cx.debug_bounds("stash-dir-src/one").is_none(), "one list until the grouping is on");
+
+    let at = bounds(&mut rig, "stash-by-dir").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    let at = bounds(&mut rig, "stash-dir-src/one").center();
+    let x = stash.read_with(&rig.cx, |s, _| s.files().iter().position(|f| f.path == "src/one/x.txt").unwrap());
+    let x: &'static str = format!("stash-file-{x}").leak();
+    assert!(bounds(&mut rig, x).top() > at.y, "the file is under its folder");
+    rig.cx.simulate_click(at, Modifiers::none());
+    bounds(&mut rig, "stash-dir-src/one");
+    assert!(rig.cx.debug_bounds(x).is_none(), "a closed folder hides its files");
 }
 
 /// The `commit` fixture: a button that writes the message, and a check that wants `type: ` before it.

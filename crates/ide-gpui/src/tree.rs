@@ -13,6 +13,7 @@ use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_core::ignored::{DEFAULT_IGNORED_NAMES, IgnoredNames};
 use ide_host::ops;
+use ide_sdk::libraries::LibraryGroup;
 use ide_vcs::{ChangeKind, FileStatus};
 use ide_vfs::{EntryKind, FileEntry};
 use ide_workspace::LibraryRoots;
@@ -58,6 +59,7 @@ pub enum Sort {
 mod flatten;
 mod nesting;
 pub mod panes;
+pub mod solution;
 
 pub mod cmd {
     /// The first of the plugins' entries.
@@ -138,6 +140,9 @@ pub mod cmd {
     pub const UNITY_META: usize = 85;
     /// `DOTNET + i`: the `i`-th of `dotnetcmds::COMMANDS`.
     pub const DOTNET: usize = 110;
+    pub const SOLUTION_PANE: usize = 104;
+    pub const ADD_DOTNET_PROJECT: usize = 105;
+    pub const OPEN_PROJECT_FILE: usize = 106;
     pub const UNMARK: usize = 82;
     pub const STICKY: usize = 83;
     pub const OPEN_PROJECT: usize = 84;
@@ -148,6 +153,7 @@ pub mod cmd {
     pub const NEW_PACKAGE: usize = 100;
     pub const NEW_PY_PACKAGE: usize = 101;
     pub const NEW_CRATE: usize = 102;
+    pub const GO_PLAYGROUND: usize = 103;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
@@ -299,6 +305,8 @@ struct Inline {
 
 pub enum TreeEvent {
     Open(PathBuf),
+    /// Add New Project on a solution or a solution folder.
+    AddDotnetProject(solution::Place),
     /// Autoscroll to Source: the selected file shows in the editor, the focus stays in the tree.
     Peek(PathBuf),
     /// A single click opened the file: it shows in the preview tab.
@@ -453,6 +461,11 @@ struct Extra {
     label: String,
     /// Shows its path beside the name (Show Root Paths).
     module: bool,
+}
+
+/// The path of the virtual row of an SDK under External Libraries.
+fn sdk_node(group: &LibraryGroup) -> PathBuf {
+    libraries_node().join(format!("{}:{}", group.kind, group.name))
 }
 
 /// The path of the virtual External Libraries row.
@@ -718,6 +731,7 @@ pub struct Tree {
     folded_files: HashSet<PathBuf>,
     nesting_rules: nesting::Rules,
     panes: panes::Panes,
+    solution: solution::Pane,
     /// Set while a Unity project is open.
     unity: Option<crate::unitytree::Marks>,
     unity_meta_warnings: bool,
@@ -747,6 +761,9 @@ pub struct Tree {
     library_roots: LibraryRoots,
     /// Library rows not named after their folder: a Swift dependency and its version.
     lib_names: HashMap<PathBuf, String>,
+    /// The project's SDKs under External Libraries, read when the node first opens.
+    sdks: Option<Vec<LibraryGroup>>,
+    sdks_request: usize,
     swift_packages: Vec<PathBuf>,
     libs_request: usize,
     caches: crate::modules::Caches,
@@ -801,6 +818,20 @@ impl Tree {
                     .collect();
                 this.load_all(shown, cx);
             }
+            // Another interpreter or JDK, or the tools may run now.
+            if matches!(
+                event,
+                BackendEvent::Ide(
+                    IdeEvent::SettingsChanged { .. } | IdeEvent::ProjectTrustChanged { trusted: true, .. }
+                )
+            ) && (this.sdks.is_some() || this.expanded.contains(libraries_node()))
+            {
+                this.load_sdks(cx);
+            }
+            // The build model, which names the jars, is read in a trusted project only.
+            if matches!(event, BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. })) {
+                this.load_libs(cx);
+            }
             if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
                 this.sticky = sticky_setting(cx);
                 cx.notify();
@@ -822,6 +853,9 @@ impl Tree {
                 });
                 if go {
                     this.load_extras(cx);
+                }
+                if created.iter().chain(modified).chain(removed).any(|p| solution::matters(p)) {
+                    this.load_solutions(cx);
                 }
                 if go || installed {
                     this.load_libs(cx);
@@ -866,6 +900,7 @@ impl Tree {
             nesting: o.nesting,
             nesting_rules: o.nesting_rules,
             panes: panes::Panes::new(o.pane),
+            solution: solution::Pane::default(),
             unity: None,
             unity_meta_warnings: o.unity_meta_warnings,
             nested_parents: HashSet::new(),
@@ -890,6 +925,8 @@ impl Tree {
             libs: None,
             library_roots: LibraryRoots::default(),
             lib_names: HashMap::new(),
+            sdks: None,
+            sdks_request: 0,
             swift_packages: Vec::new(),
             libs_request: 0,
             caches: crate::modules::Caches::from_env(),
@@ -913,6 +950,7 @@ impl Tree {
         self.folded_files.clear();
         self.expanded.clear();
         self.panes.forget();
+        self.forget_solutions();
         self.selected = None;
         self.multi.clear();
         self.inline = None;
@@ -922,6 +960,8 @@ impl Tree {
         self.libs = None;
         self.library_roots = LibraryRoots::default();
         self.lib_names.clear();
+        self.sdks = None;
+        self.sdks_request += 1;
         self.swift_packages.clear();
         self.libs_request += 1;
         if let Some(root) = root {
@@ -929,6 +969,7 @@ impl Tree {
             self.load(root, window, cx);
             self.load_roots(cx);
             self.load_extras(cx);
+            self.load_solutions(cx);
             // Their files open read-only however they are reached, so they are known before the node opens.
             self.load_libs(cx);
         }
@@ -950,12 +991,12 @@ impl Tree {
 
     /// The archives under External Libraries, as the folders their entries are listed in.
     pub fn library_archives(&self) -> Vec<PathBuf> {
-        let archives = self.libs.iter().flatten().filter(|(_, dir)| !dir);
-        archives
-            .map(|(path, _)| path)
-            .filter(|p| ide_vfs::is_archive_file(p))
-            .map(|p| ide_vfs::archive_root(p))
-            .collect()
+        let archives = self.libs.iter().flatten().filter(|(_, dir)| !dir).map(|(path, _)| path);
+        let archives = archives.filter(|p| ide_vfs::is_archive_file(p)).map(|p| ide_vfs::archive_root(p));
+        // Several roots of an SDK are packages of one archive.
+        let sdks = self.sdks.iter().flatten().flat_map(|g| &g.roots);
+        let sdks = sdks.filter_map(|r| ide_vfs::split_archive_path(&r.path)).map(|(a, _)| ide_vfs::archive_root(&a));
+        archives.chain(sdks.collect::<std::collections::BTreeSet<_>>()).collect()
     }
 
     /// The name and the path (home as `~`) the root row shows.
@@ -1364,14 +1405,39 @@ impl Tree {
                         lib.file_name().map_or_else(|| lib.display().to_string(), |n| n.to_string_lossy().into_owned())
                     }),
                     depth: 1,
-                    dir,
+                    dir: dir || ide_vfs::is_archive_file(lib),
                     dimmed: false,
                     kind: icons::FolderKind::Plain,
                     new: false,
                     detail: None,
                 });
-                if dir && self.expanded.contains(lib) {
+                if self.expanded.contains(lib) {
                     self.walk(lib, 2, rows);
+                }
+            }
+            for group in self.sdks.iter().flatten() {
+                let path = sdk_node(group);
+                let note = [group.detail.clone(), group.note.as_ref().map(|n| tilde(Path::new(n)))];
+                let note = note.into_iter().flatten().collect::<Vec<_>>().join("  ");
+                let open = self.expanded.contains(&path);
+                let row = |path: PathBuf, name: &str, depth, dir, detail| Row {
+                    path,
+                    name: name.to_owned(),
+                    depth,
+                    dir,
+                    dimmed: false,
+                    kind: icons::FolderKind::Plain,
+                    new: false,
+                    detail,
+                };
+                rows.push(row(path, &group.name, 1, true, (!note.is_empty()).then_some(note)));
+                for root in group.roots.iter().filter(|_| open) {
+                    let path = root.path.to_path_buf();
+                    let below = self.expanded.contains(&path);
+                    rows.push(row(path.clone(), &root.name, 2, true, None));
+                    if below {
+                        self.walk(&path, 3, rows);
+                    }
                 }
             }
         }
@@ -1383,9 +1449,17 @@ impl Tree {
         {
             self.open_groups_above(&path);
         }
+        let solutions = self.is_solution_pane();
+        if solutions && let Some(path) = self.reveal.clone() {
+            self.open_solutions_above(&path);
+        }
         let mut rows = Vec::new();
         if let Some(root) = self.root.as_ref().filter(|r| self.expanded.contains(*r)) {
-            self.walk(root, 1, &mut rows);
+            if solutions {
+                self.walk_solutions(&mut rows);
+            } else {
+                self.walk(root, 1, &mut rows);
+            }
         }
         let mut libraries_done = false;
         for extra in &self.extras {
@@ -1502,6 +1576,9 @@ impl Tree {
             let entry = *entry;
             let depth = depth + indent;
             let is_dir = is_dir(entry);
+            if is_dir && self.is_other_project(&entry.path) {
+                continue;
+            }
             let mut end = entry;
             let mut names = vec![entry.name.clone()];
             while self.compact
@@ -1637,6 +1714,27 @@ impl Tree {
         .detach();
     }
 
+    /// The project's SDKs. A project that is not trusted runs none of its tools and shows none.
+    fn load_sdks(&mut self, cx: &mut Context<Self>) {
+        self.sdks_request += 1;
+        let request = self.sdks_request;
+        let task = self.backend.call_trusted(cx, |host, w| async move {
+            ops::sdk::sdk_groups(&host, &w, ide_core::RequestId::next()).await
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(sdks) = task.await else { return };
+            this.update(cx, |this, cx| {
+                if this.sdks_request == request {
+                    this.sdks = Some(sdks);
+                    this.rebuild();
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Opens `dir` and the loaded folders above it that a compacted chain row folds into it.
     fn open_chain(&mut self, dir: &Path) {
         self.expanded.insert(dir.to_path_buf());
@@ -1650,12 +1748,20 @@ impl Tree {
     fn toggle(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if !self.expanded.remove(&path) {
             self.open_chain(&path);
-            if self.panes.virtuals.contains_key(&path) {
-                // Its rows are the folder's own.
+            if let Some(row) = self.panes.virtuals.get(&path) {
+                // Its rows are the folder's own, or those of a project's folder.
+                if let Some(dir) = row.files.clone().filter(|d| !self.children.contains_key(d)) {
+                    self.load(dir, window, cx);
+                }
             } else if path == libraries_node() {
                 if self.libs.is_none() {
                     self.load_libs(cx);
                 }
+                if self.sdks.is_none() {
+                    self.load_sdks(cx);
+                }
+            } else if path.starts_with(libraries_node()) {
+                // An SDK, whose folders came with it.
             } else if self.children.contains_key(&path) {
                 self.prefetch(&path, cx);
             } else {
@@ -1679,12 +1785,17 @@ impl Tree {
         let Some(row) = self.rows.get(index).filter(|r| !r.new) else { return };
         let (path, dir) = (row.path.clone(), row.dir);
         self.select(path.clone(), cx);
-        if path.extension().is_some_and(|e| e == "jar") {
+        if !dir && path.extension().is_some_and(|e| e == "jar") {
             return;
         }
         if dir {
-            self.toggle(path, window, cx);
-        } else {
+            return self.toggle(path, window, cx);
+        }
+        let path = match self.panes.virtuals.get(&path) {
+            Some(row) => row.file.clone(),
+            None => Some(path),
+        };
+        if let Some(path) = path {
             cx.emit(TreeEvent::Open(path));
         }
     }
@@ -1869,6 +1980,7 @@ impl Tree {
         }
         let Some(path) = self.selected.clone() else { return };
         if path.extension().is_some_and(|e| e == "jar" || e == "cpuprofile")
+            || self.panes.virtuals.contains_key(&path)
             || !self.rows.iter().any(|r| r.path == path && !r.dir && !r.new)
         {
             return;
@@ -2318,14 +2430,19 @@ impl Tree {
         self.root.as_deref() == Some(path)
             || self.panes.virtuals.contains_key(path)
             || self.extras.iter().any(|e| e.path == path)
-            || path == libraries_node()
+            || path.starts_with(libraries_node())
             || self.libs.iter().flatten().any(|(l, _)| path == l)
+            || self.sdks.iter().flatten().any(|g| g.roots.iter().any(|r| *r.path == *path))
+            || ide_vfs::is_archive_path(path)
             || self.library_roots.contains(path)
     }
 
     /// The External Libraries node and the library folders are not written to.
     fn deny_write(&self, dir: &Path, cx: &mut Context<Self>) -> bool {
-        let denied = dir == libraries_node() || self.library_roots.contains(dir);
+        let denied = dir.starts_with(libraries_node())
+            || ide_vfs::is_archive_path(dir)
+            || self.sdks.iter().flatten().any(|g| g.roots.iter().any(|r| dir.starts_with(&*r.path)))
+            || self.library_roots.contains(dir);
         if denied {
             self.overlay.update(cx, |o, cx| o.notify(Level::Error, "External libraries are read-only", cx));
         }
@@ -2841,7 +2958,13 @@ impl Tree {
         let sel = self.selection();
         if sel.is_empty() && self.selected.is_some() {
             let (list, _) = self.plugin_entries(cx);
-            return crate::plugins::ui::rows(&list, PLUGIN);
+            let mut rows = self.solution_menu();
+            let plugins = crate::plugins::ui::rows(&list, PLUGIN);
+            if !rows.is_empty() && !plugins.is_empty() {
+                rows.push(MenuRow::Sep);
+            }
+            rows.extend(plugins);
+            return rows;
         }
         let single = sel.len() == 1;
         let file = single && self.rows.iter().any(|r| Some(&r.path) == sel.first() && !r.dir);
@@ -2850,6 +2973,7 @@ impl Tree {
         let folders = dirs + sel.iter().filter(|p| ide_vfs::is_archive_file(p) && p.is_file()).count();
         let inside = self.root.is_some();
         let native = single && dirs == 1 && self.is_native_project(&sel[0]);
+        let playground = single && file && crate::goplayground::applies(&sel[0]);
         let convert = match sel.as_slice() {
             [one] => self.python_conversion(one),
             _ => None,
@@ -2935,6 +3059,7 @@ impl Tree {
                     MenuRow::item(TERMINAL, "Terminal").when(single),
                 ]
                 .into_iter()
+                .chain(playground.then(|| MenuRow::data(GO_PLAYGROUND, "Go Playground")))
                 .chain(native.then(|| MenuRow::data(OPEN_PROJECT, "OpenIDEA")))
                 .collect(),
             },
@@ -3268,6 +3393,17 @@ impl Tree {
             |p: &PathBuf| self.root.as_deref().and_then(|r| p.strip_prefix(r).ok()).map(|r| r.display().to_string());
         let joined = |list: Vec<String>| ClipboardItem::new_string(list.join("\n"));
         match command {
+            SOLUTION_PANE => self.choose_solution_pane(cx),
+            ADD_DOTNET_PROJECT => {
+                if let Some(place) = self.solution_place() {
+                    cx.emit(TreeEvent::AddDotnetProject(place));
+                }
+            }
+            OPEN_PROJECT_FILE => {
+                if let Some(file) = self.solution_file() {
+                    cx.emit(TreeEvent::Open(file));
+                }
+            }
             NEW_FILE | NEW_DIR => self.new_item(command == NEW_DIR, window, cx),
             NEW_TEMPLATE..EXTERNAL_TOOL => {
                 let n = command - NEW_TEMPLATE;
@@ -3278,8 +3414,10 @@ impl Tree {
             NEW_CRATE => self.new_crate(cx),
             CUT | COPY => {
                 let cut = command == CUT;
-                let paths: Vec<PathBuf> =
-                    paths.into_iter().filter(|p| if cut { !self.is_fixed(p) } else { p != libraries_node() }).collect();
+                let paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| if cut { !self.is_fixed(p) } else { !p.starts_with(libraries_node()) })
+                    .collect();
                 if !paths.is_empty() {
                     self.clip = Some((paths, cut));
                 }
@@ -3315,6 +3453,11 @@ impl Tree {
                         _ => FileCommand::OptimizeImports,
                     };
                     cx.emit(TreeEvent::InFile(path, which));
+                }
+            }
+            GO_PLAYGROUND => {
+                if let [path] = paths.as_slice() {
+                    crate::goplayground::share_file(&self.backend, path.clone(), self.overlay.clone(), window, cx);
                 }
             }
             ASSOCIATED_APP => {
@@ -3461,7 +3604,7 @@ impl Tree {
                 }
             }
             id if (DOTNET..DOTNET + crate::dotnetcmds::COMMANDS.len()).contains(&id) => {
-                if let Some(path) = paths.first() {
+                if let Some(path) = paths.first().cloned().or_else(|| self.solution_file()) {
                     cx.emit(TreeEvent::Dotnet(crate::dotnetcmds::COMMANDS[id - DOTNET], path.clone()));
                 }
             }
@@ -3994,7 +4137,7 @@ impl Render for Tree {
                             } else if let Some(icon) = crate::plugins::decorations::file_icon(&marks, &this.backend, cx)
                             {
                                 icon
-                            } else if row.dir {
+                            } else if row.dir && !ide_vfs::is_archive_file(&row.path) {
                                 icons::folder_icon(row.kind, metrics::ICON, cx)
                             } else {
                                 icons::file_icon(&row.name, metrics::ICON, cx)

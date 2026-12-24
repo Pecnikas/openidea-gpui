@@ -104,7 +104,16 @@ fn convert(css: &str, kind: &str, at: usize) -> Vec<Intention> {
     ];
     let offered = targets.into_iter().filter(|(to, _)| Some(*to) != format);
     let edit = |to| vec![(color.range.clone(), write(rgba, to, source))];
-    offered.map(|(to, title)| Intention { title, values: Vec::new(), edits: edit(to), select: 0..0 }).collect()
+    offered
+        .map(|(to, title)| Intention {
+            title: title.into(),
+            values: Vec::new(),
+            edits: edit(to),
+            select: 0..0,
+            also: None,
+            copy: None,
+        })
+        .collect()
 }
 
 /// `color` as `to`. A function keeps the separators of `source`; from a hex value or a name it gets commas, which every
@@ -309,10 +318,12 @@ fn shorthand(css: &str, kind: &str, at: usize) -> Option<Intention> {
     let value = shorthand_value(name, values?)?;
     let range = run[0].range.start..run[run.len() - 1].range.end;
     Some(Intention {
-        title: "Replace with shorthand '{shorthand}'",
+        title: "Replace with shorthand '{shorthand}'".into(),
+        also: None,
         values: vec![("shorthand", name.clone())],
         edits: vec![(range, format!("{name}{}{value}{important}", run[0].colon))],
         select: 0..0,
+        copy: None,
     })
 }
 

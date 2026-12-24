@@ -390,6 +390,10 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         _ => crate::targets::label(&target),
     };
     let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
+    let mut goals = crate::makefile::other_goals(&target);
+    goals.extend(crate::terraform::commands(&target));
+    // Terraform's commands are listed in their usual order, the target's own among them.
+    let listed = target.kind == crate::targets::Kind::Terraform;
     let menu =
         div()
             .id("run-menu")
@@ -412,12 +416,21 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .children(native.iter().flat_map(|n| n.native.iter()).map(|c| {
                 item(format!("run-native-{}", c.id).into(), format!("Run '{}'", c.name), How::Run, c.clone(), cx)
             }))
-            .children(crate::makefile::other_goals(&target).into_iter().filter_map(|goal| {
+            .children(crate::terraform::not_initialized(&target, &view.path).map(|note| {
+                div()
+                    .id("run-note")
+                    .debug_selector(|| "run-note".to_owned())
+                    .px_2()
+                    .py_1()
+                    .text_color(p.fg_muted)
+                    .child(note)
+            }))
+            .children(goals.into_iter().filter_map(|goal| {
                 let config = crate::decor::target_config(view, row, &goal, cx)?;
                 let id = format!("run-item-{}", goal.name).into();
                 Some(item(id, crate::targets::title(&goal), How::Run, config, cx))
             }))
-            .when_some(config, |m, config| {
+            .when_some(config.filter(|_| !listed), |m, config| {
                 m.child(item(
                     "run-item".into(),
                     match target.kind {
@@ -542,6 +555,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap_1()
                     .child(
                         Button::new("hunk-rollback")
@@ -563,6 +577,25 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                                     let (start, lines) = (hunk.start, hunk.lines);
                                     decor::show_popup(this, None, cx);
                                     cx.emit(crate::editor::DocEvent::StageHunk(this.path.clone(), start, lines));
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "hunk-commit".into()).child(
+                            Button::new("hunk-commit")
+                                .small()
+                                .ghost()
+                                .label(crate::locale::text("Commit\u{2026}"))
+                                .tooltip(crate::locale::text("Commit This Change"))
+                                .disabled(view.read_only)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let hunk = this.decor.hunks[index].clone();
+                                    let text = this.state.read(cx).text().to_string();
+                                    let new_text = crate::git::lines_of(&text, hunk.start, hunk.lines);
+                                    let shown = crate::git::ShownHunk { path: this.path.clone(), hunk, new_text };
+                                    decor::show_popup(this, None, cx);
+                                    cx.emit(crate::editor::DocEvent::CommitHunk(Box::new(shown)));
                                     cx.notify();
                                 })),
                         ),
@@ -721,6 +754,8 @@ pub struct Crumb {
     pub label: String,
     pub icon: &'static str,
     pub at: Option<Pos>,
+    /// The node of the Database tree a table's path leads to.
+    pub node: Option<crate::db::Node>,
 }
 
 /// The navigation path of the status bar: project, folders, file, then the symbols around the caret.
@@ -732,6 +767,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
             label: root.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
             icon: "folder",
             at: None,
+            node: None,
         });
     }
     let parts: Vec<String> =
@@ -739,7 +775,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
     let last = parts.len().saturating_sub(1);
     for (i, label) in parts.into_iter().enumerate() {
         let icon = if i == last { icons::file_icon_name(&label) } else { "folder" };
-        out.push(Crumb { label, icon, at: None });
+        out.push(Crumb { label, icon, at: None, node: None });
     }
     let row = view.cursor(cx).line;
     for i in view.decor.outline.chain(row) {
@@ -748,6 +784,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
             label: node.name.clone(),
             icon: symbol_icon(node.kind),
             at: Some(Pos::new(node.at.0, node.at.1)),
+            node: None,
         });
     }
     out

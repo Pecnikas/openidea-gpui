@@ -781,6 +781,12 @@ impl StatusBar {
         }
     }
 
+    /// The table whose rows are in front.
+    fn table_view(&self, cx: &App) -> Option<Entity<crate::db::TableView>> {
+        let area = self.editors.read(cx);
+        area.extra(&area.front_extra()?)?.downcast().ok()
+    }
+
     fn view(&self, cx: &App) -> Option<Entity<DocView>> {
         self.editors.read(cx).active().cloned()
     }
@@ -1621,21 +1627,35 @@ impl Render for StatusBar {
         let restricted = self.workspace.read_with(cx, |w, _| w.project().is_some_and(|p| !p.trusted)).unwrap_or(false);
         self.python.update(cx, |py, cx| py.sync(root.as_deref(), !restricted, cx));
         self.ruby.update(cx, |r, cx| r.sync(root.as_deref(), !restricted, cx));
-        let crumbs = view.as_ref().map(|v| crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx)).unwrap_or_default();
+        let crumbs = match &view {
+            Some(v) => crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx),
+            None => self.table_view(cx).map(|t| t.read(cx).crumbs()).unwrap_or_default(),
+        };
         let crumb_width: f32 = crumbs.iter().map(|c| text_width(window, &c.label) + 36.).sum();
         let last = crumbs.len().saturating_sub(1);
         let crumb_row = div().flex().flex_row().items_center().flex_none().gap(px(2.)).children(
             crumbs.into_iter().enumerate().map(|(i, c)| {
-                let at = c.at;
+                let (at, node) = (c.at, c.node);
                 div()
                     .id(("crumb", i))
+                    .debug_selector(move || format!("crumb-{i}"))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(4.))
                     .px(px(4.))
                     .rounded(metrics::control_radius())
-                    .when(at.is_some(), |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
+                    .when(at.is_some() || node.is_some(), |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
+                    .when_some(node, |d, node| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            let node = node.clone();
+                            let show = |w: &mut Workspace, cx: &mut Context<Workspace>| {
+                                w.open_tool(crate::workspace::ToolId::Database, window, cx);
+                                w.database_panel().update(cx, |d, cx| d.reveal(node, cx));
+                            };
+                            this.workspace.update(cx, show).ok();
+                        }))
+                    })
                     .when_some(at, |d, at| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(v) = this.view(cx) {

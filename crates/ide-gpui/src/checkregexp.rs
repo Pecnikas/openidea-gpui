@@ -25,7 +25,6 @@ pub struct Literal {
 
 /// The regular expression literal at `at`, its two ends included.
 pub fn literal_at(language: &str, text: &str, at: usize) -> Option<Literal> {
-    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
     if !matches!(language, "javascript" | "javascriptreact" | "typescript" | "typescriptreact") {
         return None;
     }
@@ -46,7 +45,7 @@ pub fn literal_at(language: &str, text: &str, at: usize) -> Option<Literal> {
         })
     };
     let language = ide_core::LanguageId::new(language);
-    SYNTAX.with_parsed(&language, text, &|| false, |p| find(p.tree.root_node())).ok()?
+    crate::literals::SYNTAX.with_parsed(&language, text, &|| false, |p| find(p.tree.root_node())).ok()?
 }
 
 /// `source` as a literal; `None` while its text would not end where the literal does (`a\`, `[a`).

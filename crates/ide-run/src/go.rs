@@ -424,7 +424,6 @@ mod test_scope_tests {
     #[cfg(unix)]
     #[test]
     fn file_tests_are_selected_for_the_form_platform() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let tool = dir.path().join("fakego");
         std::fs::write(
@@ -433,7 +432,7 @@ mod test_scope_tests {
 if [ \"$GOARCH\" = 386 ]; then echo '{\"TestGoFiles\":[\"calc_386_test.go\"]}'; else echo '{\"TestGoFiles\":[]}'; fi\n",
         )
         .unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&tool);
         std::fs::write(dir.path().join("calc_386_test.go"), "package p\nfunc TestA() {}\n").unwrap();
         let mut config = go_config(
             &["test", "calc_386_test.go"],

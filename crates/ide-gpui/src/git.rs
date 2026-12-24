@@ -7,6 +7,7 @@
 mod branchmenu;
 pub(crate) mod checks;
 pub(crate) mod commit;
+mod commithunk;
 pub mod commitmsg;
 mod graph;
 mod history;
@@ -27,6 +28,7 @@ mod shelf;
 mod stash;
 mod submodules;
 pub mod svn;
+pub mod svnview;
 mod sync;
 mod track;
 mod worktrees;
@@ -34,9 +36,10 @@ mod worktrees;
 pub use branchmenu::rows as branch_menu_rows;
 pub use checks::{Check, Sender as ChecksSender};
 pub use commit::{
-    CommitAndPush, CommitPanel, CommitTab, CompleteMessage, ReformatMessage, ShowHistory, ToggleAmend, TreeRow,
-    build as build_tree,
+    CommitAndPush, CommitChanges, CommitPanel, CommitTab, CompleteMessage, ReformatMessage, ShowHistory, ToggleAmend,
+    TreeRow, build as build_tree,
 };
+pub use commithunk::{ShownHunk, lines_of};
 pub use graph::{GraphRow, RefKind, lane_color};
 pub use history::{HistoryRow, HistoryTab};
 pub use log::{CopyFiles, LogPanel};
@@ -62,7 +65,7 @@ use futures::StreamExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
-use ide_core::{IdeEvent, IdeResult, RequestId};
+use ide_core::{CancellationToken, IdeEvent, IdeResult, RequestId};
 use ide_host::ops::vcs::commands::{self as vcs, RemoteOp};
 use ide_host::ops::{self, Channel};
 use ide_host::plugins::{CommitSelection, CommitSelectionRepo, PluginCommitCheckResult};
@@ -200,7 +203,7 @@ pub struct Git {
     log_gate: LogGate,
     pub busy: Option<String>,
     /// The commit being made, which [`Self::cancel_commit`] stops with its hooks.
-    committing: Option<RequestId>,
+    committing: Option<(RequestId, CancellationToken)>,
     /// Per `.gitignore`, the staged files it was last offered to unstage ([`crate::ignoredadd`]).
     pub(crate) ignored_offered: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     /// The last line git printed during a remote operation.
@@ -917,7 +920,7 @@ impl Git {
                         shown.ok();
                     });
                 });
-                this.committing = Some(id);
+                this.committing = Some((id, CancellationToken::new()));
             },
             cx,
         );
@@ -967,24 +970,57 @@ impl Git {
         let roots = self.root_paths();
         let merging = self.merging();
         let id = RequestId::next();
+        let stop = CancellationToken::new();
+        let stopped = stop.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let mut committed = Vec::new();
-            for (root, options) in commit_plan(&host, &w, &roots, include, options, merging).await? {
-                vcs::vcs_commit(&host, &w, root.clone(), request.message.clone(), options, id).await?;
-                committed.push(root);
-            }
-            Ok(committed)
+            let planned = commit_plan(&host, &w, &roots, include, options, merging).await?;
+            commit_planned(&host, &w, planned, request.message, id, &stop).await
         });
-        self.exec("Committing\u{2026}", task, cx, move |this, committed, cx| {
+        let amend = request.amend;
+        self.exec("Committing\u{2026}", task, cx, move |this, commits, cx| {
+            if !commits.made.is_empty() {
+                this.log_wanted.then(|| this.reload_log(cx));
+            }
+            if let Some(stopped) = commits.stopped {
+                return this.fail(this.stopped_commit_text(amend, &commits.made, &stopped), cx);
+            }
             this.remember(message);
-            this.log_wanted.then(|| this.reload_log(cx));
             this.before_commit = this.changes.iter().map(|c| c.path.0.clone()).collect();
             cx.emit(GitEvent::Committed);
             if push {
-                this.push_committed(committed, cx);
+                this.push_committed(commits.made, cx);
             }
         });
-        self.committing = Some(id);
+        self.committing = Some((id, stopped));
+    }
+
+    /// Repositories are committed one after another: the ones before a failure keep their commit, so a failure or a
+    /// cancellation says which are done, which one stopped and which were not started.
+    fn stopped_commit_text(&self, amend: bool, made: &[Option<PathBuf>], stopped: &StoppedCommit) -> String {
+        let cancelled = stopped.error.kind == ErrorKind::Cancelled;
+        let title = match (cancelled, made.is_empty(), amend) {
+            (true, _, false) => "Commit cancelled",
+            (true, _, true) => "Amend commit cancelled",
+            (false, true, false) => "Commit failed",
+            (false, true, true) => "Amend commit failed",
+            (false, false, false) => "Commit partially failed",
+            (false, false, true) => "Amend commit partially failed",
+        };
+        let made: Vec<PathBuf> = made.iter().flatten().cloned().collect();
+        let mut lines = vec![crate::locale::text(title).to_string()];
+        for (text, roots) in [
+            ("Stopped in {repositories}.", stopped.at.as_slice()),
+            ("Completed in {repositories}.", &made),
+            ("Not started in {repositories}.", &stopped.rest),
+        ] {
+            if !roots.is_empty() {
+                lines.push(crate::locale::message(text, "repositories", &self.repository_names(roots)));
+            }
+        }
+        if !cancelled {
+            lines.push(format!("\n{}", stopped.error.message));
+        }
+        lines.join("\n")
     }
 
     /// Whether a commit is being made, which [`Self::cancel_commit`] can stop.
@@ -994,7 +1030,8 @@ impl Git {
 
     /// Stops the commit being made, a hook that never returns included; nothing is committed.
     pub fn cancel_commit(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.committing.take() {
+        if let Some((id, stop)) = self.committing.take() {
+            stop.cancel();
             self.backend.host.cancel_request(id);
             cx.notify();
         }
@@ -1711,10 +1748,10 @@ impl Git {
         self.exec("Staging the hunk\u{2026}", task, cx, |_, (), _| {});
     }
 
-    /// The message of HEAD, whatever the log filter says.
-    pub fn last_message(&self, cx: &App) -> Task<Option<String>> {
+    /// The message of HEAD in the repository at `repo` (the primary one for `None`), whatever the log filter says.
+    pub fn last_message(&self, repo: Option<PathBuf>, cx: &App) -> Task<Option<String>> {
         let query = LogQuery { limit: 1, range: Some("HEAD".into()), ..Default::default() };
-        let task = self.backend.call(cx, move |host, w| async move { vcs::vcs_log(&host, &w, None, query).await });
+        let task = self.backend.call(cx, move |host, w| async move { vcs::vcs_log(&host, &w, repo, query).await });
         cx.spawn(async move |_| task.await.ok()?.into_iter().next().map(|c| c.message))
     }
 
@@ -2099,8 +2136,51 @@ fn rollback_hits<'a>(
         .collect()
 }
 
-/// A commit in each repository that has something to commit, submodules before their parents.
-#[allow(clippy::too_many_arguments)]
+/// The commits of one Commit, by repository (`None` for the primary one).
+struct Commits {
+    made: Vec<Option<PathBuf>>,
+    stopped: Option<StoppedCommit>,
+}
+
+/// Where a commit in several repositories ended early.
+struct StoppedCommit {
+    /// The repository whose commit failed; none when the commit was cancelled between two.
+    at: Vec<PathBuf>,
+    /// The repositories the commit never reached.
+    rest: Vec<PathBuf>,
+    error: ide_core::IdeError,
+}
+
+/// Makes the planned commits one after another; the first that fails, or a cancellation, ends them. An only commit fails with its own error.
+async fn commit_planned(
+    host: &ide_host::Host,
+    w: &str,
+    planned: Vec<(Option<PathBuf>, CommitOptions)>,
+    message: String,
+    request: RequestId,
+    stop: &CancellationToken,
+) -> IdeResult<Commits> {
+    let roots: Vec<_> = planned.iter().map(|(root, _)| root.clone()).collect();
+    let rest = |i: usize| roots[i..].iter().flatten().cloned().collect();
+    let mut made = Vec::new();
+    for (i, (root, options)) in planned.into_iter().enumerate() {
+        if roots.len() > 1 && stop.is_cancelled() {
+            let stopped = StoppedCommit { at: Vec::new(), rest: rest(i), error: ide_core::IdeError::cancelled() };
+            return Ok(Commits { made, stopped: Some(stopped) });
+        }
+        if let Err(error) = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request).await {
+            if roots.len() == 1 {
+                return Err(error);
+            }
+            let stopped = StoppedCommit { at: root.into_iter().collect(), rest: rest(i + 1), error };
+            return Ok(Commits { made, stopped: Some(stopped) });
+        }
+        made.push(root);
+    }
+    Ok(Commits { made, stopped: None })
+}
+
+/// The commit of each repository that has something to commit, submodules before their parents.
 async fn commit_plan(
     host: &ide_host::Host,
     w: &str,
