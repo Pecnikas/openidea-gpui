@@ -94,3 +94,32 @@ fn the_method_hierarchy_marks_the_classes_and_a_level_can_be_sorted_and_scoped(c
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_scope("removed from the settings".into(), cx)));
     assert_eq!(rows(&mut rig).len(), 3, "a scope that is gone hides nothing");
 }
+
+#[gpui_kit::test]
+fn expand_all_loads_every_level_and_collapse_all_closes_them(cx: &mut TestAppContext) {
+    let source = b"class Base\nclass One < Base\nclass Two < One\nclass Three < Two\nclass Other < Base\n";
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", source)]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 5));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.run_until_parked();
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    rig.cx.simulate_keystrokes("ctrl-h");
+    wait(&mut rig, "the subtypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx).len() == 3)));
+
+    let click = |rig: &mut Rig, id: &'static str| {
+        let at = rig.cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}")).center();
+        rig.cx.simulate_click(at, Modifiers::default());
+    };
+    click(&mut rig, "hierarchy-expand");
+    let want = ["Base", "One", "Two", "Three", "Other"];
+    wait(&mut rig, "every level", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == want)));
+    click(&mut rig, "hierarchy-collapse");
+    wait(&mut rig, "the root alone", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Base"])));
+}

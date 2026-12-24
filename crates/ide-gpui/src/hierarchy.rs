@@ -224,7 +224,13 @@ pub struct HierarchyPanel {
     options: Options,
     scope: String,
     scope_menu: Option<Point<Pixels>>,
+    /// Expand All, while it loads levels.
+    expanding: Option<Task<()>>,
 }
+
+/// The most levels one Expand All loads, and how many at a time.
+const MAX_EXPAND_LOADS: usize = 500;
+const EXPAND_AT_ONCE: usize = 4;
 
 fn key(item: &HierarchyItem) -> (PathBuf, u32, u32, String) {
     let p = item.selection_range.start;
@@ -435,6 +441,7 @@ impl HierarchyPanel {
             options,
             scope: String::new(),
             scope_menu: None,
+            expanding: None,
         }
     }
 
@@ -616,6 +623,7 @@ impl HierarchyPanel {
     fn reload(&mut self, view: &Entity<DocView>, window: &mut Window, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
+        self.expanding = None;
         self.nodes.clear();
         self.selected = None;
         self.loading = true;
@@ -699,30 +707,86 @@ impl HierarchyPanel {
         }
         n.open = !n.open;
         if n.open && n.load == Load::Idle {
-            n.load = Load::Loading;
-            let (id, item, generation) = (n.id, n.item.clone(), self.generation);
-            let (mode, direction) = (self.mode, self.direction);
-            let task = self.backend_call(item, mode, direction, cx);
-            cx.spawn(async move |this, cx| {
-                let found = task.await;
-                this.update(cx, |this, cx| {
-                    if this.generation != generation {
-                        return;
-                    }
-                    if let Some(i) = this.nodes.iter().position(|n| n.id == id) {
-                        match found {
-                            Ok(items) => {
-                                this.insert_children(i, items);
-                                this.mark(i, cx);
-                            }
-                            Err(_) => this.nodes[i].load = Load::Failed,
+            self.load(i, cx).detach();
+        }
+        cx.notify();
+    }
+
+    /// Loads the level below node `i`.
+    fn load(&mut self, i: usize, cx: &mut Context<Self>) -> Task<()> {
+        let n = &mut self.nodes[i];
+        n.load = Load::Loading;
+        let (id, item, generation) = (n.id, n.item.clone(), self.generation);
+        let task = self.backend_call(item, self.mode, self.direction, cx);
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                if let Some(i) = this.nodes.iter().position(|n| n.id == id) {
+                    match found {
+                        Ok(items) => {
+                            this.insert_children(i, items);
+                            this.mark(i, cx);
                         }
+                        Err(_) => this.nodes[i].load = Load::Failed,
                     }
-                    cx.notify();
-                })
-                .ok();
+                }
+                cx.notify();
             })
-            .detach();
+            .ok();
+        })
+    }
+
+    /// Opens every level, loading the ones not asked for yet, the nearest to the root first.
+    pub fn expand_all(&mut self, cx: &mut Context<Self>) {
+        if self.expanding.is_some() || self.nodes.is_empty() {
+            return;
+        }
+        for n in &mut self.nodes {
+            n.open |= !n.recursion && matches!(n.load, Load::Done(1..));
+        }
+        self.expanding = Some(cx.spawn(async move |this, cx| {
+            for _ in 0..MAX_EXPAND_LOADS / EXPAND_AT_ONCE {
+                let Ok(loads) = this.update(cx, |this, cx| {
+                    let mut idle = this.visible(cx);
+                    idle.retain(|i| !this.nodes[*i].recursion && this.nodes[*i].load == Load::Idle);
+                    idle.sort_by_key(|i| this.nodes[*i].depth);
+                    idle.truncate(EXPAND_AT_ONCE);
+                    let loads: Vec<_> = idle
+                        .into_iter()
+                        .map(|i| {
+                            this.nodes[i].open = true;
+                            this.load(i, cx)
+                        })
+                        .collect();
+                    cx.notify();
+                    loads
+                }) else {
+                    return;
+                };
+                if loads.is_empty() {
+                    break;
+                }
+                for load in loads {
+                    load.await;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.expanding = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Closes every level; the root stays.
+    pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.expanding = None;
+        for n in &mut self.nodes {
+            n.open = false;
         }
         cx.notify();
     }
@@ -940,6 +1004,14 @@ impl Render for HierarchyPanel {
             .child(
                 button("hierarchy-refresh", "refresh", "Refresh", false)
                     .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+            )
+            .child(
+                button("hierarchy-expand", "expand-all", "Expand All", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.expand_all(cx))),
+            )
+            .child(
+                button("hierarchy-collapse", "collapse-all", "Collapse All", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
             )
             .child(
                 div()
