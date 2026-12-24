@@ -3052,7 +3052,7 @@ fn open_link_with(
     cx: &mut App,
 ) {
     let target = match link {
-        Link::Url { url, .. } => return cx.open_url(&url),
+        Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
         Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
         Link::Plugin { run, .. } => {

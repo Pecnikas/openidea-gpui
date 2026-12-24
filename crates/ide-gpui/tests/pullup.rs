@@ -34,9 +34,11 @@ fn the_pull_up_card_collects_the_members_and_the_destination_from_clicks(cx: &mu
         ],
     };
     let second = info.clone();
-    view.update(&mut rig.cx, |v, cx| {
-        v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, info, 0));
-        cx.notify();
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, info, 0, window, cx));
+            cx.notify();
+        })
     });
     let click = |rig: &mut common::Rig, name: &'static str| {
         rig.cx.update(|window, _| window.refresh());
@@ -71,9 +73,9 @@ fn the_pull_up_card_collects_the_members_and_the_destination_from_clicks(cx: &mu
         let up = gpui_kit::MouseUpEvent { position: ok, click_count: 1, ..Default::default() };
         window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
         window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
-        view.update(cx, |v, _| {
+        view.update(cx, |v, cx| {
             assert!(v.hier.as_ref().unwrap().busy, "Refactor asks again");
-            v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, second, 0));
+            v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, second, 0, window, cx));
         });
     });
     for _ in 0..50 {

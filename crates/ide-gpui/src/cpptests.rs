@@ -211,6 +211,13 @@ impl LineParser for GtestParser {
             });
             return self.settle();
         }
+        // The suite's tear-down printed without a newline before the line that ends the suite.
+        let ends = |s: &GtestSuite| GTEST_SUITE_END.captures(line).is_some_and(|m| m[1] == s.name);
+        if self.pending.is_some() && self.suite.as_ref().is_some_and(ends) {
+            let mut events = self.settle();
+            events.extend(self.hook_output(line));
+            return events;
+        }
         let Some(current) = self.current.as_mut() else {
             if let Some(path) =
                 GTEST_DONE.captures(line).filter(|d| &d[1] == "FAILED").and_then(|d| self.unsure.get(&d[2]))

@@ -5088,7 +5088,7 @@ impl Render for DebugPanel {
                         let tip = if let Link::Plugin { tooltip, .. } = &link { tooltip.clone() } else { None };
                         part.when_some(tip, |d, tip| d.tooltip(theme::tooltip(tip))).on_click(move |_, window, cx| {
                             match &link {
-                                Link::Url { url, .. } => cx.open_url(url),
+                                Link::Url { url, .. } => crate::plugins::links::open(url, Some(&workspace), cx),
                                 Link::Class { name, .. } => {
                                     let window = Some(window.window_handle());
                                     crate::loggerlinks::open(name.clone(), true, &workspace, window, &backend, cx);

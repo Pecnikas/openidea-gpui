@@ -173,7 +173,9 @@ impl Workspace {
         if let Some(project) = &self.project {
             facts.insert(super::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
         }
-        ui::set_window_facts(&self.backend, facts, cx);
+        if ui::set_window_facts(&self.backend, facts, cx) {
+            self.status_bar.update(cx, |_, cx| cx.notify());
+        }
     }
 
     pub(crate) fn on_plugin_event(&mut self, event: &PluginEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -196,6 +198,10 @@ impl Workspace {
                     super::decorations::set(&plugins, plugin_id, sets.clone(), cx);
                 }
             }
+            PluginEvent::ConflictResolved { path, .. } => {
+                self.conflicts().clone().update(cx, |d, cx| d.resolved_by_plugin(path.0.clone(), cx))
+            }
+            PluginEvent::HttpEnvironmentChanged { environment, .. } => self.set_http_env(environment.clone(), cx),
             PluginEvent::ThemeChanged { theme } => {
                 crate::plugins::apply_theme(theme.as_ref(), cx);
                 cx.refresh_windows();
@@ -230,8 +236,8 @@ impl Workspace {
             PluginEvent::EditorOpen { path, selection, .. } => {
                 self.open_file(path.0.clone(), selection.map(|r| r.start), window, cx);
             }
-            PluginEvent::PromptRequested { prompt_id, prompt, .. } => {
-                self.ask_plugin_prompt(prompt_id.clone(), prompt.clone(), window, cx);
+            PluginEvent::PromptRequested { plugin_id, prompt_id, prompt } => {
+                self.ask_plugin_prompt(plugin_id.clone(), prompt_id.clone(), prompt.clone(), window, cx);
             }
             PluginEvent::CommitRequested { request_id, request, .. } => {
                 self.answer_plugin_commit(request_id, request, window, cx)
@@ -246,6 +252,7 @@ impl Workspace {
             PluginEvent::PromptWaiting { .. } => window.activate_window(),
             PluginEvent::ContextChanged { .. } => {
                 ui::sync_tools_menu(&self.backend, false, cx);
+                self.status_bar.update(cx, |_, cx| cx.notify());
                 cx.notify()
             }
             PluginEvent::RunConfigurationsChanged { root, .. } => {
@@ -279,8 +286,8 @@ impl Workspace {
                     file_name.clone().or_else(|| diff.title.clone()).unwrap_or_else(|| ui::plugin_name(plugin_id, cx));
                 self.plugin_diff(diff, &name, *at, cx);
             }
-            PluginEvent::OpenReviewDiff { session, diff, path, review, .. } => {
-                self.plugin_discussion(session, diff, path, review, cx);
+            PluginEvent::OpenReviewDiff { session, diff, path, review, at, .. } => {
+                self.plugin_discussion(session, diff, path, review, *at, cx);
             }
             PluginEvent::OpenDatabaseConsole { source_id, sql, .. } => {
                 self.plugin_database(source_id.clone(), DatabaseTarget::Console { sql: sql.clone() }, window, cx)

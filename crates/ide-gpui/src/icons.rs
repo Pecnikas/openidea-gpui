@@ -6,7 +6,9 @@
 mod table;
 
 use crate::theme;
-use gpui_kit::{AnyElement, App, AssetSource, Global, IntoElement, Pixels, SharedString, Styled, img, px, svg};
+use gpui_kit::{
+    AnyElement, App, AssetSource, Global, IntoElement, Pixels, RenderOnce, SharedString, Styled, Window, img, px, svg,
+};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -63,6 +65,16 @@ pub fn register_fonts(cx: &App) {
     let fonts = FONTS.iter().filter_map(|f| Embedded::get(f)).map(|f| f.data).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         tracing::warn!("cannot register the bundled fonts: {e}");
+    }
+}
+
+/// An icon of the app's set, looked up when it is drawn.
+#[derive(IntoElement)]
+pub struct IconChild(pub String);
+
+impl RenderOnce for IconChild {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        icon(&self.0, crate::theme::metrics::ICON, cx)
     }
 }
 
