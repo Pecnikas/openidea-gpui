@@ -888,6 +888,14 @@ fn test_base_for(root: &Path, rel: &str, configs: &[RunConfig]) -> Option<RunCon
     closest(root, &candidates, rel).or(candidates.first().copied()).cloned().or_else(|| implicit_pytest(rel, configs))
 }
 
+/// The flag `arg` as `go test` documents it: Go takes one dash or two, and `-test.` before the test binary's own.
+fn go_flag(arg: &str) -> String {
+    match arg.strip_prefix("--").or(arg.strip_prefix('-')) {
+        Some(name) if !name.is_empty() => format!("-{}", name.strip_prefix("test.").unwrap_or(name)),
+        _ => arg.to_owned(),
+    }
+}
+
 /// Go test flags may come before or after package targets; binary arguments start at `-args`.
 fn go_test_parts(args: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
     const BOOLEAN_FLAGS: &[&str] = &[
@@ -916,13 +924,13 @@ fn go_test_parts(args: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut i = 1;
     while i < args.len() {
         let arg = &args[i];
-        if arg == "-args" || arg == "--" {
+        if matches!(arg.as_str(), "-args" | "--args" | "--") {
             program = args[i..].to_vec();
             break;
         }
         if arg.starts_with('-') {
             flags.push(arg.clone());
-            if !arg.contains('=') && !BOOLEAN_FLAGS.contains(&arg.as_str()) && i + 1 < args.len() {
+            if !arg.contains('=') && !BOOLEAN_FLAGS.contains(&go_flag(arg).as_str()) && i + 1 < args.len() {
                 i += 1;
                 flags.push(args[i].clone());
             }
@@ -938,7 +946,8 @@ fn without_go_selection(flags: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < flags.len() {
-        let f = flags[i].as_str();
+        let f = go_flag(&flags[i]);
+        let f = f.as_str();
         if matches!(f, "-run" | "-skip" | "-bench" | "-fuzz") {
             i += 2;
             continue;
@@ -1244,6 +1253,18 @@ mod tests {
         assert_eq!(js_name_pattern(&ts[3]), "^math nested n=.*$");
         assert_eq!(js_name_pattern(&ts[0]), "^math");
         assert!(detect("test('x', () => {})", "src/math.ts").is_empty());
+    }
+
+    #[test]
+    fn go_flags_take_two_dashes_as_well() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let (flags, targets, program) =
+            go_test_parts(&args(&["test", "--race", "--run", "TestA", "./pkg", "--test.count=1", "--args", "x"]));
+        assert_eq!(flags, ["--race", "--run", "TestA", "--test.count=1"]);
+        assert_eq!(targets, ["./pkg"]);
+        assert_eq!(program, ["--args", "x"]);
+        assert_eq!(without_go_selection(&flags), ["--race", "--test.count=1"]);
+        assert!(without_go_selection(&args(&["--bench=.", "--test.skip", "TestB"])).is_empty());
     }
 
     #[test]

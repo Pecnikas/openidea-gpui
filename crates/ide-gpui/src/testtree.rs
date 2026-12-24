@@ -613,8 +613,12 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
         jsrecords::with_reporting(runner, &mut config.env);
     }
     let go_test = framework_of(&config) == Some(Framework::Go) && config.args.first().is_some_and(|a| a == "test");
-    let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--"));
-    if go_test && !tool_args.clone().any(|a| a == "-v" || a == "-json" || a.starts_with("-v=")) {
+    let tool_args = config.args.iter().take_while(|a| !matches!(a.as_str(), "-args" | "--args" | "--"));
+    let verbose = |a: &String| {
+        let a = a.strip_prefix('-').filter(|a| a.starts_with('-')).unwrap_or(a);
+        a == "-v" || a == "-json" || a.starts_with("-v=")
+    };
+    if go_test && !tool_args.clone().any(verbose) {
         config.args.insert(1, "-v".into());
     }
     // Gradle skips an up-to-date test task, and the Kotest filters are environment, no task input:
@@ -2005,7 +2009,7 @@ fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
         failed.iter().map(|p| p[1..].iter().map(|n| format!("^{}$", escape_regex(n))).collect::<Vec<_>>().join("/")),
     )
     .join("|");
-    let rest = drop_flag(base.get(1..).unwrap_or(&[]), &["-run", "-test.run"]);
+    let rest = drop_flag(base.get(1..).unwrap_or(&[]), &["-run", "-test.run", "--run", "--test.run"]);
     Some(["test".to_owned(), "-run".to_owned(), pattern].into_iter().chain(rest).collect())
 }
 
@@ -3758,6 +3762,17 @@ mod tests {
         assert_eq!(
             with_reporting(cfg("go", "go", &["test", "./...", "-args", "-v"])).args,
             ["test", "-v", "./...", "-args", "-v"]
+        );
+        assert_eq!(
+            with_reporting(cfg("go", "go", &["test", "./...", "--args", "-v"])).args,
+            ["test", "-v", "./...", "--args", "-v"]
+        );
+        assert_eq!(with_reporting(cfg("go", "go", &["test", "--v", "./..."])).args, ["test", "--v", "./..."]);
+        let failed = [vec!["p".to_owned(), "TestA".to_owned()]];
+        let args: Vec<String> = ["test", "--run", "Old", "--race", "./..."].map(str::to_owned).to_vec();
+        assert_eq!(
+            go_args(&args, &failed.iter().collect::<Vec<_>>()).unwrap(),
+            ["test", "-run", "^TestA$", "--race", "./..."]
         );
         let r = parse(
             &c,
