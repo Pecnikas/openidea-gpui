@@ -376,9 +376,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     for c in native.iter().flat_map(|n| n.native.iter()) {
         rows.push(item(format!("run-native-{}", c.id), format!("Run '{}'", c.name), DocEvent::Run, c.clone()));
     }
-    rows.extend(
-        crate::terraform::not_initialized(&target, &view.path).map(|text| note("run-note".into(), text.into())),
-    );
+    rows.extend(crate::terraform::not_initialized(&target, &view.path).map(|text| note("run-note".into(), text)));
     for goal in goals {
         if let Some(config) = crate::decor::target_config(view, row, &goal, cx) {
             let title = crate::targets::title(&goal);
