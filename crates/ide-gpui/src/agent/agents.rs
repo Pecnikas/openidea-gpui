@@ -107,24 +107,66 @@ pub fn slug(name: &str) -> String {
     out.trim_matches('-').to_owned()
 }
 
-/// `NAME=value` lines; a line without `=` or with a name that is not an environment variable's is refused.
+/// `NAME=value` lines; a line without `=` or with a name that is not an environment variable's is refused. A value in
+/// quotes, its own quote doubled inside, keeps its line breaks and the spaces around it; backslashes are literal.
 pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut env = BTreeMap::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let (name, value) = line.split_once('=').ok_or_else(|| format!("Expected NAME=value: {line}"))?;
-        let (name, value) = (name.trim(), value.trim());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let line = rest.split('\n').next().unwrap_or_default();
+        let quoted = line.find('=').and_then(|eq| {
+            let (value, len) = quoted_value(&rest[eq + 1..])?;
+            Some((value, eq + 1 + len))
+        });
+        let end = quoted.as_ref().map_or(line.len(), |(_, end)| *end);
+        let pair = rest[..end].trim();
+        rest = rest.get(end + 1..).unwrap_or_default();
+        if pair.is_empty() {
+            continue;
+        }
+        let refused = || format!("Expected NAME=value: {pair}");
+        let (name, value) = pair.split_once('=').ok_or_else(refused)?;
+        let name = name.trim();
         let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         if !valid {
-            return Err(format!("Expected NAME=value: {line}"));
+            return Err(refused());
         }
-        env.insert(name.to_owned(), value.to_owned());
+        env.insert(name.to_owned(), quoted.map_or_else(|| value.trim().to_owned(), |(value, _)| value));
     }
     Ok(env)
 }
 
+/// The quoted value at the start of `text` and the length up to the end of its last line; `None` when the value is not
+/// quoted, its quote is never closed, or text follows it.
+fn quoted_value(text: &str) -> Option<(String, usize)> {
+    let blank = |c: char| c.is_whitespace() && c != '\n';
+    let start = text.len() - text.trim_start_matches(blank).len();
+    let quote = text[start..].chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let mut value = String::new();
+    let mut rest = &text[start + 1..];
+    loop {
+        let close = rest.find(quote)?;
+        value.push_str(&rest[..close]);
+        rest = &rest[close + 1..];
+        let Some(more) = rest.strip_prefix(quote) else { break };
+        value.push(quote);
+        rest = more;
+    }
+    let after = rest.trim_start_matches(blank);
+    (after.is_empty() || after.starts_with('\n')).then(|| (value, text.len() - after.len()))
+}
+
+/// The text [`parse_env`] reads back; a value is quoted only when it needs it.
 pub fn format_env(env: &BTreeMap<String, String>) -> String {
-    env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n")
+    let line = |(name, value): (&String, &String)| {
+        if !value.contains(['\n', '\r']) && !value.starts_with(['\'', '"']) && value.trim() == value {
+            return format!("{name}={value}");
+        }
+        let quote = if value.contains('\'') { "\"" } else { "'" };
+        format!("{name}={quote}{}{quote}", value.replace(quote, &quote.repeat(2)))
+    };
+    env.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// Whether the agent can start: found, custom, from the registry, or given an executable (`runnable`).
@@ -1686,6 +1728,34 @@ mod tests {
         assert!(parse_env("1A=b").is_err());
         assert!(parse_env("A-B=c").is_err());
         assert_eq!(format_env(&parse_env("B=2\nA=1").unwrap()), "A=1\nB=2");
+    }
+
+    #[test]
+    fn environment_values_are_read_back_as_they_are() {
+        for value in [
+            "C:\\a;D:\\b",
+            "-----BEGIN-----\nkey=\n-----END-----\n",
+            "a\r\nb",
+            " x ",
+            "'x'",
+            "\"x\"",
+            "it's\n\"a\"",
+            "'x",
+            "\"",
+            "''a\n''",
+            "C:\\dir\\",
+            "",
+        ] {
+            let env = BTreeMap::from([("A".to_owned(), value.to_owned()), ("B".to_owned(), "2".to_owned())]);
+            assert_eq!(parse_env(&format_env(&env)).unwrap(), env, "{value:?}");
+        }
+        let plain = BTreeMap::from([("A".to_owned(), "{\"a\": \"it's\"}".to_owned())]);
+        assert_eq!(format_env(&plain), "A={\"a\": \"it's\"}");
+        // Not a quoted value: text follows the closing quote, or there is none.
+        assert_eq!(parse_env("A=\"x\" y\nB=1").unwrap()["A"], "\"x\" y");
+        assert_eq!(parse_env("A='x\nB=1").unwrap()["A"], "'x");
+        assert_eq!(parse_env("A = 'x\ny' \nB=1").unwrap()["A"], "x\ny");
+        assert_eq!(parse_env("1A='x\ny'\nB=1").unwrap_err(), "Expected NAME=value: 1A='x\ny'");
     }
 
     #[test]
