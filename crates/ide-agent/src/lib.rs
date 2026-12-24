@@ -2830,6 +2830,22 @@ impl AgentManager {
         // rewind — and some agents cannot rewind past their first turn (a resumed
         // Claude Code session). A fresh session avoids both.
         if turns == 0 {
+            // Commands beyond the reach of `kill` could rewrite the files we're about to restore.
+            let claude = task
+                .live
+                .lock()
+                .as_ref()
+                .filter(|live| live.driver == provider::Driver::Claude)
+                .map(|live| (live.peer.clone(), live.session.clone()));
+            if let Some((peer, session)) = claude {
+                let stop =
+                    peer.request::<_, Value>("_openidea/stop_with_commands", json!({ "sessionId": session }), None);
+                match tokio::time::timeout(Duration::from_secs(10), stop).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => tracing::warn!("stopping Claude commands before rollback: {e}"),
+                    Err(_) => tracing::warn!("timed out stopping Claude commands before rollback"),
+                }
+            }
             task.kill();
             let restamped = self.write_rewind(&task, planned).await?;
             let (first, dir, kept) = {
