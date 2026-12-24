@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
+use gpui_kit::{AppContext as _, ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
@@ -2111,10 +2111,19 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     assert_eq!(node["projectFile"], serde_json::json!(root.join("app/build.gradle")));
 }
 
+fn opened(rig: &mut Rig, file: &str) -> Entity<ide_gpui::editor::DocView> {
+    let (ws, path) = (rig.ws.clone(), rig.project().join(file));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+    rig.until("the editor", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
+    });
+    ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+}
+
 #[gpui_kit::test]
 fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("module.yaml", b"a: 1\n"), ("notes.txt", b"hi\n")], "editor-tab-title");
-    let (module, notes) = (rig.open("module.yaml"), rig.open("notes.txt"));
+    let (module, notes) = (opened(&mut rig, "module.yaml"), opened(&mut rig, "notes.txt"));
     let named = |rig: &mut Rig, wanted: &str| {
         let module = module.clone();
         rig.until(wanted, |cx| module.read_with(cx, |v, _| v.tab_name() == wanted));
@@ -2155,12 +2164,12 @@ fn a_plugin_starts_a_configuration_through_its_own_executor(cx: &mut TestAppCont
     rig.until("the plugin", |_| plugins.info_of("java-agent").is_ok());
 
     let run = ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
-    let config = |name: &str, kind: &str| ide_run::RunConfig {
-        id: name.into(),
-        name: name.into(),
-        kind: kind.into(),
-        program: "demo.Main".into(),
-        ..ide_run::RunConfig::default()
+    let config = |name: &str, kind: &str| {
+        let config = serde_json::json!({
+            "id": name, "name": name, "kind": kind, "command": "demo.Main", "args": [], "cwd": null, "env": {},
+            "detected": false, "isTest": false, "debugAdapter": null,
+        });
+        serde_json::from_value::<ide_run::RunConfig>(config).unwrap()
     };
     for (name, kind) in [("app", "application"), ("script", "shell")] {
         rig.cx.update(|_, cx| run.update(cx, |r, cx| r.save(config(name, kind), cx)));
