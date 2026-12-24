@@ -6,7 +6,8 @@
 //! subsystem:com.apple  the tag's "(subsystem:category)" part on iOS Simulator lines
 //! message:boom         the message contains "boom"
 //! pid:4242             the process (or thread) id is 4242
-//! level:error          the level is error (or `level:warn,error`, names or letters)
+//! level:error          the level is error or above; a list is exact (`level:warn,error`, names or letters), as is
+//!                      one level with a comma (`level:error,`)
 //! -tag:chatty          "not": drops matching lines
 //! a b                  both, implicitly and-ed (`&` works too)
 //! a|b                  either, or-ed
@@ -74,6 +75,8 @@ enum Matcher {
     Text { field: Field, test: Test, hash: Option<String> },
     Pid(Option<i32>),
     Levels(Vec<LogcatLevel>),
+    /// This level and the more severe ones.
+    Least(LogcatLevel),
     Package(Test),
     Mine,
 }
@@ -257,10 +260,14 @@ fn matcher(term: Term) -> Result<Matcher, String> {
     match term.field {
         Field::Level => {
             let mut levels = Vec::new();
-            for name in term.value.split(',').map(|n| n.trim().to_lowercase()) {
+            let list = term.value.trim_end().strip_suffix(',').unwrap_or(&term.value);
+            for name in list.split(',').map(|n| n.trim().to_lowercase()) {
                 levels.push(level_named(&name).ok_or_else(|| format!("Unknown level \u{201c}{name}\u{201d}"))?);
             }
-            Ok(Matcher::Levels(levels))
+            Ok(match levels[..] {
+                [least] if least != LogcatLevel::Unknown && !term.value.contains(',') => Matcher::Least(least),
+                _ => Matcher::Levels(levels),
+            })
         }
         Field::Pid => Ok(Matcher::Pid(term.value.trim().parse().ok())),
         Field::Package if !term.regex && term.value.eq_ignore_ascii_case("mine") => Ok(Matcher::Mine),
@@ -314,6 +321,7 @@ impl Matcher {
             Matcher::Package(test) => package_of(line.pid, lookup).is_some_and(|p| test.hit(p)),
             Matcher::Mine => package_of(line.pid, lookup).is_some_and(|p| lookup.mine.iter().any(|m| m == p)),
             Matcher::Levels(levels) => levels.contains(&line.level),
+            Matcher::Least(least) => line.level >= *least && line.level != LogcatLevel::Unknown,
             Matcher::Pid(pid) => pid.is_some_and(|pid| line.pid == pid || line.tid == pid),
             Matcher::Text { field, test, hash } => match field {
                 Field::Tag => test.hit(&line.tag),
@@ -404,6 +412,18 @@ mod tests {
     }
 
     #[test]
+    fn one_level_is_a_minimum_and_a_list_is_exact() {
+        let (warn, error) = ("uid=1000 expire 3 lines", "Tile failed: two words");
+        assert_eq!(kept("level:info"), ["loaded image", warn, error]);
+        assert_eq!(kept("level:WARN"), [warn, error]);
+        assert_eq!(kept("level:warn,"), [warn]);
+        assert_eq!(kept("level:i,e"), ["loaded image", error]);
+        assert_eq!(kept("-level:warn"), ["loaded image", "request sent", "--------- beginning of main"]);
+        assert_eq!(kept("level:unknown"), ["--------- beginning of main"]);
+        assert!(compile("level:warn,,").error.is_some());
+    }
+
+    #[test]
     fn bare_words_match_the_tag_the_message_or_a_hash_pid() {
         assert_eq!(kept("flutter"), ["Tile failed: two words"]);
         assert_eq!(kept("#400"), ["request sent"]);
@@ -412,7 +432,7 @@ mod tests {
 
     #[test]
     fn negation_and_or_and_grouping_combine() {
-        assert_eq!(kept("-tag:chatty level:w"), Vec::<String>::new());
+        assert_eq!(kept("-tag:chatty level:w,"), Vec::<String>::new());
         assert_eq!(kept("!tag:chatty & level:w,e"), ["Tile failed: two words"]);
         assert_eq!(kept("tag:glide|tag:flutter"), ["loaded image", "Tile failed: two words"]);
         assert_eq!(kept("(tag:glide | tag:flutter) -level:e"), ["loaded image"]);

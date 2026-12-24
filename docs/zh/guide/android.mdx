@@ -51,7 +51,8 @@ Logcat 调用的是 Android SDK platform-tools 里的 `adb`，OpenIDEA 不自带
 | `tag:glide`                                  | 标签包含 `glide`                      |
 | `message:boom`（或 `msg:`）                  | 消息包含 `boom`                       |
 | `pid:4242`                                   | 进程 ID 或线程 ID 为 4242             |
-| `level:error`、`level:warn,error`、`level:e` | 级别为其中之一（可写名称或首字母）    |
+| `level:error`、`level:e`                     | 该级别或更严重的级别（名称或首字母）  |
+| `level:warn,error`、`level:error,`           | 只匹配列出的级别                      |
 | `-tag:chatty`                                | 排除匹配的行（也可以用 `!`）          |
 | `a b`                                        | 同时满足（也可以用 `&`）              |
 | `a\|b`                                       | 满足其一                              |
