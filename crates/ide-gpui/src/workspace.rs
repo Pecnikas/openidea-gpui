@@ -593,6 +593,9 @@ impl Workspace {
     fn with_backend(backend: Backend, start: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::theme::attach(window, cx);
         crate::gfx::set_drawables(window);
+        crate::plugins::report_ui(&backend, cx);
+        crate::plugins::links::install(cx);
+        cx.observe_global::<theme::Palette>(|this, cx| crate::plugins::report_ui(&this.backend, cx)).detach();
         let intel = cx.new(|cx| Intel::new(&backend, cx));
         let breakpoints = cx.new(|_| Breakpoints::new(backend.clone()));
         let debugger = cx.new(|cx| Debugger::new(backend.clone(), breakpoints.clone(), intel.clone(), cx));
@@ -877,7 +880,7 @@ impl Workspace {
                 }
                 TreeEvent::Git(crate::tree::GitCommand::LocalHistory, paths) => {
                     if let Some(path) = paths.first() {
-                        this.open_local_history(path.clone(), cx);
+                        this.open_local_history(path.clone(), window, cx);
                     }
                 }
                 TreeEvent::Git(crate::tree::GitCommand::Compare, paths) => {
@@ -934,6 +937,25 @@ impl Workspace {
                 TreeEvent::Debug(config) => {
                     let config = this.listed(config, cx);
                     this.when_node_known(config, ToolId::Debug, cx, Self::debug_config)
+                }
+                TreeEvent::NewResourceBundle(folder) => {
+                    crate::resbundle::open(this, folder.clone(), window, cx);
+                }
+                TreeEvent::ChooseRustParent { module, body, parents, dir } => {
+                    let label = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let items = parents.iter().filter_map(label).map(crate::chooser::Item::new).collect();
+                    let (tree, module, body) = (this.tree.clone(), module.clone(), body.clone());
+                    let (parents, dir) = (parents.clone(), dir.clone());
+                    let pick = move |picked, window: &mut Window, cx: &mut App| {
+                        let crate::chooser::Picked::Item(i) = picked else { return };
+                        let (module, body, parent) = (module.clone(), body.clone(), parents[i].clone());
+                        let dir = dir.clone();
+                        tree.update(cx, |t, cx| t.create_rust_module(module, body, parent, dir, window, cx));
+                    };
+                    let title = crate::locale::text("Choose Parent Module");
+                    this.chooser().clone().update(cx, |c, cx| {
+                        c.show(title, crate::locale::text("Module"), items, false, pick, window, cx)
+                    });
                 }
                 TreeEvent::NewCrate { workspace, folder } => {
                     this.new_cargo_crate(workspace.clone(), folder.clone(), window, cx)
@@ -1253,8 +1275,9 @@ impl Workspace {
                 IntelEvent::PickItems(title, items) => {
                     this.quick.update(cx, |q, cx| q.pick(title.clone(), items.clone(), window, cx));
                 }
-                IntelEvent::Diagnostics(..) => {
+                IntelEvent::Diagnostics(path, _) => {
                     this.post_plugin_event(ide_plugin::WorkbenchEvent::ProblemsChanged, cx);
+                    this.plugin_problems_changed(path, cx);
                     cx.notify()
                 }
                 _ => {}
@@ -3146,21 +3169,28 @@ impl Workspace {
     }
 
     /// Opens the Local History of `path`: its revisions and the diff of the chosen one against the text on disk.
-    pub fn open_local_history(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub fn open_local_history(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let tab = cx.new(|cx| crate::difftab::DiffTab::local_history(git, weak, path, cx));
+        self.show_revisions(tab, window, cx);
+    }
+
+    /// The keyboard goes to the revisions once the menu or popup that asked for them has closed.
+    fn show_revisions(&self, tab: Entity<crate::difftab::DiffTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = tab.focus_handle(cx);
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
     }
 
     /// Opens the Local History of the lines selected in the active editor, or of the caret line.
-    pub fn open_local_selection_history(&mut self, cx: &mut Context<Self>) {
+    pub fn open_local_selection_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.active_editor(cx) else { return };
         let (path, (from, to)) = view.read(cx).selected_lines(cx);
         let text = view.read(cx).text(cx);
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let lines = (from as usize, to as usize);
         let tab = cx.new(|cx| crate::difftab::DiffTab::local_selection_history(git, weak, path, text, lines, cx));
-        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+        self.show_revisions(tab, window, cx);
     }
 
     /// Revert asks first, then writes the snapshot back and reads the history again.
@@ -3737,6 +3767,10 @@ impl Workspace {
                 let pos = line
                     .map(|l| ide_core::Pos { line: l.saturating_sub(1), col: column.unwrap_or(1).saturating_sub(1) });
                 self.open_file(path.clone(), pos, window, cx);
+            }
+            E::OpenUrl(url) => {
+                let (url, me) = (url.clone(), cx.weak_entity());
+                cx.defer(move |cx| crate::plugins::links::open(&url, Some(&me), cx))
             }
             E::Attention { task, title, reason, shown } => {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
@@ -4369,6 +4403,7 @@ impl Workspace {
         let Some(all) = Backend::settings(cx) else { return };
         crate::filelinks::apply(cx);
         if crate::locale::set(&all.appearance.locale) {
+            crate::plugins::report_ui(&self.backend, cx);
             cx.set_menus(crate::menus::menus());
         }
         let setting = theme::Setting::from_settings(&all);
@@ -5158,6 +5193,16 @@ impl Workspace {
                         ),
                 )
         });
+    }
+
+    /// Shows files just made in one folder: the tree lists them, the first one opens and Git may add them.
+    pub fn show_created(&mut self, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first) = files.first().cloned() else { return };
+        if let Some(folder) = first.parent() {
+            self.tree.update(cx, |t, cx| t.show_new(folder, window, cx));
+        }
+        self.git_created(files, true, window, cx);
+        self.open_file(first, None, window, cx);
     }
 
     /// The New Cargo Crate dialog while it is open.
@@ -5956,7 +6001,7 @@ impl Workspace {
                     let target = match picked {
                         crate::chooser::Picked::Item(i) => targets[i].clone(),
                         crate::chooser::Picked::Text(line) => crate::runany::Target::Line(line),
-                        crate::chooser::Picked::Many(_) => return,
+                        crate::chooser::Picked::Many(_) | crate::chooser::Picked::Keys(_) => return,
                     };
                     me.update(cx, |this, cx| match target {
                         crate::runany::Target::Project(path) => this.open_project(path, None, window, cx),
@@ -6518,6 +6563,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ReplaceInFiles, window, cx| this.find_in_files(true, window, cx)))
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.browse(window, cx)))
             .on_action(cx.listener(|this, _: &OpenInNewWindow, window, cx| this.browse_new_window(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::resbundle::NewResourceBundle, _, cx| {
+                this.tree.update(cx, |t, cx| t.new_bundle(cx))
+            }))
             .on_action(cx.listener(|this, _: &crate::newcrate::NewCargoCrate, _, cx| {
                 this.tree.update(cx, |t, cx| t.new_crate(cx))
             }))
@@ -6793,11 +6841,11 @@ impl Render for Workspace {
                 &rows,
                 move |id| {
                     let (ws, target) = (pick.clone(), targets.get(id).cloned());
-                    Box::new(move |_, _, cx| {
+                    Box::new(move |_, window, cx| {
                         ws.update(cx, |w, cx| {
                             w.recent = None;
                             if let Some(path) = target.clone() {
-                                w.open_local_history(path, cx);
+                                w.open_local_history(path, window, cx);
                             }
                             cx.notify();
                         })

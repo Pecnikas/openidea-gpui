@@ -349,7 +349,8 @@ fn market(dir: &std::path::Path, host: &ide_host::plugins::PluginHost) -> String
         package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, "1.0.0", &digest))).unwrap();
         let entry = serde_json::json!({
             "id": id, "name": name, "version": "1.0.0", "publisher": "acme", "download": file, "digest": digest,
-            "engine": "^1.0", "suggest": suggest,
+            "engine": "^1.0", "suggest": suggest, "downloads": name.len(),
+            "updatedAt": if name == "Two" { 200 } else { 100 },
         });
         serde_json::from_value::<IndexEntry>(entry).unwrap()
     };
@@ -396,6 +397,18 @@ fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mu
     rig.cx.run_until_parked();
     let mut top = |selector| rig.cx.debug_bounds(selector).expect("the row is on screen").top();
     assert!(top("market-install-acme.one") < top("market-install-acme.two"));
+    // An order the user picks leaves the suggestions out of it.
+    let listed = |rig: &mut Rig, sort| {
+        rig.cx.update(|_, cx| page.update(cx, |p, cx| p.sort_market(sort, cx)));
+        page.read_with(&rig.cx, |p, _| p.market_list().iter().map(|p| p.entry.name.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(listed(&mut rig, plugins::MarketSort::Name), ["One", "Two"]);
+    assert_eq!(listed(&mut rig, plugins::MarketSort::Updated), ["Two", "One"]);
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let mut top = |selector| rig.cx.debug_bounds(selector).expect("the row is on screen").top();
+    assert!(top("market-install-acme.two") < top("market-install-acme.one"));
+    listed(&mut rig, plugins::MarketSort::Relevance);
 
     rig.cx.update(|_, cx| {
         page.update(cx, |p, cx| {
@@ -422,4 +435,46 @@ fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mu
                 && matches!(&p.market, Some(Ok(list)) if list.iter().all(|m| m.installed.as_deref() == Some("1.0.0")))
         })
     });
+}
+
+#[gpui_kit::test]
+fn the_screenshots_of_a_plugin_open_one_at_a_time(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut manifest =
+        String::from("id = \"acme.shots\"\nname = \"Shots\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.26\"\n");
+    for n in ["first", "second"] {
+        image::RgbImage::new(8, 4).save(dir.path().join(format!("{n}.png"))).unwrap();
+        manifest += &format!("\n[[screenshots]]\npath = \"{n}.png\"\nalt = \"The {n}\"\n");
+    }
+    manifest += "\n[contributes.settings]\ntitle = \"Shots\"\nschema = \"settings.json\"\n";
+    std::fs::write(dir.path().join("plugin.toml"), manifest).unwrap();
+    std::fs::write(dir.path().join("settings.json"), r#"{"properties":{"path":{"type":"string","default":""}}}"#)
+        .unwrap();
+    host.install_from_dir(dir.path(), &ide_host::plugins::Consent::all()).unwrap();
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.until("the row", |cx| {
+        page.read_with(cx, |p, _| p.snapshot.as_ref().is_some_and(|s| s.plugins.iter().any(|p| p.screenshots == 2)))
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("plugin-screenshots-acme.shots").is_some());
+
+    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let view = rig.cx.update(|window, cx| {
+        let source = plugins::screenshots::Source::Installed;
+        plugins::screenshots::open(&backend, "acme.shots", "Shots", source, window, cx).unwrap()
+    });
+    let shown = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.shown().map(|(at, of, alt)| (at, of, alt.to_owned())))
+    };
+    rig.until("the pictures", |cx| shown(cx).is_some());
+    assert_eq!(shown(&rig.cx), Some((0, 2, "The first".into())));
+    rig.cx.simulate_keystrokes("right right");
+    assert_eq!(shown(&rig.cx), Some((1, 2, "The second".into())), "it stops at the last");
+    click(&mut rig, "screenshot-previous");
+    assert_eq!(shown(&rig.cx), Some((0, 2, "The first".into())));
 }
