@@ -881,6 +881,25 @@ pub async fn plugin_line_markers(host: &Host, window: &str, doc: DocId) -> IdeRe
     Ok(crate::plugins::LineMarkers { markers, late })
 }
 
+/// Optional plugin label and tooltip. The editor shows the normal title while this runs.
+#[command(trust = trusted)]
+pub async fn plugin_editor_tab_title(
+    host: &Host,
+    window: &str,
+    path: std::path::PathBuf,
+) -> IdeResult<Option<ide_plugin::EditorTabPresentation>> {
+    let project = host.project(window)?;
+    let Some(plugins) = crate::plugins::editor_plugin_host() else { return Ok(None) };
+    let root = project.root.clone();
+    let invocation = ide_plugin::Invocation {
+        workspace_root: Some(root.clone()),
+        client: Some(window.to_owned()),
+        ..Default::default()
+    };
+    let cancel = ide_core::CancellationToken::new();
+    Ok(plugin_call(move || plugins.provide_editor_tab_title(&root, &path, invocation, &cancel)).await.flatten())
+}
+
 /// The languages whose plugin line markers a save of `path` can change: those a plugin declares for
 /// `line-markers` along with the file's language (`"*"` for every language). Does not load plugin
 /// code. By path, not document: closing a tab saves it and then closes its document.
@@ -4302,6 +4321,7 @@ ide_command::domain!(
     plugin_gutter_actions,
     plugin_line_marker_languages,
     plugin_line_markers,
+    plugin_editor_tab_title,
     prepare_workspace_edit,
     redo_workspace_edit,
     undo_workspace_edit,

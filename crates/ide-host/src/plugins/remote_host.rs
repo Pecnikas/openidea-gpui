@@ -201,6 +201,8 @@ pub fn forwarded(event: &PluginEvent) -> bool {
             | PluginEvent::CommitRequested { .. }
             | PluginEvent::ClipboardRequested { .. }
             | PluginEvent::LineMarkersChanged { .. }
+            | PluginEvent::TabTitleProvidersChanged
+            | PluginEvent::TabTitlesChanged { .. }
             | PluginEvent::EndpointsChanged { .. }
     )
 }

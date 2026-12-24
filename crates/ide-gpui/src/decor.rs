@@ -467,6 +467,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
+    crate::plugins::tabtitles::refresh(view, cx);
     crate::cppcode::open(view, cx);
 }
 
@@ -474,6 +475,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
     use crate::backend::BackendEvent;
     use ide_core::IdeEvent;
     crate::plugins::markers::on_event(view, event, cx);
+    crate::plugins::tabtitles::on_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {

@@ -298,6 +298,7 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -609,6 +610,7 @@ impl DocView {
         let mut this = Self {
             blame,
             plugin_marks,
+            tab_title: Default::default(),
             marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
@@ -2049,6 +2051,11 @@ impl DocView {
             return path.split('?').next().and_then(|p| p.rsplit('/').next()).unwrap_or_default().to_owned();
         }
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// What its tab is called: as a plugin names it, else the file's name.
+    pub fn tab_name(&self) -> String {
+        self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
     }
 
     /// Unsaved work: what the backend holds unsaved, what has not reached it yet, and recovered text of a file that no
@@ -7230,7 +7237,7 @@ impl EditorArea {
                     .tabs
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).name()).active(i == g.active))
+                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).tab_name()).active(i == g.active))
                     .collect();
                 (*at, *gid, None, rows, "tabs-menu")
             }
@@ -7280,6 +7287,7 @@ impl EditorArea {
         let dirty = v.is_dirty();
         let name = v.name();
         let icon = icons::file_icon(&name, metrics::ICON, cx);
+        let (name, tooltip) = (v.tab_name(), v.tab_title.tooltip().map(str::to_owned));
         let active = self.shows(gi, i);
         let (close_view, middle_view) = (view.clone(), view.clone());
         let pinned = self.pinned.contains(&view.entity_id());
@@ -7302,6 +7310,7 @@ impl EditorArea {
             })
             .on_drop(cx.listener(move |this, d: &DraggedDocTab, _, cx| this.drop_tab(d, gid, i, cx)))
             .debug_selector(move || tab_key.clone())
+            .when_some(tooltip, |d, tip| d.tooltip(theme::tooltip(tip)))
             .group(group.clone())
             .flex()
             .flex_none()

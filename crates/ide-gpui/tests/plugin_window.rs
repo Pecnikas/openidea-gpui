@@ -2110,3 +2110,27 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     assert_eq!((&node["kind"], &node["projectPath"]), (&"project".into(), &":app".into()));
     assert_eq!(node["projectFile"], serde_json::json!(root.join("app/build.gradle")));
 }
+
+#[gpui_kit::test]
+fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("module.yaml", b"a: 1\n"), ("notes.txt", b"hi\n")], "editor-tab-title");
+    let (module, notes) = (rig.open("module.yaml"), rig.open("notes.txt"));
+    let named = |rig: &mut Rig, wanted: &str| {
+        let module = module.clone();
+        rig.until(wanted, |cx| module.read_with(cx, |v, _| v.tab_name() == wanted));
+    };
+    named(&mut rig, "module: app");
+    assert_eq!(notes.read_with(&rig.cx, |v, _| v.tab_name()), "notes.txt");
+    assert_eq!(module.read_with(&rig.cx, |v, _| v.name()), "module.yaml", "it stays the same file");
+
+    let refresh =
+        RunCommand { plugin: "test.editor-tab-title".into(), command: "refresh".into(), ..RunCommand::default() };
+    let ws = rig.ws.clone();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(refresh, cx)));
+    named(&mut rig, "module: refreshed");
+
+    // Without the permission to read the project the file's own name is back.
+    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.set_capability("test.editor-tab-title", "project.read", false).unwrap();
+    named(&mut rig, "module.yaml");
+}

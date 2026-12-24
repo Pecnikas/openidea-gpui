@@ -356,6 +356,11 @@ pub enum PluginEvent {
         path: Option<ide_core::IpcPath>,
         languages: Vec<String>,
     },
+    /// A tab title provider registered or unregistered.
+    TabTitleProvidersChanged,
+    /// Invalidate cached tab titles for one file or the project.
+    #[serde(rename_all = "camelCase")]
+    TabTitlesChanged { plugin_id: String, root: ide_core::IpcPath, path: Option<ide_core::IpcPath> },
     /// The routes `plugin_id` reports for the project `root` may have changed:
     /// ask `plugin_endpoints` again.
     #[serde(rename_all = "camelCase")]
@@ -486,6 +491,7 @@ impl PluginEvent {
             | Self::OpenDiff { plugin_id, .. }
             | Self::OpenReviewDiff { plugin_id, .. }
             | Self::LineMarkersChanged { plugin_id, .. }
+            | Self::TabTitlesChanged { plugin_id, .. }
             | Self::DecorationsChanged { plugin_id, .. }
             | Self::ConsoleRulesChanged { plugin_id, .. }
             | Self::OpenDatabaseConsole { plugin_id, .. }
@@ -525,6 +531,7 @@ impl PluginEvent {
             | Self::ClipboardRequested { plugin_id, .. } => Some(plugin_id),
             Self::RunTargetsChanged
             | Self::CommandsChanged
+            | Self::TabTitleProvidersChanged
             | Self::OpenAgentTask { .. }
             | Self::EditorOpen { .. }
             | Self::EditorRanges { .. }
