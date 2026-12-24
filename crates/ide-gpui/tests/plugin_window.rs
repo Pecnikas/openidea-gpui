@@ -2134,3 +2134,45 @@ fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
     plugins.set_capability("test.editor-tab-title", "project.read", false).unwrap();
     named(&mut rig, "module.yaml");
 }
+
+#[gpui_kit::test]
+fn a_plugin_starts_a_configuration_through_its_own_executor(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/java-agent");
+    let package = common::temp_dir().join("java-agent");
+    std::fs::create_dir_all(package.join("agent")).unwrap();
+    std::fs::copy(from.join("agent/fixture agent.jar"), package.join("agent/fixture agent.jar")).unwrap();
+    let manifest = std::fs::read_to_string(from.join("plugin.toml")).unwrap().replace("^1.10", "^1.18");
+    std::fs::write(package.join("plugin.toml"), manifest + "executor = \"Hot Reload\"\n").unwrap();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.install_plugin(package, window, cx)));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    rig.until("the consent question", |cx| o.read_with(cx, |o, _| o.title().is_some()));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install", window, cx)));
+    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    rig.until("the plugin", |_| plugins.info_of("java-agent").is_ok());
+
+    let run = ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    let config = |name: &str, kind: &str| ide_run::RunConfig {
+        id: name.into(),
+        name: name.into(),
+        kind: kind.into(),
+        program: "demo.Main".into(),
+        ..ide_run::RunConfig::default()
+    };
+    for (name, kind) in [("app", "application"), ("script", "shell")] {
+        rig.cx.update(|_, cx| run.update(cx, |r, cx| r.save(config(name, kind), cx)));
+    }
+    rig.until("the configurations", |cx| run.read_with(cx, |r, _| r.configs().len() >= 2));
+    let launch = |rig: &Rig, id: &str, arg: &str| ws.read_with(&rig.cx, |w, cx| w.executor_launch(id, Some(arg), cx));
+    let refused = launch(&rig, "pluginExecutor.java-agent.run", "app").unwrap().unwrap_err();
+    assert!(refused.contains("java.agent"), "{refused}");
+    plugins.set_capability("java-agent", "java.agent", true).unwrap();
+    let (started, debug) = launch(&rig, "pluginExecutor.java-agent.debug", "app").unwrap().unwrap();
+    assert_eq!((started.id.as_str(), started.executor.as_deref(), debug), ("app", Some("java-agent"), true));
+    assert!(launch(&rig, "pluginExecutor.java-agent.run", "script").unwrap().is_err(), "it starts no JVM");
+    assert!(launch(&rig, "pluginExecutor.java-agent.run", "gone").unwrap().is_err());
+    assert!(launch(&rig, "run.run", "app").is_none());
+}
