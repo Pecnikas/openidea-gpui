@@ -2618,11 +2618,13 @@ impl DocView {
                 && insert.len() == 1
                 && let Some((span, indent)) = {
                     let text = after.to_string();
-                    crate::indent::dedent_close(&text, edit.start_byte).or_else(|| {
-                        (self.language == "svelte")
-                            .then(|| crate::indent::dedent_svelte(&text, edit.start_byte))
-                            .flatten()
-                    })
+                    crate::indent::dedent_close(&text, edit.start_byte)
+                        .or_else(|| {
+                            (self.language == "svelte")
+                                .then(|| crate::indent::dedent_svelte(&text, edit.start_byte))
+                                .flatten()
+                        })
+                        .or_else(|| crate::jschain::on_dot(&self.language, &text, edit.start_byte, &self.indent.unit()))
                 }
             {
                 dedent = Some((span, indent));

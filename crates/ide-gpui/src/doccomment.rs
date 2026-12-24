@@ -242,10 +242,13 @@ pub fn in_xml_doc(text: &str, caret: usize) -> Option<Enter> {
 }
 
 /// Enter in the editor: the stub after `/**` (Smart Keys › Insert documentation comment stub), else the
-/// asterisks of a block comment. False when neither applies and Enter breaks the line as usual.
+/// asterisks of a block comment; in YAML and JavaScript, the indent the editor's rules do not know. False when neither
+/// applies and Enter breaks the line as usual.
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let csharp = view.language == "csharp";
-    if view.read_only || !(csharp || crate::lsp::is_c_family(&view.path)) {
+    let yaml = view.language == "yaml";
+    let script = crate::jschain::has_scripts(&view.language);
+    if view.read_only || !(csharp || yaml || script || crate::lsp::is_c_family(&view.path)) {
         return false;
     }
     let (text, caret) = {
@@ -259,6 +262,10 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     let path = view.path.clone();
     let edit = if csharp {
         in_xml_doc(&text, caret)
+    } else if yaml {
+        crate::yamlenter::enter(&text, caret, &view.indent.unit())
+    } else if script {
+        crate::jschain::enter(&view.language, &text, caret, &view.indent.unit())
     } else {
         stubs_on(view).then(|| after_opener(&text, caret, |code| tags_for(&path, code))).flatten().or_else(|| {
             let is_code = |open: usize| crate::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
