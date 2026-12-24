@@ -340,22 +340,29 @@ fn run_window_command(key: char, count: usize, ws: &Entity<Workspace>, window: &
     window.dispatch_action(action, cx);
 }
 
-/// Where the block caret of Normal mode goes in `state`.
-fn block_at<M: InputModeKind>(state: &Entity<InputBaseState<M>>, cx: &App) -> Option<std::ops::Range<usize>> {
-    if mode(cx) != Some(Mode::Normal) {
+/// Where the block caret of Normal mode goes in `state`: over the character at the caret; nowhere in other modes,
+/// without the focus or while off. Outside Insert mode the keys are commands, so the input method gets none of them.
+fn block_at<M: InputModeKind>(
+    state: &Entity<InputBaseState<M>>,
+    window: &Window,
+    cx: &mut App,
+) -> Option<std::ops::Range<usize>> {
+    let mode = mode(cx);
+    let commands = !matches!(mode, None | Some(Mode::Insert));
+    state.update(cx, |s, _| s.set_keys_only(commands));
+    let s = state.read(cx);
+    if mode != Some(Mode::Normal) || !s.focus_handle(cx).is_focused(window) || !window.is_window_active() {
         return None;
     }
-    let s = state.read(cx);
     let at = s.selected_range().start;
     use gpui_kit::component::input::RopeExt as _;
     let next = s.text().char_at(at).filter(|c| *c != '\n').map(|c| at + c.len_utf8());
     next.filter(|_| s.selected_range().is_empty()).map(|end| at..end)
 }
 
-/// The block caret of the commit message, while it has the focus.
+/// The block caret of the commit message.
 pub fn tick_message(message: &Entity<TextareaState>, window: &Window, cx: &mut App) {
-    let focused = message.read(cx).focus_handle(cx).is_focused(window);
-    let block = block_at(message, cx).filter(|_| focused);
+    let block = block_at(message, window, cx);
     let color = crate::theme::palette(cx).caret.opacity(0.35);
     let style = HighlightStyle { background_color: Some(color), ..Default::default() };
     let shown: Vec<_> = block.into_iter().map(|r| TextDecoration::new(r, style)).collect();
@@ -364,9 +371,9 @@ pub fn tick_message(message: &Entity<TextareaState>, window: &Window, cx: &mut A
     }
 }
 
-/// Draws the block caret of Normal mode over the character at the caret; nothing in other modes or while off.
-pub fn tick(view: &mut crate::editor::DocView, cx: &mut Context<crate::editor::DocView>) {
-    let block = block_at(&view.state, cx);
+/// Draws the block caret of Normal mode in an editor.
+pub fn tick(view: &mut crate::editor::DocView, window: &Window, cx: &mut Context<crate::editor::DocView>) {
+    let block = block_at(&view.state, window, cx);
     if view.decor.vim_seen.as_ref() == Some(&block) {
         return;
     }

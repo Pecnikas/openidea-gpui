@@ -526,6 +526,7 @@ pub struct Workspace {
     contexts: contexts::Tracker,
     python_project: Option<Entity<crate::newpyproject::NewPythonProjectDialog>>,
     new_crate: Option<Entity<crate::newcrate::NewCrateDialog>>,
+    export_html: Option<WeakEntity<crate::exporthtml::ExportHtmlDialog>>,
     session_task: Option<Task<()>>,
     /// Settings › Trusted Locations, while open.
     trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
@@ -1079,6 +1080,18 @@ impl Workspace {
                         }
                     }
                 }
+                if let BackendEvent::Ide(IdeEvent::ExcludedDirsChanged { dirs }) = event {
+                    // Only the folders are reported, a build changes thousands of files in them: look for the open files.
+                    let gone: Vec<PathBuf> = {
+                        let tabs = this.editors.read(cx).tabs().iter().map(|tab| tab.read(cx));
+                        tabs.filter(|v| !v.converting_to_kotlin && dirs.iter().any(|d| v.path.starts_with(&**d)))
+                            .map(|v| v.path.clone())
+                            .collect()
+                    };
+                    for tab in gone.iter().filter(|p| !this.backend.exists(p)) {
+                        this.editors.update(cx, |a, cx| a.forget_under(tab, window, cx));
+                    }
+                }
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
@@ -1415,6 +1428,7 @@ impl Workspace {
             mcp_queue: Vec::new(),
             python_project: None,
             new_crate: None,
+            export_html: None,
             mcp_reported: None,
             mcp_report: None,
             mcp_watch: None,
@@ -5172,6 +5186,23 @@ impl Workspace {
             Err(e) if asked_from_open => origin.update(cx, |d, cx| d.failed(e.message, cx)),
             Err(e) => self.notify(Level::Error, e.message, cx),
         }
+    }
+
+    /// File › Export to HTML…: the file in the editor, or its selection, as a page in the editor's colours.
+    pub fn export_to_html(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else { return };
+        let dialog = crate::exporthtml::open(&view, self.backend.dirs.data.clone(), window, cx);
+        cx.observe(&dialog, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&dialog, |this, _, crate::exporthtml::Exported(path), cx| {
+            let text = crate::locale::message("Exported to HTML: {path}", "path", &path.display().to_string());
+            this.notify(Level::Info, text, cx);
+        })
+        .detach();
+        self.export_html = Some(dialog.downgrade());
+    }
+
+    pub fn export_html_dialog(&self) -> Option<Entity<crate::exporthtml::ExportHtmlDialog>> {
+        self.export_html.as_ref()?.upgrade()
     }
 
     /// File › Get from Version Control…: clones a repository and opens it here.

@@ -263,6 +263,7 @@ fn vim_edits_the_commit_message_and_escape_in_normal_mode_is_left_to_the_ide(cx:
     let message = panel.read_with(&rig.cx, |p, _| p.message().clone());
     let value = |rig: &Rig| message.read_with(&rig.cx, |m, _| m.value().to_string());
     rig.cx.update(|window, cx| {
+        window.activate_window();
         message.update(cx, |m, cx| m.set_value("fix the parser\n\nbody", window, cx));
         panel.update(cx, |p, cx| p.focus_message(window, cx));
         message.update(cx, |m, cx| m.set_selected_range(0..0, cx));
@@ -273,9 +274,14 @@ fn vim_edits_the_commit_message_and_escape_in_normal_mode_is_left_to_the_ide(cx:
     assert_eq!(text(&rig), TEXT, "the editor behind is not touched");
     let blocks = message.read_with(&rig.cx, |m, _| m.decorations().iter().map(|d| d.range.clone()).collect::<Vec<_>>());
     assert_eq!(blocks, std::slice::from_ref(&(0..1)), "the block caret");
+    use gpui_kit::EntityInputHandler as _;
+    let composes = rig.cx.update(|window, cx| message.update(cx, |m, cx| m.accepts_text_input(window, cx)));
+    assert!(!composes, "an input method gets no command keys");
     press(&mut rig, "u");
     assert_eq!(value(&rig), "fix the parser\n\nbody");
     press(&mut rig, "g g i");
+    let composes = rig.cx.update(|window, cx| message.update(cx, |m, cx| m.accepts_text_input(window, cx)));
+    assert!(composes, "text is composed in Insert mode");
     rig.cx.simulate_input("ui: ");
     assert_eq!(value(&rig), "ui: fix the parser\n\nbody");
     press(&mut rig, "escape");
@@ -283,4 +289,44 @@ fn vim_edits_the_commit_message_and_escape_in_normal_mode_is_left_to_the_ide(cx:
     assert!(rig.cx.update(|window, cx| message.read(cx).focus_handle(cx).is_focused(window)));
     press(&mut rig, "d d");
     assert_eq!(value(&rig), "\nbody");
+}
+
+/// Commands are keys, so an input method must not compose them; text typed in Insert mode is composed.
+#[gpui_kit::test]
+fn only_insert_mode_takes_text_from_an_input_method(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let mut rig = open(cx);
+    let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+    let takes = |rig: &mut Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, cx| state.update(cx, |s, cx| s.accepts_text_input(window, cx)))
+    };
+    assert!(takes(&mut rig), "without Vim");
+    vim_on(&mut rig);
+    assert!(!takes(&mut rig), "in Normal mode");
+    press(&mut rig, "i");
+    assert!(takes(&mut rig), "in Insert mode");
+    press(&mut rig, "escape");
+    assert!(!takes(&mut rig), "back in Normal mode");
+    vim_on(&mut rig);
+    assert!(takes(&mut rig), "with Vim off again");
+}
+
+#[gpui_kit::test]
+fn the_block_caret_leaves_with_the_focus(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    vim_on(&mut rig);
+    put_caret(&mut rig, 0);
+    rig.cx.update(|window, _| window.activate_window());
+    let block = |rig: &mut Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        view(rig).read_with(&rig.cx, ide_gpui::vim::block)
+    };
+    assert_eq!(block(&mut rig).as_slice(), std::slice::from_ref(&(0..1)));
+    // The search field takes the focus.
+    let editor = view(&rig);
+    rig.cx.update(|window, cx| editor.update(cx, |v, cx| ide_gpui::find::open(v, false, window, cx)));
+    assert!(block(&mut rig).is_empty());
 }
