@@ -213,6 +213,7 @@ pub mod tbdialog;
 pub mod templatehl;
 pub mod templates;
 pub mod term;
+pub mod termlinks;
 pub mod testcreate;
 pub mod testexport;
 pub mod testtree;
