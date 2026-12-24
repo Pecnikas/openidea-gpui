@@ -28,6 +28,7 @@ pub mod coverage;
 pub mod cppcode;
 pub mod cppgen;
 pub mod cpptests;
+pub mod csharptargets;
 pub mod ctxmenu;
 pub mod ctxpop;
 pub mod daemons;

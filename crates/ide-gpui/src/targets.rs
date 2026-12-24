@@ -1079,51 +1079,6 @@ pub fn kotest_filter(names: &[String]) -> String {
     names.fold(format!("{}( -- *)?", escape(last)), |inner, n| format!("{}( -- {inner})?", escape(n)))
 }
 
-fn csharp(text: &str) -> Vec<Target> {
-    let ns = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("namespace "))
-        .map(|n| n.trim_end_matches([';', '{', ' ']).to_owned());
-    let (mut out, mut class, mut test) = (Vec::new(), None::<String>, false);
-    for (row, raw) in text.lines().enumerate() {
-        let line = code_only(raw);
-        let t = line.trim();
-        let row = row as u32;
-        let words =
-            strip(t, &["public", "internal", "private", "protected", "static", "sealed", "abstract", "partial"]);
-        if let Some(name) = ["class ", "record ", "struct "].iter().find_map(|k| words.strip_prefix(k)).and_then(ident)
-        {
-            class = Some(ns.iter().cloned().chain([name.to_owned()]).collect::<Vec<_>>().join("."));
-            test = false;
-            continue;
-        }
-        if t.starts_with('[') {
-            test |= ["Fact", "Theory", "Test", "TestCase", "TestCaseSource", "TestMethod", "DataTestMethod"]
-                .iter()
-                .any(|a| t.trim_start_matches('[').starts_with(a));
-            continue;
-        }
-        let Some(c) = &class else { continue };
-        if let Some(m) =
-            words.find('(').and_then(|i| words[..i].split_whitespace().last()).filter(|_| test && !t.is_empty())
-        {
-            if !out.iter().any(|x: &Target| x.kind == Kind::Suite && x.path[0] == *c) {
-                out.push(Target {
-                    row,
-                    kind: Kind::Suite,
-                    name: c.rsplit('.').next().unwrap_or(c).into(),
-                    path: vec![c.clone()],
-                });
-            }
-            out.push(Target { row, kind: Kind::Test, name: m.into(), path: vec![c.clone(), m.into()] });
-            test = false;
-        } else if !t.is_empty() {
-            test = false;
-        }
-    }
-    out
-}
-
 fn cpp(text: &str) -> Vec<Target> {
     let mut out: Vec<Target> = text
         .lines()
@@ -1540,7 +1495,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             std::iter::once(main).chain(jvm(text, true).into_iter().filter(|t| t.kind != Kind::Main)).collect()
         }
         Some("kt") => jvm(text, true),
-        Some("cs") => csharp(text),
+        Some("cs") => crate::csharptargets::targets(text),
         Some("http" | "rest") => http(text),
         Some("gleam") => gleam(text, rel),
         Some("swift") => crate::swift::targets(text, rel),
@@ -3453,7 +3408,7 @@ criterion_main!(benches);
             [(0, Kind::Suite), (1, Kind::Test), (3, Kind::Main)]
         );
         let cs = find("A.cs", "namespace N;\nclass T {\n  [Fact]\n  public void Adds() {}\n}\n");
-        assert_eq!(summary(&cs), [(3, Kind::Suite, "N.T".into()), (3, Kind::Test, "N.T::Adds".into())]);
+        assert_eq!(summary(&cs), [(1, Kind::Suite, "N.T".into()), (3, Kind::Test, "N.T::Adds".into())]);
     }
 
     #[test]
