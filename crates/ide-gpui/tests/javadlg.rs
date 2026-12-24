@@ -165,6 +165,9 @@ fn the_cards_work_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(e.as_deref(), Some("Choose an interface name and at least one member"));
     typed(&mut rig, "tab space");
     assert_eq!(view.read_with(&rig.cx, |v, _| v.iface.as_ref().unwrap().checked.clone()), [true]);
+    typed(&mut rig, "enter");
+    let now = view.read_with(&rig.cx, |v, _| v.iface.as_ref().unwrap().error.clone());
+    assert_ne!(now, e, "Enter on a member asks the server");
     typed(&mut rig, "escape");
     assert!(view.read_with(&rig.cx, |v, _| v.iface.is_none()) && editing(&mut rig));
 
@@ -196,6 +199,9 @@ fn the_cards_work_from_the_keyboard(cx: &mut TestAppContext) {
     typed(&mut rig, "tab space tab space");
     let choices = view.read_with(&rig.cx, |v, _| v.hier.as_ref().unwrap().choices());
     assert!(matches!(&choices[..], [HierarchyChoice { make_abstract: true, .. }]), "{choices:?}");
+    typed(&mut rig, "enter");
+    let asked = view.read_with(&rig.cx, |v, _| v.hier.as_ref().is_some_and(|d| d.busy || d.error.is_some()));
+    assert!(asked, "Enter on a member asks the server");
     typed(&mut rig, "escape");
     assert!(view.read_with(&rig.cx, |v, _| v.hier.is_none()) && editing(&mut rig));
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "let value = 1;\n");

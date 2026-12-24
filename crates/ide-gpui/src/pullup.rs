@@ -106,13 +106,16 @@ pub fn conflicts(problems: &[RefactoringProblem]) -> Vec<String> {
         .collect()
 }
 
-/// Space on a focused checkbox of the dialog.
-fn on_space(
+/// Space on a focused checkbox of the dialog, and Enter there for the default button.
+fn on_box_key(
     change: impl Fn(&mut Dialog) + 'static,
     cx: &Context<DocView>,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-        if event.keystroke.key == "space"
+    cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+        if event.keystroke.key == "enter" {
+            cx.stop_propagation();
+            this.hierarchy_submit(window, cx)
+        } else if event.keystroke.key == "space"
             && let Some(d) = this.hier.as_mut()
         {
             change(d);
@@ -276,7 +279,7 @@ impl DocView {
                                 cx.notify();
                             }),
                         )
-                        .on_key_down(on_space(move |d| d.toggle(i), cx)),
+                        .on_key_down(on_box_key(move |d| d.toggle(i), cx)),
                 )
                 .when(m.abstractable || forced, |row| {
                     row.child(
@@ -297,7 +300,7 @@ impl DocView {
                                     cx.notify();
                                 }),
                             )
-                            .on_key_down(on_space(move |d| d.toggle_abstract(i), cx)),
+                            .on_key_down(on_box_key(move |d| d.toggle_abstract(i), cx)),
                     )
                 })
         });

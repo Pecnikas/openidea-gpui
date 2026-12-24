@@ -1073,7 +1073,12 @@ impl DocView {
                             .child(div().flex_1().child(Input::new(&c.name)))
                             .child(div().w(px(150.)).child(Input::new(&c.kind))),
                     )
-                    .child(div().text_color(p.fg_secondary).child("Name and type; leave the type empty to infer it"))
+                    .child(div().text_color(p.fg_secondary).child(if c.property {
+                        "Name and type; leave the type empty to infer it"
+                    } else {
+                        // Kotlin infers no parameter's type.
+                        "Name and type"
+                    }))
                     .children(
                         c.refused().or(c.error.as_deref()).map(|e| div().text_color(p.danger).child(e.to_owned())),
                     )
@@ -1199,8 +1204,11 @@ impl DocView {
                                         cx.notify();
                                     }),
                                 )
-                                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                                    if event.keystroke.key == "space"
+                                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                    if event.keystroke.key == "enter" {
+                                        cx.stop_propagation();
+                                        this.signature_submit(None, window, cx)
+                                    } else if event.keystroke.key == "space"
                                         && let Some(c) = this.sig.as_mut()
                                     {
                                         c.delegate = !c.delegate;
@@ -1236,8 +1244,11 @@ impl DocView {
                         cx.notify();
                     }),
                 )
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "space"
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter" {
+                        cx.stop_propagation();
+                        this.interface_submit(None, window, cx)
+                    } else if event.keystroke.key == "space"
                         && let Some(c) = this.iface.as_mut()
                     {
                         c.checked[i] = !c.checked[i];
