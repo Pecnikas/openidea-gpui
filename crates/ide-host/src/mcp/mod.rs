@@ -251,7 +251,7 @@ impl Registry {
     /// a background project that is not loaded is judged as its open will judge it.
     fn lists_as_trusted(&self, root: &Path) -> Result<bool, String> {
         if let Some((_, project)) = self.window(root)? {
-            return Ok(project.is_trusted());
+            return Ok(tool::trusted_in(&self.0.trust, &project, root));
         }
         if let Some(project) = self.0.mcp_background.project(&self.0, root) {
             return Ok(project.is_trusted());
@@ -302,7 +302,9 @@ impl ToolRegistry for Registry {
         Ok(tools_for(&self.0, root, trusted))
     }
     fn has_attached_projects(&self, root: &Path) -> bool {
-        !tool::trusted_attachments(&self.0.trust, root).is_empty()
+        let window = self.window(root).ok().flatten();
+        let main = window.as_ref().map_or(root, |(_, project)| &project.root);
+        !tool::trusted_neighbours(&self.0.trust, main, root).is_empty()
     }
     fn tools_for_session(&self, root: &Path, session_nonce: Option<&str>) -> Result<Vec<ide_mcp::Tool>, String> {
         let mut tools = self.tools(root)?;
@@ -426,12 +428,13 @@ impl ToolRegistry for Registry {
         // Found again: a plugin can change while a background project opens, and the call
         // runs the tool as it is now.
         let found = self.find(root, name).ok_or_else(unknown)?;
-        if found.writes() {
-            project.require_trust().map_err(|e| ToolCallError::Failed(e.message))?;
+        if found.writes() && !tool::trusted_in(&self.0.trust, &project, root) {
+            return Err(ToolCallError::Failed(crate::project::RESTRICTED_MODE.into()));
         }
         let tool = match found {
             Found::Plugin { plugins, plugin, tool, metadata } => {
-                return self.call_plugin(window, project, plugins, plugin, tool, metadata, arguments, cancel, client);
+                return self
+                    .call_plugin(window, project, root, plugins, plugin, tool, metadata, arguments, cancel, client);
             }
             Found::Builtin(tool) => tool,
         };
@@ -439,6 +442,7 @@ impl ToolRegistry for Registry {
         let call = tool::Call {
             host: self.0.clone(),
             project,
+            root: root.to_path_buf(),
             window,
             args,
             cancel: cancel.clone(),
@@ -472,6 +476,7 @@ impl Registry {
         &self,
         window: String,
         project: Arc<crate::Project>,
+        root: &Path,
         plugins: Arc<crate::plugins::PluginHost>,
         plugin: String,
         tool: String,
@@ -485,6 +490,7 @@ impl Registry {
             let call = tool::Call {
                 host: self.0.clone(),
                 project: project.clone(),
+                root: root.to_path_buf(),
                 window: window.clone(),
                 args,
                 cancel: cancel.clone(),
@@ -499,11 +505,11 @@ impl Registry {
                 self.0.runtime.block_on(call.confirm(&metadata.description, None))?;
             }
             if !metadata.read_only {
-                project.require_trust()?;
+                call.require_trust()?;
             }
             let invocation = ide_plugin::Invocation {
                 client: (!BackgroundProjects::is_key(&window)).then_some(window),
-                workspace_root: Some(project.root.clone()),
+                workspace_root: Some(root.to_path_buf()),
                 ..Default::default()
             };
             plugins.call_mcp_tool(&plugin, &tool, arguments, invocation, &cancel)
