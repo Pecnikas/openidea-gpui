@@ -541,7 +541,20 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         on!(bar.can_recompile(), crate::unity::RecompileUnityScripts, |this, _, cx| {
             this.unity().clone().update(cx, |u, cx| u.recompile(cx))
         });
-        on!(bar.is_unity(), crate::unitymodel::ShowUnityProjectModel, |this, _, cx| {
+        let (tests, filtered, console) = (bar.can_test(), !bar.test_filter().is_empty(), bar.trusted());
+        let unity = bar.is_unity();
+        on!(tests, crate::unity::RunUnityEditModeTests, |this, _, cx| {
+            crate::unity::run_tests(this, ide_core::event::UnityTestMode::EditMode, cx)
+        });
+        on!(tests, crate::unity::RunUnityPlayModeTests, |this, _, cx| {
+            crate::unity::run_tests(this, ide_core::event::UnityTestMode::PlayMode, cx)
+        });
+        on!(unity, crate::unity::FilterUnityTests, |this, window, cx| crate::unity::filter_tests(this, window, cx));
+        on!(filtered, crate::unity::ClearUnityTestFilter, |this, _, cx| {
+            this.unity().clone().update(cx, |u, cx| u.set_test_filter("", cx))
+        });
+        on!(console, crate::unity::ShowUnityConsole, |this, _, cx| crate::unity::show_console(this, cx));
+        on!(unity, crate::unitymodel::ShowUnityProjectModel, |this, _, cx| {
             crate::unitymodel::show(this, cx);
         });
         on!(package, AddUnityPackage, |this, _, cx| this.unity().clone().update(cx, |u, cx| u.add_package(cx)));
@@ -1123,6 +1136,12 @@ pub fn menus() -> Vec<Menu> {
                     MenuItem::action("Step One Frame in Unity", StepInUnity),
                     MenuItem::action("Refresh Unity Assets", RefreshUnityAssets),
                     MenuItem::action("Recompile Scripts", crate::unity::RecompileUnityScripts),
+                    MenuItem::separator(),
+                    MenuItem::action("Run Unity EditMode Tests", crate::unity::RunUnityEditModeTests),
+                    MenuItem::action("Run Unity PlayMode Tests", crate::unity::RunUnityPlayModeTests),
+                    MenuItem::action("Filter Unity Tests\u{2026}", crate::unity::FilterUnityTests),
+                    MenuItem::action("Clear Unity Test Filter", crate::unity::ClearUnityTestFilter),
+                    MenuItem::action("Unity Console", crate::unity::ShowUnityConsole),
                     MenuItem::separator(),
                     MenuItem::action("Show Unity Project Model", crate::unitymodel::ShowUnityProjectModel),
                     MenuItem::action("Add or Update OpenIDEA Package", AddUnityPackage),

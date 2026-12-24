@@ -1072,9 +1072,10 @@ fn csharp(text: &str) -> Vec<Target> {
             continue;
         }
         if t.starts_with('[') {
-            test |= ["Fact", "Theory", "Test", "TestCase", "TestCaseSource", "TestMethod", "DataTestMethod"]
-                .iter()
-                .any(|a| t.trim_start_matches('[').starts_with(a));
+            test |=
+                ["Fact", "Theory", "Test", "TestCase", "TestCaseSource", "TestMethod", "DataTestMethod", "UnityTest"]
+                    .iter()
+                    .any(|a| t.trim_start_matches('[').starts_with(a));
             continue;
         }
         let Some(c) = &class else { continue };
@@ -2577,6 +2578,11 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             "cs" => {
                 let class = target.path.first()?;
+                let root = file.ancestors().nth(Path::new(rel).components().count());
+                if let Some(config) = root.and_then(|r| crate::run::unity::test_config(r, file, &target.path)) {
+                    let (id, name) = (format!("gutter:{rel}:{}", target.name), format!("Test {}", target.name));
+                    return Some(RunConfig { id, name, ..config });
+                }
                 let filter = match target.kind {
                     Kind::Test => format!("FullyQualifiedName={class}.{}", target.path[1]),
                     _ => format!("FullyQualifiedName~{class}"),

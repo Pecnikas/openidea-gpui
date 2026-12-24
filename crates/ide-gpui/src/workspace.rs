@@ -4411,6 +4411,14 @@ impl Workspace {
             BackendEvent::Ide(IdeEvent::UnityPipeline { state }) => {
                 self.unity.update(cx, |u, cx| u.set_pipeline(*state, cx));
             }
+            BackendEvent::Ide(IdeEvent::UnityTests { run }) => {
+                let runs = self.run_bar.read(cx).run().clone();
+                runs.update(cx, |r, cx| r.unity_tests(run, cx));
+            }
+            BackendEvent::Ide(IdeEvent::UnityConsole { entries }) => {
+                let runs = self.run_bar.read(cx).run().clone();
+                runs.update(cx, |r, cx| r.unity_console(entries, cx));
+            }
             BackendEvent::Ide(IdeEvent::McpRequest { id, request }) => {
                 self.mcp_request(*id, request.clone(), window, cx)
             }
