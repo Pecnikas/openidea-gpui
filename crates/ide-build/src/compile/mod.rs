@@ -705,8 +705,21 @@ fn dotnet_target(dir: &Path) -> Option<PathBuf> {
         std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
     files.sort();
     let ext = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    let solution = files.iter().find(|p| matches!(ext(p).as_str(), "sln" | "slnx"));
+    let solution = files.iter().find(|p| matches!(ext(p).as_str(), "sln" | "slnx") && !is_native_solution(p));
     solution.or_else(|| files.iter().find(|p| matches!(ext(p).as_str(), "csproj" | "fsproj" | "vbproj"))).cloned()
+}
+
+/// Whether a solution lists native C++ projects only, as CMake's Visual Studio generator writes; the `dotnet` CLI
+/// can't build those. One without projects stays: a new solution is empty until a project is added.
+fn is_native_solution(file: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(file) else { return false };
+    let mut projects = text
+        .split('"')
+        .filter_map(|part| part.rsplit_once('.'))
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| ext.ends_with("proj") && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+        .peekable();
+    projects.peek().is_some() && projects.all(|ext| ext == "vcxproj" || ext == "vcproj")
 }
 
 /// Whether the `dotnet` CLI can drive `file`: solutions and projects without legacy .NET
@@ -2280,6 +2293,14 @@ mod tests {
             (p.steps[0].program.as_str(), p.steps[0].args.as_slice()),
             ("pnpm", &["run".to_owned(), "build".to_owned()][..])
         );
+
+        // CMake's Visual Studio generator writes solutions that are no .NET projects.
+        let native = tmp.path().join("native");
+        let entry = |file: &str| format!("Project(\"{{8BC9CEB8}}\") = \"app\", \"{file}\", \"{{5D3B}}\"\nEndProject\n");
+        write(&native, "app.sln", &(entry("ALL_BUILD.vcxproj") + &entry("src\\app.VCXPROJ")));
+        assert_eq!(dotnet_target(&native), None);
+        write(&native, "app.sln", &(entry("src\\app.vcxproj") + &entry("Api\\Api.csproj")));
+        assert_eq!(dotnet_target(&native), Some(native.join("app.sln")));
 
         // .NET: the solution, else the project; a module build is the file's project. An ASP.NET
         // project's package.json (its front end) doesn't make it a TypeScript build.
