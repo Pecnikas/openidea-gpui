@@ -1262,6 +1262,13 @@ fn a_tasks_changes_are_listed_diffed_rolled_back_and_accepted(cx: &mut TestAppCo
     a.update(|p, _, cx| p.set_changes_view(ide_agent::AgentChangesView::LastTurn, cx));
     a.wait("the last turn's changes", |p| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 1));
 
+    // Its context menu has the file's own actions.
+    rig::right_click(a.cx(), "agent-change-src/a.txt");
+    assert_eq!(a.read(|p, _| p.file_menu.as_ref().map(|(path, _)| path.clone())), Some(file.clone()));
+    click(a.cx(), "agent-file-menu-2");
+    let copied = a.cx().update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied, Some(file.display().to_string()));
+
     // Enter opens it: the old line on the left, the new one on the right.
     a.cx().simulate_keystrokes("enter");
     let ws = a.rig.ws.clone();
