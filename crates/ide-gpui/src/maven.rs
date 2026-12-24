@@ -657,7 +657,7 @@ impl MavenPanel {
         let Some(root) = &self.root else { return };
         let stale = self.model.as_ref().filter(|m| m.stale && m.synced_at.is_some() && !self.is_syncing());
         let poms = stale.into_iter().flat_map(|m| &m.projects).map(|p| (root.join(&p.pom), None)).collect();
-        self.load_changes.update(cx, |c, cx| c.set(BuildTool::Maven, poms, cx));
+        self.load_changes.update(cx, |c, cx| c.set(crate::loadchanges::LoadTool::Maven, poms, cx));
     }
 
     /// Reload All Maven Projects: Maven reads the effective POMs and the dependencies again.

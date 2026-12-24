@@ -61,7 +61,7 @@ pub fn load(root: &Path) -> Vec<SbtBuild> {
 }
 
 /// The files sbt reads to define `build` (`dir` absolute): what makes its last evaluation stale.
-pub(crate) fn build_files(dir: &Path) -> Vec<PathBuf> {
+pub fn build_files(dir: &Path) -> Vec<PathBuf> {
     let listed = |d: &Path, keep: fn(&str) -> bool| -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(d)
             .into_iter()
@@ -286,6 +286,11 @@ const REPORT_MARKER: &str = "@openidea-model\t";
 
 /// Prefix of the line the plugin prints per project's resolved dependencies.
 const DEPS_MARKER: &str = "@openidea-deps\t";
+
+/// Whether the plugin printed `line`: data for the parser, not something to read.
+pub(crate) fn is_report_line(line: &str) -> bool {
+    line.starts_with(REPORT_MARKER) || line.starts_with(DEPS_MARKER)
+}
 
 /// A project as sbt evaluated it (the import's plugin file).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

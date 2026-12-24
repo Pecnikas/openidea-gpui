@@ -4,7 +4,7 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_build::BuildTool;
+use ide_gpui::loadchanges::LoadTool;
 use ide_gpui::workspace::ToolId;
 use std::time::Duration;
 
@@ -109,13 +109,13 @@ fn a_changed_pom_offers_to_load_the_changes(cx: &mut TestAppContext) {
     let _events = rig.cx.update(|_, cx| {
         cx.subscribe(&changes, move |_, e: &ide_gpui::loadchanges::LoadRequested, _| seen.borrow_mut().push(e.0))
     });
-    changes.update(&mut rig.cx, |c, cx| c.set(BuildTool::Maven, [(pom, None)].into(), cx));
+    changes.update(&mut rig.cx, |c, cx| c.set(LoadTool::Maven, [(pom, None)].into(), cx));
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("load-changes-banner").is_some());
     let button = rig.cx.debug_bounds("load-changes").expect("Load Maven Changes").center();
     rig.cx.simulate_click(button, Default::default());
     rig.cx.run_until_parked();
-    assert_eq!(*asked.borrow(), [BuildTool::Maven]);
+    assert_eq!(*asked.borrow(), [LoadTool::Maven]);
 }
 
 #[gpui_kit::test]

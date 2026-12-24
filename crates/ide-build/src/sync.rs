@@ -916,8 +916,13 @@ pub fn sync_sbt(
         "openideaReport".into(),
     ];
     let scope = if build.dir.is_empty() { String::new() } else { format!(" in {}", build.dir) };
-    progress(SyncProgress { message: format!("Reading sbt projects{scope}"), fraction: None });
-    let out = match run(&build.command, &args, &build_root, &options.env, cancel, |_| {}) {
+    progress(SyncProgress::step(format!("Reading sbt projects{scope}"), None));
+    progress(SyncProgress::line(command_line(&build.command, &args)));
+    let out = match run(&build.command, &args, &build_root, &options.env, cancel, |line| {
+        if !crate::sbt::is_report_line(line) {
+            progress(SyncProgress::line(line));
+        }
+    }) {
         Ok(out) => out,
         Err(_) if cancel.is_cancelled() => return Err(IdeError::cancelled()),
         Err(error) if error.kind == ide_core::error::ErrorKind::Unavailable => {
@@ -966,7 +971,7 @@ fn lock_sbt_build(
             return Err(IdeError::cancelled());
         }
         if !told {
-            progress(SyncProgress { message: "Waiting for another sbt import of this build".into(), fraction: None });
+            progress(SyncProgress::step("Waiting for another sbt import of this build", None));
             told = true;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
