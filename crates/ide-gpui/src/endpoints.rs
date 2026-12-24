@@ -832,9 +832,11 @@ impl Workspace {
 
     /// Adds a GET request to `url` to the generated requests and opens it there.
     pub fn generate_url_request(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = ide_host::ops::fs::fs_scratches_dir(&self.backend().host).map(|d| d.into_path_buf());
         let block = format!("### GET {url}\nGET {url}\n");
-        self.add_request(Task::ready(dir.map(|dir| (dir, block))), window, cx);
+        let task = self.backend().call(cx, move |host, _| async move {
+            Ok((ide_host::ops::fs::fs_scratches_dir(&host).await?.into_path_buf(), block))
+        });
+        self.add_request(task, window, cx);
     }
 
     fn add_request(&mut self, task: Task<IdeResult<(PathBuf, String)>>, window: &mut Window, cx: &mut Context<Self>) {
