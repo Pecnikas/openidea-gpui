@@ -12048,3 +12048,25 @@ async fn subagent_links_survive_a_restart() {
 async fn subagent_links_survive_a_restart_from_the_sidecar() {
     check_saved_subagent_link(true).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rollback_clears_prompt_suggestions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = manager(tmp.path(), Arc::new(FakeAgent::default()));
+    let _down = ShutDown(&mgr);
+
+    let task = mgr
+        .create(NewAgentTask { provider: "claude".into(), prompt: text("again"), ..Default::default() })
+        .await
+        .unwrap();
+    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
+
+    {
+        let handle = mgr.task(&task.id).unwrap();
+        *handle.state.lock().task.prompt_suggestions = vec!["Follow up".into()];
+    }
+    assert_eq!(mgr.task_snapshot(&task.id).unwrap().prompt_suggestions.as_slice(), ["Follow up"]);
+
+    mgr.rollback(&task.id, 0, false).await.unwrap();
+    assert!(mgr.task_snapshot(&task.id).unwrap().prompt_suggestions.is_empty());
+}

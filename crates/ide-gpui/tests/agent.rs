@@ -117,6 +117,26 @@ fn the_scripted_agent_echoes_edits_and_fails(cx: &mut TestAppContext) {
     assert_eq!(a.received("session/prompt").len(), 2);
 }
 
+/// The next message an agent suggests shows in the empty composer; Tab puts it there to edit, and the next turn takes it
+/// away.
+#[gpui_kit::test]
+fn tab_accepts_the_suggested_next_message(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    a.turn("suggest echo the tests");
+    rig::refresh(a.cx());
+    let hint = |a: &AgentRig| a.read(|p, _| p.suggested.clone());
+    assert_eq!(hint(&a).as_deref(), Some("echo the tests"));
+    // Typed text hides it, and Tab then leaves the text alone.
+    a.type_keys("x");
+    assert!(a.read(|p, cx| p.suggestion(cx).is_none()));
+    a.cx().simulate_keystrokes("backspace tab");
+    assert_eq!(a.composer_text(), "echo the tests");
+    a.turn_typed("the suggested turn");
+    assert_eq!(a.replies().last().unwrap(), "You said: the tests");
+    rig::refresh(a.cx());
+    assert_eq!(hint(&a), None);
+}
+
 /// A real agent CLI, when `OPENIDEA_TEST_AGENT` names its provider (it must be installed and signed in).
 #[gpui_kit::test]
 fn a_real_agent_cli_replies(cx: &mut TestAppContext) {

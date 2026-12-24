@@ -162,6 +162,9 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "is_false")]
     #[specta(optional)]
     pub turn_ended: bool,
+    /// Next prompts the agent suggests (`prompt_suggestions_update`); gone once a turn starts, never saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_suggestions: Box<Vec<String>>,
     pub isolation: Isolation,
     /// Directory the agent works in (the worktree, or the project root).
     pub cwd: IpcPath,

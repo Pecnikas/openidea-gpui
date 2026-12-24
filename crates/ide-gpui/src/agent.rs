@@ -76,6 +76,7 @@ actions!(
         CompletionDown,
         CompletionAccept,
         CompletionCancel,
+        AcceptSuggestion,
         RecallPrevious,
         RecallNext,
         CycleEffort,
@@ -313,6 +314,8 @@ pub struct AgentPanel {
     /// Messages sent from this composer, oldest first, and the one Up / Down recalled.
     pub sent: Vec<String>,
     recall: Option<usize>,
+    /// The suggested message the composer shows in place of its hint.
+    pub suggested: Option<String>,
     /// The `!` command running in each task.
     pub shell: HashMap<String, ide_core::RequestId>,
     /// Answers in progress on open question and form cards, by task and entry.
@@ -451,9 +454,7 @@ impl AgentPanel {
                 cx.notify();
             }
         });
-        let composer = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Ask the agent, or describe a task\u{2026}")
-        });
+        let composer = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(compose::HINT));
         let composer_changed = cx.subscribe(&composer, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.composer_changed(cx);
@@ -537,6 +538,7 @@ impl AgentPanel {
             branches: None,
             sent: Vec::new(),
             recall: None,
+            suggested: None,
             shell: HashMap::new(),
             drafts: HashMap::new(),
             message_menu: None,
@@ -2210,6 +2212,7 @@ impl Render for AgentPanel {
         self.prepare_drafts(window, cx);
         self.focus_pending(window, cx);
         self.tick(cx);
+        self.show_suggestion(window, cx);
         let p = *theme::palette(cx);
         let selected = self.selected.as_deref().and_then(|id| self.task(id)).cloned();
         let provider_name = self
@@ -2446,7 +2449,11 @@ impl Render for AgentPanel {
         let completing = completion.is_some();
         let queue = self.queue_rows(cx);
         let settings = self.settings_row(cx);
-        let context = if self.recalling(cx) { "AgentComposer recalling" } else { "AgentComposer" };
+        let context = match (self.recalling(cx), self.suggestion(cx).is_some()) {
+            (_, true) => "AgentComposer recalling suggesting",
+            (true, _) => "AgentComposer recalling",
+            _ => "AgentComposer",
+        };
         let shell = self.selected.as_ref().is_some_and(|t| self.shell.contains_key(t));
         let statusline = self.statusline_row(cx);
         let open_file = self.open_file_chip(cx);
@@ -2459,6 +2466,7 @@ impl Render for AgentPanel {
             .on_action(cx.listener(|this, _: &CompletionDown, _, cx| this.move_completion(true, cx)))
             .on_action(cx.listener(|this, _: &CompletionAccept, window, cx| this.accept_completion(None, window, cx)))
             .on_action(cx.listener(|this, _: &CompletionCancel, _, cx| this.cancel_completion(cx)))
+            .on_action(cx.listener(|this, _: &AcceptSuggestion, window, cx| this.accept_suggestion(window, cx)))
             .on_action(cx.listener(|this, _: &RecallPrevious, window, cx| this.recall(true, window, cx)))
             .on_action(cx.listener(|this, _: &RecallNext, window, cx| this.recall(false, window, cx)))
             .on_action(cx.listener(|this, _: &CycleEffort, _, cx| this.cycle_effort(cx)))

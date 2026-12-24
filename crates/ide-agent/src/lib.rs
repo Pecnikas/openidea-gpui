@@ -207,8 +207,14 @@ const STDERR_LINES: usize = 20;
 /// (`session/load`): the next message starts it again where it left off.
 const IDLE_RELEASE: Duration = Duration::from_secs(5 * 60);
 /// Updates of a session's state rather than its conversation.
-const SESSION_STATE: [&str; 5] =
-    ["session_info_update", "config_option_update", "current_mode_update", "available_commands_update", "usage_update"];
+const SESSION_STATE: [&str; 6] = [
+    "session_info_update",
+    "config_option_update",
+    "current_mode_update",
+    "available_commands_update",
+    "usage_update",
+    "prompt_suggestions_update",
+];
 /// A native agent's own update: it is about to retry a failed API request (see [`AgentRetry`]).
 pub(crate) const RETRY_UPDATE: &str = "openidea_retry";
 /// A native agent's own update: the usage limits of its account (see [`AgentLimit`]).
@@ -1969,6 +1975,7 @@ impl AgentManager {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let task = AgentTask {
             turn_ended: false,
+            prompt_suggestions: Box::default(),
             comparison: None,
             expired_checkpoints: None,
             project_root: Some(IpcPath(root)),
@@ -2074,6 +2081,7 @@ impl AgentManager {
         let target = (provider == "claude").then(|| uuid::Uuid::new_v4().to_string());
         let task = AgentTask {
             turn_ended: false,
+            prompt_suggestions: Box::default(),
             comparison: None,
             expired_checkpoints: None,
             project_root: Some(IpcPath(root)),
@@ -2273,6 +2281,7 @@ impl AgentManager {
         let before = snapshot.before;
         let task = AgentTask {
             turn_ended: false,
+            prompt_suggestions: Box::default(),
             comparison,
             expired_checkpoints: None,
             project_root,
@@ -2414,6 +2423,7 @@ impl AgentManager {
             } else {
                 let epoch = self.shared.shutdown_epoch();
                 s.busy = true;
+                s.task.prompt_suggestions.clear();
                 s.pending_prompt = Some(prompt.clone());
                 s.active_scheduled_turn = scheduled.clone();
                 // A run watcher reads the status before the spawned turn shows its prompt, and
@@ -2499,6 +2509,7 @@ impl AgentManager {
                 // The turn ended while steering was tried: nothing is left to interrupt.
                 let epoch = self.shared.shutdown_epoch();
                 s.busy = true;
+                s.task.prompt_suggestions.clear();
                 s.active_scheduled_turn = scheduled.clone();
                 Some((prompt, scheduled, epoch))
             }
@@ -2775,6 +2786,7 @@ impl AgentManager {
             let now = now_ms();
             let mut task = AgentTask {
                 turn_ended: false,
+                prompt_suggestions: Box::default(),
                 comparison: None,
                 expired_checkpoints: s.task.expired_checkpoints.as_deref().cloned().map(|mut expired| {
                     expired.turns = expired.turns.min(keep);
@@ -3192,6 +3204,7 @@ impl AgentManager {
                 };
                 let epoch = self.shared.shutdown_epoch();
                 s.busy = true;
+                s.task.prompt_suggestions.clear();
                 Action::Run { prompt, recovery, truncated, epoch }
             }
         };
@@ -4152,6 +4165,7 @@ impl AgentManager {
     /// Drops the records of the turns from `turn` on and applies any restamps to `before`.
     fn finish_rewind(s: &mut TaskState, turn: usize, restamped: Vec<(String, worktree::Stamp)>) {
         s.history.turns.truncate(turn);
+        s.task.prompt_suggestions.clear();
         if let Some(expired) = &mut s.task.expired_checkpoints {
             expired.turns = expired.turns.min(turn as u32);
         }
@@ -4642,6 +4656,7 @@ impl Task {
     /// The task from the parts of `file` other than its history, which `history` holds.
     fn assemble(file: TaskFile, history: StoredHistory, adopt: bool, shared: Arc<Shared>) -> Arc<Self> {
         let mut task = file.task;
+        task.prompt_suggestions.clear();
         if let Some(spec) = shared.provider_metadata(&task.provider) {
             config::add_client_options(&spec, &mut task.config);
         }
@@ -4936,6 +4951,7 @@ impl Task {
                 }
                 s.autonomous = AutonomousTurn::Running;
                 s.busy = true;
+                s.task.prompt_suggestions.clear();
                 s.active_scheduled_turn = None;
                 s.change_status(AgentStatus::Running, None);
             }
@@ -4971,6 +4987,7 @@ impl Task {
             } else {
                 let item = s.task.queue.remove(0);
                 s.busy = true;
+                s.task.prompt_suggestions.clear();
                 s.pending_prompt = Some(item.prompt.clone());
                 s.active_scheduled_turn = item.scheduled.clone();
                 s.change_status(AgentStatus::Running, None);
@@ -7866,9 +7883,24 @@ impl Task {
                         .or(s.task.usage.take());
                     true
                 }
+                "prompt_suggestions_update" => {
+                    if self.replaying.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let next = prompt_suggestions_of(update);
+                    let changed = *s.task.prompt_suggestions != next;
+                    *s.task.prompt_suggestions = next;
+                    changed
+                }
                 _ => false,
             }
         };
+        if kind == "prompt_suggestions_update" {
+            if task_changed {
+                self.emit_task();
+            }
+            return;
+        }
         if task_changed {
             let (config, commands, model) = {
                 let s = self.state.lock();
@@ -9970,5 +10002,79 @@ fn sync_usage_context_size(task: &mut AgentTask) {
         .filter(|&n| n > 0)
     {
         usage.size = tokens;
+    }
+}
+
+const MAX_PROMPT_SUGGESTIONS: usize = 5;
+
+/// Extracts plain-text prompt suggestions from an ACP `prompt_suggestions_update` payload.
+fn prompt_suggestions_of(update: &Value) -> Vec<String> {
+    let Some(items) = update.get("suggestions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(blocks) = item.get("prompt").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut text = String::new();
+        for block in blocks {
+            match block.get("type").and_then(Value::as_str) {
+                Some("text") => {
+                    if let Some(s) = block.get("text").and_then(Value::as_str) {
+                        text.push_str(s);
+                    }
+                }
+                Some("resource_link") => {
+                    let label = block
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| block.get("uri").and_then(Value::as_str).and_then(|u| u.rsplit('/').next()));
+                    if let Some(label) = label {
+                        if !text.is_empty() && !text.ends_with(char::is_whitespace) {
+                            text.push(' ');
+                        }
+                        text.push('@');
+                        text.push_str(label.trim());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_owned());
+            if out.len() >= MAX_PROMPT_SUGGESTIONS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod prompt_suggestion_tests {
+    use super::prompt_suggestions_of;
+    use serde_json::json;
+
+    #[test]
+    fn parses_text_and_resource_link_prompt_suggestions() {
+        let update = json!({
+            "sessionUpdate": "prompt_suggestions_update",
+            "suggestions": [
+                { "prompt": [{ "type": "text", "text": "Run the unit tests" }] },
+                {
+                    "prompt": [
+                        { "type": "text", "text": "Explain " },
+                        { "type": "resource_link", "uri": "file:///repo/src/lib.rs", "name": "src/lib.rs" }
+                    ]
+                },
+                { "prompt": [{ "type": "text", "text": "   " }] },
+                { "prompt": [{ "type": "text", "text": "Run the unit tests" }] }
+            ]
+        });
+        assert_eq!(prompt_suggestions_of(&update), vec!["Run the unit tests", "Explain @src/lib.rs"]);
+        assert!(prompt_suggestions_of(&json!({ "suggestions": [] })).is_empty());
     }
 }

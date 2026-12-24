@@ -20,6 +20,7 @@ The first word of a prompt picks what the agent does:
 - `background`: starts a background task (`npm run watch`) that runs until it is stopped.
 - `retry [s]`: reports a pending API retry (attempt 2/5, Overloaded), waits `s` seconds (2), then replies.
 - `limits`: reports the account's usage limits (5-hour at 85%, weekly at 12%).
+- `suggest <text>`: replies, then suggests <text> as the next message.
 - `fail`: the prompt fails with an error.
 - `session/load` replays the Claude Code transcript of the session found under CLAUDE_CONFIG_DIR, if any.
 - The continuation prompt a resumed task sends (it opens with "The previous turn was interrupted") is answered
@@ -427,6 +428,10 @@ def prompt(message):
     stop = "end_turn"
     if word == "echo":
         say(session, "You said: " + rest + ("" if not files else " (files: " + ", ".join(f for f in files if f) + ")"))
+    elif word == "suggest":
+        say(session, "Done.")
+        update(session, {"sessionUpdate": "prompt_suggestions_update",
+                         "suggestions": [{"prompt": [{"type": "text", "text": rest}]}]})
     elif word == "confirm":
         confirm(session)
     elif word == "markdown":

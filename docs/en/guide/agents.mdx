@@ -75,6 +75,7 @@ Codex keeps its own project trust decision. If it disables the current project's
 
 The task tab shows the conversation: your messages, the agent's replies, its reasoning, plans, the tools it runs and the subagents it starts. While the agent works:
 
+- When a turn ends, Claude Code can suggest your next message: it shows in the empty message box, and **Tab** accepts it. To turn suggestions off, set `"promptSuggestionEnabled": false` in Claude Code's own settings.
 - Messages you send are queued and delivered when the turn ends (**Queued messages**). **Send now** stops the current turn and sends that message next; queued messages can also be edited or removed.
 - **Stop** ends the current turn.
 - `⌘F` / `Ctrl+F` finds text in the conversation.
