@@ -741,6 +741,21 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
     }
 }
 
+/// A Sass member of another file, replacing the text from byte `from` to the caret.
+fn sass_item(item: &crate::sassmembers::Item, text: &Rope, from: usize, offset: usize) -> CompletionItem {
+    CompletionItem {
+        label_detail: item.detail.clone(),
+        kind: Some(match item.kind {
+            ide_workspace::sass_members::SassMemberKind::Variable => ide_lsp::types::CompletionKind::Variable,
+            _ => ide_lsp::types::CompletionKind::Function,
+        }),
+        insert_text: item.snippet.clone(),
+        is_snippet: true,
+        replace_range: Some(ide_core::Range { start: pos_at(text, from), end: pos_at(text, offset) }),
+        ..named_item(&item.label, &item.value, text, offset)
+    }
+}
+
 /// A plain name that replaces the word before the caret, with `description` (its file) beside it.
 fn named_item(name: &str, description: &str, text: &Rope, offset: usize) -> CompletionItem {
     let range = ide_core::Range { start: pos_at(text, word_start(text, offset)), end: pos_at(text, offset) };
@@ -1130,6 +1145,20 @@ impl CompletionProvider for Provider {
                 Ok(crate::python::fixture_completions(&host, &w, doc, pos, pydantic).await)
             })
         });
+        let sass = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let language = &v.read(cx).language;
+            matches!(language.as_str(), "scss" | "vue" | "svelte")
+                .then(|| crate::sassmembers::prefix(language, &text.to_string(), offset))
+                .flatten()
+        });
+        let sass = sass.map(|at| {
+            let from = at.from;
+            let task = self.ask(&Slot::default(), text.len(), cx, move |host, w, _, doc| async move {
+                let members = ide_host::ops::nav::web_sass_members(&host, &w, doc).await?;
+                Ok(crate::sassmembers::items(&members, &at))
+            });
+            (from, task)
+        });
         let parens = self.parens();
         let docs_on = self.backend.effective().editor.completion.show_documentation;
         let extras_cell = self.extras.clone();
@@ -1152,9 +1181,13 @@ impl CompletionProvider for Provider {
                 Some(task) => task.await.unwrap_or_default(),
                 None => Vec::new(),
             };
+            let (sass_from, sass) = match sass {
+                Some((from, task)) => (from, task.await.unwrap_or_default()),
+                None => (offset, Vec::new()),
+            };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && sass.is_empty() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1182,6 +1215,8 @@ impl CompletionProvider for Provider {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
             }
+            let typed_name = text.slice(sass_from..offset).to_string();
+            all.extend(sass.iter().map(|i| (0, typed_name.clone(), sass_item(i, &text, sass_from, offset))));
             list.items = rank(all);
             let extras: Vec<Extra> = list
                 .items
@@ -1582,12 +1617,24 @@ impl Provider {
             .is_some_and(|e| e == "xml")
             .then(|| crate::xmljava::segment_at(&text.to_string(), offset))
             .flatten();
-        let segment = java.as_ref().map(|s| s.range.clone());
+        let sass = self.view.upgrade().and_then(|v| {
+            let language = &v.read(cx).language;
+            matches!(language.as_str(), "scss" | "vue" | "svelte")
+                .then(|| crate::sassmembers::reference(language, &text.to_string(), offset))
+                .flatten()
+        });
+        let segment = java.as_ref().map(|s| s.range.clone()).or_else(|| sass.as_ref().map(|s| s.range.clone()));
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
+            }
+            if let Some(at) = sass {
+                let members = ide_host::ops::nav::web_sass_members(&host, &w, doc).await.unwrap_or_default();
+                if let Some(member) = crate::sassmembers::find(&members, &at) {
+                    return Ok(vec![member.location.clone()]);
+                }
             }
             // A pytest fixture's name leads to the fixture pytest uses; the server sees a parameter.
             if python && let Some((_, fixture)) = crate::python::fixture_definition(&host, &w, doc, pos, pydantic).await

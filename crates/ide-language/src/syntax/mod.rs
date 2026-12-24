@@ -44,7 +44,7 @@ mod yaml;
 mod yaml_names;
 
 use crate::{FoldRange, LanguageConfig, LanguageRegistry, ScriptRegion, SymbolTag, shader_languages, ui_toolkit};
-pub use bundler_aliases::bundler_aliases;
+pub use bundler_aliases::{bundler_additional_data, bundler_aliases};
 pub use cache::{MAX_CACHED_TREES, SyntaxCache, SyntaxCacheStats};
 pub use configuration::ConfigurationKey;
 pub use editor::{EditorGrammar, editor_grammars};

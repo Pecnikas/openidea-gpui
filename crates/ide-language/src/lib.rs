@@ -45,7 +45,7 @@ pub use syntax::{
 pub use syntax::{
     MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,
     PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
-    UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
+    UNDEFINED_NAME_CODES, bundler_additional_data, bundler_aliases, resolve_fixture, visible_fixtures,
 };
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,

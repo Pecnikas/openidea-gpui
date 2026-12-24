@@ -191,6 +191,7 @@ pub mod runany;
 pub mod runtypes;
 pub mod rustmodule;
 pub mod sanitizers;
+pub mod sassmembers;
 pub mod sbttest;
 pub mod scratch;
 pub mod search;
