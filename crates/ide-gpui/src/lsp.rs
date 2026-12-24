@@ -311,6 +311,8 @@ pub struct Provider {
     /// Formatting as the user types `;` or `}`: its own slot, so a newer keystroke is the only thing that replaces it.
     pub typing: Slot,
     definitions: Rc<RefCell<Vec<Location>>>,
+    /// `definitions` were found by their name, not by the server.
+    by_name: Rc<Cell<bool>>,
     listed: Rc<RefCell<Listed>>,
     shown: Cell<bool>,
     resolving: Slot,
@@ -465,6 +467,7 @@ impl Provider {
             action: Slot::default(),
             typing: Slot::default(),
             definitions: Rc::default(),
+            by_name: Rc::default(),
             listed: Rc::default(),
             shown: Cell::new(false),
             resolving: Slot::default(),
@@ -508,10 +511,16 @@ impl Provider {
                     (label, l.path.to_path_buf(), l.range.start)
                 })
                 .collect();
+            const BY_NAME: &str = "Matched by name only";
+            let by_name = me.by_name.get();
             me.intel.update(cx, |intel, cx| match (items.len() > 1, at) {
-                (true, _) => intel.pick("Definitions", items, cx),
+                (true, _) => intel.pick(if by_name { BY_NAME } else { "Definitions" }, items, cx),
                 (false, at) => intel.open(target, at, cx),
             });
+            if by_name && several.len() == 1 {
+                let text = crate::locale::text(BY_NAME).to_string();
+                me.view.update(cx, |v, cx| v.say(crate::prompt::Level::Info, text, cx)).ok();
+            }
             true
         }));
     }
@@ -1423,6 +1432,7 @@ impl Provider {
         }
         let (decl, origin) = crate::compose::resolve(&whole, offset)?;
         let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
@@ -1484,6 +1494,7 @@ impl Provider {
         let (catalog, entry, origin) = self.catalog_entry(text, offset, cx)?;
         let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
         let range = ide_core::Range::new(Pos::new(entry.line, entry.col), Pos::new(entry.line, alias_end));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: catalog.path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
@@ -1510,6 +1521,7 @@ impl Provider {
         };
         let dir = crate::golang::go_mod_target(&full, row, col, &path, &cache?)?;
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
         let word = text
             .word_range(offset)
@@ -1586,6 +1598,7 @@ impl DefinitionProvider for Provider {
                         text.offset_to_position(origin.start),
                         text.offset_to_position(origin.end),
                     );
+                    provider.by_name.set(false);
                     *provider.definitions.borrow_mut() = vec![location];
                     return Ok(vec![lsp_types::LocationLink {
                         origin_selection_range: Some(origin),
@@ -1662,9 +1675,18 @@ impl Provider {
                     return Ok(own);
                 }
             }
+            // A string no type connects to the property it names (`['key']` for `{ key: 1 }`).
+            if strings
+                && !found.as_ref().is_ok_and(|f| !f.is_empty())
+                && let Ok(Some(keys)) = ide_host::ops::nav::nav_string_keys(&host, &w, doc, pos, id).await
+                && !keys.targets.is_empty()
+            {
+                named.store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(keys.targets.into_iter().map(|t| t.location).collect());
+            }
             found
         });
-        let cell = self.definitions.clone();
+        let (cell, by_name_cell) = (self.definitions.clone(), self.by_name.clone());
         let view = self.view.clone();
         let c_family = self.is_c_family(cx);
         cx.spawn(async move |cx| {
@@ -1704,6 +1726,7 @@ impl Provider {
                 })
                 .collect();
             *cell.borrow_mut() = found;
+            by_name_cell.set(by_name.load(std::sync::atomic::Ordering::Relaxed));
             Ok(links)
         })
     }

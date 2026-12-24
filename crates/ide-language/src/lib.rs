@@ -43,8 +43,8 @@ pub use syntax::{
     kotlin_ts_client, plan_insertion,
 };
 pub use syntax::{
-    MethodBody, PhpAlignment, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport,
-    PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
+    MethodBody, PhpAlignment, PropertyKey, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind,
+    PytestImport, PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
     UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
 };
 pub use syntax::{
