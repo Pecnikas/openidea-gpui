@@ -4050,6 +4050,7 @@ impl Render for DocView {
             .when(self.language == "python", |d| d.key_context("PythonEditor"))
             .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
             .when(self.language == "rust", |d| d.key_context("RustEditor"))
+            .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),

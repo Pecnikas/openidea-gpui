@@ -35,6 +35,7 @@ use gpui_kit::*;
 /// The editor text field, without the single-line fields of dialogs and search boxes.
 pub const EDITOR: &str = "Input && mode == editor";
 const WS: &str = "Workspace";
+const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
 
 /// The Windows and Linux shortcuts for actions whose macOS shortcut uses Command (Super there), as
 /// listed in docs/en/reference/shortcuts.mdx. Keys another action already has are left out.
@@ -102,6 +103,9 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("alt-delete", RefactorSafeDelete, ed),
         KeyBinding::new("ctrl-alt-shift-k", ConvertJavaToKotlin, ed),
         KeyBinding::new("ctrl-shift-f10", RunContext, ed),
+        KeyBinding::new("ctrl-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
+        KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
+        KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer")),
         KeyBinding::new("ctrl-l", crate::agent::FocusComposer, Some("AgentPanel")),
@@ -231,6 +235,11 @@ pub fn bind(cx: &mut App) {
             crate::evcxr::ExecuteSelectionInRustConsole,
             Some("RustEditor > Input && mode == editor"),
         ),
+        // markdown.toggleBold, toggleItalic, toggleStrikethrough, toggleCodeSpan
+        KeyBinding::new("cmd-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
+        KeyBinding::new("cmd-i", crate::mdstyle::ToggleItalic, Some(MARKDOWN)),
+        KeyBinding::new("cmd-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
+        KeyBinding::new("cmd-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
         KeyBinding::new("cmd-j", crate::templates::InsertLiveTemplate, ed),
         KeyBinding::new("cmd-alt-t", crate::templates::SurroundWith, ed),
@@ -344,6 +353,8 @@ pub fn bind(cx: &mut App) {
         // code.overrideMethods, code.implementMethods
         KeyBinding::new("ctrl-o", crate::memberchooser::OverrideMethods, ed),
         KeyBinding::new("ctrl-i", crate::memberchooser::ImplementMethods, ed),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-i", crate::mdstyle::ToggleItalic, Some(MARKDOWN)),
         // refactor.changeSignature, safeDelete
         KeyBinding::new("cmd-f6", RefactorSignature, ed),
         // localHistory.recentChanges
@@ -779,6 +790,10 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<MoveStatementDown>("Code", "code.moveStatementDown", "Move Statement Down"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
+        a::<crate::mdstyle::ToggleBold>("Markdown", "markdown.toggleBold", "Bold"),
+        a::<crate::mdstyle::ToggleItalic>("Markdown", "markdown.toggleItalic", "Italic"),
+        a::<crate::mdstyle::ToggleStrikethrough>("Markdown", "markdown.toggleStrikethrough", "Strikethrough"),
+        a::<crate::mdstyle::ToggleCodeSpan>("Markdown", "markdown.toggleCodeSpan", "Code"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),

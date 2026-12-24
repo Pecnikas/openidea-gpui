@@ -4,6 +4,7 @@
 //! Every function takes any number of selections (the active one first); the vendored kit exposes them all.
 
 use crate::editor::DocView;
+use crate::mdstyle::Style;
 use crate::prompt::Level;
 use crate::quick::Item;
 use crate::workspace::Workspace;
@@ -1589,6 +1590,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &CopyAbsolutePathWithLineNumber, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.path_with_line(true, cx)));
     }))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleBold, w, cx| style(this, Style::Bold, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleItalic, w, cx| style(this, Style::Italic, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleStrikethrough, w, cx| style(this, Style::Strike, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleCodeSpan, w, cx| style(this, Style::Code, w, cx)))
     .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::entities::encode)))
     .on_action(cx.listener(|this, _: &TextStart, _, cx| text_boundary(this, false, false, cx)))
     .on_action(cx.listener(|this, _: &TextEnd, _, cx| text_boundary(this, true, false, cx)))

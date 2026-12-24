@@ -136,6 +136,7 @@ pub mod makefile;
 pub mod manifest;
 pub mod maven;
 pub mod mcp;
+pub mod mdstyle;
 pub mod memberchooser;
 pub mod memory;
 pub mod memview;
