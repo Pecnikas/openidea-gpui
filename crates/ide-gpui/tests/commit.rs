@@ -1666,3 +1666,34 @@ fn the_user_filter_lists_a_person_once_and_finds_all_their_commits(cx: &mut Test
         g.log.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>() == ["new address", "old address"]
     });
 }
+#[gpui_kit::test]
+fn the_files_of_a_stash_are_grouped_by_directory(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    for file in ["src/one/x.txt", "src/one/y.txt", "a.txt"] {
+        let file = dir.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "changed\n").unwrap();
+    }
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["stash"]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the stash", |g| g.stashes.len() == 1);
+    let panel = panel(&mut rig);
+    let at = bounds(&mut rig, "commit-tab-stash").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    let stash = panel.read_with(&rig.cx, |p, _| p.stash().clone());
+    rig.until("the stash's files", |cx| stash.read_with(cx, |s, _| s.files().len() == 3));
+    bounds(&mut rig, "stash-file-2");
+    assert!(rig.cx.debug_bounds("stash-dir-src/one").is_none(), "one list until the grouping is on");
+
+    let at = bounds(&mut rig, "stash-by-dir").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    let at = bounds(&mut rig, "stash-dir-src/one").center();
+    let x = stash.read_with(&rig.cx, |s, _| s.files().iter().position(|f| f.path == "src/one/x.txt").unwrap());
+    let x: &'static str = format!("stash-file-{x}").leak();
+    assert!(bounds(&mut rig, x).top() > at.y, "the file is under its folder");
+    rig.cx.simulate_click(at, Modifiers::none());
+    bounds(&mut rig, "stash-dir-src/one");
+    assert!(rig.cx.debug_bounds(x).is_none(), "a closed folder hides its files");
+}
