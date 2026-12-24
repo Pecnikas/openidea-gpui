@@ -415,7 +415,8 @@ impl PluginSettings {
                     field.set = stored.iter().any(|(name, set)| *name == secret.name && *set);
                 }
                 let own = |name: &str| this.content.secrets.iter().any(|s| s.name == name);
-                this.entries = stored.into_iter().filter(|(name, set)| *set && !own(name)).map(|(name, _)| name).collect();
+                this.entries =
+                    stored.into_iter().filter(|(name, set)| *set && !own(name)).map(|(name, _)| name).collect();
                 this.info = info;
                 cx.notify();
             })

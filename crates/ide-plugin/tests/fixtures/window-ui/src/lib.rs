@@ -5,8 +5,8 @@ use openidea_plugin::views::{
 };
 use openidea_plugin::{
     ConsoleLinkRule, ConsoleRule, ContentAction, ContentDiff, ContentTab, ContentTabAction, ContentTabReply, Error,
-    Event, EventKind, Invocation, PickItem, PickPage, Plugin, RevisionComparison, RunConfigDraft, StatusItem, host,
-    register_plugin,
+    Event, EventKind, Invocation, NotificationLevel, PickItem, PickPage, Plugin, RevisionComparison, RunConfigDraft,
+    StatusItem, host, register_plugin,
 };
 
 #[derive(Default)]
@@ -172,7 +172,7 @@ impl Plugin for WindowUi {
                 for name in ["connection/db.one", "connection/db-two"] {
                     host::secret_set(name, "hunter2")?;
                 }
-                show("saved".into())
+                show("saved")
             }
             "open-link" => {
                 let url = arg.unwrap_or_default();
@@ -182,14 +182,24 @@ impl Plugin for WindowUi {
                 show(format!("link {url}"))
             }
             "commits" => {
-                let subjects: Vec<_> = call.git_action_commits().into_iter().map(|c| c.subject).collect();
+                let subjects: Vec<_> = invocation.git_action_commits().into_iter().map(|c| c.subject).collect();
                 show(subjects.join("+"))
             }
             "paths" => {
                 let paths = invocation.selected_paths();
-                show(paths.iter().map(|p| p.rsplit(['/', '\\']).next().unwrap_or_default()).collect::<Vec<_>>().join("+"))
+                show(
+                    paths
+                        .iter()
+                        .map(|p| p.rsplit(['/', '\\']).next().unwrap_or_default())
+                        .collect::<Vec<_>>()
+                        .join("+"),
+                )
             }
-            "node" => show(arg.unwrap_or_default().to_owned()),
+            "node" => {
+                // Longer than a status bar item may be.
+                host::notify(NotificationLevel::Info, "node", arg.unwrap_or_default());
+                Ok(None)
+            }
             "git" => {
                 let git = invocation.git_action_context().ok_or(Error::NotFound("the Git context".into()))?;
                 show(format!("{} {}", git.repositories.len(), git.branch.map_or("none".into(), |b| b.full_ref)))

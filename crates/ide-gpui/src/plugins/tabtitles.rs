@@ -31,9 +31,9 @@ pub fn refresh(view: &mut DocView, cx: &mut Context<DocView>) {
         return;
     }
     let path = view.path.clone();
-    let answer = view
-        .backend
-        .call_trusted(cx, move |host, w| async move { ide_host::ops::lsp::plugin_editor_tab_title(&host, &w, path).await });
+    let answer = view.backend.call_trusted(cx, move |host, w| async move {
+        ide_host::ops::lsp::plugin_editor_tab_title(&host, &w, path).await
+    });
     view.tab_title.asking = Some(cx.spawn(async move |this, cx| {
         let answer = answer.await.ok().flatten();
         this.update(cx, |v, cx| {

@@ -10,8 +10,8 @@ use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::plugins::index_ops;
 use ide_host::plugins::navigation::IndexedMarker;
-use ide_plugin::language_features::GutterAction;
 use ide_host::plugins::{LineMarkerInfo, LineMarkers, PluginEvent};
+use ide_plugin::language_features::GutterAction;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -149,11 +149,12 @@ fn actions(shown: &[Mark]) -> Vec<Mark> {
 /// The buttons for the current text: the answered ones, and those of the plugins too `late` to answer as they were.
 fn buttons(shown: &[Mark], found: Vec<(String, GutterAction)>, late: &[String], lines: usize) -> Vec<Mark> {
     let mut out: Vec<Mark> = actions(shown);
-    out.retain(|m| matches!(&m.kind, MarkKind::Plugin(p) if p.action.as_ref().is_some_and(|a| late.contains(&a.plugin))));
+    out.retain(
+        |m| matches!(&m.kind, MarkKind::Plugin(p) if p.action.as_ref().is_some_and(|a| late.contains(&a.plugin))),
+    );
     for (plugin, a) in found.into_iter().filter(|(_, a)| (a.line as usize) < lines) {
         let icon = a.icon.unwrap_or_else(|| "navigate".to_owned());
-        let action =
-            Action { plugin, tooltip: a.tooltip, command: a.command, argument: a.argument, stale: false };
+        let action = Action { plugin, tooltip: a.tooltip, command: a.command, argument: a.argument, stale: false };
         let mark = PluginMark { icon, answered: Vec::new(), action: Some(action) };
         out.push(Mark { row: a.line, kind: MarkKind::Plugin(Arc::new(mark)) });
     }
@@ -224,7 +225,8 @@ pub fn run(view: &mut DocView, action: &Action, cx: &mut Context<DocView>) {
         let result = task.await;
         this.update(cx, |v, cx| {
             if let Err(e) = result {
-                let said = crate::locale::messages("'{title}' failed: {reason}", &[("title", &title), ("reason", &e.message)]);
+                let said =
+                    crate::locale::messages("'{title}' failed: {reason}", &[("title", &title), ("reason", &e.message)]);
                 v.say(crate::prompt::Level::Error, said, cx);
             }
             actions_later(v, Duration::ZERO, LATE_RETRIES, cx);

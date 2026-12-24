@@ -22,7 +22,7 @@ use gpui_kit::*;
 use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{Branch, ChangeKind, LogOrder};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -1877,7 +1877,9 @@ impl LogPanel {
                         files.iter().filter(|f| f.path.rsplit_once('/').is_some_and(|(d, _)| d == dir)).collect()
                     }
                 })
-                .map(|of| of.into_iter().filter(|f| f.kind != ChangeKind::Deleted).map(|f| base.join(&f.path)).collect())
+                .map(|of| {
+                    of.into_iter().filter(|f| f.kind != ChangeKind::Deleted).map(|f| base.join(&f.path)).collect()
+                })
                 .collect(),
         );
         let file_list = uniform_list(

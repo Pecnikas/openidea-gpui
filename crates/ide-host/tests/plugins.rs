@@ -3412,6 +3412,7 @@ fn git_toolbox_does_not_fetch_untrusted_projects() {
         settings: Mutex::default(),
         global_settings: Mutex::default(),
         server_messages: Mutex::default(),
+        editors: Mutex::default(),
     });
     f.host.set_workspace(Some(untrusted));
     let err = f.run("openidea.git-toolbox", "fetch", None).unwrap_err();
@@ -3640,7 +3641,7 @@ fn checkstyle_approves_a_late_install_in_the_running_command() {
     assert!(missing.contains("not found"), "{missing}");
     std::fs::write(&exe, "#!/bin/sh\nexit 1\n").unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = ide_core::canonicalize(&exe).unwrap();
+    let path = dunce::canonicalize(&exe).unwrap();
     let request = |allow: bool, replace: bool| {
         std::thread::scope(|scope| {
             let command = scope.spawn(run);

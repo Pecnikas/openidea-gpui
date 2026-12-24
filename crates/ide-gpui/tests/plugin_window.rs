@@ -49,6 +49,26 @@ fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) 
     rig
 }
 
+/// Balloons cover what is at the bottom right of the window.
+fn hide_balloons(rig: &mut Rig) {
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|_, cx| {
+        overlay.update(cx, |o, cx| {
+            let ids: Vec<u64> = o.log().iter().map(|e| e.id).collect();
+            ids.into_iter().for_each(|id| o.dismiss_balloon(id, cx));
+        })
+    });
+    rig.cx.run_until_parked();
+}
+
+fn grant(rig: &mut Rig, plugin: &str, capability: &str, on: bool) {
+    let ws = rig.ws.clone();
+    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.set_capability(plugin, capability, on).unwrap();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_plugins(cx)));
+    rig.cx.run_until_parked();
+}
+
 /// The text of the plugin's status bar item: each command leaves its outcome there.
 fn answer(ws: &gpui_kit::Entity<ide_gpui::workspace::Workspace>, cx: &gpui_kit::VisualTestContext) -> Option<String> {
     let bar = ws.read_with(cx, |w, _| w.status_bar().clone());
@@ -120,16 +140,16 @@ fn a_plugin_adds_to_its_list_page_by_page_as_the_user_types(cx: &mut TestAppCont
 
     // Rows the plugin finds show even when the text is not in them; Down on the last one loads the next page.
     rig.cx.simulate_input("bo");
-    rig.until("the first page", |cx| labels(cx) == ["User bo"]);
+    rig.until_clocked("the first page", |cx| labels(cx) == ["User bo"]);
     rig.cx.simulate_keystrokes("down");
     rig.until("the second page", |cx| labels(cx) == ["User bo", "User bo-2"]);
     rig.cx.simulate_keystrokes("down tab");
 
     rig.cx.update(|window, cx| list.update(cx, |c, cx| c.set_query("fail", window, cx)));
-    rig.until("the failure", |cx| list.read_with(cx, |c, _| c.error() == Some("Try again")));
+    rig.until_clocked("the failure", |cx| list.read_with(cx, |c, _| c.error() == Some("Try again")));
     refresh(&mut rig);
     click(&mut rig, "chooser-more");
-    rig.until("the retry", |cx| labels(cx) == ["User fail"]);
+    rig.until_clocked("the retry", |cx| labels(cx) == ["User fail"]);
 
     // What was ticked before a search stays ticked.
     rig.cx.simulate_keystrokes("enter");
@@ -583,6 +603,7 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
 
     // The menus of changed files, of a commit and of the working tree.
     rig.until("its files", |cx| g.read_with(cx, |g, _| !g.commit_files.is_empty()));
+    hide_balloons(&mut rig);
     press(&mut rig, "git-details-file-0", MouseButton::Right);
     click(&mut rig, "git-files-menu-0");
     expect(&mut rig, "a.txt");
@@ -591,9 +612,11 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
     let g = git.clone();
     rig.until("the new file", |cx| g.read_with(cx, |g, _| g.busy.is_none() && !g.changes.is_empty()));
     let commit = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    let row = |rows: Vec<(String, usize, bool)>| rows.into_iter().map(|r| r.0).find(|k| k.contains("b.txt"));
+    rig.until("its row", |cx| commit.read_with(cx, |c, _| row(c.visible()).is_some()));
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx));
-        let key = commit.read(cx).visible().into_iter().find(|(k, ..)| k.ends_with("b.txt")).unwrap().0;
+        let key = row(commit.read(cx).visible()).unwrap();
         commit.update(cx, |p, cx| {
             p.open_menu(&key, window.mouse_position(), cx);
             p.run_command(1_000_000, window, cx)
@@ -1379,7 +1402,7 @@ fn extended_window_ui(dir: &std::path::Path, more: &str) -> PathBuf {
     let manifest = std::fs::read_to_string(fixture.join("plugin.toml")).unwrap();
     let at = manifest.find("engines.openidea").unwrap();
     let end = at + manifest[at..].find('\n').unwrap();
-    let manifest = format!("{}engines.openidea = \"^1.24\"{}{more}", &manifest[..at], &manifest[end..]);
+    let manifest = format!("{}engines.openidea = \"^1.26\"{}{more}", &manifest[..at], &manifest[end..]);
     std::fs::write(copy.join("plugin.toml"), manifest).unwrap();
     copy
 }
@@ -1688,8 +1711,7 @@ fn a_plugin_puts_labels_over_the_text_and_sets_its_font(cx: &mut TestAppContext)
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let command = |rig: &mut Rig, command: &str| {
         let arg = Some(path.to_string_lossy().into_owned());
-        let run =
-            RunCommand { plugin: "decorations".into(), command: command.into(), arg, ..RunCommand::default() };
+        let run = RunCommand { plugin: "decorations".into(), command: command.into(), arg, ..RunCommand::default() };
         rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
     };
     let labels = |cx: &gpui_kit::VisualTestContext| view.read_with(cx, |v, _| v.drawn_plugin_labels());
@@ -1710,7 +1732,11 @@ fn a_plugin_puts_labels_over_the_text_and_sets_its_font(cx: &mut TestAppContext)
                 s.set_selections(&[(range, false)], cx);
             })
         });
-        if with.is_empty() { rig.cx.simulate_keystrokes("backspace") } else { rig.cx.simulate_input(with) }
+        if with.is_empty() {
+            rig.cx.simulate_keystrokes("backspace")
+        } else {
+            rig.cx.simulate_input(with)
+        }
         refresh(rig);
     };
     replace(&mut rig, 2..2, "xx");
@@ -2025,6 +2051,8 @@ fn a_declared_status_item_shows_only_while_its_condition_holds(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_clicked_link_opens_in_the_plugin_that_takes_it_and_else_in_the_browser(cx: &mut TestAppContext) {
     let mut rig = installed(cx, &[]);
+    // What the user has not allowed yet.
+    grant(&mut rig, PLUGIN, "url.handle:*.chat.example", true);
     let ws = rig.ws.downgrade();
     let open = |rig: &mut Rig, url: &str| {
         rig.cx.update(|_, cx| ide_gpui::plugins::links::open(url, Some(&ws), cx));
@@ -2040,11 +2068,7 @@ fn a_clicked_link_opens_in_the_plugin_that_takes_it_and_else_in_the_browser(cx: 
     rig.until("the browser", |cx| cx.opened_url().as_deref() == Some(declined));
 
     // Without the permission every link goes to the browser.
-    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
-    plugins.set_capability(PLUGIN, "url.handle:*.chat.example", false).unwrap();
-    let ws = rig.ws.clone();
-    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_plugins(cx)));
-    rig.cx.run_until_parked();
+    grant(&mut rig, PLUGIN, "url.handle:*.chat.example", false);
     let url = "https://team.chat.example/room/2";
     open(&mut rig, url);
     rig.until("the browser", |cx| cx.opened_url().as_deref() == Some(url));
@@ -2053,14 +2077,11 @@ fn a_clicked_link_opens_in_the_plugin_that_takes_it_and_else_in_the_browser(cx: 
 #[gpui_kit::test]
 fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     let pom = |body: &str| format!("<project><modelVersion>4.0.0</modelVersion>{body}</project>");
-    let shop = pom(
-        "<groupId>demo</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging>\
-         <modules><module>core</module></modules>",
-    );
-    let core = pom(
-        "<parent><groupId>demo</groupId><artifactId>shop</artifactId><version>1</version></parent>\
-         <artifactId>core</artifactId>",
-    );
+    let shop =
+        pom("<groupId>demo</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging>\
+         <modules><module>core</module></modules>");
+    let core = pom("<parent><groupId>demo</groupId><artifactId>shop</artifactId><version>1</version></parent>\
+         <artifactId>core</artifactId>");
     let files: [(&str, &[u8]); 5] = [
         ("pom.xml", shop.as_bytes()),
         ("core/pom.xml", core.as_bytes()),
@@ -2070,13 +2091,18 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     ];
     let mut rig = installed(cx, &files);
     let root = rig.project();
-    let told = |rig: &mut Rig| -> serde_json::Value {
-        let ws = rig.ws.clone();
-        rig.until("the nodes", |cx| answer(&ws, cx).is_some_and(|a| a.starts_with('{')));
-        let answer = answer(&rig.ws, &rig.cx).unwrap();
-        run(rig, "node", Some("-"));
-        expect(rig, "-");
-        serde_json::from_str(&answer).unwrap()
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let mut heard = 0;
+    let mut told = |rig: &mut Rig| -> serde_json::Value {
+        let next = |cx: &gpui_kit::VisualTestContext| {
+            let json = |e: &ide_gpui::prompt::Entry| e.text.find('{').map(|at| e.text[at..].to_owned());
+            overlay.read_with(cx, |o, _| o.log().iter().filter_map(json).nth(heard))
+        };
+        rig.until("the nodes", |cx| next(cx).is_some());
+        let node = next(&rig.cx).unwrap();
+        heard += 1;
+        hide_balloons(rig);
+        serde_json::from_str(&node).unwrap()
     };
 
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Maven, cx)));
@@ -2111,39 +2137,6 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     assert_eq!(node["projectFile"], serde_json::json!(root.join("app/build.gradle")));
 }
 
-fn opened(rig: &mut Rig, file: &str) -> Entity<ide_gpui::editor::DocView> {
-    let (ws, path) = (rig.ws.clone(), rig.project().join(file));
-    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
-    rig.until("the editor", |cx| {
-        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
-    });
-    ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
-}
-
-#[gpui_kit::test]
-fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
-    let mut rig = with_plugin(cx, &[("module.yaml", b"a: 1\n"), ("notes.txt", b"hi\n")], "editor-tab-title");
-    let (module, notes) = (opened(&mut rig, "module.yaml"), opened(&mut rig, "notes.txt"));
-    let named = |rig: &mut Rig, wanted: &str| {
-        let module = module.clone();
-        rig.until(wanted, |cx| module.read_with(cx, |v, _| v.tab_name() == wanted));
-    };
-    named(&mut rig, "module: app");
-    assert_eq!(notes.read_with(&rig.cx, |v, _| v.tab_name()), "notes.txt");
-    assert_eq!(module.read_with(&rig.cx, |v, _| v.name()), "module.yaml", "it stays the same file");
-
-    let refresh =
-        RunCommand { plugin: "test.editor-tab-title".into(), command: "refresh".into(), ..RunCommand::default() };
-    let ws = rig.ws.clone();
-    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(refresh, cx)));
-    named(&mut rig, "module: refreshed");
-
-    // Without the permission to read the project the file's own name is back.
-    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
-    plugins.set_capability("test.editor-tab-title", "project.read", false).unwrap();
-    named(&mut rig, "module.yaml");
-}
-
 #[gpui_kit::test]
 fn a_plugin_starts_a_configuration_through_its_own_executor(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[]);
@@ -2173,14 +2166,14 @@ fn a_plugin_starts_a_configuration_through_its_own_executor(cx: &mut TestAppCont
     };
     for (name, kind) in [("app", "application"), ("script", "shell")] {
         rig.cx.update(|_, cx| run.update(cx, |r, cx| r.save(config(name, kind), cx)));
+        rig.until("the configuration", |cx| run.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == name)));
     }
-    rig.until("the configurations", |cx| run.read_with(cx, |r, _| r.configs().len() >= 2));
     let launch = |rig: &Rig, id: &str, arg: &str| ws.read_with(&rig.cx, |w, cx| w.executor_launch(id, Some(arg), cx));
     let refused = launch(&rig, "pluginExecutor.java-agent.run", "app").unwrap().unwrap_err();
     assert!(refused.contains("java.agent"), "{refused}");
     plugins.set_capability("java-agent", "java.agent", true).unwrap();
     let (started, debug) = launch(&rig, "pluginExecutor.java-agent.debug", "app").unwrap().unwrap();
-    assert_eq!((started.id.as_str(), started.executor.as_deref(), debug), ("app", Some("java-agent"), true));
+    assert_eq!((started.id.as_str(), started.extras.executor.as_deref(), debug), ("app", Some("java-agent"), true));
     assert!(launch(&rig, "pluginExecutor.java-agent.run", "script").unwrap().is_err(), "it starts no JVM");
     assert!(launch(&rig, "pluginExecutor.java-agent.run", "gone").unwrap().is_err());
     assert!(launch(&rig, "run.run", "app").is_none());

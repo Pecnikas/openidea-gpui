@@ -1095,6 +1095,8 @@ impl Render for MavenPanel {
         let p = *theme::palette(cx);
         let (offline, skip_tests, basic) = (self.options.offline, self.options.skip_tests, self.options.basic_phases);
         let has_run = self.selected.as_ref().is_some_and(|k| self.config(k, cx).is_some());
+        let node = self.selected.as_ref().and_then(|key| self.build_node(key, cx));
+        let plugin_buttons = buildtools::toolbar("maven", node.as_ref(), &self.backend, cx);
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool, enabled: bool| {
             div()
                 .id(id)
@@ -1111,10 +1113,9 @@ impl Render for MavenPanel {
                 .child(icons::icon(icon, metrics::ICON, cx))
                 .tooltip(theme::tooltip(tip.to_owned()))
         };
-        let sep = || div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(cx.theme().border);
+        let border = cx.theme().border;
+        let sep = || div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(border);
         let output_open = self.output.read(cx).is_open();
-        let node = self.selected.as_ref().and_then(|key| self.build_node(key, cx));
-        let plugin_buttons = buildtools::toolbar("maven", node.as_ref(), &self.backend, cx);
         let toolbar = div()
             .flex_none()
             .h(px(28.))

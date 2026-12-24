@@ -1,4 +1,6 @@
 use ide_core::Pos;
+mod common;
+
 use ide_host::plugins::{Consent, PluginHost};
 use ide_plugin::{Limits, ProviderDocument};
 use std::path::{Path, PathBuf};
@@ -107,7 +109,6 @@ fn deferred_hover_respects_the_documents_project_when_active_elsewhere() {
     assert!(run(&second).is_empty());
 }
 
-
 #[test]
 fn tab_title_provider_matches_files_and_requires_project_read() {
     let temp = tempfile::tempdir().unwrap();
@@ -138,7 +139,7 @@ async fn tab_title_refresh_is_project_scoped_and_old_provider_can_be_disabled() 
     use parking_lot::Mutex;
 
     let temp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(temp.path()).unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("first");
     let other = base.join("second");
     for project in [&root, &other] {

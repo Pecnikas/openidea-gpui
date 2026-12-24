@@ -6,8 +6,8 @@ use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::plugins::EventKind;
 use ide_plugin::{
-    ActionPerformed, ActionSource, CaretMoved, DocumentChanged, DocumentTextChange, InputMode, ProblemsChangedPathsEvent,
-    WorkbenchEvent,
+    ActionPerformed, ActionSource, CaretMoved, DocumentChanged, DocumentTextChange, InputMode,
+    ProblemsChangedPathsEvent, WorkbenchEvent,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

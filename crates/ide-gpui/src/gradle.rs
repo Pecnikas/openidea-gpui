@@ -1213,6 +1213,8 @@ impl Render for GradlePanel {
         let syncing = self.is_syncing();
         let options = self.options();
         let has_run = self.selected.as_ref().is_some_and(|k| self.config_of(k, cx).is_some());
+        let node = self.selected.as_ref().and_then(|key| self.build_node(key, cx));
+        let plugin_buttons = buildtools::toolbar("gradle", node.as_ref(), &self.backend, cx);
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool, enabled: bool| {
             div()
                 .id(id)
@@ -1229,10 +1231,9 @@ impl Render for GradlePanel {
                 .child(icons::icon(icon, metrics::ICON, cx))
                 .tooltip(theme::tooltip(tip.to_owned()))
         };
-        let sep = || div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(cx.theme().border);
+        let border = cx.theme().border;
+        let sep = || div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(border);
         let output_open = self.output.read(cx).is_open();
-        let node = self.selected.as_ref().and_then(|key| self.build_node(key, cx));
-        let plugin_buttons = buildtools::toolbar("gradle", node.as_ref(), &self.backend, cx);
         let toolbar = div()
             .flex_none()
             .h(px(28.))
@@ -1283,12 +1284,12 @@ impl Render for GradlePanel {
                 button("gradle-collapse", "collapse-all", "Collapse All", false, true)
                     .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
             )
-            .child(button("gradle-output", "toolwindow-build", "Sync Output", output_open, true).on_click(
-                cx.listener(|this, _, _, cx| {
+            .child(button("gradle-output", "toolwindow-build", "Sync Output", output_open, true).on_click(cx.listener(
+                |this, _, _, cx| {
                     this.output.update(cx, |o, cx| o.toggle(cx));
                     cx.notify();
-                }),
-            ))
+                },
+            )))
             .children(plugin_buttons);
         let banner = match &self.sync {
             Sync::Running { message, .. } => Some((message.clone(), false)),

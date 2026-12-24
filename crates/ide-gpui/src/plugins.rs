@@ -28,7 +28,7 @@ use crate::theme::{self, metrics};
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
@@ -958,9 +958,11 @@ impl PluginsPage {
                                 crate::settings::open(this.backend.clone(), Some(&page), window, cx)
                             }))
                     }))
-                    .children((plugin.screenshots > 0).then(|| {
-                        self.screenshots_button(&plugin.id, &plugin.name, screenshots::Source::Installed, cx)
-                    }))
+                    .children(
+                        (plugin.screenshots > 0).then(|| {
+                            self.screenshots_button(&plugin.id, &plugin.name, screenshots::Source::Installed, cx)
+                        }),
+                    )
                     .child(
                         Button::new(SharedString::from(toggle_id.clone()))
                             .debug_selector(move || toggle_id)
@@ -1073,9 +1075,13 @@ impl PluginsPage {
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
                     })),
             )
-            .children(entry.screenshots.as_ref().filter(|s| !s.images.is_empty()).map(|_| {
-                self.screenshots_button(&entry.id, &entry.name, screenshots::Source::Marketplace, cx)
-            }))
+            .children(
+                entry
+                    .screenshots
+                    .as_ref()
+                    .filter(|s| !s.images.is_empty())
+                    .map(|_| self.screenshots_button(&entry.id, &entry.name, screenshots::Source::Marketplace, cx)),
+            )
             .child(
                 Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
@@ -1175,10 +1181,9 @@ impl Render for PluginsPage {
                 Some(Ok(list)) if list.is_empty() => vec![empty("The marketplace lists no plugins")],
                 Some(Ok(_)) => {
                     // An order the user chose holds for the whole list.
-                    let (first, rest): (Vec<_>, Vec<_>) = self
-                        .market_list()
-                        .into_iter()
-                        .partition(|pl| self.sort == MarketSort::Relevance && self.suggested.contains_key(&pl.entry.id));
+                    let (first, rest): (Vec<_>, Vec<_>) = self.market_list().into_iter().partition(|pl| {
+                        self.sort == MarketSort::Relevance && self.suggested.contains_key(&pl.entry.id)
+                    });
                     let heading = |text: &'static str| {
                         let text = crate::locale::text(text);
                         let line = div().px_3().pt_3().pb_1().text_size(metrics::fs_small()).text_color(p.fg_muted);

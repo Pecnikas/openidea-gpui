@@ -379,12 +379,7 @@ impl Workspace {
 
     /// What the action `pluginExecutor.<plugin>.run` or `.debug` starts: the configuration `arg` names, or the selected
     /// one, with the Java agent of that plugin, and whether to debug it. `None` for any other id.
-    pub fn executor_launch(
-        &self,
-        id: &str,
-        arg: Option<&str>,
-        cx: &App,
-    ) -> Option<Result<(RunConfig, bool), String>> {
+    pub fn executor_launch(&self, id: &str, arg: Option<&str>, cx: &App) -> Option<Result<(RunConfig, bool), String>> {
         let (plugin, how) = id.strip_prefix("pluginExecutor.")?.rsplit_once('.')?;
         let debug = match how {
             "run" => false,
@@ -402,10 +397,10 @@ impl Workspace {
             None => run.selected_config(),
         };
         let Some(mut config) = config.cloned() else { return Some(Err("no such run configuration".into())) };
-        if self.backend.is_remote() || config.target.is_some() || !ide_run::java_agent::applies(&config.kind) {
+        if self.backend.is_remote() || config.extras.target.is_some() || !ide_run::java_agent::applies(&config.kind) {
             return Some(Err(format!("{:?} does not start a JVM on this machine", config.name)));
         }
-        config.executor = Some(plugin.to_owned());
+        config.extras.executor = Some(plugin.to_owned());
         Some(Ok((config, debug)))
     }
 

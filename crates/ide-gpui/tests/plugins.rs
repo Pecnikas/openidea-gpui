@@ -444,9 +444,8 @@ fn the_screenshots_of_a_plugin_open_one_at_a_time(cx: &mut TestAppContext) {
     let ws = rig.ws.clone();
     let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let mut manifest = String::from(
-        "id = \"acme.shots\"\nname = \"Shots\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.26\"\n",
-    );
+    let mut manifest =
+        String::from("id = \"acme.shots\"\nname = \"Shots\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.26\"\n");
     for n in ["first", "second"] {
         image::RgbImage::new(8, 4).save(dir.path().join(format!("{n}.png"))).unwrap();
         manifest += &format!("\n[[screenshots]]\npath = \"{n}.png\"\nalt = \"The {n}\"\n");

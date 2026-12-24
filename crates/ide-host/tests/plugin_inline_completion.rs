@@ -73,7 +73,6 @@ fn endpoint(body: &'static str, delay: Arc<AtomicU64>) -> u16 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_servers_and_plugins_variants_are_one_list() {
-    let _providers = crate::common::editor_providers_guard();
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
     std::fs::create_dir(&root).unwrap();

@@ -54,7 +54,6 @@ fn fixture(name: &str) -> PathBuf {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_font_decorations_cross_the_protocol() {
-    let _providers = common::editor_providers_guard();
     let tmp = tempfile::tempdir().unwrap();
     let desktop =
         PluginHost::new(tmp.path().join("desktop/plugins"), Arc::new(|_: Option<&str>, _| {}), Limits::default())

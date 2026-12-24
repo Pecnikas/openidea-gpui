@@ -59,6 +59,8 @@ title = "Decorations: Publish Label Typography"
 [[contributes.commands]]
 id = "fonts-bad"
 title = "Decorations: Publish Invalid Typography"
+
+[[contributes.commands]]
 id = "subscribe-problems-paths"
 title = "Decorations: Subscribe to Problems Paths"
 

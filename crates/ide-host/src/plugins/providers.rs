@@ -1192,7 +1192,6 @@ impl PluginHost {
         }
         None
     }
-
 }
 
 #[cfg(test)]

@@ -743,12 +743,10 @@ impl Render for ConflictsDialog {
             .track_focus(&self.focus)
             .occlude()
             .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.format(window, cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                match event.keystroke.key.as_str() {
-                    "escape" => this.close(cx),
-                    "enter" if this.plugin.is_some() => this.merge_in_plugin(cx),
-                    _ => {}
-                }
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
+                "escape" => this.close(cx),
+                "enter" if this.plugin.is_some() => this.merge_in_plugin(cx),
+                _ => {}
             }))
             .child(
                 div()

@@ -629,9 +629,11 @@ impl Render for Chooser {
                 .justify_between()
                 .child(crate::locale::text("Tab ticks a row, Enter confirms"))
                 // Ticked rows of an earlier search are not on screen.
-                .children(self.paged.as_ref().map(|_| {
-                    crate::locale::message("{count} selected", "count", &ticked.len().to_string())
-                }))
+                .children(
+                    self.paged
+                        .as_ref()
+                        .map(|_| crate::locale::message("{count} selected", "count", &ticked.len().to_string())),
+                )
         });
         let list = div()
             .key_context(if self.ticked.is_some() { "QuickOpen TickList" } else { "QuickOpen" })

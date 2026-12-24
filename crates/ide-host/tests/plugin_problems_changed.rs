@@ -93,7 +93,7 @@ async fn problems_changed_paths_require_events_and_advertise_legacy() {
         PluginHost::new(tmp.path().join("plugins-denied"), Arc::new(|_: Option<&str>, _| {}), limits()).unwrap(),
     );
     host.set_plugin_host(&denied);
-    denied.install_from_dir(&fixture(), &Consent { optional: vec![], signer_change: true }).unwrap();
+    denied.install_from_dir(&fixture(), &Consent { optional: vec![], signer_change: true, package: None }).unwrap();
     let (p, i) = (denied.clone(), inv(&root));
     let err = tokio::task::spawn_blocking(move || p.run_command(ID, "subscribe-problems-paths", None, i))
         .await

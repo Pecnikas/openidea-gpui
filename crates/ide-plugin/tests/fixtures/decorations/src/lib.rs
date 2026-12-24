@@ -4,8 +4,8 @@
 
 use openidea_plugin::{
     ActionableDecoration, CardAction, DecorationColors, DecorationFont, DecorationFontFamily, DecorationFontStyle,
-    DecorationFontWeight, Error, Event, EventKind, FontDecoration, FontInlineLabel, Invocation, MarkdownDecoration,
-    Plugin, Position, Range, StyledDecoration, host, register_plugin,
+    DecorationFontWeight, Error, Event, EventKind, FileDecoration, FontDecoration, FontInlineLabel, Invocation,
+    MarkdownDecoration, Plugin, Position, Range, StyledDecoration, host, register_plugin,
 };
 
 #[derive(Default)]

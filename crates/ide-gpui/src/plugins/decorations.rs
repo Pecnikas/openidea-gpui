@@ -7,6 +7,7 @@ use crate::ctxpop::{self, Row};
 use crate::editor::DocView;
 use crate::lsp::Slot;
 use crate::theme::{self, Palette, metrics};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     EditorState, InlayHint, Rope, RopeExt as _, TextDecoration, TextDecorationCollection,
 };
@@ -430,7 +431,7 @@ impl Marks {
                         let end = if at_end { place.left() } else { place.right() };
                         let x = label_x(place.left()..end, line.width, area.right());
                         let origin = point(x, place.top() + (row_height - height) / 2.);
-                        let bounds = Bounds::new(origin, size(line.width, height));
+                        let bounds = Bounds::new(origin, gpui_kit::size(line.width, height));
                         window.paint_quad(quad(
                             bounds,
                             metrics::control_radius(),
@@ -668,7 +669,7 @@ fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<
             .ghost()
             .xsmall()
             .debug_selector(|| "plugin-card-more".into())
-            .aria_label(name.clone())
+            .accessibility_label(name.clone())
             .child(crate::icons::IconChild("more".into()))
             .on_click(move |e: &ClickEvent, window, cx| {
                 let (plugin, actions) = (plugin.clone(), actions.clone());

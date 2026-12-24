@@ -2548,10 +2548,8 @@ impl Runtime {
             return Err(CallError::missing_export("hover-append-provider"));
         }
         let d = wit_ha::Documentation { language: language.into(), kind: kind.into(), value: value.into() };
-        self.call(invocation, timeout, |e, store| {
-            e.hover_append.as_ref().expect("checked").call_append(store, &d)
-        })
-        .map(|result| result.filter(|value| !value.trim().is_empty() && value.len() <= (16 << 10)))
+        self.call(invocation, timeout, |e, store| e.hover_append.as_ref().expect("checked").call_append(store, &d))
+            .map(|result| result.filter(|value| !value.trim().is_empty() && value.len() <= (16 << 10)))
     }
 
     /// A plain-text title and tooltip for a file's editor tab.
@@ -2580,8 +2578,6 @@ impl Runtime {
                 (title.is_some() || tooltip.is_some()).then_some(crate::EditorTabPresentation { title, tooltip })
             })
         })
-    }
-
     }
 
     pub fn provide_hover(

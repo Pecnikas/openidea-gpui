@@ -95,7 +95,7 @@ async fn libraries_outlive_the_idle_instance_and_leave_with_the_plugin() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_the_grant_or_trust_no_library_is_added() {
     let tmp = tempfile::tempdir().unwrap();
-    let declined = Consent { optional: Vec::new(), signer_change: false };
+    let declined = Consent { optional: Vec::new(), signer_change: false, package: None };
     let (host, plugins, root) = setup(tmp.path(), &declined).await;
     let err = run(&plugins, &root, "set", "").unwrap_err();
     assert!(err.contains("project.structure"), "{err}");

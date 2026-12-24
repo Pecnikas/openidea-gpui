@@ -180,7 +180,7 @@ async fn only_conflicted_files_inside_the_project_are_marked_resolved() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn marking_a_file_resolved_needs_vcs_write() {
-    let f = Fixture::new(Consent { optional: Vec::new(), signer_change: false }, true).await;
+    let f = Fixture::new(Consent { optional: Vec::new(), signer_change: false, package: None }, true).await;
     let error = f.open(&f.root.join("a.txt")).await.unwrap_err();
     assert!(error.message.contains("vcs.write"), "{error:?}");
     assert_eq!(status(&f.root, "a.txt"), "UU a.txt");

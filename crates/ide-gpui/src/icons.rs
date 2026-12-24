@@ -6,7 +6,9 @@
 mod table;
 
 use crate::theme;
-use gpui_kit::{AnyElement, App, AssetSource, Global, IntoElement, Pixels, SharedString, Styled, img, px, svg};
+use gpui_kit::{
+    AnyElement, App, AssetSource, Global, IntoElement, Pixels, RenderOnce, SharedString, Styled, Window, img, px, svg,
+};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
 use std::collections::HashMap;
