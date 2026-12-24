@@ -1528,7 +1528,7 @@ impl Debugger {
         for view in tabs {
             let values = match &stopped_at {
                 Some((path, line)) if view.read(cx).path == *path => {
-                    dbgdata::inline_lines(&view.read(cx).text(cx), *line as usize, &locals)
+                    dbgdata::inline_lines(&view.read(cx).text(cx), *line as usize, dbgdata::dollar_names(path), &locals)
                 }
                 _ => Vec::new(),
             };

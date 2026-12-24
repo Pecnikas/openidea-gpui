@@ -134,42 +134,147 @@ pub fn one_line(value: &str, max: usize) -> String {
     }
 }
 
-/// Identifiers of a line of code, outside string literals, once each.
-fn identifiers(line: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut quote = None;
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut Vec<String>| {
-        if !word.is_empty() && !word.starts_with(|c: char| c.is_ascii_digit()) && !out.contains(word) {
-            out.push(word.clone());
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Adds the identifiers of `code`, once each; without `members`, `name` of `user.name` is left out.
+fn add_names(code: &[char], members: bool, out: &mut Vec<String>) {
+    let mut i = 0;
+    while i < code.len() {
+        if !is_name(code[i]) {
+            i += 1;
+            continue;
         }
-        word.clear();
-    };
-    let mut escaped = false;
-    for c in line.chars() {
-        if let Some(q) = quote {
-            match (escaped, c) {
-                (true, _) => escaped = false,
-                (false, '\\') => escaped = true,
-                (false, c) if c == q => quote = None,
-                _ => {}
-            }
-        } else if matches!(c, '"' | '\'' | '`') {
-            flush(&mut word, &mut out);
-            quote = Some(c);
-        } else if c.is_alphanumeric() || c == '_' || c == '$' {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut out);
+        let end = code[i..].iter().position(|c| !is_name(*c)).map_or(code.len(), |n| i + n);
+        let word: String = code[i..end].iter().collect();
+        let member = i > 0 && code[i - 1] == '.' && !(i > 1 && code[i - 2] == '.');
+        if !code[i].is_numeric() && (members || !member) && !out.contains(&word) {
+            out.push(word);
+        }
+        i = end;
+    }
+}
+
+/// The brace that closes the one at `open`.
+fn hole_end(line: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    (open..line.len()).find(|&i| {
+        match line[i] {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    })
+}
+
+/// Where the literal that the quote at `at` opens ends; `None` for the quote of `don't`, `&'static` or `1'000`.
+fn literal_end(line: &[char], at: usize) -> Option<usize> {
+    let quote = line[at];
+    if quote == '\'' {
+        let word = line[..at].iter().rev().take_while(|c| is_name(**c)).count();
+        // `f'…'`, `rb'…'`: a string's prefix.
+        let prefix = word <= 2 && line[at - word..at].iter().all(|c| "bBfFrRuULcS".contains(*c));
+        if (word > 0 && !prefix) || (word == 0 && at > 0 && matches!(line[at - 1], '&' | '<')) {
+            return None;
         }
     }
-    flush(&mut word, &mut out);
+    let mut i = at + 1;
+    while i < line.len() {
+        match line[i] {
+            '\\' => i += 1,
+            // A quote in embedded code (`"#{all["k"]}"`) does not end the literal.
+            '$' | '#' if quote != '\'' && line.get(i + 1) == Some(&'{') => i = hole_end(line, i + 1).unwrap_or(i),
+            c if c == quote => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Adds the variables embedded in the literal between the quotes at `start` and `end`: `${name}`, `#{name}`, the
+/// `{name}` of `f"…"` and `$"…"`, and with `dollar` also `$name`.
+fn add_embedded(line: &[char], start: usize, end: usize, dollar: bool, out: &mut Vec<String>) {
+    let braces = line[..start].iter().rev().take(2).take_while(|c| "fFrR$@".contains(**c)).any(|c| "fF$".contains(*c));
+    // Single quotes interpolate only in Kotlin's and Python's own ways.
+    let double = line[start] != '\'';
+    let mut i = start + 1;
+    while i < end {
+        let next = line.get(i + 1).copied().filter(|_| i + 1 < end);
+        match (line[i], next) {
+            ('\\', _) => i += 2,
+            ('{', Some('{')) if braces => i += 2,
+            ('$' | '#', Some('{')) if double && !braces => i = add_hole(line, i + 1, end, false, out),
+            ('{', _) if braces => i = add_hole(line, i, end, true, out),
+            ('$', Some(c)) if double && dollar && is_name(c) => {
+                let stop = (i + 1..end).find(|&k| !is_name(line[k]) || line[k] == '$').unwrap_or(end);
+                add_names(&line[i + 1..stop], true, out);
+                i = stop.max(i + 1);
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+/// Adds the variables of the `{…}` at `open`, up to a format (`{total:c}`) when it can have one; returns its end.
+fn add_hole(line: &[char], open: usize, end: usize, format: bool, out: &mut Vec<String>) -> usize {
+    let (mut depth, mut code_end) = (0, None);
+    for i in open..end {
+        match line[i] {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ':' | '!' if format && depth == 1 => {
+                code_end.get_or_insert(i);
+            }
+            _ => {}
+        }
+        if depth == 0 {
+            add_code(&line[open + 1..code_end.unwrap_or(i)], false, false, out);
+            return i + 1;
+        }
+    }
+    end
+}
+
+/// Adds the identifiers of `line` outside string literals and the variables embedded in them.
+fn add_code(line: &[char], members: bool, dollar: bool, out: &mut Vec<String>) {
+    let (mut from, mut i) = (0, 0);
+    while i < line.len() {
+        if matches!(line[i], '"' | '\'' | '`')
+            && let Some(end) = literal_end(line, i)
+        {
+            // A string's prefix (`f"…"`) is no name.
+            let prefix = line[from..i].iter().rev().take_while(|c| is_name(**c)).count();
+            let stop = if prefix <= 2 { i - prefix } else { i };
+            add_names(&line[from..stop], members, out);
+            add_embedded(line, i, end, dollar, out);
+            i = end;
+            from = end + 1;
+        }
+        i += 1;
+    }
+    add_names(&line[from.min(line.len())..], members, out);
+}
+
+/// Identifiers of a line of code, once each.
+fn identifiers(line: &str, dollar: bool) -> Vec<String> {
+    let line: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    add_code(&line, true, dollar, &mut out);
     out
 }
 
+/// Whether strings of the file at `path` embed variables as `$name`.
+pub fn dollar_names(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    matches!(ext, "kt" | "kts" | "dart" | "php" | "groovy" | "gradle" | "sh" | "bash" | "zsh")
+}
+
 /// The text after the end of a line of code: `name: value` of up to four known locals (`inlineValuesFor`).
-pub fn inline_values(line: &str, locals: &[(String, String)]) -> Option<String> {
-    let parts: Vec<String> = identifiers(line)
+pub fn inline_values(line: &str, dollar: bool, locals: &[(String, String)]) -> Option<String> {
+    let parts: Vec<String> = identifiers(line, dollar)
         .iter()
         .filter_map(|id| locals.iter().find(|(n, _)| n == id))
         .take(INLINE_PER_LINE)
@@ -179,12 +284,12 @@ pub fn inline_values(line: &str, locals: &[(String, String)]) -> Option<String> 
 }
 
 /// The inline values of the 60 lines up to and including the execution line `at` (0-based) of `text`.
-pub fn inline_lines(text: &str, at: usize, locals: &[(String, String)]) -> Vec<(u32, String)> {
+pub fn inline_lines(text: &str, at: usize, dollar: bool, locals: &[(String, String)]) -> Vec<(u32, String)> {
     text.split('\n')
         .enumerate()
         .take(at + 1)
         .skip(at.saturating_sub(INLINE_SPAN))
-        .filter_map(|(i, line)| Some((i as u32, inline_values(line, locals)?)))
+        .filter_map(|(i, line)| Some((i as u32, inline_values(line, dollar, locals)?)))
         .collect()
 }
 
@@ -482,13 +587,13 @@ mod tests {
     fn inline_values_follow_the_web_limits() {
         let locals: Vec<(String, String)> =
             ["a", "b", "c", "d", "e"].iter().map(|n| ((*n).to_owned(), format!("{n}\nv"))).collect();
-        assert_eq!(inline_values("let x = a + b;", &locals).as_deref(), Some("  a: a v  b: b v"));
-        assert_eq!(inline_values("f(a, b, c, d, e)", &locals).unwrap().matches(": ").count(), 4);
-        assert_eq!(inline_values("print(\"a b\")", &locals), None);
+        assert_eq!(inline_values("let x = a + b;", false, &locals).as_deref(), Some("  a: a v  b: b v"));
+        assert_eq!(inline_values("f(a, b, c, d, e)", false, &locals).unwrap().matches(": ").count(), 4);
+        assert_eq!(inline_values("print(\"a b\")", false, &locals), None);
         let long = [("n".to_owned(), "x".repeat(60))];
-        assert_eq!(inline_values("n", &long).unwrap().chars().count(), 2 + 3 + 40);
+        assert_eq!(inline_values("n", false, &long).unwrap().chars().count(), 2 + 3 + 40);
         let text = "a\nb\nc\nd";
-        assert_eq!(inline_lines(text, 2, &locals).iter().map(|l| l.0).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(inline_lines(text, 2, false, &locals).iter().map(|l| l.0).collect::<Vec<_>>(), [0, 1, 2]);
     }
 
     #[test]
