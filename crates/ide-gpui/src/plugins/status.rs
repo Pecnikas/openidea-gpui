@@ -40,7 +40,7 @@ impl Items {
 impl StatusBar {
     /// Reads the items again: the declared ones, with what running code set for them or added.
     pub(crate) fn refresh_plugin_items(&mut self, cx: &mut Context<Self>) {
-        let mut list: Vec<Item> = ui::declarations(ide_host::plugins::ui_points::STATUS_BAR, cx)
+        let mut list: Vec<Item> = ui::declarations(ide_host::plugins::ui_points::STATUS_BAR, &self.backend.window, cx)
             .into_iter()
             .map(|c| {
                 let text = |key: &str| c.decl[key].as_str().map(str::to_owned);
@@ -60,6 +60,7 @@ impl StatusBar {
             })
             .collect();
         let mut running = self.backend.plugins().map(|h| h.status_snapshot(&self.backend.window)).unwrap_or_default();
+        running.retain(|s| ui::runs(&s.plugin_id, &self.backend.window, cx));
         running.sort_by_key(|s| s.window);
         for s in running {
             match list.iter_mut().find(|i| i.plugin == s.plugin_id && i.id == s.id) {

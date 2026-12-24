@@ -161,6 +161,11 @@ pub fn icon_tinted(name: &str, size: Pixels, tint: Option<gpui_kit::Hsla>, cx: &
     }
 }
 
+/// The file of the icon `name`, for what paints icons by path.
+pub fn path(name: &str) -> Option<String> {
+    base(name).map(|b| file(b, ""))
+}
+
 /// Whether `name` is an icon of the table.
 pub fn known(name: &str) -> bool {
     base(name).is_some()

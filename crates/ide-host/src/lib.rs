@@ -110,7 +110,7 @@ pub struct Host {
     pub(crate) subversion: Option<bool>,
     pub(crate) mcp_executable: Arc<RwLock<Option<PathBuf>>>,
     pub mcp: mcp::McpService,
-    plugin_host: RwLock<std::sync::Weak<plugins::PluginHost>>,
+    plugin_host: Arc<RwLock<std::sync::Weak<plugins::PluginHost>>>,
     /// Every `Diagnostics` event the host ever emitted, per file and producer:
     /// the snapshot plugins read (`problems`), independent of windows and reports.
     pub diagnostics: Arc<diagnostics_store::DiagnosticsStore>,
@@ -312,7 +312,7 @@ impl Host {
         let automations = automations::AutomationService::new(&data_dir, boot_override);
         let host = Self {
             remote_link: None,
-            plugin_host: RwLock::default(),
+            plugin_host: Arc::default(),
             local_desktop: false,
             instance: uuid::Uuid::new_v4().to_string(),
             local_database_tunnels: false,

@@ -54,6 +54,8 @@ pub enum MarkKind {
     },
     /// The line calls the method it is in.
     Recursive,
+    /// A plugin's line marker.
+    Plugin(Arc<crate::plugins::markers::PluginMark>),
     /// A colour of the line, with the declaration of the variable that gives it.
     Color(Hsla, Option<(PathBuf, Pos)>),
 }
@@ -79,6 +81,7 @@ pub struct Marks {
     endpoints: RefCell<Vec<Mark>>,
     recursive: RefCell<Vec<Mark>>,
     colors: RefCell<Vec<Mark>>,
+    plugins: RefCell<Vec<Mark>>,
     /// Where the stub markers' counterpart was looked for: a change there refreshes them.
     stub_candidates: RefCell<Vec<PathBuf>>,
     /// The answer of `most_per_row`; cleared whenever a list changes.
@@ -140,6 +143,7 @@ impl Marks {
         Self::in_rows(&self.endpoints, &rows, &mut f);
         Self::in_rows(&self.recursive, &rows, &mut f);
         Self::in_rows(&self.colors, &rows, &mut f);
+        Self::in_rows(&self.plugins, &rows, &mut f);
     }
 
     /// The most icons any row holds.
@@ -155,6 +159,7 @@ impl Marks {
                 &self.endpoints,
                 &self.recursive,
                 &self.colors,
+                &self.plugins,
             ] {
                 for m in list.borrow().iter() {
                     *rows.entry(m.row as usize).or_default() += 1;
@@ -171,6 +176,20 @@ impl Marks {
         let mut found = Vec::new();
         self.for_rows(row as usize..row as usize + 1, |m| found.push(m.clone()));
         found.into_iter().nth(n)
+    }
+
+    /// The plugins' line markers.
+    pub fn plugins(&self) -> Vec<Mark> {
+        self.plugins.borrow().clone()
+    }
+
+    pub fn plugins_empty(&self) -> bool {
+        self.plugins.borrow().is_empty()
+    }
+
+    pub(crate) fn set_plugins(&self, marks: Vec<Mark>) {
+        self.most.take();
+        *self.plugins.borrow_mut() = marks;
     }
 
     /// The request mappings and the rows they stand at now.
@@ -194,6 +213,7 @@ impl Marks {
             &self.endpoints,
             &self.recursive,
             &self.colors,
+            &self.plugins,
         ] {
             list.borrow_mut().retain_mut(|m| {
                 let (row, kept) = outline::map_row(m.row, e);
@@ -256,11 +276,11 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 12],
+    tasks: [Option<Task<()>>; 15],
 }
 
 #[derive(Clone, Copy)]
-enum Slot {
+pub(crate) enum Slot {
     Changes,
     Outline,
     Occurrences,
@@ -273,6 +293,9 @@ enum Slot {
     Recursive,
     Colors,
     ServerColors,
+    Plugins,
+    Indexed,
+    Indexing,
 }
 
 impl Decor {
@@ -322,7 +345,7 @@ impl Decor {
         }
     }
 
-    fn put(&mut self, slot: Slot, task: Task<()>) {
+    pub(crate) fn put(&mut self, slot: Slot, task: Task<()>) {
         self.tasks[slot as usize] = Some(task);
     }
 
@@ -443,12 +466,14 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     colors_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::plugins::markers::open(view, cx);
     crate::cppcode::open(view, cx);
 }
 
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
     use crate::backend::BackendEvent;
     use ide_core::IdeEvent;
+    crate::plugins::markers::on_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
@@ -508,6 +533,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     colors_later(view, RUN_AFTER_EDIT, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::plugins::markers::edited(view, cx);
     crate::cppcode::edited(view, cx);
 }
 
@@ -1557,6 +1583,18 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
         }
         MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
         MarkKind::Recursive => {}
+        MarkKind::Plugin(mark) => {
+            let mut places = mark.places();
+            match places.len() {
+                // It says something and leads nowhere.
+                0 => {}
+                1 => {
+                    let (_, path, at) = places.remove(0);
+                    view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx));
+                }
+                _ => view.intel.clone().update(cx, |i, cx| i.pick("Related targets", places, cx)),
+            }
+        }
         MarkKind::Color(_, None) => {}
         MarkKind::Color(_, Some((path, at))) => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),
         MarkKind::Stub { path, at, .. } => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),
