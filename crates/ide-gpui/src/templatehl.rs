@@ -89,8 +89,13 @@ impl<'a> Lexer<'a> {
 
     /// `open` code `close` at `start`: the delimiters and the code between them. Returns where it ends.
     fn tag(&mut self, start: usize, open: usize, close: &str, code: &Code) -> usize {
-        let (body_end, closed) = self.close_code(start + open, close);
-        let end = if closed { body_end + close.len() } else { body_end };
+        let body_end = self.close_code(start + open, close).0;
+        self.tag_to(start, open, body_end, close.len(), code)
+    }
+
+    /// As [`Self::tag`] with the place of the closing delimiter known: the end of the text when there is none.
+    fn tag_to(&mut self, start: usize, open: usize, body_end: usize, close: usize, code: &Code) -> usize {
+        let end = (body_end + close).min(self.text.len());
         self.region(start..end);
         self.token(start..start + open, "punctuation.special");
         self.code(start + open..body_end, code);
@@ -576,12 +581,54 @@ fn twig(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
         let open = 2 + usize::from(matches!(text.as_bytes().get(start + 2), Some(b'-' | b'~')));
         at = match text.as_bytes().get(start + 1) {
             Some(b'#') => lexer.comment(start, 2, "#}"),
-            Some(b'{') => lexer.tag(start, open, "}}", &TWIG),
-            Some(b'%') => lexer.tag(start, open, "%}", &TWIG),
+            Some(b'{') => {
+                let body_end =
+                    twig_close(text, start + open, "}}").unwrap_or_else(|| lexer.close_code(start + open, "}}").0);
+                lexer.tag_to(start, open, body_end, 2, &TWIG)
+            }
+            Some(b'%') => {
+                let body_end =
+                    twig_close(text, start + open, "%}").unwrap_or_else(|| lexer.close_code(start + open, "%}").0);
+                let end = lexer.tag_to(start, open, body_end, 2, &TWIG);
+                // The text up to the closing tag is printed as it is written.
+                let raw = text[start + open..body_end].trim_matches(|c: char| c.is_whitespace() || "-~".contains(c));
+                if raw == "verbatim" { twig_verbatim_end(text, end) } else { end }
+            }
             _ => start + 1,
         };
     }
     lexer.finish()
+}
+
+/// Where the delimiter `close` of a Twig tag stands; not in a string, nor within brackets: `{{ {a: {b: 1}} }}`.
+fn twig_close(text: &str, from: usize, close: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let (mut i, mut depth) = (from, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            _ if depth == 0 && bytes[i..].starts_with(close.as_bytes()) => return Some(i),
+            b'"' | b'\'' => {
+                i = string_end(bytes, i);
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where the `{% endverbatim %}` after `from` starts.
+fn twig_verbatim_end(text: &str, from: usize) -> usize {
+    text[from..]
+        .match_indices("{%")
+        .find(|(at, _)| {
+            let tag = text[from + at + 2..].trim_start_matches(['-', '~']).trim_start();
+            tag.strip_prefix("endverbatim").is_some_and(|rest| ident_len(rest.as_bytes()) == 0)
+        })
+        .map_or(text.len(), |(at, _)| from + at)
 }
 
 /// Blade's directives; other `@words` (an e-mail address, Alpine's `@click`) are HTML.
@@ -889,6 +936,23 @@ mod tests {
         let (masked, ..) = twig(text);
         assert!(masked.starts_with("<p>                    "), "{masked:?}");
         assert!(masked.contains("</p>") && masked.contains('é') && !masked.contains("endif"));
+    }
+
+    #[test]
+    fn a_twig_tag_ends_after_its_brackets_and_verbatim_text_is_plain() {
+        let tokens = named(twig, "{{ include('a', {b: {c: 1}}) }}<b>{% set x = {y: {z: 2}} %} {{ last }}");
+        for (t, n) in [("c", "variable"), ("1", "number"), ("set", "keyword"), ("2", "number"), ("last", "variable")] {
+            has(&tokens, t, n);
+        }
+        let (masked, ..) = twig("{{ {b: {c: 1}} }}<b>x</b>");
+        assert_eq!(masked.trim_start(), "<b>x</b>");
+        let raw = "{% verbatim %}{{ raw }}{% endverbatim %} {{ after }}";
+        let tokens = named(twig, raw);
+        assert!(!tokens.iter().any(|(t, _)| t == "raw") && twig(raw).0.contains("{{ raw }}"), "{tokens:?}");
+        has(&tokens, "endverbatim", "keyword");
+        has(&tokens, "after", "variable");
+        // An open bracket does not take the rest of the file.
+        has(&named(twig, "{{ f( }}<b>{{ next }}"), "next", "variable");
     }
 
     #[test]
