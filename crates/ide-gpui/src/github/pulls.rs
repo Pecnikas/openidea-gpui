@@ -1058,7 +1058,11 @@ impl PullRequestsPanel {
                     .gap_1()
                     .text_color(p.fg_muted)
                     .child(badge(state.to_owned(), p))
-                    .child(format!("{} wants to merge {} into {}", s.author, s.head_ref, s.base_ref))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(format!("{} wants to merge {} into {}", s.author, s.head_ref, s.base_ref)),
+                    )
                     .children(s.labels.iter().map(|l| badge(l.name.clone(), p))),
             )
             .child(actions)
