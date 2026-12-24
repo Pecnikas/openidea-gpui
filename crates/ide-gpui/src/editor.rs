@@ -322,6 +322,7 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -532,6 +533,10 @@ impl DocView {
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
+        if provider.is_some() && crate::jsintent::applies(&language) {
+            let intentions = crate::jsintent::Intentions { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
@@ -716,6 +721,7 @@ impl DocView {
             fields: None,
             blame,
             plugin_marks,
+            tab_title: Default::default(),
             marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
@@ -980,6 +986,15 @@ impl DocView {
         self.plugin_marks.ranges()
     }
 
+    /// The labels plugins put over the text, as they were painted last.
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+        self.plugin_marks.drawn_labels()
+    }
+
+    fn plugin_labels(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.plugin_marks.has_labels().then(|| self.plugin_marks.paint_labels(&self.state, cx))
+    }
+
     /// The byte ranges plugins coloured from the syntax tree.
     pub fn plugin_coloured(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         self.plugin_marks.coloured(cx)
@@ -1170,7 +1185,7 @@ impl DocView {
                     if let Some(card) = this.sig.as_mut() {
                         card.busy = false;
                     }
-                    this.say(Level::Error, e.to_string(), cx)
+                    this.say(Level::Error, crate::hints::failure(e.as_ref()).message, cx)
                 })
                 .ok();
             }
@@ -1351,38 +1366,26 @@ impl DocView {
 
     /// Safe Delete: asks, looks for usages outside the declaration, deletes its lines or lists what still uses it.
     fn safe_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use ide_core::SymbolKind::*;
         let cannot = |this: &Self, why: &str, cx: &mut Context<Self>| {
             this.say(Level::Info, format!("Cannot perform refactoring. {why}"), cx)
         };
         if self.read_only {
             return cannot(self, "The file is read-only", cx);
         }
-        let row = self.state.read(cx).text().offset_to_point(self.state.read(cx).cursor()).row as u32;
+        let caret = lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor());
         let outline = &self.decor.outline;
-        let found = (0..outline.len())
-            .map(|i| outline.node(i))
-            .rfind(|n| {
-                n.at.0 == row
-                    && matches!(
-                        n.kind,
-                        Class
-                            | Interface
-                            | Struct
-                            | Enum
-                            | Trait
-                            | Function
-                            | Method
-                            | Constructor
-                            | Field
-                            | Property
-                            | Constant
-                    )
-            })
-            .map(|n| (n.name.clone(), n.kind, n.start, n.end, Pos::new(n.at.0, n.at.1)));
-        let Some((name, kind, start, end, at)) = found else {
+        let Some(found) = outline.deletable((caret.line, caret.col)) else {
             return cannot(self, "Caret should be positioned at the name of the element to be refactored", cx);
         };
+        let n = outline.node(found);
+        let (name, kind, start, end, at) = (n.name.clone(), n.kind, n.start, n.end, Pos::new(n.at.0, n.at.1));
+        if outline.shares_row(found) {
+            let text = crate::locale::messages(
+                "Cannot perform refactoring. '{name}' shares its line with other code",
+                &[("name", &name)],
+            );
+            return self.say(Level::Info, text, cx);
+        }
         let (view, kind) = (cx.entity(), format!("{kind:?}").to_lowercase());
         let prompt = Prompt {
             title: "Safe Delete".into(),
@@ -2194,6 +2197,11 @@ impl DocView {
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }
 
+    /// What its tab is called: as a plugin names it, else the file's name.
+    pub fn tab_name(&self) -> String {
+        self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
+    }
+
     /// Unsaved work: what the backend holds unsaved, what has not reached it yet, and recovered text of a file that no
     /// longer exists (even empty text).
     pub fn is_dirty(&self) -> bool {
@@ -2763,6 +2771,11 @@ impl DocView {
                     let end = edit.new_end_byte;
                     let behind = taken.behind.into_iter().map(|(r, text)| (end + r.start..end + r.end, text)).collect();
                     self.add_edits(taken.edits, edit.start_byte, behind, after, window, cx);
+                    self.state.update(cx, |s, _| {
+                        if s.text() != after {
+                            s.join_history_steps();
+                        }
+                    });
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
@@ -3102,22 +3115,11 @@ impl DocView {
 
     /// The code action list of alt-enter with the actions of `only` alone (Generate, Refactor items of the text menu).
     fn actions_only(&mut self, only: Only, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(provider) = self.provider.clone() else { return };
-        provider.only.set(Some(only));
         let handle = self.state.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        window.dispatch_action(ToggleCodeActions.boxed_clone(), cx);
-        // The list reads it when the action runs; an action that never reaches the provider must not leave it for the next alt-enter.
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-            if provider.only.get() == Some(only) {
-                provider.only.set(None);
-            }
-        })
-        .detach();
+        self.list_actions(Some(only), window, cx);
     }
 
-    /// Generate may still wait for its list: the filter it left is not for the quick fixes.
     fn all_actions(&self) {
         if let Some(provider) = &self.provider {
             provider.only.set(None);
@@ -3126,26 +3128,59 @@ impl DocView {
 
     /// The list alt-enter shows, without going through the focus: the kit's handler is crate-private.
     pub(crate) fn show_quick_fixes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.all_actions();
+        self.list_actions(None, window, cx);
+    }
+
+    fn list_actions(&mut self, only: Option<Only>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(provider) = &self.provider {
+            provider.only.set(only);
+        }
         let state = self.state.clone();
         state.update(cx, reveal_caret);
         state.update(cx, |s, cx| s.clear_hover_state(cx));
-        let range = state.read(cx).selected_range();
-        let providers = state.read(cx).lsp().code_action_providers.clone();
-        let tasks: Vec<_> =
-            providers.iter().map(|p| (p.id(), p.code_actions(state.clone(), range.clone(), window, cx))).collect();
-        cx.spawn(async move |_, cx| {
-            let mut items = Vec::new();
-            for (provider_id, task) in tasks {
-                let actions = task.await.unwrap_or_default();
-                items.extend(actions.into_iter().map(|action| gpui_kit::component::input::CodeActionItem {
-                    provider_id: provider_id.clone(),
-                    action,
-                }));
+        let this = cx.weak_entity();
+        // The providers read this tab, which is free once its update is over.
+        window.defer(cx, move |window, cx| {
+            let range = state.read(cx).selected_range();
+            let providers = state.read(cx).lsp().code_action_providers.clone();
+            let tasks: Vec<_> =
+                providers.iter().map(|p| (p.id(), p.code_actions(state.clone(), range.clone(), window, cx))).collect();
+            cx.spawn(async move |cx| {
+                let (mut items, mut failed) = (Vec::new(), None);
+                for (provider_id, task) in tasks {
+                    let actions = task.await.unwrap_or_else(|e| {
+                        failed.get_or_insert(hints::failure(e.as_ref()));
+                        Vec::new()
+                    });
+                    items.extend(actions.into_iter().map(|action| gpui_kit::component::input::CodeActionItem {
+                        provider_id: provider_id.clone(),
+                        action,
+                    }));
+                }
+                // Alt+Enter with nothing to show stays quiet; what the user asked for by name does not.
+                if let Some(only) = only.filter(|_| items.is_empty()) {
+                    this.update(cx, |this, cx| this.no_actions(only, failed, cx)).ok();
+                }
+                state.update(cx, |s, cx| s.present_code_actions(items, cx));
+            })
+            .detach();
+        });
+    }
+
+    fn no_actions(&self, only: Only, failed: Option<ide_core::IdeError>, cx: &mut Context<Self>) {
+        match failed {
+            Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+            Some(e) => self.say(Level::Warning, e.message, cx),
+            None => {
+                let refusal = self.provider.as_ref().and_then(|p| p.refusal.take());
+                let reason = refusal.unwrap_or_else(|| only.missing());
+                let text = match only {
+                    Only::Generate => reason,
+                    _ => crate::locale::messages("Cannot perform refactoring. {reason}", &[("reason", &reason)]),
+                };
+                self.say(Level::Info, text, cx)
             }
-            state.update(cx, |s, cx| s.present_code_actions(items, cx));
-        })
-        .detach();
+        }
     }
 
     /// alt-shift-enter: the first fix of the list alt-enter shows (quick fixes first, preferred first), without the list.
@@ -3236,12 +3271,15 @@ impl DocView {
         while to > from && text[..to].ends_with(char::is_whitespace) {
             to -= text[..to].chars().next_back().map_or(1, char::len_utf8);
         }
-        let selection = text[from..to].to_owned();
         let last_end = line_end(to);
         let lines = !selected || (from == first + indent.len() && text[to..last_end].trim().is_empty());
+        if lines && self.language == "ruby" {
+            to = Some(t::heredocs_end(&text, last_end)).filter(|end| *end > last_end).unwrap_or(to);
+        }
+        let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let entries = t::surround_entries(&user, &self.language, lines, inline, templates_only);
+        let entries = t::surround_entries(&user, &self.language, lines, inline, !indent.is_empty(), templates_only);
         if entries.is_empty() {
             return;
         }
@@ -3278,7 +3316,14 @@ impl DocView {
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
         let before = lsp::text_before(&text, pop.range.start);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code: true, unit: &unit };
+        let site = t::Site {
+            before: &before,
+            language: &self.language,
+            path: &path,
+            in_code: true,
+            unit: &unit,
+            go_return: None,
+        };
         let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
         provider.extras.expect(pop.range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
@@ -3309,7 +3354,8 @@ impl DocView {
         let unit = self.indent.unit();
         let path = self.path.to_string_lossy().into_owned();
         let user = t::User::load(&self.backend.dirs.config);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit };
+        let site =
+            t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit, go_return: None };
         let Some(row) = t::tab_row(&site, &user) else { return false };
         if !row.postfix {
             self.apply_row(&row, range.start, window, cx);
@@ -3324,7 +3370,12 @@ impl DocView {
         let task = provider.ask(&provider.action, len, cx, move |host, w, _, doc| async move {
             ide_host::ops::doc::doc_selection_ranges(&host, &w, doc, offset).await
         });
-        let done = move |this: &mut Self, ranges: Vec<ide_core::Range>, window: &mut Window, cx: &mut Context<Self>| {
+        let go_return = lsp::go_return(&self.backend, &self.language, &text, range.start, cx);
+        let done = move |this: &mut Self,
+                         ranges: Vec<ide_core::Range>,
+                         go_return: Option<String>,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
             // A tab switch invalidates the key even if focus has yet to move or has already returned.
             if this.away != away || !this.focused(window, cx) {
                 return;
@@ -3343,7 +3394,14 @@ impl DocView {
                 .collect();
             let path = this.path.to_string_lossy().into_owned();
             let user = t::User::load(&this.backend.dirs.config);
-            let site = t::Site { before: &before, language: &language, path: &path, in_code: true, unit: &unit };
+            let site = t::Site {
+                before: &before,
+                language: &language,
+                path: &path,
+                in_code: true,
+                unit: &unit,
+                go_return: go_return.as_deref(),
+            };
             let mut rows = t::tab_postfix(&site, &user, &spans);
             match rows.len() {
                 0 => this.plain_tab(window, cx),
@@ -3379,7 +3437,8 @@ impl DocView {
         cx.spawn_in(window, async move |this, cx| {
             // Restricted mode refuses the host call: the innermost expression still expands.
             let ranges = task.await.unwrap_or_default();
-            this.update_in(cx, |this, window, cx| done(this, ranges, window, cx)).ok();
+            let go_return = go_return.await;
+            this.update_in(cx, |this, window, cx| done(this, ranges, go_return, window, cx)).ok();
         })
         .detach();
         true
@@ -3671,6 +3730,12 @@ impl DocView {
     pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
         self.refactor =
             Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: true, touched: true });
+    }
+
+    /// Refactoring `id` moved this file here, or its undo moved it back: the host takes that back or repeats it.
+    fn remember_refactoring(&mut self, id: u32, undone: bool, cx: &mut Context<Self>) {
+        self.refactor =
+            Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone, file_move: false, touched: false });
     }
 
     /// The text is still what a refactoring left, so the next undo goes to the host.
@@ -4375,7 +4440,7 @@ impl Render for DocView {
                 }
             }))
             .on_action(cx.listener(|this, _: &RefactorSignature, w, cx| {
-                if matches!(this.language.as_str(), "java" | "kotlin" | "python") {
+                if matches!(this.language.as_str(), "java" | "kotlin" | "python" | "go") {
                     this.start_signature(w, cx)
                 } else {
                     this.actions_only(Only::Signature, w, cx)
@@ -4472,9 +4537,10 @@ impl Render for DocView {
                     if this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(action.clone()), w, cx)) {
                         cx.stop_propagation();
                     }
-                } else if crate::smartkeys::enter(this, w, cx)
-                    || crate::doccomment::enter(this, w, cx)
-                    || crate::goblocks::enter(this, w, cx)
+                } else if !this.state.read(cx).code_action_menu_state().open
+                    && (crate::smartkeys::enter(this, w, cx)
+                        || crate::doccomment::enter(this, w, cx)
+                        || crate::goblocks::enter(this, w, cx))
                 {
                     cx.stop_propagation();
                 }
@@ -4552,8 +4618,8 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.sig.as_ref().is_some_and(|c| c.python || c.go) {
-                        this.close_python_card(window, cx);
+                    if this.has_card() {
+                        this.close_card(window, cx);
                         cx.stop_propagation();
                     }
                     if this.moving.is_some() {
@@ -4626,6 +4692,7 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
+                                .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
                                 .children(quick_doc)
@@ -4638,6 +4705,7 @@ impl Render for DocView {
                                 .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
+                                .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),
@@ -5236,6 +5304,15 @@ enum OpenMode {
     Restore,
 }
 
+/// A tab whose file a refactoring moves.
+struct MovedTab {
+    from: PathBuf,
+    to: PathBuf,
+    pos: Pos,
+    group: usize,
+    mode: OpenMode,
+}
+
 pub struct EditorArea {
     menu: Option<Pop>,
     menu_focus: FocusHandle,
@@ -5291,6 +5368,12 @@ pub struct EditorArea {
     want_preview: Option<PathBuf>,
     /// A file move of the Project tree and where it put a file whose tab opens again there.
     file_move: Option<(u32, PathBuf)>,
+    /// The files the last refactoring that moved any moved: its undo and redo take their tabs along.
+    moves: (u32, Vec<ide_core::FileMove>),
+    /// The tabs an undo or redo on its way moves, asked before the watcher closes them.
+    moving: Vec<MovedTab>,
+    /// The files whose tab opens again after refactoring `id` moved them, and whether it was undone.
+    moved: HashMap<PathBuf, (u32, bool)>,
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
 }
@@ -5381,6 +5464,9 @@ impl EditorArea {
             preview: None,
             want_preview: None,
             file_move: None,
+            moves: Default::default(),
+            moving: Vec::new(),
+            moved: HashMap::new(),
             closed: Vec::new(),
         }
     }
@@ -6413,6 +6499,9 @@ impl EditorArea {
                                 if let Some((id, _)) = this.file_move.take_if(|(_, p)| *p == path) {
                                     view.update(cx, |v, cx| v.remember_file_move(id, cx));
                                 }
+                                if let Some((id, undone)) = this.moved.remove(&path) {
+                                    view.update(cx, |v, cx| v.remember_refactoring(id, undone, cx));
+                                }
                                 view.update(cx, |v, _| {
                                     v.root = this.root.clone();
                                     if mode == OpenMode::Behind {
@@ -6572,6 +6661,7 @@ impl EditorArea {
             DocEvent::Refactoring { id, redo, file_move: false } => {
                 let (id, redo) = (*id, *redo);
                 self.pause_for(id, false, cx);
+                self.moving = if self.moves.0 == id { self.moved_tabs(!redo, window, cx) } else { Vec::new() };
                 view.read(cx).backend.call_ordered(move |host, w| async move {
                     let result = if redo {
                         ops::lsp::redo_workspace_edit(&host, &w, id).await
@@ -6824,6 +6914,75 @@ impl EditorArea {
             }
         }
         self.file_move = reopened.map(|path| (id, path));
+    }
+
+    /// The tabs of files a refactoring moved, or its undo or redo, open again where the files are now.
+    pub fn refactoring_event(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, moves, .. }) if !moves.is_empty() => {
+                self.moves = (*id, moves.clone());
+                let tabs = self.moved_tabs(false, window, cx);
+                self.follow_moves(*id, false, tabs, window, cx);
+            }
+            BackendEvent::Refactored { id, redo, file_move: false, result } => {
+                let tabs = std::mem::take(&mut self.moving);
+                if result.is_ok() {
+                    self.follow_moves(*id, !*redo, tabs, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The tabs of the files in `moves`, or with `back` of the files where they were moved to.
+    fn moved_tabs(&self, back: bool, window: &Window, cx: &App) -> Vec<MovedTab> {
+        let active = self.active().cloned();
+        let mut tabs = Vec::new();
+        for view in &self.tabs {
+            let v = view.read(cx);
+            let to = self.moves.1.iter().find_map(|m| {
+                let (from, to) = if back { (&m.to, &m.from) } else { (&m.from, &m.to) };
+                let rest = v.path.strip_prefix(&**from).ok()?;
+                Some(if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) })
+            });
+            let Some(to) = to else { continue };
+            let state = v.state.read(cx);
+            let elsewhere =
+                window.focused(cx).is_some_and(|f| !gpui_kit::Focusable::focus_handle(state, cx).contains(&f, window));
+            tabs.push(MovedTab {
+                from: v.path.clone(),
+                to,
+                pos: lsp::pos_at(state.text(), state.cursor()),
+                group: self.groups.iter().find(|g| g.tabs.contains(view)).map_or(self.focus, |g| g.id),
+                mode: match active.as_ref() == Some(view) {
+                    true if elsewhere => OpenMode::KeepTreeFocus,
+                    true => OpenMode::Focus,
+                    false => OpenMode::Behind,
+                },
+            });
+        }
+        tabs
+    }
+
+    fn follow_moves(
+        &mut self,
+        id: u32,
+        undone: bool,
+        tabs: Vec<MovedTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for tab in tabs {
+            self.forget_under(&tab.from, window, cx);
+            // One typed in since stays as it is.
+            let kept = self.tabs.iter().any(|t| t.read(cx).path == tab.from);
+            if kept || !self.services.backend.is_file(&tab.to) {
+                continue;
+            }
+            self.moved.insert(tab.to.clone(), (id, undone));
+            let group = if self.at(tab.group).is_some() { tab.group } else { self.focus };
+            self.open_in(tab.to, Some(tab.pos), group, tab.mode, window, cx);
+        }
     }
 
     /// Edits the host makes while refactoring `id` is undone stay out of the tabs' histories.
@@ -7350,7 +7509,7 @@ impl EditorArea {
                 });
             }
             REOPEN => self.reopen_closed(window, cx),
-            REVEAL => cx.reveal_path(&path),
+            REVEAL => cx.reveal_path(&ide_vfs::file_manager_path(&path)),
             SWIFT_RESOLVE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Resolve, path)),
             SWIFT_UPDATE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Update, path)),
             SYNC_REQUIREMENTS => cx.emit(AreaEvent::SyncRequirements(path)),
@@ -7497,7 +7656,7 @@ impl EditorArea {
                     .tabs
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).name()).active(i == g.active))
+                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).tab_name()).active(i == g.active))
                     .collect();
                 (*at, *gid, None, rows, "tabs-menu")
             }
@@ -7547,6 +7706,7 @@ impl EditorArea {
         let dirty = v.is_dirty();
         let name = v.name();
         let icon = icons::file_icon(&name, metrics::ICON, cx);
+        let (name, tooltip) = (v.tab_name(), v.tab_title.tooltip().map(str::to_owned));
         let active = self.shows(gi, i);
         let (close_view, middle_view) = (view.clone(), view.clone());
         let pinned = self.pinned.contains(&view.entity_id());
@@ -7569,6 +7729,7 @@ impl EditorArea {
             })
             .on_drop(cx.listener(move |this, d: &DraggedDocTab, _, cx| this.drop_tab(d, gid, i, cx)))
             .debug_selector(move || tab_key.clone())
+            .when_some(tooltip, |d, tip| d.tooltip(theme::tooltip(tip)))
             .group(group.clone())
             .flex()
             .flex_none()

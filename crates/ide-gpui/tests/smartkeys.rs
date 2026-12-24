@@ -400,3 +400,29 @@ fn complete_current_statement_closes_the_call_and_goes_to_the_next_line(cx: &mut
     open.rig.cx.simulate_keystrokes(key);
     assert_eq!(open.marked(), "if (a) {\n    |\n}\n");
 }
+
+/// Enter belongs to the open Alt+Enter list, also where the language breaks lines in its own way.
+#[gpui_kit::test]
+fn enter_takes_the_selected_action_and_breaks_no_line(cx: &mut TestAppContext) {
+    let mut open = Open::new(cx, "a.py", "x = |[1, 2]\n");
+    assert_eq!(open.act("Convert list to tuple").replace('|', ""), "x = (1, 2)\n");
+    open.set("x = |[1, 2]\n");
+    assert_eq!(open.keys("enter"), "x = \\\n    |[1, 2]\n", "with the list closed it breaks the line");
+}
+
+/// As above for the languages whose Enter is not a smart key: the list is the editor's own here.
+#[gpui_kit::test]
+fn enter_leaves_the_text_alone_while_the_action_list_is_open(cx: &mut TestAppContext) {
+    for (name, marked) in
+        [("a.yaml", "a:|\n"), ("a.json", "{\"a\": 1|}\n"), ("a.js", "foo.bar()|\n"), ("a.cpp", "/*|\n")]
+    {
+        let mut open = Open::new(cx, name, marked);
+        let action = lsp_types::CodeAction { title: "Nothing".into(), ..Default::default() };
+        let items = vec![gpui_kit::component::input::CodeActionItem { provider_id: "none".into(), action }];
+        open.state.update(&mut open.rig.cx, |s, cx| s.present_code_actions(items, cx));
+        open.rig.cx.run_until_parked();
+        assert_eq!(open.keys("enter"), marked, "{name}");
+        assert!(!open.state.read_with(&open.rig.cx, |s, _| s.code_action_menu_state().open), "{name}");
+        assert_ne!(open.keys("enter"), marked, "{name}: the closed list leaves Enter to the editor");
+    }
+}

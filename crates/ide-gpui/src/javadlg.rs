@@ -90,6 +90,7 @@ pub struct InterfaceCard {
     pub superclass: bool,
     pub name: Entity<InputState>,
     pub package: usize,
+    scroll: ScrollHandle,
     pub checked: Vec<bool>,
     pub error: Option<String>,
     pub busy: bool,
@@ -110,6 +111,24 @@ fn package_label(pkg: &str) -> String {
         .find(|name| !name.trim().is_empty())
         .unwrap_or("(default package)")
         .to_owned()
+}
+
+/// The folder of a package whose name another source folder has too.
+fn package_folder(packages: &[String], i: usize) -> Option<String> {
+    let label = package_label(&packages[i]);
+    if packages.iter().filter(|p| package_label(p) == label).count() < 2 {
+        return None;
+    }
+    let value = serde_json::from_str::<serde_json::Value>(&packages[i]).ok()?;
+    Some(value.get("path")?.as_str()?.to_owned())
+}
+
+/// The package of the class itself, as jdtls marks it.
+fn own_package(packages: &[String]) -> usize {
+    let own = |pkg: &String| {
+        serde_json::from_str::<serde_json::Value>(pkg).is_ok_and(|v| v["isParentOfSelectedFile"] == true)
+    };
+    packages.iter().position(own).unwrap_or(0)
 }
 
 fn is_name(s: &str) -> bool {
@@ -324,11 +343,14 @@ impl InterfaceCard {
         let name = if superclass { format!("Abstract{}", info.class_name) } else { format!("I{}", info.class_name) };
         let name = input(&name, window, cx);
         name.update(cx, |s, cx| s.focus(window, cx));
+        let (package, scroll) = (own_package(&info.packages), ScrollHandle::new());
+        scroll.scroll_to_item(package);
         Self {
             name,
             superclass,
             checked: vec![false; info.members.len()],
-            package: 0,
+            package,
+            scroll,
             info,
             error: None,
             busy: false,
@@ -733,7 +755,7 @@ impl DocView {
                 .small()
                 .label("Cancel")
                 .disabled(applying)
-                .on_click(cx.listener(|this, _, window, cx| this.close_python_card(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
         );
         let error = c.error.clone().map(|e| div().text_color(p.danger).child(e));
         let one_line = |text: String| {
@@ -767,7 +789,7 @@ impl DocView {
                         let own = this.sig.as_ref().is_some_and(|c| c.focus.is_focused(window));
                         match event.keystroke.key.as_str() {
                             "enter" if own => this.preview_apply(window, cx),
-                            "escape" => this.close_python_card(window, cx),
+                            "escape" => this.close_card(window, cx),
                             _ => return,
                         }
                         cx.stop_propagation();
@@ -1002,7 +1024,7 @@ impl DocView {
                                 Button::new("sig-cancel")
                                     .small()
                                     .label("Cancel")
-                                    .on_click(cx.listener(|this, _, window, cx| this.close_python_card(window, cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
                             ),
                         ),
                 )
@@ -1079,12 +1101,16 @@ impl DocView {
         }
     }
 
-    /// Closes the Python or Go card, cancelling what it asked the host, and gives the keyboard back to the editor.
-    pub(crate) fn close_python_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sig.as_ref().is_none_or(|c| c.busy && c.preview.is_some()) {
+    pub(crate) fn has_card(&self) -> bool {
+        self.hier.is_some() || self.sig.is_some() || self.iface.is_some() || self.intro.is_some()
+    }
+
+    /// Closes the open card, cancelling what it asked the host, and gives the keyboard back to the editor.
+    pub(crate) fn close_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_card() || self.sig.as_ref().is_some_and(|c| c.busy && c.preview.is_some()) {
             return;
         }
-        self.sig = None;
+        (self.hier, self.sig, self.iface, self.intro) = (None, None, None, None);
         if let Some(provider) = &self.provider {
             provider.cancel_action();
         }
@@ -1100,7 +1126,29 @@ impl DocView {
         self.card_apply(edit, window, cx);
     }
 
+    /// The card, whose fields take Enter for its default button.
     pub(crate) fn java_card_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let card = self.card_view(cx)?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Enter, window, cx| {
+                    cx.stop_propagation();
+                    if this.sig.is_some() {
+                        this.signature_submit(None, window, cx)
+                    } else if this.intro.is_some() {
+                        this.introduce_submit(window, cx)
+                    } else {
+                        this.interface_submit(None, window, cx)
+                    }
+                }))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    fn card_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = *theme::palette(cx);
         let shell = |id: &'static str| card_shell(id, &p);
         let buttons = |ok: &'static str, cancel: &'static str, ready: bool, cx: &mut Context<Self>| {
@@ -1118,12 +1166,14 @@ impl DocView {
                         },
                     )),
                 ))
-                .child(div().debug_selector(move || cancel.to_owned()).child(
-                    Button::new(cancel).small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                        (this.sig, this.iface, this.intro) = (None, None, None);
-                        cx.notify();
-                    })),
-                ))
+                .child(
+                    div().debug_selector(move || cancel.to_owned()).child(
+                        Button::new(cancel)
+                            .small()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
+                    ),
+                )
         };
         if let Some(c) = self.intro.as_ref() {
             let title = if c.property { "Introduce Property" } else { "Introduce Parameter" };
@@ -1152,7 +1202,12 @@ impl DocView {
                             .child(div().flex_1().child(Input::new(&c.name)))
                             .child(div().w(px(150.)).child(Input::new(&c.kind))),
                     )
-                    .child(div().text_color(p.fg_secondary).child("Name and type; leave the type empty to infer it"))
+                    .child(div().text_color(p.fg_secondary).child(if c.property {
+                        "Name and type; leave the type empty to infer it"
+                    } else {
+                        // Kotlin infers no parameter's type.
+                        "Name and type"
+                    }))
                     .children(
                         c.refused().or(c.error.as_deref()).map(|e| div().text_color(p.danger).child(e.to_owned())),
                     )
@@ -1280,7 +1335,19 @@ impl DocView {
                                         }
                                         cx.notify();
                                     }),
-                                ),
+                                )
+                                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                    if event.keystroke.key == "enter" {
+                                        cx.stop_propagation();
+                                        this.signature_submit(None, window, cx)
+                                    } else if event.keystroke.key == "space"
+                                        && let Some(c) = this.sig.as_mut()
+                                    {
+                                        c.delegate = !c.delegate;
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                })),
                         )
                     })
                     .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
@@ -1309,6 +1376,18 @@ impl DocView {
                         cx.notify();
                     }),
                 )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter" {
+                        cx.stop_propagation();
+                        this.interface_submit(None, window, cx)
+                    } else if event.keystroke.key == "space"
+                        && let Some(c) = this.iface.as_mut()
+                    {
+                        c.checked[i] = !c.checked[i];
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
         });
         let packages = c.info.packages.iter().enumerate().map(|(i, pkg)| {
             let name = package_label(pkg);
@@ -1316,12 +1395,15 @@ impl DocView {
                 .id(("iface-package", i))
                 .debug_selector(move || format!("iface-package-{i}"))
                 .h(px(24.))
+                .flex_none()
                 .px_2()
                 .flex()
                 .items_center()
+                .gap_2()
                 .cursor_pointer()
                 .when(c.package == i, |r| r.bg(p.selected))
                 .child(name)
+                .children(package_folder(&c.info.packages, i).map(|f| div().text_color(p.fg_secondary).child(f)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -1343,8 +1425,16 @@ impl DocView {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{title} from '{}'", c.info.class_name)))
                 .child(Input::new(&c.name))
                 .when(!c.superclass, |d| {
-                    d.child(div().text_color(p.fg_secondary).child("Package:"))
-                        .child(div().flex().flex_col().max_h(px(90.)).overflow_hidden().children(packages))
+                    d.child(div().text_color(p.fg_secondary).child("Package:")).child(
+                        div()
+                            .id("iface-packages")
+                            .flex()
+                            .flex_col()
+                            .max_h(px(90.))
+                            .overflow_y_scroll()
+                            .track_scroll(&c.scroll)
+                            .children(packages),
+                    )
                 })
                 .child(div().text_color(p.fg_secondary).child(members_label))
                 .child(div().id("iface-members").flex().flex_col().overflow_y_scroll().children(members))
@@ -1462,7 +1552,7 @@ fn row_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{Next, changed_lines, excerpt, next, package_label};
+    use super::{Next, changed_lines, excerpt, next, own_package, package_folder, package_label};
     use ide_core::{Pos, Range, TextEdit};
     use ide_lsp::types::{ProblemSeverity, RefactoringProblem, ServerRefactored};
 
@@ -1500,6 +1590,19 @@ mod tests {
     fn two_edits_on_one_line_are_one_changed_line() {
         let found = changed_lines("f(a, b)\n", &[edit(0, 2, 3, "b"), edit(0, 5, 6, "a")]);
         assert_eq!((found.len(), found[0].new.as_str()), (1, "f(b, a)"));
+    }
+
+    #[test]
+    fn the_package_of_the_class_is_chosen_and_equal_names_show_their_folder() {
+        let pkg = |name: &str, root: &str, own: bool| {
+            serde_json::json!({ "displayName": name, "path": format!("/app/{root}"), "isParentOfSelectedFile": own })
+                .to_string()
+        };
+        let packages = [pkg("a", "main", false), pkg("a.b", "main", true), pkg("a.b", "test", false)];
+        assert_eq!(own_package(&packages), 1);
+        assert_eq!(package_folder(&packages, 0), None);
+        assert_eq!(package_folder(&packages, 2).as_deref(), Some("/app/test"));
+        assert_eq!(own_package(&["{\"name\":\"shop\"}".to_owned()]), 0);
     }
 
     #[test]

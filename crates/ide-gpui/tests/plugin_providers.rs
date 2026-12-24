@@ -95,6 +95,41 @@ fn a_plugins_line_markers_come_when_it_asks(cx: &mut TestAppContext) {
     });
 }
 
+/// A plugin's button in the gutter runs its command, not while its line may have changed under it.
+#[gpui_kit::test]
+fn a_plugins_gutter_button_runs_its_command(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\n")]);
+    rig.trust();
+    install(&mut rig, "language-features");
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let view = opened(&mut rig, "a.txt");
+    let ran = || {
+        let at = ide_plugin::Invocation::default();
+        host.run_command("test.language-features", "state", None, at).ok().flatten()
+    };
+    let rows = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.decor.marks.plugins().iter().map(|m| m.row).collect::<Vec<_>>())
+    };
+    let click =
+        |rig: &mut Rig| rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
+    rig.until("the button", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        rows(cx) == [0]
+    });
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.simulate_input("x");
+    assert!(click(&mut rig));
+    rig.settle(std::time::Duration::from_millis(200));
+    assert_eq!(ran(), None, "the text has changed since the plugin placed it");
+    rig.until("the command", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
+        ran().is_some()
+    });
+}
+
 /// What a plugin adds to the documentation comes under it once the hover is open.
 #[gpui_kit::test]
 fn a_plugin_adds_to_an_open_hover(cx: &mut TestAppContext) {
@@ -217,4 +252,32 @@ fn a_plugins_index_leads_from_a_reference_to_its_definition(cx: &mut TestAppCont
 
     std::fs::write(rig.project().join("b.idx"), "def other\n").unwrap();
     wait(&mut rig, &[1]);
+}
+
+#[gpui_kit::test]
+fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("module.yaml", b"a: 1\n"), ("notes.txt", b"hi\n")]);
+    rig.trust();
+    install(&mut rig, "editor-tab-title");
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.set_capability("test.editor-tab-title", "project.read", true).unwrap();
+    let (module, notes) = (opened(&mut rig, "module.yaml"), opened(&mut rig, "notes.txt"));
+    let named = |rig: &mut Rig, wanted: &str| {
+        let module = module.clone();
+        rig.until(wanted, |cx| module.read_with(cx, |v, _| v.tab_name() == wanted));
+    };
+    named(&mut rig, "module: app");
+    assert_eq!(notes.read_with(&rig.cx, |v, _| v.tab_name()), "notes.txt");
+    assert_eq!(module.read_with(&rig.cx, |v, _| v.name()), "module.yaml", "it stays the same file");
+
+    let refresh =
+        RunCommand { plugin: "test.editor-tab-title".into(), command: "refresh".into(), ..RunCommand::default() };
+    let ws = rig.ws.clone();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(refresh, cx)));
+    named(&mut rig, "module: refreshed");
+
+    // Without the permission to read the project the file's own name is back.
+    plugins.set_capability("test.editor-tab-title", "project.read", false).unwrap();
+    named(&mut rig, "module.yaml");
 }

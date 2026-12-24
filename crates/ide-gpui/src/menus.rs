@@ -849,12 +849,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         crate::git::svnview::open_working_copies(this.git(cx), window, cx);
     });
     on!(true, SvnBrowse, |this, window, cx| this.browse_subversion(window, cx));
-    on!(true, LocalHistoryShow, |this, _, cx| {
+    on!(true, LocalHistoryShow, |this, window, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
-            this.open_local_history(path, cx);
+            this.open_local_history(path, window, cx);
         }
     });
-    on!(true, LocalHistoryShowForSelection, |this, _, cx| this.open_local_selection_history(cx));
+    on!(true, LocalHistoryShowForSelection, |this, window, cx| this.open_local_selection_history(window, cx));
     on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
         this.go_generate(crate::golang::Scope::File, cx)
     });
@@ -1261,6 +1261,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("New Project\u{2026}", crate::newproject::NewProject),
                 MenuItem::action("New Python Project\u{2026}", crate::newpyproject::NewPythonProject),
                 MenuItem::action("New Cargo Crate\u{2026}", crate::newcrate::NewCargoCrate),
+                MenuItem::action("New Resource Bundle\u{2026}", crate::resbundle::NewResourceBundle),
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("New Scratch File\u{2026}", crate::scratch::NewScratchFile),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
