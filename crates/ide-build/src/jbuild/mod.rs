@@ -1221,7 +1221,8 @@ impl JavaBuild<'_> {
                 else {
                     // The build tool's own build reports why (a build script error, a version the
                     // extension doesn't load in).
-                    return Ok(Built::Unsupported(format!("{} could not prepare the build", top.name())));
+                    let error = nest.prepare_errors.get(&top.key()).map(|e| format!(": {e}")).unwrap_or_default();
+                    return Ok(Built::Unsupported(format!("{} could not prepare the build{error}", top.name())));
                 };
                 // If `top` resolved an installed jar of another workspace reactor that was not
                 // statically referenced (e.g. transitively through an external library), prepare
@@ -1657,8 +1658,11 @@ impl JavaBuild<'_> {
             return Ok((prev_model.clone(), false));
         }
         let (model, ran) = match self.prepared(top, dir, kind, cancel, on_event, workspace)? {
-            Some((model, ran)) => (Some(model), ran),
-            None => (None, true),
+            Ok((model, ran)) => (Some(model), ran),
+            Err(reason) => {
+                nest.prepare_errors.insert(key.clone(), reason);
+                (None, true)
+            }
         };
         let status_changed = nest.prepared.get(&key).is_some_and(|(_, prev)| prev.is_some() != model.is_some());
         if ran || status_changed {
@@ -1670,7 +1674,8 @@ impl JavaBuild<'_> {
     }
 
     /// The reactor's model, from the record when it is current, else from a prepare run, along
-    /// with whether a prepare run actually executed. `None` when the prepare run failed.
+    /// with whether a prepare run actually executed. `Err` with the build tool's first error when
+    /// the prepare run failed.
     fn prepared(
         &self,
         top: Reactor,
@@ -1679,7 +1684,7 @@ impl JavaBuild<'_> {
         cancel: &CancellationToken,
         on_event: &(dyn Fn(BuildEvent) + Sync),
         workspace: &[Linked],
-    ) -> IdeResult<Option<(ReactorModel, bool)>> {
+    ) -> IdeResult<Result<(ReactorModel, bool), String>> {
         let out = model::output_root(self.cache, &top.key());
         let model_file = dir.join("model.json");
         // The Maven run without the linked projects, when it has some.
@@ -1737,7 +1742,7 @@ impl JavaBuild<'_> {
             if let Ok(text) = std::fs::read_to_string(dir.join("fallback.txt")) {
                 on_event(BuildEvent::Output { text, stderr: false });
             }
-            return Ok(Some((record.model, false)));
+            return Ok(Ok((record.model, false)));
         }
         on_event(BuildEvent::Progress {
             message: format!("Generating sources and reading the {} build", top.name()),
@@ -1745,7 +1750,14 @@ impl JavaBuild<'_> {
         });
         let _ = std::fs::remove_file(&model_file);
         let plan = BuildPlan { system: top.system(), title: String::new(), steps: vec![step] };
-        let mut result = crate::compile::run(self.root, &plan, cancel, on_event)?;
+        let console = Mutex::new(String::new());
+        let on_event = |event: BuildEvent| {
+            if let BuildEvent::Output { text, .. } = &event {
+                console.lock().unwrap().push_str(text);
+            }
+            on_event(event);
+        };
+        let mut result = crate::compile::run(self.root, &plan, cancel, &on_event)?;
         // Why the recorded model keeps the linked projects' installed jars, said again on reuse.
         let fallback = dir.join("fallback.txt");
         let _ = std::fs::remove_file(&fallback);
@@ -1760,13 +1772,14 @@ impl JavaBuild<'_> {
             );
             on_event(BuildEvent::Output { text: text.clone(), stderr: false });
             let plan = BuildPlan { system: top.system(), title: String::new(), steps: vec![step] };
-            result = crate::compile::run(self.root, &plan, cancel, on_event)?;
+            console.lock().unwrap().clear();
+            result = crate::compile::run(self.root, &plan, cancel, &on_event)?;
             if result.success {
                 std::fs::write(&fallback, text)?;
             }
         }
         if !result.success {
-            return Ok(None);
+            return Ok(Err(crate::sync::error_headline(console.into_inner().unwrap())));
         }
         let reactor_model = model::read_model(&model_file)?;
         if let Some(fingerprint) = fingerprint {
@@ -1780,7 +1793,7 @@ impl JavaBuild<'_> {
                 model::write_json(&state_path(dir, project, test, "resources"), &stamp)?;
             }
         }
-        Ok(Some((reactor_model, true)))
+        Ok(Ok((reactor_model, true)))
     }
 
     /// Processes the resources that changed since they were last processed, with the build
@@ -2156,6 +2169,8 @@ struct Nesting {
     seeded: HashSet<String>,
     /// Cached `prepared()` results within this outer build: `reactor.key() -> (offer, model)`.
     prepared: HashMap<String, (Vec<WorkspaceOffer>, Option<ReactorModel>)>,
+    /// The build tool's first error of the last prepare run that failed, by reactor key.
+    prepare_errors: HashMap<String, String>,
     /// Monotonic generation per reactor, bumped whenever a prepare run executes or flips status.
     model_gen: HashMap<String, u64>,
 }

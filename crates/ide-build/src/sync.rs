@@ -413,6 +413,12 @@ pub(crate) fn truncation_note(out: &Output) -> Option<String> {
     })
 }
 
+/// The first error line of a failed build's console text.
+pub(crate) fn error_headline(text: String) -> String {
+    let summary = error_summary(&Output { success: false, text, truncated: false });
+    summary.lines().next().unwrap_or_default().to_owned()
+}
+
 /// The first error lines of a failed build, for the tool window.
 pub(crate) fn error_summary(output: &Output) -> String {
     let text = &output.text;
@@ -439,6 +445,12 @@ pub(crate) fn error_summary(output: &Output) -> String {
         })
         .map(|l| l.trim_start_matches("[ERROR]").trim())
         .filter(|l| !l.is_empty() && !l.starts_with("Re-run Maven") && !l.starts_with("To see the full stack trace"))
+        // Maven's reactor summary and its links; the errors are between them.
+        .filter(|l| {
+            *l != "BUILD FAILURE"
+                && !(l.contains(" FAILURE [") && l.contains("..."))
+                && !["For more information about the errors", "-> [Help ", "[Help "].iter().any(|p| l.starts_with(p))
+        })
         .take(4)
         .collect();
     let mut summary = if lines.is_empty() {
@@ -1515,6 +1527,9 @@ BUILD FAILED in 4s\n";
         let text = "[INFO] x\n[ERROR] Failed to execute goal\n[ERROR] \n[ERROR] Re-run Maven using -X\n";
         let out = |text: &str, truncated| crate::process::Output { success: false, text: text.to_owned(), truncated };
         assert_eq!(error_summary(&out(text, false)), "Failed to execute goal");
+        let text = "[INFO] root ... SUCCESS [  0.001 s]\n[ERROR] lib ........ FAILURE [  0.040 s]\n[ERROR] BUILD FAILURE\n\
+                    [ERROR] Plugin x:y:1 could not be resolved: -> [Help 1]\n[ERROR] [Help 1] http://x\n";
+        assert_eq!(error_summary(&out(text, false)), "Plugin x:y:1 could not be resolved: -> [Help 1]");
         assert_eq!(error_summary(&out("one\nlast line\n\n", false)), "last line");
         let missing_jar = "错误: 找不到或无法加载主类 org.gradle.wrapper.GradleWrapperMain\n";
         assert!(error_summary(&out(missing_jar, false)).starts_with("gradle/wrapper/gradle-wrapper.jar is missing"));
