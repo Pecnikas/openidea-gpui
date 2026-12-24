@@ -1286,6 +1286,13 @@ impl Workspace {
                         let git = this.git(cx);
                         cx.defer(move |cx| git.update(cx, |g, cx| g.stage_lines(path, start, lines, cx)));
                     }
+                    AreaEvent::CommitHunk(shown) => {
+                        let shown = shown.as_ref().clone();
+                        let git = this.git(cx);
+                        // The dialog belongs to this workspace, which is being updated here.
+                        window
+                            .defer(cx, move |window, cx| git.update(cx, |g, cx| g.ask_commit_hunk(shown, window, cx)));
+                    }
                     AreaEvent::FileUsages(path) => {
                         let path = path.clone();
                         this.tree.update(cx, |t, cx| t.find_usages(path, window, cx));

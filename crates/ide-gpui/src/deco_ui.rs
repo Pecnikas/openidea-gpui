@@ -542,6 +542,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap_1()
                     .child(
                         Button::new("hunk-rollback")
@@ -563,6 +564,25 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                                     let (start, lines) = (hunk.start, hunk.lines);
                                     decor::show_popup(this, None, cx);
                                     cx.emit(crate::editor::DocEvent::StageHunk(this.path.clone(), start, lines));
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "hunk-commit".into()).child(
+                            Button::new("hunk-commit")
+                                .small()
+                                .ghost()
+                                .label(crate::locale::text("Commit\u{2026}"))
+                                .tooltip(crate::locale::text("Commit This Change"))
+                                .disabled(view.read_only)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let hunk = this.decor.hunks[index].clone();
+                                    let text = this.state.read(cx).text().to_string();
+                                    let new_text = crate::git::lines_of(&text, hunk.start, hunk.lines);
+                                    let shown = crate::git::ShownHunk { path: this.path.clone(), hunk, new_text };
+                                    decor::show_popup(this, None, cx);
+                                    cx.emit(crate::editor::DocEvent::CommitHunk(Box::new(shown)));
                                     cx.notify();
                                 })),
                         ),

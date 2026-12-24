@@ -7,6 +7,7 @@
 mod branchmenu;
 pub(crate) mod checks;
 pub(crate) mod commit;
+mod commithunk;
 pub mod commitmsg;
 mod graph;
 mod history;
@@ -37,6 +38,7 @@ pub use commit::{
     CommitAndPush, CommitPanel, CommitTab, CompleteMessage, ReformatMessage, ShowHistory, ToggleAmend, TreeRow,
     build as build_tree,
 };
+pub use commithunk::{ShownHunk, lines_of};
 pub use graph::{GraphRow, RefKind, lane_color};
 pub use history::{HistoryRow, HistoryTab};
 pub use log::{CopyFiles, LogPanel};

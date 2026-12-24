@@ -234,7 +234,7 @@ pub fn message_problems(text: &str, c: &ide_core::workflow_settings::CommitSetti
     found
 }
 
-fn file_count(n: usize) -> String {
+pub(super) fn file_count(n: usize) -> String {
     if n == 1 {
         crate::locale::text("1 file").to_string()
     } else {
@@ -705,6 +705,10 @@ impl CommitPanel {
 
     pub fn message_author(&self) -> &Entity<InputState> {
         &self.author
+    }
+
+    pub fn runs_hooks(&self) -> bool {
+        self.hooks
     }
 
     pub fn sign_off(&self) -> bool {
