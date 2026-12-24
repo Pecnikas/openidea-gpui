@@ -558,6 +558,7 @@ mod tests {
     /// Names, samples and units that read the same in Russian.
     #[rustfmt::skip]
     const SAME_IN_RUSSIAN: &[&str] = &[
+        "Markdown",
         "PascalCase",
         "SCREAMING_SNAKE_CASE",
         "camelCase",

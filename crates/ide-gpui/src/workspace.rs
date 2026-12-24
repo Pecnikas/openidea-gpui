@@ -1269,6 +1269,7 @@ impl Workspace {
                             crate::httpclient::Source { path: path.clone(), text: text.clone(), index: *index };
                         this.http.pending = Some(source);
                     }
+                    AreaEvent::Command(launch) => this.run_command_line(launch.clone(), window, cx),
                     AreaEvent::Endpoint(endpoint) => this.url_actions((**endpoint).clone(), window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
                     AreaEvent::Edited { path, base_version, version, changes } => {
@@ -5929,6 +5930,43 @@ impl Workspace {
         let Some(config) = config else { return };
         self.show_tool(ToolId::Run, cx);
         cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+    }
+
+    /// Runs a command of a Markdown file; nothing in an untrusted project.
+    fn run_command_line(&mut self, launch: crate::mdcommands::Launch, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::mdcommands::{BuildTool, Launch, tool_line};
+        if !self.project.as_ref().is_some_and(|p| p.trusted) {
+            return;
+        }
+        let line = match launch {
+            Launch::Terminal { lines, dir } => {
+                self.show_tool(ToolId::Terminal, cx);
+                let run = move |t: &mut crate::term::TermPanel, window: &mut Window, cx: &mut Context<_>| {
+                    t.run_lines(&lines, dir, window, cx)
+                };
+                return self.in_terminal_window(window, cx, run);
+            }
+            Launch::Line(line) => line,
+        };
+        let config =
+            self.run_bar.read(cx).run().read(cx).configs().iter().find(|c| c.name == line).map(|c| c.id.clone());
+        if let Some(id) = config {
+            return self.run_target(crate::runany::Target::Config(id), cx);
+        }
+        // The build tool's panel runs it as its tasks; without a model the shell does.
+        let config = match tool_line(&line) {
+            Some((BuildTool::Gradle, tasks)) => self.gradle.read(cx).line_config(tasks, cx),
+            Some((BuildTool::Maven, goals)) => self.maven.read(cx).line_config(goals),
+            None => None,
+        };
+        match config {
+            Some(config) => {
+                self.show_tool(ToolId::Run, cx);
+                let run = self.run_bar.read(cx).run().clone();
+                cx.defer(move |cx| run.update(cx, |r, cx| r.start(config, cx)));
+            }
+            None => self.run_target(crate::runany::Target::Line(line), cx),
+        }
     }
 
     pub fn chooser(&self) -> &Entity<crate::chooser::Chooser> {

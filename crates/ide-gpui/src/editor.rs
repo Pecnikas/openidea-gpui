@@ -73,6 +73,8 @@ pub enum DocEvent {
     Profile(Box<ide_run::RunConfig>),
     /// The play icon of the request on this line of an `.http` file.
     HttpRequest(u32),
+    /// Run a command of a Markdown file.
+    Command(crate::mdcommands::Launch),
     /// The gutter icon of a request mapping was clicked.
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
     /// Find Usages of the file itself: Show component usages.
@@ -4909,6 +4911,8 @@ enum DocOp {
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub enum AreaEvent {
+    /// Run a command of a Markdown file.
+    Command(crate::mdcommands::Launch),
     /// A .NET assembly: it opens as its types.
     Assembly(PathBuf),
     /// The host accepted an edit of the document.
@@ -6464,6 +6468,7 @@ impl EditorArea {
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
             DocEvent::CommitHunk(shown) => cx.emit(AreaEvent::CommitHunk(shown.clone())),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
+            DocEvent::Command(launch) => cx.emit(AreaEvent::Command(launch.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),
             DocEvent::HttpRequest(row) => {

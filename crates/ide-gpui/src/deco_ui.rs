@@ -343,19 +343,77 @@ fn inspection(view: &DocView, cx: &mut Context<DocView>) -> AnyElement {
         .into_any_element()
 }
 
+/// A row of the menu a play icon opens.
+fn run_menu_item(id: SharedString, label: String, p: &theme::Palette) -> Stateful<Div> {
+    let hover = p.hover;
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .px_2()
+        .py_1()
+        .rounded(metrics::control_radius())
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .child(label)
+}
+
+/// The menu a play icon opens, without its rows.
+fn run_menu_box(p: &theme::Palette, cx: &mut Context<DocView>) -> Stateful<Div> {
+    div()
+        .id("run-menu")
+        .debug_selector(|| "run-menu".to_owned())
+        .occlude()
+        .flex()
+        .flex_col()
+        .p_1()
+        .rounded(metrics::POPUP_RADIUS)
+        .border_1()
+        .border_color(p.border_popup)
+        .bg(p.popup)
+        .text_color(p.fg)
+        .text_size(metrics::fs_ui())
+        .shadow_md()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.decor.run_menu = None;
+            cx.notify();
+        }))
+}
+
 /// The Run / Debug menu a play icon opens.
 fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
-    let (row, target) = view.decor.run_menu.clone()?;
+    let (row, menu) = view.decor.run_menu.clone()?;
     let (rb, ib) = {
         let s = view.state.read(cx);
         (s.row_bounds(row as usize)?, s.input_bounds())
+    };
+    let p = *theme::palette(cx);
+    let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
+    let shown = |menu: Stateful<Div>| {
+        deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
+            .with_priority(2)
+            .into_any_element()
+    };
+    let target = match menu {
+        decor::RunMenu::Target(target) => target,
+        decor::RunMenu::Commands(rows) => {
+            let rows = rows.into_iter().enumerate().map(|(i, (label, launch))| {
+                run_menu_item(format!("run-command-{i}").into(), label, &p).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.decor.run_menu = None;
+                        cx.emit(crate::editor::DocEvent::Command(launch.clone()));
+                        cx.notify();
+                    },
+                ))
+            });
+            let rows: Vec<_> = rows.collect();
+            return Some(shown(run_menu_box(&p, cx).children(rows)));
+        }
     };
     let native = decor::native_kotlin(view, &target, cx);
     let config = crate::decor::target_config(view, row, &target, cx).filter(|_| native.as_ref().is_none_or(|n| n.jvm));
     if config.is_none() && native.is_none() {
         return None;
     }
-    let p = *theme::palette(cx);
     #[derive(Clone, Copy)]
     enum How {
         Run,
@@ -364,55 +422,28 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         Profile,
     }
     let item = |id: SharedString, label: String, how: How, config: ide_run::RunConfig, cx: &mut Context<DocView>| {
-        div()
-            .id(id.clone())
-            .debug_selector(move || id.to_string())
-            .px_2()
-            .py_1()
-            .rounded(metrics::control_radius())
-            .cursor_pointer()
-            .hover(move |d| d.bg(p.hover))
-            .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.decor.run_menu = None;
-                let config = Box::new(config.clone());
-                cx.emit(match how {
-                    How::Run => crate::editor::DocEvent::Run(config),
-                    How::Debug => crate::editor::DocEvent::Debug(config),
-                    How::Coverage => crate::editor::DocEvent::Coverage(config),
-                    How::Profile => crate::editor::DocEvent::Profile(config),
-                });
-                cx.notify();
-            }))
+        run_menu_item(id, label, &p).on_click(cx.listener(move |this, _, _, cx| {
+            this.decor.run_menu = None;
+            let config = Box::new(config.clone());
+            cx.emit(match how {
+                How::Run => crate::editor::DocEvent::Run(config),
+                How::Debug => crate::editor::DocEvent::Debug(config),
+                How::Coverage => crate::editor::DocEvent::Coverage(config),
+                How::Profile => crate::editor::DocEvent::Profile(config),
+            });
+            cx.notify();
+        }))
     };
     let name = match target.kind {
         crate::targets::Kind::Make => target.name.split(' ').next().unwrap_or_default().to_owned(),
         _ => crate::targets::label(&target),
     };
-    let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
     let mut goals = crate::makefile::other_goals(&target);
     goals.extend(crate::terraform::commands(&target));
     // Terraform's commands are listed in their usual order, the target's own among them.
     let listed = target.kind == crate::targets::Kind::Terraform;
     let menu =
-        div()
-            .id("run-menu")
-            .debug_selector(|| "run-menu".to_owned())
-            .occlude()
-            .flex()
-            .flex_col()
-            .p_1()
-            .rounded(metrics::POPUP_RADIUS)
-            .border_1()
-            .border_color(p.border_popup)
-            .bg(p.popup)
-            .text_color(p.fg)
-            .text_size(metrics::fs_ui())
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.decor.run_menu = None;
-                cx.notify();
-            }))
+        run_menu_box(&p, cx)
             .children(native.iter().flat_map(|n| n.native.iter()).map(|c| {
                 item(format!("run-native-{}", c.id).into(), format!("Run '{}'", c.name), How::Run, c.clone(), cx)
             }))
@@ -471,11 +502,7 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                     .text_color(p.fg_muted)
                     .child(why.clone())
             }));
-    Some(
-        deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
-            .with_priority(2)
-            .into_any_element(),
-    )
+    Some(shown(menu))
 }
 
 fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {

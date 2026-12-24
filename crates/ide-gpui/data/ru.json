@@ -3532,5 +3532,15 @@
   "Unwrap/Remove is not available for this language": "«Развернуть/Удалить» недоступно для этого языка",
   "Expression Type Info": "Информация о типе выражения",
   "No type information found": "Информация о типе не найдена",
-  "Complete Current Statement": "Завершить текущий оператор"
+  "Complete Current Statement": "Завершить текущий оператор",
+  "Run in Terminal": "Выполнить в терминале",
+  "Run from Project Root Directory": "Выполнять из корневого каталога проекта",
+  "Run from Parent Directory of Current File ({shown})": "Выполнять из родительского каталога текущего файла ({shown})",
+  "Run '{line}'": "Запустить «{line}»",
+  "Detect commands that can be run right from Markdown files": "Обнаруживать команды, которые можно запускать прямо из файлов Markdown",
+  "Run commands from": "Выполнять команды из",
+  "Project directory": "Каталог проекта",
+  "Markdown file parent directory": "Родительский каталог файла Markdown",
+  "Markdown": "Markdown",
+  "Ask when the folders differ": "Спрашивать, если папки различаются"
 }
