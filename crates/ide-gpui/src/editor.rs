@@ -2596,10 +2596,10 @@ impl DocView {
             // The backend holds `\n` only; the editor is fixed up below. Edits arrive from the highest
             // offset down, so the lines the paste adds do not move the offsets still to come.
             let insert = ide_text::normalize_line_endings(&insert);
-            // Only matched JSX tags follow each other. Capture the deleted text before updating the mirror.
+            // Only matched tags follow each other. Capture the deleted text before updating the mirror.
             if !own
                 && event.edits().len() == 1
-                && crate::jsxtags::is_jsx(&self.language)
+                && (crate::jsxtags::is_jsx(&self.language) || crate::marktags::is_markup(&self.language))
                 && !self.sync.has_echoes()
                 && let Some(deleted) = self.sync.byte_slice(edit.start_byte..edit.old_end_byte)
             {
@@ -2823,7 +2823,7 @@ impl DocView {
         self.state.update(cx, |state, cx| apply_text_edits(state, &edits, &[], window, cx));
     }
 
-    /// JSX: `>` closes the tag, `</` completes the closing tag, and the other tag of a pair takes a tag's new name
+    /// JSX: `>` closes the tag and `</` completes the closing tag. In every markup, the other tag of a pair takes a tag's new name
     /// (Smart Keys › Simultaneous tag editing).
     fn follow_tags(
         &mut self,
@@ -2857,7 +2857,11 @@ impl DocView {
                 Ok(project) => project.settings.read_effective(read),
                 Err(_) => self.backend.host.global_settings.read_effective(read),
             };
-            on.then(|| crate::jsxtags::rename_partner(lang, &text, start, end, deleted)).flatten()
+            on.then(|| {
+                crate::jsxtags::rename_partner(lang, &text, start, end, deleted)
+                    .or_else(|| crate::marktags::rename_partner(lang, &text, start, end, deleted))
+            })
+            .flatten()
         });
         let Some(f) = follow else { return };
         let caret = f.caret.unwrap_or_else(|| {

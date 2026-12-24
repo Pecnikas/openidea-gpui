@@ -135,6 +135,7 @@ pub mod lspconsole;
 pub mod macroexp;
 pub mod makefile;
 pub mod manifest;
+pub mod marktags;
 pub mod maven;
 pub mod mcp;
 pub mod memberchooser;
