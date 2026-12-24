@@ -1,6 +1,7 @@
-//! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring, Micronaut and JAX-RS, Flask,
-//! FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js) and their list, which Search Everywhere, the Endpoints tool
-//! window and the editor's endpoint icons show. Each framework has its parser in a module of its own.
+//! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring, Micronaut and
+//! JAX-RS, Flask, FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go) and their list, which Search
+//! Everywhere, the Endpoints tool window and the editor's endpoint icons show. Each framework has its parser in a
+//! module of its own.
 
 use crate::Host;
 use ide_command::command;
@@ -13,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 mod aspnet;
 mod django;
+mod go;
 mod jvm;
 mod node;
 mod php;
@@ -183,12 +185,54 @@ pub(crate) const NODE: RouteFiles = RouteFiles {
     generated: &[],
 };
 
+/// Go routes (`net/http`, Gin, Chi, Gorilla mux): sources that import a router or register a
+/// route, the constants their paths are made of, and `go.mod`, which says what an import path
+/// names. A file with a server's routes often imports no router: it is a field another file
+/// declares. Not the installed packages, nor what Go itself leaves out of a build.
+const GO: RouteFiles = RouteFiles {
+    extensions: &["go", "mod"],
+    rules: &[RouteRule {
+        words: &[
+            "\"github.com/gin-gonic/gin\"",
+            "\"github.com/go-chi/chi",
+            "\"github.com/gorilla/mux\"",
+            "ServeMux",
+            "HandleFunc(",
+            ".Handle(",
+            "StripPrefix(",
+            ".GET(",
+            ".POST(",
+            ".PUT(",
+            ".PATCH(",
+            ".DELETE(",
+            ".Get(\"/",
+            ".Post(\"/",
+            ".Put(\"/",
+            ".Patch(\"/",
+            ".Delete(\"/",
+            ".Group(",
+            ".PathPrefix(",
+            ".Subrouter(",
+            ".Route(",
+            ".Mount(",
+            // A constant with a path, and the module of a `go.mod`.
+            "= \"/",
+            "\ngo 1.",
+        ],
+        owners: &[],
+    }],
+    skipped: &["vendor", "node_modules", "testdata"],
+    generated: &[],
+};
+
 impl RouteFiles {
     fn declares_routes(&self, path: &Path) -> bool {
         path.extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| self.extensions.iter().any(|ext| e.eq_ignore_ascii_case(ext)))
             && !path.components().any(|c| self.skipped.iter().any(|folder| c.as_os_str() == *folder))
+            // Go tests register routes of their own.
+            && !path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("_test.go"))
     }
 }
 
@@ -287,7 +331,7 @@ fn scan_roots(root: &Path, content_roots: Vec<PathBuf>) -> Vec<PathBuf> {
     roots
 }
 
-const KINDS: &[RouteFiles] = &[SPRING, PYTHON, PHP, ASPNET, NODE];
+const KINDS: &[RouteFiles] = &[SPRING, PYTHON, PHP, ASPNET, NODE, GO];
 /// Java and Kotlin sources that call an endpoint: the clients Find Clients lists.
 const CLIENTS: RouteFiles = RouteFiles {
     extensions: &["java", "kt"],
@@ -466,6 +510,7 @@ fn index_endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
     found.extend(php::endpoints(sources));
     found.extend(aspnet::endpoints(sources));
     found.extend(node::endpoints(sources));
+    found.extend(go::endpoints(sources));
     found.sort_by(|a, b| {
         let key = |e: &Endpoint| (e.url.len(), e.url.clone(), e.method.clone(), e.path.clone(), e.line);
         key(a).cmp(&key(b))
@@ -655,6 +700,31 @@ mod tests {
         let names: Vec<_> = files.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["Client.java", "Ctl.java"]);
         assert!(files[1].text.contains("@GetMapping"));
+    }
+
+    #[test]
+    fn go_sources_that_register_or_import_a_router_are_read_outside_vendor_and_tests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = tmp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("go.mod", "module example.com/shop\n\ngo 1.25\n");
+        write("server/paths.go", "const usersPath = \"/users\"\n");
+        write("main.go", "import \"github.com/go-chi/chi/v5\"\n");
+        write("server/routes.go", "func (s *server) routes() { s.router.Get(\"/users\", s.users()) }\n");
+        write("server/mux.go", "func (s *server) mux() { http.HandleFunc(\"GET /ping\", ping) }\n");
+        write("server/headers.go", "func id(r *http.Request) string { return r.Header.Get(\"X-Id\") }\n");
+        write("server/routes_test.go", "func TestRoutes(t *testing.T) { http.HandleFunc(\"/fake\", fake) }\n");
+        write("server/testdata/src/a.go", "func f() { http.HandleFunc(\"/fixture\", f) }\n");
+        write("vendor/github.com/go-chi/chi/v5/mux.go", "import \"github.com/go-chi/chi/v5\"\n");
+        let files = sources_in(tmp.path(), &[], GO);
+        let found: Vec<String> = files
+            .iter()
+            .map(|f| Path::new(&*f.path).strip_prefix(tmp.path()).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert_eq!(found, ["go.mod", "main.go", "server/mux.go", "server/paths.go", "server/routes.go"]);
     }
 
     #[test]

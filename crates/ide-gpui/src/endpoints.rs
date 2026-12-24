@@ -1,6 +1,6 @@
-//! The Endpoints tool window: the HTTP endpoints the project declares (Spring, JAX-RS, Flask, FastAPI, Laravel, Symfony,
-//! ASP.NET Core, Express, …) by module or by file, the request each one takes, and its callers. The same actions are
-//! offered in the editor by the gutter icon of a Spring mapping and by Actions for URL.
+//! The Endpoints tool window: the HTTP endpoints the project declares (Spring, Micronaut, JAX-RS, Flask, FastAPI, Django,
+//! Laravel, Symfony, ASP.NET Core, Express, Gin, …) by module or by file, the request each one takes, and its callers. The
+//! same actions are offered in the editor by the gutter icon of a Spring mapping and by Actions for URL.
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ctxpop::{self, Row as MenuRow};
