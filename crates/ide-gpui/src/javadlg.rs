@@ -739,7 +739,7 @@ impl DocView {
                 .small()
                 .label("Cancel")
                 .disabled(applying)
-                .on_click(cx.listener(|this, _, window, cx| this.close_python_card(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
         );
         let error = c.error.clone().map(|e| div().text_color(p.danger).child(e));
         let one_line = |text: String| {
@@ -773,7 +773,7 @@ impl DocView {
                         let own = this.sig.as_ref().is_some_and(|c| c.focus.is_focused(window));
                         match event.keystroke.key.as_str() {
                             "enter" if own => this.preview_apply(window, cx),
-                            "escape" => this.close_python_card(window, cx),
+                            "escape" => this.close_card(window, cx),
                             _ => return,
                         }
                         cx.stop_propagation();
@@ -909,6 +909,7 @@ impl DocView {
             |this, applied, window, cx| match applied {
                 Ok(()) => {
                     (this.sig, this.iface, this.intro) = (None, None, None);
+                    this.state.update(cx, |s, cx| s.focus(window, cx));
                     cx.notify();
                 }
                 Err(e) => {
@@ -971,12 +972,16 @@ impl DocView {
         }
     }
 
-    /// Closes the Python card, cancelling what it asked the host, and gives the keyboard back to the editor.
-    pub(crate) fn close_python_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sig.as_ref().is_none_or(|c| c.busy && c.preview.is_some()) {
+    pub(crate) fn has_card(&self) -> bool {
+        self.hier.is_some() || self.sig.is_some() || self.iface.is_some() || self.intro.is_some()
+    }
+
+    /// Closes the open card, cancelling what it asked the host, and gives the keyboard back to the editor.
+    pub(crate) fn close_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_card() || self.sig.as_ref().is_some_and(|c| c.busy && c.preview.is_some()) {
             return;
         }
-        self.sig = None;
+        (self.hier, self.sig, self.iface, self.intro) = (None, None, None, None);
         if let Some(provider) = &self.provider {
             provider.cancel_action();
         }
@@ -992,7 +997,29 @@ impl DocView {
         self.card_apply(edit, window, cx);
     }
 
+    /// The card, whose fields take Enter for its default button.
     pub(crate) fn java_card_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let card = self.card_view(cx)?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Enter, window, cx| {
+                    cx.stop_propagation();
+                    if this.sig.is_some() {
+                        this.signature_submit(None, window, cx)
+                    } else if this.intro.is_some() {
+                        this.introduce_submit(window, cx)
+                    } else {
+                        this.interface_submit(None, window, cx)
+                    }
+                }))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    fn card_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = *theme::palette(cx);
         let shell = |id: &'static str| card_shell(id, &p);
         let buttons = |ok: &'static str, cancel: &'static str, ready: bool, cx: &mut Context<Self>| {
@@ -1010,12 +1037,14 @@ impl DocView {
                         },
                     )),
                 ))
-                .child(div().debug_selector(move || cancel.to_owned()).child(
-                    Button::new(cancel).small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                        (this.sig, this.iface, this.intro) = (None, None, None);
-                        cx.notify();
-                    })),
-                ))
+                .child(
+                    div().debug_selector(move || cancel.to_owned()).child(
+                        Button::new(cancel)
+                            .small()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
+                    ),
+                )
         };
         if let Some(c) = self.intro.as_ref() {
             let title = if c.property { "Introduce Property" } else { "Introduce Parameter" };
@@ -1169,7 +1198,16 @@ impl DocView {
                                         }
                                         cx.notify();
                                     }),
-                                ),
+                                )
+                                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                    if event.keystroke.key == "space"
+                                        && let Some(c) = this.sig.as_mut()
+                                    {
+                                        c.delegate = !c.delegate;
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                })),
                         )
                     })
                     .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
@@ -1198,6 +1236,15 @@ impl DocView {
                         cx.notify();
                     }),
                 )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "space"
+                        && let Some(c) = this.iface.as_mut()
+                    {
+                        c.checked[i] = !c.checked[i];
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
         });
         let packages = c.info.packages.iter().enumerate().map(|(i, pkg)| {
             let name = package_label(pkg);
@@ -1205,12 +1252,15 @@ impl DocView {
                 .id(("iface-package", i))
                 .debug_selector(move || format!("iface-package-{i}"))
                 .h(px(24.))
+                .flex_none()
                 .px_2()
                 .flex()
                 .items_center()
+                .gap_2()
                 .cursor_pointer()
                 .when(c.package == i, |r| r.bg(p.selected))
                 .child(name)
+                .children(package_folder(&c.info.packages, i).map(|f| div().text_color(p.fg_secondary).child(f)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -1268,7 +1318,6 @@ pub(crate) fn preview_list(v: &Preview, p: &theme::Palette) -> [AnyElement; 2] {
             .child(div().font_weight(FontWeight::SEMIBOLD).child(f.path.clone()))
             .children(f.lines.iter().enumerate().map(|(j, l)| {
                 let (old, new) = excerpt(&l.old, &l.new);
-                .children(package_folder(&c.info.packages, i).map(|f| div().text_color(p.fg_secondary).child(f)))
                 let tip = format!("{}\n->\n{}", l.old.trim(), l.new.trim());
                 div()
                     .id(("py-line", i * 100_000 + j))
@@ -1401,6 +1450,19 @@ mod tests {
     }
 
     #[test]
+    fn the_package_of_the_class_is_chosen_and_equal_names_show_their_folder() {
+        let pkg = |name: &str, root: &str, own: bool| {
+            serde_json::json!({ "displayName": name, "path": format!("/app/{root}"), "isParentOfSelectedFile": own })
+                .to_string()
+        };
+        let packages = [pkg("a", "main", false), pkg("a.b", "main", true), pkg("a.b", "test", false)];
+        assert_eq!(own_package(&packages), 1);
+        assert_eq!(package_folder(&packages, 0), None);
+        assert_eq!(package_folder(&packages, 2).as_deref(), Some("/app/test"));
+        assert_eq!(own_package(&["{\"name\":\"shop\"}".to_owned()]), 0);
+    }
+
+    #[test]
     fn interface_shows_the_destination_label_without_its_uri() {
         let destination = r#"{"displayName":"demo","name":"fallback","uri":"file:///project/src/demo"}"#;
         assert_eq!(package_label(destination), "demo");
@@ -1439,16 +1501,3 @@ mod tests {
         assert!(matches!(next(reply), Next::Fail(message) if message == "Nothing to change"));
     }
 }
-    #[test]
-    fn the_package_of_the_class_is_chosen_and_equal_names_show_their_folder() {
-        let pkg = |name: &str, root: &str, own: bool| {
-            serde_json::json!({ "displayName": name, "path": format!("/app/{root}"), "isParentOfSelectedFile": own })
-                .to_string()
-        };
-        let packages = [pkg("a", "main", false), pkg("a.b", "main", true), pkg("a.b", "test", false)];
-        assert_eq!(own_package(&packages), 1);
-        assert_eq!(package_folder(&packages, 0), None);
-        assert_eq!(package_folder(&packages, 2).as_deref(), Some("/app/test"));
-        assert_eq!(own_package(&["{\"name\":\"shop\"}".to_owned()]), 0);
-    }
-

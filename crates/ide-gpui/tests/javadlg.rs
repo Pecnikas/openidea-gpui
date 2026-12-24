@@ -9,8 +9,10 @@ use gpui_kit::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppCo
 use ide_core::{FileEdit, IpcPath, Pos, Range, TextEdit, WorkspaceEdit};
 use ide_gpui::editor::DocView;
 use ide_gpui::javadlg::{InterfaceCard, IntroduceCard, SignatureCard};
+use ide_gpui::pullup::Dialog;
 use ide_lsp::types::{
-    ExtractInterfaceInfo, InterfaceMember, KotlinIntroduceInfo, MethodSignature, ProblemSeverity, RefactoringProblem,
+    ExtractInterfaceInfo, HierarchyChoice, HierarchyClass, HierarchyMember, HierarchyMemberKind, HierarchyMembers,
+    HierarchyRefactoring, InterfaceMember, KotlinIntroduceInfo, MethodSignature, ProblemSeverity, RefactoringProblem,
     ServerRefactored, SignatureParameter,
 };
 
@@ -105,6 +107,98 @@ fn the_interface_card_needs_members_and_sends_them_to_the_host(cx: &mut TestAppC
     click(&mut rig, "iface-ok");
     let e = error(&mut rig, &view, |v| v.iface.as_ref().and_then(|c| c.error.clone()));
     assert!(e.is_some(), "the host was asked and has no Java server here");
+}
+
+/// Enter in a field refactors, Space ticks a member and Escape closes the card; the editor then has the keyboard.
+#[gpui_kit::test]
+fn the_cards_work_from_the_keyboard(cx: &mut TestAppContext) {
+    let (mut rig, view) = view(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let typed = |rig: &mut Rig, keys: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.simulate_keystrokes(keys);
+        rig.cx.run_until_parked();
+    };
+    let editing = |rig: &mut Rig| {
+        let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|window, cx| gpui_kit::Focusable::focus_handle(state.read(cx), cx).is_focused(window))
+    };
+
+    let signature = MethodSignature {
+        method_identifier: "m".into(),
+        modifier: "public".into(),
+        return_type: "void".into(),
+        method_name: String::new(),
+        parameters: Vec::new(),
+        exceptions: Vec::new(),
+    };
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.sig = Some(SignatureCard::new(signature, 0, window, cx));
+            cx.notify();
+        })
+    });
+    typed(&mut rig, "enter");
+    assert!(view.read_with(&rig.cx, |v, _| v.sig.as_ref().unwrap().error.is_some()), "a method needs a name");
+    typed(&mut rig, "escape");
+    assert!(view.read_with(&rig.cx, |v, _| v.sig.is_none()) && editing(&mut rig));
+
+    let info = ExtractInterfaceInfo {
+        class_name: "Shop".into(),
+        members: vec![InterfaceMember {
+            name: "open".into(),
+            type_name: "void".into(),
+            parameters: Some(Vec::new()),
+            handle_identifier: "h1".into(),
+        }],
+        packages: vec!["{\"name\":\"shop\"}".into()],
+    };
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.iface = Some(InterfaceCard::new(info, 0, false, window, cx));
+            cx.notify();
+        })
+    });
+    typed(&mut rig, "enter");
+    let e = view.read_with(&rig.cx, |v, _| v.iface.as_ref().unwrap().error.clone());
+    assert_eq!(e.as_deref(), Some("Choose an interface name and at least one member"));
+    typed(&mut rig, "tab space");
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.iface.as_ref().unwrap().checked.clone()), [true]);
+    typed(&mut rig, "escape");
+    assert!(view.read_with(&rig.cx, |v, _| v.iface.is_none()) && editing(&mut rig));
+
+    let class = |id: &str| HierarchyClass {
+        id: id.into(),
+        name: id.into(),
+        qualified_name: format!("shop.{id}"),
+        interface: false,
+    };
+    let members = HierarchyMembers {
+        class_name: "Shop".into(),
+        targets: vec![class("Base"), class("Root")],
+        members: vec![HierarchyMember {
+            id: "open".into(),
+            label: "open()".into(),
+            kind: HierarchyMemberKind::Method,
+            selected: false,
+            abstractable: true,
+        }],
+    };
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, members, 0, window, cx));
+            cx.notify();
+        })
+    });
+    typed(&mut rig, "enter down");
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.hier.as_ref().unwrap().target), Some(1));
+    typed(&mut rig, "tab space tab space");
+    let choices = view.read_with(&rig.cx, |v, _| v.hier.as_ref().unwrap().choices());
+    assert!(matches!(&choices[..], [HierarchyChoice { make_abstract: true, .. }]), "{choices:?}");
+    typed(&mut rig, "escape");
+    assert!(view.read_with(&rig.cx, |v, _| v.hier.is_none()) && editing(&mut rig));
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "let value = 1;\n");
 }
 
 #[gpui_kit::test]

@@ -4325,8 +4325,8 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.sig.as_ref().is_some_and(|c| c.python) {
-                        this.close_python_card(window, cx);
+                    if this.has_card() {
+                        this.close_card(window, cx);
                         cx.stop_propagation();
                     }
                     if this.moving.is_some() {
