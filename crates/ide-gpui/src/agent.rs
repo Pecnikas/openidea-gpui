@@ -11,6 +11,7 @@ pub mod changes;
 mod compose;
 pub mod composer;
 mod dropin;
+pub mod export;
 mod external;
 mod font;
 pub mod mcp;
@@ -81,7 +82,8 @@ actions!(
         RecallNext,
         CycleEffort,
         FocusComposer,
-        AgentSettings
+        AgentSettings,
+        ExportConversation
     ]
 );
 

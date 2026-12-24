@@ -923,6 +923,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<GitPull>("Version Control", "vcs.update", "Update Project\u{2026}"),
         a::<GitPush>("Version Control", "vcs.push", "Push\u{2026}"),
         a::<RecentChanges>("Version Control", "localHistory.recentChanges", "Recent Changes"),
+        a::<crate::agent::ExportConversation>(
+            "Tools",
+            "agents.exportMarkdown",
+            "Export Conversation as Markdown\u{2026}",
+        ),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),
         a::<crate::db::DeleteRows>("Tools", "db.deleteRows", "Delete Rows"),
