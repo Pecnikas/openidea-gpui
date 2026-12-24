@@ -60,8 +60,8 @@ fn cmd_3_shows_find_and_cmd_0_shows_commit_and_the_tooltips_carry_the_keys(cx: &
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("island-Commit").is_some());
-    assert_eq!(ToolId::Search.shortcut(), Some("\u{2318}3"));
-    assert_eq!(ToolId::Commit.shortcut(), Some("\u{2318}0"));
+    let shown = if cfg!(target_os = "macos") { ["\u{2318}3", "\u{2318}0"] } else { ["Alt+3", "Alt+0"] };
+    assert_eq!([ToolId::Search, ToolId::Commit].map(|t| t.shortcut().unwrap()), shown, "as the platform writes them");
 }
 
 #[gpui_kit::test]

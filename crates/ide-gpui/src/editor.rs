@@ -7326,7 +7326,7 @@ impl EditorArea {
         let relative =
             self.root.as_ref().and_then(|r| view.read(cx).path.strip_prefix(r).ok()).map(|p| p.display().to_string());
         let mut rows = vec![
-            Row::item(CLOSE, "Close").hint("\u{2318}W"),
+            Row::item(CLOSE, "Close").hint(crate::ctxmenu::keys("\u{2318}W", "Ctrl+W")),
             Row::item(OTHERS, "Close Other Tabs").when(g.tabs.len() > 1),
             Row::item(ALL, "Close All Tabs"),
             Row::item(UNMODIFIED, "Close Unmodified Tabs"),
@@ -7372,7 +7372,7 @@ impl EditorArea {
                 .collect(),
             },
             Row::Sep,
-            Row::item(SPLIT_RIGHT, "Split Right").hint("\u{2318}\\"),
+            Row::item(SPLIT_RIGHT, "Split Right").hint(crate::ctxmenu::keys("\u{2318}\\", "Ctrl+\\")),
             Row::item(MOVE_RIGHT, "Split and Move Right"),
             Row::item(SPLIT_DOWN, "Split Down"),
             Row::item(MOVE_DOWN, "Split and Move Down"),
@@ -7410,7 +7410,9 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{2325}\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
+            Row::item(REOPEN, "Reopen Closed Tab")
+                .hint(crate::ctxmenu::keys("\u{2325}\u{21E7}\u{2318}T", ""))
+                .when(!self.closed.is_empty()),
             Row::Sep,
             Row::item(REVEAL, "Reveal in Finder").when(!self.services.backend.is_remote()),
             Row::Sep,
@@ -7596,7 +7598,7 @@ impl EditorArea {
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
         const RENAME: usize = 1;
-        let mut rows = vec![Row::item(cmd::CLOSE, "Close").hint("\u{2318}W")];
+        let mut rows = vec![Row::item(cmd::CLOSE, "Close").hint(crate::ctxmenu::keys("\u{2318}W", "Ctrl+W"))];
         if crate::agent::tab::tab_task(&key).is_some() {
             rows.extend([Row::Sep, Row::item(RENAME, "Rename\u{2026}")]);
         }

@@ -3234,12 +3234,26 @@ impl Render for TestPanel {
                 }),
             ))
             .child(
-                button("tests-expand", "expand-all", "Expand All (\u{2318}=)", false, true, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_collapsed(false, cx))),
+                button(
+                    "tests-expand",
+                    "expand-all",
+                    crate::ctxmenu::keys("Expand All (\u{2318}=)", "Expand All (Ctrl+=)"),
+                    false,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.set_collapsed(false, cx))),
             )
             .child(
-                button("tests-collapse", "collapse-all", "Collapse All (\u{2318}-)", false, true, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_collapsed(true, cx))),
+                button(
+                    "tests-collapse",
+                    "collapse-all",
+                    crate::ctxmenu::keys("Collapse All (\u{2318}-)", "Collapse All (Ctrl+-)"),
+                    false,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.set_collapsed(true, cx))),
             )
             .child(button("tests-export", "export", "Export Test Results", false, true, cx).on_click(cx.listener(
                 |this, e: &ClickEvent, _, cx| {
