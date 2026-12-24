@@ -389,3 +389,14 @@ fn unwrap_removes_the_statement_around_the_caret_or_asks_which(cx: &mut TestAppC
     assert_eq!(open.marked(), "if (a) {\n    b|();\n}\n");
     assert!(marks(&open.rig.cx).is_empty());
 }
+
+#[gpui_kit::test]
+fn complete_current_statement_closes_the_call_and_goes_to_the_next_line(cx: &mut TestAppContext) {
+    use ide_gpui::actions::CompleteStatement;
+    let mut open = Open::new(cx, "a.js", "function f() {\n    g(a, h(|1\n}\n");
+    assert_eq!(open.act_on(CompleteStatement), "function f() {\n    g(a, h(1));\n    |\n}\n");
+    open.set("if (|a)\n");
+    let key = if cfg!(target_os = "macos") { "cmd-shift-enter" } else { "ctrl-shift-enter" };
+    open.rig.cx.simulate_keystrokes(key);
+    assert_eq!(open.marked(), "if (a) {\n    |\n}\n");
+}

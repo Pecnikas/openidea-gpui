@@ -88,6 +88,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-j", crate::templates::SurroundWithLiveTemplate, ed),
         KeyBinding::new("ctrl-shift-up", MoveStatementUp, ed),
         KeyBinding::new("ctrl-shift-down", MoveStatementDown, ed),
+        KeyBinding::new("ctrl-shift-enter", crate::actions::CompleteStatement, ed),
         KeyBinding::new("ctrl-shift-delete", crate::actions::Unwrap, ed),
         KeyBinding::new("alt-shift-]", crate::actions::NextEditPoint, ed),
         KeyBinding::new("alt-shift-[", crate::actions::PreviousEditPoint, ed),
@@ -330,6 +331,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-shift-down", MoveLineDown, ed),
         KeyBinding::new("cmd-shift-up", MoveStatementUp, ed),
         KeyBinding::new("cmd-shift-down", MoveStatementDown, ed),
+        KeyBinding::new("cmd-shift-enter", crate::actions::CompleteStatement, ed),
         KeyBinding::new("cmd-shift-delete", crate::actions::Unwrap, ed),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-alt-right", crate::actions::NextEditPoint, ed),
@@ -826,6 +828,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::actions::NextEditPoint>("Navigate", "emmet.nextEditPoint", "Next Emmet Edit Point"),
         a::<crate::actions::PreviousEditPoint>("Navigate", "emmet.previousEditPoint", "Previous Emmet Edit Point"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
+        a::<crate::actions::CompleteStatement>("Code", "code.completeStatement", "Complete Current Statement"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
         a::<CycleCase>("Code", "code.cycleCase", "Cycle Identifier Case"),
         a::<crate::mdstyle::ToggleBold>("Markdown", "markdown.toggleBold", "Bold"),

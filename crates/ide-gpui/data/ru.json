@@ -3531,5 +3531,6 @@
   "Nothing to unwrap here": "Здесь нечего разворачивать",
   "Unwrap/Remove is not available for this language": "«Развернуть/Удалить» недоступно для этого языка",
   "Expression Type Info": "Информация о типе выражения",
-  "No type information found": "Информация о типе не найдена"
+  "No type information found": "Информация о типе не найдена",
+  "Complete Current Statement": "Завершить текущий оператор"
 }

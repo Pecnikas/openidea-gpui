@@ -54,6 +54,7 @@ actions!(
         JoinLines,
         ToggleCase,
         CycleCase,
+        CompleteStatement,
         Unwrap,
         NextEditPoint,
         PreviousEditPoint,
@@ -1694,6 +1695,18 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &CycleCase, w, cx| {
         let on = smart(this, |s| s.editor.smart_keys.cycle_case.clone());
         edit(this, w, cx, |t, s, _| crate::identcase::cycle(t, s, &on))
+    }))
+    .on_action(cx.listener(|this, _: &CompleteStatement, w, cx| {
+        let finish = |this: &mut DocView, w: &mut Window, cx: &mut Context<DocView>| {
+            let unit = this.indent.unit();
+            edit(this, w, cx, |t, s, l| crate::finishstatement::complete(t, s, l, &unit));
+        };
+        if !this.state.read(cx).is_context_menu_open(cx) {
+            return finish(this, w, cx);
+        }
+        // The item selected in the completion popup is inserted first.
+        w.dispatch_action(Enter { secondary: false, shift: false }.boxed_clone(), cx);
+        cx.defer_in(w, finish);
     }))
     .on_action(cx.listener(|this, _: &StartNewLine, w, cx| {
         if this.state.read(cx).is_context_menu_open(cx) {

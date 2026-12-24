@@ -77,6 +77,7 @@ pub mod fillparagraph;
 pub mod find;
 pub mod find_popup;
 pub mod findbar;
+pub mod finishstatement;
 pub mod flutter;
 pub mod forge;
 pub mod fuzzy;

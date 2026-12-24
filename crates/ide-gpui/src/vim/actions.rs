@@ -36,6 +36,7 @@ const IDEA: &[(&str, &str)] = &[
     ("DebugClass", "run.debugContext"),
     ("Debugger.AddInlineWatch", "debug.addInlineWatch"),
     ("EditorChooseLookupItemReplace", "editor.chooseLookupItemReplace"),
+    ("EditorCompleteStatement", "code.completeStatement"),
     ("EditorDecreaseFontSize", "editor.decreaseFontSize"),
     ("EditorDeleteLine", "code.deleteLine"),
     ("EditorDeleteToLineEnd", "input::DeleteToEndOfLine"),
