@@ -172,7 +172,7 @@ fn fill(window: &mut VisualTestContext, field: &'static str, text: &str) {
 
 /// Connects with the dialog, as a user does, and returns the window of the project.
 fn connect(cx: &mut TestAppContext, dir: tempfile::TempDir, host: &str, password: Option<&str>, folder: &Path) -> Rig {
-    ide_gpui::signals::restore_defaults();
+    ide_core::process::restore_interrupts();
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);

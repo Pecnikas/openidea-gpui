@@ -14,6 +14,17 @@ pub const ASKPASS_SILENT_ENV: &str = "OPENIDEA_ASKPASS_SILENT";
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+/// A parent that started this program in the background (`openidea-server &` in a script) leaves SIGINT and SIGQUIT
+/// ignored, and every child inherits that: neither Ctrl+C nor Stop, which interrupts first, could then end them.
+/// Called first in `main`.
+#[cfg(unix)]
+pub fn restore_interrupts() {
+    for signal in [libc::SIGINT, libc::SIGQUIT] {
+        // SAFETY: only sets the default action back, before any handler is installed.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+}
+
 /// Raises the workbench's soft descriptor limit before it starts child processes.
 pub fn raise_open_file_limit() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]

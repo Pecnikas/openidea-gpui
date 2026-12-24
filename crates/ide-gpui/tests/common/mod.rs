@@ -125,7 +125,7 @@ pub fn rig_opened(
     prepare: impl FnOnce(&std::path::Path),
 ) -> Rig {
     #[cfg(unix)]
-    ide_gpui::signals::restore_defaults();
+    ide_core::process::restore_interrupts();
     keep_git_line_endings();
     ignore_users_git_config();
     stand_in_for_adb();
