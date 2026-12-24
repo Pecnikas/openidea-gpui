@@ -9,7 +9,10 @@ use crate::quick::Item;
 use crate::workspace::Workspace;
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::input::Enter;
-use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow, MoveHome, SelectToStartOfLine};
+use gpui_kit::base::input::{
+    AddCursorAbove, AddCursorBelow, MoveEnd, MoveHome, MoveToNextWord, MoveToPreviousWord, SelectToNextWordEnd,
+    SelectToPreviousWordStart, SelectToStartOfLine,
+};
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
 use std::ops::Range;
@@ -1108,6 +1111,19 @@ fn home(view: &mut DocView, select: bool, window: &mut Window, cx: &mut Context<
     true
 }
 
+/// Where nothing can have the style, its shortcut goes on to what it is elsewhere (Ctrl+B on a link).
+fn style(view: &mut DocView, style: Style, window: &mut Window, cx: &mut Context<DocView>) {
+    if !crate::mdstyle::apply(view, style, window, cx) {
+        cx.propagate();
+    }
+}
+
+fn by_word(view: &mut DocView, forward: bool, select: bool, window: &mut Window, cx: &mut Context<DocView>) {
+    if view.focused(window, cx) && crate::caretmove::by_word(view, forward, select, cx) {
+        cx.stop_propagation();
+    }
+}
+
 /// Move Caret to Text Start / End: one caret there, or (`select`) every selection extended to it from its anchor.
 fn text_boundary(view: &mut DocView, end: bool, select: bool, cx: &mut Context<DocView>) {
     view.state.update(cx, |s, cx| {
@@ -1654,6 +1670,15 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             cx.stop_propagation();
         }
     }))
+    .capture_action(cx.listener(|this, _: &MoveEnd, w, cx| {
+        if this.focused(w, cx) && crate::caretmove::end(this, w, cx) {
+            cx.stop_propagation();
+        }
+    }))
+    .capture_action(cx.listener(|this, _: &MoveToNextWord, w, cx| by_word(this, true, false, w, cx)))
+    .capture_action(cx.listener(|this, _: &MoveToPreviousWord, w, cx| by_word(this, false, false, w, cx)))
+    .capture_action(cx.listener(|this, _: &SelectToNextWordEnd, w, cx| by_word(this, true, true, w, cx)))
+    .capture_action(cx.listener(|this, _: &SelectToPreviousWordStart, w, cx| by_word(this, false, true, w, cx)))
     .capture_action(cx.listener(|this, _: &SelectToStartOfLine, w, cx| {
         if home(this, true, w, cx) {
             cx.stop_propagation();

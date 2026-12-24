@@ -13,6 +13,7 @@ pub mod breakpoints;
 pub mod build;
 pub mod bundler;
 pub mod bytecode;
+pub mod caretmove;
 pub mod carets;
 pub mod cargo;
 pub mod catalog;

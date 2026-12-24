@@ -20,6 +20,11 @@ pub struct EditorGeneralSettings {
     pub drag_and_drop: bool,
     /// When the caret moves out of view: `minimize` scrolling | `center` the caret line.
     pub caret_scroll: String,
+    /// Lines kept visible above and below the caret when it is scrolled into view; 0 is the editor's own margin.
+    pub vertical_scroll_offset: u32,
+    /// Word boundaries the caret stops at when moving by words: `current` | `neighbor` (next/previous) |
+    /// `start` | `end` | `both`.
+    pub word_move_stops: String,
     /// Glob patterns (`;`-separated) of files soft-wrapped when `editor.softWrap` is on.
     pub soft_wrap_files: String,
     /// Wrapped parts keep the original line's indent.
@@ -48,6 +53,8 @@ impl Default for EditorGeneralSettings {
             markdown_image_name_pattern: "image-{timestamp}".into(),
             drag_and_drop: true,
             caret_scroll: "minimize".into(),
+            vertical_scroll_offset: 0,
+            word_move_stops: "current".into(),
             soft_wrap_files: "*.md; *.txt; *.rst; *.adoc".into(),
             soft_wrap_indent: true,
             scroll_past_end: false,
@@ -297,6 +304,8 @@ impl Default for EditorTabsSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SmartKeysSettings {
+    /// End on blank line moves caret to indent position.
+    pub end_on_blank_line: bool,
     /// Home moves caret to first non-whitespace character.
     pub smart_home: bool,
     /// Use "CamelHumps" words.
@@ -369,6 +378,7 @@ impl Default for SmartKeysSettings {
     fn default() -> Self {
         Self {
             smart_home: true,
+            end_on_blank_line: false,
             camel_humps: false,
             pair_brackets: true,
             pair_quotes: true,
