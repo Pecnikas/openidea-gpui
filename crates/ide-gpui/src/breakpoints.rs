@@ -47,6 +47,9 @@ pub struct Bp {
     pub hit_condition: Option<String>,
     #[serde(default)]
     pub log_message: Option<String>,
+    /// The user's note, only shown: the debugger is never sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(skip)]
     pub state: Option<Verified>,
 }
@@ -57,7 +60,15 @@ fn yes() -> bool {
 
 impl Bp {
     pub fn new(line: u32) -> Self {
-        Self { line, enabled: true, condition: None, hit_condition: None, log_message: None, state: None }
+        Self {
+            line,
+            enabled: true,
+            condition: None,
+            hit_condition: None,
+            log_message: None,
+            description: None,
+            state: None,
+        }
     }
 
     fn to_host(&self) -> ide_dap::Breakpoint {
@@ -522,14 +533,24 @@ impl Breakpoints {
 
     pub fn update(&mut self, path: &Path, line: u32, f: impl FnOnce(&mut Bp), cx: &mut Context<Self>) {
         if let Some(bp) = self.files.get_mut(path).and_then(|l| l.iter_mut().find(|b| b.line == line)) {
+            let before = bp.to_host();
             f(bp);
+            // Sending a breakpoint again may restart its hit count.
+            if bp.to_host() == before {
+                self.store();
+                cx.emit(Changed);
+                return cx.notify();
+            }
             self.changed(path, cx);
         }
     }
 
     /// Sets the breakpoint at `bp.line` of `path` (an MCP client's edit), replacing one already there.
-    pub fn put(&mut self, path: &Path, bp: Bp, cx: &mut Context<Self>) {
+    pub fn put(&mut self, path: &Path, mut bp: Bp, cx: &mut Context<Self>) {
         let list = self.files.entry(path.to_path_buf()).or_default();
+        if bp.description.is_none() {
+            bp.description = list.iter().find(|b| b.line == bp.line).and_then(|b| b.description.clone());
+        }
         list.retain(|b| b.line != bp.line);
         list.push(bp);
         list.sort_by_key(|b| b.line);
@@ -588,14 +609,18 @@ impl Breakpoints {
             self.files.get_mut(path).into_iter().flatten().for_each(|b| b.state = None);
             self.dirty.insert(path.to_path_buf());
         }
+        self.store();
+        self.flush(cx);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    fn store(&self) {
         if let Some(root) = &self.root
             && let Err(e) = save(&self.store, root, &self.files)
         {
             tracing::warn!("breakpoints not saved: {e}");
         }
-        self.flush(cx);
-        cx.emit(Changed);
-        cx.notify();
     }
 
     /// Sends what is dirty, one file at a time; an edit that comes in meanwhile is sent after.
@@ -978,6 +1003,7 @@ mod tests {
         bp.condition = Some("i == 2".into());
         bp.hit_condition = Some("3".into());
         bp.log_message = Some("hit {i}".into());
+        bp.description = Some("the third order".into());
         bp.enabled = false;
         bp.state = Some(Verified { ok: false, message: Some("not yet".into()) });
         files.insert(PathBuf::from("/proj/src/main.rs"), vec![bp.clone(), Bp::new(9)]);

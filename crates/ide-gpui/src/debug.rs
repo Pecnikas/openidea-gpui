@@ -3552,7 +3552,7 @@ pub fn install_gutter(
     state.create_line_decorations_collection(provider, cx);
 }
 
-/// The popup of a gutter right click: condition, hit count, log message, enable and remove.
+/// The popup of a gutter right click: condition, hit count, log message, description, enable and remove.
 pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u32, window: &mut Window, cx: &mut App) {
     if !breakpoints.read(cx).in_file(&path).iter().any(|b| b.line == line) {
         breakpoints.update(cx, |b, cx| b.toggle(&path, line, cx));
@@ -3565,9 +3565,10 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
     let condition = field(&bp.condition, "Condition, e.g. i == 3", window, cx);
     let hits = field(&bp.hit_condition, "Hit count, e.g. 5", window, cx);
     let log = field(&bp.log_message, "Log message instead of stopping", window, cx);
+    let note = field(&bp.description, "Shown in the Breakpoints dialog", window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let (save, toggle, remove) = (
-            (breakpoints.clone(), path.clone(), [condition.clone(), hits.clone(), log.clone()]),
+            (breakpoints.clone(), path.clone(), [condition.clone(), hits.clone(), log.clone(), note.clone()]),
             (breakpoints.clone(), path.clone()),
             (breakpoints.clone(), path.clone()),
         );
@@ -3589,7 +3590,8 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
                     .gap_2()
                     .child(row("Condition", &condition))
                     .child(row("Hit count", &hits))
-                    .child(row("Log message", &log)),
+                    .child(row("Log message", &log))
+                    .child(row("Description", &note)),
             )
             .footer(
                 DialogFooter::new()
@@ -3604,7 +3606,7 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
                         },
                     ))
                     .child(Button::new("bp-save").primary().label("Save").on_click(move |_, window, cx| {
-                        let [c, h, l] = save.2.each_ref().map(|s| {
+                        let [c, h, l, d] = save.2.each_ref().map(|s| {
                             Some(s.read(cx).value().to_string()).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
                         });
                         save.0.update(cx, |b, cx| {
@@ -3615,6 +3617,7 @@ pub fn edit_breakpoint(breakpoints: Entity<Breakpoints>, path: PathBuf, line: u3
                                     bp.condition = c;
                                     bp.hit_condition = h;
                                     bp.log_message = l;
+                                    bp.description = d;
                                 },
                                 cx,
                             )

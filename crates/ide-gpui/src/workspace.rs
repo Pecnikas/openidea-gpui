@@ -1824,6 +1824,7 @@ impl Workspace {
                     condition: breakpoint.condition.clone(),
                     hit_condition: breakpoint.hit_condition.clone(),
                     log_message: breakpoint.log_message.clone(),
+                    description: None,
                     state: None,
                 };
                 let (path, backend) = (std::path::PathBuf::from(path), self.backend.clone());

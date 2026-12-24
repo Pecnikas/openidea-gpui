@@ -1152,6 +1152,19 @@ fn the_breakpoints_dialog_lists_line_breakpoints_above_the_exception_filters(cx:
             b.update(&file, LOOP_LINE, |bp| bp.condition = Some("i == 3".into()), cx);
         })
     });
+    let given = std::rc::Rc::new(std::cell::Cell::new(false));
+    let done = given.clone();
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.when_flushed(move |_, _| done.set(true), cx)));
+    rig.until("the breakpoints to reach the host", |_| given.get());
+    given.set(false);
+    let done = given.clone();
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            b.update(&file, LOOP_LINE, |bp| bp.description = Some("the third turn".into()), cx);
+            b.when_flushed(move |_, _| done.set(true), cx);
+        })
+    });
+    assert!(given.get(), "a note is not sent to the debugger");
     let dbg = debugger(&mut rig);
     rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
@@ -2287,6 +2300,7 @@ fn a_flush_whose_breakpoints_did_not_reach_the_host_reports_why(cx: &mut TestApp
                 condition: None,
                 hit_condition: None,
                 log_message: None,
+                description: None,
                 state: None,
             };
             b.put(&file, bp, cx);
