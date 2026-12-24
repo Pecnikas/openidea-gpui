@@ -76,7 +76,7 @@ pub fn resolved(config: &RunConfig, info: &JavaLaunchInfo) -> RunConfig {
 }
 
 /// The module (relative to the project root) of a JVM source file (`jvmModuleDir` without a build model).
-fn module_of(rel: &str) -> Option<String> {
+pub fn module_of(rel: &str) -> Option<String> {
     let rel = rel.replace('\\', "/");
     let parts: Vec<&str> = rel.split('/').collect();
     (0..parts.len().saturating_sub(3)).find_map(|i| {

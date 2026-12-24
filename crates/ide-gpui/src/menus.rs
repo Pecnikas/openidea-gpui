@@ -333,6 +333,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::evcxr::ExecuteSelectionInRustConsole, |this, _, cx| {
         crate::evcxr::execute_selection(this, cx)
     });
+    on!(project == Some(true), crate::jshell::ShowJshellConsole, |this, window, cx| {
+        crate::jshell::open(this, window, cx)
+    });
     on!(true, crate::lspconsole::ViewLspConsole, |this, window, cx| this.open_tool(ToolId::LspConsole, window, cx));
     on!(true, crate::lspconsole::ToggleTrace, |this, _, cx| {
         this.lsp_console().update(cx, |p, cx| {
@@ -1403,6 +1406,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Start SSH Session\u{2026}", crate::deploy::StartSshSession),
                 MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
                 MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
+                MenuItem::separator(),
+                MenuItem::action("JShell Console", crate::jshell::ShowJshellConsole),
                 MenuItem::separator(),
                 MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
                 MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
