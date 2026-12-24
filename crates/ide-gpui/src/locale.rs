@@ -13,6 +13,11 @@ pub fn set(locale: &str) -> bool {
     RUSSIAN.replace(russian) != russian
 }
 
+/// The language in effect, as a BCP 47 tag.
+pub fn tag() -> &'static str {
+    if RUSSIAN.get() { "ru" } else { "en" }
+}
+
 fn catalog() -> &'static BTreeMap<String, String> {
     static RU: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     RU.get_or_init(|| {

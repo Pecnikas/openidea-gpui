@@ -74,6 +74,7 @@ impl Plugin for WindowUi {
                 }
                 show(before)
             }
+            "look" => show(format!("{} {:?}", host::locale(), host::appearance())),
             "drain" => show(std::mem::take(&mut self.seen).join(" ")),
             "run" => {
                 let id = host::start_run("marked", &[], false)?;

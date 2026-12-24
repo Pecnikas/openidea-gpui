@@ -178,6 +178,10 @@ id = "badge"
 title = "Badge View"
 
 [[contributes.commands]]
+id = "look"
+title = "Look"
+
+[[contributes.commands]]
 id = "http-env"
 title = "HTTP Environment"
 

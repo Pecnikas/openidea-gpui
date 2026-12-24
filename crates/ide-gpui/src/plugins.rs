@@ -33,7 +33,7 @@ use ide_host::plugins::{
     ActiveTheme, CommandDecl, Consent, InstallPreview, MarketPlugin, PackageFile, PluginEvent, PluginHost, PluginInfo,
     PluginSource, PluginStatus, PluginsSnapshot, ThemeDef, ThemeKind,
 };
-use ide_plugin::Limits;
+use ide_plugin::{Appearance, Limits};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -223,6 +223,13 @@ pub fn take_command(cx: &mut App) -> Option<(String, String)> {
 /// The selected plugin theme becomes the palette's when the appearance setting names it.
 pub fn apply_theme(active: Option<&ActiveTheme>, cx: &mut App) {
     theme::set_plugin_theme(active.map(|a| plugin_theme(&a.plugin_id, a.theme.clone())), cx);
+}
+
+/// Tells the plugins the language and the light or dark appearance the windows have.
+pub fn report_ui(backend: &Backend, cx: &App) {
+    let Some(plugins) = backend.plugins() else { return };
+    plugins.set_ui_locale(crate::locale::tag());
+    plugins.set_ui_appearance(if theme::is_dark(cx) { Appearance::Dark } else { Appearance::Light });
 }
 
 /// How the appearance setting names a plugin theme.

@@ -1768,6 +1768,34 @@ fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContex
 
 /// The HTTP Client's environment is the plugins' too: each side sees what the other chose.
 #[gpui_kit::test]
+fn a_plugin_reads_the_language_and_the_appearance_of_the_window(cx: &mut TestAppContext) {
+    use ide_gpui::theme::{Setting, set_setting};
+    let mut rig = installed(cx, &[("a.txt", b"one")]);
+    for (theme, shown) in [("dark", "en Dark"), ("light", "en Light")] {
+        rig.cx.update(|_, cx| set_setting(Setting { theme: theme.into(), ..Setting::default() }, false, cx));
+        rig.cx.run_until_parked();
+        run(&mut rig, "look", None);
+        expect(&mut rig, shown);
+    }
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let scope = ide_workspace::settings::SettingsScope::Global;
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        scope,
+        "appearance.locale".into(),
+        "\"ru\"".into(),
+    )
+    .unwrap();
+    backend.emit(ide_core::IdeEvent::SettingsChanged { key: "settings.toml".into() });
+    let plugins = backend.plugins().unwrap();
+    rig.until("the language", |_| plugins.ui_locale() == "ru");
+    run(&mut rig, "look", None);
+    expect(&mut rig, "ru Light");
+    ide_gpui::locale::set("en");
+}
+
+#[gpui_kit::test]
 fn a_plugin_reads_and_chooses_the_http_environment(cx: &mut TestAppContext) {
     let mut rig = installed(cx, &[("a.txt", b"one")]);
     let ws = rig.ws.clone();

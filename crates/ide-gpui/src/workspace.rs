@@ -583,6 +583,8 @@ impl Workspace {
     fn with_backend(backend: Backend, start: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::theme::attach(window, cx);
         crate::gfx::set_drawables(window);
+        crate::plugins::report_ui(&backend, cx);
+        cx.observe_global::<theme::Palette>(|this, cx| crate::plugins::report_ui(&this.backend, cx)).detach();
         let intel = cx.new(|cx| Intel::new(&backend, cx));
         let breakpoints = cx.new(|_| Breakpoints::new(backend.clone()));
         let debugger = cx.new(|cx| Debugger::new(backend.clone(), breakpoints.clone(), intel.clone(), cx));
@@ -4265,6 +4267,7 @@ impl Workspace {
         let Some(all) = Backend::settings(cx) else { return };
         crate::filelinks::apply(cx);
         if crate::locale::set(&all.appearance.locale) {
+            crate::plugins::report_ui(&self.backend, cx);
             cx.set_menus(crate::menus::menus());
         }
         let setting = theme::Setting::from_settings(&all);

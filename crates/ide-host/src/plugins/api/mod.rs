@@ -1158,6 +1158,8 @@ pub(super) struct Shared {
     pub locale: RwLock<String>,
     /// The HTTP Client environment chosen in each window, for all of its request files.
     pub http_environments: RwLock<HashMap<String, String>>,
+    /// The light/dark appearance of the windows' theme.
+    pub appearance: RwLock<ide_plugin::Appearance>,
     /// (plugin, window) → the log tabs its code opened there, oldest first:
     /// what a tab may run when it starts.
     log_tabs: Mutex<HashMap<(String, String), LogTabs>>,
@@ -1208,6 +1210,7 @@ impl Shared {
             ui,
             registry,
             locale: RwLock::new("en".into()),
+            appearance: RwLock::default(),
             http_environments: RwLock::default(),
             sink: sink.clone(),
             websockets: super::websocket::WebSocketHub::new(sink.clone()),
@@ -4993,6 +4996,10 @@ impl HostApi for PluginApi {
 
     fn http_environment(&self, client: Option<&str>, _path: Option<&str>) -> Option<String> {
         self.shared.http_environments.read().get(client?).cloned()
+    }
+
+    fn appearance(&self) -> ide_plugin::Appearance {
+        *self.shared.appearance.read()
     }
 
     fn set_http_environment(
