@@ -730,6 +730,10 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
     }
 }
 
+fn line_before(text: &Rope, offset: usize) -> String {
+    text.slice(text.line_start_offset(text.offset_to_point(offset).row)..offset).to_string()
+}
+
 /// A plain name that replaces the word before the caret, with `description` (its file) beside it.
 fn named_item(name: &str, description: &str, text: &Rope, offset: usize) -> CompletionItem {
     let range = ide_core::Range { start: pos_at(text, word_start(text, offset)), end: pos_at(text, offset) };
@@ -1080,6 +1084,14 @@ impl CompletionProvider for Provider {
                 let whole = text.to_string();
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        // The aliases of a Gradle version catalog in `libs.findLibrary("…")`.
+        let aliases = self.view.upgrade().filter(|_| !only_templates && line_before(&text, offset).contains("find")).and_then(
+            |v| {
+                let v = v.read(cx);
+                let root = v.root.clone().or_else(|| v.path.parent().map(Path::to_path_buf)).unwrap_or_default();
+                crate::cataloglookup::complete(&v.path, &root, &text.to_string(), offset)
+            },
+        );
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some(whole) = coordinates {
@@ -1138,7 +1150,7 @@ impl CompletionProvider for Provider {
             };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && aliases.is_none() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1165,6 +1177,14 @@ impl CompletionProvider for Provider {
             if let Some((range, found)) = &compose {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
+            }
+            if let Some((range, found)) = &aliases {
+                let typed = text.slice(range.start..offset).to_string();
+                let replaced = ide_core::Range { start: pos_at(&text, range.start), end: pos_at(&text, range.end) };
+                all.extend(found.iter().map(|(alias, detail)| {
+                    let item = named_item(alias, detail, &text, offset);
+                    (60, typed.clone(), CompletionItem { replace_range: Some(replaced), ..item })
+                }));
             }
             list.items = rank(all);
             let extras: Vec<Extra> = list
@@ -1395,15 +1415,23 @@ impl Provider {
             let v = view.read(cx);
             (v.path.clone(), v.root.clone())
         };
-        if !crate::catalog::is_script(&path) {
-            return None;
-        }
         let row = text.offset_to_point(offset).row;
         let (start, end) = (text.line_start_offset(row), text.line_end_offset(row));
         let line = text.slice(start..end).to_string();
         // The nearest settings script up the folders decides the build, as Gradle finds it; without one, the
         // project's folder (or the script's own) is the build.
         let root = root.or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+        if line.contains("find")
+            && let Some((catalog, entry, range)) =
+                crate::cataloglookup::entry(&path, &root, &text.to_string(), offset)
+        {
+            let origin =
+                lsp_types::Range::new(text.offset_to_position(range.start), text.offset_to_position(range.end));
+            return Some((catalog, entry, origin));
+        }
+        if !crate::catalog::is_script(&path) {
+            return None;
+        }
         let (catalogs, _) = crate::catalog::file_catalogs(&path, &root);
         let (from, to, _) = crate::catalog::chain_at(&line, offset - start)?;
         let (catalog, entry) = crate::catalog::lookup(&catalogs, &line, offset - start)?;

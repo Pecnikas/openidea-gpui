@@ -230,7 +230,8 @@ fn the_queries_jpa_and_spring_data_name_are_coloured_as_sql(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
     let toml = "[versions]\nktor = \"2.3.4\"\n\n[libraries]\nktor-client = { module = \"io.ktor:client\", version.ref = \"ktor\" }\n";
-    let script = "dependencies {\n  implementation(libs.ktor.client)\n}\n";
+    let script =
+        "dependencies {\n  implementation(libs.ktor.client)\n  add(\"api\", libs.findLibrary(\"ktor.client\").get())\n}\n";
     let mut rig = rig_java(
         cx,
         &[("gradle/libs.versions.toml", toml.as_bytes()), ("build.gradle", script.as_bytes()), ("A.java", b"")],
@@ -249,6 +250,8 @@ fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
     };
     let on = hover(&mut rig, script.find("ktor").unwrap() + 1);
     assert!(on.contains("io.ktor:client:2.3.4") && on.contains("libs.versions.toml"), "{on}");
+    let by_name = hover(&mut rig, script.find("ktor.client\"").unwrap() + 1);
+    assert!(by_name.contains("io.ktor:client:2.3.4"), "{by_name}");
     let off = hover(&mut rig, script.find("implementation").unwrap() + 1);
     assert!(!off.contains("io.ktor"), "{off}");
 }

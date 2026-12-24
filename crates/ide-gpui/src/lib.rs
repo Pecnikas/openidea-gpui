@@ -16,6 +16,7 @@ pub mod bytecode;
 pub mod carets;
 pub mod cargo;
 pub mod catalog;
+pub mod cataloglookup;
 pub mod chooser;
 pub mod clone;
 pub mod cmake;
