@@ -1361,6 +1361,10 @@ static TRAILING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\(?(\d+(?:\.
 static FILE_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\((\d+) tests?(?:\s*\|[^)]*)?\)").unwrap());
 static FILE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^({TEST_FILE})(\s|$)")).unwrap());
 static JS_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|skipped|todo|pending)").unwrap());
+/// Vitest 3+ adds to a duration: `5ms (retry x1) (repeat x2) 12 MB heap used`, `0ms [why it was skipped]`.
+static VITEST_NOTES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"( \d+ms)(?: \(retry x\d+\))?(?: \(repeat x\d+\))?(?: \d+ MB heap used)?$").unwrap());
+static VITEST_SKIP_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.* \d+ms) \[.*\]$").unwrap());
 static SPLIT_GT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+(?:>|\u{203a})\s+").unwrap());
 
 fn skip_chars(s: &str, n: usize) -> &str {
@@ -1485,7 +1489,7 @@ impl LineParser for JsParser {
         });
         let trailing = |body: &str| TRAILING.captures(body).and_then(|m| duration_ms(&m[1]));
         if matches!(mark, Some('\u{276f}' | '\u{2192}')) {
-            let body = skip_chars(trimmed, 2);
+            let body = &*VITEST_NOTES.replace(skip_chars(trimmed, 2), "$1");
             if let Some(loc) = JS_LOCATION.captures(body).filter(|_| self.failure.is_some() && !self.located) {
                 self.located = true;
                 events.push(Event::Location { path: self.failure.clone().unwrap(), target: self.at(&loc) });
@@ -1508,7 +1512,8 @@ impl LineParser for JsParser {
             return events;
         }
         if let Some(status) = status {
-            let mut body = skip_chars(trimmed, 2).to_owned();
+            let notes = if status == Status::Skipped { &VITEST_SKIP_NOTE } else { &VITEST_NOTES };
+            let mut body = notes.replace(skip_chars(trimmed, 2), "$1").into_owned();
             let ms = trailing(&body);
             body = TRAILING.replace(&body, "").into_owned();
             if let Some(f) = FILE_START.captures(&body) {
@@ -4181,6 +4186,34 @@ test_a.py::test_skip PASSED                                              [100%]
         let i = at(&r, &["src/b.test.ts", "Cart", "removes item"]).unwrap();
         assert_eq!(r.get(i).unwrap().location.as_ref().and_then(|l| l.line), Some(5));
         assert_eq!(r.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 });
+    }
+
+    #[test]
+    fn vitests_notes_after_a_duration_are_not_part_of_the_name() {
+        let c = cfg("npm", "npx", &["vitest", "run"]);
+        let r = parse(
+            &c,
+            " RUN  v3.2.4 /p\n\n \u{276f} src/a.test.ts (4 tests | 1 failed) 816ms 13 MB heap used\n   \u{2713} Cart > flaky 3ms (retry x1)\n   \u{2713} Cart > both 2ms (retry x4) (repeat x1)\n   \u{2713} Cart > waits (retry x2) 0ms\n   \u{d7} Cart > always fails 1ms (retry x2)\n     \u{2192} expected 1 to be 2\n\n FAIL  src/a.test.ts > Cart > always fails\nAssertionError: expected 1 to be 2\n",
+        );
+        for name in ["flaky", "both", "waits (retry x2)"] {
+            assert_eq!(own(&r, &["src/a.test.ts", "Cart", name]), Some(Status::Passed), "{name}");
+        }
+        assert_eq!(r.failed_paths(), [["src/a.test.ts", "Cart", "always fails"]]);
+        assert_eq!(r.counts(), Counts { passed: 3, failed: 1, skipped: 0, running: 0 });
+
+        // Titles that look like those notes stay.
+        let r = parse(
+            &c,
+            " RUN  v5.0.5 /p\n\n \u{2713} src/a.test.ts > waits 5ms [fast] 1ms\n \u{2713} src/a.test.ts > caps at 12 MB heap used 1ms 11 MB heap used\n \u{2193} src/a.test.ts > waits 5ms [slow] 0ms [not today]\n \u{2193} src/a.test.ts > parses [1, 2]\n",
+        );
+        for (name, status) in [
+            ("waits 5ms [fast]", Status::Passed),
+            ("caps at 12 MB heap used", Status::Passed),
+            ("waits 5ms [slow]", Status::Skipped),
+            ("parses [1, 2]", Status::Skipped),
+        ] {
+            assert_eq!(own(&r, &["src/a.test.ts", name]), Some(status), "{name}");
+        }
     }
 
     #[test]
