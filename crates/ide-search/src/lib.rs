@@ -20,7 +20,7 @@ mod words;
 
 pub use files::{ScopeFile, scope_files};
 pub use mask::FileMask;
-pub use pattern::ScopePattern;
+pub use pattern::{ScopeContext, ScopePattern};
 pub use replace::{
     ReplaceEvent, ReplaceHost, ReplacePreview, ReplaceSummary, ReplaceTarget, apply_edits, preserve_case, preview,
     replace_files, replace_files_in_context, replacement_edits, still_found,
