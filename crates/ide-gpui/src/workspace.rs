@@ -1075,6 +1075,18 @@ impl Workspace {
                         }
                     }
                 }
+                if let BackendEvent::Ide(IdeEvent::ExcludedDirsChanged { dirs }) = event {
+                    // Only the folders are reported, a build changes thousands of files in them: look for the open files.
+                    let gone: Vec<PathBuf> = {
+                        let tabs = this.editors.read(cx).tabs().iter().map(|tab| tab.read(cx));
+                        tabs.filter(|v| !v.converting_to_kotlin && dirs.iter().any(|d| v.path.starts_with(&**d)))
+                            .map(|v| v.path.clone())
+                            .collect()
+                    };
+                    for tab in gone.iter().filter(|p| !this.backend.exists(p)) {
+                        this.editors.update(cx, |a, cx| a.forget_under(tab, window, cx));
+                    }
+                }
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
