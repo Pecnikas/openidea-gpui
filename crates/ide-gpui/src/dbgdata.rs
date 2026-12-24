@@ -283,6 +283,11 @@ pub fn inline_values(line: &str, dollar: bool, locals: &[(String, String)]) -> O
     (!parts.is_empty()).then(|| format!("  {}", parts.join("  ")))
 }
 
+/// An inline watch as it stands after the line's inline values.
+pub fn inline_watch(expression: &str, value: &str) -> String {
+    format!("  {}: {}", one_line(expression, INLINE_WIDTH), one_line(value, INLINE_WIDTH))
+}
+
 /// The inline values of the 60 lines up to and including the execution line `at` (0-based) of `text`.
 pub fn inline_lines(text: &str, at: usize, dollar: bool, locals: &[(String, String)]) -> Vec<(u32, String)> {
     text.split('\n')

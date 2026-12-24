@@ -140,7 +140,7 @@ impl Debugger {
                         if d.saved.watches == watches {
                             s.watches = refreshed;
                         }
-                        d.sync_values(cx);
+                        d.evaluate_inline(true, cx);
                     }
                     Err(e) => d.fail(format!("Cannot set {}. {}", edit.name, e.message), cx),
                 }

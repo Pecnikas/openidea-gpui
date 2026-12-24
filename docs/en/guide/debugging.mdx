@@ -126,6 +126,7 @@ While the program is suspended:
 - **Watches** appear at the top of the Variables view and are re-evaluated on every stop and frame change. Add one with **Add to Watches**; remove it with **Remove Watch**, or all of them with **Remove All Watches**.
 - Hovering a variable in the editor shows its value. `⌥`-click (`Alt`-click) or **Quick Evaluate Expression** (`⌘⌥F8` / `Ctrl+Alt+F8`) evaluates the expression under the mouse or the selection.
 - Values of local variables are shown inline after the lines that use them.
+- An **inline watch** shows the value of an expression at the end of a line, at every stop in that file. While suspended, choose **Add Inline Watch** in the editor's context menu (it takes the selection or the word at the caret, or asks for an expression), or right-click a value in the Variables view and choose **Add as Inline Watch** to put it on the execution line. Inline watches of the selected frame's file are listed in the Variables view, where you can edit and remove them. They follow their lines as you edit and are kept with the project.
 - **Evaluate Expression…** (`⌥F8` / `Alt+F8`) opens a dialog that evaluates any expression in the selected frame, keeps a history, and can add the expression to watches.
 
 Expressions use the language of the program and are evaluated by the debug adapter, so what you can write depends on the adapter.

@@ -7,7 +7,7 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::bpdialog::BreakpointsDialog;
-use crate::breakpoints::{Breakpoints, Verified};
+use crate::breakpoints::{Breakpoints, InlineWatch, Verified};
 use crate::ctxpop::{self, Row};
 use crate::dbgdata::{self, Frame, Saved};
 use crate::exprfield::{ExprEvent, ExprField};
@@ -41,6 +41,7 @@ mod coroutines;
 mod dotnettests;
 mod edit;
 mod gotarget;
+mod inline;
 mod jvm;
 mod marks;
 mod memory;
@@ -93,6 +94,7 @@ actions!(
         ViewBreakpoints,
         ShowExecutionPoint,
         EvaluateDialog,
+        AddInlineWatch,
         MoveWatchUp,
         MoveWatchDown,
         MarkObject,
@@ -504,7 +506,9 @@ pub struct Debugger {
     attach_history: Vec<String>,
     /// The Goroutines tab's filter text and Show user code only.
     goroutine_filter: (String, bool),
-    _events: Subscription,
+    /// The values of the inline watches at the current stop.
+    inline: inline::Values,
+    _events: [Subscription; 2],
 }
 
 #[derive(Clone)]
@@ -515,6 +519,7 @@ pub enum DbgMenu {
     Variable(Vec<usize>),
     /// A watch, by its place in the list.
     Watch(usize),
+    Inline(InlineWatch),
     Targets(Vec<StepInTarget>),
     Workers(DebugSessionId, Vec<(i64, String, bool)>),
     /// The sessions of the child processes of a tab.
@@ -559,6 +564,9 @@ const REMOVE_WATCH: usize = 28;
 const DOTNET_COUNTERS: usize = 29;
 const DOTNET_HEAP: usize = 30;
 const MARK_OBJECT: usize = 31;
+const ADD_INLINE: usize = 32;
+const EDIT_INLINE: usize = 33;
+const REMOVE_INLINE: usize = 34;
 const TARGET: usize = 100;
 
 /// How many of the first scopes hold the frame's own variables, opened at a stop and shown at the line ends: the
@@ -623,6 +631,12 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
             Row::Sep,
             Row::item(REMOVE_WATCH, "Remove Watch"),
         ],
+        DbgMenu::Inline(_) => vec![
+            on(EVALUATE, "Evaluate Expression\u{2026}"),
+            Row::Sep,
+            Row::item(EDIT_INLINE, "Edit Inline Watch\u{2026}"),
+            Row::item(REMOVE_INLINE, "Remove Inline Watch"),
+        ],
         DbgMenu::Workers(_, threads) => threads
             .iter()
             .enumerate()
@@ -671,6 +685,9 @@ impl Debugger {
                 this.on_event(*session, event, cx);
             }
         });
+        let inline_events = cx.subscribe(&breakpoints, |this, _, _: &crate::breakpoints::InlineChanged, cx| {
+            this.evaluate_inline(false, cx)
+        });
         let store = backend.dirs.config.join("debugger.json");
         Debugger {
             backend,
@@ -687,6 +704,7 @@ impl Debugger {
             missing: None,
             finished: None,
             saved: Saved::default(),
+            inline: Default::default(),
             store,
             key: None,
             starting: false,
@@ -713,7 +731,7 @@ impl Debugger {
             shown_tab: DebugTab::Threads,
             attach_history: Vec::new(),
             goroutine_filter: (String::new(), false),
-            _events: events,
+            _events: [events, inline_events],
         }
     }
 
@@ -1157,6 +1175,7 @@ impl Debugger {
         let scopes = self
             .backend
             .call_trusted(cx, move |host, _| async move { ops::debug::debug_scopes(&host, id, frame.id).await });
+        self.evaluate_inline(false, cx);
         let exprs = self.saved.watches.clone();
         let frame_id = frame.id;
         let context = self.eval_context(id);
@@ -1525,6 +1544,7 @@ impl Debugger {
     fn menu_expression(&self, menu: &DbgMenu) -> Option<String> {
         match menu {
             DbgMenu::Watch(i) => self.saved.watches.get(*i).cloned(),
+            DbgMenu::Inline(watch) => Some(watch.expression.clone()),
             DbgMenu::Variable(path) if path.len() > 1 => {
                 let node = node_in(&self.current()?.scopes, path)?;
                 let local = path.len() == 2 && path[0] < local_scopes(&self.current()?.scopes);
@@ -1587,7 +1607,7 @@ impl Debugger {
         let Some(workspace) = &self.workspace else { return };
         // Settings › Debugger › Data Views › Show values inline.
         let shown = self.backend.effective().debugger.inline_values;
-        let stopped_at = self.location().filter(|_| shown);
+        let stopped_at = self.location();
         let scopes = self.current().map_or(&[][..], |s| s.scopes.as_slice());
         let locals: Vec<(String, String)> = scopes[..local_scopes(scopes)]
             .iter()
@@ -1599,7 +1619,13 @@ impl Debugger {
         for view in tabs {
             let values = match &stopped_at {
                 Some((path, line)) if view.read(cx).path == *path => {
-                    dbgdata::inline_lines(&view.read(cx).text(cx), *line as usize, dbgdata::dollar_names(path), &locals)
+                    let text = view.read(cx).text(cx);
+                    let shown = if shown {
+                        dbgdata::inline_lines(&text, *line as usize, dbgdata::dollar_names(path), &locals)
+                    } else {
+                        Vec::new()
+                    };
+                    self.with_inline_watches(shown, cx)
                 }
                 _ => Vec::new(),
             };
@@ -2296,6 +2322,12 @@ impl Debugger {
                 }
             }
             ADD_WATCH => self.add_watch(expression.unwrap_or_default(), cx),
+            ADD_INLINE => self.add_inline_at_stop(&expression.unwrap_or_default(), cx),
+            REMOVE_INLINE => {
+                if let Some((_, DbgMenu::Inline(watch))) = menu {
+                    self.remove_inline(&watch, cx);
+                }
+            }
             WATCH_UP | WATCH_DOWN | REMOVE_WATCH => {
                 if let Some((_, DbgMenu::Watch(i))) = menu {
                     match id {
@@ -3345,6 +3377,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             window.defer(cx, move |window, cx| open_evaluate(debugger, None, window, cx));
         }));
     }
+    if stopped && editor {
+        let debugger = debugger.clone();
+        root = root.on_action(cx.listener(move |_, _: &AddInlineWatch, window, cx| {
+            let debugger = debugger.clone();
+            window.defer(cx, move |window, cx| inline::add(debugger, window, cx));
+        }));
+    }
     on!(stopped, ShowExecutionPoint, |d, cx| d.show_execution_point(cx));
     root
 }
@@ -4294,6 +4333,7 @@ impl Render for DebugPanel {
                         Row::Sep,
                         Row::item(EVALUATE, "Evaluate Expression\u{2026}"),
                         Row::item(ADD_WATCH, "Add to Watches"),
+                        Row::item(ADD_INLINE, "Add as Inline Watch").when(d.location().is_some()),
                     ]);
                 }
             }
@@ -4353,6 +4393,9 @@ impl Render for DebugPanel {
                             let menu = debugger.update(cx, |d, _| d.menu.take());
                             let seed = menu.and_then(|(_, m)| debugger.read(cx).menu_expression(&m));
                             open_evaluate(debugger.clone(), seed, window, cx);
+                        } else if id == EDIT_INLINE {
+                            let menu = debugger.update(cx, |d, _| d.menu.take());
+                            inline::edit(&debugger, menu.map(|(_, m)| m), window, cx);
                         } else {
                             debugger.update(cx, |d, cx| d.menu_pick(id, cx));
                         }
@@ -4825,6 +4868,38 @@ impl Render for DebugPanel {
                     debugger.update(cx, |d, cx| d.remove_watch(i, cx))
                 }))
         });
+        let inline_rows = self.debugger.read(cx).inline_rows(cx);
+        let inline_rows = inline_rows.into_iter().enumerate().map(|(i, (watch, value))| {
+            let (menu_debugger, debugger) = (self.debugger.clone(), self.debugger.clone());
+            let file = watch.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let (expression, place) = (watch.expression.clone(), format!("{file}:{}", watch.line + 1));
+            let menu = DbgMenu::Inline(watch.clone());
+            div()
+                .id(("dbg-inline", i))
+                .debug_selector(move || format!("dbg-inline-{i}"))
+                .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, _, cx| {
+                    let (at, menu) = (e.position, menu.clone());
+                    menu_debugger.update(cx, |d, cx| d.open_menu(at, menu, cx))
+                })
+                .px_2()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(expression)
+                .child(div().flex_1().min_w_0().text_color(theme.muted_foreground).child(value))
+                .child(div().flex_none().text_color(theme.muted_foreground).child(place))
+                .child(
+                    div()
+                        .id(("dbg-remove-inline", i))
+                        .debug_selector(move || format!("dbg-remove-inline-{i}"))
+                        .cursor_pointer()
+                        .child("\u{00d7}")
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            debugger.update(cx, |d, cx| d.remove_inline(&watch, cx))
+                        }),
+                )
+        });
         let vars_pane = self
             .pane("Variables and watches", cx)
             .child(div().debug_selector(|| "dbg-eval-field".into()).child(self.eval.clone()))
@@ -4835,6 +4910,7 @@ impl Render for DebugPanel {
                     .overflow_y_scroll()
                     .children(eval_rows)
                     .children(var_rows)
+                    .children(inline_rows)
                     .child(div().px_2().text_color(theme.muted_foreground).text_sm().child("Watches"))
                     .children(watch_rows),
             );

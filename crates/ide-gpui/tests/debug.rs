@@ -2816,3 +2816,99 @@ fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(
     rig.cx.run_until_parked();
     assert_eq!(marks(&rig), [None, None, None, None]);
 }
+
+static INLINE_SOURCE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn inline_frame(command: &str, args: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    match command {
+        "stackTrace" => {
+            let source = json!({"name": "main.rs", "path": INLINE_SOURCE.get().unwrap()});
+            json!({"stackFrames": [{"id": 12, "name": "main", "line": 3, "column": 1, "source": source}], "totalFrames": 1})
+        }
+        "evaluate" => {
+            json!({"result": format!("<{}>", args["expression"].as_str().unwrap()), "variablesReference": 0})
+        }
+        _ => order_frame(command, args),
+    }
+}
+
+#[gpui_kit::test]
+fn inline_watches_show_at_their_lines_follow_edits_and_are_edited_in_variables(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = write_project(&rig);
+    INLINE_SOURCE.set(file.clone()).unwrap();
+    open(&mut rig, &file);
+    let dbg = debugger(&mut rig);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let hints = |cx: &gpui_kit::VisualTestContext| {
+        let state = view.read_with(cx, |v, _| v.state.clone());
+        state.read_with(cx, |s, _| {
+            let line = |at: usize| s.text().to_string()[..at].matches('\n').count();
+            s.inlay_hints().iter().map(|h| (line(h.offset), h.label.to_string())).collect::<Vec<_>>()
+        })
+    };
+    let asked = common::dap::scripted(&mut rig, inline_frame);
+    rig.until("the variables", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    show_debug(&mut rig);
+
+    // The word at the caret, on the caret's line.
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            let at = ide_core::Pos::new(4, 9);
+            v.select_range(ide_core::Range { start: at, end: at }, cx);
+            v.state.update(cx, |s, cx| s.focus(window, cx));
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::debug::AddInlineWatch);
+    rig.until("its value", |cx| hints(cx).iter().any(|(l, t)| *l == 4 && t.ends_with("total: <total>")));
+
+    // A value of Variables goes to the execution line; the other watch is not evaluated again.
+    while asked.try_recv().is_ok() {}
+    dbg.update(&mut rig.cx, |d, cx| {
+        let path = row(d, "order").unwrap().path;
+        d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+    });
+    rig.cx.run_until_parked();
+    let add = at(&mut rig, "dbg-menu-32").center();
+    rig.cx.simulate_click(add, Modifiers::default());
+    rig.until("the second value", |cx| {
+        hints(cx).iter().any(|(l, t)| *l == 2 && t.ends_with("this.order: <this.order>"))
+    });
+    let evaluated: Vec<_> = asked.try_iter().filter(|(c, _)| c == "evaluate").collect();
+    assert_eq!(evaluated.len(), 1, "{evaluated:?}");
+
+    // They follow an edit above them and are kept for the project.
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            let start = ide_core::Pos::new(0, 0);
+            v.select_range(ide_core::Range { start, end: start }, cx);
+            v.state.update(cx, |s, cx| s.insert("// one\n", window, cx));
+        })
+    });
+    rig.cx.run_until_parked();
+    let rows = |rig: &Rig| {
+        let rows = dbg.read_with(&rig.cx, |d, cx| d.inline_rows(cx));
+        rows.into_iter().map(|(w, v)| (w.line, w.expression, v)).collect::<Vec<_>>()
+    };
+    let total = |line| (line, "total".to_owned(), "<total>".to_owned());
+    assert_eq!(rows(&rig), [total(5), (3, "this.order".into(), "<this.order>".into())]);
+    let saved = std::fs::read_to_string(
+        rig.ws.read_with(&rig.cx, |w, _| w.backend().clone()).project_store().join("inline-watches.json"),
+    )
+    .unwrap();
+    assert!(saved.contains("this.order"), "{saved}");
+
+    // The cross of a row removes its watch, also from the editor.
+    let remove = at(&mut rig, "dbg-remove-inline-1").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert_eq!(rows(&rig), [total(5)]);
+    assert!(hints(&rig.cx).iter().all(|(_, t)| !t.contains("this.order")));
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+    assert!(hints(&rig.cx).iter().all(|(_, t)| !t.contains("total: <")));
+}

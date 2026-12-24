@@ -5,6 +5,8 @@
 //! file under the config directory is the record; it holds every project's breakpoints, keyed by root.
 //! Java exception breakpoints on chosen classes live beside them, in their own file.
 
+mod inline;
+
 use crate::backend::Backend;
 use gpui_kit::{AssetSource, Context, EventEmitter, SharedString, Task};
 use ide_dap::ExceptionClassBreakpoint;
@@ -356,6 +358,8 @@ pub fn class_filters_text(b: &ExceptionClassBreakpoint) -> String {
         .join(" ")
 }
 
+pub use inline::{InlineChanged, InlineWatch};
+
 pub struct Changed;
 
 impl EventEmitter<Changed> for Breakpoints {}
@@ -370,6 +374,8 @@ pub struct Breakpoints {
     files: Files,
     lost: Vec<Lost>,
     lost_store: PathBuf,
+    inline: Vec<InlineWatch>,
+    inline_store: PathBuf,
     /// Files whose list the host has not been given yet.
     dirty: BTreeSet<PathBuf>,
     /// The host holds files this window no longer lists, or none of this project's: replace its whole list first.
@@ -404,6 +410,8 @@ impl Breakpoints {
             others_store: backend.project_store().join("watchpoints.json"),
             others: Others::default(),
             lost_store: backend.project_store().join("lost-breakpoints.json"),
+            inline: Vec::new(),
+            inline_store: backend.project_store().join("inline-watches.json"),
             backend,
             root: None,
             trusted: false,
@@ -427,6 +435,7 @@ impl Breakpoints {
         if self.root != root {
             self.files = root.as_deref().map(|r| load(&self.store, r)).unwrap_or_default();
             self.lost = root.as_deref().map(|r| load_list(&self.lost_store, r)).unwrap_or_default();
+            self.inline = root.as_deref().map(|r| load_list(&self.inline_store, r)).unwrap_or_default();
             self.exceptions = root.as_deref().map(|r| load_list(&self.exception_store, r)).unwrap_or_default();
             self.others = root.as_deref().map(|r| load_others(&self.others_store, r)).unwrap_or_default();
             self.root = root;
@@ -654,6 +663,7 @@ impl Breakpoints {
     }
 
     pub fn shift(&mut self, path: &Path, edit: RowEdit, cx: &mut Context<Self>) {
+        self.shift_inline(path, edit, cx);
         let Some(list) = self.files.get_mut(path) else { return };
         let before: Vec<u32> = list.iter().map(|b| b.line).collect();
         shift(list, edit);
@@ -664,6 +674,7 @@ impl Breakpoints {
 
     /// The text of `path` became `new` without the user typing (a reload from disk, a host's edit).
     pub fn replaced(&mut self, path: &Path, old: &str, new: &str, cx: &mut Context<Self>) {
+        self.replace_inline(path, old, new, cx);
         let lines = |t: &Self| t.in_file(path).iter().map(|b| b.line).collect::<Vec<_>>();
         let (before, lost) = (lines(self), self.lost.len());
         carry(&mut self.files, &mut self.lost, path, old, new);
