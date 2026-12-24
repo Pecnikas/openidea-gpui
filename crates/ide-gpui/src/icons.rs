@@ -66,6 +66,16 @@ pub fn register_fonts(cx: &App) {
     }
 }
 
+/// An icon of the app's set, looked up when it is drawn.
+#[derive(IntoElement)]
+pub struct IconChild(pub String);
+
+impl RenderOnce for IconChild {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        icon(&self.0, crate::theme::metrics::ICON, cx)
+    }
+}
+
 /// Gutter icons are drawn as masks by the editor, so they are paths and not names.
 pub const GUTTER_RUN: &str = "ui-icons/expui/gutter/run.svg";
 pub const GUTTER_RUN_PASSED: &str = "ui-icons/expui/gutter/runSuccess.svg";

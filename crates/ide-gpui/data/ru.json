@@ -3225,5 +3225,7 @@
   "Relevance": "По умолчанию",
   "Downloads": "Загрузки",
   "Updated": "Обновлено",
-  "Newly Published": "Недавно опубликовано"
+  "Newly Published": "Недавно опубликовано",
+  "Plugin actions are updating for the edited text": "Действия плагина обновляются для изменённого текста",
+  "'{title}' failed: {reason}": "Не удалось выполнить «{title}»: {reason}"
 }

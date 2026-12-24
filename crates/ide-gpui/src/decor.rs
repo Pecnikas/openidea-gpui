@@ -294,6 +294,7 @@ pub(crate) enum Slot {
     Colors,
     ServerColors,
     Plugins,
+    Actions,
     Indexed,
     Indexing,
 }
@@ -1559,6 +1560,10 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
         MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
         MarkKind::Recursive => {}
         MarkKind::Plugin(mark) => {
+            if let Some(action) = mark.action() {
+                crate::plugins::markers::run(view, action, cx);
+                return true;
+            }
             let mut places = mark.places();
             match places.len() {
                 // It says something and leads nowhere.

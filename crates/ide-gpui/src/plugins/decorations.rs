@@ -655,7 +655,7 @@ fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<
                 state.update(cx, |s, cx| s.replace_hover(None, cx)).ok();
             });
         let button = match icon {
-            Some(name) => button.child(IconChild(name)),
+            Some(name) => button.child(crate::icons::IconChild(name)),
             None => button.label(action.label.clone()),
         };
         div().id(("plugin-card-tip", i)).tooltip(theme::tooltip_raw(tip)).child(button)
@@ -669,7 +669,7 @@ fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<
             .xsmall()
             .debug_selector(|| "plugin-card-more".into())
             .aria_label(name.clone())
-            .child(IconChild("more".into()))
+            .child(crate::icons::IconChild("more".into()))
             .on_click(move |e: &ClickEvent, window, cx| {
                 let (plugin, actions) = (plugin.clone(), actions.clone());
                 more.replace(Some(More { at: e.position(), plugin, actions }));
@@ -687,16 +687,6 @@ fn command_of(plugin: &str, action: &CardAction) -> RunCommand {
         command: action.command.clone(),
         arg: action.argument.clone(),
         ..Default::default()
-    }
-}
-
-/// An icon of the app's set, looked up when it is drawn.
-#[derive(IntoElement)]
-struct IconChild(String);
-
-impl RenderOnce for IconChild {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        crate::icons::icon(&self.0, metrics::ICON, cx)
     }
 }
 

@@ -95,6 +95,42 @@ fn a_plugins_line_markers_come_when_it_asks(cx: &mut TestAppContext) {
     });
 }
 
+/// A plugin's button in the gutter runs its command, not while its line may have changed under it.
+#[gpui_kit::test]
+fn a_plugins_gutter_button_runs_its_command(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\n")]);
+    rig.trust();
+    install(&mut rig, "language-features");
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let view = opened(&mut rig, "a.txt");
+    let ran = || {
+        let at = ide_plugin::Invocation::default();
+        host.run_command("test.language-features", "state", None, at).ok().flatten()
+    };
+    let rows = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.decor.marks.plugins().iter().map(|m| m.row).collect::<Vec<_>>())
+    };
+    let click = |rig: &mut Rig| {
+        rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)))
+    };
+    rig.until("the button", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        rows(cx) == [0]
+    });
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.simulate_input("x");
+    assert!(click(&mut rig));
+    rig.settle(std::time::Duration::from_millis(200));
+    assert_eq!(ran(), None, "the text has changed since the plugin placed it");
+    rig.until("the command", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
+        ran().is_some()
+    });
+}
+
 /// What a plugin adds to the documentation comes under it once the hover is open.
 #[gpui_kit::test]
 fn a_plugin_adds_to_an_open_hover(cx: &mut TestAppContext) {

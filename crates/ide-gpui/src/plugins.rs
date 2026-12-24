@@ -723,7 +723,7 @@ impl PluginsPage {
             .debug_selector(|| "market-sort".into())
             .ghost()
             .small()
-            .icon(crate::icons::IconChild("sort"))
+            .child(crate::icons::IconChild("sort".into()))
             .tooltip(crate::locale::text("Sort By"))
             .selected(current != MarketSort::Relevance);
         Some(button.dropdown_menu(move |mut menu: PopupMenu, _, _| {
