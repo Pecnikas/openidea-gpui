@@ -45,7 +45,8 @@ fn choose(rig: &mut Rig, state: &Entity<EditorState>, title: &str) {
         menu.open.then(|| menu.items.iter().position(|i| i.action.title == title)).flatten()
     };
     let s = state.clone();
-    rig.until(title, |cx| s.read_with(cx, |s, _| at(s).is_some()));
+    // The list waits on a timer until the host has the text.
+    rig.until_clocked(title, |cx| s.read_with(cx, |s, _| at(s).is_some()));
     for _ in 0..state.read_with(&rig.cx, |s, _| at(s)).unwrap() {
         rig.cx.simulate_keystrokes("down");
     }
@@ -209,7 +210,8 @@ fn generate(rig: &mut Rig, state: &Entity<EditorState>, title: &str) {
         menu.open.then(|| menu.items.iter().position(|i| i.action.title == title)).flatten()
     };
     let s = state.clone();
-    rig.until(title, |cx| s.read_with(cx, |s, _| at(s).is_some()));
+    // The list waits on a timer until the host has the text.
+    rig.until_clocked(title, |cx| s.read_with(cx, |s, _| at(s).is_some()));
     for _ in 0..state.read_with(&rig.cx, |s, _| at(s)).unwrap() {
         rig.cx.simulate_keystrokes("down");
     }

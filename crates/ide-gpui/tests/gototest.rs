@@ -158,9 +158,11 @@ fn create_test_writes_nothing_through_a_test_root_that_leads_out_of_the_project(
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     open(&mut rig, "src/main/kotlin/shop/Foo.kt");
 
+    let before = overlay.read_with(&rig.cx, |o, _| o.log().len());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+    // Other notifications, such as a missing language server, may come in between.
     rig.until("the refusal", |cx| {
-        overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text.starts_with("Cannot create the test")))
+        overlay.read_with(cx, |o, _| o.log().iter().skip(before).any(|n| n.text.starts_with("Cannot create the test")))
     });
     assert!(!outside.join("shop").exists(), "nothing is written outside the project");
 }
