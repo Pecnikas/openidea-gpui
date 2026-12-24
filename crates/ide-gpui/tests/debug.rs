@@ -2625,6 +2625,8 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
     rig.until("the variables", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some() && !d.watch_rows()[0].1.is_empty()));
     show_debug(&mut rig);
     let open = |rig: &mut Rig, name: &str| {
+        // A new watch reads the frame again: its variables are gone until the adapter has answered.
+        rig.until("the variable", |cx| dbg.read_with(cx, |d, _| row(d, name).is_some()));
         dbg.update(&mut rig.cx, |d, cx| {
             let path = row(d, name).unwrap().path;
             d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);

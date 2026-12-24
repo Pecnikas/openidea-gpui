@@ -123,6 +123,7 @@ pub mod javadebug;
 pub mod javadlg;
 pub mod javadoc;
 pub mod javaintent;
+pub mod javamove;
 pub mod javanav;
 pub mod javarun;
 pub mod jschain;
