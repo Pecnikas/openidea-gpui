@@ -7468,7 +7468,7 @@ impl EditorArea {
         }
         if let Some(diff) = self.groups[gi].diff.clone() {
             let front = self.groups[gi].diff_front;
-            let name = format!("{} (diff)", diff.read(cx).title());
+            let name = diff.read(cx).tab_name();
             tabs.push(
                 div()
                     .id(("diff-tab", id))

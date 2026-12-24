@@ -125,6 +125,18 @@ pub fn reapply(
     });
 }
 
+/// Soft wrap and whitespace of an editor that has its own settings for them.
+pub fn own(state: &Entity<EditorState>, on: [bool; 2], window: &mut Window, cx: &mut App) {
+    let (id, touched) = (state.entity_id(), cx.default_global::<Touched>());
+    touched.wrap.insert(id);
+    touched.whitespace.insert(id);
+    touched.shown.insert(id, on);
+    state.update(cx, |s, cx| {
+        s.set_soft_wrap(on[0], window, cx);
+        s.set_show_whitespaces(on[1], window, cx);
+    });
+}
+
 /// Soft wrap and whitespace of the editor, as last applied.
 pub fn shown(state: &Entity<EditorState>, cx: &mut App) -> [bool; 2] {
     cx.default_global::<Touched>().shown.get(&state.entity_id()).copied().unwrap_or_default()
