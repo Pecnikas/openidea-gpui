@@ -351,12 +351,15 @@ pub(crate) struct PathScope {
     masks: Option<(Vec<String>, Vec<String>)>,
     /// The folders the included globs lie in, `None` when one may match anywhere (`**/a.rs`).
     roots: Option<Vec<PathBuf>>,
+    /// A project in Restricted Mode: nothing outside its folder is in.
+    restricted: bool,
 }
 
 impl PathScope {
     pub(crate) fn of(call: &Call) -> IdeResult<Self> {
-        let attached = if call.project().is_trusted() { call.project().content_roots() } else { Vec::new() };
-        Self::new(call.root(), &attached, &call.str_list("paths")?)
+        let trusted = call.project().is_trusted();
+        let attached = if trusted { call.project().content_roots() } else { Vec::new() };
+        Ok(Self { restricted: !trusted, ..Self::new(call.root(), &attached, &call.str_list("paths")?)? })
     }
 
     /// `attached`: the content roots, whose files outside `root` the globs name by absolute path.
@@ -406,16 +409,19 @@ impl PathScope {
             exclude: build(exclude)?,
             masks: maskable.then_some((include_masks, exclude_masks)),
             roots: (has_include && !anywhere).then_some(roots),
+            restricted: false,
         })
     }
 
     pub(crate) fn is_all(&self) -> bool {
-        self.include.is_none() && self.exclude.is_empty()
+        self.include.is_none() && self.exclude.is_empty() && !self.restricted
     }
 
     /// `path` is project-relative with `/` (absolute outside the project).
     pub(crate) fn matches(&self, path: &str) -> bool {
-        self.include.as_ref().is_none_or(|s| s.is_match(path)) && !self.exclude.is_match(path)
+        self.include.as_ref().is_none_or(|s| s.is_match(path))
+            && !self.exclude.is_match(path)
+            && !(self.restricted && is_absolute_pattern(path))
     }
 
     pub(crate) fn matches_path(&self, path: &Path) -> bool {
