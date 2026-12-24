@@ -5100,10 +5100,9 @@ impl Render for DebugPanel {
                                     let pos = target.line.map(|l| {
                                         Pos::new(l.saturating_sub(1), target.col.map_or(0, |c| c.saturating_sub(1)))
                                     });
-                                    let path = PathBuf::from(&target.path);
                                     let path = match &root {
-                                        Some(root) if path.is_relative() => root.join(&path),
-                                        _ => path,
+                                        Some(root) => ide_core::host_path::join(root, &target.path),
+                                        None => PathBuf::from(&target.path),
                                     };
                                     intel.update(cx, |i, cx| i.open(path, pos, cx));
                                 }

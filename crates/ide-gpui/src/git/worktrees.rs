@@ -28,13 +28,13 @@ pub fn default_location(root: &Path, branch: &str) -> PathBuf {
 }
 
 /// Why the New Worktree form cannot be submitted.
-pub fn worktree_problem(location: &str, new_branch: Option<&str>, branches: &[String]) -> Option<String> {
+pub fn worktree_problem(root: &Path, location: &str, new_branch: Option<&str>, branches: &[String]) -> Option<String> {
     let location = location.trim();
     if location.is_empty() {
         return Some(crate::locale::text("Choose a location").to_string());
     }
     let path = Path::new(location);
-    if !path.is_absolute() {
+    if !ide_core::host_path::is_absolute(path, root) {
         return Some(crate::locale::text("The location must be an absolute path").to_string());
     }
     if path.read_dir().is_ok_and(|mut d| d.next().is_some()) {
@@ -555,9 +555,11 @@ impl NewWorktreeDialog {
     }
 
     fn problem(&self, cx: &App) -> Option<String> {
-        let branches: Vec<String> = self.git.read(cx).branches.iter().map(|b| b.name.clone()).collect();
+        let git = self.git.read(cx);
+        let branches: Vec<String> = git.branches.iter().map(|b| b.name.clone()).collect();
+        let root = git.key.clone().unwrap_or_default();
         let name = self.branch.read(cx).value().to_string();
-        worktree_problem(&self.location(cx), self.create_branch.then_some(name.as_str()), &branches)
+        worktree_problem(&root, &self.location(cx), self.create_branch.then_some(name.as_str()), &branches)
     }
 
     /// Creates the worktree (and opens it with `open`); the dialog closes once the request is on its way.
@@ -642,12 +644,18 @@ mod tests {
     #[test]
     fn locations_and_problems() {
         assert_eq!(default_location(Path::new("/src/app"), "feature/x y"), Path::new("/src/app-x-y"));
-        assert_eq!(worktree_problem("", None, &[]).as_deref(), Some("Choose a location"));
-        assert_eq!(worktree_problem("rel", None, &[]).as_deref(), Some("The location must be an absolute path"));
+        let root = Path::new(if cfg!(windows) { r"C:\p" } else { "/p" });
+        assert_eq!(worktree_problem(root, "", None, &[]).as_deref(), Some("Choose a location"));
+        assert_eq!(worktree_problem(root, "rel", None, &[]).as_deref(), Some("The location must be an absolute path"));
         let branches = ["main".to_owned()];
         let nowhere = if cfg!(windows) { r"C:\nowhere\x" } else { "/nowhere/x" };
-        assert_eq!(worktree_problem(nowhere, Some("main"), &branches).as_deref(), Some("Branch 'main' already exists"));
-        assert_eq!(worktree_problem(nowhere, Some("a b"), &branches).as_deref(), Some("Not a valid branch name"));
-        assert_eq!(worktree_problem(nowhere, Some("topic"), &branches), None);
+        assert_eq!(
+            worktree_problem(root, nowhere, Some("main"), &branches).as_deref(),
+            Some("Branch 'main' already exists")
+        );
+        assert_eq!(worktree_problem(root, nowhere, Some("a b"), &branches).as_deref(), Some("Not a valid branch name"));
+        assert_eq!(worktree_problem(root, nowhere, Some("topic"), &branches), None);
+        let windows = Path::new("C:/src/app");
+        assert_eq!(worktree_problem(windows, "C:/src/app-topic", None, &branches), None, "a Windows host");
     }
 }

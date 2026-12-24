@@ -780,7 +780,7 @@ impl CreateTestDialog {
         let (directory, file) = (Self::value(&self.directory, cx), Self::value(&self.file, cx));
         if directory.is_empty() {
             Some("Enter a target directory")
-        } else if !Path::new(&directory).is_absolute() {
+        } else if !ide_core::host_path::is_absolute_anywhere(&directory) {
             Some("Enter an absolute target directory")
         } else if file.is_empty() {
             Some("Enter a test file name")
