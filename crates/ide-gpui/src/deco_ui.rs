@@ -390,6 +390,10 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         _ => crate::targets::label(&target),
     };
     let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
+    let mut goals = crate::makefile::other_goals(&target);
+    goals.extend(crate::terraform::commands(&target));
+    // Terraform's commands are listed in their usual order, the target's own among them.
+    let listed = target.kind == crate::targets::Kind::Terraform;
     let menu =
         div()
             .id("run-menu")
@@ -412,12 +416,21 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .children(native.iter().flat_map(|n| n.native.iter()).map(|c| {
                 item(format!("run-native-{}", c.id).into(), format!("Run '{}'", c.name), How::Run, c.clone(), cx)
             }))
-            .children(crate::makefile::other_goals(&target).into_iter().filter_map(|goal| {
+            .children(crate::terraform::not_initialized(&target, &view.path).map(|note| {
+                div()
+                    .id("run-note")
+                    .debug_selector(|| "run-note".to_owned())
+                    .px_2()
+                    .py_1()
+                    .text_color(p.fg_muted)
+                    .child(note)
+            }))
+            .children(goals.into_iter().filter_map(|goal| {
                 let config = crate::decor::target_config(view, row, &goal, cx)?;
                 let id = format!("run-item-{}", goal.name).into();
                 Some(item(id, crate::targets::title(&goal), How::Run, config, cx))
             }))
-            .when_some(config, |m, config| {
+            .when_some(config.filter(|_| !listed), |m, config| {
                 m.child(item(
                     "run-item".into(),
                     match target.kind {

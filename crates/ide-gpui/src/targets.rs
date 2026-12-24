@@ -25,6 +25,8 @@ pub enum Kind {
     Script,
     /// A Makefile rule; `name` holds its goals, separated by spaces when the rule has several.
     Make,
+    /// The first block of a Terraform or OpenTofu file; `name` is the command to run in its folder.
+    Terraform,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1382,6 +1384,7 @@ pub fn has_language(path: &Path) -> bool {
         || is_native(path)
         || is_gleam(path)
         || crate::compose::is_yaml(path)
+        || crate::terraform::is_terraform(&name)
     {
         return true;
     }
@@ -1504,6 +1507,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if crate::compose::is_yaml(Path::new(rel)) {
         return compose(rel, text);
     }
+    if crate::terraform::is_terraform(rel) {
+        return crate::terraform::targets(text);
+    }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel, false),
         Some("go") => go(text, rel),
@@ -1570,7 +1576,7 @@ pub fn title(t: &Target) -> String {
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test | Kind::Http | Kind::Script | Kind::Make => format!("Run '{}'", t.name),
+        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Terraform => format!("Run '{}'", t.name),
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
@@ -2097,7 +2103,7 @@ fn npm_script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
 /// Whether the target can be debugged: rustdoc builds and runs a doctest itself, and `go generate` runs commands, without
 /// an executable to debug.
 pub fn debuggable(t: &Target) -> bool {
-    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose | Kind::Make)
+    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose | Kind::Make | Kind::Terraform)
 }
 
 /// Whether the gutter offers Debug: the target has an executable and `config` names a debugger or runs on the JVM agent.
@@ -2467,6 +2473,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if target.kind == Kind::Make {
         return crate::makefile::config(target.name.split(' ').next()?, file, rel);
     }
+    if target.kind == Kind::Terraform {
+        return crate::terraform::config(target, file, rel);
+    }
     if target.kind == Kind::Compose {
         return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
@@ -2501,7 +2510,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http | Kind::Compose | Kind::Script | Kind::Make => return None,
+                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Terraform => return None,
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
                     if let Some(bench) = bench_target(rel) {

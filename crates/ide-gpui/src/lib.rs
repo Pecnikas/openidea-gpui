@@ -214,6 +214,7 @@ pub mod templatehl;
 pub mod templates;
 pub mod term;
 pub mod termlinks;
+pub mod terraform;
 pub mod testcreate;
 pub mod testexport;
 pub mod testtree;

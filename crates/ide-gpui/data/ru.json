@@ -2994,6 +2994,7 @@
   "No installed packages were resolved.": "Установленные пакеты не найдены.",
   "No references.": "Ссылок нет.",
   "Not Connected to Unity Editor": "Нет связи с Unity Editor",
+  "Not initialized yet: '{tool} init' may be needed": "Ещё не инициализировано: может потребоваться «{tool} init»",
   "Open this project in the Unity Editor": "Откройте этот проект в Unity Editor",
   "OpenIDEA package added. Switch to Unity to install it. Then select OpenIDEA as the external script editor in Preferences > External Tools and regenerate the project files.": "Пакет OpenIDEA добавлен. Переключитесь в Unity, чтобы установить его. Затем выберите OpenIDEA внешним редактором скриптов в Preferences > External Tools и заново создайте файлы проекта.",
   "OpenIDEA package updated. Switch to Unity to install the new version.": "Пакет OpenIDEA обновлён. Переключитесь в Unity, чтобы установить новую версию.",
