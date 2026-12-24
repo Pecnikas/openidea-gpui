@@ -54,6 +54,7 @@ actions!(
         JoinLines,
         ToggleCase,
         CycleCase,
+        Unwrap,
         NextEditPoint,
         PreviousEditPoint,
         FillParagraph,
@@ -1780,6 +1781,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
     .on_action(cx.listener(|this, _: &NextEditPoint, _, cx| edit_point(this, true, cx)))
     .on_action(cx.listener(|this, _: &PreviousEditPoint, _, cx| edit_point(this, false, cx)))
+    .on_action(cx.listener(|this, _: &Unwrap, w, cx| crate::unwrap::run(this, w, cx)))
     .on_action(cx.listener(|this, _: &FillParagraph, w, cx| {
         let (width, tab) = (this.margin_column as usize, this.tab_size);
         edit_parsed(this, w, cx, |t, s, l, root| crate::fillparagraph::fill(t, s, l, width, tab, root))

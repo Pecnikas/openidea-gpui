@@ -244,6 +244,8 @@ pub struct Decor {
     pub popup: Option<usize>,
     /// The words of the shown change that replaced others, marked while its popup is open.
     popup_words: RangeDecorationCollection,
+    /// What Unwrap/Remove takes away and keeps for the selected row of its list.
+    pub unwrap: RangeDecorationCollection,
     /// The outline node whose siblings the crumb chooser lists.
     pub crumb_popup: Option<usize>,
     /// The Run / Debug menu of a play icon: its row and target.
@@ -318,6 +320,7 @@ impl Decor {
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             hunks: Vec::new(),
             popup: None,
+            unwrap: state.create_range_decorations_collection(Vec::new(), cx),
             popup_words: state.create_range_decorations_collection(Vec::new(), cx),
             crumb_popup: None,
             run_menu: None,

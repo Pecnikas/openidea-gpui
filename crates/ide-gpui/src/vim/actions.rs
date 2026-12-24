@@ -176,6 +176,7 @@ const IDEA: &[(&str, &str)] = &[
     ("UnselectPreviousOccurrence", "code.unselectOccurrence"),
     ("Unsplit", "ide::Unsplit"),
     ("UnsplitAll", "ide::UnsplitAll"),
+    ("Unwrap", "code.unwrap"),
     ("Vcs.Push", "vcs.push"),
     ("Vcs.UpdateProject", "vcs.update"),
     ("VcsShowNextChangeMarker", "difftab::NextChange"),

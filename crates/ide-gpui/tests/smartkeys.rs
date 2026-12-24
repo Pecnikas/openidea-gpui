@@ -367,3 +367,25 @@ fn the_caret_goes_from_one_emmet_edit_point_to_the_next(cx: &mut TestAppContext)
     assert_eq!(open.act_on(NextEditPoint), "<ul class=\"\">\n  <li>|</li>\n</ul>\n");
     assert_eq!(open.act_on(PreviousEditPoint), "<ul class=\"|\">\n  <li></li>\n</ul>\n");
 }
+
+#[gpui_kit::test]
+fn unwrap_removes_the_statement_around_the_caret_or_asks_which(cx: &mut TestAppContext) {
+    use ide_gpui::actions::Unwrap;
+    let mut open = Open::new(cx, "a.js", "if (a) {\n    b|();\n}\n");
+    assert_eq!(open.act_on(Unwrap), "b|();\n");
+    open.set("for (;;) {\n    if (a) {\n        b|();\n    }\n}\n");
+    open.rig.cx.dispatch_action(Unwrap);
+    open.rig.cx.run_until_parked();
+    let ws = open.rig.ws.clone();
+    let chooser = ws.read_with(&open.rig.cx, |w, _| w.chooser().clone());
+    assert_eq!(chooser.read_with(&open.rig.cx, |c, _| c.labels()), ["Unwrap 'if'", "Unwrap 'for'"]);
+    let view = ws.read_with(&open.rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let marks = |cx: &VisualTestContext| view.read_with(cx, |v, cx| v.decor.unwrap.get_ranges(cx));
+    // The head of the `if`, its body and its brace; then those of the loop.
+    assert_eq!(marks(&open.rig.cx), [15..32, 32..36, 36..42]);
+    open.rig.cx.simulate_keystrokes("down");
+    assert_eq!(marks(&open.rig.cx), [0..15, 15..42, 42..44]);
+    open.rig.cx.simulate_keystrokes("enter");
+    assert_eq!(open.marked(), "if (a) {\n    b|();\n}\n");
+    assert!(marks(&open.rig.cx).is_empty());
+}

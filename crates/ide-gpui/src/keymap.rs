@@ -88,6 +88,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-j", crate::templates::SurroundWithLiveTemplate, ed),
         KeyBinding::new("ctrl-shift-up", MoveStatementUp, ed),
         KeyBinding::new("ctrl-shift-down", MoveStatementDown, ed),
+        KeyBinding::new("ctrl-shift-delete", crate::actions::Unwrap, ed),
         KeyBinding::new("alt-shift-]", crate::actions::NextEditPoint, ed),
         KeyBinding::new("alt-shift-[", crate::actions::PreviousEditPoint, ed),
         KeyBinding::new("ctrl-alt-shift-left", crate::actions::MoveElementLeft, ed),
@@ -328,6 +329,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-shift-down", MoveLineDown, ed),
         KeyBinding::new("cmd-shift-up", MoveStatementUp, ed),
         KeyBinding::new("cmd-shift-down", MoveStatementDown, ed),
+        KeyBinding::new("cmd-shift-delete", crate::actions::Unwrap, ed),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-alt-right", crate::actions::NextEditPoint, ed),
         #[cfg(target_os = "macos")]
@@ -800,6 +802,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::golang::GoModGet>("Code", "go.addModule", "Add Go Module\u{2026}"),
         a::<crate::templates::InsertLiveTemplate>("Code", "code.insertLiveTemplate", "Insert Live Template\u{2026}"),
         a::<crate::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
+        a::<crate::actions::Unwrap>("Code", "code.unwrap", "Unwrap/Remove\u{2026}"),
         a::<crate::templates::SurroundWithLiveTemplate>(
             "Code",
             "code.surroundWithLiveTemplate",

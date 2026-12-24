@@ -3524,5 +3524,10 @@
   "Move Element Right": "Переместить элемент вправо",
   "Fill Paragraph": "Заполнить абзац",
   "Next Emmet Edit Point": "Следующая точка редактирования Emmet",
-  "Previous Emmet Edit Point": "Предыдущая точка редактирования Emmet"
+  "Previous Emmet Edit Point": "Предыдущая точка редактирования Emmet",
+  "Unwrap/Remove": "Развернуть/Удалить",
+  "Unwrap '{label}'": "Развернуть '{label}'",
+  "Choose the Statement to Unwrap/Remove": "Выберите оператор для раскрытия/удаления",
+  "Nothing to unwrap here": "Здесь нечего разворачивать",
+  "Unwrap/Remove is not available for this language": "«Развернуть/Удалить» недоступно для этого языка"
 }
