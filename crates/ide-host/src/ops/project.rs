@@ -766,14 +766,15 @@ fn apply_written(
     // Content roots and excludes (files.exclude, ignored names, excluded folders) reach the
     // index and the watchers without reopening the project (the rescan runs in the background).
     if roots_changed || key == "files" || key.starts_with("files.") {
-        let mut affected = affected();
-        // A workspace open in another window may hold this project: its excluded folders apply there.
-        if roots_changed
-            && project_scope
-            && let Some(own) = &current
-        {
-            affected.extend(host.projects().into_iter().filter(|p| p.member_excludes.read().contains_key(&own.root)));
-        }
+        let affected = affected();
+        // A workspace open in another window may hold this project: its excluded folders apply there,
+        // and that window hears of it only through this event (as when a member is attached).
+        let holders: Vec<_> = match &current {
+            Some(own) if roots_changed && project_scope => {
+                host.projects().into_iter().filter(|p| p.member_excludes.read().contains_key(&own.root)).collect()
+            }
+            _ => Vec::new(),
+        };
         // A global value reaches every project, and no project's settings_set answer reports it.
         let notify = roots_changed && !project_scope;
         host.runtime.spawn_blocking(move || {
@@ -786,6 +787,11 @@ fn apply_written(
                 if notify {
                     project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
                 }
+            }
+            for project in holders {
+                project.invalidate_scans();
+                project.refresh_index_scope();
+                project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
             }
         });
     }
