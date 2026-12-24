@@ -1303,11 +1303,10 @@ pub(crate) fn env_file_vars(root: &Path, config: &RunConfig) -> IdeResult<BTreeM
 fn launch_env(root: &Path, config: &RunConfig) -> IdeResult<LaunchEnv> {
     let extras = &config.extras;
     let mut vars = env_file_vars(root, config)?;
-    if crate::is_python_kind(&config.kind)
-        && !config.env.contains_key("PYTHONUNBUFFERED")
-        && !vars.contains_key("PYTHONUNBUFFERED")
-    {
-        vars.insert("PYTHONUNBUFFERED".into(), "1".into());
+    if crate::is_python_kind(&config.kind) {
+        for (key, value) in crate::PYTHON_ENV {
+            vars.entry(key.into()).or_insert_with(|| value.into());
+        }
     }
     vars.extend(config.env.iter().map(|(k, v)| (crate::envfile::path_key(k).to_owned(), v.clone())));
     let mut env = LaunchEnv { clear: !extras.include_system_env, vars };
