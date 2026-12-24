@@ -321,6 +321,22 @@ pub struct SmartKeysSettings {
     pub smart_indent: bool,
     /// Enter › Insert documentation comment stub: Enter after `/**` closes the comment.
     pub insert_doc_stub: bool,
+    /// JavaDoc › Automatically insert closing tag: typing `<b>` in a Javadoc comment adds `</b>`.
+    pub close_javadoc_tags: bool,
+    /// JavaScript: typing `${` in a quoted string turns it into a template string.
+    pub template_string_on_brace: bool,
+    /// JSON › Insert missing comma on Enter: Enter after a property adds the comma it lacks.
+    pub json_comma_on_enter: bool,
+    /// JSON › Automatically add quotes to property names when typing ':'.
+    pub json_quote_names: bool,
+    /// Markdown › Use Tab/Shift+Tab to navigate table cells.
+    pub markdown_table_navigation: bool,
+    /// Python › Insert 'self' when defining a method: `(` after a method's name adds `self` or `cls`.
+    pub insert_python_self: bool,
+    /// Python › Use parentheses instead of backslashes for breaking lines: Enter inside an expression parenthesizes it.
+    pub parenthesize_python_on_enter: bool,
+    /// YAML › Auto expand key sequences upon paste: `a.b.c` becomes nested keys.
+    pub yaml_expand_keys_on_paste: bool,
     /// Backspace › Unindent: `autoindent` (proper indent position) | `nearest` indent position | `none`.
     pub backspace_unindent: String,
     /// The styles Cycle Identifier Case goes through.
@@ -367,6 +383,14 @@ impl Default for SmartKeysSettings {
             escape_on_paste: true,
             smart_indent: true,
             insert_doc_stub: true,
+            close_javadoc_tags: true,
+            template_string_on_brace: true,
+            json_comma_on_enter: true,
+            json_quote_names: true,
+            markdown_table_navigation: true,
+            insert_python_self: true,
+            parenthesize_python_on_enter: true,
+            yaml_expand_keys_on_paste: true,
             backspace_unindent: "autoindent".into(),
             cycle_case: CycleCaseSettings::default(),
         }

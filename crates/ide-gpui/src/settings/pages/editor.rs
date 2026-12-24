@@ -139,6 +139,31 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     ),
                     Opt::toggle("editor.smartKeys.selectCopiedLine", "Select the line copied without a selection"),
                 ],
+            ))
+            .section(Section::new(
+                "Smart Keys by language",
+                vec![
+                    Opt::toggle("editor.smartKeys.closeJavadocTags", "JavaDoc: Automatically insert closing tag"),
+                    Opt::toggle(
+                        "editor.smartKeys.templateStringOnBrace",
+                        "JavaScript: Automatically replace string literal with template string on typing '${'",
+                    ),
+                    Opt::toggle("editor.smartKeys.jsonCommaOnEnter", "JSON: Insert missing comma on Enter"),
+                    Opt::toggle(
+                        "editor.smartKeys.jsonQuoteNames",
+                        "JSON: Automatically add quotes to property names when typing ':'",
+                    ),
+                    Opt::toggle(
+                        "editor.smartKeys.markdownTableNavigation",
+                        "Markdown: Use Tab/Shift+Tab to navigate table cells",
+                    ),
+                    Opt::toggle("editor.smartKeys.insertPythonSelf", "Python: Insert 'self' when defining a method"),
+                    Opt::toggle(
+                        "editor.smartKeys.parenthesizePythonOnEnter",
+                        "Python: Use parentheses instead of backslashes for breaking lines",
+                    ),
+                    Opt::toggle("editor.smartKeys.yamlExpandKeysOnPaste", "YAML: Auto expand key sequences upon paste"),
+                ],
             )),
         PageSpec::new("editor.completion", groups::EDITOR, "Code Completion")
             .order(5)

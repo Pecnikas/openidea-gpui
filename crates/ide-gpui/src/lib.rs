@@ -196,6 +196,7 @@ pub mod settingswarn;
 pub mod settingsync;
 #[cfg(unix)]
 pub mod signals;
+pub mod smartkeys;
 pub mod snippet;
 pub mod startup;
 pub mod statusbar;

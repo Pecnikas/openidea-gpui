@@ -113,6 +113,53 @@ pub fn rename_partner(language: &str, text: &str, start: usize, end: usize, dele
     })
 }
 
+/// Collapse empty tag / Expand tag (Alt+Enter) on the element at `caret`: the title, the range and its new text.
+pub fn empty_tag(language: &str, text: &str, caret: usize) -> Vec<(&'static str, Range<usize>, String)> {
+    let blank = |t: &str| t.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
+    let found = parsed(language, text, |root, text| {
+        let at = |from: usize| {
+            let node = root.descendant_for_byte_range(from, (from + 1).min(text.len()))?;
+            // A statement in an attribute's value is not part of the element.
+            let own = ancestors(node).take_while(|n| n.kind() != "statement_block");
+            own.into_iter().find(|n| matches!(n.kind(), "jsx_element" | "jsx_self_closing_element"))
+        };
+        let element = at(caret).into_iter().chain(caret.checked_sub(1).and_then(at));
+        let mut out = Vec::new();
+        for node in element {
+            if node.kind() == "jsx_self_closing_element" {
+                let name = node.child_by_field_name("name")?;
+                let (end, name) = (node.end_byte() - 2, text.get(name.byte_range())?);
+                let line = text[..end].rfind('\n').map_or(0, |i| i + 1);
+                // The space of `<Foo />` goes; the indentation of a `/>` on its own line stays.
+                let from = if blank(&text[line..end]) { end } else { text[..end].trim_end().len() };
+                if !node.has_error() && !crate::smartkeys::markup::is_void(name) {
+                    out.push(("Expand tag", from..node.end_byte(), format!("></{name}>")));
+                }
+            } else if let (Some(open), Some(close)) =
+                (node.child_by_field_name("open_tag"), node.child_by_field_name("close_tag"))
+            {
+                let name = tag_name(&open, text).filter(|n| !n.is_empty());
+                let body = &text[open.end_byte()..close.start_byte()];
+                // JSX drops whitespace with a line break in it, and keeps other whitespace.
+                let empty = body.is_empty() || blank(body) && body.contains('\n');
+                // A comment in the closing tag would be lost.
+                let plain = name.is_some_and(|n| text[close.byte_range()].len() == n.len() + 3);
+                if empty && plain && !node.has_error() && tag_name(&close, text) == name {
+                    let from = open.end_byte() - 1;
+                    let spaced = text[..from].ends_with(char::is_whitespace);
+                    let insert = if spaced { "/>" } else { " />" };
+                    out.push(("Collapse empty tag", from..close.end_byte(), insert.to_owned()));
+                }
+            }
+            if !out.is_empty() {
+                break;
+            }
+        }
+        Some(out)
+    });
+    found.unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +243,25 @@ mod tests {
     fn only_jsx_languages() {
         assert!(is_jsx("typescriptreact") && is_jsx("javascriptreact"));
         assert!(!is_jsx("typescript") && !is_jsx("javascript"));
+    }
+
+    #[test]
+    fn empty_tags_collapse_and_expand() {
+        let on = |marked: &str| {
+            let (at, text) = (marked.find('|').unwrap(), marked.replacen('|', "", 1));
+            let (title, range, insert) = empty_tag("typescriptreact", &text, at).into_iter().next()?;
+            let mut out = text;
+            out.replace_range(range, &insert);
+            Some((title, out))
+        };
+        let collapsed = |t: &str| Some(("Collapse empty tag", t.to_owned()));
+        let expanded = |t: &str| Some(("Expand tag", t.to_owned()));
+        assert_eq!(on("const a = <Foo a={1}>|</Foo>;"), collapsed("const a = <Foo a={1} />;"));
+        assert_eq!(on("const a = <Fo|o>\n</Foo>;"), collapsed("const a = <Foo />;"));
+        assert_eq!(on("const a = <Foo>| </Foo>;"), None);
+        assert_eq!(on("const a = <>|</>;"), None);
+        assert_eq!(on("const a = <Fo|o a={1} />;"), expanded("const a = <Foo a={1}></Foo>;"));
+        assert_eq!(on("const a = <b|r />;"), None);
+        assert_eq!(on("const a = <Foo a={() => { x|; }} />;"), None);
     }
 }

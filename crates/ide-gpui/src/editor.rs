@@ -248,7 +248,7 @@ pub struct DocView {
     pub pydantic: crate::pydantic::Check,
     pub httpjson: Option<Task<()>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
-    snippet: Option<Session>,
+    pub(crate) snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -489,6 +489,14 @@ impl DocView {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
+        if provider.is_some() && crate::smartkeys::intentions::applies(&language) {
+            let intentions = crate::smartkeys::intentions::Intentions {
+                language: language.to_string(),
+                xaml: info.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xaml")),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
         }
@@ -561,6 +569,9 @@ impl DocView {
                     }
                 {
                     this.format_typed(ch, window, cx);
+                }
+                if let InputEvent::Typed(text) = event {
+                    crate::smartkeys::typed(this, text.as_str(), window, cx);
                 }
                 if matches!(event, InputEvent::Typed(text) if text.as_str() == "/") {
                     this.document_typed(window, cx);
@@ -4214,7 +4225,7 @@ impl Render for DocView {
                     if this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(action.clone()), w, cx)) {
                         cx.stop_propagation();
                     }
-                } else if crate::doccomment::enter(this, w, cx) {
+                } else if crate::doccomment::enter(this, w, cx) || crate::smartkeys::enter(this, w, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -4264,7 +4275,11 @@ impl Render for DocView {
                 }
                 if std::mem::take(&mut this.plain_tab) {
                     this.rename_key(true, w, cx);
-                } else if this.accept_on_tab(w, cx) || this.snippet_step(true, cx) || this.expand_template(w, cx) {
+                } else if this.accept_on_tab(w, cx)
+                    || this.snippet_step(true, cx)
+                    || this.expand_template(w, cx)
+                    || crate::smartkeys::table_tab(this, true, cx)
+                {
                     cx.stop_propagation();
                 } else {
                     this.rename_key(true, w, cx);
@@ -4274,7 +4289,7 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                if this.snippet_step(false, cx) {
+                if this.snippet_step(false, cx) || crate::smartkeys::table_tab(this, false, cx) {
                     cx.stop_propagation();
                 }
             }))

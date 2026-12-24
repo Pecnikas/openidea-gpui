@@ -285,6 +285,11 @@ fn statement(lines: &[Range<usize>], t: &str, i: usize) -> Range<usize> {
     lines[i].start..lines[j].end
 }
 
+/// Move Statement in a file of `language`: by its own rules where it has some.
+fn move_statement_in(language: &str, t: &str, sels: &[Sel], up: bool) -> Option<Out> {
+    crate::smartkeys::move_statement(language, t, sels, up).unwrap_or_else(|| move_statement(t, sels, up))
+}
+
 /// cmd-shift-Up/Down: swaps the statement at the caret with the statement before or after it.
 pub fn move_statement(t: &str, sels: &[Sel], up: bool) -> Option<Out> {
     let main = sels.first()?;
@@ -856,7 +861,11 @@ fn paste_text(
         let k = &s.editor.smart_keys;
         (matches!(k.reformat_on_paste.as_str(), "indentBlock" | "indentEachLine"), k.line_paste_mode.clone())
     });
-    let Some(out) = plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force) else { return false };
+    let smart = if force { None } else { crate::smartkeys::paste(view, &doc, &sels, text) };
+    let whole = crate::smartkeys::whole_block(&view.language, &doc, &sels, text, view.indent.width());
+    let block = whole.as_deref().filter(|_| reformat && !linewise).unwrap_or(text);
+    let planned = || plan_paste(&doc, &sels, block, linewise, &mode, reformat, &view.indent, force);
+    let Some(out) = smart.or_else(planned) else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
     crate::j2k::pasted(view, &ranges, w, cx);
@@ -1496,6 +1505,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         if !this.focused(w, cx) || this.read_only {
             return;
         }
+        if crate::smartkeys::backspace(this, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let width = this.indent.width();
         let before = this.state.read(cx).text().len();
         edit(this, w, cx, |t, s, _| unindent_back(t, s, width));
@@ -1539,6 +1552,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             let s = state.read(cx);
             (s.text().to_string(), selections(s))
         };
+        if let Some(out) = crate::smartkeys::start_new_line(this, &text, &sels) {
+            state.update(cx, |s, cx| apply(s, out, w, cx));
+            return;
+        }
         let indents: std::collections::HashMap<usize, String> = sels
             .iter()
             .map(|s| line_end(&text, s.head))
@@ -1578,9 +1595,13 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &DeleteLine, w, cx| edit(this, w, cx, |t, s, _| delete_lines(t, s))))
     .on_action(cx.listener(|this, _: &MoveLineUp, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, true))))
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
-    .on_action(cx.listener(|this, _: &MoveStatementUp, w, cx| edit(this, w, cx, |t, s, _| move_statement(t, s, true))))
     .on_action(
-        cx.listener(|this, _: &MoveStatementDown, w, cx| edit(this, w, cx, |t, s, _| move_statement(t, s, false))),
+        cx.listener(|this, _: &MoveStatementUp, w, cx| edit(this, w, cx, |t, s, l| move_statement_in(l, t, s, true))),
+    )
+    .on_action(
+        cx.listener(|this, _: &MoveStatementDown, w, cx| {
+            edit(this, w, cx, |t, s, l| move_statement_in(l, t, s, false))
+        }),
     )
     .on_action(cx.listener(|this, _: &CommentLine, w, cx| {
         let path = this.path.clone();
