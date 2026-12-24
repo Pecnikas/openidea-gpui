@@ -1318,6 +1318,17 @@ fn requests_are_pinned_answered_by_keys_and_follow_command_rules(cx: &mut TestAp
     assert!(said(&a, "Done."), "{:?}", a.replies());
     assert_eq!(last_permission(&a).as_deref(), Some("Allow"));
 
+    // What the user's own hook wants confirmed says why.
+    send_typed(&mut a, "confirm");
+    a.wait("the hook's request", asking);
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-pending-reason"));
+    assert_eq!(a.read(|p, _| p.pending().and_then(|p| p.reason)).as_deref(), Some("confirm this command"));
+    past_key_grace(&mut a);
+    a.cx().simulate_keystrokes("enter");
+    a.settled("the confirmed turn");
+    assert!(said(&a, "Confirmed: allow."), "{:?}", a.replies());
+
     // Escape rejects.
     send_typed(&mut a, "Say hi");
     a.wait("the second request", asking);

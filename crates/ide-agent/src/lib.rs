@@ -1295,6 +1295,8 @@ struct PendingRequest {
     session: Session,
     /// Its JSON-RPC id, which the agent names to withdraw it.
     rpc_id: Option<Value>,
+    /// Only the user may answer it, whatever mode the task is in (see [`security::EXPLICIT_ASK`]).
+    explicit: bool,
     /// Where to send the chosen option id; `None` cancels the request.
     reply: std::sync::mpsc::Sender<Option<String>>,
 }
@@ -8017,6 +8019,10 @@ impl Task {
         let command = security::extract_command(params);
         // What the card names as the command: not for a request that grants more than running it.
         let shown = command.as_deref().filter(|_| !security::widens_access(params)).map(shown_command);
+        let asked_for = security::explicit_ask(params);
+        let explicit = asked_for.is_some();
+        let reason =
+            asked_for.and_then(|ask| ask["reason"].as_str()).filter(|r| !r.trim().is_empty()).map(str::to_owned);
         if let Some(hook) = self.shared.security.read().clone()
             && let Some(command) = command.as_deref()
         {
@@ -8027,6 +8033,7 @@ impl Task {
                         id,
                         title,
                         command: shown.clone(),
+                        reason,
                         options,
                         questions: Vec::new(),
                         form: None,
@@ -8037,7 +8044,7 @@ impl Task {
                         None => json!({ "outcome": { "outcome": "cancelled" } }),
                     };
                 }
-                security::PolicyDecision::Allowed if !security::widens_access(params) => {
+                security::PolicyDecision::Allowed if !explicit && !security::widens_access(params) => {
                     if let Some(allow) = options
                         .iter()
                         .find(|o| o.kind == "allow_once")
@@ -8051,6 +8058,7 @@ impl Task {
         }
         // Short-circuit bypass approvals without recording a permission entry, flashing NeedsInput, or persisting.
         if !self.cancel_pending.load(Ordering::Acquire)
+            && !explicit
             && questions.is_empty()
             && let Some(option) = options.iter().find(|o| o.kind == "allow_once")
             && config::bypass_approvals(&self.state.lock().task.config)
@@ -8069,13 +8077,14 @@ impl Task {
                     id,
                     title,
                     command: shown,
+                    reason,
                     options: options.clone(),
                     questions,
                     form: None,
                     chosen: None,
                 });
                 let session = s.history.conversation.owner(params.get("sessionId").and_then(Value::as_str));
-                self.permissions.lock().insert(id, PendingRequest { session, rpc_id, reply: tx });
+                self.permissions.lock().insert(id, PendingRequest { session, rpc_id, explicit, reply: tx });
                 s.change_status(AgentStatus::NeedsInput, None);
                 entry
             };
@@ -8186,13 +8195,14 @@ impl Task {
                     id,
                     title,
                     command: None,
+                    reason: None,
                     options: elicitation::options(),
                     questions: questions.clone().unwrap_or_default(),
                     form: if questions.is_some() { None } else { Some(form.clone()) },
                     chosen: None,
                 });
                 let session = s.history.conversation.owner(params.get("sessionId").and_then(Value::as_str));
-                self.permissions.lock().insert(id, PendingRequest { session, rpc_id, reply: tx });
+                self.permissions.lock().insert(id, PendingRequest { session, rpc_id, explicit: false, reply: tx });
                 s.change_status(AgentStatus::NeedsInput, None);
                 entry
             };
@@ -8265,6 +8275,7 @@ impl Task {
             if let AgentEntry::Permission { id, options, questions, chosen: None, .. } = entry
                 && questions.is_empty()
                 && let Some(option) = options.iter().find(|o| o.kind == "allow_once")
+                && pending.get(id).is_some_and(|request| !request.explicit)
                 && let Some(request) = pending.remove(id)
             {
                 let _ = request.reply.send(Some(option.id.clone()));

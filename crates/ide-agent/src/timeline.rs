@@ -969,6 +969,7 @@ mod tests {
             id,
             title: "Run?".into(),
             command: None,
+            reason: None,
             options: vec![],
             questions: vec![],
             form: None,

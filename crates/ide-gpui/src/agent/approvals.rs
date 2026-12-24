@@ -24,6 +24,8 @@ pub struct Pending {
     pub id: u32,
     pub title: String,
     pub command: Option<String>,
+    /// Why the user's own agent settings ask about it.
+    pub reason: Option<String>,
     pub options: Vec<AgentPermissionOption>,
 }
 
@@ -75,7 +77,7 @@ impl AgentPanel {
         let task = self.selected.as_deref()?;
         let entries = self.entries.get(task)?;
         entries.iter().enumerate().rev().find_map(|(index, e)| match e {
-            AgentEntry::Permission { id, title, command, options, questions, form: None, chosen: None }
+            AgentEntry::Permission { id, title, command, reason, options, questions, form: None, chosen: None }
                 if questions.is_empty() =>
             {
                 Some(Pending {
@@ -83,6 +85,7 @@ impl AgentPanel {
                     id: *id,
                     title: title.clone(),
                     command: command.clone(),
+                    reason: reason.clone(),
                     options: options.clone(),
                 })
             }
@@ -178,6 +181,13 @@ impl AgentPanel {
                         .font_family(theme::CODE_FONT)
                         .text_size(metrics::fs_small())
                         .child(c)
+                }))
+                .children(pending.reason.map(|reason| {
+                    div()
+                        .debug_selector(|| "agent-pending-reason".into())
+                        .text_size(metrics::fs_small())
+                        .text_color(p.fg_secondary)
+                        .child(reason)
                 }))
                 .child(div().flex().flex_row().flex_wrap().gap_1().children(buttons))
                 .child(
