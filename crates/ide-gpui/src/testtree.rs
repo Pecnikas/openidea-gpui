@@ -1990,7 +1990,7 @@ fn rerun_failed_once(
         Framework::Xcode => crate::run::xcresult::rerun_args(&config.args, &failed)?,
         Framework::Swift => crate::swifttest::rerun_args(&config.args, &failed)?,
         Framework::Cpp(f) => crate::cpptests::rerun_args(f, &config.args, &failed)?,
-        Framework::Php => crate::phptests::rerun_args(&config.args, &failed)?,
+        Framework::Php => crate::phptests::rerun_args(&config.command, &config.args, &failed)?,
         Framework::Dotnet => crate::dotnettests::rerun_args(&config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
