@@ -50,6 +50,7 @@ ide-terminal.workspace = true
 ide-lsp.workspace = true
 ide-search.workspace = true
 ide-text.workspace = true
+num = "0.4"
 regex.workspace = true
 libc = "0.2"
 jiff.workspace = true

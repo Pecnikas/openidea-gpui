@@ -13,6 +13,7 @@ pub mod breakpoints;
 pub mod build;
 pub mod bundler;
 pub mod bytecode;
+mod calculator;
 pub mod carets;
 pub mod cargo;
 pub mod catalog;

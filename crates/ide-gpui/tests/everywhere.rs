@@ -263,3 +263,17 @@ fn a_file_with_a_line_and_column_opens_there(cx: &mut TestAppContext) {
         at.is_some_and(|p| (p.line, p.character) == (1, 2))
     });
 }
+
+#[gpui_kit::test]
+fn an_arithmetic_query_shows_its_result_first_and_enter_copies_it(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let e = show(&mut rig);
+    rig.cx.simulate_input("1024 * 4");
+    rig.cx.run_until_parked();
+    assert_eq!(e.read_with(&rig.cx, |e, _| e.result().map(str::to_owned)).as_deref(), Some("4096"));
+    assert!(rig.cx.debug_bounds("calculator-result").is_some());
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("4096"));
+    assert!(!e.read_with(&rig.cx, |e, _| e.is_open()));
+}
