@@ -55,10 +55,6 @@ fn a_link_opens_at_the_place_its_fragment_names(cx: &mut TestAppContext) {
     ];
     let mut rig = rig_with(cx, &files);
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    open_at(&mut rig, "notes.md", "https://exa");
-    rig.cx.simulate_keystrokes("cmd-b");
-    rig.until_clocked("the browser", |cx| cx.opened_url().is_some());
-    assert_eq!(rig.cx.opened_url().as_deref(), Some("https://example.com/Foo_(bar)"));
     for (before, name, line) in [
         ("[setup](docs/gui", "docs/guide.md", 6),
         ("[line](docs/gui", "docs/guide.md", 2),
@@ -71,6 +67,27 @@ fn a_link_opens_at_the_place_its_fragment_names(cx: &mut TestAppContext) {
         rig.cx.simulate_keystrokes("cmd-b");
         arrived(&mut rig, name, Some(line));
     }
+}
+
+#[gpui_kit::test]
+fn a_web_address_opens_in_the_browser_from_the_keyboard_and_with_a_click(cx: &mut TestAppContext) {
+    let text = "Also https://example.com/Foo_(bar),\nhttps://example.com/b here\n";
+    let mut rig = rig_with(cx, &[("a.txt", text.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open_at(&mut rig, "a.txt", "https://exa");
+    rig.cx.simulate_keystrokes("cmd-b");
+    rig.until_clocked("the browser", |cx| cx.opened_url().is_some());
+    assert_eq!(rig.cx.opened_url().as_deref(), Some("https://example.com/Foo_(bar)"));
+
+    // On the slash between two words.
+    let view = arrived(&mut rig, "a.txt", None);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let slash = text.find("/b here").unwrap();
+    rig.cx.run_until_parked();
+    let at = state.read_with(&rig.cx, |s, _| s.range_to_bounds(&(slash..slash + 1))).unwrap().center();
+    let secondary = rig.cx.update(|_, cx| gpui_kit::Modifiers::secondary_key(cx));
+    rig.cx.simulate_click(at, secondary);
+    rig.until_clocked("the second page", |cx| cx.opened_url().as_deref() == Some("https://example.com/b"));
 }
 
 /// A Kotlin import that renames a class leads to that class, from its use and from the import; a local variable to where

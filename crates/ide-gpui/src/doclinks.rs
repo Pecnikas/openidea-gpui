@@ -162,6 +162,11 @@ fn written_at(line: &str, col: usize) -> Option<(Range<usize>, Written)> {
     None
 }
 
+/// Where the URL or the path at byte `col` of `line` stands.
+pub fn span(line: &str, col: usize) -> Option<Range<usize>> {
+    written_at(line, col).map(|(range, _)| range)
+}
+
 /// `text` with its percent escapes read; `None` when they are no text.
 fn decoded(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
