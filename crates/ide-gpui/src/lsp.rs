@@ -1673,7 +1673,12 @@ impl Provider {
             .is_some_and(|e| e == "xml")
             .then(|| crate::xmljava::segment_at(&text.to_string(), offset))
             .flatten();
-        let segment = java.as_ref().map(|s| s.range.clone());
+        let request = path
+            .extension()
+            .is_some_and(|e| e == "http" || e == "rest")
+            .then(|| crate::httpnav::target_at(&text.to_string(), offset))
+            .flatten();
+        let segment = java.as_ref().map(|s| s.range.clone()).or(request.as_ref().map(|r| r.range.clone()));
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
         let plugins = self.backend.plugins();
@@ -1688,6 +1693,9 @@ impl Provider {
             }
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
+            }
+            if let Some(request) = request {
+                return crate::httpnav::definitions(&host, &w, &request).await;
             }
             // A pytest fixture's name leads to the fixture pytest uses; the server sees a parameter.
             if python && let Some((_, fixture)) = crate::python::fixture_definition(&host, &w, doc, pos, pydantic).await

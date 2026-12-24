@@ -89,6 +89,7 @@ pub mod httpclient;
 pub mod httpcookies;
 pub mod httpedit;
 pub mod httpjson;
+pub mod httpnav;
 pub mod icons;
 pub mod ignoredadd;
 pub mod importpaste;
