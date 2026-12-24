@@ -774,6 +774,18 @@ impl Host {
                         documents.redetect_languages();
                     }
                     record_external_changes(&history, &changed, &batch.removed);
+                    if trusted.load(Ordering::Acquire) {
+                        // An ignored folder that appears is reported as created too.
+                        let changed = changed.iter().filter(|p| !batch.ignored.contains(p)).cloned().collect();
+                        let excludes = |settings: &ide_core::settings::Settings| {
+                            let roots = with_external(&detected_roots.read(), &external_roots.read());
+                            let mut globs = exclude_globs(&root, settings, &roots, &member_excludes.read());
+                            globs.extend(internal_excludes.iter().cloned());
+                            globs
+                        };
+                        let (runtime, remote) = (&runtime, remote.clone());
+                        upload_external(runtime, remote, &settings, root.clone(), excludes, changed, sink.clone());
+                    }
                     if trusted.load(Ordering::Acquire) && !batch.removed.is_empty() {
                         delete_deployed(
                             &runtime,
@@ -3772,6 +3784,7 @@ impl DocumentObserver for DeployObserver {
         if !self.trusted.load(Ordering::Acquire) {
             return;
         }
+        self.remote.note_saved(path);
         let (remote, settings, root, sink, path) =
             (self.remote.clone(), self.settings.clone(), self.root.clone(), self.sink.clone(), path.to_path_buf());
         self.runtime.spawn(async move {
@@ -3780,6 +3793,43 @@ impl DocumentObserver for DeployObserver {
             }
         });
     }
+}
+
+/// Automatic upload set to Always: files other programs changed below the project.
+fn upload_external(
+    runtime: &tokio::runtime::Handle,
+    remote: Arc<ide_remote::RemoteService>,
+    settings: &SettingsStore,
+    root: PathBuf,
+    excludes: impl FnOnce(&ide_core::settings::Settings) -> Vec<String>,
+    mut changed: Vec<PathBuf>,
+    sink: SharedSink,
+) {
+    let settings = settings.effective();
+    if changed.is_empty() || !ide_remote::RemoteService::uploads_external(&settings) {
+        return;
+    }
+    let excludes = excludes(&settings);
+    runtime.spawn(async move {
+        let expanded = tokio::task::spawn_blocking(move || {
+            // A folder moved into the project can arrive without events for its files.
+            let dirs: Vec<PathBuf> = changed.extract_if(.., |path| path.is_dir()).collect();
+            if !dirs.is_empty() {
+                let files = Mutex::new(Vec::new());
+                for dir in &dirs {
+                    ide_vfs::walk_files_below(&root, dir, &excludes, |path| files.lock().push(path.to_path_buf()));
+                }
+                changed.append(&mut files.into_inner());
+            }
+            (root, changed)
+        })
+        .await;
+        let Ok((root, changed)) = expanded else { return };
+        if let Some(result) = remote.on_external(&settings, &root, &changed).await {
+            let first = changed.first().cloned().unwrap_or_default();
+            notify_transfer(&sink, "Upload", &first, result);
+        }
+    });
 }
 
 fn delete_deployed(
