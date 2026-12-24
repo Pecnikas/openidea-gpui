@@ -494,6 +494,16 @@ impl DocView {
             let intentions = crate::cssintent::Intentions { language: language.to_string() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
+        if let Some(provider) = provider.clone().filter(|_| !info.read_only && crate::schemafix::applies(&language)) {
+            let fixes = crate::schemafix::Fixes {
+                provider,
+                intel: intel.clone(),
+                path: info.path.to_path_buf(),
+                language: language.to_string(),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+        }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
