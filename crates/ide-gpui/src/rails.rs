@@ -210,7 +210,8 @@ fn namespaces(name: &str) -> Vec<&str> {
 /// `Admin::User` or `User`). Rails derives the plural from the model; the way back is ambiguous.
 fn models(root: &str, resource: &str) -> Vec<Target> {
     let plural = last_segment(resource);
-    let named = |n: &String| n.strip_suffix(".rb").is_some_and(|m| m == plural || plurals(m).iter().any(|p| p == plural));
+    let named =
+        |n: &String| n.strip_suffix(".rb").is_some_and(|m| m == plural || plurals(m).iter().any(|p| p == plural));
     namespaces(resource)
         .into_iter()
         .flat_map(|namespace| {
@@ -373,9 +374,8 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
         return None;
     }
     let callback = CALLBACK.is_match(line);
-    let in_condition = |at: usize| {
-        CONDITION.captures_iter(line).any(|m| m.get(1).unwrap().end() < at && at < m.get(0).unwrap().end())
-    };
+    let in_condition =
+        |at: usize| CONDITION.captures_iter(line).any(|m| m.get(1).unwrap().end() < at && at < m.get(0).unwrap().end());
     for m in SYMBOL.captures_iter(line) {
         let (whole, lead) = (m.get(0)?, m.get(1)?);
         let at = whole.start() + lead.len();
@@ -568,8 +568,7 @@ end
         assert_eq!(related(path, &elsewhere), Vec::<String>::new());
         assert_eq!(related("app/controllers/users_controller.rb", &[outer]), Vec::<String>::new());
 
-        let controllers =
-            [path, "app/controllers/shop/users_controller.rb", "app/controllers/users_controller.rb"];
+        let controllers = [path, "app/controllers/shop/users_controller.rb", "app/controllers/users_controller.rb"];
         assert_eq!(related(own, &controllers), controllers);
         assert_eq!(related(own, &["app/controllers/admin/users_controller.rb"]), Vec::<String>::new());
 

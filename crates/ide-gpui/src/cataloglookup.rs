@@ -64,8 +64,7 @@ fn code_of(text: &str, strings: bool) -> String {
 /// Where the declaration that `from` is in ends: at a line break, unless the expression goes on.
 fn declaration_end(code: &str, from: usize) -> usize {
     static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bby\s*$").unwrap());
-    static GOES_ON: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?:\??\.|[=:{]|by\b|get\s*\()").unwrap());
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\??\.|[=:{]|by\b|get\s*\()").unwrap());
     let (mut depth, mut last) = (0usize, ' ');
     for (i, c) in code[from..].char_indices().map(|(i, c)| (from + i, c)) {
         match c {
@@ -92,8 +91,7 @@ fn declaration_end(code: &str, from: usize) -> usize {
 /// The catalog `name` holds at `pos`: `val name = ….named("libs")`, also as a getter or `by lazy { … }`. The closest
 /// declaration above counts, or one below (a property). A parameter hides others.
 fn assigned_catalog(code: &str, name: &str, pos: usize) -> Option<String> {
-    static NAMED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)"#).unwrap());
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)"#).unwrap());
     let declaration = Regex::new(&format!(
         r"\b(?:val|var|def|final|VersionCatalog)\s+(?:VersionCatalog\s+)?(?:\w+\.)*({name})\b|\b({name})\s*:\s*VersionCatalog\b"
     ))
@@ -111,8 +109,7 @@ fn assigned_catalog(code: &str, name: &str, pos: usize) -> Option<String> {
 pub fn at(text: &str, pos: usize) -> Option<Lookup> {
     static NAMED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)\s*\??\.\s*$"#).unwrap());
-    static RECEIVER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(\w+)\s*(?:\(\s*\)\s*)?\??\.\s*$").unwrap());
+    static RECEIVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\w+)\s*(?:\(\s*\)\s*)?\??\.\s*$").unwrap());
     let line = text[..pos].rfind('\n').map_or(0, |i| i + 1);
     let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
     let call = CALL.captures_iter(&text[line..end]).find(|m| {
@@ -156,7 +153,8 @@ fn includes_build(outer: &Path, settings: &str, dir: &Path) -> bool {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"\bincludeBuild\s*\(?\s*(?:file\s*\(\s*)?(?:"([^"$\n]+)"|'([^'\n]+)')\s*(.?)"#).unwrap()
     });
-    let same = |path: &Path| dunce::canonicalize(path).ok().zip(dunce::canonicalize(dir).ok()).is_some_and(|(a, b)| a == b);
+    let same =
+        |path: &Path| dunce::canonicalize(path).ok().zip(dunce::canonicalize(dir).ok()).is_some_and(|(a, b)| a == b);
     same(&outer.join("buildSrc"))
         || INCLUDE.captures_iter(&code_of(settings, false)).any(|m| {
             let path = m.get(1).or(m.get(2)).map_or("", |p| p.as_str());
@@ -365,13 +363,16 @@ mod tests {
 
     #[test]
     fn a_lookup_sees_only_the_catalog_it_names_and_completes_its_aliases() {
-        let settings =
-            "includeBuild(\"build-logic\")\nversionCatalogs { create(\"tools\") { from(files(\"gradle/tools.toml\")) } }";
+        let settings = "includeBuild(\"build-logic\")\nversionCatalogs { create(\"tools\") { from(files(\"gradle/tools.toml\")) } }";
         let dir = project(&[
             ("settings.gradle.kts", settings),
-            ("gradle/tools.toml", "[versions]\njvm = \"21\"\n[libraries]\nspring-core = \"g:tools:1\"\nlint = \"g:lint:1\"\n"),
+            (
+                "gradle/tools.toml",
+                "[versions]\njvm = \"21\"\n[libraries]\nspring-core = \"g:tools:1\"\nlint = \"g:lint:1\"\n",
+            ),
         ]);
-        let kotlin = |body: &str| format!("import org.gradle.api.Project\nval c = versionCatalogs.named(\"libs\")\n{body}\n");
+        let kotlin =
+            |body: &str| format!("import org.gradle.api.Project\nval c = versionCatalogs.named(\"libs\")\n{body}\n");
         let named = |alias: &str| found(dir.path(), PLUGIN, &kotlin(&format!("val x = c.findLibrary(\"{alias}\")")));
         assert_eq!(named("spring|-core").as_deref(), Some("g:main:1"));
         assert_eq!(named("li|nt"), None);
@@ -384,7 +385,8 @@ mod tests {
         let (range, aliases) = complete(&dir.path().join(PLUGIN), dir.path(), &text, at).unwrap();
         assert_eq!(&text[range], "spr");
         assert_eq!(aliases, [("spring-core".into(), "g:tools:1".into()), ("lint".into(), "g:lint:1".into())]);
-        let (_, versions) = complete(&dir.path().join("build.gradle"), dir.path(), "tools.findVersion('')", 19).unwrap();
+        let (_, versions) =
+            complete(&dir.path().join("build.gradle"), dir.path(), "tools.findVersion('')", 19).unwrap();
         assert_eq!(versions, [("jvm".into(), "21".into())]);
     }
 }

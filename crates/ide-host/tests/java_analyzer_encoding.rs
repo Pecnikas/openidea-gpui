@@ -1,8 +1,8 @@
 //! java-analyzer is started with the project encoding of File Encodings, and started again when
 //! that encoding changes.
-mod common;
 #[path = "java_analyzer/builds_while_open.rs"]
 mod builds_while_open;
+mod common;
 
 use ide_core::{IdeEvent, RequestId, event::ServerStatus};
 use ide_host::{Host, HostConfig, ops};

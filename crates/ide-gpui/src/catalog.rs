@@ -152,9 +152,8 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
         )
         .unwrap()
     });
-    static FROM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bfrom\s*\(\s*(files\s*\(\s*)?(?:"([^"\n]*)"|'([^'\n]*)')"#).unwrap()
-    });
+    static FROM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\bfrom\s*\(\s*(files\s*\(\s*)?(?:"([^"\n]*)"|'([^'\n]*)')"#).unwrap());
     let mut out = Vec::new();
     for head in HEAD.captures_iter(settings) {
         let Some(name) = (1..=3).find_map(|i| head.get(i)) else { continue };

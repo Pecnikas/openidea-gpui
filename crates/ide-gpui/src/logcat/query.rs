@@ -82,7 +82,11 @@ enum Test {
 
 #[derive(Debug)]
 enum Matcher {
-    Text { field: Field, test: Test, hash: Option<String> },
+    Text {
+        field: Field,
+        test: Test,
+        hash: Option<String>,
+    },
     Pid(Option<i32>),
     Levels(Vec<LogcatLevel>),
     /// This level and the more severe ones.

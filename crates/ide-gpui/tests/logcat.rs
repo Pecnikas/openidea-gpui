@@ -153,7 +153,8 @@ fn age_counts_from_when_the_filter_was_applied_and_enter_counts_anew(cx: &mut Te
     let panel = open(&mut rig);
     let p = panel.clone();
     rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));
-    let shown = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.shown().into_iter().map(|l| l.message).collect::<Vec<_>>());
+    let shown =
+        |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.shown().into_iter().map(|l| l.message).collect::<Vec<_>>());
     let written = jiff::Zoned::now().datetime().saturating_add(jiff::SignedDuration::from_secs(1));
     let fresh = LogcatLine { time: written.strftime("%m-%d %H:%M:%S%.3f").to_string(), ..line(1) };
     rig.cx.update(|window, cx| {

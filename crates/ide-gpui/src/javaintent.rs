@@ -55,9 +55,8 @@ impl CodeActionProvider for Strings {
         let (view, backend) = (self.view.clone(), self.backend.clone());
         cx.spawn(async move |cx| {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
-            let unit = cx.update(|cx| {
-                view.upgrade().map(|v| (!v.read(cx).read_only).then(|| v.read(cx).indent.unit()))
-            });
+            let unit =
+                cx.update(|cx| view.upgrade().map(|v| (!v.read(cx).read_only).then(|| v.read(cx).indent.unit())));
             let Some(unit) = unit else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, _| async move {
