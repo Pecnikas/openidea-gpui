@@ -817,6 +817,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<RefactorSignature>("Refactor", "refactor.changeSignature", "Change Signature\u{2026}"),
         a::<crate::lsp::RefactorInterface>("Refactor", "refactor.extractInterface", "Extract Interface\u{2026}"),
         a::<crate::lsp::RefactorSuperclass>("Refactor", "refactor.extractSuperclass", "Extract Superclass\u{2026}"),
+        a::<crate::lsp::RefactorTypeAlias>("Refactor", "refactor.extractTypeAlias", "Extract Type Alias\u{2026}"),
+        a::<crate::lsp::RefactorPullUp>("Refactor", "refactor.pullMembersUp", "Pull Members Up\u{2026}"),
+        a::<crate::lsp::RefactorPushDown>("Refactor", "refactor.pushMembersDown", "Push Members Down\u{2026}"),
         a::<RefactorSafeDelete>("Refactor", "refactor.safeDelete", "Safe Delete\u{2026}"),
         a::<crate::kotlin_replace::ReplaceDeprecatedUsages>(
             "Refactor",
