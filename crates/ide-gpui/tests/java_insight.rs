@@ -163,6 +163,34 @@ fn the_sql_of_a_mybatis_annotation_is_coloured_as_sql(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_queries_jpa_and_spring_data_name_are_coloured_as_sql(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[]);
+    let lines: Vec<String> = [
+        "@NamedNativeQueries({",
+        "  @NamedNativeQuery(name = \"where\", query = \"delete from users\"),",
+        "})",
+        "@jakarta.persistence.NamedQuery(name = \"b\", query = \"select u \" + \"from Users u \" + \"where u.id = 1\")",
+        "interface R {",
+        "  @NativeQuery(\"select 1\") int a();",
+        "  @NativeQuery(value = \"select 2\", countQuery = \"select count(*) \" + \"from users\", name = \"from\") int b();",
+        "}",
+    ]
+    .map(String::from)
+    .to_vec();
+    let styles = rig.cx.update(|_, cx| ide_gpui::syntax::line_styles("java", &lines, cx));
+    let colour = |line: usize, word: &str| {
+        let at = lines[line].rfind(word).unwrap();
+        styles[line].iter().rev().find(|(r, _)| r.contains(&at)).and_then(|(_, s)| s.color)
+    };
+    let (string, keyword) = (colour(1, "where"), colour(1, "delete"));
+    assert_ne!(keyword, string);
+    for (line, word) in [(1, "from"), (3, "select"), (3, "from"), (3, "where"), (5, "select"), (6, "select"), (6, "select 2")] {
+        assert_eq!(colour(line, word), keyword, "{word} on line {line}");
+    }
+    assert_eq!(colour(6, "from"), string, "a query's name is no SQL");
+}
+
+#[gpui_kit::test]
 fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
     let toml = "[versions]\nktor = \"2.3.4\"\n\n[libraries]\nktor-client = { module = \"io.ktor:client\", version.ref = \"ktor\" }\n";
     let script = "dependencies {\n  implementation(libs.ktor.client)\n}\n";
