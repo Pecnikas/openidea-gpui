@@ -333,6 +333,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::evcxr::ExecuteSelectionInRustConsole, |this, _, cx| {
         crate::evcxr::execute_selection(this, cx)
     });
+    on!(project == Some(true), crate::javadoc::GenerateJavadoc, |this, window, cx| {
+        crate::javadoc::open(this, window, cx)
+    });
     on!(project == Some(true), crate::jshell::ShowJshellConsole, |this, window, cx| {
         crate::jshell::open(this, window, cx)
     });
@@ -1407,6 +1410,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
                 MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
                 MenuItem::separator(),
+                MenuItem::action("Generate Javadoc\u{2026}", crate::javadoc::GenerateJavadoc),
                 MenuItem::action("JShell Console", crate::jshell::ShowJshellConsole),
                 MenuItem::separator(),
                 MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),

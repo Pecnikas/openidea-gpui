@@ -103,6 +103,7 @@ pub mod issuelinks;
 pub mod j2k;
 pub mod javadebug;
 pub mod javadlg;
+pub mod javadoc;
 pub mod javaintent;
 pub mod javanav;
 pub mod javarun;

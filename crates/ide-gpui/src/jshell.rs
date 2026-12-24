@@ -162,7 +162,7 @@ async fn prepare(
     root: &Path,
     module: &JvmModule,
 ) -> IdeResult<Result<JshellLaunch, String>> {
-    let args = ["-cp", crate::javarun::CLASSPATH, "jshell"].map(str::to_owned).to_vec();
+    let args = ["-cp", crate::runtypes::CLASSPATH, "jshell"].map(str::to_owned).to_vec();
     let mut application = config(module, "java".to_owned(), args, None);
     application.kind = "application".into();
     application.extras.module = Some(module.dir.clone());

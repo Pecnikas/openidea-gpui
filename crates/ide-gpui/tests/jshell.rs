@@ -1,9 +1,10 @@
-//! Tools › JShell Console with a real JDK: the module is built by the IDE's Java build (no language server), and its
-//! classes answer in the console.
+//! Tools › JShell Console and Generate Javadoc… with a real JDK: the module is built by the IDE's Java build (no
+//! language server).
 mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
+use ide_gpui::javadoc::JavadocDialog;
 use ide_gpui::jshell::ShowJshellConsole;
 use std::time::Duration;
 
@@ -92,4 +93,40 @@ fn a_module_that_does_not_compile_opens_no_console(cx: &mut TestAppContext) {
     });
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     assert!(run.read_with(&rig.cx, |r, _| r.view(0).is_none()));
+}
+
+#[gpui_kit::test]
+fn javadoc_documents_the_open_files_module_and_opens_its_pages(cx: &mut TestAppContext) {
+    if ide_core::process::find_executable("javadoc", &ide_core::tool_path::search_path()).is_none() {
+        return eprintln!("skipped: no JDK with javadoc");
+    }
+    let mut rig = shop(cx, PRICE);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open(&mut rig, "app/src/main/java/shop/Price.java");
+    let dialog = |rig: &mut Rig| {
+        rig.cx.dispatch_action(ide_gpui::javadoc::GenerateJavadoc);
+        let ws = rig.ws.clone();
+        rig.until("the dialog", move |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<JavadocDialog>().is_some()));
+        rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<JavadocDialog>()).unwrap()
+    };
+    let shown = dialog(&mut rig);
+    assert_eq!(shown.read_with(&rig.cx, |d, _| d.module().name.clone()), "app");
+    // Nothing to do without a folder; the field has the focus.
+    rig.cx.simulate_keystrokes("enter");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<JavadocDialog>().is_some()));
+    rig.cx.simulate_input("out/api docs");
+    rig.cx.simulate_keystrokes("enter");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<JavadocDialog>().is_none()));
+
+    rig.until("the browser", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.opened_url().is_some()
+    });
+    let page = rig.project().join("out/api docs/index.html");
+    assert_eq!(rig.cx.opened_url().unwrap(), ide_lsp::path_to_uri_string(&page));
+    assert!(page.is_file() && rig.project().join("out/api docs/shop/Price.html").is_file());
+
+    // The choices are offered again.
+    let shown = dialog(&mut rig);
+    assert_eq!(shown.read_with(&rig.cx, |d, cx| d.options(cx).output), "out/api docs");
 }
