@@ -926,6 +926,7 @@ fn go_test_parts(args: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
         "-failfast",
         "-benchmem",
         "-fullpath",
+        "-artifacts",
         "-buildvcs",
     ];
     let (mut flags, mut targets, mut program) = (Vec::new(), Vec::new(), Vec::new());
