@@ -18,7 +18,12 @@ use ide_run::RunConfig;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-actions!(coverage, [RunWithCoverage, ImportCoverageReport, HideCoverage, ShowCoverage, ShowCoveringTests]);
+actions!(
+    coverage,
+    [RunWithCoverage, ImportCoverageReport, HideCoverage, ShowCoverage, ShowCoveringTests, GenerateCoverageReport]
+);
+
+const REPORT_DIR: &str = "htmlReport";
 
 /// Keep space for the disclosure arrow, icon and filename in the default side dock.
 fn compact_metrics(width: Pixels, branches: bool) -> bool {
@@ -721,6 +726,58 @@ impl CoveragePanel {
         .detach();
     }
 
+    /// Generate Coverage Report: asks for a folder and saves the shown suite there as an HTML report.
+    pub fn pick_report(&mut self, ws: WeakEntity<Workspace>, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(crate::locale::text("Save Report")),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.write_report(dir, ws, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Writes the shown suite into the `htmlReport` folder of `dir`, replacing an earlier report only.
+    pub fn write_report(&mut self, dir: PathBuf, ws: WeakEntity<Workspace>, cx: &mut Context<Self>) {
+        let Some(suite) = self.active() else { return };
+        let (data, name) = (suite.data.clone(), suite.name.clone());
+        let dir = if dir.ends_with(REPORT_DIR) { dir } else { dir.join(REPORT_DIR) };
+        let task = self.backend.call(cx, move |host, w| async move {
+            ops::coverage::coverage_write_report(&host, &w, data, name, dir.into()).await
+        });
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            ws.update(cx, |w, cx| match result {
+                Err(e) => {
+                    let text =
+                        crate::locale::message("Cannot generate the coverage report: {reason}", "reason", &e.message);
+                    w.notify(Level::Error, text, cx)
+                }
+                Ok(index) => {
+                    let path = index.0;
+                    let shown = path.display().to_string();
+                    let text = crate::locale::message("Coverage report generated: {path}", "path", &shown);
+                    let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                        if let Err(e) = crate::tree::open_with_system(&path, cx) {
+                            tracing::warn!("cannot open {}: {e}", path.display());
+                        }
+                    });
+                    w.overlay()
+                        .update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Open in Browser", open)], cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.selected = Some(path);
         cx.notify();
@@ -998,6 +1055,14 @@ impl Render for CoveragePanel {
             .child(
                 tool_button("coverage-import", "folder-open", "Import a Coverage Report\u{2026}", &p, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.pick_import(window, cx))),
+            )
+            .child(
+                tool_button("coverage-export", "export", "Generate Coverage Report\u{2026}", &p, cx)
+                    .debug_selector(|| "coverage-export".into())
+                    .when(!has_suite, |d| d.opacity(0.4).cursor_default())
+                    .when(has_suite, |d| {
+                        d.on_click(|_, window, cx| window.dispatch_action(Box::new(GenerateCoverageReport), cx))
+                    }),
             )
             .child(
                 tool_button("coverage-visible", eye, eye_tip, &p, cx)

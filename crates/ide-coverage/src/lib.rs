@@ -30,6 +30,7 @@ mod lcov;
 mod llvmcov;
 mod plan;
 mod pytest;
+mod report;
 mod simplecov;
 mod xccov;
 
@@ -38,6 +39,7 @@ pub use goprofile::{PackageCoverage, packages as go_packages};
 pub use import::{import, import_data};
 pub use plan::{is_php_test, prepare};
 pub use pytest::{CoveringTest, TestLines};
+pub use report::write_report;
 
 use ide_core::{IdeError, IdeResult, IpcPath};
 use ide_run::RunConfig;

@@ -552,6 +552,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(covered, crate::coverage::ShowCoveringTests, |this, _, cx| crate::coverage::show_covering_tests(this, cx));
     let shown = ws.coverage().read(cx);
+    on!(shown.active().is_some(), crate::coverage::GenerateCoverageReport, |this, _, cx| {
+        let ws = cx.entity().downgrade();
+        this.coverage().update(cx, |c, cx| c.pick_report(ws, cx))
+    });
     on!(shown.active().is_some() && shown.visible(), crate::coverage::HideCoverage, |this, _, cx| {
         this.coverage().update(cx, |c, cx| c.set_visible(false, cx))
     });
@@ -1099,6 +1103,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
         MenuItem::separator(),
         MenuItem::action("Import Coverage Report\u{2026}", crate::coverage::ImportCoverageReport),
+        MenuItem::action("Generate Coverage Report\u{2026}", crate::coverage::GenerateCoverageReport),
         MenuItem::action("Show Coverage", crate::coverage::ShowCoverage),
         MenuItem::action("Show Covering Tests", crate::coverage::ShowCoveringTests),
         MenuItem::action("Hide Coverage", crate::coverage::HideCoverage),
