@@ -1567,6 +1567,53 @@ fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_plugin_puts_labels_over_the_text_and_sets_its_font(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"let value = 1;\nnext\n")], "decorations");
+    let ws = rig.ws.clone();
+    let path = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+    rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let command = |rig: &mut Rig, command: &str| {
+        let arg = Some(path.to_string_lossy().into_owned());
+        let run =
+            RunCommand { plugin: "decorations".into(), command: command.into(), arg, ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    };
+    let labels = |cx: &gpui_kit::VisualTestContext| view.read_with(cx, |v, _| v.drawn_plugin_labels());
+    let texts = |cx: &gpui_kit::VisualTestContext| labels(cx).into_iter().map(|l| l.text).collect::<Vec<_>>();
+    command(&mut rig, "label-fonts");
+    rig.until("the labels", |cx| texts(cx) == ["a", "s"]);
+    let drawn = labels(&rig.cx);
+    let character = state.read_with(&rig.cx, |s, _| s.range_to_bounds(&(4..5)).unwrap());
+    assert_eq!(drawn[1].bounds.left(), character.left());
+    assert!(character.top() <= drawn[1].bounds.top() && drawn[1].bounds.bottom() <= character.bottom());
+    assert!(drawn[0].bounds.size.height < drawn[1].bounds.size.height, "the first is at 80 percent");
+
+    // A label moves with its character and goes away with it.
+    let replace = |rig: &mut Rig, range: Range<usize>, with: &str| {
+        rig.cx.update(|window, cx| {
+            state.update(cx, |s, cx| {
+                s.focus(window, cx);
+                s.set_selections(&[(range, false)], cx);
+            })
+        });
+        if with.is_empty() { rig.cx.simulate_keystrokes("backspace") } else { rig.cx.simulate_input(with) }
+        refresh(rig);
+    };
+    replace(&mut rig, 2..2, "xx");
+    let character = state.read_with(&rig.cx, |s, _| s.range_to_bounds(&(6..7)).unwrap());
+    assert_eq!(labels(&rig.cx)[1].bounds.left(), character.left());
+    replace(&mut rig, 6..7, "");
+    assert_eq!(texts(&rig.cx), ["a"]);
+
+    command(&mut rig, "fonts");
+    rig.until("the marks", |cx| view.read_with(cx, |v, _| v.plugin_marked()) == [0..1, 1..2, 2..3]);
+    assert!(texts(&rig.cx).is_empty());
+}
+
+#[gpui_kit::test]
 fn a_plugin_opens_its_review_diff_at_a_line(cx: &mut TestAppContext) {
     use gpui_kit::component::diff::DiffSide;
     use ide_gpui::difftab::DiffTab;

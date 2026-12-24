@@ -851,6 +851,15 @@ impl DocView {
         self.plugin_marks.ranges()
     }
 
+    /// The labels plugins put over the text, as they were painted last.
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+        self.plugin_marks.drawn_labels()
+    }
+
+    fn plugin_labels(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.plugin_marks.has_labels().then(|| self.plugin_marks.paint_labels(&self.state, cx))
+    }
+
     /// The byte ranges plugins coloured from the syntax tree.
     pub fn plugin_coloured(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         self.plugin_marks.coloured(cx)
@@ -4365,6 +4374,7 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
+                                .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
                                 .children(quick_doc)

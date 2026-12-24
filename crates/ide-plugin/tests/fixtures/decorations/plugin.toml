@@ -42,3 +42,15 @@ title = "Decorations: Comment"
 [[contributes.commands]]
 id = "reply"
 title = "Decorations: Reply"
+
+[[contributes.commands]]
+id = "fonts"
+title = "Decorations: Publish Typography"
+
+[[contributes.commands]]
+id = "label-fonts"
+title = "Decorations: Publish Label Typography"
+
+[[contributes.commands]]
+id = "fonts-bad"
+title = "Decorations: Publish Invalid Typography"

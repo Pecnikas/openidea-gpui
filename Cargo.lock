@@ -6198,6 +6198,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tree-sitter",
+ "unicode-segmentation",
  "unicode-width",
 ]
 
