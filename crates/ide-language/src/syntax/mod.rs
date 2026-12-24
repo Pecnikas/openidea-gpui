@@ -400,6 +400,11 @@ impl Syntax {
     /// Inline TS/JS `<script>` regions of a Vue SFC / HTML document, in
     /// document order. Empty for other languages or non-JavaScript blocks.
     pub fn script_regions(&self, lang: &LanguageId, text: &str) -> Vec<ScriptRegion> {
+        if lang.as_str() == "cfml" {
+            return self
+                .analyze(lang, text, |_, tree, text| Some(cfml::script_regions(tree, text)))
+                .unwrap_or_default();
+        }
         self.with_web_tree(lang, text, |_g, _css, tree| sfc::script_regions(tree, text)).unwrap_or_default()
     }
 

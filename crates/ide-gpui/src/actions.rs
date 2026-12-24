@@ -362,12 +362,14 @@ pub fn comment_tokens(language: &str) -> (Option<&'static str>, Option<(&'static
     match language {
         "rust" | "java" | "kotlin" | "javascript" | "typescript" | "tsx" | "jsx" | "typescriptreact"
         | "javascriptreact" | "go" | "c" | "cpp" | "csharp" | "swift" | "scala" | "dart" | "php" | "groovy" | "zig"
-        | "proto" | "jsonc" | "json5" => (Some("//"), C),
+        | "proto" | "jsonc" | "json5" | "cfscript" => (Some("//"), C),
         "python" | "ruby" | "shellscript" | "bash" | "sh" | "yaml" | "toml" | "makefile" | "dockerfile" | "perl"
         | "r" | "elixir" | "properties" | "gitignore" | "nix" => (Some("#"), None),
         "sql" | "lua" | "haskell" => (Some("--"), if language == "sql" { C } else { None }),
         "css" | "scss" | "less" => (None, C),
         "html" | "xml" | "markdown" | "vue" | "svelte" => (None, Some(("<!--", "-->"))),
+        // `//` in the markup of a page is text that prints.
+        "cfml" => (None, Some(("<!---", "--->"))),
         "ini" => (Some(";"), None),
         "vim" => (Some("\""), None),
         _ => (None, None),
@@ -1128,9 +1130,20 @@ fn edit(
     }
 }
 
+static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
+
+/// Whether every selection is in the script part of a CFML file: a `<cfscript>` block or a script component.
+fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
+    if text.len() > 1 << 20 || language != "cfml" {
+        return false;
+    }
+    let regions = SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+    let inside = |r: Range<usize>| regions.iter().any(|s| s.base <= r.start && r.end <= s.base + s.text.len());
+    sels.iter().all(|s| inside(s.range()))
+}
+
 /// Whether every selection's line starts where JSX children do, where `//` is text and a comment is `{/* … */}`.
 fn in_jsx_children(text: &str, sels: &[Sel], language: &str) -> bool {
-    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
     // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
     if text.len() > 1 << 20 || !matches!(language, "tsx" | "jsx" | "typescriptreact" | "javascriptreact") {
         return false;
@@ -1173,6 +1186,7 @@ fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out>
     if in_jsx_children(text, sels, language) {
         return toggle_block_comment(text, sels, "{/*", "*/}");
     }
+    let language = if in_cfml_script(text, sels, language) { "cfscript" } else { language };
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
         (_, Some((open, close))) => toggle_block_comment(text, sels, open, close),
@@ -1902,6 +1916,17 @@ mod tests {
         assert_eq!(at("/p/tsconfig.json", false).unwrap(), "{\n//  \"a\": 1\n}");
         assert_eq!(at("/p/A.JSON", true).unwrap(), "{\n  /* \"a\": 1 */\n}");
         assert_eq!(at("/p/log.jsonl", false), None);
+    }
+
+    #[test]
+    fn a_cfml_page_takes_the_line_token_only_in_its_script() {
+        let page = "<cfset a = 1>\n<cfscript>\nb = 2;\n</cfscript>\n";
+        let at = |text: &str| {
+            let o = comment(page, &[caret(page.find(text).unwrap())], "cfml", false).unwrap();
+            run(page, &o)
+        };
+        assert_eq!(at("b = 2"), page.replace("b = 2", "//b = 2"));
+        assert_eq!(at("<cfset"), page.replace("<cfset a = 1>", "<!--- <cfset a = 1> --->"));
     }
 
     #[test]
