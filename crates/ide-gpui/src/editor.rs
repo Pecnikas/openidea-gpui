@@ -5375,7 +5375,7 @@ impl EditorArea {
         }
     }
 
-    fn mark(&self, view: &Entity<DocView>, cx: &App) -> (Option<ide_vcs::ChangeKind>, bool) {
+    pub(crate) fn mark(&self, view: &Entity<DocView>, cx: &App) -> (Option<ide_vcs::ChangeKind>, bool) {
         let path = &view.read(cx).path;
         let errors = self.services.intel.read(cx).has_errors(path);
         (self.status.get(path).copied(), errors)

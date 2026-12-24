@@ -1943,6 +1943,7 @@
   "All files are fully covered": "Все файлы полностью покрыты",
   "All modified files are fully covered": "Все изменённые файлы полностью покрыты",
   "All threads merged": "Все потоки вместе",
+  "Methods by Defining Type": "Методы по определяющему типу",
   "C++: on catch": "C++: при перехвате",
   "C++: on throw": "C++: при возникновении",
   "Cannot install package {name}": "Не удалось установить пакет {name}",
@@ -3168,3 +3169,4 @@
   "1 usage": "1 использование",
   "{n} usages": "использований: {n}"
 }
+  "new *": "новое *",
