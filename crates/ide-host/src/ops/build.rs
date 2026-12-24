@@ -1,5 +1,6 @@
 //! Maven / Gradle tool windows (the build model and its background sync) and
 //! Build › Build Project (compiling with the project's build system).
+mod container;
 mod source_encoding;
 pub(super) mod workspace;
 
@@ -28,6 +29,9 @@ use std::time::{Duration, Instant};
 /// POM gutters in several editors refresh together. A very short cache lets those
 /// requests share one reactor scan without serving a stale module list after edits settle.
 const MAVEN_MODULE_CACHE_TTL: Duration = Duration::from_millis(250);
+/// How long a container toolchain's tool may take to answer `--version`: the image's first
+/// `docker run` may pull, but a daemon that hangs must not hold the settings page.
+const CONTAINER_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 type MavenModuleCache = HashMap<String, (Instant, Vec<ide_build::maven::ModulePom>)>;
 static MAVEN_MODULES: OnceLock<Mutex<MavenModuleCache>> = OnceLock::new();
 
@@ -218,8 +222,79 @@ fn pom_navigation_options(project: &Project, settings: &Settings) -> PomNavigati
     }
 }
 
+/// The toolchain a CMake profile names, resolved at launch time. A name that no longer exists
+/// is an error: falling back to the default toolchain would build with another one, or on this
+/// machine, without saying so.
+pub(super) fn cmake_toolchain<'a>(
+    settings: &'a Settings,
+    name: Option<&str>,
+) -> IdeResult<Option<&'a ide_core::settings::Toolchain>> {
+    if let Some(name) = name
+        && ide_run::cmake_toolchain::missing(&settings.toolchains, name)
+    {
+        return Err(ide_core::IdeError::not_found(format!(
+            "Toolchain '{name}' no longer exists; choose one in Settings › Toolchains"
+        )));
+    }
+    Ok(ide_run::cmake_toolchain::find(&settings.toolchains, name.unwrap_or_default()))
+}
+
+/// The toolchain a CMake configuration names, empty for the default one; `None` for a
+/// configuration of no CMake profile.
+pub(super) fn cmake_toolchain_of(config: &ide_run::RunConfig) -> Option<&str> {
+    config.extras.params.get("cmakeToolchain").map(String::as_str)
+}
+
+/// The Docker toolchain a CMake profile names (`None` = the default one), when it is one: a
+/// build in it happens in a container, so what it produces stays there.
+pub(super) fn cmake_container<'a>(
+    settings: &'a Settings,
+    name: Option<&str>,
+) -> IdeResult<Option<&'a ide_core::settings::Toolchain>> {
+    Ok(cmake_toolchain(settings, name)?.filter(|t| t.kind == ide_core::settings::ToolchainKind::Docker))
+}
+
+/// Runs a CMake configuration in its profile's container when its toolchain is a Docker one:
+/// the binary a build there produced is only runnable there.
+pub(super) fn wrap_cmake_container(
+    config: &mut ide_run::RunConfig,
+    root: &Path,
+    settings: &Settings,
+    toolchain: &str,
+    docker_dir: &Path,
+) -> IdeResult<()> {
+    container::Containers::new(settings, root, docker_dir).config(config, toolchain)
+}
+
+/// Build Project of a CMake project builds with its active profile: one on a Docker toolchain
+/// builds in that toolchain's container.
+fn apply_cmake_profile_toolchain(
+    plan: &mut compile::BuildPlan,
+    root: &Path,
+    settings: &Settings,
+    docker_dir: &Path,
+) -> IdeResult<()> {
+    let profile =
+        ide_run::cmake_profiles(root, &settings.cmake, &settings.toolchains).and_then(|p| p.into_iter().next());
+    let Some(profile) = profile else { return Ok(()) };
+    let mut containers = container::Containers::new(settings, root, docker_dir);
+    for step in &mut plan.steps {
+        containers.step(step, &profile.toolchain)?;
+    }
+    Ok(())
+}
+
 /// Build and Run use the same selected toolchain and module-local runtime discovery.
-fn prepare_plan(mut plan: compile::BuildPlan, root: &Path, settings: &Settings) -> IdeResult<compile::BuildPlan> {
+fn prepare_plan(
+    mut plan: compile::BuildPlan,
+    root: &Path,
+    settings: &Settings,
+    docker_dir: &Path,
+) -> IdeResult<compile::BuildPlan> {
+    if plan.system == compile::BuildSystem::CMake {
+        apply_cmake_profile_toolchain(&mut plan, root, settings, docker_dir)?;
+        return Ok(plan);
+    }
     if plan.system == compile::BuildSystem::Gradle {
         for step in &mut plan.steps {
             ide_sdk::kotlin_compiler::add_gradle_args(&mut step.args, root, settings);
@@ -267,6 +342,92 @@ fn prepare_plan(mut plan: compile::BuildPlan, root: &Path, settings: &Settings) 
         step.env = config.env;
     }
     Ok(plan)
+}
+
+/// Settings › Toolchains for a Docker toolchain: each tool is asked inside the image, by the
+/// name a build there would use, so the answer is the one a build gets.
+fn check_container_toolchain(
+    toolchain: &ide_core::settings::Toolchain,
+    docker_dir: &Path,
+) -> IdeResult<ToolchainCheck> {
+    let exec = match container::toolchain_exec(toolchain, docker_dir) {
+        Ok(exec) => exec,
+        // No image or no daemon: the page shows it under each tool, where a tool is edited.
+        Err(e) => return Ok(check_problems(&e.message)),
+    };
+    let tools = ide_run::cmake_toolchain::tools(toolchain);
+    let chosen = |key: &str| -> Option<String> {
+        match key {
+            "cmake" => tools.cmake.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            "buildTool" => tools.build_tool.clone(),
+            "cCompiler" => tools.c_compiler.clone(),
+            "cxxCompiler" => tools.cxx_compiler.clone(),
+            _ => tools.debugger.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        }
+    };
+    let mut out = ToolchainCheck::new();
+    for (key, fallbacks) in ide_run::cmake_toolchain::FALLBACKS {
+        // Nothing debugs in the container yet, so its debugger is not asked for.
+        if key == "debugger" {
+            continue;
+        }
+        let name = chosen(key).or_else(|| fallbacks.first().map(|n| (*n).to_owned()));
+        out.insert(key.into(), check_container_tool(&exec, name));
+    }
+    Ok(out)
+}
+
+/// Every tool of a toolchain with the same `problem`, for a toolchain that cannot be checked at
+/// all (no image, no docker CLI, a daemon elsewhere).
+fn check_problems(problem: &str) -> ToolchainCheck {
+    ide_run::cmake_toolchain::FALLBACKS
+        .iter()
+        .map(|(key, _)| ((*key).to_owned(), ToolCheck { problem: Some(problem.to_owned()), ..Default::default() }))
+        .collect()
+}
+
+/// The `--version` of a tool of a containerized toolchain, or why the image cannot run it.
+fn check_container_tool(exec: &ide_core::container::ContainerExec, name: Option<String>) -> ToolCheck {
+    let Some(name) = name else {
+        return ToolCheck { problem: Some("Not found".into()), ..Default::default() };
+    };
+    let shown = Some(name.clone());
+    let launched = exec.probe(&name, Path::new("/"), &ide_core::container::unique_name());
+    let mut command = std::process::Command::new(&launched.program);
+    command.args(&launched.args).envs(&launched.env);
+    // Bounded as a tool on this machine is: an image that pulls, or a daemon that hangs, must
+    // not hold the settings page's check open.
+    let out =
+        match ide_core::cli_process::CliTool::new("docker", ide_core::cli_process::Decoding::ToolOutput).run(
+            command,
+            CONTAINER_TOOL_TIMEOUT,
+            None,
+        ) {
+            Ok(out) => out,
+            Err(e) => {
+                // Killing `docker run` leaves the container: it is removed, as a cancelled build's is.
+                if let Some(cleanup) = &launched.cleanup {
+                    let mut command = std::process::Command::new(&cleanup.program);
+                    command.args(&cleanup.args).envs(&cleanup.env);
+                    let _ = ide_core::cli_process::CliTool::new("docker", ide_core::cli_process::Decoding::ToolOutput)
+                        .run(command, CONTAINER_TOOL_TIMEOUT, None);
+                }
+                return ToolCheck { path: shown, problem: Some(e.message), ..Default::default() };
+            }
+        };
+    let text = out.stdout + &out.stderr;
+    let version = text.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from);
+    // `docker run` itself fails when it cannot start the command, so its message explains it.
+    if out.success {
+        return ToolCheck { path: shown, version, problem: None };
+    }
+    // The image has no such program: docker says so at length, with the message a build gets.
+    if text.contains("executable file not found in $PATH") {
+        let problem = "Not found in the image".to_owned();
+        return ToolCheck { path: shown, version: None, problem: Some(problem) };
+    }
+    let problem = text.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from).or(Some("Not found".into()));
+    ToolCheck { path: shown, version: None, problem }
 }
 
 /// `model` building with the Maven profiles of the last sync (`-P`), as Maven runs from
@@ -466,7 +627,7 @@ pub async fn build_compile_database(
 
 /// One tool of a toolchain as Settings › Toolchains shows it: the executable used (chosen, from the
 /// MinGW directory, else found on `PATH`) and its version, or why it cannot be used.
-#[derive(Clone, Debug, Default, serde::Serialize, specta::Type)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCheck {
     pub path: Option<String>,
@@ -503,7 +664,11 @@ async fn check_tool(path: Option<std::path::PathBuf>) -> ToolCheck {
 /// Settings › Toolchains: which executable each tool of `toolchain` resolves to, and its version.
 /// Only `--version` runs; the settings are IDE-wide, so no project needs to be trusted.
 #[command(trust = always)]
-pub async fn toolchain_check(toolchain: ide_core::settings::Toolchain) -> IdeResult<ToolchainCheck> {
+pub async fn toolchain_check(host: &Host, toolchain: ide_core::settings::Toolchain) -> IdeResult<ToolchainCheck> {
+    if toolchain.kind == ide_core::settings::ToolchainKind::Docker {
+        let docker_dir = host.data_dir.clone();
+        return blocking(move || check_container_toolchain(&toolchain, &docker_dir)).await;
+    }
     let tools = ide_run::cmake_toolchain::tools(&toolchain);
     let chosen = |key: &str| -> Option<std::path::PathBuf> {
         match key {
@@ -1410,7 +1575,14 @@ fn structure_javac_encoding<'a>(
     }
 }
 
-fn cmake_plan(root: &Path, kind: BuildKind, configs: &[ide_run::RunConfig], id: &str) -> IdeResult<compile::BuildPlan> {
+fn cmake_plan(
+    root: &Path,
+    kind: BuildKind,
+    configs: &[ide_run::RunConfig],
+    id: &str,
+    settings: &Settings,
+    docker_dir: &Path,
+) -> IdeResult<compile::BuildPlan> {
     let commands = ide_run::cmake_build_configs(configs, id)?;
     let title = commands.last().map(|c| c.name.clone()).unwrap_or_default();
     let system = if commands.iter().any(|c| c.kind == "meson") {
@@ -1419,13 +1591,20 @@ fn cmake_plan(root: &Path, kind: BuildKind, configs: &[ide_run::RunConfig], id: 
         compile::BuildSystem::CMake
     };
     let mut steps = Vec::new();
+    let mut containers = container::Containers::new(settings, root, docker_dir);
     for mut config in commands {
         let cwd = ide_core::project_roots::resolve(root, config.cwd.as_deref().unwrap_or(Path::new("")));
+        let toolchain = cmake_toolchain_of(&config).map(str::to_owned);
         ide_run::prepare_cmake(&config, &cwd)?;
         if kind == BuildKind::Rebuild && config.kind == "cmake" && config.args.first().is_some_and(|a| a == "--build") {
             config.args.insert(2, "--clean-first".into());
         }
-        steps.push(compile::BuildStep::cmake(&config.command, config.args, cwd, config.env));
+        let mut step = compile::BuildStep::cmake(&config.command, config.args, cwd, config.env);
+        // The profile a step belongs to names the toolchain, so a container of its own image.
+        if let Some(toolchain) = toolchain {
+            containers.step(&mut step, &toolchain)?;
+        }
+        steps.push(step);
     }
     Ok(compile::BuildPlan { system, title, steps })
 }
@@ -1455,7 +1634,7 @@ pub async fn build_run(
     let config_dir = host.config_dir.clone();
     let token = host.begin_project_request(window, request);
     let launch_project = project.clone();
-    let (service, data_dir) = (host.java_build.clone(), host.local_data_dir.clone());
+    let (service, data_dir, docker_dir) = (host.java_build.clone(), host.local_data_dir.clone(), host.data_dir.clone());
     let result = blocking(move || {
         let single = cmake.is_none() && ide_workspace::workspace::Workspace::load(&root)?.is_none();
         // A Maven or Gradle project builds with the IDE's Java build (#4078), unless its
@@ -1503,6 +1682,7 @@ pub async fn build_run(
                     )?,
                     &root,
                     &settings,
+                    &docker_dir,
                 )?;
                 let _ = on_event.send(BuildEvent::Started { system: plan.system, title: plan.title.clone() });
                 let _ = on_event.send(BuildEvent::Output {
@@ -1532,11 +1712,11 @@ pub async fn build_run(
         let plan = if let Some(id) = cmake {
             launch_caches.push(cache.clone());
             let configs = super::run::cmake_configs(&root, &settings, &config_dir)?;
-            match cmake_plan(&root, kind, &configs, &id) {
+            match cmake_plan(&root, kind, &configs, &id, &settings, &docker_dir) {
                 Ok(plan) => plan,
                 Err(e) if e.kind == ide_core::error::ErrorKind::NotFound => {
                     let configs = super::run::project_configs(&root, &settings, &config_dir)?;
-                    cmake_plan(&root, kind, &configs, &id)?
+                    cmake_plan(&root, kind, &configs, &id, &settings, &docker_dir)?
                 }
                 Err(e) => return Err(e),
             }
@@ -1560,6 +1740,7 @@ pub async fn build_run(
                     )?,
                     member,
                     &settings,
+                    &docker_dir,
                 )?;
                 match &mut combined {
                     Some(combined) => combined.steps.extend(plan.steps),
@@ -1581,7 +1762,7 @@ pub async fn build_run(
                 Some(&cache),
                 &token,
             ) {
-                Ok(plan) => prepare_plan(plan, &root, &settings)?,
+                Ok(plan) => prepare_plan(plan, &root, &settings, &docker_dir)?,
                 // No build tool: a Java project builds from its Project Structure.
                 Err(e) if e.kind == ide_core::error::ErrorKind::NotFound => {
                     let (ps, roots, jdk) = structure_inputs(&root, &settings, &detected);
@@ -1654,7 +1835,7 @@ pub async fn build_run(
                         None if file.is_none() => {
                             let skip = crate::project::skipped_dirs(&root, &settings);
                             let plan = compile::go_modules_plan(&root, kind, &skip, &token)?.ok_or(e)?;
-                            prepare_plan(plan, &root, &settings)?
+                            prepare_plan(plan, &root, &settings, &docker_dir)?
                         }
                         None => return Err(e),
                     }
@@ -2156,7 +2337,7 @@ mod build_tool_settings_tests {
         });
         let configs = [configure, build];
         for kind in [BuildKind::Build, BuildKind::Rebuild] {
-            let plan = cmake_plan(root.path(), kind, &configs, "target").unwrap();
+            let plan = cmake_plan(root.path(), kind, &configs, "target", &Settings::default(), root.path()).unwrap();
             assert_eq!(plan.system, compile::BuildSystem::CMake);
             assert_eq!(plan.steps.len(), 2);
             assert_eq!(plan.steps[0].args, configs[0].args);
@@ -2233,7 +2414,7 @@ mod build_tool_settings_tests {
             &ide_core::CancellationToken::new(),
         )
         .unwrap();
-        let err = prepare_plan(plan, root, &settings).unwrap_err();
+        let err = prepare_plan(plan, root, &settings, root).unwrap_err();
         assert!(err.message.contains("1.24.13") && err.message.contains("1.25.2"), "{err}");
     }
 
@@ -2277,6 +2458,7 @@ mod build_tool_settings_tests {
                 .unwrap(),
                 root,
                 &settings,
+                root,
             )
             .unwrap();
             assert_eq!(plan.steps[0].program, program);

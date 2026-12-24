@@ -1616,6 +1616,33 @@ fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for
     assert!(!rig.project().join(".openidea/settings.toml").exists(), "toolchains belong to the IDE, not the project");
 }
 
+/// A Docker toolchain has an image and `docker run` options, and no debugger.
+#[gpui_kit::test]
+fn a_docker_toolchain_is_set_up_with_its_image(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::cmake::ToolchainsView;
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
+    let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
+    assert!(rig.cx.debug_bounds("toolchain-debugger").is_some() && rig.cx.debug_bounds("toolchain-image").is_none());
+    page.update(&mut rig.cx, |v, cx| v.update_toolchain(|t| t["kind"] = "docker".into(), cx));
+    redraw(&mut rig);
+    assert!(rig.cx.debug_bounds("toolchain-debugger").is_none());
+    let p = page.clone();
+    until(&mut rig, "the toolchain without an image", move |cx| {
+        cx.update(|window, _| window.refresh());
+        p.read_with(cx, |v, _| {
+            let problem = v.checked().and_then(|c| c["cmake"].problem.clone());
+            problem.is_some_and(|p| p.contains("has no Docker image"))
+        })
+    });
+    let image = rig.cx.debug_bounds("toolchain-image").expect("the image field").center();
+    rig.cx.simulate_click(image, gpui_kit::Modifiers::none());
+    rig.cx.simulate_input("gcc:14");
+    redraw(&mut rig);
+    apply_settings(&mut rig);
+    let global = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(global.contains("kind = \"docker\"") && global.contains("image = \"gcc:14\""), "{global}");
+}
+
 #[gpui_kit::test]
 #[ignore = "needs cmake and a C++ compiler"]
 fn new_cpp_class_writes_a_header_and_a_source_that_compiles(cx: &mut TestAppContext) {
