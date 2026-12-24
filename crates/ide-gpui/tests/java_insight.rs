@@ -5,7 +5,6 @@ mod common;
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::decor::MarkKind;
-use std::time::Duration;
 
 /// A trusted project whose Java files the fake server answers for.
 fn rig_java(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
@@ -40,8 +39,7 @@ fn leads_to(rig: &mut Rig, target: &str, line: u32) {
     let target = rig.project().join(target);
     rig.cx.simulate_keystrokes("cmd-b");
     let ws = rig.ws.clone();
-    rig.until("the declaration", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
+    rig.until_clocked("the declaration", |cx| {
         ws.read_with(cx, |w, cx| {
             w.active_editor(cx).is_some_and(|v| {
                 let v = v.read(cx);
@@ -68,10 +66,7 @@ fn a_call_that_reaches_its_own_method_gets_the_recursion_icon(cx: &mut TestAppCo
     let recursive = |v: &ide_gpui::editor::DocView, row| {
         (0..3).any(|n| v.decor.marks.nth(row, n).is_some_and(|m| matches!(m.kind, MarkKind::Recursive)))
     };
-    rig.until("the icon", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(500));
-        view.read_with(cx, |v, _| recursive(v, 2))
-    });
+    rig.until_clocked("the icon", |cx| view.read_with(cx, |v, _| recursive(v, 2)));
     view.read_with(&rig.cx, |v, _| assert!(!recursive(v, 5), "a call of the other overload"));
 }
 
@@ -106,10 +101,7 @@ fn go_to_declaration_of_a_package_segment_selects_its_folder(cx: &mut TestAppCon
     rig.cx.simulate_keystrokes("cmd-b");
     let folder = rig.project().join("src/main/java/com/acme/util");
     let ws = rig.ws.clone();
-    rig.until("the folder", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        ws.read_with(cx, |w, cx| w.tree().read(cx).selection().contains(&folder))
-    });
+    rig.until_clocked("the folder", |cx| ws.read_with(cx, |w, cx| w.tree().read(cx).selection().contains(&folder)));
 }
 
 #[gpui_kit::test]
