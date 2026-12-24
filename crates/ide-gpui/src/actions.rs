@@ -76,7 +76,7 @@ impl Sel {
     pub fn range(&self) -> Range<usize> {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
-    fn empty(&self) -> bool {
+    pub fn empty(&self) -> bool {
         self.anchor == self.head
     }
     fn like(&self, r: Range<usize>) -> Self {
@@ -859,7 +859,9 @@ fn paste_text(
         let k = &s.editor.smart_keys;
         (matches!(k.reformat_on_paste.as_str(), "indentBlock" | "indentEachLine"), k.line_paste_mode.clone())
     });
-    let Some(out) = plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force) else { return false };
+    let literal = crate::strclip::paste(&view.language, &doc, &sels, text, &view.indent.unit());
+    let planned = literal.or_else(|| plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force));
+    let Some(out) = planned else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
     crate::j2k::pasted(view, &ranges, w, cx);
@@ -876,6 +878,12 @@ pub fn paste_entry(view: &mut DocView, index: usize, w: &mut Window, cx: &mut Co
         cx.default_global::<ClipHistory>().record(clip.text.clone(), clip.linewise);
         cx.write_to_clipboard(ClipboardItem::new_string(clip.text));
     }
+}
+
+fn cut_selections(sels: &[Sel]) -> Out {
+    let edits: Vec<_> = sorted(sels).iter().map(|s| (s.range(), String::new())).collect();
+    let carets = edits.iter().map(|(r, _)| Sel::caret(map_pos(&edits, r.end))).collect();
+    Out { edits, sels: carets }
 }
 
 /// The selected texts in document order, one per line, as the kit copies them.
@@ -1469,6 +1477,14 @@ fn clip_line(view: &mut DocView, cut: bool, w: &mut Window, cx: &mut Context<Doc
         let s = view.state.read(cx);
         (s.text().to_string(), selections(s))
     };
+    if let Some(copied) = crate::strclip::copied(&view.language, &text, &sels) {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        cx.default_global::<ClipHistory>().record(copied, false);
+        if cut && !view.read_only {
+            edit(view, w, cx, |_, s, _| Some(cut_selections(s)));
+        }
+        return cx.stop_propagation();
+    }
     let Some(copied) = copy_lines(&text, &sels) else {
         remember_selection(view, cx);
         return;

@@ -103,6 +103,8 @@ Copying from the editor puts rich text (with syntax colours) on the clipboard as
 
 With no selection, `⌘C` / `Ctrl+C` copies the whole line at each distinct caret, and `⌘X` / `Ctrl+X` cuts those lines. Copy also selects the copied lines. Change these defaults in **Settings › Editor › General › Smart Keys**, section **Line Copy and Paste**: turn off line copying or turn off selection after copying.
 
+In JavaScript and TypeScript, text pasted into a quoted string is escaped, and several lines become one string per line joined with `+` where that is valid. Text copied from inside a string is copied without its escapes.
+
 A line copied without a selection is pasted above the caret line by default, keeping the caret on its original text. **When pasting a line copied with no selection** can instead paste at the caret, or trim leading and trailing whitespace from the copied text when pasting in the middle of a line. At the start or end of a line, the trim mode still pastes above the line. With several carets, linewise paste inserts above each distinct caret line; at-caret and mid-line modes keep the usual one clipboard line per caret behavior.
 
 ## Folding

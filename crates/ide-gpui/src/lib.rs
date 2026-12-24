@@ -208,6 +208,7 @@ pub mod signals;
 pub mod snippet;
 pub mod startup;
 pub mod statusbar;
+pub mod strclip;
 pub mod structural;
 pub mod structure;
 pub mod swift;
