@@ -175,6 +175,7 @@ pub mod pyinstall;
 pub mod pyintent;
 pub mod pymove;
 pub mod pypackages;
+pub mod pytestnav;
 pub mod python;
 pub mod quick;
 pub mod quickdoc;
