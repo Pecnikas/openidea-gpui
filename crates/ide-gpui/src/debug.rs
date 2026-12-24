@@ -4526,9 +4526,11 @@ impl Render for DebugPanel {
             crate::plugins::ui::run_toolbar(id, &config, live, true, &backend, cx)
         });
         let plugin_tools = plugin_tools.unwrap_or_default();
+        // Wraps in a narrow window: the sessions and their processes have no other place.
         let toolbar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_0p5()
             .px_2()

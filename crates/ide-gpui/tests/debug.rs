@@ -999,7 +999,10 @@ fn child_processes_are_picked_from_the_tab_of_their_launch(cx: &mut TestAppConte
     for child in ["dbg-session-8", "dbg-session-9"] {
         assert!(rig.cx.debug_bounds(child).is_none(), "{child} is no tab");
     }
-    let processes = at(&mut rig, "dbg-processes").center();
+    rig.cx.simulate_resize(gpui_kit::size(px(900.), px(600.)));
+    let shown = at(&mut rig, "dbg-processes");
+    assert!(shown.right() <= px(900.), "a narrow window still shows the processes: {shown:?}");
+    let processes = shown.center();
     rig.cx.simulate_click(processes, Modifiers::default());
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("down down enter");
