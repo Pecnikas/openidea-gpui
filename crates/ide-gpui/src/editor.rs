@@ -271,6 +271,8 @@ pub struct DocView {
     pub margin_column: u32,
     pub indent: crate::indent::Indent,
     format_indent: crate::indent::Indent,
+    /// The text before a change of the host that the editor has yet to report, for the bookmarks of its lines.
+    before_host: Option<String>,
     /// What the indent is worked out from besides the settings: the language's convention, the
     /// file's EditorConfig and the indent detected in its text when it opened.
     format_inputs: (
@@ -673,6 +675,7 @@ impl DocView {
             margin_column: Backend::hard_wrap_of(&settings, &language_id),
             indent,
             format_indent,
+            before_host: None,
             format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
@@ -2532,7 +2535,7 @@ impl DocView {
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
         let mut late = None;
         let mut typed = None;
-        let from_disk = (self.sync.has_echoes() && bookmarks.read(cx).has_lines(&self.path)).then(|| self.sync.text());
+        let from_disk = self.before_host.take();
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -2622,7 +2625,9 @@ impl DocView {
             }
             last = Some(after);
         }
-        if from_disk.is_some() && let Some(after) = last {
+        if from_disk.is_some()
+            && let Some(after) = last
+        {
             bookmarks.update(cx, |b, cx| b.settle_text(&self.path, || after.to_string(), cx));
         }
         if let Some((index, before, end)) = late {
@@ -3670,6 +3675,9 @@ impl DocView {
         }
         let inside = self.call_inside.take();
         let locked = self.read_only;
+        // The mirror has the new text already.
+        let bookmarks = self.bookmarks.read(cx);
+        self.before_host = bookmarks.has_lines(&self.path).then(|| self.state.read(cx).text().to_string());
         self.state.update(cx, |state, cx| {
             let selection = state.selected_range();
             let (mut start, mut end) = (selection.start, selection.end);
