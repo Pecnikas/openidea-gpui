@@ -385,6 +385,14 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let focus = view.state.read(cx).focus_handle(cx);
             let python = view.language == "python";
             let mut list = entries(selection, view.read_only, python);
+            if crate::jsonpath::is_json(&view.language)
+                && let Some(Entry::Sub(_, copies)) = list.iter_mut().find(|e| e.label() == Some("Copy / Paste Special"))
+            {
+                copies.insert(
+                    1,
+                    Entry::Item("Copy JSON Pointer".into(), Box::new(crate::actions::CopyJsonPointer), false),
+                );
+            }
             list.push(Entry::Item(
                 "Compare with Clipboard".into(),
                 Box::new(crate::actions::CompareWithClipboard),

@@ -38,6 +38,7 @@ pub use syntax::{
 };
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{EditorGrammar, JavaScriptIntention, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{Intention, moved};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,

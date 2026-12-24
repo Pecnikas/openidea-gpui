@@ -319,3 +319,39 @@ fn a_go_to_chooser_shows_the_file_color_of_tests(cx: &mut TestAppContext) {
     let tints = rig.cx.update(|_, cx| quick.update(cx, |q, cx| q.row_tints(cx)));
     assert!(tints[0].is_none() && tints[1].is_some(), "{tints:?}");
 }
+
+/// From a method to its own test, and from the test back to the method.
+#[gpui_kit::test]
+fn python_goes_from_a_method_to_the_test_named_after_it(cx: &mut TestAppContext) {
+    let tests: &[u8] =
+        b"from tasks.models import TaskList\n\n\ndef test_other():\n    pass\n\n\ndef test_pending():\n    pass\n";
+    let mut rig = rig_with(
+        cx,
+        &[
+            ("pyproject.toml", b"[project]\nname = \"tasks\"\n\n[tool.pytest.ini_options]\n"),
+            ("src/tasks/__init__.py", b""),
+            ("src/tasks/models.py", MODELS),
+            ("tests/test_models.py", tests),
+        ],
+    );
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    wait_indexed(&mut rig, "models.py");
+    wait_indexed(&mut rig, "test_models.py");
+    open(&mut rig, "src/tasks/models.py");
+    let models = std::str::from_utf8(MODELS).unwrap();
+    let row = models.lines().position(|l| l.contains("def pending")).unwrap() as u32;
+    let editor = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let view = editor(&rig);
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.goto(ide_core::Pos::new(row, 9), window, cx)));
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let test = rig.project().join("tests/test_models.py");
+    wait_active(&mut rig, &test);
+    rig.cx.run_until_parked();
+    assert_eq!(editor(&rig).read_with(&rig.cx, |v, cx| v.cursor(cx).line), 7);
+    rig.cx.simulate_keystrokes("cmd-shift-t");
+    let subject = rig.project().join("src/tasks/models.py");
+    wait_active(&mut rig, &subject);
+    rig.cx.run_until_parked();
+    assert_eq!(editor(&rig).read_with(&rig.cx, |v, cx| v.cursor(cx).line), row);
+}
