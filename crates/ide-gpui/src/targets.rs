@@ -1157,14 +1157,20 @@ pub fn native_owner<'a>(kind: Kind, file: &Path, configs: &'a [RunConfig]) -> Op
 }
 
 /// The configuration that runs a C / C++ target (web: `cppTestProduction`): the CMake target, for a test with its
-/// framework's filter for the declaration on `line`.
-pub fn native_config(target: &Target, file: &Path, rel: &str, line: &str, configs: &[RunConfig]) -> Option<RunConfig> {
+/// framework's filter for the declaration `source` starts with.
+pub fn native_config(
+    target: &Target,
+    file: &Path,
+    rel: &str,
+    source: &str,
+    configs: &[RunConfig],
+) -> Option<RunConfig> {
     let owner = native_owner(target.kind, file, configs)?;
     if target.kind != Kind::Test {
         return Some(owner.clone());
     }
     let framework = crate::cpptests::CppFramework::from_runner(owner.extras.test_runner.as_deref()?)?;
-    let test = crate::cpptests::declarations(line).into_iter().next()?;
+    let test = crate::cpptests::declarations(source).into_iter().next().filter(|d| d.line == 0)?;
     let mut config = owner.clone();
     config.id = format!("context:target:{}:{rel}:{}", owner.id, test.path.join("/"));
     config.name = target.name.clone();

@@ -66,7 +66,11 @@ fn result(path: Vec<String>, status: Status, ms: Option<f64>) -> Event {
 
 static GTEST_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[ RUN {6}\] (.+)$").unwrap());
 static GTEST_DONE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[\s*(OK|FAILED|SKIPPED)\s*\] (.+?)(?:, where .*?)?(?: \((\d+) ms\))?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\[ +(OK|FAILED|SKIPPED) +\] (.+?)(?:, where .*?)?(?: \((\d+) ms\))?$").unwrap());
+static GTEST_VERDICT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[(?: {7}OK| {2}FAILED | {2}SKIPPED) \] ").unwrap());
+/// Around a suite's tests, and at the end of the run.
+static GTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[(?:-{10}|={10})\] ").unwrap());
 static GTEST_PROBLEM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^:\s*(error: )?(Failure|Skipped|error)\b").unwrap());
 
@@ -78,33 +82,68 @@ fn gtest_path(full: &str) -> Vec<String> {
     }
 }
 
+/// The verdict on the test `name` in `line`, and where it starts: after what the test printed without a newline.
+fn gtest_verdict<'a>(line: &'a str, name: &str) -> Option<(usize, regex::Captures<'a>)> {
+    GTEST_VERDICT.find_iter(line).find_map(|v| {
+        let done = GTEST_DONE.captures(&line[v.start()..]).filter(|m| &m[2] == name)?;
+        Some((v.start(), done))
+    })
+}
+
 /// GoogleTest's console output: `[ RUN      ] Suite.Name`, its output, then `[       OK ]`, `[  FAILED  ]` or
-/// `[  SKIPPED ]`. The summary that lists the failed tests again is left out.
+/// `[  SKIPPED ]`. The summary that lists the failed tests again adds no output.
 #[derive(Default)]
 pub struct GtestParser {
     current: Option<(String, Vec<String>, bool)>,
+    /// A verdict after other text on its line may be printed by the test itself, so a later one replaces it.
+    pending: Option<Event>,
+    /// Tests with such a verdict: `[  FAILED  ]` after it, at the latest in the summary, still fails them.
+    unsure: HashMap<String, Vec<String>>,
+}
+
+impl GtestParser {
+    fn settle(&mut self) -> Vec<Event> {
+        let result = self.pending.take();
+        if result.is_some() {
+            self.current = None;
+        }
+        result.into_iter().collect()
+    }
 }
 
 impl LineParser for GtestParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         if let Some(m) = GTEST_RUN.captures(line) {
+            let mut events = self.settle();
             let path = gtest_path(&m[1]);
             self.current = Some((m[1].to_owned(), path.clone(), false));
-            return vec![result(path, Status::Running, None)];
+            events.push(result(path, Status::Running, None));
+            return events;
         }
-        let Some((name, path, located)) = self.current.as_mut() else { return Vec::new() };
-        if let Some(m) = GTEST_DONE.captures(line)
-            && m[2] == **name
-        {
+        if self.pending.is_some() && GTEST_RULE.is_match(line) {
+            return self.settle();
+        }
+        let Some((name, path, located)) = self.current.as_mut() else {
+            let late = GTEST_DONE.captures(line).filter(|m| &m[1] == "FAILED");
+            let failed = late.and_then(|m| self.unsure.get(&m[2]));
+            return failed.map(|path| result(path.clone(), Status::Failed, None)).into_iter().collect();
+        };
+        if let Some((at, m)) = gtest_verdict(line, name) {
             let status = match &m[1] {
                 "FAILED" => Status::Failed,
                 "SKIPPED" => Status::Skipped,
                 _ => Status::Passed,
             };
             let ms = m.get(3).and_then(|d| d.as_str().parse().ok());
-            let path = path.clone();
-            self.current = None;
-            return vec![result(path, status, ms)];
+            let (name, path) = (name.clone(), path.clone());
+            self.pending = Some(result(path.clone(), status, ms));
+            if at == 0 {
+                return self.settle();
+            }
+            if status != Status::Failed {
+                self.unsure.insert(name, path.clone());
+            }
+            return vec![Event::Output { path, line: line[..at].to_owned() }];
         }
         let mut events = vec![Event::Output { path: path.clone(), line: line.to_owned() }];
         if let Some(at) = source_at(line)
@@ -119,6 +158,7 @@ impl LineParser for GtestParser {
 
     /// A crash ends the test without a verdict.
     fn end(&mut self) -> Vec<Event> {
+        self.pending = None;
         self.current.take().map(|(_, path, _)| vec![result(path, Status::Failed, None)]).unwrap_or_default()
     }
 }
@@ -448,39 +488,47 @@ pub struct Declaration {
     pub macro_name: String,
 }
 
-static GTEST_DECL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P|FRIEND_TEST)\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)").unwrap()
-});
-static CASE_DECL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"^\s*(TEST_CASE|SCENARIO|TEST_CASE_METHOD|TEMPLATE_TEST_CASE|DOCTEST_TEST_CASE)\s*\(\s*(?:[\w:]+\s*,\s*)?"((?:[^"\\]|\\.)*)""#,
-    )
+/// GoogleTest's macros, those that take a name first, and those that take a fixture before it: `Fix`, `Fix<int>` or,
+/// with a comma, `(Fix<int, char>)`. A long name is wrapped into several literals that the compiler joins.
+static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
+    const NAME: &str = r#"((?:"(?:[^"\\\n]|\\.)*"\s*)+)"#;
+    Regex::new(&format!(
+        concat!(
+            r"(?m)^[ \t]*(?:(TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)",
+            r"|((?:DOCTEST_)?TEST_CASE(?:_TEMPLATE(?:_DEFINE)?)?|SCENARIO|TEMPLATE_(?:PRODUCT_|LIST_)?TEST_CASE(?:_SIG)?)",
+            r"\s*\(\s*{name}",
+            r"|((?:DOCTEST_)?TEST_CASE_FIXTURE|TEST_CASE_METHOD|TEST_CASE_PERSISTENT_FIXTURE|SCENARIO_METHOD",
+            r"|TEMPLATE_(?:PRODUCT_|LIST_)?TEST_CASE_METHOD(?:_SIG)?)",
+            r#"\s*\((?:[^"(),]+|\s*\([^"()]*\)\s*),\s*{name})"#
+        ),
+        name = NAME
+    ))
     .unwrap()
 });
+static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap());
 static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").unwrap());
 
-/// `TEST(Suite, Name)` and the like, and `TEST_CASE("name")`, in `content`.
+/// `TEST(Suite, Name)` and the like, and `TEST_CASE("name")`, in `content`; their arguments may be wrapped.
 pub fn declarations(content: &str) -> Vec<Declaration> {
-    let mut out = Vec::new();
-    for (line, text) in content.lines().enumerate() {
-        let line = line as u32;
-        if let Some(g) = GTEST_DECL.captures(text) {
-            if &g[1] != "FRIEND_TEST" {
-                out.push(Declaration {
-                    line,
-                    path: vec![g[2].to_owned(), g[3].to_owned()],
-                    macro_name: g[1].to_owned(),
-                });
+    let (mut line, mut from) = (0, 0);
+    DECLARATION
+        .captures_iter(content)
+        .map(|m| {
+            let at = m.get(0).map_or(0, |all| all.start());
+            line += content[from..at].matches('\n').count() as u32;
+            from = at;
+            if let Some(name) = m.get(1) {
+                let path = vec![m[2].to_owned(), m[3].to_owned()];
+                return Declaration { line, path, macro_name: name.as_str().to_owned() };
             }
-            continue;
-        }
-        if let Some(c) = CASE_DECL.captures(text) {
-            let name = ESCAPED.replace_all(&c[2], "$1").into_owned();
-            let name = if &c[1] == "SCENARIO" { format!("Scenario: {name}") } else { name };
-            out.push(Declaration { line, path: vec![name], macro_name: c[1].to_owned() });
-        }
-    }
-    out
+            let text = |a: usize, b: usize| m.get(a).or(m.get(b)).map_or("", |t| t.as_str());
+            let macro_name = text(4, 6).to_owned();
+            let name: String =
+                LITERAL.captures_iter(text(5, 7)).map(|l| ESCAPED.replace_all(&l[1], "$1").into_owned()).collect();
+            let name = if macro_name.starts_with("SCENARIO") { format!("Scenario: {name}") } else { name };
+            Declaration { line, path: vec![name], macro_name }
+        })
+        .collect()
 }
 
 /// Escapes the characters a Catch2 test spec or a doctest filter would read as syntax.
@@ -517,9 +565,13 @@ pub fn filter(framework: CppFramework, test: &Declaration) -> Vec<String> {
         CppFramework::Catch2 => {
             let spec = escape_spec(first, CATCH2_SPECIAL);
             // TEMPLATE_TEST_CASE("name", …, int, float) registers `name - int`, `name - float`.
-            vec![if test.macro_name == "TEMPLATE_TEST_CASE" { format!("{spec} - *") } else { spec }]
+            vec![if test.macro_name.starts_with("TEMPLATE_") { format!("{spec} - *") } else { spec }]
         }
-        CppFramework::Doctest => vec![format!("--test-case={}", escape_spec(first, DOCTEST_SPECIAL))],
+        CppFramework::Doctest => {
+            // TEST_CASE_TEMPLATE("name", T, int, float) registers `name<int>`, `name<float>`.
+            let types = if test.macro_name.contains("TEST_CASE_TEMPLATE") { "<*" } else { "" };
+            vec![format!("--test-case={}{types}", escape_spec(first, DOCTEST_SPECIAL))]
+        }
         CppFramework::Ctest | CppFramework::Meson => Vec::new(),
     }
 }
@@ -924,5 +976,141 @@ Fail:              1
         let fails = node(&r, &["hello", "fails"]);
         assert_eq!(fails.ms, Some(10.));
         assert_eq!(fails.output, ["stderr:", "check.c:1: expected 2, got 3"]);
+    }
+
+    fn statuses(text: &str) -> Vec<(String, Option<Status>)> {
+        let r = parse(CppFramework::Gtest, text);
+        r.nodes.iter().filter(|n| n.children.is_empty()).map(|n| (n.path.join(" > "), n.own)).collect()
+    }
+
+    fn own_all(expected: &[(&str, Status)]) -> Vec<(String, Option<Status>)> {
+        expected.iter().map(|(name, status)| ((*name).to_owned(), Some(*status))).collect()
+    }
+
+    #[test]
+    fn googletest_verdicts_are_read_after_output_without_a_newline() {
+        use Status::*;
+        // From GoogleTest 1.15.2, shortened.
+        let text = r#"[----------] 2 tests from Suite
+[ RUN      ] Suite.First
+hello[       OK ] Suite.First (0 ms)
+[ RUN      ] Suite.Second
+a
+b[       OK ] Suite.Second (3 ms)
+[----------] 2 tests from Suite (0 ms total)
+
+[----------] 3 tests from Out
+[ RUN      ] Out.Fails
+t.cpp:7: Failure
+Expected equality of these values:
+  1
+  2
+
+[OK] step[  FAILED  ] Out.Fails (0 ms)
+[ RUN      ] Out.Skips
+[  SKIPPED ] Out.Skips (0 ms)
+[----------] 1 test from Nums/P
+[ RUN      ] Nums/P.Named/0
+bye[  FAILED  ] Nums/P.Named/0, where GetParam() = "[       OK ] x" (0 ms)
+[ RUN      ] Out.Last
+done[       OK ] Out.Last (0 ms)
+[==========] 6 tests from 3 test suites ran. (0 ms total)
+[  FAILED  ] Out.Fails"#;
+        let expected = own_all(&[
+            ("Suite > First", Passed),
+            ("Suite > Second", Passed),
+            ("Out > Fails", Failed),
+            ("Out > Skips", Skipped),
+            ("Out > Last", Passed),
+            ("Nums/P > Named/0", Failed),
+        ]);
+        let (mut found, mut expected) = (statuses(text), expected);
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(found, expected);
+        let r = parse(CppFramework::Gtest, text);
+        assert_eq!(node(&r, &["Suite", "First"]).output, ["hello"]);
+        assert_eq!((node(&r, &["Suite", "Second"]).output.len(), node(&r, &["Suite", "Second"]).ms), (2, Some(3.)));
+        assert_eq!(node(&r, &["Out", "Fails"]).output.last().unwrap(), "[OK] step");
+    }
+
+    #[test]
+    fn a_googletest_tests_own_verdict_counts_over_one_it_printed() {
+        use Status::*;
+        let inner = "[ RUN      ] A.Outer\nchild: [ RUN      ] B.Inner\nchild: [  FAILED  ] B.Inner (1 ms)\nchild: [       OK ] A.OuterToo (1 ms)\n[       OK ] A.Outer (2 ms)";
+        assert_eq!(statuses(inner), own_all(&[("A > Outer", Passed)]));
+        let text = [
+            "[ RUN      ] A.Outer",
+            "child: [ RUN      ] A.Outer",
+            "child: [       OK ] A.Outer (1 ms)",
+            "child: [----------] 1 test from A (1 ms total)",
+            "t.cpp:9: Failure",
+            "[  FAILED  ] A.Outer (5 ms)",
+            "[ RUN      ] A.Next",
+            "[       OK ] A.Next (0 ms)",
+        ];
+        assert_eq!(statuses(&text.join("\n")), own_all(&[("A > Outer", Failed), ("A > Next", Passed)]));
+        // Crashed after printing it.
+        assert_eq!(statuses(&text[..3].join("\n")), own_all(&[("A > Outer", Failed)]));
+        // Only the summary names the failed test.
+        let printed = "[ RUN      ] A.Outer\n[ RUN      ] A.Outer\nhi[       OK ] A.Outer (0 ms)\n[----------] 1 test from A (0 ms total)";
+        let summary = "[ RUN      ] A.Next\n[       OK ] A.Next (0 ms)\n[==========] 2 tests\n[  FAILED  ] A.Outer";
+        assert_eq!(statuses(&format!("{printed}\n{summary}")), own_all(&[("A > Outer", Failed), ("A > Next", Passed)]));
+    }
+
+    fn found(source: &str) -> Vec<String> {
+        declarations(source).iter().map(|d| format!("{}:{}", d.line, d.path.join("."))).collect()
+    }
+
+    #[test]
+    fn declarations_with_wrapped_arguments_are_found() {
+        let source = "TEST_F(ConnectionPoolFixture,\n       ReusesConnections) {\n}\n\nTEST(\n    Math, Adds) {}\nTEST_CASE(\n    \"first line\", \"[tag]\") {}\nTEST_CASE_METHOD(Fixture,\n                 \"uses fixture\") {}\nTEST_CASE(\"a long name that is \"\n          \"wrapped\") {}\nTEST(After, Wrapped) {}";
+        let expected = [
+            "0:ConnectionPoolFixture.ReusesConnections",
+            "4:Math.Adds",
+            "6:first line",
+            "8:uses fixture",
+            "10:a long name that is wrapped",
+            "12:After.Wrapped",
+        ];
+        assert_eq!(found(source), expected);
+        assert_eq!(found(&source.replace('\n', "\r\n")), expected);
+        let others = "FRIEND_TEST(Math, Adds);\n  // TEST(Not, Code)\nTESTING(Math, Adds) {}\nTEST(Math, Adds, Extra) {}\nTEST_CASE(kName, \"[tag]\") {}\nTEST_CASE_METHOD(\"no fixture\") {}\nTEST_CASE_METHOD(Fix,\n                 kName) {}\nconst char* s = \"text\";";
+        assert!(found(others).is_empty(), "{:?}", found(others));
+    }
+
+    #[test]
+    fn fixture_and_template_macros_run_every_instance() {
+        let filters = |framework: CppFramework, source: &str| -> Vec<String> {
+            declarations(source).iter().flat_map(|d| filter(framework, d)).collect()
+        };
+        // Names as doctest 2.4.12 and Catch2 3.8.1 list them: `typed<int>`, `typed - int`, `list - Types - 0`.
+        let doctest = r#"TEST_CASE_FIXTURE(Fix, "fixture") {}
+TEST_CASE_FIXTURE(ns::Fix<int>, "generic") {}
+DOCTEST_TEST_CASE_FIXTURE(Fix, "prefixed") {}
+TEST_CASE_TEMPLATE("typed", T, int, float) {}
+TEST_CASE_TEMPLATE_DEFINE("defined", T, id) {}
+TEST_CASE_TEMPLATE_INVOKE(id, int, char);"#;
+        let names = ["fixture", "generic", "prefixed", "typed<*", "defined<*"].map(|n| format!("--test-case={n}"));
+        assert_eq!(filters(CppFramework::Doctest, doctest), names);
+        let catch2 = r#"TEST_CASE_METHOD(Fix<int>, "generic") {}
+TEST_CASE_METHOD((Fix<int, char>), "parenthesized") {}
+TEST_CASE_PERSISTENT_FIXTURE(Fix, "persistent") {}
+SCENARIO_METHOD(Fix, "grows") {}
+TEMPLATE_TEST_CASE_SIG("sig", "[t]", ((int V), V), 1, 2) {}
+TEMPLATE_PRODUCT_TEST_CASE("product", "[t]", (std::vector), (int)) {}
+TEMPLATE_LIST_TEST_CASE("list", "[t]", Types) {}
+TEMPLATE_TEST_CASE_METHOD(Fix, "typed", "[t]", int) {}"#;
+        let names = [
+            "generic",
+            "parenthesized",
+            "persistent",
+            "Scenario: grows",
+            "sig - *",
+            "product - *",
+            "list - *",
+            "typed - *",
+        ];
+        assert_eq!(filters(CppFramework::Catch2, catch2), names);
     }
 }

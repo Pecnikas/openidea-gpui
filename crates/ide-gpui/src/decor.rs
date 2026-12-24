@@ -583,8 +583,10 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     }
     let text = view.state.read(cx).text();
     let row = row as usize;
-    let line = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string();
-    targets::native_config(target, &view.path, &rel, &line, run.read(cx).configs()).or_else(|| {
+    // A test's declaration may be wrapped.
+    let last = (row + 40).min(text.lines_len().saturating_sub(1));
+    let source = text.slice(text.line_start_offset(row)..text.line_end_offset(last)).to_string();
+    targets::native_config(target, &view.path, &rel, &source, run.read(cx).configs()).or_else(|| {
         (target.kind == targets::Kind::Main).then(|| targets::single_file_config(&view.path, &rel)).flatten()
     })
 }
