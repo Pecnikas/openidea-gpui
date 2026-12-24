@@ -301,6 +301,21 @@ pub fn rows(nodes: &[CovNode], expanded: &HashSet<PathBuf>) -> Vec<Row> {
     out
 }
 
+/// The folders above the file `path`, outermost first; none when the tree doesn't show the file.
+fn parents_of(nodes: &[CovNode], path: &Path) -> Option<Vec<PathBuf>> {
+    nodes.iter().find_map(|n| {
+        if !n.dir {
+            return (n.path == path).then(Vec::new);
+        }
+        let mut below = parents_of(&n.children, path)?;
+        below.insert(0, n.path.clone());
+        Some(below)
+    })
+}
+
+const SELECT_OPENED: &str = "coverage-select-opened";
+const SINGLE_CLICK: &str = "coverage-single-click";
+
 /// One run's or import's report.
 pub struct Suite {
     pub id: u64,
@@ -328,12 +343,24 @@ pub struct CoveragePanel {
     only_modified: bool,
     /// The files with local changes; `None` in a project without version control.
     changes: Option<HashSet<PathBuf>>,
+    /// Always Select Opened File: the tree selects the file of the active editor tab.
+    select_opened: bool,
+    /// Navigate with Single Click: selecting a file opens it.
+    single_click: bool,
+    /// The file the tree followed the editor to last.
+    followed: Option<PathBuf>,
+    scroll: gpui_kit::ScrollHandle,
     _editors: Subscription,
 }
 
 impl CoveragePanel {
     pub fn new(backend: Backend, editors: Entity<EditorArea>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.subscribe(&editors, |this, _, _: &crate::editor::AreaEvent, cx| this.sync_editors(cx));
+        let sub = cx.subscribe(&editors, |this, _, _: &crate::editor::AreaEvent, cx| {
+            this.sync_editors(cx);
+            this.follow_editor(cx);
+        });
+        let option = |key| crate::session::ui_load(&backend.dirs.data, key).unwrap_or(false);
+        let (select_opened, single_click) = (option(SELECT_OPENED), option(SINGLE_CLICK));
         Self {
             backend,
             editors,
@@ -351,6 +378,10 @@ impl CoveragePanel {
             hide_covered: false,
             only_modified: false,
             changes: None,
+            select_opened,
+            single_click,
+            followed: None,
+            scroll: Default::default(),
             _editors: sub,
         }
     }
@@ -568,6 +599,56 @@ impl CoveragePanel {
         }
     }
 
+    pub fn toggle_select_opened(&mut self, cx: &mut Context<Self>) {
+        self.select_opened = !self.select_opened;
+        crate::session::ui_store(&self.backend.dirs.data, SELECT_OPENED, &self.select_opened);
+        self.followed = None;
+        self.follow_editor(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_single_click(&mut self, cx: &mut Context<Self>) {
+        self.single_click = !self.single_click;
+        crate::session::ui_store(&self.backend.dirs.data, SINGLE_CLICK, &self.single_click);
+        cx.notify();
+    }
+
+    /// Always Select Opened File: selects the active editor's file when the tree shows it, opening its folders.
+    fn follow_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.select_opened || self.active.is_none() {
+            return;
+        }
+        let active = self.editors.read(cx).active_tab().map(|v| v.read(cx).path.clone());
+        if active == self.followed {
+            return;
+        }
+        self.followed = active.clone();
+        let Some((path, parents)) = active.and_then(|p| parents_of(&self.nodes(), &p).map(|dirs| (p, dirs))) else {
+            return;
+        };
+        if self.selected.as_ref() != Some(&path) {
+            let mut open: HashSet<PathBuf> =
+                self.visible_rows().into_iter().filter(|r| r.open).map(|r| r.path).collect();
+            open.extend(parents);
+            self.expanded = Some(open);
+            if let Some(row) = self.visible_rows().iter().position(|r| r.path == path) {
+                self.scroll.scroll_to_item(row);
+            }
+            self.selected = Some(path);
+        }
+        cx.notify();
+    }
+
+    /// Selects a row as the user does: Navigate with Single Click opens its file, the keyboard focus stays here.
+    fn pick(&mut self, path: PathBuf, dir: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(path.clone(), cx);
+        if self.single_click && !dir {
+            // Its tab becoming active must not move the selection.
+            self.followed = Some(path.clone());
+            self.editors.update(cx, |e, cx| e.open_shown(path, false, true, false, window, cx));
+        }
+    }
+
     /// Reads the report a coverage run of `name` left behind.
     pub fn collect(
         &mut self,
@@ -678,7 +759,8 @@ impl CoveragePanel {
                     (Some(i), "down") => (i + 1).min(rows.len() - 1),
                     (Some(i), _) => i.saturating_sub(1),
                 };
-                self.select(rows[next].path.clone(), cx);
+                self.scroll.scroll_to_item(next);
+                self.pick(rows[next].path.clone(), rows[next].dir, window, cx);
             }
             "enter" => {
                 if let Some(r) = row {
@@ -798,7 +880,7 @@ impl CoveragePanel {
             .when(branches, |d| d.child(self.metric(row.branches, p)))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
-                this.select(pick.0.clone(), cx);
+                this.pick(pick.0.clone(), pick.1, window, cx);
                 if e.click_count() == 2 {
                     this.activate(open.0.clone(), open.1, window, cx);
                 }
@@ -942,6 +1024,18 @@ impl Render for CoveragePanel {
                     .when(has_suite && has_vcs, |d| {
                         d.on_click(cx.listener(|this, _, _, cx| this.toggle_only_modified(cx)))
                     }),
+            )
+            .child(
+                tool_button("coverage-select-opened", "locate", "Always Select Opened File", &p, cx)
+                    .debug_selector(|| "coverage-select-opened".into())
+                    .when(self.select_opened, |d| d.bg(p.tab_selected))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_select_opened(cx))),
+            )
+            .child(
+                tool_button("coverage-single-click", "autoscroll-to-source", "Navigate with Single Click", &p, cx)
+                    .debug_selector(|| "coverage-single-click".into())
+                    .when(self.single_click, |d| d.bg(p.tab_selected))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_single_click(cx))),
             );
         let body = match self.active() {
             None => self.empty(&p, cx).into_any_element(),
@@ -980,7 +1074,15 @@ impl Render for CoveragePanel {
                     .when(rows.is_empty(), |d| {
                         d.child(div().p_2().text_color(p.fg_muted).child(crate::locale::text(self.empty_text())))
                     })
-                    .child(div().id("coverage-rows").flex_1().min_h_0().overflow_y_scroll().children(drawn))
+                    .child(
+                        div()
+                            .id("coverage-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(drawn),
+                    )
                     .into_any_element()
             }
         };
