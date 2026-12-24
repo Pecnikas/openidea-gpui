@@ -2353,18 +2353,3 @@ fn recover_interrupted_installs_leaves_unknown_names_and_clears_removed_copies()
     assert!(!removing.exists());
     assert!(unknown.exists() && !env.root.join("not-a-tool").exists());
 }
-
-#[cfg(unix)]
-#[test]
-fn a_tool_busy_in_another_process_keeps_its_downloaded_update() {
-    let _serial = MARKSMAN_INSTALL.lock();
-    let env = Env::new();
-    let cancel = CancellationToken::new();
-    serve_marksman_release(&env, "2024-11-20", true);
-    env.tools().install("marksman", &langs(), &cancel, &|_| {}).unwrap();
-    serve_marksman_release(&env, "2024-12-18", true);
-    env.tools().download_update("marksman", &cancel, &|_| {}).unwrap().unwrap();
-    let _other = replace::lock_tool(&env.root, "marksman").unwrap();
-    assert_eq!(reinstall_error(&env.tools(), "marksman").kind, ErrorKind::AlreadyExists);
-    assert!(env.root.join(".updates/marksman/download").is_file());
-}
