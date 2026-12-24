@@ -467,6 +467,7 @@ pub struct Workspace {
     /// A notebook the editor area was asked to open; it opens in the next frame, which has a window.
     notebook_pending: Option<PathBuf>,
     assembly_pending: Option<PathBuf>,
+    large_table_pending: Option<PathBuf>,
     /// Ids of the script configurations whose start waits for their Node.js version.
     scripts_waiting: HashSet<String>,
     /// The pick list of New Scratch File, Run Anything and New from Template.
@@ -1244,6 +1245,7 @@ impl Workspace {
                     }
                     AreaEvent::Endpoint(endpoint) => this.url_actions((**endpoint).clone(), window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
+                    AreaEvent::LargeTable(path) => this.large_table_pending = Some(path.clone()),
                     AreaEvent::Edited { path, base_version, version, changes } => {
                         this.plugin_document_changed(path, *base_version, *version, changes, cx)
                     }
@@ -1358,6 +1360,7 @@ impl Workspace {
             clients_pending: None,
             notebook_pending: None,
             assembly_pending: None,
+            large_table_pending: None,
             scripts_waiting: HashSet::new(),
             search_panel: search_panel.clone(),
             double_shift: Default::default(),
@@ -2129,7 +2132,22 @@ impl Workspace {
             .find(|v| v.read(cx).is_at(path))
     }
 
-    /// Opens `path` in the notebook editor: a tab of its cells, whose runs the Jupyter Variables tool window follows.
+    /// Opens a CSV or TSV file too large for the editor in a tab that reads it page by page.
+    fn open_large_table(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (key, backend) = (crate::csvpreview::tab_key(&path), self.backend.clone());
+        let icon = crate::icons::file_icon_name(&title);
+        let view = self.editors.update(cx, |a, cx| {
+            let make = |cx: &mut Context<EditorArea>| {
+                cx.new(|cx| crate::csvpreview::CsvPreview::new(backend, path, cx)).into()
+            };
+            a.open_extra(&key, title, icon, make, cx)
+        });
+        if let Ok(view) = view.downcast::<crate::csvpreview::CsvPreview>() {
+            window.focus(&view.focus_handle(cx), cx);
+        }
+    }
+
     pub fn open_assembly(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (key, backend, weak) = (crate::assembly::tab_key(&path), self.backend.clone(), cx.weak_entity());
@@ -2145,6 +2163,7 @@ impl Workspace {
         }
     }
 
+    /// Opens `path` in the notebook editor: a tab of its cells, whose runs the Jupyter Variables tool window follows.
     pub fn open_notebook(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let key = crate::notebook::tab_key(&path);
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -6153,6 +6172,10 @@ impl Render for Workspace {
         if let Some(path) = self.assembly_pending.take() {
             let me = cx.entity();
             window.defer(cx, move |window, cx| me.update(cx, |this, cx| this.open_assembly(path, window, cx)));
+        }
+        if let Some(path) = self.large_table_pending.take() {
+            let me = cx.entity();
+            window.defer(cx, move |window, cx| me.update(cx, |this, cx| this.open_large_table(path, window, cx)));
         }
         self.http_pending(window, cx);
         self.show_clients(window, cx);
