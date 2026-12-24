@@ -71,7 +71,9 @@ fn generate_in_markdown_writes_a_table_of_contents(cx: &mut TestAppContext) {
     let (mut rig, state) = open(cx, "a.md", "# One\n|\n## Two\n");
     rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-n" } else { "alt-insert" });
     let listed = |s: &EditorState| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect();
-    rig.until("the entry", |cx| state.read_with(cx, |s, _| -> Vec<String> { listed(s) }) == ["Table of Contents"]);
+    rig.until_clocked("the entry", |cx| {
+        state.read_with(cx, |s, _| -> Vec<String> { listed(s) }) == ["Table of Contents"]
+    });
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state), "# One\n<!-- TOC -->\n* [One](#one)\n  * [Two](#two)\n<!-- TOC -->\n## Two\n");
