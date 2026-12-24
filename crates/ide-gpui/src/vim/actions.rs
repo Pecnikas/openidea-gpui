@@ -68,6 +68,7 @@ const IDEA: &[(&str, &str)] = &[
     ("FindNext", "find.next"),
     ("FindPrevious", "find.previous"),
     ("FindUsages", "find.usages"),
+    ("FindUsagesInFile", "find.usagesInFile"),
     ("Forward", "navigate.forward"),
     ("Generate", "code.generate"),
     ("Git.Branches", "menu::GitBranches"),

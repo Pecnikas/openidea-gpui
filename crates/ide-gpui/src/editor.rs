@@ -302,6 +302,10 @@ pub struct DocView {
     jumped: bool,
     pub(crate) menu: Option<crate::ctxmenu::Menu>,
     pub(crate) surround: Option<crate::tplui::Surround>,
+    /// What a smart key just typed, until the next key.
+    pub(crate) added: Option<crate::smartkeys::Added>,
+    /// What Find Next steps through after Find Usages in File.
+    pub(crate) usages: Option<crate::fileusages::Usages>,
     focus_pending: bool,
     /// First row to scroll to once the editor has been laid out (a restored session).
     pending_top: Option<usize>,
@@ -703,6 +707,8 @@ impl DocView {
             jumped: false,
             menu: None,
             surround: None,
+            added: None,
+            usages: None,
             focus_pending: true,
             pending_top: None,
             reveal_pending: false,
@@ -4057,6 +4063,9 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {
+                crate::fileusages::find(this, cx);
+            }))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))

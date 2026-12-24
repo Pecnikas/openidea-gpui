@@ -8,6 +8,7 @@ use crate::debug::{
     AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, ShowExecutionPoint,
     StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
+use crate::fileusages::FindUsagesInFile;
 use crate::find::{FindInFile, ReplaceInFile};
 use crate::lsp::{
     ApplyQuickFix, ConvertJavaToKotlin, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
@@ -52,6 +53,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-u", GotoSuperMethod, ws),
         KeyBinding::new("ctrl-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("ctrl-alt-f7", ShowUsages, ws),
+        KeyBinding::new("ctrl-f7", FindUsagesInFile, ed),
         KeyBinding::new("ctrl-f12", FileStructure, ws),
         KeyBinding::new("f11", crate::bookmarks::ToggleBookmark, ws),
         KeyBinding::new("shift-f11", crate::bookmarks::ShowBookmarks, ws),
@@ -278,6 +280,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("FindPopup")),
         KeyBinding::new("alt-f7", FindReferences, ws),
         KeyBinding::new("cmd-alt-f7", ShowUsages, ws),
+        KeyBinding::new("cmd-f7", FindUsagesInFile, ed),
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
@@ -712,6 +715,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::structural::DataFlowFrom>("Code", "analysis.dataFlowFrom", "Data Flow from Here\u{2026}"),
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
+        a::<FindUsagesInFile>("Find", "find.usagesInFile", "Find Usages in File"),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),

@@ -61,6 +61,7 @@ pub mod exttools;
 pub mod filecolor;
 pub mod filelinks;
 pub mod filetypes;
+pub mod fileusages;
 pub mod find;
 pub mod find_popup;
 pub mod findbar;
