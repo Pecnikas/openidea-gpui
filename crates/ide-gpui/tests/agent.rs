@@ -943,6 +943,18 @@ fn questions_and_forms_are_answered_in_the_conversation(cx: &mut TestAppContext)
     let answered = a.entries()[i].clone();
     assert!(matches!(answered, AgentEntry::Permission { chosen: Some(_), .. }), "{answered:?}");
 
+    // Other takes an answer of several lines: digits and Enter are part of it, the chat's send key submits.
+    a.send("ask");
+    let i = wait_ask(&mut a, "the question to answer freely");
+    click(a.cx(), &format!("agent-question-{i}-0-other"));
+    a.cx().simulate_input("1 green");
+    a.cx().simulate_keystrokes("enter");
+    a.cx().simulate_input("2 grey");
+    assert!(matches!(&a.entries()[i], AgentEntry::Permission { chosen: None, .. }), "{:?}", a.entries()[i]);
+    a.cx().simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" });
+    a.settled("the free answer");
+    assert!(said(&a, "1 green\\n2 grey"), "{:?}", a.replies());
+
     // Skip answers without a choice.
     a.send("ask");
     let i = wait_ask(&mut a, "the second question");
