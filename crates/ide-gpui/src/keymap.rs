@@ -106,6 +106,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
+        KeyBinding::new("ctrl-shift-u", crate::mdstyle::CreateLink, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitTree")),
@@ -243,7 +244,7 @@ pub fn bind(cx: &mut App) {
             crate::evcxr::ExecuteSelectionInRustConsole,
             Some("RustEditor > Input && mode == editor"),
         ),
-        // markdown.toggleBold, toggleItalic, toggleStrikethrough, toggleCodeSpan
+        // markdown.toggleBold, toggleItalic, toggleStrikethrough, toggleCodeSpan, createLink
         KeyBinding::new("cmd-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
         KeyBinding::new("cmd-i", crate::mdstyle::ToggleItalic, Some(MARKDOWN)),
         KeyBinding::new("cmd-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
@@ -329,6 +330,7 @@ pub fn bind(cx: &mut App) {
         // code.joinLines, toggleCase, startNewLine; editor.pasteHistory
         KeyBinding::new("ctrl-shift-j", JoinLines, ed),
         KeyBinding::new("cmd-shift-u", ToggleCase, ed),
+        KeyBinding::new("cmd-shift-u", crate::mdstyle::CreateLink, Some(MARKDOWN)),
         KeyBinding::new("shift-enter", StartNewLine, ed),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook")),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook > Input")),
@@ -813,6 +815,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::mdstyle::ToggleItalic>("Markdown", "markdown.toggleItalic", "Italic"),
         a::<crate::mdstyle::ToggleStrikethrough>("Markdown", "markdown.toggleStrikethrough", "Strikethrough"),
         a::<crate::mdstyle::ToggleCodeSpan>("Markdown", "markdown.toggleCodeSpan", "Code"),
+        a::<crate::mdstyle::CreateLink>("Markdown", "markdown.createLink", "Create Link"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),

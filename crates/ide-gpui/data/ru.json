@@ -3670,5 +3670,6 @@
   "acme.shop=https://docs.acme.dev/{module}.html#{qname}; {name} is what follows the prefix. They come before the known pages of the standard library and common packages.": "acme.shop=https://docs.acme.dev/{module}.html#{qname}; {name} — то, что идёт после префикса. Эти адреса важнее известных страниц стандартной библиотеки и популярных пакетов.",
   "not found": "не найден",
   "{n} projects": "Проектов: {n}",
-  "Omit heading from table of contents": "Не включать заголовок в оглавление"
+  "Omit heading from table of contents": "Не включать заголовок в оглавление",
+  "Create Link": "Создать ссылку"
 }

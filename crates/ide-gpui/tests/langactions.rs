@@ -365,3 +365,23 @@ fn csharp_types_nothing_uses_are_greyed_out(cx: &mut TestAppContext) {
     let found = rig.cx.update(|_, cx| unused(cx));
     assert_eq!(found, [("Class 'Lonely' is never used".to_owned(), 1)]);
 }
+
+/// Create Link's shortcut in a Markdown file; where no link can go it stays Toggle Case.
+#[gpui_kit::test]
+fn create_link_uses_the_url_in_the_clipboard(cx: &mut TestAppContext) {
+    let keys = if cfg!(target_os = "macos") { "cmd-shift-u" } else { "ctrl-shift-u" };
+    let (mut rig, state) = editor(cx, "a.md", "see |docs\n\n```\ncode\n```\n");
+    rig.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("https://a.b/c".into()));
+    let select = |rig: &mut Rig, range: std::ops::Range<usize>| {
+        state.update_in(&mut rig.cx, |s, _, cx| s.set_selected_range(range, cx));
+    };
+    select(&mut rig, 4..8);
+    rig.cx.simulate_keystrokes(keys);
+    assert_eq!(text(&rig, &state), "see [docs](https://a.b/c)\n\n```\ncode\n```\n");
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.selected_range()), 11..24, "the address is selected");
+    rig.cx.simulate_keystrokes(UNDO);
+    assert_eq!(text(&rig, &state), "see docs\n\n```\ncode\n```\n", "one undo step");
+    select(&mut rig, 14..18);
+    rig.cx.simulate_keystrokes(keys);
+    assert_eq!(text(&rig, &state), "see docs\n\n```\nCODE\n```\n");
+}
