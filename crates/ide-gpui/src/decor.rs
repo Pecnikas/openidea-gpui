@@ -316,7 +316,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 16],
+    tasks: [Option<Task<()>>; Slot::Count as usize],
 }
 
 #[derive(Clone, Copy)]
@@ -338,6 +338,8 @@ pub(crate) enum Slot {
     Indexed,
     Indexing,
     Commands,
+    /// The number of slots; stays last.
+    Count,
 }
 
 impl Decor {
