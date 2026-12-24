@@ -2,7 +2,7 @@
 //! methods to implement. The servers PHP projects run (Intelephense) offer none, so the entries come from the syntax
 //! tree.
 
-use super::intentions::{Edit, all_children, ancestors, child_of_kind, sides};
+use super::rewrites::{Edit, all_children, ancestors, child_of_kind, sides};
 use crate::{LanguageId, Syntax};
 use std::collections::HashSet;
 use tree_sitter::{Node, Tree};

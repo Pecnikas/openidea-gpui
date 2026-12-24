@@ -99,7 +99,7 @@ pub mod inspections;
 pub mod installdeps;
 #[cfg(unix)]
 pub mod instance;
-pub mod intentions;
+pub mod langactions;
 pub mod introduce;
 pub mod irb;
 pub mod issuelinks;

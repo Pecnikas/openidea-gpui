@@ -3,7 +3,7 @@
 //! De Morgan's laws, a conditional expression as if/else, splitting, joining and inverting an `if`, a dict literal
 //! as `dict()` and back, a lambda as a function, and flipping a comparison.
 
-use super::intentions::{
+use super::rewrites::{
     Edit, ancestors, child_of_kind, children, ends_in_word, is_blank, is_word, operands, rewrite, sides,
     starts_with_word,
 };

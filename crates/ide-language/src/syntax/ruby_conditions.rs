@@ -2,7 +2,7 @@
 //! control flow statement" and "'unless' statement with 'else'"): `if !a` ↔ `unless a`,
 //! `while !a` ↔ `until a`, and `unless a … else … end` → `if a` with the branches exchanged.
 
-use super::intentions::{Intention, rewrite};
+use super::rewrites::{Intention, rewrite};
 use tree_sitter::{Node, Tree};
 
 fn opposite(keyword: &str) -> Option<&'static str> {

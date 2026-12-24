@@ -1,7 +1,7 @@
 //! RustRover's Expand / Simplify dependency specification in Cargo.toml: `serde = "1.0"` to
 //! `serde = { version = "1.0" }` and back. Read line by line, so it works while the rest of the file is being written.
 
-use super::intentions::{Intention, rewrite};
+use super::rewrites::{Intention, rewrite};
 use regex::Regex;
 use std::sync::LazyLock;
 

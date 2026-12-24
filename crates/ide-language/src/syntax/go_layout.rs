@@ -1,7 +1,7 @@
 //! GoLand's Update struct layout: orders the fields of a struct from the largest alignment to the smallest, which
 //! leaves the least padding between them. Sizes are those of 64-bit platforms.
 
-use super::intentions::{Edit, all_children, ancestors};
+use super::rewrites::{Edit, all_children, ancestors};
 use crate::{LanguageId, Syntax};
 use std::collections::{HashMap, HashSet};
 use tree_sitter::{Node, Tree};
@@ -232,7 +232,7 @@ fn field_lines<'t>(text: &str, body: Node<'t>, types: &mut FileTypes<'t>) -> Opt
 /// The struct whose declaration has `at` between its start and its `{`: its name and fields.
 fn struct_at(tree: &Tree, at: usize) -> Option<(Node<'_>, Node<'_>)> {
     let root = tree.root_node();
-    let near = [root.descendant_for_byte_range(at, at), super::intentions::innermost(tree, at, false)];
+    let near = [root.descendant_for_byte_range(at, at), super::rewrites::innermost(tree, at, false)];
     near.into_iter().flatten().find_map(|node| {
         let decl = ancestors(node).find(|n| n.kind() == "type_declaration")?;
         let alone = decl.child(1).is_none_or(|c| c.kind() != "(");
@@ -336,7 +336,7 @@ impl FieldOrder {
 }
 
 fn use_at(tree: &Tree, at: usize, order: &FieldOrder) -> Option<FieldOrderUse> {
-    let node = super::intentions::innermost(tree, at, true)?;
+    let node = super::rewrites::innermost(tree, at, true)?;
     for node in ancestors(node) {
         match node.kind() {
             // The parser gave up here, on valid code too, so a literal would go unnoticed.

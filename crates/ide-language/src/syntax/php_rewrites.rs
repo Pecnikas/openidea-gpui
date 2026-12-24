@@ -2,7 +2,7 @@
 //! invertIf}.ts`: `array()` as `[]`, a closure as an arrow function and back, a property as a promoted constructor
 //! parameter, and inverting an `if`.
 
-use super::intentions::{
+use super::rewrites::{
     Edit, Intention, IntentionStyle, all_children, ancestors, child_of_kind, children, ends_in_word, operands, rewrite,
     sides, starts_with_word,
 };

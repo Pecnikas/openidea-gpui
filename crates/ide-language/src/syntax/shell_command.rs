@@ -1,7 +1,7 @@
 //! The shell command at the caret as one line, for an explanation of it: with its pipeline and `&&` / `||` list,
 //! without comments, line continuations and the text of here-documents.
 
-use super::intentions::all_children;
+use super::rewrites::all_children;
 use crate::{LanguageId, Syntax};
 use std::ops::Range;
 use tree_sitter::Node;

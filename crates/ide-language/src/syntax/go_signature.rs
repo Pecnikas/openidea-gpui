@@ -1,7 +1,7 @@
 //! The declaration Change Signature edits in Go: gopls rewrites a function and every call when its `func` keyword is
 //! renamed to the new function type.
 
-use super::intentions::{all_children, ancestors, sides};
+use super::rewrites::{all_children, ancestors, sides};
 use super::lines::{LineIndex, byte_at};
 use crate::{LanguageId, Syntax};
 use ide_core::Pos;

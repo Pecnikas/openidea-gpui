@@ -24,7 +24,7 @@ impl Syntax {
             Some(hashes.iter().all(|&at| {
                 let node = tree.root_node().descendant_for_byte_range(at, at + 1);
                 node.into_iter()
-                    .flat_map(super::intentions::ancestors)
+                    .flat_map(super::rewrites::ancestors)
                     .any(|n| n.kind() == "interpolation" && n.start_byte() == at)
             }))
         })

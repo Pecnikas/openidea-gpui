@@ -1,7 +1,7 @@
 //! GoLand's Change field name style in tags: the names a struct's field tags give under the key at the caret
 //! (`json:"user_id"`) as `userId`, `UserId`, `user_id` or `user-id`.
 
-use super::intentions::{Edit, Intention, all_children, ancestors, rewrite, sides};
+use super::rewrites::{Edit, Intention, all_children, ancestors, rewrite, sides};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
