@@ -1151,3 +1151,21 @@ fn stop_cancels_the_running_statement(cx: &mut TestAppContext) {
     run(&mut rig, &console, "select 1");
     assert_eq!(console.read_with(&rig.cx, |c, _| c.result().unwrap().rows[0][0].clone()), Some("1".into()));
 }
+
+#[gpui_kit::test]
+fn the_status_bar_shows_the_path_of_the_table_in_front(cx: &mut TestAppContext) {
+    use ide_gpui::db::Node;
+    let (mut rig, panel, _) = prepared(cx, &NUMBERS);
+    let id = source_id(&rig, &panel);
+    assert!(!on_screen(&mut rig, "crumb-0"), "a console has no path");
+    let table = open_table(&mut rig, &panel, &id, "n");
+    let labels = table.read_with(&rig.cx, |t, _| t.crumbs().into_iter().map(|c| c.label).collect::<Vec<_>>());
+    assert_eq!(labels, ["app.db", "main", "n"]);
+    let schema = Node::Schema(id.clone(), "main".into());
+    click(&mut rig, "crumb-1", 1);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected.clone()), Some(schema.clone()));
+    // A table that is folded away is unfolded to.
+    panel.update(&mut rig.cx, |p, cx| p.toggle(Node::Source(id.clone()), cx));
+    click(&mut rig, "crumb-2", 1);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected.clone()), Some(Node::Table(id, "main".into(), "n".into())));
+}

@@ -829,6 +829,22 @@ impl TableView {
         .detach();
     }
 
+    /// The table's path in the Database tree, for the status bar.
+    pub fn crumbs(&self) -> Vec<crate::deco_ui::Crumb> {
+        let node = Node::Table(self.source.id.clone(), self.schema.clone(), self.table.clone());
+        let crumb = |label: &str, icon, node| crate::deco_ui::Crumb { label: label.into(), icon, at: None, node };
+        let mut path = vec![crumb(
+            &self.source.name,
+            tree::source_icon(self.source.driver),
+            node.parent().and_then(|n| n.parent()),
+        )];
+        if !self.schema.is_empty() {
+            path.push(crumb(&self.schema, "db-schema", node.parent()));
+        }
+        path.push(crumb(&self.table, "db-table", Some(node)));
+        path
+    }
+
     pub fn csv(&self) -> Option<String> {
         let r = &self.page.as_ref()?.result;
         Some(to_csv(&r.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), &r.rows))
@@ -864,6 +880,11 @@ impl Render for TableView {
                     })),
             )
             .child(
+                grid::tool_button("db-add-row", "plus", "Add Row", cx)
+                    .when(!self.writable(), |d| d.opacity(0.4).cursor_default())
+                    .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx))),
+            )
+            .child(
                 grid::tool_button("db-delete-rows", "minus", "Delete Rows", cx)
                     .when(self.deletable(cx).is_none(), |d| d.opacity(0.4).cursor_default())
                     .on_click(cx.listener(|this, _, window, cx| this.ask_delete(window, cx))),
@@ -874,16 +895,12 @@ impl Render for TableView {
             } else {
                 "Double-click a cell to edit it; Enter saves"
             }))
+            .children(self.pending_buttons(cx))
             .child(div().flex_1())
             .child(Grid::coloring_button(&self.grid, "db-table-coloring", cx))
             .child(Grid::details_button(&self.grid, "db-table-details", cx))
             .child(
                 Button::new("db-table-export")
-            .child(
-                grid::tool_button("db-add-row", "plus", "Add Row", cx)
-                    .when(!self.writable(), |d| d.opacity(0.4).cursor_default())
-                    .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx))),
-            )
                     .debug_selector(|| "db-table-export".into())
                     .small()
                     .ghost()
@@ -895,7 +912,6 @@ impl Render for TableView {
                         }
                     })),
             );
-            .children(self.pending_buttons(cx))
         let own = self.nav.current.is_none() && !self.nav.diagram;
         div()
             .size_full()
@@ -905,6 +921,9 @@ impl Render for TableView {
             )
             .on_action(cx.listener(|this, _: &EditOrdering, window, cx| this.edit_field(Field::OrderBy, window, cx)))
             .on_action(cx.listener(|this, _: &GoToRelatedRows, _, cx| this.related_rows(cx)))
+            .on_action(cx.listener(|this, _: &AddRow, window, cx| this.add_row(window, cx)))
+            .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| this.duplicate_rows(window, cx)))
+            .on_action(cx.listener(|this, _: &SubmitChanges, _, cx| this.submit(cx)))
             .flex()
             .flex_col()
             .bg(p.island)
@@ -921,9 +940,6 @@ impl Render for TableView {
             })
             .child(div().flex_1().min_h_0().child(if self.nav.diagram {
                 self.diagram(cx)
-            .on_action(cx.listener(|this, _: &AddRow, window, cx| this.add_row(window, cx)))
-            .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| this.duplicate_rows(window, cx)))
-            .on_action(cx.listener(|this, _: &SubmitChanges, _, cx| this.submit(cx)))
             } else {
                 self.grid.clone().into_any_element()
             }))
@@ -948,6 +964,15 @@ impl Node {
     pub fn source(&self) -> &str {
         match self {
             Node::Source(id) | Node::Schema(id, _) | Node::Table(id, ..) | Node::Column(id, ..) => id,
+        }
+    }
+
+    pub fn parent(&self) -> Option<Node> {
+        match self {
+            Node::Source(_) => None,
+            Node::Schema(id, _) => Some(Node::Source(id.clone())),
+            Node::Table(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
+            Node::Column(id, schema, table, _) => Some(Node::Table(id.clone(), schema.clone(), table.clone())),
         }
     }
 }
