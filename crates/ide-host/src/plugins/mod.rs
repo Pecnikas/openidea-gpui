@@ -2795,6 +2795,11 @@ impl PluginHost {
             && kind.capability().is_none_or(|cap| meta.granted.iter().any(|g| g.covers(&cap)))
     }
 
+    /// The HTTP Client of `window` uses `environment` now, chosen by the user or a plugin.
+    pub fn set_http_environment(&self, window: &str, environment: Option<&str>) {
+        self.shared.set_http_environment(window, environment);
+    }
+
     /// Queues workbench events from window `client` for the plugins that want
     /// them; [`flush_events`](Self::flush_events) delivers them in batches.
     pub fn post_window_events(&self, client: &str, events: Vec<WorkbenchEvent>, editor: Option<PluginEditor>) {

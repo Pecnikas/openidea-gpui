@@ -66,6 +66,14 @@ impl Plugin for WindowUi {
                 host::set_view_badge(view, Some(badge).filter(|b| !b.is_empty()))?;
                 show("badged")
             }
+            "http-env" => {
+                host::subscribe(EventKind::HttpEnvironmentChanged)?;
+                let before = host::http_environment(None).unwrap_or_else(|| "none".into());
+                if let Some(environment) = arg {
+                    host::set_http_environment(None, Some(environment).filter(|e| !e.is_empty()))?;
+                }
+                show(before)
+            }
             "drain" => show(std::mem::take(&mut self.seen).join(" ")),
             "run" => {
                 let id = host::start_run("marked", &[], false)?;

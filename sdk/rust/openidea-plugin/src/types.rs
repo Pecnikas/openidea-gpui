@@ -463,6 +463,9 @@ pub enum EventKind {
     /// An agent provider's cached usage limits changed or were cleared (`Event::Other`
     /// `"agent-limits-changed"`, JSON `{provider}`, requires `agents.limits`; API 1.24).
     AgentLimitsChanged,
+    /// The native HTTP Client active environment changed (`Event::Other`
+    /// `"http-environment-changed"`, JSON `{path, environment}`; requires `events`).
+    HttpEnvironmentChanged,
 }
 
 impl EventKind {
@@ -495,6 +498,7 @@ impl EventKind {
             Self::BuildSynced => "build-synced",
             Self::JavaClassesRedefined => "java-classes-redefined",
             Self::AgentLimitsChanged => "agent-limits-changed",
+            Self::HttpEnvironmentChanged => "http-environment-changed",
             Self::Scheduled => "scheduled",
         }
     }
@@ -1067,6 +1071,13 @@ pub struct AgentUsageLimit {
 #[serde(rename_all = "camelCase")]
 pub struct AgentLimitsChangedEvent {
     pub provider: String,
+}
+/// Payload delivered by `http-environment-changed` events.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpEnvironmentChangedEvent {
+    pub path: String,
+    pub environment: Option<String>,
 }
 /// A project-tree annotation. Badge is at most two Unicode characters.
 #[derive(Clone, Debug, PartialEq, Eq)]

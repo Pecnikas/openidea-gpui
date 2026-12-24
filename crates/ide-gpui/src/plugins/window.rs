@@ -196,6 +196,7 @@ impl Workspace {
                     super::decorations::set(&plugins, plugin_id, sets.clone(), cx);
                 }
             }
+            PluginEvent::HttpEnvironmentChanged { environment, .. } => self.set_http_env(environment.clone(), cx),
             PluginEvent::ThemeChanged { theme } => {
                 crate::plugins::apply_theme(theme.as_ref(), cx);
                 cx.refresh_windows();

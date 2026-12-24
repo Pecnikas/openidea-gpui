@@ -192,6 +192,7 @@ pub const EVENT_KINDS: &[&str] = &[
     "build-synced",
     "java-classes-redefined",
     "agent-limits-changed",
+    "http-environment-changed",
 ];
 
 impl std::fmt::Display for ActivationEvent {
@@ -503,6 +504,9 @@ impl Manifest {
             if matches!(event, ActivationEvent::Event(kind) if matches!(kind.as_str(), "run-started" | "run-output" | "project-tree-expanded"))
             {
                 self.needs_api(&format!("`{event}`"), 21)?;
+            }
+            if matches!(event, ActivationEvent::Event(kind) if kind == "http-environment-changed") {
+                self.needs_api(&format!("`{event}`"), 25)?;
             }
             if matches!(event, ActivationEvent::Event(kind) if matches!(kind.as_str(), "agent-limits-changed" | "diff-review-action"))
             {
@@ -1182,6 +1186,17 @@ mod net_ask_api_tests {
                 assert!(parsed.unwrap_err().contains("new in plugin API 1.21"), "{engine}");
             }
         }
+    }
+
+    #[test]
+    fn http_environment_events_require_api_1_25() {
+        let manifest = |engine: &str| {
+            format!(
+                "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:http-environment-changed\"]\n"
+            )
+        };
+        Manifest::parse(&manifest("^1.25")).unwrap();
+        assert!(Manifest::parse(&manifest("^1.24")).unwrap_err().contains("new in plugin API 1.25"));
     }
 
     #[test]

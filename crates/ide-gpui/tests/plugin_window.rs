@@ -1738,3 +1738,26 @@ fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContex
         assert!(e.visible_row_range().unwrap().contains(&1), "{:?}", e.visible_row_range());
     });
 }
+
+/// The HTTP Client's environment is the plugins' too: each side sees what the other chose.
+#[gpui_kit::test]
+fn a_plugin_reads_and_chooses_the_http_environment(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[("a.txt", b"one")]);
+    let ws = rig.ws.clone();
+    let shown = |rig: &Rig| ws.read_with(&rig.cx, |w, _| w.http_env().map(str::to_owned));
+    run(&mut rig, "http-env", Some("staging"));
+    expect(&mut rig, "none");
+    rig.until("the environment", |cx| ws.read_with(cx, |w, _| w.http_env() == Some("staging")));
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.set_http_env(Some("prod".into()), cx)));
+    run(&mut rig, "http-env", None);
+    expect(&mut rig, "prod");
+    assert_eq!(shown(&rig).as_deref(), Some("prod"));
+    // Choosing one is told.
+    rig.settle(std::time::Duration::from_secs(1));
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.set_http_env(None, cx)));
+    rig.settle(std::time::Duration::from_secs(1));
+    run(&mut rig, "drain", None);
+    rig.settle(std::time::Duration::from_secs(1));
+    let heard = answer(&rig.ws, &rig.cx).unwrap_or_default();
+    assert!(heard.contains("http-environment-changed"), "{heard}");
+}

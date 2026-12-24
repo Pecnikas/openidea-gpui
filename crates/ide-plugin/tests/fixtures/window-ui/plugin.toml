@@ -1,7 +1,7 @@
 id = "test.window-ui"
 name = "Window UI"
 version = "0.1.0"
-engines.openidea = "^1.22"
+engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
 
@@ -176,6 +176,10 @@ title = "Reveal View"
 [[contributes.commands]]
 id = "badge"
 title = "Badge View"
+
+[[contributes.commands]]
+id = "http-env"
+title = "HTTP Environment"
 
 [[contributes.views]]
 id = "outline"

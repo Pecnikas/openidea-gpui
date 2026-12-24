@@ -1156,6 +1156,8 @@ pub(super) struct Shared {
     pub registry: Arc<ide_extension::ExtensionRegistry>,
     /// The UI language the windows report (BCP 47).
     pub locale: RwLock<String>,
+    /// The HTTP Client environment chosen in each window, for all of its request files.
+    pub http_environments: RwLock<HashMap<String, String>>,
     /// (plugin, window) → the log tabs its code opened there, oldest first:
     /// what a tab may run when it starts.
     log_tabs: Mutex<HashMap<(String, String), LogTabs>>,
@@ -1206,6 +1208,7 @@ impl Shared {
             ui,
             registry,
             locale: RwLock::new("en".into()),
+            http_environments: RwLock::default(),
             sink: sink.clone(),
             websockets: super::websocket::WebSocketHub::new(sink.clone()),
             workspace: RwLock::new(None),
@@ -1410,6 +1413,7 @@ impl Shared {
         self.content_tabs.lock().retain(|(_, window, _), _| window != client);
         self.content_requests.lock().retain(|(_, window, _), _| window != client);
         self.event_editors.write().remove(client);
+        self.http_environments.write().remove(client);
         self.setting_snapshots.lock().retain(|(window, _), _| window.as_deref() != Some(client));
         let mine: Vec<_> = {
             let mut processes = self.processes.lock();
@@ -1475,6 +1479,15 @@ impl Shared {
         all.retain(|_, timers| !timers.is_empty());
         due.sort_by_key(|(at, ..)| *at);
         due.into_iter().map(|(_, plugin, client, id)| (plugin, client, id)).collect()
+    }
+
+    /// `None` or an empty name chooses no environment.
+    pub fn set_http_environment(&self, window: &str, environment: Option<&str>) {
+        let mut chosen = self.http_environments.write();
+        match environment.filter(|e| !e.is_empty()) {
+            Some(environment) => chosen.insert(window.to_owned(), environment.to_owned()),
+            None => chosen.remove(window),
+        };
     }
 
     pub fn client_closed(&self, client: &str) -> bool {
@@ -4971,6 +4984,29 @@ impl HostApi for PluginApi {
 
     fn locale(&self) -> String {
         self.shared.locale.read().clone()
+    }
+
+    fn http_environment(&self, client: Option<&str>, _path: Option<&str>) -> Option<String> {
+        self.shared.http_environments.read().get(client?).cloned()
+    }
+
+    fn set_http_environment(
+        &self,
+        client: Option<&str>,
+        path: Option<&str>,
+        environment: Option<&str>,
+    ) -> Result<(), HostError> {
+        let window = client.ok_or_else(|| HostError::Invalid("no window to set the environment in".into()))?;
+        self.shared.set_http_environment(window, environment);
+        self.shared.sink.emit(
+            client,
+            PluginEvent::HttpEnvironmentChanged {
+                plugin_id: self.id().to_owned(),
+                path: path.map(ToOwned::to_owned),
+                environment: environment.filter(|s| !s.is_empty()).map(ToOwned::to_owned),
+            },
+        );
+        Ok(())
     }
 
     fn setting(&self, root: Option<&Path>, key: &str) -> Option<String> {

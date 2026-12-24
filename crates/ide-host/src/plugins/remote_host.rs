@@ -177,6 +177,7 @@ pub fn forwarded(event: &PluginEvent) -> bool {
             | PluginEvent::OutputChanged { .. }
             | PluginEvent::RevealOutput { .. }
             | PluginEvent::ContextChanged { .. }
+            | PluginEvent::HttpEnvironmentChanged { .. }
             | PluginEvent::TaskStarted { .. }
             | PluginEvent::TaskProgress { .. }
             | PluginEvent::TaskEnded { .. }
