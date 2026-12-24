@@ -34,6 +34,7 @@ pub mod proxy_settings;
 pub mod pty;
 pub mod real_path;
 pub mod remote_settings;
+pub mod replace;
 #[cfg(all(unix, feature = "testing"))]
 #[doc(hidden)]
 pub mod script;
