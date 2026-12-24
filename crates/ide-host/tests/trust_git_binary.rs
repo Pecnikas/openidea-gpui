@@ -126,7 +126,7 @@ async fn an_agent_task_worktree_runs_the_project_git() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn creating_a_repository_runs_no_hook_of_an_unfinished_one() {
     let tmp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(tmp.path()).unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
     let host = host(&base);
     let marker = base.join("hook.marker");
     let plant = |name: &str, hooks: &str| {
@@ -138,6 +138,7 @@ async fn creating_a_repository_runs_no_hook_of_an_unfinished_one() {
         std::fs::create_dir_all(root.join(hooks)).unwrap();
         let hook = root.join(hooks).join("reference-transaction");
         std::fs::write(&hook, format!("#!/bin/sh\nprintf executed > '{}'\n", marker.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         root
     };

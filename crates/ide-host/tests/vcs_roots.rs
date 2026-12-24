@@ -771,7 +771,7 @@ async fn vcs_roots_refs_version_and_commit_refs_track_only_real_ref_changes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accepting_a_side_records_only_the_resolved_file() {
     let temp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(temp.path()).unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
     std::fs::create_dir_all(&root).unwrap();
     git(&root, &["init", "-b", "main"]);
