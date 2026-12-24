@@ -15,6 +15,8 @@ use ide_lsp::types::{
 };
 
 pub struct Dialog {
+    /// Tells this dialog from the next one: a late answer is only for the dialog that asked.
+    id: ide_core::RequestId,
     pub kind: HierarchyRefactoring,
     pub info: HierarchyMembers,
     pub checked: Vec<bool>,
@@ -31,7 +33,8 @@ impl Dialog {
         let n = info.members.len();
         let checked = info.members.iter().map(|m| m.selected).collect();
         let target = (!info.targets.is_empty()).then_some(0);
-        Self { kind, info, checked, make_abstract: vec![false; n], target, error: None, busy: false, at }
+        let id = ide_core::RequestId::next();
+        Self { id, kind, info, checked, make_abstract: vec![false; n], target, error: None, busy: false, at }
     }
 
     fn pull_up(&self) -> bool {
@@ -103,7 +106,7 @@ impl DocView {
         let Some(d) = self.hier.as_mut().filter(|d| d.ready()) else { return };
         d.busy = true;
         d.error = None;
-        let (kind, at, choices) = (d.kind, d.at, d.choices());
+        let (id, kind, at, choices) = (d.id, d.kind, d.at, d.choices());
         let target = d.target.filter(|_| d.pull_up()).and_then(|t| d.info.targets.get(t)).map(|t| t.id.clone());
         cx.notify();
         self.ask_at(
@@ -112,7 +115,7 @@ impl DocView {
                 Ok(ide_host::ops::lsp::lsp_hierarchy_refactor(&host, &w, id, doc, pos, kind, target, choices).await)
             },
             move |this, refactored, window, cx| {
-                if this.hier.is_none() {
+                if !this.hierarchy_open(id) {
                     return;
                 }
                 let refactored = match refactored {
@@ -138,7 +141,7 @@ impl DocView {
                 };
                 let found = conflicts(&refactored.problems);
                 if found.is_empty() {
-                    return this.hierarchy_apply(edit, window, cx);
+                    return this.hierarchy_apply(id, edit, window, cx);
                 }
                 let (view, back) = (cx.entity(), cx.entity());
                 let prompt = Prompt {
@@ -148,15 +151,15 @@ impl DocView {
                     choices: vec![
                         Choice::new("Continue", move |_, window, cx| {
                             view.update(cx, |this, cx| {
-                                if this.hier.is_some() {
-                                    this.hierarchy_apply(edit, window, cx)
+                                if this.hierarchy_open(id) {
+                                    this.hierarchy_apply(id, edit, window, cx)
                                 }
                             })
                         })
                         .primary(),
                         Choice::new("Cancel", move |_, _, cx| {
                             back.update(cx, |this, cx| {
-                                if let Some(d) = this.hier.as_mut() {
+                                if let Some(d) = this.hier.as_mut().filter(|d| d.id == id) {
                                     d.busy = false;
                                 }
                                 cx.notify();
@@ -171,10 +174,23 @@ impl DocView {
         );
     }
 
-    fn hierarchy_apply(&mut self, edit: ide_core::WorkspaceEdit, window: &mut Window, cx: &mut Context<Self>) {
+    fn hierarchy_open(&self, id: ide_core::RequestId) -> bool {
+        self.hier.as_ref().is_some_and(|d| d.id == id)
+    }
+
+    fn hierarchy_apply(
+        &mut self,
+        id: ide_core::RequestId,
+        edit: ide_core::WorkspaceEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.ask(
             move |host, w, _, _, _| async move { Ok(ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await) },
-            |this, applied, _, cx| {
+            move |this, applied, _, cx| {
+                if !this.hierarchy_open(id) {
+                    return;
+                }
                 match applied {
                     Ok(()) => this.hier = None,
                     Err(e) => {

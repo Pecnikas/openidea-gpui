@@ -471,6 +471,7 @@ pub struct Workspace {
     /// The pick list of New Scratch File, Run Anything and New from Template.
     pub(crate) chooser: Entity<crate::chooser::Chooser>,
     pub(crate) plugin_prompts: crate::plugins::prompts::Prompts,
+    plugin_navigation: Entity<crate::plugins::navigation::Navigation>,
     pub(crate) plugin_events: crate::plugins::events::Events,
     pub(crate) plugin_debugs: Vec<crate::plugins::requests::PluginDebug>,
     search_panel: Entity<SearchPanel>,
@@ -498,6 +499,8 @@ pub struct Workspace {
     /// Tools whose stripe button stays; the others are under More Tool Windows until opened.
     pinned: std::collections::HashSet<ToolId>,
     plugin_tools: Vec<ToolId>,
+    /// The ids of the threads of a plugin's review diff, by its session.
+    pub(crate) review_ids: HashMap<String, std::rc::Rc<std::cell::RefCell<Vec<String>>>>,
     pub(crate) plugin_panels: HashMap<String, Entity<crate::plugins::view::PluginViewPanel>>,
     pub(crate) view_badges: HashMap<(String, String), String>,
     /// The plugins' tool windows whose stripe button was hidden, and those of the left, its lower half, the bottom and
@@ -523,6 +526,7 @@ pub struct Workspace {
     contexts: contexts::Tracker,
     python_project: Option<Entity<crate::newpyproject::NewPythonProjectDialog>>,
     new_crate: Option<Entity<crate::newcrate::NewCrateDialog>>,
+    export_html: Option<WeakEntity<crate::exporthtml::ExportHtmlDialog>>,
     session_task: Option<Task<()>>,
     /// Settings › Trusted Locations, while open.
     trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
@@ -599,6 +603,7 @@ impl Workspace {
         let recovery = services.recovery.clone();
         let weak = cx.entity().downgrade();
         let overlay = cx.new(Overlay::new);
+        let plugin_navigation = cx.new(|cx| crate::plugins::navigation::Navigation::new(backend.clone(), cx));
         let tool_prompts =
             cx.new(|cx| crate::toolprompt::ToolPrompts::new(backend.clone(), overlay.clone(), &intel, cx));
         let editors = cx.new(|cx| EditorArea::new(overlay.clone(), services, cx));
@@ -1075,6 +1080,18 @@ impl Workspace {
                         }
                     }
                 }
+                if let BackendEvent::Ide(IdeEvent::ExcludedDirsChanged { dirs }) = event {
+                    // Only the folders are reported, a build changes thousands of files in them: look for the open files.
+                    let gone: Vec<PathBuf> = {
+                        let tabs = this.editors.read(cx).tabs().iter().map(|tab| tab.read(cx));
+                        tabs.filter(|v| !v.converting_to_kotlin && dirs.iter().any(|d| v.path.starts_with(&**d)))
+                            .map(|v| v.path.clone())
+                            .collect()
+                    };
+                    for tab in gone.iter().filter(|p| !this.backend.exists(p)) {
+                        this.editors.update(cx, |a, cx| a.forget_under(tab, window, cx));
+                    }
+                }
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
@@ -1103,6 +1120,7 @@ impl Workspace {
                 if window.is_window_active() {
                     crate::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
+                    crate::plugins::ui::sync_tools_menu(&this.backend, true, cx);
                     if files.sync_on_focus {
                         this.sync_from_disk(cx);
                     }
@@ -1301,6 +1319,7 @@ impl Workspace {
             }),
             cx.observe_in(&overlay, window, |this, _, window, cx| this.next_plugin_prompt(window, cx)),
             cx.observe(&tree, |this, _, cx| this.track_plugin_tree(cx)),
+            cx.subscribe(&plugin_navigation, |this, _, event, cx| this.on_navigation(event, cx)),
             cx.observe(&debugger, |this, _, cx| this.check_plugin_debugs(cx)),
             cx.observe_in(&chooser, window, |this, _, window, cx| this.next_plugin_prompt(window, cx)),
             cx.on_focus_lost(window, |this, window, cx| {
@@ -1351,6 +1370,7 @@ impl Workspace {
             find_popup: find_popup.clone(),
             chooser,
             plugin_prompts: Default::default(),
+            plugin_navigation,
             plugin_events: Default::default(),
             plugin_debugs: Vec::new(),
             http: Default::default(),
@@ -1381,6 +1401,7 @@ impl Workspace {
             bookmarks: bookmarks.clone(),
             pinned: ToolId::PINNED.into_iter().collect(),
             plugin_tools: Vec::new(),
+            review_ids: HashMap::new(),
             plugin_panels: HashMap::new(),
             view_badges: HashMap::new(),
             hidden_tools: Default::default(),
@@ -1400,6 +1421,7 @@ impl Workspace {
             mcp_queue: Vec::new(),
             python_project: None,
             new_crate: None,
+            export_html: None,
             mcp_reported: None,
             mcp_report: None,
             mcp_watch: None,
@@ -1466,6 +1488,7 @@ impl Workspace {
                 crate::modes::leave_presentation();
             }
             this.close_detached_terminal(cx);
+            crate::plugins::ui::forget(&this.backend.window, cx);
             this.backend.close_window(cx)
         })
         .detach();
@@ -1608,6 +1631,10 @@ impl Workspace {
 
     pub fn unity(&self) -> &Entity<crate::unity::UnityBar> {
         &self.unity
+    }
+
+    pub(crate) fn plugin_navigation(&self) -> &Entity<crate::plugins::navigation::Navigation> {
+        &self.plugin_navigation
     }
 
     pub fn run_bar(&self) -> &Entity<RunBar> {
@@ -4281,6 +4308,7 @@ impl Workspace {
     }
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugin_navigation.update(cx, |n, cx| n.on_backend(event, cx));
         match event {
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => {
                 crate::filecolor::invalidate(&self.backend.window, cx);
@@ -4310,6 +4338,7 @@ impl Workspace {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
                     self.unity.update(cx, |u, cx| u.trust_changed(*trusted, cx));
+                    self.sync_project_plugins(cx);
                     if *trusted {
                         self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
                     }
@@ -5132,6 +5161,23 @@ impl Workspace {
         }
     }
 
+    /// File › Export to HTML…: the file in the editor, or its selection, as a page in the editor's colours.
+    pub fn export_to_html(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else { return };
+        let dialog = crate::exporthtml::open(&view, self.backend.dirs.data.clone(), window, cx);
+        cx.observe(&dialog, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&dialog, |this, _, crate::exporthtml::Exported(path), cx| {
+            let text = crate::locale::message("Exported to HTML: {path}", "path", &path.display().to_string());
+            this.notify(Level::Info, text, cx);
+        })
+        .detach();
+        self.export_html = Some(dialog.downgrade());
+    }
+
+    pub fn export_html_dialog(&self) -> Option<Entity<crate::exporthtml::ExportHtmlDialog>> {
+        self.export_html.as_ref()?.upgrade()
+    }
+
     /// File › Get from Version Control…: clones a repository and opens it here.
     pub fn get_from_vcs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::clone::CloneDialog> {
         let dialog = crate::clone::open_clone(self.backend.clone(), crate::forge::all(), window, cx);
@@ -5308,6 +5354,7 @@ impl Workspace {
                             this.open_whats_new(window, cx);
                         }
                         this.tool_prompts.update(cx, |t, cx| t.check_toolchain(cx));
+                        this.sync_project_plugins(cx);
                         cx.notify();
                     }
                     Err(e) => {
@@ -5653,9 +5700,11 @@ impl Workspace {
     /// Reads the plugins' commands and theme again, and the Plugins page's list.
     pub fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
         if let Some(plugins) = self.backend.plugins() {
-            crate::plugins::refresh(&plugins, cx);
+            crate::plugins::refresh(&self.backend, &plugins, cx);
         }
         self.refresh_plugin_events(cx);
+        let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
+        self.plugin_navigation.update(cx, |n, cx| n.sync(trusted, cx));
         self.status_bar.update(cx, |bar, cx| bar.refresh_plugin_items(cx));
         let run = self.run_bar.read(cx).run().clone();
         run.update(cx, |r, cx| r.load_device_providers(cx));
@@ -5705,30 +5754,38 @@ impl Workspace {
                 Ok((path, preview)) if !preview.needs_consent => {
                     this.finish_install(path, granted_consent(&preview), cx)
                 }
-                Ok((path, preview)) => {
-                    let me = cx.weak_entity();
-                    let consent = crate::plugins::consent_for(&preview);
-                    let prompt = Prompt {
-                        title: crate::locale::messages(
-                            "Install {name} {version}?",
-                            &[("name", &preview.name), ("version", &preview.version)],
-                        ),
-                        body: crate::plugins::consent_text(&preview),
-                        input: None,
-                        choices: vec![
-                            Choice::new("Install", move |_, _, cx| {
-                                me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
-                            })
-                            .primary(),
-                            Choice::cancel(),
-                        ],
-                    };
-                    this.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
-                }
+                Ok((path, preview)) => this.ask_install(path, preview, window, cx),
             })
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn confirm_install(
+        &mut self,
+        path: PathBuf,
+        preview: ide_host::plugins::InstallPreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.weak_entity();
+        let consent = crate::plugins::consent_for(&preview);
+        let prompt = Prompt {
+            title: crate::locale::messages(
+                "Install {name} {version}?",
+                &[("name", &preview.name), ("version", &preview.version)],
+            ),
+            body: crate::plugins::consent_text(&preview),
+            input: None,
+            choices: vec![
+                Choice::new("Install", move |_, _, cx| {
+                    me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     fn finish_install(&mut self, path: PathBuf, consent: ide_host::plugins::Consent, cx: &mut Context<Self>) {
@@ -6204,10 +6261,10 @@ impl Render for Workspace {
             .bg(p.frame)
             .text_color(p.fg)
             .text_size(metrics::fs_ui())
-            .on_action(cx.listener(|this, _: &CloseNotifications, _, cx| {
+            .on_action(cx.listener(|this, _: &CloseNotifications, window, cx| {
                 if this.overlay.read(cx).log_open() {
                     this.overlay.update(cx, |o, cx| o.close_log(cx));
-                } else {
+                } else if !this.run_plugin_escape(window, cx) {
                     cx.propagate();
                 }
             }))
@@ -6376,9 +6433,16 @@ impl Render for Workspace {
                 this.open_plugins(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::plugins::RunPluginCommand, _, cx| this.run_plugin_command(cx)))
-            .on_action(
-                cx.listener(|this, run: &crate::plugins::ui::RunCommand, _, cx| this.run_plugin(run.clone(), cx)),
-            )
+            .on_action(cx.listener(|this, run: &crate::plugins::ui::RunCommand, window, cx| {
+                // A shortcut is bound for every window, the plugin may be off in this one's project.
+                match crate::plugins::ui::runs(&run.plugin, &this.backend.window, cx) {
+                    true => {
+                        let run = this.tree.read(cx).about_selection(run.clone(), window, cx);
+                        this.run_plugin(run, cx)
+                    }
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::plugins::InstallPluginFromDisk, window, cx| {
                 this.pick_plugin_source(false, window, cx)
             }))

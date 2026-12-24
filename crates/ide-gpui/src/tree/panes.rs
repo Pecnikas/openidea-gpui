@@ -136,7 +136,7 @@ impl Tree {
 
     /// The plugins that are live changed: the chosen pane may have come or gone.
     pub fn plugin_panes_changed(&mut self, cx: &mut Context<Self>) {
-        let declared = crate::plugins::ui::project_panes(cx);
+        let declared = crate::plugins::ui::project_panes(&self.backend.window, cx);
         let active = self.panes.chosen.clone().filter(|c| declared.iter().any(|p| (&p.plugin, &p.id) == (&c.0, &c.1)));
         if active != self.panes.active {
             self.panes.forget();
@@ -348,7 +348,7 @@ impl Tree {
 
     /// The menu rows that choose the pane; none while no plugin adds one.
     pub(super) fn pane_rows(&self, cx: &App) -> Vec<MenuRow> {
-        let panes = crate::plugins::ui::project_panes(cx);
+        let panes = crate::plugins::ui::project_panes(&self.backend.window, cx);
         if panes.is_empty() {
             return Vec::new();
         }
@@ -362,7 +362,7 @@ impl Tree {
     }
 
     pub(super) fn pick_pane(&mut self, n: usize, cx: &mut Context<Self>) {
-        let panes = crate::plugins::ui::project_panes(cx);
+        let panes = crate::plugins::ui::project_panes(&self.backend.window, cx);
         let chosen = n.checked_sub(1).and_then(|i| panes.into_iter().nth(i)).map(|p| (p.plugin, p.id));
         self.choose_pane(chosen, cx);
     }

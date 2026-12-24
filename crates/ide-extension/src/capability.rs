@@ -34,6 +34,9 @@ pub enum Capability {
     BuildRead,
     /// Run, debug, and reload Maven goals and projects through the IDE's Maven runner (API 1.23).
     BuildRun,
+    /// Contribute Project Structure (roots, excluded folders, libraries, module JDKs) kept in
+    /// memory and merged with the user's own (API 1.24).
+    ProjectStructure,
     /// The plugin's own key-value store and data directory.
     Storage,
     /// The plugin's own secrets (kept in the client's OS keychain).
@@ -77,6 +80,8 @@ pub enum Capability {
     JavaAgent,
     /// Fork a recorded native agent session into a new task in the open project (API 1.18).
     Agents,
+    /// Read usage limits reported by configured agents (API 1.24).
+    AgentsLimits,
     /// Read stdout and stderr lines from Run and Debug consoles in trusted projects (API 1.21).
     RunOutput,
     /// Query running IDE language servers for symbol types, definitions, references and outlines (code.semantics extension).
@@ -104,7 +109,8 @@ impl Capability {
             | Self::Events
             | Self::VcsRead
             | Self::BuildRead
-            | Self::CodeSemantics => Risk::Low,
+            | Self::CodeSemantics
+            | Self::AgentsLimits => Risk::Low,
             Self::EditorWrite
             | Self::DatabaseSources
             | Self::DatabaseSchema
@@ -123,6 +129,8 @@ impl Capability {
             // build scripts), so writing them is running code.
             Self::ProjectWrite
             | Self::BuildRun
+            // Libraries reach the run classpath: as much as editing the project's settings.
+            | Self::ProjectStructure
             | Self::DatabaseQuery
             | Self::IdeCommands
             | Self::Ipc(_)
@@ -155,6 +163,7 @@ impl Capability {
             Self::VcsWrite => "Change version control state (commit, fetch, checkout)".into(),
             Self::BuildRead => "Read the project's resolved Maven and Gradle dependencies".into(),
             Self::BuildRun => "Run, debug, and reload Maven goals and projects through the IDE's Maven runner".into(),
+            Self::ProjectStructure => "Change the project's source, test and excluded folders, libraries and module JDKs, in trusted projects".into(),
             Self::Storage => "Store its own data".into(),
             Self::Secrets => "Store secrets in the system keychain".into(),
             Self::Events => "Observe editor, filesystem and version control events".into(),
@@ -188,6 +197,7 @@ impl Capability {
             Self::FsWrite(path) => format!("Change files under {path}, outside the project"),
             Self::JavaAgent => "Run code inside the Java applications you start".into(),
             Self::Agents => "Fork a recorded agent session into a new task in the open project".into(),
+            Self::AgentsLimits => "Read usage limits reported by configured agents".into(),
             Self::RunOutput => "Read stdout and stderr output from Run and Debug consoles in trusted projects".into(),
             Self::CodeSemantics => {
                 "Query language server symbol definitions, types, references and outlines in trusted projects".into()
@@ -330,6 +340,7 @@ impl fmt::Display for Capability {
             Self::VcsWrite => f.write_str("vcs.write"),
             Self::BuildRead => f.write_str("build.read"),
             Self::BuildRun => f.write_str("build.run"),
+            Self::ProjectStructure => f.write_str("project.structure"),
             Self::Storage => f.write_str("storage"),
             Self::Secrets => f.write_str("secrets"),
             Self::Events => f.write_str("events"),
@@ -348,6 +359,7 @@ impl fmt::Display for Capability {
             Self::FsWrite(p) => write!(f, "fs.write:{p}"),
             Self::JavaAgent => f.write_str("java.agent"),
             Self::Agents => f.write_str("agents"),
+            Self::AgentsLimits => f.write_str("agents.limits"),
             Self::RunOutput => f.write_str("run.output"),
             Self::CodeSemantics => f.write_str("code.semantics"),
         }
@@ -429,6 +441,7 @@ impl FromStr for Capability {
             "vcs.write" => Self::VcsWrite,
             "build.read" => Self::BuildRead,
             "build.run" => Self::BuildRun,
+            "project.structure" => Self::ProjectStructure,
             "storage" => Self::Storage,
             "secrets" => Self::Secrets,
             "events" => Self::Events,
@@ -437,6 +450,7 @@ impl FromStr for Capability {
             "clipboard.read" => Self::ClipboardRead,
             "java.agent" => Self::JavaAgent,
             "agents" => Self::Agents,
+            "agents.limits" => Self::AgentsLimits,
             "run.output" => Self::RunOutput,
             "code.semantics" => Self::CodeSemantics,
             _ => return Err(format!("unknown capability {s:?}")),
@@ -803,6 +817,20 @@ mod database_tests {
         for (api, valid) in [("^1.22", false), ("^1.23", true)] {
             let text = format!(
                 "id='mh'\nname='MH'\nversion='1.0.0'\nengines.openidea='{api}'\n[capabilities]\nrequired=['build.run']"
+            );
+            assert_eq!(crate::Manifest::parse(&text).is_ok(), valid);
+        }
+    }
+    #[test]
+    fn project_structure_is_high_risk_and_requires_api24() {
+        let cap: Capability = "project.structure".parse().unwrap();
+        assert_eq!(cap, Capability::ProjectStructure);
+        assert_eq!(cap.to_string(), "project.structure");
+        assert_eq!(cap.risk(), Risk::High);
+        assert!(!Capability::ProjectWrite.covers(&cap) && !Capability::ProjectRead.covers(&cap));
+        for (api, valid) in [("^1.23", false), ("^1.24", true)] {
+            let text = format!(
+                "id='ps'\nname='PS'\nversion='1.0.0'\nengines.openidea='{api}'\n[capabilities]\nrequired=['project.structure']"
             );
             assert_eq!(crate::Manifest::parse(&text).is_ok(), valid);
         }
