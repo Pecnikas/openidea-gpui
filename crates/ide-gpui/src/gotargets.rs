@@ -271,7 +271,7 @@ impl Scan {
                     continue;
                 }
                 let receiver = if words[0] == "*" || words[0] == suite { "" } else { words[0] }.to_owned();
-                let method = |runner: &[String]| [runner, &[name.clone()]].concat();
+                let method = |runner: &[String]| [runner, std::slice::from_ref(&name)].concat();
                 let path = method(paths.first().map_or(&[], Vec::as_slice));
                 let free = !taken.contains(&path);
                 taken.extend(paths.iter().map(|runner| method(runner)));

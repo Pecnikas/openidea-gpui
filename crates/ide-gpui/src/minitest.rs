@@ -347,7 +347,10 @@ pub fn targets(text: &str) -> Vec<Target> {
                 }
             }
             let at = name.as_ref().map(|n| {
-                out.push((target(Kind::Suite, n.text.clone(), vec![group_pattern(&[n.source.clone()])]), false));
+                out.push((
+                    target(Kind::Suite, n.text.clone(), vec![group_pattern(std::slice::from_ref(&n.source))]),
+                    false,
+                ));
                 out.len() - 1
             });
             let group = Some(name);

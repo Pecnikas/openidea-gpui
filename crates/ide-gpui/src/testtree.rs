@@ -4537,7 +4537,7 @@ TIMEOUT-PASS [   1.017s] (12/13) app tests::time_pass
   TRY 2 SIG 64 [   0.011s] app tests::fails
 "#;
         let flaky = ("flaky".to_owned(), Some(Status::Passed));
-        assert_eq!(nextest_tests(attempts).1, [flaky.clone()]);
+        assert_eq!(nextest_tests(attempts).1, std::slice::from_ref(&flaky));
         let summary = "     Summary [   0.060s] 2 tests run: 1 passed (1 flaky), 1 failed, 10 skipped\n   FLAKY 2/2 [   0.010s] app tests::flaky\n  TRY 2 SIG 64 [   0.011s] app tests::fails";
         let failed = ("fails".to_owned(), Some(Status::Failed));
         assert_eq!(nextest_tests(&format!("{attempts}{summary}")).1, [failed, flaky]);

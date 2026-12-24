@@ -609,7 +609,7 @@ mod tests {
             ("file:///w/my%20app/server", "/w/my app/server"),
         ] {
             let link = (path.to_owned(), 3, Some(9), format!("{url}:3:9"));
-            assert_eq!(files(&format!("    at {url}:3:9")), [link.clone()]);
+            assert_eq!(files(&format!("    at {url}:3:9")), std::slice::from_ref(&link));
             assert_eq!(files(&format!("    at async run ({url}:3:9)")), [link]);
             assert_eq!(files(&format!("{url}:3")), [(path.to_owned(), 3, None, format!("{url}:3"))]);
         }
