@@ -17,6 +17,7 @@ mod grammars;
 mod highlight;
 mod inheritance;
 mod intentions;
+mod java_embedded;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
