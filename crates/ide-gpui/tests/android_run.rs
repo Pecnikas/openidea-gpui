@@ -181,7 +181,13 @@ fn a_failed_install_shows_what_adb_said(cx: &mut TestAppContext) {
     let shown = text(&rig, &run);
     assert!(shown.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"), "{shown}");
     assert!(!calls().iter().any(|c| c.contains("am start")), "nothing is started: {:#?}", calls());
-    assert!(calls().iter().all(|c| c.starts_with("[emulator-5554] ")), "the configured device: {:#?}", calls());
+    // The device chooser of the title bar lists the devices meanwhile.
+    let listing = |c: &str| c == "devices -l" || c.ends_with(" emu avd name");
+    assert!(
+        calls().iter().all(|c| listing(c) || c.starts_with("[emulator-5554] ")),
+        "the configured device: {:#?}",
+        calls()
+    );
 }
 
 #[gpui_kit::test]
@@ -540,10 +546,14 @@ fn a_run_on_a_stopped_virtual_device_starts_its_emulator_first(cx: &mut TestAppC
         "Small"
     );
     run.update(&mut rig.cx, |r, cx| r.start(config, cx));
-    let done = |cx: &mut gpui_kit::VisualTestContext| run.read_with(cx, |r, _| r.exit_code(0).is_some());
-    rig.until_clocked("the run", done);
+    rig.until_clocked("the app on the emulator", |_| {
+        calls().iter().any(|c| c.starts_with("[emulator-5554] shell am start"))
+    });
     assert!(sdk.path().join("up").exists(), "the emulator was started");
     assert!(calls().iter().any(|c| c.starts_with("[emulator-5554] install")), "{:#?}", calls());
+    // The run lasts while the app does.
+    run.update(&mut rig.cx, |r, cx| r.stop(0, cx));
+    wait_exit(&mut rig, &run);
 
     run.update(&mut rig.cx, |r, cx| r.list_devices(cx));
     rig.until("the running emulator", |cx| run.read_with(cx, |r, _| r.chosen_emulator().is_some_and(|e| e.1.1)));

@@ -203,8 +203,8 @@ fn a_file_of_an_sdk_folder_opens_read_only(cx: &mut TestAppContext) {
     let sdk = tempfile::tempdir().unwrap();
     let file = sdk.path().join("inside.txt");
     std::fs::write(&file, "from the library").unwrap();
-    let classpath = format!(r#"<classpath><classpathentry kind="lib" path="{}"/></classpath>"#, sdk.path().display());
-    let mut rig = rig_with(cx, &[(".classpath", classpath.as_bytes()), ("own.txt", b"")]);
+    let settings = format!("[[projectStructure.libraries]]\nname = \"sdk\"\nclasses = ['{}']\n", sdk.path().display());
+    let mut rig = rig_with(cx, &[(".openidea/settings.toml", settings.as_bytes()), ("own.txt", b"")]);
     rig.trust();
     wait_for(&mut rig, "own.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));

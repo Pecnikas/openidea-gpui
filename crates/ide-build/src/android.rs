@@ -120,6 +120,7 @@ pub struct AndroidModule {
     /// The activity with a `MAIN` / `LAUNCHER` intent filter, fully qualified.
     pub launcher_activity: Option<String>,
     /// Java and Kotlin folders of the selected variant's source sets (the debugger's sources).
+    #[serde(default)]
     pub source_roots: Vec<String>,
 }
 

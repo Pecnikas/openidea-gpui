@@ -28,6 +28,7 @@ fn groups(rig: &Rig) -> usize {
 fn a_layout_is_previewed_beside_its_file(cx: &mut TestAppContext) {
     let files: [(&str, &[u8]); 2] = [(LAYOUT, b"<FrameLayout />"), ("A.kt", b"fun a() {}\n")];
     let mut rig = rig_with(cx, &files);
+    rig.trust();
     open(&mut rig, "A.kt");
     rig.cx.dispatch_action(ShowAndroidPreview);
     assert_eq!(groups(&rig), 1, "a plain Kotlin file has no preview");

@@ -705,7 +705,7 @@ fn adding_jdk_homes_in_a_project_updates_the_global_sdk_registry(cx: &mut TestAp
 #[gpui_kit::test]
 fn the_android_page_shows_the_sdk_and_follows_its_changes(cx: &mut TestAppContext) {
     use ide_gpui::settings::pages::{android::SdkView, cmake::current};
-    let mut rig = common::rig(cx);
+    let mut rig = common::rig_with(cx, &[("settings.gradle", b"")]);
     let root = rig.project();
     let (first, second) = (root.join("sdk-a"), root.join("sdk-b"));
     for sdk in [&first, &second] {
