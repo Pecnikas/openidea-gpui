@@ -597,7 +597,8 @@ fn roles(line: &str, style: &DocstringStyle) -> String {
         // In a code span it is text.
         let before = &line[..m.get(0).map_or(0, |m| m.start())];
         let content = m[2].trim();
-        let Some(links) = role_links(&m[1]).filter(|_| before.matches('`').count() % 2 == 0 && !content.is_empty())
+        let Some(links) =
+            role_links(&m[1]).filter(|_| before.matches('`').count().is_multiple_of(2) && !content.is_empty())
         else {
             return m[0].to_owned();
         };

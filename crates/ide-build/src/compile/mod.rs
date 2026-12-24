@@ -2549,7 +2549,7 @@ mod tests {
             &BuildModel::default(),
             BuildKind::Build,
             None,
-            Some(&[clion.clone()]),
+            Some(std::slice::from_ref(&clion)),
             None,
             &CancellationToken::new(),
         )
@@ -2571,7 +2571,7 @@ mod tests {
             &BuildModel::default(),
             BuildKind::Build,
             None,
-            Some(&[clion.clone()]),
+            Some(std::slice::from_ref(&clion)),
             None,
             &CancellationToken::new(),
         )

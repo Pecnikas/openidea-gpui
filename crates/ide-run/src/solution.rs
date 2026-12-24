@@ -278,7 +278,7 @@ pub fn workspace(root: &Path) -> Workspace {
 /// The project files at any depth below `dir`, a folder `dotnet new` wrote, and the solutions it wrote with them.
 pub fn created(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (solutions, _) = dotnet_files(dir);
-    (dotnet_project_files(dir).into_iter().collect(), solutions.into_iter().map(|(path, _)| path).collect())
+    (dotnet_project_files(dir).into_iter().collect(), solutions.into_keys().collect())
 }
 
 /// `dotnet` arguments that add `projects` to `solution`, into the solution folder `folder` (empty for the top level).

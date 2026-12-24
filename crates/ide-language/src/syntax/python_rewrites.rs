@@ -587,7 +587,7 @@ fn operators<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) -> bool {
     match node.kind() {
         "boolean_operator" => {
             out.extend(node.child_by_field_name("operator"));
-            operands(node).into_iter().fold(false, |loose, n| operators(n, out) || loose)
+            operands(node).into_iter().map(|n| operators(n, out)).filter(|loose| *loose).count() > 0
         }
         "not_operator" => node.child_by_field_name("argument").is_some_and(|n| operators(n, out)),
         kind => matches!(kind, "lambda" | "conditional_expression" | "named_expression"),
@@ -722,7 +722,8 @@ const KEYWORDS: &[&str] = &[
 ];
 
 fn dict_form(tree: &Tree, sides: &[Node], text: &str, at: usize) -> Vec<PythonIntention> {
-    let forms: [(&str, &str, fn(&str, Node) -> Option<Vec<Edit>>); 2] = [
+    type Form = (&'static str, &'static str, fn(&str, Node) -> Option<Vec<Edit>>);
+    let forms: [Form; 2] = [
         ("call", "Convert dict constructor to dict literal", dict_literal),
         ("dictionary", "Convert dict literal to dict constructor", dict_call),
     ];
