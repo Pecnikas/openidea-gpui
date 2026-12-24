@@ -181,6 +181,11 @@ pub struct Diag {
     pub unnecessary: bool,
 }
 
+/// Whether the spelling producer reported it.
+pub fn is_typo(d: &ide_core::Diagnostic) -> bool {
+    d.server.as_deref().or(d.source.as_deref()) == Some("spelling")
+}
+
 /// Converts host diagnostics to byte ranges in `text`, widening empty ones so they can be seen.
 pub fn diags_in(text: &Rope, items: &[ide_core::Diagnostic]) -> Vec<Diag> {
     let mut diags: Vec<Diag> = items
@@ -191,12 +196,11 @@ pub fn diags_in(text: &Rope, items: &[ide_core::Diagnostic]) -> Vec<Diag> {
             if end == start && start < text.len() {
                 end = text.char_at(start).map_or(start, |c| start + c.len_utf8());
             }
-            let typo = d.server.as_deref().or(d.source.as_deref()) == Some("spelling");
             Diag {
                 range: start..end,
                 severity: d.severity,
                 message: d.message.clone(),
-                typo,
+                typo: is_typo(d),
                 unnecessary: d.unnecessary,
             }
         })
