@@ -180,7 +180,8 @@ mod tests {
 
     #[test]
     fn every_tool_window_and_search_tab_has_a_russian_title() {
-        const SAME_IN_RUSSIAN: &[&str] = &["Git", "TODO", "GitHub Actions", "Gradle", "Maven", "Cargo", "Logcat"];
+        const SAME_IN_RUSSIAN: &[&str] =
+            &["Git", "TODO", "GitHub Actions", "Gradle", "Maven", "sbt", "Cargo", "Logcat"];
         set("ru");
         let tools = crate::workspace::ToolId::ALL.into_iter().map(|t| (t.label(), t.title()));
         let tabs = crate::everywhere::TABS.into_iter().map(|(_, label)| (label, text(label)));
