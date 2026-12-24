@@ -5040,7 +5040,10 @@ impl EditorArea {
                         let opened = if let Some(mode) = missing {
                             match host.project(&w) {
                                 Ok(project) => host
-                                    .blocking(move || project.documents.open_missing(&path, mode))
+                                    .blocking(move || {
+                                        let path = ide_core::real_path::from_root(&project.root, path);
+                                        project.documents.open_missing(&path, mode)
+                                    })
                                     .await
                                     .map(|info| (info, false, Library::default())),
                                 Err(e) => Err(e),
