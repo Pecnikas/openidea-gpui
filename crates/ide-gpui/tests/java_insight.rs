@@ -112,14 +112,10 @@ fn go_to_declaration_of_a_package_segment_selects_its_folder(cx: &mut TestAppCon
     });
 }
 
-#[gpui_kit::test]
-fn the_text_of_a_concatenation_is_copied_from_the_context_actions(cx: &mut TestAppContext) {
-    let java = b"class A {\n  String a = \"select \" + n + \" rows\";\n}\n";
-    let mut rig = rig_java(cx, &[("A.java", java)]);
-    let view = open_at(&mut rig, "A.java", "\"sel");
+/// Runs the action called `title` from Show Context Actions at the caret of `view`.
+fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title: &'static str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.simulate_keystrokes("alt-enter");
-    let title = "Copy string concatenation text to the clipboard";
     let s = state.clone();
     rig.until("the action", |cx| {
         s.read_with(cx, |s, _| s.code_action_menu_state().items.iter().any(|i| i.action.title == title))
@@ -132,6 +128,32 @@ fn the_text_of_a_concatenation_is_copied_from_the_context_actions(cx: &mut TestA
     }
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
+}
+
+fn text_of(rig: &Rig, view: &Entity<ide_gpui::editor::DocView>) -> String {
+    view.read_with(&rig.cx, |v, cx| v.text(cx))
+}
+
+#[gpui_kit::test]
+fn a_string_is_broken_on_its_line_breaks_from_the_context_actions(cx: &mut TestAppContext) {
+    let java = b"class A {\n    String a = \"usage:\\n  run\\n\";\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", java)]);
+    let view = open_at(&mut rig, "A.java", "\"usa");
+    context_action(&mut rig, &view, "Break string on '\\n'");
+    assert_eq!(
+        text_of(&rig, &view),
+        "class A {\n    String a = \"usage:\\n\" +\n            \"  run\\n\";\n}\n"
+    );
+    rig.cx.dispatch_action(gpui_kit::component::input::Undo);
+    assert_eq!(text_of(&rig, &view).as_bytes(), java, "one step");
+}
+
+#[gpui_kit::test]
+fn the_text_of_a_concatenation_is_copied_from_the_context_actions(cx: &mut TestAppContext) {
+    let java = b"class A {\n  String a = \"select \" + n + \" rows\";\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", java)]);
+    let view = open_at(&mut rig, "A.java", "\"sel");
+    context_action(&mut rig, &view, "Copy string concatenation text to the clipboard");
     let copied = rig.cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("select ? rows"));
 }

@@ -482,8 +482,8 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
         }
         if provider.is_some() && crate::javaintent::applies(&info.path) {
-            let copy = crate::javaintent::CopyString { backend: backend.clone() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(copy)));
+            let strings = crate::javaintent::Strings { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(strings)));
         }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };

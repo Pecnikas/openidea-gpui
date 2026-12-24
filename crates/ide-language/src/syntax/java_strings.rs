@@ -1,7 +1,9 @@
 //! IntelliJ IDEA's Java intentions Copy String Concatenation Text to the Clipboard and Copy String Literal Text to the
-//! Clipboard: the text a concatenation builds, with `?` for each operand that is no literal, or a literal's value.
+//! Clipboard: the text a concatenation builds, with `?` for each operand that is no literal, or a literal's value; and
+//! Break string on '\n', which puts each line of a literal's text in a literal of its own.
 
 use crate::{LanguageId, Syntax};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// What the intention at the caret copies.
@@ -11,7 +13,44 @@ pub struct JavaString {
     pub text: String,
 }
 
+/// The edits, in order, of Break string on '\n'.
+pub type JavaStringEdits = Vec<(Range<usize>, String)>;
+
 impl Syntax {
+    /// Break string on '\n' for the Java string literal at byte `caret`: a literal per line of its text, joined with
+    /// `+`. `None` without a `\n` before the end of the text. `unit` is one level of indentation.
+    pub fn java_break_string(&self, text: &str, caret: usize, unit: &str) -> Option<JavaStringEdits> {
+        self.analyze(&LanguageId::new("java"), text, |_, tree, text| {
+            let literal = literal_at(tree.root_node(), text, caret)?;
+            if slice(text, literal).starts_with("\"\"\"") {
+                return None;
+            }
+            let (from, to) = (literal.start_byte(), literal.end_byte());
+            let body = text.get(from + 1..to - 1)?;
+            let insert = format!("\"{}\"", separator(text, from, unit));
+            let mut edits = Vec::new();
+            let mut chars = body.char_indices();
+            while let Some((_, c)) = chars.next() {
+                if c != '\\' {
+                    continue;
+                }
+                let Some((at, escape)) = chars.next() else { break };
+                if escape == 'n' && at + 1 < body.len() {
+                    let at = from + 1 + at + 1;
+                    edits.push((at..at, insert.clone()));
+                }
+            }
+            if edits.is_empty() {
+                return None;
+            }
+            if binds_tighter(literal) {
+                edits.insert(0, (from..from, "(".into()));
+                edits.push((to..to, ")".into()));
+            }
+            Some(edits)
+        })
+    }
+
     /// The string concatenation, else the string literal, around byte `caret` of a Java `text`.
     pub fn java_string_at(&self, lang: &LanguageId, text: &str, caret: usize) -> Option<JavaString> {
         self.analyze(lang, text, |g, tree, text| {
@@ -35,6 +74,31 @@ impl Syntax {
 
 fn slice<'a>(text: &'a str, node: Node) -> &'a str {
     &text[node.byte_range()]
+}
+
+/// The complete string literal at `caret`, its ends included; a string template (`STR."…"`) isn't one.
+fn literal_at<'t>(root: Node<'t>, text: &str, caret: usize) -> Option<Node<'t>> {
+    let literal = [Some(caret), caret.checked_sub(1)].into_iter().flatten().find_map(|at| {
+        let node = root.descendant_for_byte_range(at, at)?;
+        [Some(node), node.parent()].into_iter().flatten().find(|n| n.kind() == "string_literal")
+    })?;
+    (!literal.has_error() && !text[..literal.start_byte()].ends_with('.')).then_some(literal)
+}
+
+/// Whether `literal` belongs to something that binds tighter than `+`: `"a\nb".length()`, `(Object) "a\nb"`.
+fn binds_tighter(literal: Node) -> bool {
+    literal.parent().is_some_and(|p| {
+        matches!(p.kind(), "method_invocation" | "field_access" | "method_reference" | "cast_expression")
+    })
+}
+
+/// What separates the literals of a concatenation that replaces the literal at `from`: `+` and a line break.
+fn separator(text: &str, from: usize, unit: &str) -> String {
+    let before = &text[text[..from].rfind('\n').map_or(0, |i| i + 1)..from];
+    let indent = &before[..before.len() - before.trim_start().len()];
+    // A literal that starts its line is indented already.
+    let deeper = if matches!(before.trim(), "" | "+") { String::new() } else { unit.repeat(2) };
+    format!(" +\n{indent}{deeper}")
 }
 
 fn enclosing<'t>(node: Node<'t>, wanted: impl Fn(Node<'t>) -> bool) -> Option<Node<'t>> {
@@ -179,6 +243,64 @@ fn unescape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The initializer of a field after `edits` for the caret at `|`, or `None` when they aren't offered.
+    fn rewritten(value: &str, edits: impl Fn(&Syntax, &str, usize, &str) -> Option<JavaStringEdits>) -> Option<String> {
+        let (before, after) = ("class A {\n    Object o = ", ";\n}");
+        let caret = before.len() + value.find('|').unwrap();
+        let mut text = format!("{before}{}{after}", value.replacen('|', "", 1));
+        for (range, insert) in edits(&Syntax::new(), &text, caret, "    ")?.into_iter().rev() {
+            text.replace_range(range, &insert);
+        }
+        Some(text.strip_prefix(before).unwrap().strip_suffix(after).unwrap().to_owned())
+    }
+
+    fn broken(value: &str) -> Option<String> {
+        rewritten(value, Syntax::java_break_string)
+    }
+
+    /// The separator before the next literal of a field's initializer.
+    const NEXT: &str = " +\n            ";
+
+    #[test]
+    fn a_string_is_broken_after_each_line_break_of_its_text() {
+        for (value, want) in [
+            (r#""one|\ntwo\nthree""#, format!(r#""one\n"{NEXT}"two\n"{NEXT}"three""#)),
+            (r#""o|ne\ntwo\n""#, format!(r#""one\n"{NEXT}"two\n""#)),
+            (r#""\n|\n""#, format!(r#""\n"{NEXT}"\n""#)),
+            // An escaped backslash before an n is no line break.
+            (r#""a\\\nb|""#, format!(r#""a\\\n"{NEXT}"b""#)),
+            (r#""a\r\n\"b|\"""#, format!(r#""a\r\n"{NEXT}"\"b\"""#)),
+            // Either end of the literal.
+            (r#"|"a\nb""#, format!(r#""a\n"{NEXT}"b""#)),
+            (r#""é\nb"|"#, format!(r#""é\n"{NEXT}"b""#)),
+            // Parentheses where the literal is not a whole operand of +.
+            (r#""a|\nb".length()"#, format!(r#"("a\n"{NEXT}"b").length()"#)),
+            (r#"(Object) "a|\nb""#, format!(r#"(Object) ("a\n"{NEXT}"b")"#)),
+            (r#""a|\nb"::length"#, format!(r#"("a\n"{NEXT}"b")::length"#)),
+            (r#"f(1, "a|\nb")"#, format!(r#"f(1, "a\n"{NEXT}"b")"#)),
+            (r#"x + "a|\nb" + y"#, format!(r#"x + "a\n"{NEXT}"b" + y"#)),
+            // A literal that starts its line keeps its indentation.
+            ("\"x\" +\n        \"a|\\nb\"", "\"x\" +\n        \"a\\n\" +\n        \"b\"".to_owned()),
+            ("x\n        + \"a|\\nb\"", "x\n        + \"a\\n\" +\n        \"b\"".to_owned()),
+        ] {
+            assert_eq!(broken(value), Some(want), "{value}");
+        }
+        for value in [
+            r#""o|ne\n""#,
+            r#""one| two""#,
+            r#""|""#,
+            r#""C:\\n|ew\\name""#,
+            r#"x +| "a\nb""#,
+            "\"\"\"\n        a|\\nb\"\"\"",
+            r"'|\n'",
+            r#"1 /* "a|\nb" */"#,
+            r#"STR."a|\nb""#,
+            "\"\"\"\n        say \\\"\"\"hi\\\"\"\" to\n        {\"k\": \"a|\\nb\"}\n        \"\"\"",
+        ] {
+            assert_eq!(broken(value), None, "{value}");
+        }
+    }
 
     fn at(expression: &str, near: &str) -> Option<JavaString> {
         let text = format!("class A {{ void f() {{ var s = {expression}; }} }}");
