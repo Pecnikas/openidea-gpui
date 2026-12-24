@@ -65,6 +65,7 @@ use ide_core::error::ErrorKind;
 use ide_core::{IdeEvent, IdeResult, RequestId};
 use ide_host::ops::vcs::commands::{self as vcs, RemoteOp};
 use ide_host::ops::{self, Channel};
+use ide_host::plugins::{CommitSelection, CommitSelectionRepo, PluginCommitCheckResult};
 use ide_vcs::{
     Branch, BranchInfo, ChangeKind, ChangelistState, CheckoutOutcome, Commit, CommitOptions, FileStatus, LineHunk,
     LogQuery, PushSelection, PushTags, ShelvedChangeList, Stash,
@@ -545,7 +546,11 @@ impl Git {
 
     /// Saves every unsaved tab first, as the desktop does: git sees the files, not the buffers. When a
     /// save fails nothing runs and the editor says why.
-    fn after_saving(&mut self, run: impl FnOnce(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+    pub(crate) fn after_saving(
+        &mut self,
+        run: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let editors = self.workspace.read_with(cx, |w, _| w.editors().clone()).ok();
         let Some(editors) = editors.filter(|e| !e.read(cx).to_save(cx).is_empty()) else {
             return run(self, cx);
@@ -794,7 +799,7 @@ impl Git {
         let include = self
             .commit_paths_for_checks(&request)
             .filter(|i| !i.is_empty() && settings.warn_large_files && settings.large_file_mb > 0);
-        let Some(include) = include else { return self.commit_with(request, cx) };
+        let Some(include) = include else { return self.commit_plugin_checked(request, window, cx) };
         if self.commit_block_for(&request.message, request.amend, include.len()).is_some() {
             return;
         }
@@ -807,7 +812,7 @@ impl Git {
             let large = task.await.unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
                 if large.is_empty() {
-                    this.commit_with(request, cx);
+                    this.commit_plugin_checked(request, window, cx);
                 } else {
                     this.ask_large_files(large, limit_mb, request, window, cx);
                 }
@@ -851,7 +856,9 @@ impl Git {
             ),
             input: None,
             choices: vec![
-                Choice::new("Commit Anyway", move |_, _, cx| git.update(cx, |g, cx| g.commit_with(request, cx))),
+                Choice::new("Commit Anyway", move |_, window, cx| {
+                    git.update(cx, |g, cx| g.commit_plugin_checked(request, window, cx))
+                }),
                 Choice::cancel(),
             ],
         };
@@ -860,28 +867,113 @@ impl Git {
         }
     }
 
-    fn do_commit(&mut self, request: CommitRequest, cx: &mut Context<Self>) {
-        let mut options = CommitOptions {
-            amend: request.amend,
-            sign_off: request.sign_off,
-            author: request.author.filter(|a| !a.trim().is_empty()),
-            run_hooks: !request.no_hooks,
-            ..Default::default()
+    /// What committing `request` would commit, per repository, for the plugins that work on it.
+    pub(crate) fn commit_selection(
+        &self,
+        request: CommitRequest,
+        revision: u64,
+        cx: &App,
+    ) -> Task<IdeResult<CommitSelection>> {
+        let (roots, merging) = (self.root_paths(), self.merging());
+        self.backend.call_trusted(cx, move |host, w| async move {
+            let options = request.options();
+            let planned = commit_plan(&host, &w, &roots, request.include, options, merging).await;
+            let planned = match planned {
+                Err(e) if e.kind == ErrorKind::Unavailable && e.message == NOTHING_SELECTED => Vec::new(),
+                planned => planned?,
+            };
+            let repositories = planned.into_iter().filter_map(|(root, options)| {
+                let root = root.or_else(|| roots.first().cloned())?;
+                Some(CommitSelectionRepo { root: ide_core::IpcPath(root), options })
+            });
+            let repositories = repositories.collect();
+            Ok(CommitSelection { revision, message: request.message, amend: request.amend, repositories })
+        })
+    }
+
+    /// Commits like [`Self::commit_with`] once the before-commit checks of the plugins have found nothing.
+    fn commit_plugin_checked(&mut self, request: CommitRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let checks = crate::plugins::commit::enabled_checks(&self.backend, cx);
+        let selected = request.include.as_ref().map_or_else(|| self.staged().len(), Vec::len);
+        if checks.is_empty() || self.commit_block_for(&request.message, request.amend, selected).is_some() {
+            return self.commit_with(request, cx);
+        }
+        let window = window.window_handle();
+        self.after_saving(
+            move |this, cx| {
+                let selection = this.commit_selection(request.clone(), 0, cx);
+                let backend = this.backend.clone();
+                let id = RequestId::next();
+                let task = cx.spawn(async move |_, cx| {
+                    let selection = selection.await?;
+                    cx.update(|cx| crate::plugins::commit::check(&backend, selection, checks, id, cx)).await
+                });
+                this.exec("Checking the commit\u{2026}", task, cx, move |_, results, cx| {
+                    let git = cx.entity();
+                    cx.defer(move |cx| {
+                        let shown = window.update(cx, |_, window, cx| {
+                            git.update(cx, |g, cx| g.after_plugin_checks(results, request, window, cx))
+                        });
+                        shown.ok();
+                    });
+                });
+                this.committing = Some(id);
+            },
+            cx,
+        );
+    }
+
+    fn after_plugin_checks(
+        &mut self,
+        results: Vec<PluginCommitCheckResult>,
+        request: CommitRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (mut found, first) = crate::plugins::commit::problems(&results);
+        if found.is_empty() {
+            return self.commit_with(request, cx);
+        }
+        let count = found.len();
+        if count > 5 {
+            found.truncate(5);
+            found.push(crate::locale::message("and {count} more", "count", &(count - 5).to_string()));
+        }
+        let git = cx.entity();
+        let mut choices = vec![Choice::new("Commit Anyway", move |_, _, cx| {
+            git.update(cx, |g, cx| g.commit_with(request, cx));
+        })];
+        if let Some((path, at)) = first {
+            let workspace = self.workspace.clone();
+            choices.push(Choice::new("Show Problem", move |_, window, cx| {
+                workspace.update(cx, |w, cx| w.open_file(path, Some(at), window, cx)).ok();
+            }));
+        }
+        choices.push(Choice::cancel());
+        let title = match count {
+            1 => crate::locale::text("A commit check found a problem").to_string(),
+            n => crate::locale::message("Commit checks found {count} problems", "count", &n.to_string()),
         };
+        let prompt = Prompt { title, body: found.join("\n"), input: None, choices };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
+    }
+
+    fn do_commit(&mut self, request: CommitRequest, cx: &mut Context<Self>) {
+        let options = request.options();
         let (message, push) = (request.message.clone(), request.push);
         let include = request.include.clone();
         let roots = self.root_paths();
         let merging = self.merging();
         let id = RequestId::next();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            if roots.len() > 1 {
-                return commit_each(&host, &w, &roots, include, request.message, options, merging, id).await;
+            let mut committed = Vec::new();
+            for (root, options) in commit_plan(&host, &w, &roots, include, options, merging).await? {
+                vcs::vcs_commit(&host, &w, root.clone(), request.message.clone(), options, id).await?;
+                committed.push(root);
             }
-            if let Some(include) = include {
-                let status = ops::vcs::vcs_status(&host, &w).await?;
-                plan_ticked(&status, &include, &mut options);
-            }
-            vcs::vcs_commit(&host, &w, None, request.message, options, id).await.map(|_| vec![None])
+            Ok(committed)
         });
         self.exec("Committing\u{2026}", task, cx, move |this, committed, cx| {
             this.remember(message);
@@ -2009,43 +2101,44 @@ fn rollback_hits<'a>(
 
 /// A commit in each repository that has something to commit, submodules before their parents.
 #[allow(clippy::too_many_arguments)]
-async fn commit_each(
+async fn commit_plan(
     host: &ide_host::Host,
     w: &str,
     roots: &[PathBuf],
     include: Option<Vec<PathBuf>>,
-    message: String,
-    options: CommitOptions,
+    mut options: CommitOptions,
     merging: bool,
-    request: RequestId,
-) -> IdeResult<Vec<Option<PathBuf>>> {
+) -> IdeResult<Vec<(Option<PathBuf>, CommitOptions)>> {
+    if roots.len() <= 1 {
+        if let Some(include) = include {
+            plan_ticked(&ops::vcs::vcs_status(host, w).await?, &include, &mut options);
+        }
+        return Ok(vec![(None, options)]);
+    }
     let status = ops::vcs::vcs_status(host, w).await?;
     let own = |root: Option<&PathBuf>| -> Vec<FileStatus> {
         status.iter().filter(|c| submodules::owner_of(roots, &c.path.0) == root.or(roots.first())).cloned().collect()
     };
     if merging {
         // The merge state is the primary repository's: its commit takes only that repository's index.
-        let mut options = options;
         if let Some(include) = &include {
             plan_ticked(&own(None), include, &mut options);
         }
-        vcs::vcs_commit(host, w, None, message, options, request).await?;
-        return Ok(vec![None]);
+        return Ok(vec![(None, options)]);
     }
     let files: Vec<PathBuf> = match &include {
         Some(include) => include.clone(),
         None => status.iter().filter(|c| c.staged.is_some()).map(|c| c.path.0.clone()).collect(),
     };
-    let mut committed = Vec::new();
+    let mut planned = Vec::new();
     for (root, files) in commit_targets(roots, &files, options.amend)? {
         let mut options = options.clone();
         if include.is_some() {
             plan_ticked(&own(root.as_ref()), &files, &mut options);
         }
-        vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request).await?;
-        committed.push(root);
+        planned.push((root, options));
     }
-    Ok(committed)
+    Ok(planned)
 }
 
 /// The files over `limit` bytes, as each repository would commit them.
@@ -2074,6 +2167,8 @@ async fn large_files(
 
 /// The repositories to commit in. With no files, an amend goes to the primary repository (`None`); anything
 /// else has nothing to commit.
+const NOTHING_SELECTED: &str = "Nothing is selected to commit";
+
 fn commit_targets(
     roots: &[PathBuf],
     files: &[PathBuf],
@@ -2086,7 +2181,7 @@ fn commit_targets(
     if message_only {
         return Ok(vec![(None, Vec::new())]);
     }
-    Err(ide_core::IdeError::new(ErrorKind::Unavailable, "Nothing is selected to commit"))
+    Err(ide_core::IdeError::new(ErrorKind::Unavailable, NOTHING_SELECTED))
 }
 
 /// Stages every ticked file that has working tree changes and leaves the unticked staged ones out,
@@ -2119,6 +2214,18 @@ pub struct CommitRequest {
     pub include: Option<Vec<PathBuf>>,
     /// Push once the commit is made.
     pub push: bool,
+}
+
+impl CommitRequest {
+    fn options(&self) -> CommitOptions {
+        CommitOptions {
+            amend: self.amend,
+            sign_off: self.sign_off,
+            author: self.author.clone().filter(|a| !a.trim().is_empty()),
+            run_hooks: !self.no_hooks,
+            ..Default::default()
+        }
+    }
 }
 
 /// A Cherry-pick or Revert is waiting for its conflicts or its commit.

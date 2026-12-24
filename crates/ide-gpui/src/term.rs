@@ -206,8 +206,8 @@ pub struct TermView {
     /// The link under the pointer: the viewport row of its line, its column range, counted on over the rows the line
     /// wraps to, and what a plugin says about it.
     hover: Option<(i32, usize, usize, Option<String>)>,
-    /// Plugins may style this output and add links to it (Run consoles).
-    pub(crate) plugin_rules: bool,
+    /// The window whose plugins may style this output and add links to it (Run consoles).
+    pub(crate) plugin_rules: Option<Arc<str>>,
     down_at: Option<Point<Pixels>>,
     no_wrap: bool,
     hscroll: usize,
@@ -328,7 +328,7 @@ impl TermView {
             task: None,
             opened: None,
             hover: None,
-            plugin_rules: false,
+            plugin_rules: None,
             down_at: None,
             no_wrap: false,
             hscroll: 0,
@@ -797,13 +797,15 @@ impl TermView {
         (!own).then_some(line)
     }
 
+    fn rules(&self, cx: &App) -> Option<Arc<crate::plugins::console::Rules>> {
+        let window = self.plugin_rules.as_ref()?;
+        Some(crate::plugins::console::rules(window, cx)).filter(|r| !r.is_empty())
+    }
+
     /// How plugins want the cells on screen to look, by grid line and column.
     pub fn plugin_looks(&self, cx: &App) -> HashMap<(i32, usize), Look> {
         let mut out = HashMap::new();
-        let rules = crate::plugins::console::rules(cx);
-        if !self.plugin_rules || rules.is_empty() {
-            return out;
-        }
+        let Some(rules) = self.rules(cx) else { return out };
         let offset = self.display_offset() as i32;
         let mut line = -offset;
         while line < self.term.screen_lines() as i32 - offset {
@@ -826,7 +828,7 @@ impl TermView {
     fn link_at(&self, position: Point<Pixels>, cx: &App) -> Option<(i32, usize, usize, Link)> {
         self.opened.as_ref()?;
         let (point, _) = self.cell_at(position);
-        let rules = Some(crate::plugins::console::rules(cx)).filter(|r| self.plugin_rules && !r.is_empty());
+        let rules = self.rules(cx);
         let line = if rules.is_some() { self.printed_line(point.line)? } else { self.whole_line(point.line) };
         let columns = self.term.columns();
         let at = |(l, c): (i32, usize)| (l - line.first) as usize * columns + c;
