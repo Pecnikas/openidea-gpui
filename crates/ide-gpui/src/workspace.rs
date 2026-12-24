@@ -359,18 +359,19 @@ impl ToolId {
         [ToolId::Project, ToolId::Commit, ToolId::Structure, ToolId::Terminal, ToolId::Problems, ToolId::Git];
 
     pub fn shortcut(self) -> Option<&'static str> {
+        use crate::ctxmenu::keys;
         match self {
-            ToolId::Project => Some("\u{2318}1"),
-            ToolId::Bookmarks => Some("\u{2318}2"),
-            ToolId::Search => Some("\u{2318}3"),
-            ToolId::Run => Some("\u{2318}4"),
-            ToolId::Debug => Some("\u{2318}5"),
-            ToolId::Problems => Some("\u{2318}6"),
-            ToolId::Structure => Some("\u{2318}7"),
-            ToolId::Services => Some("\u{2318}8"),
-            ToolId::Git => Some("\u{2318}9"),
-            ToolId::Commit => Some("\u{2318}0"),
-            ToolId::Terminal => Some("\u{2325}F12"),
+            ToolId::Project => Some(keys("\u{2318}1", "Alt+1")),
+            ToolId::Bookmarks => Some(keys("\u{2318}2", "Alt+2")),
+            ToolId::Search => Some(keys("\u{2318}3", "Alt+3")),
+            ToolId::Run => Some(keys("\u{2318}4", "Alt+4")),
+            ToolId::Debug => Some(keys("\u{2318}5", "Alt+5")),
+            ToolId::Problems => Some(keys("\u{2318}6", "Alt+6")),
+            ToolId::Structure => Some(keys("\u{2318}7", "Alt+7")),
+            ToolId::Services => Some(keys("\u{2318}8", "Alt+8")),
+            ToolId::Git => Some(keys("\u{2318}9", "Alt+9")),
+            ToolId::Commit => Some(keys("\u{2318}0", "Alt+0")),
+            ToolId::Terminal => Some(keys("\u{2325}F12", "Alt+F12")),
             ToolId::Build
             | ToolId::Hierarchy
             | ToolId::Todo

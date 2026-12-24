@@ -3848,5 +3848,9 @@
   "run {run} is moved and will find the request of {file} instead": "run {run} перемещается и найдёт вместо своего запрос из {file}",
   "run {run} is moved and will not find its request in {file}": "run {run} перемещается и не найдёт свой запрос в {file}",
   "{file} already has a request named {name}": "В {file} уже есть запрос с именем {name}",
-  "{file} has an error, so its requests cannot run: {error}": "В {file} ошибка, поэтому его запросы не запускаются: {error}"
+  "{file} has an error, so its requests cannot run: {error}": "В {file} ошибка, поэтому его запросы не запускаются: {error}",
+  "1 comment": "1 комментарий",
+  "Save in password store": "Сохранить в хранилище паролей",
+  "Select an issue to read its description and comments": "Выберите задачу, чтобы прочитать описание и комментарии",
+  "{count} files": "Файлов: {count}"
 }

@@ -623,7 +623,9 @@ impl Render for ProblemsPanel {
         });
         let row_menu = self.row_menu.clone().map(|(path, pos, at)| {
             let (pick, close) = (cx.entity(), cx.entity());
-            let mut items = vec![ctxpop::Row::item(0, "Show Quick Fixes").hint("\u{2325}\u{21a9}")];
+            let mut items = vec![
+                ctxpop::Row::item(0, "Show Quick Fixes").hint(crate::ctxmenu::keys("\u{2325}\u{21a9}", "Alt+Enter")),
+            ];
             let range = self.clicked.as_ref().map(|d| d.range);
             let row = self.selected_diag.as_ref().map(|(m, c)| (m.as_str(), c.as_deref(), range));
             if crate::detekt::pick(self.intel.read(cx).diagnostics_for(&path), pos, row).is_some() {

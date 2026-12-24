@@ -5194,6 +5194,16 @@ struct Group {
 }
 
 impl Group {
+    /// The place of the shown tab in the strip: the documents, the diff, then the views of their own.
+    fn front_slot(&self) -> usize {
+        let diff = self.tabs.len();
+        match self.extra_front {
+            Some(i) => diff + usize::from(self.diff.is_some()) + i,
+            None if self.diff_front => diff,
+            None => self.active,
+        }
+    }
+
     fn new(id: usize) -> Self {
         Self {
             id,
@@ -5371,6 +5381,8 @@ pub struct EditorArea {
     /// Opens and closes of documents run in the order they were asked: a reopen must see the close before it.
     docs: Serial<DocOp>,
     reveal: bool,
+    /// The group and the place in its strip that `reveal` was last set for.
+    revealed: (usize, usize),
     close_when_clean: Vec<Entity<DocView>>,
     when_clean: Option<Then>,
     /// Recovered text waiting for its tab to open.
@@ -5479,6 +5491,7 @@ impl EditorArea {
             services,
             status: std::collections::HashMap::new(),
             reveal: true,
+            revealed: (0, 0),
             close_when_clean: Vec::new(),
             when_clean: None,
             recovered: HashMap::new(),
@@ -5661,7 +5674,7 @@ impl EditorArea {
     pub fn active_tab_visible(&self) -> bool {
         let g = self.cur();
         let (strip, shift) = (g.scroll.bounds(), g.scroll.offset().x);
-        let tab = g.scroll.bounds_for_item(g.active);
+        let tab = g.scroll.bounds_for_item(g.front_slot());
         tab.is_some_and(|tab| tab.left() + shift >= strip.left() && tab.right() + shift <= strip.right() + px(1.))
     }
 
@@ -5823,6 +5836,10 @@ impl EditorArea {
     fn changed(&mut self, cx: &mut Context<Self>) {
         if self.visited.0 != self.focus {
             self.visited = (self.focus, Some(self.visited.0));
+        }
+        let front = (self.focus, self.cur().front_slot());
+        if self.revealed != front {
+            (self.revealed, self.reveal) = (front, true);
         }
         // What is shown or open changed: a model's file may be one of them.
         for view in self.shown() {
@@ -7373,7 +7390,7 @@ impl EditorArea {
         let relative =
             self.root.as_ref().and_then(|r| view.read(cx).path.strip_prefix(r).ok()).map(|p| p.display().to_string());
         let mut rows = vec![
-            Row::item(CLOSE, "Close").hint("\u{2318}W"),
+            Row::item(CLOSE, "Close").hint(crate::ctxmenu::keys("\u{2318}W", "Ctrl+W")),
             Row::item(OTHERS, "Close Other Tabs").when(g.tabs.len() > 1),
             Row::item(ALL, "Close All Tabs"),
             Row::item(UNMODIFIED, "Close Unmodified Tabs"),
@@ -7419,7 +7436,7 @@ impl EditorArea {
                 .collect(),
             },
             Row::Sep,
-            Row::item(SPLIT_RIGHT, "Split Right").hint("\u{2318}\\"),
+            Row::item(SPLIT_RIGHT, "Split Right").hint(crate::ctxmenu::keys("\u{2318}\\", "Ctrl+\\")),
             Row::item(MOVE_RIGHT, "Split and Move Right"),
             Row::item(SPLIT_DOWN, "Split Down"),
             Row::item(MOVE_DOWN, "Split and Move Down"),
@@ -7457,7 +7474,9 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{2325}\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
+            Row::item(REOPEN, "Reopen Closed Tab")
+                .hint(crate::ctxmenu::keys("\u{2325}\u{21E7}\u{2318}T", ""))
+                .when(!self.closed.is_empty()),
             Row::Sep,
             Row::item(REVEAL, "Reveal in Finder").when(!self.services.backend.is_remote()),
             Row::Sep,
@@ -7643,7 +7662,7 @@ impl EditorArea {
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
         const RENAME: usize = 1;
-        let mut rows = vec![Row::item(cmd::CLOSE, "Close").hint("\u{2318}W")];
+        let mut rows = vec![Row::item(cmd::CLOSE, "Close").hint(crate::ctxmenu::keys("\u{2318}W", "Ctrl+W"))];
         if crate::agent::tab::tab_task(&key).is_some() {
             rows.extend([Row::Sep, Row::item(RENAME, "Rename\u{2026}")]);
         }
@@ -7954,7 +7973,7 @@ impl EditorArea {
                 self.reveal = false;
             } else {
                 let g = &self.groups[gi];
-                g.scroll.scroll_to_item(g.active);
+                g.scroll.scroll_to_item(g.front_slot());
             }
         }
         let views = self.groups[gi].tabs.clone();

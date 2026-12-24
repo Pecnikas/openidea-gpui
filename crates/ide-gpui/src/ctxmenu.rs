@@ -280,6 +280,11 @@ pub fn gutter_rows(annotating: bool, bookmarked: bool, field: bool) -> Vec<Row> 
     rows
 }
 
+/// The keys of a default shortcut as this platform writes them; the Linux and Windows keymap differs from the macOS one.
+pub const fn keys(macos: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { macos } else { other }
+}
+
 /// Match the keymap settings on Linux and Windows and the native menu symbols on macOS.
 pub fn keystroke_label(key: &Keystroke) -> String {
     if !cfg!(target_os = "macos") {
