@@ -495,20 +495,6 @@ pub fn jvm_package(rel: &str, roots: &[SourceFolder]) -> String {
     if parts.iter().all(ident) { parts.join(".") } else { String::new() }
 }
 
-/// The Go package of a folder: `main` under `cmd/`, else its name as a lowercase identifier.
-pub fn go_package(dir: &Path, project: &Path) -> String {
-    let below = dir.strip_prefix(project).unwrap_or(dir);
-    let names: Vec<_> = below.iter().map(|s| s.to_string_lossy().into_owned()).collect();
-    if names.len() >= 2 && names[..names.len() - 1].iter().any(|n| n == "cmd") {
-        return "main".into();
-    }
-    let base: String = names
-        .last()
-        .map(|n| n.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
-        .unwrap_or_default();
-    if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) { "main".into() } else { base }
-}
-
 /// The body with its variables filled in and the caret mark removed; a line naming an empty package goes away, with
 /// one blank line after it.
 /// Whether New offers `kind` of `template` under the project's Default test runner (Settings › Python ›
@@ -930,12 +916,5 @@ mod tests {
         let body = TEMPLATES[0].kinds[0].body;
         assert_eq!(render(body, "A", "A.kt", "com.x"), "package com.x\n\nclass A {\n    \n}\n");
         assert_eq!(render(body, "A", "A.kt", ""), "class A {\n    \n}\n");
-    }
-
-    #[test]
-    fn go_package_is_main_under_cmd_and_else_the_folder_name() {
-        let p = Path::new("/p");
-        assert_eq!(go_package(Path::new("/p/cmd/tool"), p), "main");
-        assert_eq!(go_package(Path::new("/p/Pkg-Util"), p), "pkgutil");
     }
 }

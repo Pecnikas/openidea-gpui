@@ -76,6 +76,7 @@ pub mod godebugtarget;
 pub mod gojson;
 pub mod golang;
 pub mod golint;
+pub mod gopackage;
 pub mod goroutines;
 pub mod gotargets;
 pub mod gototest;

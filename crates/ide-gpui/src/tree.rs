@@ -2200,7 +2200,7 @@ impl Tree {
             .unwrap_or_default();
         let package = match t.needs {
             nf::Needs::Jvm => nf::jvm_package(&rel, &self.roots),
-            nf::Needs::Go => nf::go_package(&target_dir, self.root.as_deref().unwrap_or(&dir)),
+            nf::Needs::Go => crate::gopackage::of_folder(&target_dir, self.root.as_deref().unwrap_or(&dir)),
             nf::Needs::Node => nf::ts_test_module(&target_dir, self.root.as_deref().unwrap_or(&dir)).to_owned(),
             _ => String::new(),
         };
